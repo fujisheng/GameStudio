@@ -385,6 +385,12 @@ describe("Project Onboarding Standardization UI", () => {
     expect(within(panel).getByTestId("structure-mode-organize_docs").className).not.toContain("gs-ring-hairline");
     expect(within(panel).getByText("Assets")).toBeTruthy();
     expect(within(panel).getByText(/核心三账本骨架/)).toBeTruthy();
+    // P1-07: hide unrelated invite/chat buttons on project_settings & show explicit status text per check
+    expect(screen.queryByTestId("team-goto-comm-btn")).toBeNull();
+    expect(screen.queryByTestId("team-open-add-member-btn")).toBeNull();
+    expect(within(panel).getAllByTestId(/^structure-check-status-/).length).toBe(
+      MOCK_UNSTANDARDIZED_AUDIT.checks.length,
+    );
 
     await user.click(screen.getByTestId("structure-apply-btn"));
     await waitFor(() => {

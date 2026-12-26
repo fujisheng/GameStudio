@@ -101,6 +101,30 @@
   background-color: var(--page-canvas, var(--gs-bg));
 }
 
+/* Crisp select border and chevron contrast in both Light and Dark themes */
+.gs-v3-settings .gs-select-trigger {
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-color: transparent;
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 20%, transparent);
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.gs-v3-settings .gs-select-trigger:hover:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent);
+}
+
+.gs-v3-settings .gs-select-trigger:focus-visible,
+.gs-v3-settings .gs-select-trigger[aria-expanded="true"] {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--brand, var(--gs-ring));
+}
+
+.gs-v3-settings .gs-select-trigger .gs-chevron-flip {
+  opacity: 1;
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 78%, transparent);
+}
+
 /* Retina hairlines between grouped Settings sub-rows (advanced guardrails, taste rules) */
 .gs-v3-settings .gs-settings-subgroup > * + * {
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border-subtle));

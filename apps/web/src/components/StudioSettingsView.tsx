@@ -1688,7 +1688,7 @@ export function StudioSettingsView({
                   />
                 )}
                 <Button
-                  variant="primary"
+                  variant={modelPool.entries.length === 0 ? "ghost" : "primary"}
                   size="md"
                   leadingIcon="plus"
                   disabled={!canManage}
@@ -1707,7 +1707,7 @@ export function StudioSettingsView({
         data-testid={externalSidebarNav ? "settings-scroll-container" : undefined}
         className={
           externalSidebarNav
-            ? "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 py-6"
+            ? "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 pt-6 pb-10"
             : ""
         }
       >
@@ -1833,7 +1833,7 @@ export function StudioSettingsView({
         ) : null}
 
         {/* 右侧设置内容区 */}
-        <div className="gs-settings-content-container flex-1 min-w-0 w-full space-y-6">
+        <div className="gs-settings-content-container flex-1 min-w-0 w-full space-y-6 pb-10">
           {notice && (
             <div className="gs-callout gs-callout-neutral flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs">
               <StudioIcon name="check-circle" size="sm" tone="secondary" />
@@ -1994,7 +1994,7 @@ export function StudioSettingsView({
                           />
                         )}
                         <Button
-                          variant="primary"
+                          variant={modelPool.entries.length === 0 ? "ghost" : "primary"}
                           size="md"
                           leadingIcon="plus"
                           disabled={!canManage}
@@ -2025,7 +2025,7 @@ export function StudioSettingsView({
                       />
                     )}
                     <Button
-                      variant="primary"
+                      variant={modelPool.entries.length === 0 ? "ghost" : "primary"}
                       size="md"
                       leadingIcon="plus"
                       disabled={!canManage}
@@ -2085,7 +2085,7 @@ export function StudioSettingsView({
                           label: item.label,
                           hint: item.hint,
                         }))}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -2117,7 +2117,7 @@ export function StudioSettingsView({
                             label: `${formatSendShortcutLabel()} 发送`,
                           },
                         ]}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -2205,7 +2205,7 @@ export function StudioSettingsView({
                           label: o.label,
                           hint: o.hint,
                         }))}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3169,7 +3169,7 @@ export function StudioSettingsView({
                           },
                           { value: "full_auto", label: "全自动" },
                         ]}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3202,7 +3202,7 @@ export function StudioSettingsView({
                           setMaxConcurrentWorkers(next);
                           commitServerDraftPatch({ maxConcurrentWorkers: next });
                         }}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[104px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3217,7 +3217,7 @@ export function StudioSettingsView({
                           setMaxAutoHealRounds(next);
                           commitServerDraftPatch({ maxAutoHealRounds: next });
                         }}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[104px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3235,7 +3235,7 @@ export function StudioSettingsView({
                           setWorkerStallTimeoutSec(next);
                           commitServerDraftPatch({ workerStallTimeoutSec: next });
                         }}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[104px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3314,7 +3314,7 @@ export function StudioSettingsView({
                           { value: "all", label: "全量盲审" },
                           { value: "off", label: "关闭" },
                         ]}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -3344,7 +3344,7 @@ export function StudioSettingsView({
                           { value: "no_ff", label: "保留分支历史（推荐）" },
                           { value: "squash", label: "压缩单次提交" },
                         ]}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
 
@@ -3403,7 +3403,7 @@ export function StudioSettingsView({
                           },
                           { value: "off", label: "仅手动复盘" },
                         ]}
-                        className="w-full sm:w-[200px] max-w-full min-w-0"
+                        className="w-full sm:w-auto sm:min-w-[148px] sm:max-w-[240px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>

@@ -2682,7 +2682,11 @@ export function ProjectDispatcherChatView({
                 <div
                   ref={messagesInnerRef}
                   data-testid="dispatch-chat-stream"
-                  className="gs-chat-stream mx-auto w-full max-w-[760px]"
+                  className={`gs-chat-stream mx-auto w-full max-w-[760px] ${
+                    !loading && !error && visibleMessages.length === 0 && !activePendingTurn && !derivedStatus
+                      ? "flex min-h-full flex-col justify-center"
+                      : ""
+                  }`}
                 >
                   {pagination?.hasMoreOlder && (
                     <div className="flex justify-center pt-1 pb-2">
@@ -2741,7 +2745,7 @@ export function ProjectDispatcherChatView({
                   </button>
                 </div>
               ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
-                <div className="@container w-full mx-auto max-w-[760px] py-10 sm:py-16 text-center space-y-5">
+                <div className="@container w-full mx-auto max-w-[760px] py-8 text-center space-y-5">
                   <div className="flex flex-col items-center gap-2.5">
                     {directorMember ? (
                       <button

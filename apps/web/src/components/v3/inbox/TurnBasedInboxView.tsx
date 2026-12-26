@@ -49,6 +49,15 @@ export interface TurnBasedInboxViewProps {
   undoWindowMs?: number;
 }
 
+function normalizeWorkItemKey(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const hashMatch = trimmed.match(/^#(\d+)$/);
+  if (hashMatch) return `WI-${hashMatch[1]}`;
+  return trimmed;
+}
+
 function formatRelativeClock(ts: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
@@ -786,7 +795,7 @@ export function TurnBasedInboxView({
                 <div className="space-y-0.5">
                   <dt className="text-[11px] text-[var(--muted-foreground)]">编号 / 优先级</dt>
                   <dd className="m-0 truncate font-mono font-medium tabular-nums text-[var(--foreground)]">
-                    {[selectedItem.itemKey, priorityText].filter(Boolean).join(" · ") || "—"}
+                    {[normalizeWorkItemKey(selectedItem.itemKey), priorityText].filter(Boolean).join(" · ") || "—"}
                   </dd>
                 </div>
                 <div className="space-y-0.5">
@@ -812,7 +821,7 @@ export function TurnBasedInboxView({
                       }))
                     }
                     placeholder="补充说明或拍板理由（可选）…"
-                    className="gs-v2-ib-reply-textarea w-full"
+                    className="gs-v2-ib-reply-textarea !px-5 w-full"
                   />
                 ) : null}
 
@@ -1159,7 +1168,7 @@ export function TurnBasedInboxView({
                             <>
                               <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
                               <span className="font-mono tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                                {item.itemKey}
+                                {normalizeWorkItemKey(item.itemKey)}
                               </span>
                             </>
                           ) : null}
@@ -1365,7 +1374,7 @@ export function TurnBasedInboxView({
                     </div>
                     {item.itemKey ? (
                       <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {item.itemKey}
+                        {normalizeWorkItemKey(item.itemKey)}
                       </span>
                     ) : null}
                   </button>

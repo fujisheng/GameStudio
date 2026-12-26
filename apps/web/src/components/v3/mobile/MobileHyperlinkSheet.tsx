@@ -789,7 +789,7 @@ export function MobileHyperlinkSheet({
         data-testid="mobile-hyperlink-sheet-header"
         className="gs-mob-hyperlink-head"
       >
-        <div className="gs-mob-hyperlink-head-row">
+        <div className="gs-mob-hyperlink-head-row !px-1 !gap-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <button
               type="button"
@@ -801,9 +801,9 @@ export function MobileHyperlinkSheet({
                 void triggerHapticFeedback("light");
                 handleBack();
               }}
-              className="gs-mob-icon-btn"
+              className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0 text-[var(--foreground,var(--gs-text-strong))]"
             >
-              <StudioIcon name="arrow-left" size="sm" strokeWidth={1.6} />
+              <StudioIcon name="arrow-left" size="sm" strokeWidth={1.85} />
             </button>
 
             <StudioIcon
@@ -909,30 +909,14 @@ export function MobileHyperlinkSheet({
             ) : null}
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            {openInMainAction ? (
-              <button
-                type="button"
-                data-testid={
-                  openInMainAction.testId ?? "mobile-hyperlink-sheet-open-main"
-                }
-                aria-label={openInMainAction.label}
-                title={openInMainAction.label}
-                disabled={openInMainAction.disabled}
-                onClick={handleOpenInMain}
-                className="gs-mob-icon-btn disabled:opacity-45"
-              >
-                <StudioIcon name="arrow-up-right" size="sm" strokeWidth={1.6} />
-              </button>
-            ) : null}
-
+          <div className="flex shrink-0 items-center gap-0">
             <button
               type="button"
               data-testid="mobile-hyperlink-sheet-refresh"
               aria-label="刷新当前面板"
               title="刷新"
               onClick={handleRefresh}
-              className="gs-mob-icon-btn"
+              className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0"
             >
               <StudioIcon
                 name="refresh"
@@ -954,7 +938,7 @@ export function MobileHyperlinkSheet({
                   setStackMenuOpen(false);
                   setMoreMenuOpen((prev) => !prev);
                 }}
-                className="gs-mob-icon-btn"
+                className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0"
               >
                 <StudioIcon
                   name="more-horizontal"
@@ -968,6 +952,31 @@ export function MobileHyperlinkSheet({
                   data-testid="mobile-hyperlink-sheet-more-menu"
                   className="gs-mob-hyperlink-menu gs-ring-hairline-menu gs-squircle right-0"
                 >
+                  {openInMainAction ? (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid={
+                          openInMainAction.testId ?? "mobile-hyperlink-sheet-open-main"
+                        }
+                        disabled={openInMainAction.disabled}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          handleOpenInMain();
+                        }}
+                        className="gs-mob-more-item disabled:opacity-45"
+                      >
+                        <StudioIcon name="arrow-up-right" size="sm" strokeWidth={1.6} />
+                        <span className="min-w-0 flex-1 truncate">
+                          {openInMainAction.label}
+                        </span>
+                      </button>
+                      {paneOverflowItems.length > 0 ? (
+                        <div className="gs-mob-more-sep" role="separator" />
+                      ) : null}
+                    </>
+                  ) : null}
                   {paneOverflowItems.map((item) => (
                     <div key={item.id}>
                       {item.dividerBefore ? (
@@ -1057,9 +1066,9 @@ export function MobileHyperlinkSheet({
                 void triggerHapticFeedback("light");
                 handleCloseAll();
               }}
-              className="gs-mob-icon-btn"
+              className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
             >
-              <StudioIcon name="close" size="sm" strokeWidth={1.6} />
+              <StudioIcon name="close" size="sm" strokeWidth={1.5} />
             </button>
           </div>
         </div>
@@ -1105,7 +1114,9 @@ export function MobileHyperlinkSheet({
               aria-hidden={!isCurrent}
               className={
                 isCurrent
-                  ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+                  ? tab.kind === "member_profile"
+                    ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                    : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
                   : "hidden"
               }
             >
@@ -1127,7 +1138,11 @@ export function MobileHyperlinkSheet({
           <div
             key={activeTab.id}
             data-right-dock-pane={activeTab.kind}
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+            className={
+              activeTab.kind === "member_profile"
+                ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+            }
           >
             {activeDef ? (
               <MobileHyperlinkPaneSlot

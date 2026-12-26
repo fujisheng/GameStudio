@@ -1221,7 +1221,9 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     if (alphaCard) {
       await user.click(alphaCard);
     }
-    await user.click(await within(reopenSheet).findByTestId("mobile-hyperlink-sheet-open-main"));
+    await user.click(within(reopenSheet).getByTestId("mobile-hyperlink-sheet-more"));
+    const reopenMoreMenu = await within(reopenSheet).findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(await within(reopenMoreMenu).findByTestId("mobile-hyperlink-sheet-open-main"));
     await screen.findByTestId("project-task-reports-view");
 
     fireEvent(window, new Event("focus"));

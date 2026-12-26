@@ -119,8 +119,9 @@ describe("G-14 · Native local notifications wrapper & NotificationCenter integr
 
     render(<NotificationCenter open={true} onClose={vi.fn()} />);
     const note = screen.getByTestId("notification-center-native-unsupported");
-    expect(note.textContent).toContain("当前环境使用应用内通知");
-    expect(note.textContent).toContain("APNs/FCM");
+    expect(note.textContent).toContain("当前使用应用内提醒");
+    expect(note.textContent).not.toContain("APNs/FCM");
+    expect(screen.getByTestId("notification-center-native-info").getAttribute("title")).toContain("APNs/FCM");
     expect(screen.queryByTestId("notification-center-native-toggle")).toBeNull();
   });
 
