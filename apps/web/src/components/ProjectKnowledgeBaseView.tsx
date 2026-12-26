@@ -2692,7 +2692,10 @@ export function ProjectKnowledgeBaseView({
                   {activeItem.title}
                 </h2>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div
+                  data-testid="wiki-doc-meta-line"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
                   <button
                     type="button"
                     title={`点击复制路径：${activeItem.path}`}
@@ -2704,60 +2707,42 @@ export function ProjectKnowledgeBaseView({
                       <StudioIcon name="check" size="xs" tone="primary" className="shrink-0" />
                     )}
                   </button>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span>{CATEGORY_LABEL_MAP[activeItem.category]}</span>
                   {activeItem.docType &&
                     DOC_TYPE_LABEL_MAP[activeItem.docType] !==
                       CATEGORY_LABEL_MAP[activeItem.category] && (
-                      <>
-                        <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                        <span className="hidden sm:inline">
-                          {DOC_TYPE_LABEL_MAP[activeItem.docType]}
-                        </span>
-                      </>
+                      <span className="hidden sm:inline">
+                        {DOC_TYPE_LABEL_MAP[activeItem.docType]}
+                      </span>
                     )}
                   {activeItemStatus && activeItemStatus !== "canonical" && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">·</span>
-                      <span className={activeIsHistorical ? "gs-status-text-warning" : ""}>
-                        {DOC_STATUS_META[activeItemStatus].label}
-                      </span>
-                    </>
+                    <span className={activeIsHistorical ? "gs-status-text-warning" : ""}>
+                      {DOC_STATUS_META[activeItemStatus].label}
+                    </span>
                   )}
                   {activeItem.docVersion && (
-                    <>
-                      <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                      <span className="hidden sm:inline font-mono text-[11px]">
-                        v{activeItem.docVersion}
-                      </span>
-                    </>
+                    <span className="hidden sm:inline font-mono text-[11px]">
+                      v{activeItem.docVersion}
+                    </span>
                   )}
-                  <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
                   <span className="hidden sm:inline tabular-nums">
                     {formatFileSize(activeItem.sizeBytes)}
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
                   <span className="tabular-nums">
                     更新于 {formatDateTime(activeItem.updatedAt)}
                   </span>
                   {readingMinutes !== null && (
-                    <>
-                      <span aria-hidden="true" className="hidden sm:inline opacity-50">·</span>
-                      <span className="hidden sm:inline tabular-nums">
-                        约 {readingMinutes} 分钟阅读
-                      </span>
-                    </>
+                    <span className="hidden sm:inline tabular-nums">
+                      约 {readingMinutes} 分钟阅读
+                    </span>
                   )}
                   {activeItemOutsideFilter && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">·</span>
-                      <span
-                        data-testid="wiki-outside-filter-badge"
-                        className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                      >
-                        当前筛选外
-                      </span>
-                    </>
+                    <span
+                      data-testid="wiki-outside-filter-badge"
+                      className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                    >
+                      当前筛选外
+                    </span>
                   )}
                 </div>
               </header>

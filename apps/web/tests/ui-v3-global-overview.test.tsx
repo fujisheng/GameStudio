@@ -266,6 +266,7 @@ describe("UI v3 GlobalOverviewView & NeedsYouQueuePane", () => {
     );
 
     const view = await screen.findByTestId("global-overview-view");
+    expect(within(view).getByTestId("global-open-queue-btn")).toHaveTextContent("执行队列");
     expect(within(view).getByTestId("project-pulse-card-p-star")).toBeInTheDocument();
     expect(within(view).getByTestId("project-pulse-card-p-ember")).toBeInTheDocument();
     expect(within(view).getByTestId("project-pulse-card-p-dock")).toBeInTheDocument();

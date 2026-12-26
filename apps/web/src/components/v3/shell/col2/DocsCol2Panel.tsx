@@ -127,12 +127,6 @@ const CORE_LEDGERS = [
   },
 ] as const;
 
-const SEGMENT_OPTIONS: ReadonlyArray<{ id: DocsSegmentV5; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "wiki", label: "Wiki" },
-  { id: "reports", label: "报告" },
-];
-
 const TYPE_FILTER_LABELS: Readonly<Record<DocsUnifiedTypeFilter, string>> = {
   all: "全部",
   wiki: "Wiki",
@@ -1044,19 +1038,11 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     });
   };
 
-  const activeSegment: DocsSegmentV5 =
-    effectiveTypeFilter === "wiki"
-      ? "wiki"
-      : effectiveTypeFilter === "reports"
-        ? "reports"
-        : docsSegment;
-
   return (
     <ContextualMasterListShell
       testId="col2-docs-panel"
       title="文档"
       onCollapse={onCollapse}
-      subStripClassName="py-1"
       listClassName="gap-1 pt-1 pb-4"
       searchPlaceholder="搜索报告、Wiki 或账本..."
       searchValue={docsState.searchQuery}
@@ -1075,7 +1061,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
       headerActionsExtra={
         <IconActionButton
           ref={advancedFilterBtnRef}
-          icon="list-filter"
+          icon="sliders"
           label="高级筛选"
           testId="col2-docs-advanced-filter-btn"
           active={advancedFilterOpen !== null || activeAdvancedFilterCount > 0}
@@ -1097,9 +1083,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
             label={TYPE_FILTER_LABELS[effectiveTypeFilter]}
             testId="col2-docs-filter-toggle"
             open={typeFilterMenuOpen}
-            active={
-              effectiveTypeFilter !== "all" || activeAdvancedFilterCount > 0
-            }
+            active={activeAdvancedFilterCount > 0}
             onClick={() => setTypeFilterMenuOpen((v) => !v)}
           />
           <Menu
@@ -1132,45 +1116,6 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
             aria-hidden
           />
         </button>
-      }
-      subStripSlot={
-        <div
-          className="flex items-center gap-1"
-          role="tablist"
-          aria-label="文档分段"
-        >
-          {SEGMENT_OPTIONS.map((seg) => {
-            const active = activeSegment === seg.id;
-            return (
-              <button
-                key={seg.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`col2-docs-seg-${seg.id}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => {
-                  v3?.setDocsSegment(seg.id);
-                  if (projectId) {
-                    setDocsTypeFilter(projectId, seg.id);
-                  }
-                  if (seg.id === "reports") {
-                    openReportsCenter();
-                  } else if (seg.id === "wiki") {
-                    openWikiCenter();
-                  }
-                }}
-                className={`inline-flex h-[24px] flex-1 items-center justify-center rounded-[6px] border-0 text-[12px] font-medium transition-colors ${
-                  active
-                    ? "bg-[var(--surface-selected)] text-[var(--foreground)]"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                }`}
-              >
-                {seg.label}
-              </button>
-            );
-          })}
-        </div>
       }
     >
       {/* 1. 核心三账本 (3) */}

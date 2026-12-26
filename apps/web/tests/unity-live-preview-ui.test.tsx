@@ -403,6 +403,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(container.querySelectorAll("select")).toHaveLength(0);
     expect(startBodies).toHaveLength(0);
     expect(await screen.findByTestId("preview-idle-start-screen")).toBeInTheDocument();
+    expect(screen.getByTestId("preview-start-card")).toBeInTheDocument();
     await user.click(screen.getByTestId("unity-live-start-btn"));
     await waitFor(() => expect(startBodies).toHaveLength(1));
     expect(startBodies[0]?.carrier).toBe("editor_attach");

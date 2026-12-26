@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -57,6 +58,78 @@ const MarkdownInternalContext = createContext<MarkdownInternalContextValue>({
   pluginSnapshot: [],
 });
 
+const CODE_LANG_DISPLAY_MAP: Readonly<Record<string, string>> = {
+  csharp: "C#",
+  cs: "C#",
+  cpp: "C++",
+  "c++": "C++",
+  fsharp: "F#",
+  fs: "F#",
+  "objective-c": "Obj-C",
+  objc: "Obj-C",
+};
+
+function formatCodeLanguageDisplay(language: string): string {
+  const normalized = (language || "text").trim().toLowerCase() || "text";
+  return CODE_LANG_DISPLAY_MAP[normalized] ?? normalized.toUpperCase();
+}
+
+function CodeBlockEnhancer({
+  language,
+  children,
+}: {
+  language: string;
+  children: ReactNode;
+}) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const autoWrappedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const root = wrapperRef.current;
+    if (!root) return;
+    const block = root.querySelector<HTMLElement>('[data-testid="markdown-code-block"]');
+    if (!block) return;
+
+    const rawLang = (block.getAttribute("data-language") || language || "text")
+      .trim()
+      .toLowerCase();
+    const displayLabel = formatCodeLanguageDisplay(rawLang);
+    const header = block.querySelector<HTMLElement>(".gs-terminal-header");
+    if (header) {
+      const langSpans = Array.from(header.querySelectorAll<HTMLElement>("span"));
+      const labelSpan = langSpans.find(
+        (el) => el.textContent?.trim().toUpperCase() === rawLang.toUpperCase(),
+      );
+      if (labelSpan && labelSpan.textContent?.trim() !== displayLabel) {
+        labelSpan.textContent = displayLabel;
+        labelSpan.style.textTransform = "none";
+      } else if (labelSpan && CODE_LANG_DISPLAY_MAP[rawLang]) {
+        labelSpan.style.textTransform = "none";
+      }
+
+      if (
+        !autoWrappedRef.current &&
+        typeof window !== "undefined" &&
+        window.innerWidth < 640
+      ) {
+        const wrapBtn = Array.from(header.querySelectorAll<HTMLButtonElement>("button")).find(
+          (btn) => btn.textContent?.trim() === "自动换行",
+        );
+        if (wrapBtn) {
+          autoWrappedRef.current = true;
+          wrapBtn.click();
+        }
+      }
+    }
+  });
+
+  return (
+    <div ref={wrapperRef} className="contents">
+      {children}
+    </div>
+  );
+}
+
 function PlainCodeFallback({
   language,
   code,
@@ -81,7 +154,7 @@ function PlainCodeFallback({
       className="gs-keep-dark gs-terminal my-3.5 overflow-hidden rounded-[12px] border border-[var(--gs-terminal-border)]"
     >
       <div className="gs-terminal-header flex min-h-[34px] items-center justify-between border-b border-[var(--gs-terminal-border)] px-3 py-1 text-[11px]">
-        <span className="font-mono uppercase tracking-wider">{language || "text"}</span>
+        <span className="font-mono tracking-wider">{formatCodeLanguageDisplay(language)}</span>
         <button
           type="button"
           onClick={handleCopy}
@@ -470,7 +543,7 @@ function MarkdownCode({
       context,
     );
     if (matched) {
-      return (
+      const slot = (
         <PluginErrorBoundary
           pluginId={matched.plugin.id}
           pluginName={matched.plugin.name}
@@ -487,6 +560,10 @@ function MarkdownCode({
           />
         </PluginErrorBoundary>
       );
+      if (matched.plugin.id === "gs.code-script") {
+        return <CodeBlockEnhancer language={language}>{slot}</CodeBlockEnhancer>;
+      }
+      return slot;
     }
     return <PlainCodeFallback language={language} code={rawCode} />;
   }
@@ -629,15 +706,37 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     </thead>
   ),
   th: ({ children, style }) => (
-    <th style={style} className="border-b border-[var(--surface-border,var(--gs-hairline))] px-3 py-2 text-[12px] font-medium whitespace-nowrap">
+    <th
+      style={style}
+      data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
+      className="border-b border-[var(--surface-border,var(--gs-hairline))] px-3 py-2 text-[12px] font-medium whitespace-nowrap"
+    >
       {children}
     </th>
   ),
-  td: ({ children, style }) => (
-    <td style={style} className="border-b border-[var(--border,var(--gs-hairline))] px-3 py-2 text-[var(--foreground,var(--gs-text))] align-top">
-      {children}
-    </td>
-  ),
+  td: ({ children, style }) => {
+    const rawCell = extractReactPlainText(children).trim();
+    const content =
+      rawCell === "PASS" ? (
+        <span
+          data-status-token="pass"
+          className="font-medium text-[var(--success,var(--gs-success))]"
+        >
+          通过
+        </span>
+      ) : (
+        children
+      );
+    return (
+      <td
+        style={style}
+        data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
+        className="border-b border-[var(--border,var(--gs-hairline))] px-3 py-2 text-[var(--foreground,var(--gs-text))] align-top"
+      >
+        {content}
+      </td>
+    );
+  },
   img: MarkdownImg,
   a: MarkdownAnchor,
   code: MarkdownCode,

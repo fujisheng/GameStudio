@@ -673,17 +673,22 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       expect.objectContaining({ navigateToChat: true }),
     );
 
-    // 需要转任务时点击顶部批注图标按钮或条件出现的「转总控 2」，左侧划出批注栏（无整篇输入表单）
+    // 需要转任务时点击顶部批注图标按钮或条件出现的「转总控 (2)」，右侧划出批注栏（无整篇输入表单）
     const topToggle = screen.getByTestId("task-report-annotations-toggle");
     expect(topToggle).toHaveAttribute("aria-label", "批注 (2)");
-    expect(screen.getByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 2");
+    expect(screen.getByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 (2)");
     await user.click(topToggle);
 
-    const leftDrawer = await screen.findByTestId(
+    // 抽屉展开时隐藏页头重复的「转总控 (N)」按钮
+    expect(screen.queryByTestId("reports-header-convert-btn")).toBeNull();
+
+    const rightDrawer = await screen.findByTestId(
       "task-report-annotations-sidebar",
     );
-    expect(leftDrawer).toHaveAttribute("data-placement", "left");
-    const panel = within(leftDrawer).getByTestId("report-annotations-panel");
+    expect(rightDrawer).toHaveAttribute("data-placement", "right");
+    expect(within(rightDrawer).getByTestId("close-annotations-drawer")).toBeInTheDocument();
+    expect(within(rightDrawer).queryByText("返回列表")).toBeNull();
+    const panel = within(rightDrawer).getByTestId("report-annotations-panel");
     expect(within(panel).queryByTestId("report-annotation-input")).toBeNull();
 
     const checkbox1 = within(panel).getByLabelText("勾选批注 ann-1");
@@ -1780,6 +1785,110 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
       await user.click(within(popover).getByRole("button", { name: "全部批注" }));
       expect(onOpenAnnotationsDrawer).toHaveBeenCalledWith("ann-pop-1");
+    } finally {
+      if (originalGetBoundingClientRect) {
+        Object.defineProperty(
+          Range.prototype,
+          "getBoundingClientRect",
+          originalGetBoundingClientRect,
+        );
+      }
+      if (originalGetClientRects) {
+        Object.defineProperty(
+          Range.prototype,
+          "getClientRects",
+          originalGetClientRects,
+        );
+      }
+    }
+  });
+
+  it("recovers fuzzy quote underlines when demo quoteText omits an inline word (no orphan pin)", async () => {
+    const originalGetBoundingClientRect = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getBoundingClientRect",
+    );
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getClientRects",
+    );
+    const mockRect = {
+      left: 24,
+      top: 140,
+      width: 240,
+      height: 18,
+      right: 264,
+      bottom: 158,
+      x: 24,
+      y: 140,
+      toJSON: () => ({}),
+    } as DOMRect;
+    Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+      configurable: true,
+      value: () => mockRect,
+    });
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [mockRect],
+    });
+    try {
+      const annotations: ReportAnnotation[] = [
+        {
+          id: "ann-fuzzy-1",
+          projectId: "p1",
+          targetKind: "task_report",
+          targetKey: "t-fuzzy",
+          targetTitle: "Fuzzy Report",
+          sourceTaskId: "t-fuzzy",
+          kind: "issue",
+          status: "open",
+          anchor: {
+            sectionKey: "outcome",
+            sectionLabel: "确定性门禁与验收证据",
+            quoteText: "二阶段冷却 4.5s 是否缩短至 3.2s",
+          },
+          commentMd: "建议缩短到 3.2s",
+          authorName: "林策",
+          conversionId: null,
+          resolvedAt: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ];
+      function FuzzyHarness() {
+        const containerRef = useRef<HTMLDivElement | null>(null);
+        return (
+          <div ref={containerRef} className="relative">
+            <section
+              data-annotation-section-key="outcome"
+              data-annotation-section-label="确定性门禁与验收证据"
+            >
+              <h2>确定性门禁与验收证据</h2>
+              <p>需确认 Boss 二阶段技能冷却 4.5s 是否缩短至 3.2s</p>
+            </section>
+            <ReportInlineAnnotationLayer
+              containerRef={containerRef}
+              active
+              controller={{
+                annotations,
+                conversions: [],
+                loading: false,
+                error: null,
+                clearError: vi.fn(),
+                reload: vi.fn().mockResolvedValue(undefined),
+                createAnnotation: vi.fn().mockResolvedValue(null),
+                updateAnnotation: vi.fn().mockResolvedValue(null),
+                deleteAnnotation: vi.fn().mockResolvedValue(false),
+                convertAnnotations: vi.fn().mockResolvedValue(null),
+              }}
+            />
+          </div>
+        );
+      }
+
+      render(<FuzzyHarness />);
+      expect(await screen.findByTestId("annotation-margin-pin-ann-fuzzy-1")).toBeInTheDocument();
+      expect(screen.getByTestId("annotation-quote-underline-ann-fuzzy-1")).toBeInTheDocument();
     } finally {
       if (originalGetBoundingClientRect) {
         Object.defineProperty(

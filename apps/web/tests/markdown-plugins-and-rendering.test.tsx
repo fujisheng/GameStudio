@@ -865,6 +865,22 @@ describe("6. Wiki View & Settings Center Integration", () => {
     const codeCard = container.querySelector('[data-testid="markdown-code-block"]');
     expect(codeCard?.getAttribute("data-language")).toBe("csharp");
     expect(codeCard?.textContent).toContain("Assets/Scripts/PlayerMotor.cs");
+    expect(codeCard?.querySelector(".gs-terminal-header")?.textContent).toContain("C#");
+    expect(codeCard?.querySelector(".gs-terminal-header")?.textContent).not.toContain("CSHARP");
+  });
+
+  it("maps standalone PASS table cells to 通过 and preserves data-align attributes", () => {
+    const md = [
+      "| 模块 | 预算 (ms) | 当前实测 (ms) | 达标 |",
+      "| :--- | ---: | ---: | :--- |",
+      "| 敌兵 AI | 2.4 | 1.9 | PASS |",
+    ].join("\n");
+
+    const { container } = render(<MarkdownContent content={md} />);
+    const tds = Array.from(container.querySelectorAll("td"));
+    expect(tds[2]?.getAttribute("data-align")).toBe("right");
+    expect(tds[3]?.getAttribute("data-align")).toBe("left");
+    expect(tds[3]?.textContent?.trim()).toBe("通过");
   });
 
   it("validates plugin metadata via @gamestudio/protocol Zod schema on register and preserves DOM node identity on inline context re-renders", () => {
