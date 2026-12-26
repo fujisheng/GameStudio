@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import { api, type ProjectKnowledgeListing, type ProjectTaskReportsResponse } from "../src/lib/api";
 
 const mockSetSelectedKnowledgePath = vi.fn();
@@ -13,19 +15,24 @@ const mockOpenKnowledgeDoc = vi.fn();
 const mockOpenTaskReport = vi.fn();
 const mockSetSelectedTaskReportId = vi.fn();
 
+const mockStudioState = {
+  selectedKnowledgePath: null as string | null,
+  setSelectedKnowledgePath: mockSetSelectedKnowledgePath,
+  setProjectKnowledgeCount: mockSetProjectKnowledgeCount,
+  openExecutionDrawer: mockOpenExecutionDrawer,
+  openProjectView: mockOpenProjectView,
+  openKnowledgeDoc: mockOpenKnowledgeDoc,
+  openTaskReport: mockOpenTaskReport,
+  selectedTaskReportId: null as string | null,
+  setSelectedTaskReportId: mockSetSelectedTaskReportId,
+  activeTab: "chat",
+  projectViewMode: "reports",
+  dispatchVersionByProject: {},
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedKnowledgePath: null,
-    setSelectedKnowledgePath: mockSetSelectedKnowledgePath,
-    setProjectKnowledgeCount: mockSetProjectKnowledgeCount,
-    openExecutionDrawer: mockOpenExecutionDrawer,
-    openProjectView: mockOpenProjectView,
-    openKnowledgeDoc: mockOpenKnowledgeDoc,
-    openTaskReport: mockOpenTaskReport,
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: mockSetSelectedTaskReportId,
-    dispatchVersionByProject: {},
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 const MOCK_WIKI_LISTING: ProjectKnowledgeListing = {
@@ -276,6 +283,9 @@ const MOCK_REPORTS_RESPONSE: ProjectTaskReportsResponse = {
 describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetDocsCol2StoreForTest();
+    mockStudioState.activeTab = "chat";
+    mockStudioState.projectViewMode = "reports";
     vi.clearAllMocks();
     vi.spyOn(api, "getProjectKnowledge").mockResolvedValue(MOCK_WIKI_LISTING);
     vi.spyOn(api, "getProjectKnowledgeFile").mockResolvedValue({
@@ -346,7 +356,10 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
   it("2. renders Project Task Reports Rollup, per-task 5-dimension structured report, editor save, and legacy process archive", async () => {
     const user = userEvent.setup();
     render(
-      <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
+      </div>,
     );
 
     // Default view shows Project Rollup summary
@@ -356,7 +369,7 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
     expect(rollup).toHaveTextContent("双轨知识分层架构");
 
     // Click into a task report to inspect all 5 structured dimensions
-    const taskItems = await screen.findAllByTestId("task-report-item");
+    const taskItems = await screen.findAllByTestId("col2-docs-report-item");
     await user.click(taskItems[0]!);
 
     const detail = await screen.findByTestId("task-report-detail-view");
@@ -388,7 +401,7 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
     });
 
     // Click legacy unlinked process artifact to read inline & promote
-    const legacySection = screen.getByTestId("task-reports-legacy-artifacts");
+    const legacySection = screen.getByTestId("col2-docs-group-archives");
     await user.click(within(legacySection).getByText("旧项目迭代记录"));
     const legacyView = await screen.findByTestId("legacy-process-artifact-view");
     expect(legacyView).toHaveTextContent("docs/reports/legacy-sprint-notes.md");

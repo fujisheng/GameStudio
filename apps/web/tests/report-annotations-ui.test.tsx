@@ -30,6 +30,8 @@ vi.mock("../src/lib/store", () => ({
 import { useRef } from "react";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
 import { ReportInlineAnnotationLayer } from "../src/components/ReportInlineAnnotationLayer";
@@ -264,7 +266,10 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDocsCol2StoreForTest();
     setupDefaultStudioMock();
+    mockStudioState.activeTab = "chat";
+    mockStudioState.projectViewMode = "reports";
   });
 
   afterEach(() => {
@@ -528,13 +533,16 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     restoreRangeGeometry = mockRangeGeometry(makeDomRect(120, 200, 180, 18));
 
     render(
-      <ProjectTaskReportsView
-        projectId={report.projectId}
-        projectName="批注演示项目"
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId={report.projectId} project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView
+          projectId={report.projectId}
+          projectName="批注演示项目"
+        />
+      </div>,
     );
 
-    const taskItem = await screen.findByTestId("task-report-item");
+    const taskItem = await screen.findByTestId("col2-docs-report-item");
     await user.click(taskItem);
     const detailArticle = await screen.findByTestId("task-report-detail-view");
 
@@ -798,13 +806,16 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     restoreRangeGeometry = mockRangeGeometry(makeDomRect(100, 180, 150, 18));
 
     render(
-      <ProjectTaskReportsView
-        projectId="proj-ann-1"
-        projectName="批注演示项目"
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-ann-1" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView
+          projectId="proj-ann-1"
+          projectName="批注演示项目"
+        />
+      </div>,
     );
 
-    const legacySec = await screen.findByTestId("task-reports-legacy-artifacts");
+    const legacySec = await screen.findByTestId("col2-docs-group-archives");
     const legacyRow = within(legacySec)
       .getByText("历史商业化变现调研报告")
       .closest("button") as HTMLElement;
@@ -968,16 +979,20 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
     restoreRangeGeometry = mockRangeGeometry(makeDomRect(80, 160, 140, 18));
 
+    mockStudioState.projectViewMode = "knowledge";
     render(
-      <ProjectKnowledgeBaseView
-        projectId="proj-ann-1"
-        projectName="批注演示项目"
-      />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-ann-1" project={null} onCollapse={vi.fn()} />
+        <ProjectKnowledgeBaseView
+          projectId="proj-ann-1"
+          projectName="批注演示项目"
+        />
+      </div>,
     );
 
     const viewer = await screen.findByTestId("kb-doc-viewer");
-    // 左侧 Wiki 文档卡片右键可直接引用到总控对话
-    const kbItem = await screen.findByTestId("kb-doc-item");
+    // 左侧 Col 2 Wiki 文档卡片右键可直接引用到总控对话
+    const kbItem = await screen.findByTestId("col2-docs-wiki-item");
     fireEvent.contextMenu(kbItem, { clientX: 140, clientY: 200 });
     const kbMenu = await screen.findByTestId("quote-context-menu");
     expect(within(kbMenu).queryByTestId("context-menu-action-annotate")).toBeNull();

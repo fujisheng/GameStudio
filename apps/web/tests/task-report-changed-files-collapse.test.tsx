@@ -5,6 +5,8 @@ import type { TaskReportDiffFileSummary } from "@gamestudio/protocol";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
+import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
+import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import { formatReportShortRef } from "../src/lib/task-report-presentation";
 import {
   api,
@@ -16,29 +18,34 @@ const mockSetSelectedTaskReportId = vi.fn();
 const mockOpenExecutionDrawer = vi.fn();
 const mockOpenReportFileDiff = vi.fn();
 
+const mockStudioState = {
+  selectedTaskReportId: null as string | null,
+  setSelectedTaskReportId: mockSetSelectedTaskReportId,
+  reportsMobilePane: "list",
+  setReportsMobilePane: vi.fn(),
+  reportsNavNonce: 0,
+  enterMobileSubPane: vi.fn(),
+  exitMobileSubPane: vi.fn(),
+  openKnowledgeDoc: vi.fn(),
+  openExecutionDrawer: mockOpenExecutionDrawer,
+  openReportFileDiff: mockOpenReportFileDiff,
+  executionDrawerOpen: false,
+  selectedExecutionJobId: null,
+  selectedExecutionDiffFilePath: null,
+  openWorkerLiveSession: vi.fn(),
+  openProjectView: vi.fn(),
+  activeTab: "chat",
+  projectViewMode: "reports",
+  dispatchVersionByProject: {},
+  reportProjectSubviewSignals: vi.fn(),
+  reportCompletedJobsSnapshot: vi.fn(),
+  isCompletedJobUnread: () => false,
+  markCompletedJobSeen: vi.fn(),
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: mockSetSelectedTaskReportId,
-    reportsMobilePane: "list",
-    setReportsMobilePane: vi.fn(),
-    reportsNavNonce: 0,
-    enterMobileSubPane: vi.fn(),
-    exitMobileSubPane: vi.fn(),
-    openKnowledgeDoc: vi.fn(),
-    openExecutionDrawer: mockOpenExecutionDrawer,
-    openReportFileDiff: mockOpenReportFileDiff,
-    executionDrawerOpen: false,
-    selectedExecutionJobId: null,
-    selectedExecutionDiffFilePath: null,
-    openWorkerLiveSession: vi.fn(),
-    openProjectView: vi.fn(),
-    dispatchVersionByProject: {},
-    reportProjectSubviewSignals: vi.fn(),
-    reportCompletedJobsSnapshot: vi.fn(),
-    isCompletedJobUnread: () => false,
-    markCompletedJobSeen: vi.fn(),
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 function makeDiffFiles(count: number, prefix = "src/module"): TaskReportDiffFileSummary[] {
@@ -122,6 +129,7 @@ function makeTaskReport(
 describe("TaskReportChangedFilesList quiet compact behavior", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetDocsCol2StoreForTest();
     vi.clearAllMocks();
   });
 
@@ -268,11 +276,14 @@ describe("TaskReportChangedFilesList quiet compact behavior", () => {
     }));
 
     render(
-      <ProjectTaskReportsView projectId="proj-collapse" projectName="CollapseDemo" />,
+      <div className="flex">
+        <DocsCol2Panel projectId="proj-collapse" project={null} onCollapse={vi.fn()} />
+        <ProjectTaskReportsView projectId="proj-collapse" projectName="CollapseDemo" />
+      </div>,
     );
 
-    const listScroll = await screen.findByTestId("task-reports-list-scroll");
-    await user.click(within(listScroll).getByText("大规模重构报告一"));
+    const listGroup = await screen.findByTestId("col2-docs-group-reports");
+    await user.click(await within(listGroup).findByText("大规模重构报告一"));
 
     const detail1 = await screen.findByTestId("task-report-detail-view");
     const toggle1 = await within(detail1).findByTestId("report-changed-files-toggle");
@@ -287,7 +298,7 @@ describe("TaskReportChangedFilesList quiet compact behavior", () => {
     expect(expandRest).toHaveTextContent("仅显示前 5 个文件");
 
     // Switch to report 2 -> resets cleanly with all 4 files visible
-    await user.click(within(listScroll).getByText("补充优化报告二"));
+    await user.click(within(listGroup).getByText("补充优化报告二"));
     const detail2 = await screen.findByTestId("task-report-detail-view");
     const toggle2 = await within(detail2).findByTestId("report-changed-files-toggle");
     expect(toggle2).toHaveAttribute("aria-expanded", "true");
