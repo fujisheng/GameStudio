@@ -277,8 +277,8 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
       "连接器",
       "通知中心",
       "全部项目总览",
-      "工作室工具",
-      "我的与设置",
+      "全部项目与工作室",
+      "设置与模型矩阵",
     ]);
 
     const notifItem = within(pop).getByTestId("mobile-more-item-notifications");

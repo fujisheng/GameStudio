@@ -45,7 +45,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     label: "工具",
     items: [
       { id: "browser", label: "内置浏览器", icon: "globe" },
-      { id: "trace", label: "协作轨迹", icon: "network" },
+      { id: "trace", label: "协作轨迹", icon: "activity" },
       { id: "connectors", label: "连接器", icon: "link" },
       { id: "notifications", label: "通知中心", icon: "bell", isNotification: true },
     ],
@@ -55,8 +55,8 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     label: "全局与账户",
     items: [
       { id: "overview", label: "全部项目总览", icon: "grid-overview" },
-      { id: "studio_pages", label: "工作室工具", icon: "wrench" },
-      { id: "settings", label: "我的与设置", icon: "settings" },
+      { id: "studio_pages", label: "全部项目与工作室", icon: "layers" },
+      { id: "settings", label: "设置与模型矩阵", icon: "settings" },
     ],
   },
 ];
@@ -71,10 +71,10 @@ export interface MobileMorePopoverProps {
 }
 
 /**
- * Unified UI v3 移动端「更多」3 分组锚定浮层菜单（宽 224px）：
+ * Unified UI v3 / 3+1 移动端「更多」3 分组锚定浮层菜单（宽 224px）：
  * ① 当前项目（任务报告 / Wiki 文档 / 团队与能力）
- * ② 工具（内置浏览器 / 协作轨迹 / 连接器 / 通知中心［仅 6px 未读圆点］）
- * ③ 全局与账户（全部项目总览 / 工作室工具 / 我的与设置）
+ * ② 工具（内置浏览器［无 desktopOnly 限制］ / 协作轨迹 / 连接器 / 通知中心［仅 6px 未读圆点］）
+ * ③ 全局与账户（全部项目总览 / 全部项目与工作室 / 设置与模型矩阵）
  */
 export function MobileMorePopover({
   open,

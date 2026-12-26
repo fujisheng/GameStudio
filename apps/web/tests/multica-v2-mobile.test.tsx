@@ -637,7 +637,7 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     const buttons = within(bar).getAllByRole("button");
     expect(buttons.map((b) => b.textContent?.replace(/99\+|\d+/g, "").trim())).toEqual([
       "收件箱",
-      "看板",
+      "工作",
       "会话",
       "预览",
       "更多",
@@ -666,8 +666,8 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
       "连接器",
       "通知中心",
       "全部项目总览",
-      "工作室工具",
-      "我的与设置",
+      "全部项目与工作室",
+      "设置与模型矩阵",
     ]);
 
     await user.click(within(pop).getByTestId("mobile-more-item-wiki"));
