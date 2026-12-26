@@ -131,7 +131,7 @@ export function WorkItemCreateModal({
     >
       <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[var(--gs-text-secondary)]">
+            <label className="mb-1 block text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
               标题
             </label>
             <input
@@ -140,7 +140,7 @@ export function WorkItemCreateModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="例如：完成 Boss 三阶段血条 UI 稿"
-              className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-sm text-[var(--gs-text)] outline-none focus:border-[var(--gs-accent)]"
+              className="gs-input w-full rounded-[7px] px-3 py-2 text-sm text-[var(--foreground,var(--gs-text))] outline-none"
             />
           </div>
 
@@ -264,13 +264,13 @@ export function WorkItemCreateModal({
           </div>
 
           {error && (
-            <div className="rounded-lg bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
+            <div className="rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-danger))]">
               {error}
             </div>
           )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            <Button variant="secondary" size="md" onClick={onClose}>
+            <Button variant="ghost" size="md" onClick={onClose}>
               取消
             </Button>
             <Button variant="primary" size="md" type="submit" loading={submitting}>

@@ -76,10 +76,14 @@ import { useStudio } from "../lib/store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { computeTaskReportsSignature } from "../lib/sidebar-unread";
 import {
+  formatRelativeReportTime,
+  formatReportShortRef,
   getReportDimensionLabel,
   getReportTypeIcon,
   getTaskReportTypeSpec,
   resolveClientReportType,
+  sanitizeReportMarkdown,
+  stripMarkdownForPreview,
 } from "../lib/task-report-presentation";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
@@ -142,21 +146,31 @@ const SORT_CYCLE_ORDER: ReadonlyArray<ReportsSortKey> = [
 ];
 
 const SOURCE_META: Readonly<
-  Record<TaskReportSource, { label: string; badgeClass: string }>
+  Record<TaskReportSource, { label: string }>
 > = {
   structured: {
     label: "结构化提交",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   manual: {
     label: "人工修订",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
   synthesized: {
     label: "自动合成",
-    badgeClass: "gs-badge gs-badge-neutral",
   },
 };
+
+function getRollupQaBadgeTextClass(label: string): string {
+  if (/拦截|退回|hard\s*fail|失败/i.test(label)) {
+    return "text-[var(--destructive,var(--gs-danger))]";
+  }
+  if (/有条件|警告|p1|待处理/i.test(label)) {
+    return "text-[var(--warning,var(--gs-warning))]";
+  }
+  if (/通过|已修复|达标/i.test(label)) {
+    return "text-[var(--success,var(--gs-success))]";
+  }
+  return "text-[var(--muted-foreground,var(--gs-text-muted))]";
+}
 
 const EXCLUSION_REASON_LABELS: Readonly<
   Record<KnowledgeExclusionReason, string>
@@ -199,6 +213,11 @@ function formatDurationMs(ms: number | null): string {
   const sec = Math.round(ms / 1000);
   if (sec < 60) return `${sec}s`;
   const min = Math.floor(sec / 60);
+  if (min >= 60) {
+    const h = Math.floor(min / 60);
+    const remM = min % 60;
+    return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
+  }
   const rem = sec % 60;
   return rem > 0 ? `${min}m ${rem}s` : `${min}m`;
 }
@@ -269,6 +288,14 @@ export function ProjectTaskReportsView({
   const reportsReqSeqRef = useRef(0);
   const countsReqSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
+  const [lastSelectedDiffFile, setLastSelectedDiffFile] = useState<{
+    taskId: string;
+    filePath: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setLastSelectedDiffFile(null);
+  }, [projectId]);
   const [error, setError] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
@@ -889,12 +916,27 @@ export function ProjectTaskReportsView({
     );
   }, [activeReport, diffManifest]);
 
-  const activeDiffFilePath =
+  const liveDiffFilePath =
     executionDrawerOpen &&
     activeReport &&
     selectedExecutionJobId === activeReport.taskId
       ? (selectedExecutionDiffFilePath ?? null)
       : null;
+
+  useEffect(() => {
+    if (liveDiffFilePath && activeReport?.taskId) {
+      setLastSelectedDiffFile({
+        taskId: activeReport.taskId,
+        filePath: liveDiffFilePath,
+      });
+    }
+  }, [activeReport?.taskId, liveDiffFilePath]);
+
+  const activeDiffFilePath =
+    liveDiffFilePath ??
+    (activeReport && lastSelectedDiffFile?.taskId === activeReport.taskId
+      ? lastSelectedDiffFile.filePath
+      : null);
 
   const handleOpenReportInRightDock = useCallback(
     (taskId: string, title?: string) => {
@@ -935,6 +977,10 @@ export function ProjectTaskReportsView({
   const handleOpenChangedFileDiff = useCallback(
     (file: TaskReportDiffFileSummary) => {
       if (!activeReport) return;
+      setLastSelectedDiffFile({
+        taskId: activeReport.taskId,
+        filePath: file.path,
+      });
       if (typeof openReportFileDiff === "function") {
         openReportFileDiff(activeReport.taskId, file.path, projectId);
       } else if (typeof openRightDockPane === "function") {
@@ -1198,7 +1244,7 @@ export function ProjectTaskReportsView({
   const handleOpenReportImage = (idx: number) => {
     const item = reportImageLightboxItems[idx];
     if (!item) return;
-    if (isLgDesktop && typeof openRightDockPane === "function") {
+    if (typeof openRightDockPane === "function") {
       openRightDockPane({
         kind: "image_viewer",
         singletonKey: `image:${item.sourcePath ?? item.id}`,
@@ -1676,7 +1722,7 @@ export function ProjectTaskReportsView({
     if (reportTypeFilter !== "all") {
       parts.push(getTaskReportTypeSpec(reportTypeFilter).shortLabel);
     }
-    return parts.length > 0 ? parts.join(" · ") : "全部来源";
+    return parts.length > 0 ? parts.join(" · ") : "筛选";
   }, [reportTypeFilter, sourceFilter, statusFilter]);
   const hasRightDockUtilityCluster = (() => {
     try {
@@ -1918,7 +1964,7 @@ export function ProjectTaskReportsView({
               {activeTargetOpenAnnotationCount > 0 && (
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="md"
                   testId="reports-header-convert-btn"
                   onClick={() => {
                     const firstOpen =
@@ -1970,7 +2016,7 @@ export function ProjectTaskReportsView({
               {activeTargetOpenAnnotationCount > 0 && (
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="md"
                   testId="reports-header-convert-btn"
                   onClick={() => {
                     const firstOpen =
@@ -2004,62 +2050,50 @@ export function ProjectTaskReportsView({
         }`}
       >
         <div className="gs-wiki-header gs-v2-rw-aside-header shrink-0 px-3 pt-2.5 pb-2 lg:px-3 lg:pt-3 lg:pb-2 flex flex-col gap-2 min-w-0">
-          {/* 第 1 行：标题 + 计数 + 极简圆形刷新按钮 */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <h1 className="shrink-0 text-[12px] font-semibold tracking-tight text-[var(--muted-foreground,var(--gs-text-muted))]">
-                任务报告
-              </h1>
-              <span className="min-w-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] tabular-nums truncate">
-                {reports.length}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <IconActionButton
-                testId="reports-aside-refresh-btn"
+          {/* 第 1 行：单行带 / 键帽提示搜索框 + 行内刷新 */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
+              <StudioIcon
+                name="search"
                 size="sm"
-                icon="refresh"
-                label="刷新列表"
-                loading={loading}
-                onClick={() => void loadReports({ showLoading: true })}
+                tone="muted"
+                className="pointer-events-none absolute left-2.5"
               />
+              <input
+                ref={searchInputRef}
+                type="text"
+                data-testid="task-reports-search-input"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜索报告、决策或技术选型…"
+                className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+              />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setQuery("")}
+                  className="gs-icon-btn absolute right-1.5 inline-flex h-[24px] w-[24px] items-center justify-center rounded gs-text-muted"
+                >
+                  <StudioIcon name="close" size="xs" />
+                </button>
+              ) : (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[11px] gs-text-muted"
+                >
+                  /
+                </kbd>
+              )}
             </div>
-          </div>
-
-          {/* 第 2 行：单行带 / 键帽提示搜索框 */}
-          <div className="gs-wiki-search-shell relative flex w-full min-w-0 items-center rounded-lg">
-            <StudioIcon
-              name="search"
+            <IconActionButton
+              testId="reports-aside-refresh-btn"
               size="sm"
-              tone="muted"
-              className="pointer-events-none absolute left-2.5"
+              icon="refresh"
+              label="刷新列表"
+              loading={loading}
+              onClick={() => void loadReports({ showLoading: true })}
             />
-            <input
-              ref={searchInputRef}
-              type="text"
-              data-testid="task-reports-search-input"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索报告、决策或技术选型…"
-              className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
-            />
-            {query ? (
-              <button
-                type="button"
-                aria-label="清空搜索"
-                onClick={() => setQuery("")}
-                className="gs-icon-btn absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded gs-text-muted"
-              >
-                <StudioIcon name="close" size="xs" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[11px] gs-text-muted"
-              >
-                /
-              </kbd>
-            )}
           </div>
 
           {/* 第 3 行：零边框纯文字筛选/排序行 */}
@@ -2160,7 +2194,7 @@ export function ProjectTaskReportsView({
                   data-testid="task-reports-retry-button"
                   disabled={loading}
                   onClick={() => void loadReports({ showLoading: true })}
-                  className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  className="gs-btn-ghost shrink-0 h-[28px] rounded-[6px] border-0 px-2.5 text-[11px] font-medium disabled:opacity-50"
                 >
                   重试
                 </button>
@@ -2200,7 +2234,9 @@ export function ProjectTaskReportsView({
             >
               <div className="gs-wiki-section-header">
                 <span className="gs-section-label min-w-0 truncate">创意报告</span>
-                <span className="gs-wiki-count-badge">{creativePlans.length}</span>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))] shrink-0">
+                  {creativePlans.length}
+                </span>
               </div>
               <div className="gs-wiki-doc-list">
                 {creativePlans.map((plan) => {
@@ -2270,7 +2306,9 @@ export function ProjectTaskReportsView({
           <section className="flex flex-col gap-1 min-w-0 shrink-0">
             <div className="gs-wiki-section-header">
               <span className="gs-section-label min-w-0 truncate">各任务报告明细</span>
-              <span className="gs-wiki-count-badge">{filteredReports.length}</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))] shrink-0">
+                {filteredReports.length}
+              </span>
             </div>
 
             {loading && reports.length === 0 ? (
@@ -2312,10 +2350,18 @@ export function ProjectTaskReportsView({
                     }) ??
                       false);
                   const statusMeta = getStatusMeta(rep.status, unreadCompletion);
-                  const sourceMeta = SOURCE_META[rep.source];
                   const { reportType } = resolveClientReportType(rep);
                   const typeSpec = getTaskReportTypeSpec(reportType);
                   const typeIcon = getReportTypeIcon(reportType);
+                  const openAnnCount =
+                    annotationCountsMap[
+                      makeAnnotationCountKey("task_report", rep.taskId)
+                    ]?.openCount ?? 0;
+                  const shortRef = formatReportShortRef(rep.taskId);
+                  const relativeTime = formatRelativeReportTime(
+                    rep.updatedAt || rep.finishedAt || rep.createdAt,
+                  );
+                  const ownerLabel = rep.roleLabel || typeSpec.shortLabel;
                   const listCardId = `report:${rep.taskId}`;
                   const contextSelected = selectedCardId === listCardId;
                   return (
@@ -2334,12 +2380,12 @@ export function ProjectTaskReportsView({
                         handleOpenReportItemContextMenu(e, rep)
                       }
                       title={rep.title}
-                      className={`gs-wiki-doc-row gs-no-press shrink-0 w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1.5 ${
+                      className={`gs-wiki-doc-row gs-no-press shrink-0 w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1 ${
                         contextSelected ? "gs-quote-card-selected" : ""
                       }`}
                     >
-                      <div className="flex w-full items-center justify-between gap-2 min-w-0">
-                        <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2 text-[13px]">
+                      <div className="flex w-full items-start gap-2 min-w-0">
+                        <span className="mt-[3px] shrink-0 flex items-center">
                           {rep.status === "done" && !unreadCompletion ? (
                             <StudioIcon name={typeIcon} size="xs" tone="muted" className="shrink-0" />
                           ) : (
@@ -2348,51 +2394,43 @@ export function ProjectTaskReportsView({
                               showQuietIcon
                             />
                           )}
-                          <span
-                            title={rep.title}
-                            className={`min-w-0 flex-1 truncate ${
-                              selected ? "font-semibold" : "font-medium"
-                            }`}
-                          >
-                            {rep.title}
-                          </span>
+                        </span>
+                        <span
+                          title={rep.title}
+                          className={`min-w-0 flex-1 line-clamp-2 text-[13px] leading-[18px] break-words ${
+                            selected ? "font-semibold" : "font-medium"
+                          }`}
+                        >
+                          {rep.title}
                         </span>
                       </div>
                       <div className="flex w-full items-center justify-between gap-2 min-w-0 text-[11px] gs-text-muted pl-[18px]">
                         <span className="min-w-0 flex-1 inline-flex items-center gap-1 overflow-hidden">
-                          <span title={typeSpec.label} className="shrink-0">
-                            {typeSpec.shortLabel}
+                          <span className="shrink-0 font-mono tabular-nums">
+                            {shortRef}
                           </span>
                           <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
-                          <span title={sourceMeta.label} className="min-w-0 truncate">
-                            {SOURCE_SHORT_LABELS[rep.source]}
+                          <span title={ownerLabel} className="min-w-0 truncate">
+                            {ownerLabel}
                           </span>
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
-                          {(annotationCountsMap[
-                            makeAnnotationCountKey("task_report", rep.taskId)
-                          ]?.openCount ?? 0) > 0 && (
-                            <span
-                              title="待处理批注数"
-                              className="inline-flex items-center gap-0.5 gs-status-text-warning font-sans"
-                            >
-                              <StudioIcon name="annotate" size="xs" className="shrink-0" />
-                              {
-                                annotationCountsMap[
-                                  makeAnnotationCountKey(
-                                    "task_report",
-                                    rep.taskId,
-                                  )
-                                ]!.openCount
-                              }
-                            </span>
+                          {relativeTime && (
+                            <>
+                              <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+                              <span className="shrink-0 tabular-nums">
+                                {relativeTime}
+                              </span>
+                            </>
                           )}
-                          <span
-                            title={`${typeSpec.label}完整度 ${rep.completeness.score}/${rep.completeness.total}`}
-                          >
-                            {rep.completeness.score}/{rep.completeness.total}
-                          </span>
                         </span>
+                        {openAnnCount > 0 && (
+                          <span
+                            title="待处理批注数"
+                            className="inline-flex items-center gap-0.5 shrink-0 gs-status-text-warning font-mono tabular-nums"
+                          >
+                            <StudioIcon name="annotate" size="xs" className="shrink-0" />
+                            <span>{openAnnCount}</span>
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
@@ -2412,7 +2450,7 @@ export function ProjectTaskReportsView({
                   <StudioIcon name="archive" size="xs" tone="muted" className="shrink-0" />
                   <span className="truncate">过程产物归档</span>
                 </span>
-                <span className="gs-wiki-count-badge shrink-0">
+                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))] shrink-0">
                   {unlinkedArtifacts.length}
                 </span>
               </div>
@@ -2512,14 +2550,12 @@ export function ProjectTaskReportsView({
         )}
       </aside>
 
-      {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
-      <main
-        ref={attachMainRef}
-        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
-          mobilePane === "list" ? "hidden lg:flex" : "flex"
-        }`}
-      >
-        <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b lg:hidden">
+      {/* Mobile 44px 单层阅读顶栏（固定在滚动容器外，零双顶栏） */}
+      {mobilePane === "reader" && (
+        <header
+          data-testid="mobile-top-bar"
+          className="gs-v3-mobile-report-bar lg:hidden"
+        >
           <button
             type="button"
             data-testid="reports-mobile-back-to-list"
@@ -2530,35 +2566,59 @@ export function ProjectTaskReportsView({
                 setMobilePane("list");
               }
             }}
-            className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shrink-0"
+            className="gs-v3-mobile-back-btn"
           >
-            <StudioIcon name="arrow-left" size="sm" />
-            <span>报告列表</span>
+            <StudioIcon name="chevron-left" size="sm" />
+            <span>返回</span>
           </button>
 
+          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            {target.kind === "task"
+              ? (activeReport?.title ?? "任务报告")
+              : target.kind === "legacy_artifact"
+                ? (activeLegacyArtifact?.title ?? "过程产物")
+                : target.kind === "creative_plan"
+                  ? (activeCreativePlan?.title ?? "创意报告")
+                  : "项目任务报告汇总"}
+          </span>
+
           {target.kind === "task" && activeReport ? (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="reports-mobile-annotations-btn"
+                aria-label={toggleButtonLabel}
+                title={toggleButtonLabel}
                 onClick={() => {
                   setAnnotatingArtifactPath(null);
                   setDrawerFocusAnnotationId(null);
                   setAnnotationsOpen((v) => !v);
                 }}
-                className={`${
-                  annotationsOpen && !annotatingArtifactPath
-                    ? "gs-btn-primary"
-                    : "gs-btn-ghost border"
-                } inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium`}
+                className="gs-mob-icon-btn relative"
               >
-                <StudioIcon name="edit" size="xs" />
-                <span>{toggleButtonLabel}</span>
+                <StudioIcon name="annotate" size="sm" />
+                {activeTargetOpenAnnotationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-[6px] right-[6px] h-[6px] w-[6px] rounded-full bg-[var(--warning,var(--gs-warning))]"
+                  />
+                )}
               </button>
               <MobileActionOverflowMenu
+                borderless
                 testId="reports-mobile-more-actions"
                 ariaLabel="报告更多操作"
                 items={[
+                  ...(preferredDiffFile
+                    ? [
+                        {
+                          id: "diff",
+                          label: "代码 Diff",
+                          icon: "file-diff" as const,
+                          onClick: () => handleOpenChangedFileDiff(preferredDiffFile),
+                        },
+                      ]
+                    : []),
                   {
                     id: "edit",
                     label: editing ? "编辑中" : "编辑/补充",
@@ -2592,23 +2652,29 @@ export function ProjectTaskReportsView({
               />
             </div>
           ) : target.kind === "legacy_artifact" && activeLegacyArtifact ? (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0">
               <button
                 type="button"
                 data-testid="reports-mobile-annotations-btn"
+                aria-label={toggleButtonLabel}
+                title={toggleButtonLabel}
                 onClick={() => {
                   setDrawerFocusAnnotationId(null);
                   setAnnotationsOpen((v) => !v);
                 }}
-                className={`${
-                  annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
-                } inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium`}
+                className="gs-mob-icon-btn relative"
               >
-                <StudioIcon name="edit" size="xs" />
-                <span>{toggleButtonLabel}</span>
+                <StudioIcon name="annotate" size="sm" />
+                {activeTargetOpenAnnotationCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-[6px] right-[6px] h-[6px] w-[6px] rounded-full bg-[var(--warning,var(--gs-warning))]"
+                  />
+                )}
               </button>
               {activeLegacyArtifact.kind === "markdown" && (
                 <MobileActionOverflowMenu
+                  borderless
                   testId="reports-mobile-more-actions"
                   ariaLabel="产物更多操作"
                   items={[
@@ -2630,13 +2696,22 @@ export function ProjectTaskReportsView({
               )}
             </div>
           ) : null}
-        </div>
+        </header>
+      )}
+
+      {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
+      <main
+        ref={attachMainRef}
+        className={`gs-split-main gs-v2-rw-reader flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-8 sm:py-7 ${
+          mobilePane === "list" ? "hidden lg:flex" : "flex"
+        }`}
+      >
 
         {/* ============ 视图 A：项目级任务报告汇总 ============ */}
         {target.kind === "rollup" && (
           <div
             data-testid="task-reports-rollup-view"
-            className="mx-auto w-full max-w-[920px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 gs-view-enter"
+            className="mx-auto w-full max-w-[760px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 gs-view-enter"
           >
             <header className="flex flex-wrap items-start justify-between gap-3 lg:gap-4 border-b border-[var(--gs-wiki-hairline)] pb-3.5 lg:pb-4 min-w-0">
               <div className="flex flex-col gap-1 min-w-0 flex-1 max-w-full">
@@ -2748,7 +2823,7 @@ export function ProjectTaskReportsView({
                         }`}
                       >
                       <div className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {getTaskReportTypeSpec(item.reportType).shortLabel}
                         </span>
                         <button
@@ -2766,8 +2841,8 @@ export function ProjectTaskReportsView({
                       <div className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
                         {item.taskTitle}
                       </div>
-                      <p className="text-xs gs-text-secondary break-words [overflow-wrap:anywhere]">
-                        {item.summary}
+                      <p className="text-xs gs-text-secondary break-words [overflow-wrap:anywhere] line-clamp-2">
+                        {stripMarkdownForPreview(item.summary)}
                       </p>
                     </div>
                     );
@@ -2788,7 +2863,7 @@ export function ProjectTaskReportsView({
                     {summary!.recentDesignAndResearchHighlights!.length} 条结论
                   </span>
                 </div>
-                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary!.recentDesignAndResearchHighlights!.map((item) => {
                     const cardKey = `summary-design:${item.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2806,13 +2881,13 @@ export function ProjectTaskReportsView({
                             headerLabel: "近期策划与调研结论",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                          <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {getTaskReportTypeSpec(item.reportType).shortLabel}
                           </span>
                           <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
@@ -2831,12 +2906,12 @@ export function ProjectTaskReportsView({
                           查看详情 →
                         </button>
                       </div>
-                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
-                        {item.headline}
+                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere] line-clamp-2">
+                        {stripMarkdownForPreview(item.headline)}
                       </p>
                       {item.detail && (
-                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
-                          {item.detail}
+                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere] line-clamp-2">
+                          {stripMarkdownForPreview(item.detail)}
                         </p>
                       )}
                     </div>
@@ -2855,7 +2930,7 @@ export function ProjectTaskReportsView({
                     <span>近期 QA 验收与排错动态</span>
                   </h3>
                 </div>
-                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary!.recentQaAndBugfixHighlights!.map((item) => {
                     const cardKey = `summary-qa:${item.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2873,13 +2948,13 @@ export function ProjectTaskReportsView({
                             headerLabel: "近期 QA 验收与排错动态",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
+                          <span className={`shrink-0 text-[11px] font-semibold ${getRollupQaBadgeTextClass(item.badgeLabel)}`}>
                             {item.badgeLabel}
                           </span>
                           <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
@@ -2898,12 +2973,12 @@ export function ProjectTaskReportsView({
                           查看详情 →
                         </button>
                       </div>
-                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
-                        {item.headline}
+                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere] line-clamp-2">
+                        {stripMarkdownForPreview(item.headline)}
                       </p>
                       {item.detail && (
-                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
-                          {item.detail}
+                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere] line-clamp-2">
+                          {stripMarkdownForPreview(item.detail)}
                         </p>
                       )}
                     </div>
@@ -2929,7 +3004,7 @@ export function ProjectTaskReportsView({
                   暂无结构化决策记录。
                 </p>
               ) : (
-                <div className="gs-doc-entry-list flex flex-col gap-3">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary.recentDecisions.map((d, idx) => {
                     const cardKey = `summary-decision:${d.taskId}:${idx}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -2947,7 +3022,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "关键决策与取舍",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -2956,7 +3031,7 @@ export function ProjectTaskReportsView({
                           <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                             {d.title}
                           </span>
-                          <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[11px]">
+                          <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                             {OWNER_LABEL_MAP[d.owner] ?? d.owner}
                           </span>
                         </div>
@@ -3022,7 +3097,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "技术方案与选型",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable border-t border-[var(--border,var(--gs-hairline))] pt-2.5 pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -3071,7 +3146,7 @@ export function ProjectTaskReportsView({
               {!summary || summary.architectureHighlights.length === 0 ? (
                 <p className="text-xs gs-text-muted">暂无架构设计记录。</p>
               ) : (
-                <div className="gs-doc-entry-list flex flex-col gap-3">
+                <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
                   {summary.architectureHighlights.map((ah) => {
                     const cardKey = `summary-arch:${ah.taskId}`;
                     const cardSelected = selectedCardId === cardKey;
@@ -3089,7 +3164,7 @@ export function ProjectTaskReportsView({
                             headerLabel: "整体架构设计演进",
                           })
                         }
-                        className={`gs-quote-card-selectable gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0 rounded-lg px-2 ${
+                        className={`gs-quote-card-selectable py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1.5 min-w-0 rounded-[6px] px-2 ${
                           cardSelected ? "gs-quote-card-selected" : ""
                         }`}
                       >
@@ -3137,18 +3212,22 @@ export function ProjectTaskReportsView({
               ref={articleRef}
               data-testid="task-report-detail-view"
               onContextMenu={handleOpenDetailArticleContextMenu}
-              className="relative mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 pr-0 lg:pr-10 gs-view-enter"
+              className="gs-report-annotation-scope relative mx-auto w-full max-w-[720px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-12 gs-view-enter"
             >
               {/* 头部信息与单行安静圆点元信息（主操作统一收口至顶部 48px PageHeader） */}
               <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-3.5 lg:pb-4">
-                <h2
+                <h1
+                  data-testid="task-report-title"
                   title={`任务 ID: ${activeReport.taskId}`}
-                  className="w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[20px] leading-[28px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]"
+                  className="gs-report-h1 w-full min-w-0 max-w-full break-words [overflow-wrap:anywhere]"
                 >
                   {activeReport.title}
-                </h2>
+                </h1>
 
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <div
+                  data-testid="task-report-meta-line"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
                   <span className="inline-flex items-center gap-1.5 text-[var(--foreground,var(--gs-text))]">
                     <StatusSignalIndicator
                       signal={getStatusMeta(activeReport.status).signal}
@@ -3156,7 +3235,18 @@ export function ProjectTaskReportsView({
                     />
                     <span>{getStatusMeta(activeReport.status).label}</span>
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
+                  <span className="min-w-0 truncate max-w-[160px]">
+                    {activeReport.roleLabel}
+                  </span>
+                  {(() => {
+                    const rel = formatRelativeReportTime(
+                      activeReport.updatedAt || activeReport.finishedAt || activeReport.createdAt,
+                    );
+                    if (!rel) return null;
+                    return (
+                      <span className="tabular-nums">{rel}</span>
+                    );
+                  })()}
                   <span
                     data-testid="task-report-type-badge"
                     className="inline-flex items-center gap-1"
@@ -3164,98 +3254,74 @@ export function ProjectTaskReportsView({
                     <StudioIcon name={activeTypeIcon} size="xs" />
                     <span>{activeTypeSpec.label}</span>
                   </span>
-                  <span aria-hidden="true" className="opacity-50">·</span>
-                  <span className="min-w-0 truncate max-w-[160px]">
-                    {activeReport.roleLabel}
-                  </span>
-                  {activeReport.durationMs !== null && (
-                    <>
-                      <span aria-hidden="true" className="opacity-50">·</span>
-                      <span className="tabular-nums">
-                        {formatDurationMs(activeReport.durationMs)}
-                      </span>
-                    </>
-                  )}
-                  <span aria-hidden="true" className="hidden lg:inline opacity-50">·</span>
-                  <span className="hidden lg:inline">
-                    {SOURCE_META[activeReport.source].label}
-                  </span>
-                  <span aria-hidden="true" className="hidden lg:inline opacity-50">·</span>
-                  <span className="hidden lg:inline tabular-nums">
-                    完整度 {activeReport.completeness.score}/
-                    {activeReport.completeness.total}
-                  </span>
-                  {activeReport.branchName && (
-                    <>
-                      <span aria-hidden="true" className="hidden lg:inline opacity-50">·</span>
-                      <span className="hidden lg:inline-flex min-w-0 max-w-[200px] items-center gap-1 font-mono text-[11px]">
-                        <StudioIcon name="git-branch" size="xs" className="shrink-0" />
-                        <span className="min-w-0 truncate">{activeReport.branchName}</span>
-                      </span>
-                    </>
-                  )}
-                  {activeReport.mergeCommitSha && (
-                    <>
-                      <span aria-hidden="true" className="hidden lg:inline opacity-50">·</span>
-                      <span className="hidden lg:inline font-mono text-[11px]">
-                        {activeReport.mergeCommitSha.slice(0, 8)}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <div className="lg:hidden flex flex-col gap-2 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="task-report-meta-open-task"
+                    title="在右侧栏打开关联任务会话"
+                    onClick={() =>
+                      handleOpenWorkerInRightDock(
+                        activeReport.taskId,
+                        activeReport.title,
+                      )
+                    }
+                    className="inline-flex h-[24px] items-center gap-0.5 rounded border-0 bg-transparent px-1 font-mono text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition tabular-nums"
+                  >
+                    <span>{formatReportShortRef(activeReport.taskId)}</span>
+                    <StudioIcon name="arrow-up-right" size="xs" />
+                  </button>
                   <button
                     type="button"
                     data-testid="report-mobile-meta-toggle"
                     aria-expanded={mobileMetaExpanded}
                     onClick={() => setMobileMetaExpanded((v) => !v)}
-                    className="gs-mobile-meta-disclosure inline-flex w-fit items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition"
+                    className="inline-flex h-[24px] items-center gap-1 rounded border-0 bg-transparent px-1 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition"
                   >
-                    <StudioIcon name="git-branch" size="xs" tone="muted" />
-                    <span>
-                      执行与分支信息 · 完整度 {activeReport.completeness.score}/
-                      {activeReport.completeness.total}
-                    </span>
+                    <span>技术详情</span>
                     <StudioIcon
                       name={mobileMetaExpanded ? "chevron-down" : "chevron-right"}
                       size="xs"
                       tone="muted"
                     />
                   </button>
-
-                  {mobileMetaExpanded && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 text-[11px] gs-text-muted">
-                      <span className="font-mono break-all">{activeReport.taskId}</span>
-                      <span className="min-w-0 max-w-full break-all">{activeReport.roleLabel}</span>
-                      <span>来源：{SOURCE_META[activeReport.source].label}</span>
-                      {activeReport.agentId && (
-                        <span className="font-mono min-w-0 max-w-full break-all">
-                          {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
-                        </span>
-                      )}
-                      {activeReport.durationMs !== null && (
-                        <span className="tabular-nums">
-                          耗时 {formatDurationMs(activeReport.durationMs)}
-                        </span>
-                      )}
-                      {activeReport.branchName && (
-                        <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
-                          <StudioIcon name="git-branch" size="xs" className="shrink-0" />
-                          <span className="min-w-0 break-all">{activeReport.branchName}</span>
-                        </span>
-                      )}
-                      {activeReport.mergeCommitSha && (
-                        <span className="font-mono">
-                          commit {activeReport.mergeCommitSha.slice(0, 8)}
-                        </span>
-                      )}
-                    </div>
-                  )}
                 </div>
 
+                {mobileMetaExpanded && (
+                  <div
+                    data-testid="report-meta-details"
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 border-t border-[var(--border,var(--gs-hairline))] min-w-0 text-[11px] gs-text-muted"
+                  >
+                    <span className="font-mono break-all">{activeReport.taskId}</span>
+                    <span>来源：{SOURCE_META[activeReport.source].label}</span>
+                    <span className="tabular-nums">
+                      完整度 {activeReport.completeness.score}/
+                      {activeReport.completeness.total}
+                    </span>
+                    {activeReport.agentId && (
+                      <span className="font-mono min-w-0 max-w-full break-all">
+                        {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
+                      </span>
+                    )}
+                    {activeReport.durationMs !== null && (
+                      <span className="tabular-nums">
+                        耗时 {formatDurationMs(activeReport.durationMs)}
+                      </span>
+                    )}
+                    {activeReport.branchName && (
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
+                        <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                        <span className="min-w-0 break-all">{activeReport.branchName}</span>
+                      </span>
+                    )}
+                    {activeReport.mergeCommitSha && (
+                      <span className="font-mono">
+                        commit {activeReport.mergeCommitSha.slice(0, 8)}
+                      </span>
+                    )}
+                  </div>
+                )}
+
                 {activeReport.completeness.missingSections.length > 0 && !editing && (
-                  <div className="gs-v3-compare-bar py-1 text-[12px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
+                  <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 py-1 text-[12px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
                     <span>
                       待补充维度：
                       {activeReport.completeness.missingSections
@@ -3383,7 +3449,7 @@ export function ProjectTaskReportsView({
                     }
                     onRequestConvertInDrawer={handleRequestConvertInDrawer}
                     onOpenAnnotationsDrawer={handleOpenAnnotationsDrawer}
-                    convertActionLabel="一键转总控"
+                    convertActionLabel="转总控"
                     onQuoteSelection={(anchor) =>
                       stageReportQuote(
                         buildTaskReportSelectionQuote({
@@ -3541,16 +3607,16 @@ export function ProjectTaskReportsView({
             ref={articleRef}
             data-testid="legacy-process-artifact-view"
             onContextMenu={handleOpenLegacyArticleContextMenu}
-            className="relative mx-auto w-full max-w-[840px] min-w-0 flex flex-col gap-5 pb-10 pr-0 lg:pr-10 gs-view-enter"
+            className="gs-report-annotation-scope relative mx-auto w-full max-w-[720px] min-w-0 flex flex-col gap-5 pb-12 gs-view-enter"
           >
             <header className="flex flex-col gap-2 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-4">
-              <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[20px] leading-[28px] font-semibold text-[var(--gs-text)]">
+              <h1 className="gs-report-h1 min-w-0 max-w-full break-words [overflow-wrap:anywhere]">
                 {activeLegacyArtifact.title}
-              </h2>
+              </h1>
               <span className="min-w-0 max-w-full break-all font-mono text-[12px] gs-text-muted">
                 {activeLegacyArtifact.path}
               </span>
-              <div className="gs-v3-compare-bar py-1 text-xs gs-text-secondary leading-relaxed">
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 py-1 text-xs gs-text-secondary leading-relaxed">
                 <strong className="text-[var(--gs-text-strong)]">未纳入 Wiki：</strong>
                 {activeLegacyArtifact.exclusionDetail}
               </div>
@@ -3630,8 +3696,11 @@ export function ProjectTaskReportsView({
             ) : previewArtifactKind === "markdown" ? (
               <div className="gs-doc-surface py-2">
                 <MarkdownContent
-                  content={previewArtifactContent ?? ""}
-                  className="gs-wiki-prose"
+                  content={sanitizeReportMarkdown(
+                    previewArtifactContent ?? "",
+                    activeLegacyArtifact.title,
+                  )}
+                  className="gs-report-prose"
                   context={{
                     surface: "report",
                     projectId,
@@ -3729,7 +3798,7 @@ export function ProjectTaskReportsView({
                 focusAnnotationId={drawerFocusAnnotationId}
                 onLocateAnnotation={handleLocateAnnotation}
                 onOpenCoordinatorChat={() =>
-                  openProjectView?.(projectId, "chat", {
+                  openProjectView?.(projectId, "comm", {
                     navigationMode: "drill",
                   })
                 }

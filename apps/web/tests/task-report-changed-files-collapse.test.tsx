@@ -5,6 +5,7 @@ import type { TaskReportDiffFileSummary } from "@gamestudio/protocol";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
+import { formatReportShortRef } from "../src/lib/task-report-presentation";
 import {
   api,
   type ProjectTaskReportsResponse,
@@ -118,7 +119,7 @@ function makeTaskReport(
   };
 }
 
-describe("TaskReportChangedFilesList default-collapsed behavior", () => {
+describe("TaskReportChangedFilesList quiet compact behavior", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.clearAllMocks();
@@ -128,7 +129,7 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
     vi.restoreAllMocks();
   });
 
-  it("1. renders collapsed by default with summary count/totals, toggles panel on click, and invokes onSelectFile", async () => {
+  it("1. renders up to 5 files expanded by default with totals, collapses on header toggle, and invokes onSelectFile", async () => {
     const user = userEvent.setup();
     const files = makeDiffFiles(3);
     const onSelectFile = vi.fn();
@@ -143,19 +144,11 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
     );
 
     const toggle = screen.getByTestId("report-changed-files-toggle");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveAttribute("data-open", "false");
-    expect(toggle).toHaveTextContent("关键改动文件 (3)");
-    expect(toggle).toHaveTextContent("+12");
-    expect(toggle).toHaveTextContent("-4");
-    expect(screen.queryAllByTestId("report-changed-file-item")).toHaveLength(0);
-    expect(screen.queryByTestId("report-changed-files-panel")).toBeNull();
-    expect(screen.queryByText(/未找到基线提交/)).toBeNull();
-
-    // Expand on click
-    await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveAttribute("data-open", "true");
+    expect(toggle).toHaveTextContent("改动文件 (3)");
+    expect(toggle).toHaveTextContent("+12");
+    expect(toggle).toHaveTextContent("-4");
     const panel = screen.getByTestId("report-changed-files-panel");
     expect(panel).toHaveTextContent("未找到基线提交");
     const items = within(panel).getAllByTestId("report-changed-file-item");
@@ -165,15 +158,21 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
     expect(onSelectFile).toHaveBeenCalledTimes(1);
     expect(onSelectFile).toHaveBeenCalledWith(files[1]);
 
-    // Collapse again on second click
+    // Collapse on toggle click
     await user.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveAttribute("data-open", "false");
     expect(screen.queryAllByTestId("report-changed-file-item")).toHaveLength(0);
     expect(screen.queryByTestId("report-changed-files-panel")).toBeNull();
+
+    // Expand again on second click
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("data-open", "true");
+    expect(screen.getAllByTestId("report-changed-file-item")).toHaveLength(3);
   });
 
-  it("2. resets expanded state when resetKey changes and respects defaultExpanded", async () => {
+  it("2. resets expanded state when resetKey changes and respects explicit defaultExpanded={false}", async () => {
     const user = userEvent.setup();
     const files = makeDiffFiles(2);
     const onSelectFile = vi.fn();
@@ -187,13 +186,13 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
     );
 
     const toggle = screen.getByTestId("report-changed-files-toggle");
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
 
     await user.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getAllByTestId("report-changed-file-item")).toHaveLength(2);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByTestId("report-changed-file-item")).toHaveLength(0);
 
-    // Switching resetKey resets back to collapsed
+    // Switching resetKey resets back to default (expanded)
     rerender(
       <TaskReportChangedFilesList
         files={files}
@@ -203,27 +202,27 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
     );
     expect(screen.getByTestId("report-changed-files-toggle")).toHaveAttribute(
       "aria-expanded",
-      "false",
+      "true",
     );
-    expect(screen.queryAllByTestId("report-changed-file-item")).toHaveLength(0);
+    expect(screen.getAllByTestId("report-changed-file-item")).toHaveLength(2);
 
-    // Explicit defaultExpanded renders open immediately
+    // Explicit defaultExpanded={false} renders collapsed immediately
     rerender(
       <TaskReportChangedFilesList
         files={files}
         resetKey="task-c"
-        defaultExpanded
+        defaultExpanded={false}
         onSelectFile={onSelectFile}
       />,
     );
     expect(screen.getByTestId("report-changed-files-toggle")).toHaveAttribute(
       "aria-expanded",
-      "true",
+      "false",
     );
-    expect(screen.getAllByTestId("report-changed-file-item")).toHaveLength(2);
+    expect(screen.queryAllByTestId("report-changed-file-item")).toHaveLength(0);
   });
 
-  it("3. defaults changed-files list to collapsed in ProjectTaskReportsView even with 12 files and resets when switching reports", async () => {
+  it("3. caps visible changed files to 5 by default in ProjectTaskReportsView, expands rest on click, and resets when switching reports", async () => {
     const user = userEvent.setup();
     const report1Files = makeDiffFiles(12, "apps/web/src/r1").map((f) => f.path);
     const report2Files = makeDiffFiles(4, "apps/web/src/r2").map((f) => f.path);
@@ -277,25 +276,27 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
 
     const detail1 = await screen.findByTestId("task-report-detail-view");
     const toggle1 = await within(detail1).findByTestId("report-changed-files-toggle");
-    expect(toggle1).toHaveAttribute("aria-expanded", "false");
-    expect(toggle1).toHaveTextContent("关键改动文件 (12)");
-    expect(within(detail1).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
-
-    // Expand all 12 files
-    await user.click(toggle1);
     expect(toggle1).toHaveAttribute("aria-expanded", "true");
-    expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(12);
+    expect(toggle1).toHaveTextContent("改动文件 (12)");
+    expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(5);
 
-    // Switch to report 2 -> collapsed again by default
+    const expandRest = within(detail1).getByTestId("report-changed-files-expand-rest");
+    expect(expandRest).toHaveTextContent("展开其余 7 个文件");
+    await user.click(expandRest);
+    expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(12);
+    expect(expandRest).toHaveTextContent("仅显示前 5 个文件");
+
+    // Switch to report 2 -> resets cleanly with all 4 files visible
     await user.click(within(listScroll).getByText("补充优化报告二"));
     const detail2 = await screen.findByTestId("task-report-detail-view");
     const toggle2 = await within(detail2).findByTestId("report-changed-files-toggle");
-    expect(toggle2).toHaveAttribute("aria-expanded", "false");
-    expect(toggle2).toHaveTextContent("关键改动文件 (4)");
-    expect(within(detail2).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
+    expect(toggle2).toHaveAttribute("aria-expanded", "true");
+    expect(toggle2).toHaveTextContent("改动文件 (4)");
+    expect(within(detail2).getAllByTestId("report-changed-file-item")).toHaveLength(4);
+    expect(within(detail2).queryByTestId("report-changed-files-expand-rest")).toBeNull();
   });
 
-  it("4. defaults both 2B section and implementation-dimension changedFiles to collapsed in InspectorTaskReportBody, resets on taskId switch, and preserves 1-click drawer collapse invariant", async () => {
+  it("4. keeps 2B section visible (<=5) while implementation-dimension changedFiles stay collapsed in InspectorTaskReportBody, resets on taskId switch, and preserves 1-click drawer collapse invariant", async () => {
     const user = userEvent.setup();
     const filesTaskA = makeDiffFiles(5, "src/task-a");
     const filesTaskB = makeDiffFiles(3, "src/task-b");
@@ -327,36 +328,30 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
       />,
     );
 
-    // 2B section collapsed by default
+    // 2B section shows 5 quiet rows by default
     const section2B = screen.getByTestId("drawer-report-changed-files-section");
     const mainToggle = within(section2B).getByTestId("report-changed-files-toggle");
-    expect(mainToggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(section2B).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
+    expect(mainToggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(section2B).getAllByTestId("report-changed-file-item")).toHaveLength(5);
 
-    // Implementation dimension auto-opens as first populated dimension, yet its changedFiles remain collapsed
+    // Section 2B renders TaskReportChangedFilesList; duplicate impl toggle must stay hidden when diffFiles is non-empty (P2-5)
     const dims = screen.getByTestId("drawer-structured-report-dimensions");
     expect(dims).toHaveTextContent("检查栏任务 A 实施说明");
-    const implToggle = within(dims).getByTestId("inspector-impl-changed-files-toggle");
-    expect(implToggle).toHaveAttribute("aria-expanded", "false");
-    expect(implToggle).toHaveTextContent("5");
+    expect(within(dims).queryByTestId("inspector-impl-changed-files-toggle")).toBeNull();
     expect(within(dims).queryByTestId("inspector-impl-changed-files-panel")).toBeNull();
 
     // Preserves drawer single-click collapse invariant: no button named 关闭 or 收起
     expect(within(container).queryByRole("button", { name: /关闭|收起/ })).toBeNull();
 
-    // Expand both and click a file inside implementation dimension
-    await user.click(mainToggle);
-    expect(within(section2B).getAllByTestId("report-changed-file-item")).toHaveLength(5);
-
-    await user.click(implToggle);
-    expect(implToggle).toHaveAttribute("aria-expanded", "true");
-    const implPanel = within(dims).getByTestId("inspector-impl-changed-files-panel");
-    const implFileButtons = within(implPanel).getAllByRole("button");
-    expect(implFileButtons).toHaveLength(5);
-    await user.click(implFileButtons[0]!);
+    // Clicking a file in Section 2B invokes onOpenFileDiff
+    const mainFiles = within(section2B).getAllByTestId("report-changed-file-item");
+    expect(mainFiles).toHaveLength(5);
+    await user.click(mainFiles[0]!);
     expect(onOpenFileDiff).toHaveBeenCalledTimes(1);
 
-    // Switch taskId -> both collapse toggles reset to false
+    // Collapse 2B manually, then switch taskId -> 2B resets to expanded and duplicate impl toggle stays absent
+    await user.click(mainToggle);
+    expect(mainToggle).toHaveAttribute("aria-expanded", "false");
     rerender(
       <InspectorTaskReportBody
         projectId={null}
@@ -375,12 +370,19 @@ describe("TaskReportChangedFilesList default-collapsed behavior", () => {
       within(screen.getByTestId("drawer-report-changed-files-section")).getByTestId(
         "report-changed-files-toggle",
       ),
-    ).toHaveAttribute("aria-expanded", "false");
+    ).toHaveAttribute("aria-expanded", "true");
     expect(
-      within(screen.getByTestId("drawer-structured-report-dimensions")).getByTestId(
+      within(screen.getByTestId("drawer-structured-report-dimensions")).queryByTestId(
         "inspector-impl-changed-files-toggle",
       ),
-    ).toHaveAttribute("aria-expanded", "false");
+    ).toBeNull();
     expect(screen.queryByTestId("inspector-impl-changed-files-panel")).toBeNull();
+  });
+
+  it("formatReportShortRef preserves full tail segments instead of mid-word slicing (P2-1)", () => {
+    expect(formatReportShortRef("uiv3-rep-delivery-8files")).toBe("#delivery-8files");
+    expect(formatReportShortRef("uiv3-rep-proj-alpha-delivery-8files")).toBe("#delivery-8files");
+    expect(formatReportShortRef("tkt-001")).toBe("#tkt-001");
+    expect(formatReportShortRef("12345678-1234-5678-9abc-def012345678")).toBe("#12345678");
   });
 });

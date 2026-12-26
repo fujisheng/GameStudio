@@ -67,7 +67,7 @@ export function ChatInlineQuoteComposer({
     <div
       data-testid="chat-inline-quote-composer"
       data-quote-ignore-selection="true"
-      className="gs-quote-inline-composer gs-stream-reveal mt-2 w-full rounded-xl border p-3 flex flex-col gap-2 min-w-0"
+      className="gs-stream-reveal mt-2 w-full rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 flex flex-col gap-2 min-w-0"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -88,8 +88,10 @@ export function ChatInlineQuoteComposer({
             data-testid="inline-quote-intent-task"
             data-active={intent === "task" ? "true" : "false"}
             onClick={() => setIntent("task")}
-            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
-              intent === "task" ? "gs-wiki-pill-accent" : ""
+            className={`inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
+              intent === "task"
+                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
             {taskLabel}
@@ -99,8 +101,10 @@ export function ChatInlineQuoteComposer({
             data-testid="inline-quote-intent-note"
             data-active={intent === "note" ? "true" : "false"}
             onClick={() => setIntent("note")}
-            className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium ${
-              intent === "note" ? "gs-wiki-pill-accent" : ""
+            className={`inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
+              intent === "note"
+                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
             {noteLabel}
@@ -108,7 +112,7 @@ export function ChatInlineQuoteComposer({
         </div>
       </div>
 
-      <div className="gs-annotation-quote rounded-lg px-2.5 py-1.5 text-[11px] italic line-clamp-2 break-words [overflow-wrap:anywhere]">
+      <div className="rounded-[6px] bg-[var(--surface,var(--gs-surface))] px-2.5 py-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] italic line-clamp-2 break-words [overflow-wrap:anywhere]">
         「{quote.quoteText}」
       </div>
 
@@ -139,7 +143,7 @@ export function ChatInlineQuoteComposer({
             type="button"
             data-testid="inline-quote-cancel-btn"
             onClick={onCancel}
-            className="gs-btn-ghost rounded-lg border px-2 py-1 text-[11px] font-medium"
+            className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium"
           >
             取消
           </button>
@@ -147,7 +151,7 @@ export function ChatInlineQuoteComposer({
             type="button"
             data-testid="inline-quote-stage-btn"
             onClick={() => onStageToComposer(buildUpdatedQuote())}
-            className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+            className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]"
           >
             加入引用栏
           </button>
@@ -156,7 +160,7 @@ export function ChatInlineQuoteComposer({
             data-testid="inline-quote-send-btn"
             disabled={!canSendNow}
             onClick={() => void onSendImmediately(buildUpdatedQuote())}
-            className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+            className="gs-btn-primary inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2.5 text-[11px] font-semibold disabled:opacity-45"
           >
             <StudioIcon name="send" size="xs" />
             <span>{submitting ? "发送中…" : "立即发送"}</span>

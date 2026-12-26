@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
 import { MediaLightbox } from "./media";
+import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot, type StatusDotTone } from "./ui/StatusDot";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
-import { WorkItemCard } from "./board/WorkItemCard";
+import { PriorityMicroText, WorkItemCard } from "./board/WorkItemCard";
 import { WorkItemCreateModal } from "./board/WorkItemCreateModal";
 import { ProjectBoardListView } from "./board/ProjectBoardListView";
 import { ProjectBoardGanttView } from "./board/ProjectBoardGanttView";
@@ -165,44 +167,51 @@ interface ProjectTaskKanbanBoardProps {
 const JOB_STATUS_META: Readonly<
   Record<
     WorkerJobStatus,
-    { label: string; badgeClass: string; dotClass: string; active?: boolean }
+    { label: string; dotTone: StatusDotTone; textClass: string; dotClass: string; active?: boolean }
   >
 > = {
   queued: {
     label: "排队中",
-    badgeClass: "gs-badge gs-badge-neutral",
+    dotTone: "neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-muted))]",
     dotClass: resolveWorkerJobSignal("queued").dotClass,
   },
   starting: {
     label: "启动中",
-    badgeClass: "gs-badge gs-badge-success",
+    dotTone: "success",
+    textClass: "text-[var(--success,var(--gs-success))]",
     dotClass: resolveWorkerJobSignal("starting").dotClass,
     active: true,
   },
   running: {
     label: "执行中",
-    badgeClass: "gs-badge gs-badge-success",
+    dotTone: "success",
+    textClass: "text-[var(--success,var(--gs-success))]",
     dotClass: resolveWorkerJobSignal("running").dotClass,
     active: true,
   },
   needs_input: {
     label: "待你确认",
-    badgeClass: "gs-badge gs-badge-warning",
+    dotTone: "warning",
+    textClass: "text-[var(--warning,var(--gs-warning))]",
     dotClass: resolveWorkerJobSignal("needs_input").dotClass,
   },
   done: {
     label: "已完成",
-    badgeClass: "gs-badge gs-badge-neutral",
+    dotTone: "neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-muted))]",
     dotClass: resolveWorkerJobSignal("done").dotClass,
   },
   failed: {
     label: "执行失败",
-    badgeClass: "gs-badge gs-badge-danger",
+    dotTone: "danger",
+    textClass: "text-[var(--destructive,var(--gs-danger))]",
     dotClass: resolveWorkerJobSignal("failed").dotClass,
   },
   stopped: {
     label: "已停止",
-    badgeClass: "gs-badge gs-badge-neutral",
+    dotTone: "neutral",
+    textClass: "text-[var(--muted-foreground,var(--gs-text-muted))]",
     dotClass: resolveWorkerJobSignal("stopped").dotClass,
   },
 };
@@ -1752,7 +1761,7 @@ export function ProjectTaskKanbanBoard({
                 任务看板
               </h1>
             )}
-            <span className="gs-ring-hairline rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-semibold leading-[15px] tabular-nums text-[var(--foreground,var(--gs-text))]">
+            <span className="text-[12px] font-semibold leading-4 tabular-nums text-[var(--foreground,var(--gs-text))]">
               {progressPct}%
             </span>
             <span className="text-[12px] leading-4 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -1760,8 +1769,8 @@ export function ProjectTaskKanbanBoard({
             </span>
             {(threadStatus === "planning" || runningCount > 0) &&
               activeWorkerJobs.length === 0 && (
-                <span className="gs-badge gs-badge-success px-2 py-0.5 text-[11px]">
-                  <StudioIcon name="loader" size="xs" spin />
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--success,var(--gs-success))]">
+                  <StatusDot tone="success" size={6} pulse />
                   <span>实时推进中</span>
                 </span>
               )}
@@ -1771,10 +1780,10 @@ export function ProjectTaskKanbanBoard({
                 data-testid="kanban-active-workers-toggle"
                 aria-expanded={activeWorkersExpanded}
                 onClick={() => setActiveWorkersExpanded((v) => !v)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums transition ${
+                className={`inline-flex h-[24px] items-center gap-1.5 rounded-[6px] border-0 px-2 text-[11px] font-medium leading-[15px] tabular-nums transition-colors ${
                   activeWorkersExpanded
-                    ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
-                    : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)]"
+                    ? "bg-[var(--surface-selected,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 }`}
               >
                 <StudioIcon name="cpu" size="xs" />
@@ -1794,10 +1803,10 @@ export function ProjectTaskKanbanBoard({
               aria-label="搜索与筛选任务"
               aria-expanded={mobileToolbarOpen}
               onClick={() => setMobileToolbarOpen((v) => !v)}
-              className={`md:hidden gs-icon-btn gs-btn-ghost inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+              className={`md:hidden inline-flex h-[28px] w-[28px] items-center justify-center rounded-[6px] border-0 transition-colors ${
                 mobileToolbarOpen || Boolean(searchQuery) || quickFilter !== "all"
-                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                  : ""
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               }`}
             >
               <StudioIcon name="search" size="sm" />
@@ -1864,7 +1873,7 @@ export function ProjectTaskKanbanBoard({
               aria-label="刷新任务看板"
               title="刷新任务看板"
               onClick={onRefreshNow}
-              className="gs-icon-btn gs-btn-ghost inline-flex h-8 w-8 md:h-7 md:w-7 items-center justify-center rounded-xl md:rounded-lg border transition"
+              className="inline-flex h-[28px] w-[28px] items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               <StudioIcon name="refresh" size="xs" spin={loading} />
             </button>
@@ -1978,34 +1987,22 @@ export function ProjectTaskKanbanBoard({
             {orgBoardEnabled && (
               <>
                 {!hostedInPageHeader && (
-                  <div
-                    className="gs-v2-view-seg"
-                    role="tablist"
-                    aria-label="看板视图切换"
-                    data-testid="board-view-switcher"
-                  >
-                    {(
-                      [
-                        { key: "kanban", label: "看板" },
-                        { key: "list", label: "列表" },
-                        ...(ganttEnabled ? [{ key: "gantt", label: "甘特图" }] : []),
-                        { key: "dep_graph", label: "依赖图" },
-                      ] as const
-                    ).map((vt) => (
-                      <button
-                        key={vt.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={viewMode === vt.key}
-                        data-active={viewMode === vt.key ? "true" : "false"}
-                        data-testid={`board-view-tab-${vt.key}`}
-                        onClick={() => setViewMode(vt.key as typeof viewMode)}
-                        className="gs-v2-view-seg-btn"
-                      >
-                        {vt.label}
-                      </button>
-                    ))}
-                  </div>
+                  <QuietTabs
+                    variant="underline"
+                    height="compact"
+                    testId="board-view-switcher"
+                    ariaLabel="看板视图切换"
+                    value={viewMode}
+                    onChange={(next) => setViewMode(next as typeof viewMode)}
+                    items={[
+                      { value: "kanban", label: "看板", testId: "board-view-tab-kanban" },
+                      { value: "list", label: "列表", testId: "board-view-tab-list" },
+                      ...(ganttEnabled
+                        ? [{ value: "gantt", label: "甘特图", testId: "board-view-tab-gantt" }]
+                        : []),
+                      { value: "dep_graph", label: "依赖图", testId: "board-view-tab-dep_graph" },
+                    ]}
+                  />
                 )}
 
                 <div className="w-36">
@@ -2067,9 +2064,10 @@ export function ProjectTaskKanbanBoard({
             {!hostedInPageHeader && orgBoardEnabled && projectId && (
               <button
                 type="button"
+                data-variant="primary"
                 data-testid="kanban-create-work-item-btn"
                 onClick={openCreateWorkItem}
-                className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
+                className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
               >
                 <StudioIcon name="plus" size="xs" />
                 <span>新建任务</span>
@@ -2085,10 +2083,10 @@ export function ProjectTaskKanbanBoard({
                   aria-expanded={batchActionsMenuOpen}
                   title="批量清理与已归档"
                   onClick={() => setBatchActionsMenuOpen((v) => !v)}
-                  className={`gs-ring-hairline relative inline-flex h-7 w-7 items-center justify-center rounded-[7px] transition ${
+                  className={`relative inline-flex h-[28px] w-[28px] items-center justify-center rounded-[6px] border-0 transition-colors ${
                     batchActionsMenuOpen || archivedPanelOpen
-                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text))]"
-                      : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   }`}
                 >
                   <StudioIcon name="more-horizontal" size="sm" />
@@ -2123,7 +2121,7 @@ export function ProjectTaskKanbanBoard({
                           <span className="truncate">清理过期/受阻</span>
                         </span>
                         {defaultCleanupCandidates.totalCount > 0 && (
-                          <span className="rounded-full bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0 text-[11px] font-medium tabular-nums text-[var(--warning,var(--gs-warning))]">
+                          <span className="text-[11px] font-medium leading-[15px] tabular-nums text-[var(--warning,var(--gs-warning))]">
                             {defaultCleanupCandidates.totalCount}
                           </span>
                         )}
@@ -2145,7 +2143,7 @@ export function ProjectTaskKanbanBoard({
                           <span className="truncate">已归档</span>
                         </span>
                         {archivedJobsCount > 0 && (
-                          <span className="rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          <span className="text-[11px] font-medium leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {archivedJobsCount}
                           </span>
                         )}
@@ -2172,7 +2170,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>搜索: {searchQuery.trim()}</span>
                 <StudioIcon name="close" size="xs" />
@@ -2182,7 +2180,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => setQuickFilter("all")}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>{quickFilter === "active" ? "活跃" : "已过期"}</span>
                 <StudioIcon name="close" size="xs" />
@@ -2192,7 +2190,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => setMemberFilter("all")}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>
                   成员: {memberFilterOptions.find((m) => m.value === memberFilter)?.label ?? memberFilter}
@@ -2204,7 +2202,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => setPriorityFilter("all")}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>优先级: {priorityFilter.toUpperCase()}</span>
                 <StudioIcon name="close" size="xs" />
@@ -2214,7 +2212,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => projectId && setBoardPhaseFilter(projectId, "all")}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>阶段: {sidebarFilter.phaseFilter}</span>
                 <StudioIcon name="close" size="xs" />
@@ -2224,7 +2222,7 @@ export function ProjectTaskKanbanBoard({
               <button
                 type="button"
                 onClick={() => projectId && clearBoardSidebarFilters(projectId)}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span>
                   {sidebarFilter.quickFilter === "needs_you"
@@ -2294,7 +2292,7 @@ export function ProjectTaskKanbanBoard({
                         signal={resolveWorkerJobSignal(job.status)}
                         showQuietIcon
                       />
-                      <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0 text-[11px] font-medium text-[var(--gs-text-secondary)] shrink-0">
+                      <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         {job.roleLabel}
                       </span>
                       <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
@@ -2324,7 +2322,7 @@ export function ProjectTaskKanbanBoard({
                       data-testid={`kanban-active-worker-chat-${job.id}`}
                       title="查看对话详情（进入子 Worker 实时会话）"
                       onClick={() => (onOpenWorkerChat ?? onSelectJob)(job.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px] font-medium text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+                      className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       <StudioIcon name="message" size="xs" />
                       <span>实时对话</span>
@@ -2345,6 +2343,7 @@ export function ProjectTaskKanbanBoard({
           <span>{actionError}</span>
           <button
             type="button"
+            aria-label="关闭错误提示"
             onClick={() => setActionError(null)}
             className="rounded p-0.5 hover:opacity-75"
           >
@@ -2387,6 +2386,7 @@ export function ProjectTaskKanbanBoard({
             </div>
             <button
               type="button"
+              aria-label="关闭已归档面板"
               onClick={() => setArchivedPanelOpen(false)}
               className="gs-icon-btn rounded-md p-1 gs-text-muted"
             >
@@ -2435,7 +2435,7 @@ export function ProjectTaskKanbanBoard({
                         onClick={() =>
                           void handleRestoreArchivedItem("job", job.id)
                         }
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium"
+                        className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
                       >
                         <StudioIcon name="archive-restore" size="xs" />
                         <span>恢复</span>
@@ -2484,7 +2484,7 @@ export function ProjectTaskKanbanBoard({
                         onClick={() =>
                           void handleRestoreArchivedItem("dag", task.id)
                         }
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium"
+                        className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
                       >
                         <StudioIcon name="archive-restore" size="xs" />
                         <span>恢复</span>
@@ -2515,7 +2515,7 @@ export function ProjectTaskKanbanBoard({
       {orgNotice && (
         <div className="flex items-center justify-between rounded-xl border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-xs text-[var(--gs-danger)]">
           <span>{orgNotice}</span>
-          <button type="button" onClick={() => setOrgNotice(null)}>
+          <button type="button" aria-label="关闭提示" onClick={() => setOrgNotice(null)}>
             <StudioIcon name="close" size="xs" />
           </button>
         </div>
@@ -2627,7 +2627,7 @@ export function ProjectTaskKanbanBoard({
             <button
               type="button"
               onClick={onBackToChat}
-              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-semibold transition"
+              className="inline-flex h-[32px] items-center gap-1.5 rounded-[7px] border-0 bg-transparent px-3 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               <StudioIcon name="message" size="sm" />
               <span>返回总控对话</span>
@@ -2638,40 +2638,23 @@ export function ProjectTaskKanbanBoard({
         <div className="space-y-3">
           {/* 移动端专属水平状态筛选条（独立模式保留；嵌入 ProjectBoardHome 时由顶栏筛选浮层承担以维持 <=2 层顶栏） */}
           {!hostedInPageHeader && (
-            <div
-              data-testid="kanban-mobile-lane-filter"
-              role="tablist"
-              aria-label="移动端看板状态筛选"
-              className="gs-mobile-pill-rail flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5"
-            >
-              {(
-                [
-                  { key: "all", label: "全部", count: totalCount },
-                  { key: "planned", label: "待办", count: queuedCount },
-                  { key: "in_progress", label: "进行中", count: runningCount },
-                  { key: "needs_you", label: "待拍板", count: needsYouCount },
-                  { key: "waiting_blocked", label: "阻塞/等待", count: blockedCount },
-                  { key: "done", label: "已完成", count: doneCount },
-                ] as const
-              ).map((pill) => {
-                const active = mobileLaneFilter === pill.key;
-                return (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-active={active ? "true" : "false"}
-                    data-testid={`kanban-mobile-lane-${pill.key}`}
-                    onClick={() => setMobileLaneFilter(pill.key)}
-                    className="gs-mobile-filter-pill inline-flex h-[32px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs tabular-nums active:scale-95"
-                  >
-                    <span>{pill.label}</span>
-                    <span className="text-[11px] opacity-80">{pill.count}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <QuietTabs
+              variant="underline"
+              height="compact"
+              testId="kanban-mobile-lane-filter"
+              ariaLabel="移动端看板状态筛选"
+              className="overflow-x-auto pb-0.5 md:hidden"
+              value={mobileLaneFilter}
+              onChange={setMobileLaneFilter}
+              items={[
+                { value: "all", label: "全部", count: totalCount, testId: "kanban-mobile-lane-all" },
+                { value: "planned", label: "待办", count: queuedCount, testId: "kanban-mobile-lane-planned" },
+                { value: "in_progress", label: "进行中", count: runningCount, testId: "kanban-mobile-lane-in_progress" },
+                { value: "needs_you", label: "待拍板", count: needsYouCount, testId: "kanban-mobile-lane-needs_you" },
+                { value: "waiting_blocked", label: "阻塞/等待", count: blockedCount, testId: "kanban-mobile-lane-waiting_blocked" },
+                { value: "done", label: "已完成", count: doneCount, testId: "kanban-mobile-lane-done" },
+              ]}
+            />
           )}
 
           {(() => {
@@ -2871,10 +2854,10 @@ export function ProjectTaskKanbanBoard({
                             type="button"
                             data-testid={`kanban-done-bucket-pill-${group.key}`}
                             onClick={() => handleExpandDoneToBucket(group.key)}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition tabular-nums"
+                            className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] tabular-nums"
                           >
                             <span>{group.label}</span>
-                            <span className="font-semibold text-[var(--gs-text)]">
+                            <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                               {group.items.length}
                             </span>
                           </button>
@@ -2888,7 +2871,7 @@ export function ProjectTaskKanbanBoard({
                           setCollapsedDoneBuckets({});
                           setDoneExpandedOverride(true);
                         }}
-                        className="gs-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-medium"
+                        className="inline-flex h-[28px] w-full items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                       >
                         <StudioIcon name="chevron-down" size="xs" />
                         <span>展开全部</span>
@@ -3069,7 +3052,8 @@ export function ProjectTaskKanbanBoard({
                       const statusMeta = isBlockedQueued
                         ? {
                             label: "已受阻",
-                            badgeClass: "gs-badge gs-badge-warning",
+                            dotTone: "warning" as StatusDotTone,
+                            textClass: "text-[var(--warning,var(--gs-warning))]",
                             dotClass: "gs-dot-warning",
                             active: false,
                           }
@@ -3101,11 +3085,16 @@ export function ProjectTaskKanbanBoard({
                           })
                         : null;
                       const displayBadgeLabel = depSignal?.label ?? statusMeta.label;
-                      const displayBadgeClass = isWaitingDeps
+                      const displayDotTone: StatusDotTone = isWaitingDeps
                         ? depBlockedCount > 0
-                          ? "gs-badge gs-badge-warning"
-                          : "gs-badge gs-badge-neutral"
-                        : statusMeta.badgeClass;
+                          ? "warning"
+                          : "neutral"
+                        : statusMeta.dotTone;
+                      const displayTextClass = isWaitingDeps
+                        ? depBlockedCount > 0
+                          ? "text-[var(--warning,var(--gs-warning))]"
+                          : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        : statusMeta.textClass;
 
                       return (
                         <div
@@ -3128,27 +3117,20 @@ export function ProjectTaskKanbanBoard({
                           <div className="flex items-center justify-between gap-2 min-w-0">
                             <span
                               title={`${job.roleLabel} · ${job.id}`}
-                              className="min-w-0 truncate max-w-[120px] rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)]"
+                              className="min-w-0 max-w-[120px] truncate text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                             >
                               {job.roleLabel}
                             </span>
 
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                               <span
-                                className={`px-1.5 py-0.5 text-[11px] ${displayBadgeClass}`}
+                                className={`inline-flex items-center gap-1 text-[11px] font-medium leading-[15px] ${displayTextClass}`}
                               >
-                                {isWaitingDeps ? (
-                                  <StudioIcon
-                                    name={depBlockedCount > 0 ? "alert-triangle" : "clock"}
-                                    size="xs"
-                                  />
-                                ) : statusMeta.active ? (
-                                  <StudioIcon name="loader" size="xs" spin />
-                                ) : isBlockedQueued ||
-                                  job.status === "failed" ||
-                                  job.status === "needs_input" ? (
-                                  <StudioIcon name="alert-triangle" size="xs" />
-                                ) : null}
+                                <StatusDot
+                                  tone={displayDotTone}
+                                  size={6}
+                                  pulse={Boolean(statusMeta.active && !isWaitingDeps)}
+                                />
                                 <span>{displayBadgeLabel}</span>
                               </span>
 
@@ -3194,7 +3176,7 @@ export function ProjectTaskKanbanBoard({
                                 (onOpenWorkerChat ?? onSelectJob)(job.id);
                               }}
                               title="点击进入该 Worker 的实时对话并直接发消息"
-                              className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/80 px-2.5 py-1.5 text-left text-[11px] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]/65 transition"
+                              className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                             >
                               <span className="inline-flex items-center gap-1.5 min-w-0 gs-text-secondary">
                                 <StatusSignalIndicator
@@ -3204,7 +3186,7 @@ export function ProjectTaskKanbanBoard({
                                   showQuietIcon
                                 />
                                 <StudioIcon name="cpu" size="xs" tone="muted" />
-                                <span className="font-semibold text-[var(--gs-text)] shrink-0">
+                                <span className="font-semibold text-[var(--foreground,var(--gs-text))] shrink-0">
                                   {Math.max(
                                     1,
                                     job.activeWorkersCount ??
@@ -3214,19 +3196,19 @@ export function ProjectTaskKanbanBoard({
                                   Worker
                                 </span>
                                 {workerPhaseText && (
-                                  <span className="truncate text-[var(--gs-text-secondary)]">
+                                  <span className="truncate text-[var(--muted-foreground,var(--gs-text-secondary))]">
                                     · {workerPhaseText}
                                   </span>
                                 )}
                                 {toolCallsCount > 0 && (
-                                  <span className="rounded bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-1 py-0 font-mono text-[11px] gs-text-muted shrink-0">
-                                    {toolCallsCount}步
+                                  <span className="shrink-0 font-mono text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-muted))]">
+                                    · {toolCallsCount}步
                                   </span>
                                 )}
                               </span>
                               <span
                                 data-testid={`kanban-open-worker-chat-${job.id}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)] shrink-0"
+                                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                               >
                                 <StudioIcon name="message" size="xs" />
                                 <span>实时对话</span>
@@ -3241,7 +3223,7 @@ export function ProjectTaskKanbanBoard({
                                 <span
                                   data-testid={`kanban-stale-badge-${job.id}`}
                                   title={staleness.reason ?? "任务已过期"}
-                                  className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-warning-border)] px-1 py-0 text-[11px] font-semibold leading-[1.45] gs-status-text-warning"
+                                  className="shrink-0 text-[11px] font-semibold leading-[15px] text-[var(--warning,var(--gs-warning))]"
                                 >
                                   已过期
                                 </span>
@@ -3323,7 +3305,7 @@ export function ProjectTaskKanbanBoard({
                                     }
                                   }}
                                   title={doc.path}
-                                  className="gs-surface-subtle inline-flex max-w-[150px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] hover:border-[var(--gs-border-strong)] transition"
+                                  className="inline-flex h-[24px] max-w-[150px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                                 >
                                   {doc.kind === "image" ? (
                                     <StudioIcon name="image" size="xs" tone="muted" />
@@ -3425,15 +3407,17 @@ export function ProjectTaskKanbanBoard({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5">
-                            <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--gs-text-secondary)]">
-                              DAG · {task.priority.toUpperCase()}
+                            <span className="inline-flex items-center gap-1 font-mono text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                              <span>DAG</span>
+                              <span aria-hidden="true">·</span>
+                              <PriorityMicroText priority={task.priority} />
                             </span>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               {staleness?.isStale && (
                                 <span
                                   data-testid={`kanban-stale-badge-${task.id}`}
                                   title={staleness.reason ?? "任务已过期"}
-                                  className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]"
+                                  className="text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))]"
                                 >
                                   已过期
                                 </span>
@@ -3629,7 +3613,7 @@ export function ProjectTaskKanbanBoard({
                 type="button"
                 disabled={deleteSubmitting}
                 onClick={closeSingleDeleteModal}
-                className="gs-btn-ghost rounded-xl border px-3.5 py-1.5 text-xs font-medium"
+                className="inline-flex h-[32px] items-center rounded-[7px] border-0 bg-transparent px-3 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 取消
               </button>
@@ -3685,6 +3669,7 @@ export function ProjectTaskKanbanBoard({
               </div>
               <button
                 type="button"
+                aria-label="关闭批量清理弹窗"
                 disabled={batchSubmitting}
                 onClick={() => setBatchModalOpen(false)}
                 className="gs-icon-btn rounded-lg p-1 gs-text-muted"
@@ -3702,10 +3687,10 @@ export function ProjectTaskKanbanBoard({
                   data-testid={`kanban-cleanup-preset-${preset.key}`}
                   onClick={() => handleSelectBatchPreset(preset.key)}
                   title={preset.desc}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                  className={`inline-flex h-[28px] items-center rounded-[6px] border-0 px-2.5 text-[11px] font-medium leading-[15px] transition-colors ${
                     batchPreset === preset.key
-                      ? "bg-[var(--gs-accent)] text-[var(--gs-accent-fg)] border-[var(--gs-accent)]"
-                      : "gs-btn-ghost"
+                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   }`}
                 >
                   {preset.label}
@@ -3745,11 +3730,11 @@ export function ProjectTaskKanbanBoard({
                           <span className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text)]">
                             {item.title}
                           </span>
-                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                          <span className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {item.statusLabel}
                           </span>
                           {item.isStale && (
-                            <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px]">
+                            <span className="text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))]">
                               已过期
                             </span>
                           )}
@@ -3797,7 +3782,7 @@ export function ProjectTaskKanbanBoard({
                     setBatchModalOpen(false);
                     setBatchModalError(null);
                   }}
-                  className="gs-btn-ghost rounded-xl border px-3 py-1.5 text-xs font-medium"
+                  className="inline-flex h-[32px] items-center rounded-[7px] border-0 bg-transparent px-3 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   取消
                 </button>
@@ -3838,7 +3823,7 @@ export function ProjectTaskKanbanBoard({
             data-testid="kanban-undo-button"
             disabled={undoBusy}
             onClick={() => void handleUndoCleanup()}
-            className="inline-flex items-center gap-1 rounded-lg border border-current/25 px-2.5 py-1 text-[11px] font-semibold hover:opacity-85 disabled:opacity-50"
+            className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[color-mix(in_oklab,currentColor_16%,transparent)] px-2 text-[11px] font-semibold leading-[15px] transition-colors hover:bg-[color-mix(in_oklab,currentColor_26%,transparent)] disabled:opacity-50"
           >
             <StudioIcon name="undo" size="xs" />
             <span>{undoBusy ? "恢复中…" : "撤销恢复"}</span>
@@ -3874,7 +3859,7 @@ export function ProjectTaskKanbanBoard({
                       setDeliverableLightbox(null);
                       onOpenKnowledgePath(targetPath);
                     }}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+                    className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <StudioIcon name="external-link" size="xs" />
                     <span>打开位置</span>

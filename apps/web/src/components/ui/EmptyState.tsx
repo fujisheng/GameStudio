@@ -49,7 +49,7 @@ export function EmptyState({
       {icon ? (
         <div
           aria-hidden="true"
-          className={`flex items-center justify-center rounded-[10px] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] ${
+          className={`flex items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] ${
             compact ? "h-8 w-8" : "h-10 w-10"
           }`}
         >

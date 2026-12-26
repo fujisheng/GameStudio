@@ -15,6 +15,9 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "./settings/SettingsControls";
+import { Button } from "./ui/Button";
+import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import { api, type HealthzStatus } from "../lib/api";
@@ -628,62 +631,59 @@ export function UpdateDistributionSettingsCard({
           <>
             <span
               data-testid="update-platform-badge"
-              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
+              className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted"
             >
-              {platformLabel}
+              <StatusDot tone="neutral" size={5} />
+              <span>{platformLabel}</span>
             </span>
-            <button
-              type="button"
-              data-testid="update-check-button"
-              disabled={checking}
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="refresh"
+              loading={checking}
+              testId="update-check-button"
               onClick={() => void handleCheckUpdates()}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
             >
-              <StudioIcon name="refresh" size="xs" spin={checking} />
-              <span>{checking ? "检查中..." : "检查更新"}</span>
-            </button>
+              {checking ? "检查中..." : "检查更新"}
+            </Button>
             {canSelfRebuild && (
-              <button
-                type="button"
-                data-testid="self-rebuild-restart-button"
-                disabled={rebuildingServer}
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon="refresh"
+                loading={rebuildingServer}
+                testId="self-rebuild-restart-button"
+                title="一键构建并重启"
                 onClick={() => void handleSelfRebuildAndRestart()}
-                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={rebuildingServer} />
-                <span>{rebuildingServer ? "构建并重启中..." : "一键构建并重启"}</span>
-              </button>
+                {rebuildingServer ? "构建中..." : "构建重启"}
+              </Button>
             )}
             {canRestartServer && serverNeedsRestart && !canSelfRebuild && (
-              <button
-                type="button"
-                data-testid="update-restart-server-highlight-button"
-                disabled={restartingServer}
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon="refresh"
+                loading={restartingServer}
+                testId="update-restart-server-highlight-button"
+                title={isLocalDesktopServer ? "重启本地服务端" : "重启服务端"}
                 onClick={() => void handleRestartServer("immediate")}
-                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
-                <span>
-                  {restartingServer
-                    ? "重启服务端中..."
-                    : isLocalDesktopServer
-                      ? "重启本地服务端"
-                      : "重启服务端"}
-                </span>
-              </button>
+                {restartingServer ? "重启中..." : "重启服务"}
+              </Button>
             )}
             {checkOutcome?.status === "update_available" &&
               (isDesktop || isMobile) && (
-                <button
-                  type="button"
-                  data-testid="update-apply-now-button"
-                  disabled={applying}
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leadingIcon="sparkles"
+                  loading={applying}
+                  testId="update-apply-now-button"
                   onClick={() => void handleApplyUpdate()}
-                  className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                 >
-                  <StudioIcon name="sparkles" size="xs" />
-                  <span>{applying ? "应用中..." : "立即更新"}</span>
-                </button>
+                  {applying ? "应用中..." : "立即更新"}
+                </Button>
               )}
           </>
         }
@@ -754,61 +754,58 @@ export function UpdateDistributionSettingsCard({
           className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
         >
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="update-reload-client-ui-button"
-              disabled={reloadingClientUi}
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="refresh"
+              loading={reloadingClientUi}
+              testId="update-reload-client-ui-button"
               onClick={() => void handleReloadClientUi()}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
             >
-              <StudioIcon name="refresh" size="xs" spin={reloadingClientUi} />
-              <span>{reloadingClientUi ? "刷新界面中..." : "重启客户端界面"}</span>
-            </button>
+              {reloadingClientUi ? "刷新界面中..." : "重启客户端界面"}
+            </Button>
             {isDesktop && (
-              <button
-                type="button"
-                data-testid="update-relaunch-client-button"
-                disabled={relaunchingClient}
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon="refresh"
+                loading={relaunchingClient}
+                testId="update-relaunch-client-button"
                 onClick={() => void handleRelaunchDesktopClient()}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={relaunchingClient} />
-                <span>{relaunchingClient ? "重启窗口中..." : "仅重启桌面窗口"}</span>
-              </button>
+                {relaunchingClient ? "重启窗口中..." : "仅重启桌面窗口"}
+              </Button>
             )}
             {canRestartServer && activeContinuityTasks > 0 && !isLocalDesktopServer && (
-              <button
-                type="button"
-                data-testid="update-drain-restart-server-button"
-                disabled={restartingServer}
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon="refresh"
+                loading={restartingServer}
+                testId="update-drain-restart-server-button"
                 onClick={() => void handleRestartServer("drain")}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
-                <span>{restartingServer ? "等待排空重启中..." : "等当前任务完成后重启"}</span>
-              </button>
+                {restartingServer ? "等待排空重启中..." : "等当前任务完成后重启"}
+              </Button>
             )}
             {canRestartServer && (
-              <button
-                type="button"
-                data-testid="update-restart-server-button"
-                disabled={restartingServer}
+              <Button
+                variant={serverNeedsRestart ? "primary" : "ghost"}
+                size="sm"
+                leadingIcon="refresh"
+                loading={restartingServer}
+                testId="update-restart-server-button"
+                title={isLocalDesktopServer ? "重启本地服务端" : "重启服务端"}
                 onClick={() => void handleRestartServer("immediate")}
-                className={`${
-                  serverNeedsRestart
-                    ? "gs-btn-primary border-transparent font-semibold"
-                    : "gs-btn-ghost border-[var(--gs-border-strong)] font-medium"
-                } inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] disabled:opacity-50`}
               >
-                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
-                <span>
-                  {restartingServer
-                    ? "重启服务端中..."
+                {restartingServer
+                  ? "重启中..."
+                  : serverNeedsRestart
+                    ? "重启服务"
                     : isLocalDesktopServer
                       ? "重启本地服务端"
                       : "重启服务端"}
-                </span>
-              </button>
+              </Button>
             )}
           </div>
         </SettingsRow>
@@ -869,26 +866,27 @@ export function UpdateDistributionSettingsCard({
           label="更新通道"
           help={UI_HELP_COPY.updateChannel}
         >
-          <div className="inline-flex items-center gap-1">
-            {(["stable", "lan-dev"] as const).map((ch) => (
-              <button
-                key={ch}
-                type="button"
-                data-testid={`update-channel-${ch}`}
-                onClick={() => {
-                  const next = saveUpdatePreferences({ ...prefs, channel: ch });
-                  setPrefs(next);
-                }}
-                className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
-                  prefs.channel === ch
-                    ? "gs-btn-primary border-transparent"
-                    : "gs-btn-ghost border-[var(--gs-border)]"
-                }`}
-              >
-                {ch === "stable" ? "稳定版 (stable)" : "局域网开发 (lan-dev)"}
-              </button>
-            ))}
-          </div>
+          <QuietTabs
+            variant="subtle"
+            ariaLabel="更新通道"
+            value={prefs.channel}
+            onChange={(ch) => {
+              const next = saveUpdatePreferences({ ...prefs, channel: ch });
+              setPrefs(next);
+            }}
+            items={[
+              {
+                value: "stable",
+                label: "稳定版 (stable)",
+                testId: "update-channel-stable",
+              },
+              {
+                value: "lan-dev",
+                label: "局域网开发 (lan-dev)",
+                testId: "update-channel-lan-dev",
+              },
+            ]}
+          />
         </SettingsRow>
 
         <SettingsRow label="启动时后台自动检查更新">
@@ -1027,29 +1025,29 @@ export function UpdateDistributionSettingsCard({
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {canManage && (
-              <button
-                type="button"
-                data-testid="update-sync-github-button"
-                disabled={syncingGithub}
+              <Button
+                variant="ghost"
+                size="md"
+                leadingIcon="refresh"
+                loading={syncingGithub}
+                testId="update-sync-github-button"
                 onClick={() => void handleSyncFromGithub()}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
               >
-                <StudioIcon name="refresh" size="xs" spin={syncingGithub} />
-                <span>{syncingGithub ? "同步中..." : "从 GitHub 同步"}</span>
-              </button>
+                {syncingGithub ? "同步中..." : "从 GitHub 同步"}
+              </Button>
             )}
             {isMobile && (
               <div className="inline-flex items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="update-mobile-rollback-button"
+                <Button
+                  variant="ghost"
+                  size="md"
+                  leadingIcon="retry"
                   disabled={rollingBack}
+                  testId="update-mobile-rollback-button"
                   onClick={() => void handleMobileRollback()}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
                 >
-                  <StudioIcon name="retry" size="xs" />
-                  <span>回滚内置界面包</span>
-                </button>
+                  回滚内置界面包
+                </Button>
                 <StudioHelpTip
                   title={UI_HELP_COPY.rollbackBuiltinWeb.title}
                   content={UI_HELP_COPY.rollbackBuiltinWeb.body}
@@ -1057,17 +1055,17 @@ export function UpdateDistributionSettingsCard({
               </div>
             )}
             {blacklisted.length > 0 && (
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="md"
                 onClick={() => {
                   clearBlacklistedUpdateVersions();
                   setBlacklisted([]);
                   onNotice?.("已清空本地异常版本黑名单");
                 }}
-                className="gs-btn-ghost rounded-lg border px-2.5 py-1.5 text-[11px]"
               >
                 清空黑名单 ({blacklisted.length})
-              </button>
+              </Button>
             )}
           </div>
         </div>
@@ -1091,16 +1089,16 @@ export function UpdateDistributionSettingsCard({
                 }))}
                 className="min-w-[200px] font-mono text-[11px]"
               />
-              <button
-                type="button"
-                data-testid="update-server-rollback-button"
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon="retry"
                 disabled={rollingBack || !selectedHistoryId}
+                testId="update-server-rollback-button"
                 onClick={() => void handleServerSlotRollback()}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
               >
-                <StudioIcon name="retry" size="xs" />
-                <span>回滚槽位</span>
-              </button>
+                回滚槽位
+              </Button>
             </SettingsRow>
           )}
       </SettingsSection>

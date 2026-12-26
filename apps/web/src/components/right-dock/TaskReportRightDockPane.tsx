@@ -183,6 +183,7 @@ export function TaskReportRightDockPane({
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <FocusedTaskHeaderBanner
+        compact
         projectId={projectId}
         projectName={project?.name ?? null}
         showGlobalProjectActions={isInGlobalView}
@@ -240,16 +241,17 @@ export function TaskReportRightDockPane({
       />
 
       {actionError && (
-        <div className="gs-callout gs-callout-danger mx-4 mt-2.5 rounded-xl px-3 py-2 text-xs">
+        <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 mx-4 mt-2.5 py-1 text-[12px] text-[var(--destructive,var(--gs-danger))]">
           {actionError}
         </div>
       )}
 
       <div
         ref={scrollRef}
-        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4"
+        className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-3.5"
       >
         <InspectorTaskReportBody
+          inRightDock
           projectId={projectId}
           taskId={taskId}
           job={job}
@@ -262,6 +264,23 @@ export function TaskReportRightDockPane({
             diffManifest?.taskId === taskId ? diffManifest.unavailableReason : null
           }
           loadingDiffFiles={loadingDiffFiles}
+          onOpenImage={(item, gallery) =>
+            openPane({
+              kind: "image_viewer",
+              singletonKey: `image:${item.sourcePath ?? item.id}`,
+              title: item.title || item.alt || "图片预览",
+              payload: {
+                src: item.src,
+                rawSrc: item.src,
+                alt: item.alt,
+                title: item.title,
+                sourcePath: item.sourcePath,
+                sourceLabel: item.sourceLabel,
+                gallery,
+              },
+              fromRightDock: true,
+            })
+          }
           onOpenFileDiff={(file) =>
             openPane({
               kind: "file_diff",

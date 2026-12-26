@@ -18,7 +18,6 @@ import {
 } from "../lib/inspector-ordering";
 import { isCapacitorRuntime, resolveApiUrl, resolveMediaUrl } from "../lib/runtime";
 import type { MediaLightboxItem } from "../lib/media-viewer";
-import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { PluginErrorBoundary } from "../lib/markdown-plugins";
 import {
@@ -53,7 +52,10 @@ import { usePreviewFullscreen } from "../lib/preview-fullscreen";
 import { useOptionalRightDockActions } from "../lib/right-dock";
 import { useOptionalStudio } from "../lib/store";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { Button } from "./ui/Button";
+import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
+import { StatusDot } from "./ui/StatusDot";
 import { RightDockUtilityCluster } from "./right-dock";
 import "../styles/v3/preview-team-v2.css";
 
@@ -740,8 +742,8 @@ export function ProjectPreviewView({
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span className="truncate">{profile.label}</span>
                               {profile.cutoutType !== "none" && (
-                                <span className="gs-v2-chip shrink-0 px-1.5 py-0 text-[11px] leading-[15px]">
-                                  {getCutoutLabel(profile.cutoutType)}
+                                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                  · {getCutoutLabel(profile.cutoutType)}
                                 </span>
                               )}
                             </span>
@@ -846,7 +848,7 @@ export function ProjectPreviewView({
                     showSafeArea: !prev.showSafeArea,
                   }));
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0">
                   <StudioIcon name="sliders" size="xs" tone="muted" />
@@ -863,7 +865,7 @@ export function ProjectPreviewView({
               role="menuitem"
               data-testid="preview-reload-button"
               onClick={handleReload}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
             >
               <StudioIcon name="refresh" size="xs" spin={loading} tone="muted" />
               <span className="truncate">重新加载</span>
@@ -877,7 +879,7 @@ export function ProjectPreviewView({
                 role="menuitem"
                 data-testid="preview-open-new-tab"
                 onClick={() => setOverflowMenuOpen(false)}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <StudioIcon name="external-link" size="xs" tone="muted" />
                 <span className="truncate">新窗口打开</span>
@@ -900,7 +902,7 @@ export function ProjectPreviewView({
                     setOverflowMenuOpen(false);
                   }}
                   title={action.title}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
                 >
                   <StudioIcon name={action.icon} size="xs" tone="muted" />
                   <span className="truncate">{action.label}</span>
@@ -917,7 +919,7 @@ export function ProjectPreviewView({
                   setOverflowMenuOpen(false);
                   onOpenReport(latestJob.id);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
                 <StudioIcon name="file-text" size="xs" tone="muted" />
                 <span className="truncate">最新报告</span>
@@ -940,11 +942,16 @@ export function ProjectPreviewView({
         data-testid="preview-toolbar"
         data-v3-title-row={variant === "page" ? "true" : undefined}
         className={`gs-preview-toolbar gs-v2-preview-toolbar gs-hairline-b shrink-0 flex items-center justify-between gap-1.5 min-w-0 max-w-full ${
-          variant === "page" ? "h-[48px] px-4" : "gs-v2-preview-dock-strip h-8 px-2.5"
+          variant === "page" ? "h-[48px] px-4" : "gs-v2-preview-dock-strip h-[32px] px-2.5"
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink">
-          <div ref={setModeSlotEl} className="flex items-center gap-1 min-w-0 empty:hidden" />
+          <div
+            ref={setModeSlotEl}
+            className={`flex items-center gap-1 min-w-0 empty:hidden [&_.gs-wiki-category-tray]:border-0! [&_.gs-wiki-category-tray]:bg-transparent! [&_.gs-wiki-category-tray]:p-0! [&_.gs-wiki-category-tray]:gap-1! [&_button]:py-0! [&_button]:px-2! [&_button]:border-0! [&_button]:shadow-none! [&_button]:rounded-[6px]! [&_button]:text-[12px]! [&_button]:leading-[16px]! [&_button]:bg-transparent! [&_button:hover]:bg-[var(--surface-hover,var(--gs-surface-hover))]! [&_button[data-active='true']]:bg-[var(--surface-selected,var(--gs-surface-hover))]! [&_button[data-active='true']]:text-[var(--foreground,var(--gs-text-strong))]! ${
+              variant === "page" ? "[&_button]:h-[28px]!" : "[&_button]:h-[24px]!"
+            }`}
+          />
           {!activePluginMatch?.plugin.providesModeSwitcher && (
             <span
               data-testid="preview-mode-label"
@@ -980,14 +987,23 @@ export function ProjectPreviewView({
         <div className="flex items-center gap-1 shrink-0">
           {activePluginMatch && canPreview && (
             <>
-              <button
+              <FilterTrigger
                 ref={deviceTriggerRef}
-                type="button"
-                data-testid="preview-device-dropdown-trigger"
+                testId="preview-device-dropdown-trigger"
+                label={viewportSummary}
+                icon={
+                  viewport.profileId === "responsive"
+                    ? "fit-screen"
+                    : effectiveLogicalSize &&
+                        effectiveLogicalSize.height > effectiveLogicalSize.width
+                      ? "smartphone"
+                      : "layers"
+                }
+                open={deviceMenuOpen}
+                active={deviceMenuOpen}
                 aria-label="选择预览设备或分辨率"
                 aria-haspopup="listbox"
                 aria-expanded={deviceMenuOpen}
-                data-active={deviceMenuOpen ? "true" : undefined}
                 title={
                   renderScaleNote
                     ? `${viewportSummary}（${renderScaleNote}）`
@@ -997,25 +1013,12 @@ export function ProjectPreviewView({
                   setOverflowMenuOpen(false);
                   setDeviceMenuOpen((prev) => !prev);
                 }}
-                className={`gs-v2-preview-ctrl-btn ${
-                  isCompactToolbar ? "max-w-[96px]" : "max-w-[210px] xl:max-w-[250px]"
-                }`}
-              >
-                <StudioIcon
-                  name={
-                    viewport.profileId === "responsive"
-                      ? "fit-screen"
-                      : effectiveLogicalSize &&
-                          effectiveLogicalSize.height > effectiveLogicalSize.width
-                        ? "smartphone"
-                        : "layers"
-                  }
-                  size="xs"
-                  className="shrink-0"
-                />
-                <span className="truncate">{viewportSummary}</span>
-                <StudioIcon name="chevron-down" size="xs" className="shrink-0" />
-              </button>
+                className={
+                  isCompactToolbar
+                    ? "max-w-[96px]"
+                    : "max-w-[210px] xl:max-w-[250px]"
+                }
+              />
 
               <IconActionButton
                 icon="arrow-up-down"
@@ -1035,7 +1038,12 @@ export function ProjectPreviewView({
             </>
           )}
 
-          <div ref={setQuickSlotEl} className="flex items-center gap-1 shrink-0 empty:hidden" />
+          <div
+            ref={setQuickSlotEl}
+            className={`flex items-center gap-1 shrink-0 empty:hidden [&_button]:border-0! [&_button]:shadow-none! ${
+              variant === "page" ? "[&_button]:h-[28px]!" : "[&_button]:h-[24px]!"
+            }`}
+          />
 
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
@@ -1108,7 +1116,7 @@ export function ProjectPreviewView({
                   setViewportTouched(true);
                   setViewport((prev) => flipPreviewViewportOrientation(prev));
                 }}
-                className="gs-preview-fs-pill pointer-events-auto inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition"
+                className="pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] shadow-[var(--menu-shadow,var(--gs-shadow-floating))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <StudioIcon name="arrow-up-down" size="xs" />
                 <span>横竖</span>
@@ -1120,7 +1128,7 @@ export function ProjectPreviewView({
               aria-label="退出全屏"
               title="退出全屏 (Esc)"
               onClick={() => void exitFullscreen()}
-              className="gs-preview-fs-pill pointer-events-auto inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium transition"
+              className="pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[7px] border-0 bg-[var(--surface-raised,var(--gs-surface-elevated))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text))] shadow-[var(--menu-shadow,var(--gs-shadow-floating))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <StudioIcon name="minimize" size="xs" />
               <span>退出全屏</span>
@@ -1184,22 +1192,18 @@ export function ProjectPreviewView({
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <button
-                  type="button"
-                  data-testid="preview-open-plugin-store"
+                <Button
+                  variant="primary"
+                  size="md"
+                  leadingIcon="settings"
+                  testId="preview-open-plugin-store"
                   onClick={handleOpenPluginStore}
-                  className="gs-v2-btn-pri px-3.5"
                 >
-                  <StudioIcon name="settings" size="xs" />
-                  <span>前往插件 Store</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onBackToChat}
-                  className="gs-v2-btn-ghost px-3"
-                >
-                  <span>返回</span>
-                </button>
+                  前往插件 Store
+                </Button>
+                <Button variant="ghost" size="md" onClick={onBackToChat}>
+                  返回
+                </Button>
               </div>
             </div>
           ) : (
@@ -1218,7 +1222,7 @@ export function ProjectPreviewView({
                 </div>
               </div>
 
-              <div className="gs-v2-inset-row gs-ring-hairline px-3 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">工程路径</div>
                   <div className="mt-0.5 font-mono text-[12px] text-[var(--foreground,var(--gs-text))] truncate">
@@ -1226,54 +1230,50 @@ export function ProjectPreviewView({
                   </div>
                 </div>
                 {repoPath && (
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={copiedPath ? "check" : "copy"}
                     onClick={() => void handleCopyPath()}
-                    className="gs-v2-btn-ghost h-7 px-2 text-[11px] shrink-0"
                   >
-                    <StudioIcon
-                      name={copiedPath ? "check" : "copy"}
-                      size="xs"
-                    />
-                    <span>{copiedPath ? "已复制" : "复制"}</span>
-                  </button>
+                    {copiedPath ? "已复制" : "复制"}
+                  </Button>
                 )}
               </div>
 
               {latestJob && (
-                <div className="gs-v2-inset-row gs-ring-hairline p-3 flex items-center justify-between gap-3">
+                <div className="flex items-center justify-between gap-3 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
                   <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={`${getStatusBadgeClass(getWorkerStatusTone(latestJob.status))} px-1.5 py-0 text-[11px]`}
-                      >
-                        {getWorkerStatusLabel(latestJob.status)}
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <StatusDot tone={getWorkerStatusTone(latestJob.status)} size={6} />
+                        <span>{getWorkerStatusLabel(latestJob.status)}</span>
                       </span>
                       <span className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))] truncate">
                         {latestJob.taskTitle}
                       </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="primary"
+                    size="sm"
                     onClick={() => onOpenReport(latestJob.id)}
-                    className="gs-v2-btn-pri h-7 px-2.5 text-[12px] shrink-0"
                   >
                     报告
-                  </button>
+                  </Button>
                 </div>
               )}
 
               <div className="flex items-center justify-end">
-                <button
-                  type="button"
-                  data-testid="preview-open-plugin-store"
+                <Button
+                  variant="ghost"
+                  size="md"
+                  leadingIcon="blocks"
+                  testId="preview-open-plugin-store"
                   onClick={handleOpenPluginStore}
-                  className="gs-v2-btn-ghost px-3"
                 >
-                  <StudioIcon name="blocks" size="xs" />
-                  <span>插件 Store</span>
-                </button>
+                  插件 Store
+                </Button>
               </div>
             </div>
           )}

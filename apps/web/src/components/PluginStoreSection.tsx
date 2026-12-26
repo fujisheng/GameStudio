@@ -20,6 +20,10 @@ import { StudioIcon, type StudioIconName } from "./icons";
 import { api } from "../lib/api";
 import { SettingsSection, SettingsSwitch } from "./settings/SettingsControls";
 import { StudioSelect } from "./ui/StudioSelect";
+import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
+import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot, type StatusDotTone } from "./ui/StatusDot";
 
 type StoreTab = "browse" | "installed" | "register";
 
@@ -49,17 +53,17 @@ function resolvePluginIconName(rawIcon: string): StudioIconName {
   return "blocks";
 }
 
-function getStatusBadgeMeta(record: StudioPluginRecord): {
+function getStatusMeta(record: StudioPluginRecord): {
   label: string;
-  className: string;
+  tone: StatusDotTone;
 } {
   if (!record.installed) {
-    return { label: "未安装", className: "gs-badge gs-badge-neutral" };
+    return { label: "未安装", tone: "neutral" };
   }
   if (record.enabled) {
-    return { label: "已启用", className: "gs-badge gs-badge-neutral" };
+    return { label: "已启用", tone: "success" };
   }
-  return { label: "已禁用", className: "gs-badge gs-badge-warning" };
+  return { label: "已禁用", tone: "warning" };
 }
 
 export interface PluginStoreSectionProps {
@@ -419,59 +423,44 @@ export function PluginStoreSection({
       highlighted={highlighted}
       right={
         onRefreshPlugins && (
-          <button
-            type="button"
-            data-testid="plugin-store-refresh-btn"
+          <IconActionButton
+            icon="refresh"
+            label="刷新插件列表"
+            size="sm"
+            testId="plugin-store-refresh-btn"
             onClick={() => void onRefreshPlugins()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition"
-          >
-            <StudioIcon name="refresh" size="xs" />
-            <span>刷新</span>
-          </button>
+          />
         )
       }
     >
       {/* 顶部子导航：Store 浏览 / 已安装管理 / 注册插件 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4 sm:py-3">
-        <div
-          role="tablist"
-          aria-label="插件商店分类"
-          className="gs-wiki-category-tray max-w-full overflow-x-auto gs-mobile-pill-rail inline-flex items-center gap-0.5 rounded-xl text-xs"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "browse"}
-            data-testid="plugin-store-tab-browse"
-            data-active={activeTab === "browse" ? "true" : "false"}
-            onClick={() => setActiveTab("browse")}
-            className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
-          >
-            Store 浏览 ({plugins.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "installed"}
-            data-testid="plugin-store-tab-installed"
-            data-active={activeTab === "installed" ? "true" : "false"}
-            onClick={() => setActiveTab("installed")}
-            className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
-          >
-            已安装管理 ({installedCount})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "register"}
-            data-testid="plugin-store-tab-register"
-            data-active={activeTab === "register" ? "true" : "false"}
-            onClick={() => setActiveTab("register")}
-            className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
-          >
-            注册插件
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 sm:px-4">
+        <QuietTabs
+          ariaLabel="插件商店分类"
+          variant="underline"
+          height="subbar"
+          value={activeTab}
+          onChange={setActiveTab}
+          items={[
+            {
+              value: "browse",
+              label: "Store 浏览",
+              count: plugins.length,
+              testId: "plugin-store-tab-browse",
+            },
+            {
+              value: "installed",
+              label: "已安装管理",
+              count: installedCount,
+              testId: "plugin-store-tab-installed",
+            },
+            {
+              value: "register",
+              label: "注册插件",
+              testId: "plugin-store-tab-register",
+            },
+          ]}
+        />
 
         {activeTab !== "register" && (
           <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -511,7 +500,7 @@ export function PluginStoreSection({
       </div>
 
       {storeNotice && (
-        <div className="px-4 py-2 text-xs">
+        <div className="px-4 py-2 text-[12px]">
           <div className="gs-callout gs-callout-neutral flex items-center gap-2 rounded-lg px-3 py-1.5">
             <StudioIcon name="check-circle" size="xs" tone="secondary" />
             <span className="gs-text-strong font-medium">
@@ -522,7 +511,7 @@ export function PluginStoreSection({
       )}
 
       {storeError && (
-        <div className="px-4 py-2 text-xs">
+        <div className="px-4 py-2 text-[12px]">
           <div className="gs-callout gs-callout-danger flex items-center gap-2 rounded-lg px-3 py-1.5">
             <StudioIcon name="alert-circle" size="xs" tone="danger" />
             <span className="text-[var(--gs-text)]">{storeError}</span>
@@ -533,7 +522,7 @@ export function PluginStoreSection({
       {activeTab === "register" ? (
         <form
           onSubmit={(e) => void handleRegisterSubmit(e)}
-          className="px-4 py-4 space-y-3 text-xs"
+          className="px-4 py-4 space-y-3 text-[12px]"
         >
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -628,29 +617,28 @@ export function PluginStoreSection({
           </div>
 
           <div className="pt-1 flex items-center gap-2">
-            <button
+            <Button
               type="submit"
-              data-testid="plugin-register-submit"
+              variant="primary"
+              size="md"
+              leadingIcon="plus"
+              loading={registering}
               disabled={!canManage || registering}
-              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+              testId="plugin-register-submit"
+              title="注册并立即启用"
             >
-              {registering ? (
-                <StudioIcon name="loader" size="xs" spin />
-              ) : (
-                <StudioIcon name="plus" size="xs" />
-              )}
-              <span>注册并立即启用</span>
-            </button>
+              注册启用
+            </Button>
           </div>
         </form>
       ) : filteredPlugins.length === 0 ? (
-        <div className="px-4 py-6 text-center text-xs gs-text-muted">
+        <div className="px-4 py-6 text-center text-[12px] gs-text-muted">
           未找到符合筛选条件的插件
         </div>
       ) : (
         filteredPlugins.map((rec) => {
           const id = rec.manifest.id;
-          const badge = getStatusBadgeMeta(rec);
+          const statusMeta = getStatusMeta(rec);
           const isBusy = busyPluginId === id;
           const isConfigOpen = expandedConfigId === id;
           const toolPlugin = defaultStudioToolPluginRegistry.getPlugin(id);
@@ -674,11 +662,11 @@ export function PluginStoreSection({
             <div
               key={id}
               data-testid={`plugin-store-item-${id}`}
-              className="px-4 py-3.5 space-y-2.5 text-xs"
+              className="px-4 py-3.5 space-y-2.5 text-[12px]"
             >
               <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start sm:justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
+                  <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--gs-text)]">
                     <StudioIcon
                       name={resolvePluginIconName(rec.manifest.icon)}
                       size="sm"
@@ -686,33 +674,33 @@ export function PluginStoreSection({
                     />
                   </span>
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[var(--gs-text)]">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                         {rec.manifest.name}
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-                        {rec.manifest.source === "builtin"
-                          ? "内置"
-                          : rec.manifest.source === "local"
-                            ? "本地"
-                            : "扩展"}
+                      <span className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted">
+                        <StatusDot tone={statusMeta.tone} size={6} />
+                        <span>{statusMeta.label}</span>
                       </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-                        {KIND_LABELS[rec.manifest.kind]}
+                      <span aria-hidden="true" className="text-[11px] gs-text-subtle">
+                        ·
                       </span>
-                      <span className={`${badge.className} px-1.5 py-0 text-[11px]`}>
-                        {badge.label}
-                      </span>
-                      <span className="font-mono text-[11px] gs-text-muted">
+                      <span className="font-mono text-[11px] tabular-nums gs-text-muted">
                         v{rec.manifest.version}
                       </span>
                       {isDesktopOnlyOnMobile && (
-                        <span
-                          data-testid={`plugin-store-desktop-only-${id}`}
-                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px]"
-                        >
-                          仅桌面端可用
-                        </span>
+                        <>
+                          <span aria-hidden="true" className="text-[11px] gs-text-subtle">
+                            ·
+                          </span>
+                          <span
+                            data-testid={`plugin-store-desktop-only-${id}`}
+                            className="inline-flex items-center gap-1 text-[11px] text-[var(--warning,var(--gs-warning))]"
+                          >
+                            <StatusDot tone="warning" size={6} />
+                            <span>仅桌面端可用</span>
+                          </span>
+                        </>
                       )}
                     </div>
                     <p className="text-[11px] gs-text-muted leading-snug">
@@ -726,24 +714,36 @@ export function PluginStoreSection({
                         仅桌面端可用：手机端仍可查看或启停服务端插件状态，外部链接将直接由手机系统浏览器打开。
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                      <span className="font-mono text-[11px] gs-text-muted mr-1">
-                        {id}
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px] gs-text-muted">
+                      <span>
+                        {rec.manifest.source === "builtin"
+                          ? "内置"
+                          : rec.manifest.source === "local"
+                            ? "本地"
+                            : "扩展"}
                       </span>
+                      <span aria-hidden="true" className="opacity-50">
+                        ·
+                      </span>
+                      <span>{KIND_LABELS[rec.manifest.kind]}</span>
+                      <span aria-hidden="true" className="opacity-50">
+                        ·
+                      </span>
+                      <span className="font-mono">{id}</span>
                       {rec.manifest.engineTypes.map((eng) => (
-                        <span
-                          key={eng}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] uppercase"
-                        >
-                          {eng}
+                        <span key={eng} className="inline-flex items-center gap-1.5">
+                          <span aria-hidden="true" className="opacity-50">
+                            ·
+                          </span>
+                          <span className="uppercase">{eng}</span>
                         </span>
                       ))}
                       {rec.manifest.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]"
-                        >
-                          {tag}
+                        <span key={tag} className="inline-flex items-center gap-1.5">
+                          <span aria-hidden="true" className="opacity-50">
+                            ·
+                          </span>
+                          <span>{tag}</span>
                         </span>
                       ))}
                     </div>
@@ -752,30 +752,30 @@ export function PluginStoreSection({
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {hasSettings && (
-                    <button
-                      type="button"
-                      data-testid={`plugin-store-config-toggle-${id}`}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon="sliders"
+                      testId={`plugin-store-config-toggle-${id}`}
                       onClick={() =>
                         setExpandedConfigId(isConfigOpen ? null : id)
                       }
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
                     >
-                      <StudioIcon name="sliders" size="xs" />
-                      <span>配置</span>
-                    </button>
+                      配置
+                    </Button>
                   )}
 
                   {!rec.installed ? (
-                    <button
-                      type="button"
-                      data-testid={`plugin-store-install-${id}`}
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      leadingIcon="plus"
                       disabled={!canManage || isBusy}
+                      testId={`plugin-store-install-${id}`}
                       onClick={() => void handleInstallOrUninstall(rec, true)}
-                      className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                     >
-                      <StudioIcon name="plus" size="xs" />
-                      <span>安装</span>
-                    </button>
+                      安装
+                    </Button>
                   ) : (
                     <>
                       <SettingsSwitch
@@ -786,32 +786,32 @@ export function PluginStoreSection({
                         onChange={() => void handleToggleEnabled(rec)}
                       />
                       {rec.manifest.removable && (
-                        <button
-                          type="button"
-                          data-testid={`plugin-store-uninstall-${id}`}
+                        <Button
+                          variant="ghost"
+                          size="sm"
                           disabled={!canManage || isBusy}
+                          testId={`plugin-store-uninstall-${id}`}
                           onClick={() =>
                             void handleInstallOrUninstall(rec, false)
                           }
-                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
                         >
-                          <span>卸载</span>
-                        </button>
+                          卸载
+                        </Button>
                       )}
                     </>
                   )}
 
                   {rec.manifest.source === "custom" && (
-                    <button
-                      type="button"
-                      data-testid={`plugin-store-delete-${id}`}
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      leadingIcon="trash"
                       disabled={!canManage || isBusy}
+                      testId={`plugin-store-delete-${id}`}
                       onClick={() => void handleDeleteCustomPlugin(rec)}
-                      className="gs-btn-danger inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
                     >
-                      <StudioIcon name="trash" size="xs" />
-                      <span>删除</span>
-                    </button>
+                      删除
+                    </Button>
                   )}
                 </div>
               </div>
@@ -914,9 +914,10 @@ export function PluginStoreSection({
                         {saveState.status === "error" && (
                           <span className="inline-flex items-center gap-2 text-[var(--gs-danger)]">
                             <span>保存失败：{saveState.error}</span>
-                            <button
-                              type="button"
-                              data-testid={`plugin-store-config-retry-${id}`}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              testId={`plugin-store-config-retry-${id}`}
                               onClick={() => {
                                 const failed =
                                   configFailedRef.current[id] ??
@@ -924,10 +925,9 @@ export function PluginStoreSection({
                                   {};
                                 void commitPluginConfig(id, failed);
                               }}
-                              className="gs-btn-ghost rounded border px-1.5 py-0.5 text-[11px] font-medium"
                             >
                               重试
-                            </button>
+                            </Button>
                           </span>
                         )}
                       </div>

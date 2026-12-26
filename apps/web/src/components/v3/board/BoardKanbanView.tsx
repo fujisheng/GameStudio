@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Task, WorkItem, WorkItemStatus } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../../lib/api";
 import { StudioIcon } from "../../icons";
+import { QuietTabs } from "../../ui/QuietTabs";
 import type { StatusDotTone } from "../../ui/StatusDot";
 import { WorkItemCard } from "../../board/WorkItemCard";
 
@@ -146,43 +147,26 @@ export function BoardKanbanView({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
       {/* Mobile lane selector */}
-      <div
-        data-testid="kanban-mobile-lane-filter"
-        className="flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setMobileLane("all")}
-          className={`h-[28px] shrink-0 rounded-md border px-2.5 text-[12px] ${
-            mobileLane === "all"
-              ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
-              : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
-          }`}
-        >
-          全部列
-        </button>
-        {KANBAN_FIVE_COLUMNS.map((col) => {
-          const total =
-            columns[col.key].workItems.length +
-            columns[col.key].jobs.length +
-            columns[col.key].dagTasks.length;
-          return (
-            <button
-              key={col.key}
-              type="button"
-              onClick={() => setMobileLane(col.key)}
-              className={`inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] ${
-                mobileLane === col.key
-                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] font-medium text-[var(--gs-text-strong)]"
-                  : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
-              }`}
-            >
-              <span>{col.title}</span>
-              <span className="tabular-nums text-[11px] opacity-75">{total}</span>
-            </button>
-          );
-        })}
-      </div>
+      <QuietTabs
+        variant="underline"
+        height="compact"
+        testId="kanban-mobile-lane-filter"
+        ariaLabel="移动端看板列筛选"
+        className="overflow-x-auto pb-0.5 md:hidden"
+        value={mobileLane}
+        onChange={setMobileLane}
+        items={[
+          { value: "all", label: "全部列" },
+          ...KANBAN_FIVE_COLUMNS.map((col) => ({
+            value: col.key,
+            label: col.title,
+            count:
+              columns[col.key].workItems.length +
+              columns[col.key].jobs.length +
+              columns[col.key].dagTasks.length,
+          })),
+        ]}
+      />
 
       <div className="gs-v2-board-scroll-wrap">
       <div className="gs-v2-board-scroll">
@@ -264,7 +248,7 @@ export function BoardKanbanView({
                     type="button"
                     aria-label={`在${col.title}新建工作项`}
                     onClick={() => onRequestCreateInColumn(col.key)}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     <StudioIcon name="plus" size="xs" />
                   </button>

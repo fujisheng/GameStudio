@@ -12,6 +12,7 @@ import {
 } from "../../lib/model-pool-ui";
 import { UI_HELP_COPY } from "../../lib/ui-help-copy";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { SettingsRow, SettingsSwitch } from "./SettingsControls";
 
@@ -99,10 +100,10 @@ export function GlobalDispatchPreferencesSection({
             {isPinnedStale && (
               <span
                 data-testid="pinned-coordinator-stale-badge"
-                className="gs-matrix-micro-badge"
-                data-tone="warning"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]"
               >
-                总控模型已移出
+                <StatusDot tone="warning" size={6} />
+                <span>总控模型已移出</span>
               </span>
             )}
           </div>

@@ -139,7 +139,7 @@ export function QuoteContextMenu({
         zIndex: 90,
       }}
       onContextMenu={(e) => e.preventDefault()}
-      className="gs-context-menu min-w-[196px] max-w-[280px] rounded-xl border p-1.5"
+      className="gs-context-menu gs-ring-hairline-menu min-w-[196px] max-w-[280px] rounded-[10px] p-1.5"
     >
       {headerLabel && (
         <div className="gs-context-menu-header px-2.5 py-1 text-[11px] font-medium truncate">

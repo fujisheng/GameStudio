@@ -460,19 +460,11 @@
 }
 
 .gs-matrix-row[data-preview="primary"] {
-  background-color: color-mix(in srgb, var(--brand, var(--gs-accent)) 9%, var(--gs-surface));
-}
-
-.gs-matrix-row[data-preview="primary"] td:first-child {
-  box-shadow: inset 3px 0 0 var(--brand, var(--gs-accent));
+  background-color: var(--brand-soft, color-mix(in srgb, var(--brand, var(--gs-accent)) 10%, var(--gs-surface)));
 }
 
 .gs-matrix-row[data-preview="fallback"] {
-  background-color: color-mix(in srgb, var(--brand, var(--gs-accent)) 4%, var(--gs-surface));
-}
-
-.gs-matrix-row[data-preview="fallback"] td:first-child {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--brand, var(--gs-accent)) 45%, var(--gs-surface));
+  background-color: var(--surface-hover, color-mix(in srgb, var(--brand, var(--gs-accent)) 5%, var(--gs-surface)));
 }
 
 .gs-matrix-row[data-preview="skipped"] {

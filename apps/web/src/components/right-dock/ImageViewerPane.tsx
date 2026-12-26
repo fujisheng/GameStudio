@@ -287,7 +287,7 @@ export function ImageViewerPane({
       >
         {status === "loading" && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] gs-text-muted">
+            <span className="inline-flex items-center gap-1.5 rounded-[6px] border-0 bg-[var(--surface,var(--gs-surface))] px-2.5 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               <StudioIcon name="loader" size="xs" spin />
               <span>加载中…</span>
             </span>
@@ -314,7 +314,7 @@ export function ImageViewerPane({
                   setStatus("loading");
                   setReloadNonce((n) => n + 1);
                 }}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-2.5 text-[11px] font-medium"
               >
                 <StudioIcon name="retry" size="xs" />
                 <span>重试</span>
@@ -323,7 +323,7 @@ export function ImageViewerPane({
                 href={resolvedSrc}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px]"
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-2.5 text-[11px] font-medium"
               >
                 <StudioIcon name="external-link" size="xs" />
                 <span>新窗口打开</span>
@@ -502,10 +502,10 @@ export function ImageViewerPane({
                 aria-current={isSelected ? "true" : undefined}
                 title={item.title || item.alt || `图片 ${idx + 1}`}
                 onClick={() => handleSelectGalleryItem(idx)}
-                className={`h-10 w-10 shrink-0 overflow-hidden rounded-md transition ${
+                className={`h-10 w-10 shrink-0 overflow-hidden rounded-md border-0 transition ${
                   isSelected
-                    ? "ring-2 ring-[var(--brand,var(--gs-accent))]"
-                    : "gs-ring-hairline opacity-75 hover:opacity-100"
+                    ? "outline outline-2 -outline-offset-2 outline-[var(--brand,var(--gs-accent))]"
+                    : "opacity-75 hover:opacity-100"
                 }`}
               >
                 <img

@@ -285,10 +285,11 @@ export function MobileProjectSwitcherSheet({
                   {needsCount > 0 ? (
                     <span
                       data-testid={`mobile-project-sheet-needs-${proj.id}`}
-                      className="gs-mob-bsheet-pill tabular-nums"
+                      className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-[var(--warning,var(--gs-warning))] tabular-nums"
                       title={`${needsCount} 项待拍板`}
                     >
-                      {needsCount}
+                      <StatusDot tone="warning" size={6} />
+                      <span>{needsCount}</span>
                     </span>
                   ) : null}
                   {isSelected ? (

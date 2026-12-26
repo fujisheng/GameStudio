@@ -19,6 +19,7 @@ import {
   timeToGanttX,
 } from "../../lib/gantt-layout";
 import { StudioIcon } from "../icons";
+import { QuietTabs } from "../ui/QuietTabs";
 import { StudioSelect } from "../ui/StudioSelect";
 
 interface ProjectBoardGanttViewProps {
@@ -359,7 +360,7 @@ export function ProjectBoardGanttView({
 
   if (loading && !timeline) {
     return (
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-8 text-center text-xs text-[var(--gs-text-muted)]">
+      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-8 text-center text-[12px] leading-4 text-[var(--gs-text-muted)]">
         加载时间线中…
       </div>
     );
@@ -371,19 +372,19 @@ export function ProjectBoardGanttView({
     return (
       <div className="space-y-3" data-testid="gantt-mobile-agenda">
         {buckets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-6 text-center text-xs text-[var(--gs-text-muted)]">
+          <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-6 text-center text-[12px] leading-4 text-[var(--gs-text-muted)]">
             暂无排期任务。
           </div>
         ) : (
           buckets.map((bucket) => (
             <section
               key={bucket.key}
-              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3"
+              className="gs-v2-board-surface gs-squircle p-3"
             >
-              <h4 className="mb-2 text-xs font-semibold text-[var(--gs-text-secondary)]">
+              <h4 className="mb-2 text-[12px] font-semibold leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 {bucket.label} ({bucket.rows.length})
               </h4>
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--border,var(--gs-border))]">
                 {bucket.rows.map((row) => (
                   <button
                     key={row.id}
@@ -393,7 +394,7 @@ export function ProjectBoardGanttView({
                         ? onOpenWorkItem(row.id)
                         : onOpenJob?.(row.id)
                     }
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-left text-xs"
+                    className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-2 text-left text-[12px] leading-4 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span className="truncate font-medium text-[var(--gs-text)]">
                       {row.number ? `#${row.number} ` : ""}
@@ -423,28 +424,32 @@ export function ProjectBoardGanttView({
       {hostedInPageHeader ? (
         <div
           data-testid="gantt-floating-microbar"
-          className="gs-ring-hairline absolute right-2.5 top-1.5 z-20 inline-flex h-6 items-center gap-1 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+          className="gs-ring-hairline absolute right-2.5 top-1.5 z-20 inline-flex h-[28px] items-center gap-0.5 rounded-[6px] bg-[var(--surface-raised,var(--gs-surface-elevated))] px-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
         >
-          {ZOOM_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              data-active={zoom === opt.value ? "true" : "false"}
-              onClick={() => setZoom(opt.value)}
-              className={`h-5 rounded-[4px] px-1.5 text-[11px] font-medium leading-[15px] transition-colors ${
-                zoom === opt.value
-                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                  : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+          <div role="tablist" aria-label="甘特缩放" className="inline-flex items-center gap-0.5">
+            {ZOOM_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                role="tab"
+                aria-selected={zoom === opt.value}
+                data-active={zoom === opt.value ? "true" : "false"}
+                onClick={() => setZoom(opt.value)}
+                className={`inline-flex h-[24px] items-center rounded-[5px] border-0 px-2 text-[11px] font-medium leading-[15px] transition-colors ${
+                  zoom === opt.value
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--border,var(--gs-border))]" />
           <button
             type="button"
             onClick={handleJumpToday}
-            className="h-5 rounded-[4px] px-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             今日
           </button>
@@ -452,23 +457,21 @@ export function ProjectBoardGanttView({
       ) : (
         <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
           <div className="flex items-center gap-2">
-            <div className="gs-v2-view-seg">
-              {ZOOM_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  data-active={zoom === opt.value ? "true" : "false"}
-                  onClick={() => setZoom(opt.value)}
-                  className="gs-v2-view-seg-btn"
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <QuietTabs
+              variant="underline"
+              height="compact"
+              ariaLabel="甘特时间刻度"
+              value={zoom}
+              onChange={setZoom}
+              items={ZOOM_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+            />
             <button
               type="button"
               onClick={handleJumpToday}
-              className="gs-ring-hairline h-7 rounded-[7px] bg-[var(--surface,var(--gs-surface))] px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               今日
             </button>
@@ -504,7 +507,7 @@ export function ProjectBoardGanttView({
       )}
 
       {dragError && (
-        <div className="border-b border-[var(--gs-border)] bg-[var(--gs-danger-soft)] px-3 py-1.5 text-xs text-[var(--gs-danger)]">
+        <div className="border-b border-[var(--gs-border)] bg-[var(--gs-danger-soft)] px-3 py-1.5 text-[12px] leading-4 text-[var(--gs-danger)]">
           {dragError}
         </div>
       )}
@@ -537,7 +540,7 @@ export function ProjectBoardGanttView({
                           }))
                         }
                         style={{ height: GANTT_ROW_HEIGHT }}
-                        className="flex w-full items-center gap-1.5 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 text-left text-[11px] font-medium text-[var(--gs-text-secondary)]"
+                        className="flex w-full items-center gap-1.5 border-0 border-b border-[var(--border,var(--gs-border))] bg-transparent px-2.5 text-left text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
                         <StudioIcon
                           name={collapsed ? "chevron-right" : "chevron-down"}
@@ -561,7 +564,7 @@ export function ProjectBoardGanttView({
                           : onOpenJob?.(r.id)
                       }
                       style={{ height: GANTT_ROW_HEIGHT }}
-                      className="flex w-full items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 text-left text-xs hover:bg-[var(--gs-surface-subtle)]"
+                      className="flex w-full items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 text-left text-[12px] leading-4 hover:bg-[var(--gs-surface-subtle)]"
                     >
                       <span className="truncate text-[var(--gs-text)]">
                         {r.number ? (
@@ -697,11 +700,17 @@ export function ProjectBoardGanttView({
                       (r.isMilestone ? (
                         <button
                           type="button"
+                          aria-label={`里程碑：${r.title}`}
                           onClick={() => onOpenWorkItem(r.id)}
                           title={`${r.title} (${fmtShort(r.dueAt)})`}
-                          style={{ left: geom.x + dragOffsetX, top: 11 }}
-                          className="absolute h-3.5 w-3.5 rotate-45 border border-[var(--gs-accent)] bg-[var(--gs-accent)]"
-                        />
+                          style={{ left: geom.x + dragOffsetX - 5, top: 6 }}
+                          className="absolute inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 bg-transparent transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="block h-[10px] w-[10px] rotate-45 rounded-[2px] bg-[var(--brand,var(--gs-accent))]"
+                          />
+                        </button>
                       ) : (
                         <div
                           title={r.title}
@@ -789,7 +798,7 @@ export function ProjectBoardGanttView({
           type="button"
           data-testid="gantt-unscheduled-tray-toggle"
           onClick={() => setTrayOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-3 py-2 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+          className="flex w-full items-center justify-between px-3 py-2 text-[12px] leading-4 text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
         >
           <span>未排期任务 ({unscheduledRows.length})</span>
           <StudioIcon
@@ -800,14 +809,14 @@ export function ProjectBoardGanttView({
         {trayOpen && (
           <div className="max-h-40 overflow-y-auto border-t border-[var(--gs-border)] divide-y divide-[var(--gs-border)]">
             {unscheduledRows.length === 0 ? (
-              <div className="px-3 py-2 text-xs text-[var(--gs-text-muted)]">
+              <div className="px-3 py-2 text-[12px] leading-4 text-[var(--gs-text-muted)]">
                 所有任务均已排期。
               </div>
             ) : (
               unscheduledRows.map((row) => (
                 <div
                   key={row.id}
-                  className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
+                  className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12px] leading-4"
                 >
                   <button
                     type="button"
@@ -820,7 +829,7 @@ export function ProjectBoardGanttView({
                   <button
                     type="button"
                     onClick={() => handleQuickScheduleToday(row)}
-                    className="shrink-0 rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
+                    className="shrink-0 inline-flex h-[24px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     设为今日起 (+1天)
                   </button>
@@ -835,14 +844,14 @@ export function ProjectBoardGanttView({
       {undoEntry && (
         <div
           data-testid="gantt-undo-toast"
-          className="flex items-center justify-between gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs"
+          className="flex items-center justify-between gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[12px] leading-4"
         >
           <span className="text-[var(--gs-text)]">{undoEntry.label}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void handleUndo()}
-              className="inline-flex items-center gap-1 rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text)]"
+              className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <StudioIcon name="undo" className="h-3 w-3" />
               撤销

@@ -11,21 +11,19 @@ import {
   type SchedulingTicket,
   type TaskReportRecord,
   type WorkerJob,
-  type WorkerJobStatus,
   type WorkerLiveActivity,
 } from "../../lib/api";
 import {
   getWorkerStatusLabel,
-  getWorkerStatusTone,
   sortJobsNewestFirst,
 } from "../../lib/inspector-ordering";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { resolveWorkerJobSignal } from "../../lib/status-signals";
 import { StatusSignalIndicator } from "../ui/StatusSignalIndicator";
 import { useStudio } from "../../lib/store";
-import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { UI_HELP_COPY } from "../../lib/ui-help-copy";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioHelpTip } from "../ui/StudioHelpTip";
 import { StudioSelect } from "../ui/StudioSelect";
 
@@ -41,18 +39,6 @@ const MERGE_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 export function getMergeStatusLabel(status: string): string {
   return MERGE_STATUS_LABELS[status] ?? status;
-}
-
-export function getEditorialToneClass(status: WorkerJobStatus | string): string {
-  switch (getWorkerStatusTone(status)) {
-    case "warning":
-      return "gs-editorial-card gs-editorial-card-warning";
-    case "danger":
-      return "gs-editorial-card gs-editorial-card-danger";
-    case "success":
-    default:
-      return "gs-editorial-card";
-  }
 }
 
 export function formatLivePhaseLabel(activity: WorkerLiveActivity): string {
@@ -208,13 +194,22 @@ export function useProjectTaskData(projectId: string | null) {
   );
   const [mergeQueue, setMergeQueue] = useState<MergeQueueItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    setHasLoaded(false);
+    setDispatchState(null);
+    setSchedulingTickets([]);
+    setMergeQueue([]);
+  }, [projectId]);
 
   const loadState = useCallback(async () => {
     if (!projectId) {
       setDispatchState(null);
       setSchedulingTickets([]);
       setMergeQueue([]);
+      setHasLoaded(false);
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -254,6 +249,7 @@ export function useProjectTaskData(projectId: string | null) {
     } finally {
       if (reqSeqRef.current === seq) {
         setLoading(false);
+        setHasLoaded(true);
       }
     }
   }, [projectId, reportCompletedJobsSnapshot]);
@@ -285,6 +281,7 @@ export function useProjectTaskData(projectId: string | null) {
     ticketById,
     mergeByTicketId,
     loading,
+    hasLoaded,
     version,
     loadState,
   };
@@ -421,7 +418,7 @@ export function ManualHandoffForm({
     <div
       data-testid="drawer-manual-handoff-form"
       onClick={(e) => e.stopPropagation()}
-      className="mt-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2 text-[11px]"
+      className="mt-1.5 rounded-xl gs-ring-hairline bg-[var(--surface,var(--gs-surface-subtle))] p-2.5 space-y-2 text-[11px]"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold text-[var(--gs-text)]">
@@ -562,14 +559,6 @@ export function FocusedTaskHeaderBanner({
     dependencyBlocked: ticket?.dependencyBlocked,
   });
   const isFocusedDepWaiting = ticket?.status === "waiting_deps";
-  const isFocusedDepBlocked =
-    isFocusedDepWaiting &&
-    Boolean(ticket?.dependencyBlocked?.abnormalUpstreams?.length);
-  const headerBadgeTone = isFocusedDepBlocked
-    ? "warning"
-    : isFocusedDepWaiting
-      ? "neutral"
-      : getWorkerStatusTone(focusedStatus);
   const headerBadgeLabel = isFocusedDepWaiting
     ? focusedSignal.label
     : getWorkerStatusLabel(focusedStatus);
@@ -747,17 +736,25 @@ export function FocusedTaskHeaderBanner({
   return (
     <div
       data-testid="drawer-focused-task-header"
-      className="gs-inspector-task-banner shrink-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 py-2 space-y-1.5"
+      className={`gs-inspector-task-banner shrink-0 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] ${
+        compact ? "px-4 py-1.5 space-y-1" : "px-3.5 py-2 space-y-1.5"
+      }`}
     >
-      {/* Slim 32px metadata strip */}
-      <div className="flex min-h-[28px] items-center justify-between gap-2">
+      {/* Slim metadata strip */}
+      <div className={`flex items-center justify-between gap-2 ${compact ? "min-h-[24px]" : "min-h-[28px]"}`}>
         <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <span
-            className={`${getStatusBadgeClass(headerBadgeTone)} shrink-0 inline-flex items-center gap-1 px-1.5 py-0 text-[11px] font-medium`}
-          >
-            <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
-            <span>{headerBadgeLabel}</span>
-          </span>
+          {compact ? (
+            <span className="shrink-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
+              <span>{headerBadgeLabel}</span>
+              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+            </span>
+          ) : (
+            <span className="shrink-0 inline-flex items-center gap-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <StatusSignalIndicator signal={focusedSignal} showQuietIcon />
+              <span>{headerBadgeLabel}</span>
+            </span>
+          )}
           <span
             title={focusedTitle}
             className="min-w-0 truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
@@ -765,7 +762,7 @@ export function FocusedTaskHeaderBanner({
             {focusedTitle}
           </span>
           {focusedAttemptNo > 1 && (
-            <span className="shrink-0 rounded-full bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0 text-[11px] text-[var(--warning,var(--gs-warning))]">
+            <span className="shrink-0 font-mono text-[11px] text-[var(--warning,var(--gs-warning))] tabular-nums">
               #{focusedAttemptNo}
             </span>
           )}
@@ -782,7 +779,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-report-${taskId}`}
               onClick={() => onOpenReportTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               报告
             </button>
@@ -792,7 +789,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-worker-${taskId}`}
               onClick={() => onOpenWorkerTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               会话
             </button>
@@ -802,7 +799,7 @@ export function FocusedTaskHeaderBanner({
               type="button"
               data-testid={`task-header-open-trace-${taskId}`}
               onClick={() => onOpenTraceTab(taskId)}
-              className="rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               轨迹
             </button>
@@ -840,13 +837,17 @@ export function FocusedTaskHeaderBanner({
             <span className="inline-flex items-center gap-1">
               <span
                 data-testid={`job-merge-badge-${taskId}`}
-                className={`gs-badge px-1.5 py-0 text-[11px] font-mono ${
+                className={`inline-flex items-center gap-1 text-[11px] font-mono ${
                   mergeItem.status === "needs_human"
-                    ? "gs-badge-warning"
-                    : "gs-badge-neutral"
+                    ? "text-[var(--warning,var(--gs-warning))] font-medium"
+                    : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                 }`}
               >
-                {mergeItem.tier} · {getMergeStatusLabel(mergeItem.status)}
+                <StatusDot
+                  tone={mergeItem.status === "needs_human" ? "warning" : "neutral"}
+                  size={5}
+                />
+                <span>{mergeItem.tier} · {getMergeStatusLabel(mergeItem.status)}</span>
               </span>
               <StudioHelpTip
                 testId="drawer-merge-tier-help"
@@ -940,13 +941,14 @@ export function FocusedTaskHeaderBanner({
                       : ""}
                   </span>
                   {barrierLabel && (
-                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] shrink-0">
-                      {barrierLabel}
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">
+                      · {barrierLabel}
                     </span>
                   )}
                   {abnormalCount > 0 && (
-                    <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[11px] shrink-0">
-                      {abnormalCount} 项异常
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))] shrink-0">
+                      <StatusDot tone="warning" size={5} />
+                      <span>{abnormalCount} 项异常</span>
                     </span>
                   )}
                 </button>
@@ -1041,7 +1043,7 @@ export function FocusedTaskHeaderBanner({
                             setSelectedAddDepId("");
                           }, "追加前置依赖失败")
                         }
-                        className="gs-btn-ghost h-7 shrink-0 rounded-md px-2 text-[11px] font-medium disabled:opacity-40"
+                        className="gs-btn-ghost inline-flex h-[28px] shrink-0 items-center rounded-md px-2 text-[11px] font-medium disabled:opacity-40"
                       >
                         追加
                       </button>
@@ -1065,7 +1067,7 @@ export function FocusedTaskHeaderBanner({
                 "确认合入失败",
               )
             }
-            className="gs-btn-primary inline-flex h-7 items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-50"
+            className="gs-btn-primary inline-flex h-[28px] items-center rounded-[7px] px-2.5 text-[12px] font-medium disabled:opacity-50"
           >
             确认合入主干
           </button>

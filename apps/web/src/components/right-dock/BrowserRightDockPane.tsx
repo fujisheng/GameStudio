@@ -107,7 +107,7 @@ export function PluginUtilityRightDockPane({
                 href={targetUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border-0 px-3 py-1.5 text-xs font-medium"
               >
                 <StudioIcon name="external-link" size="xs" />
                 <span>外部打开</span>

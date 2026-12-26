@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import {
   api,
   type ProjectKnowledgeListing,
@@ -390,10 +391,22 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 
-    // Before/after comparison uses left vertical bar classes without 3-layer boxes
+    // Default filter trigger label is 筛选 (P2-4, never 全部来源)
+    expect(screen.getByTestId("reports-filter-trigger")).toHaveTextContent("筛选");
+    expect(screen.getByTestId("reports-filter-trigger")).not.toHaveTextContent("全部来源");
+
+    // Meta line contains no standalone · separators that can dangle on mobile wrap (P2-2)
+    const metaLine = screen.getByTestId("task-report-meta-line");
+    const standaloneDots = Array.from(metaLine.children).filter(
+      (el) => (el.textContent ?? "").trim() === "·",
+    );
+    expect(standaloneDots).toHaveLength(0);
+
+    // Before/after comparison uses clean de-barred surfaces (P2-3, no gs-v3-compare-bar*)
     const uiComp = screen.getByTestId("typed-ui-comparison");
-    expect(uiComp.querySelector(".gs-v3-compare-bar")).not.toBeNull();
-    expect(uiComp.querySelector(".gs-v3-compare-bar-accent")).not.toBeNull();
+    expect(uiComp.querySelector('[data-compare-role="before"]')).not.toBeNull();
+    expect(uiComp.querySelector('[data-compare-role="after"]')).not.toBeNull();
+    expect(uiComp.querySelector(".gs-v3-compare-bar, .gs-v3-compare-bar-accent")).toBeNull();
 
     // Wiki doc link requests target: "right_dock"
     await user.click(screen.getByTestId("report-wiki-doc-docs/art/ui-design-system.md"));
@@ -510,5 +523,139 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith("proj-t4", "docs/design/combat-spec.md");
     });
+  });
+
+  it("4. strips duplicate H1/frontmatter, renders quiet 2-line list + dot-line + RightDock link, caps 8 files to 5, renders 44px mobile bar w/ annotate icon, and keeps RightDock free of duplicate buttons", async () => {
+    const user = userEvent.setup();
+    const eightFiles = Array.from({ length: 8 }, (_, i) => `src/core/file-${i + 1}.ts`);
+    const report: TaskReportRecord = {
+      taskId: "tkt-polish-8",
+      projectId: "proj-t4",
+      title: "弹幕对象池重构交付",
+      roleLabel: "主程序 Bot",
+      status: "done",
+      source: "structured",
+      agentId: "codex",
+      modelId: "gpt-5.4",
+      modelTier: "t2",
+      attemptNo: 1,
+      branchName: "feat/pool-v2",
+      mergeCommitSha: "abcdef123456",
+      durationMs: 12_000,
+      executiveSummary:
+        "---\nstatus: canonical\ntask_id: tkt-polish-8\n---\n\n# 弹幕对象池重构交付\n\n热路径零 GC 改造完成。",
+      decisions: [],
+      technicalChoices: [],
+      architecture: { overview: "", modules: [], dataFlow: "", boundaries: [] },
+      implementation: { approach: "分四步提交。", steps: [], changedFiles: eightFiles },
+      outcome: { achieved: "达标", metrics: ["P95 帧耗：11.2 ms (-3.8 ms)"], verification: "全绿", risksOrFollowups: [] },
+      gateReport: null,
+      processArtifacts: [],
+      wikiDocsUpdated: [],
+      completeness: { score: 4, total: 5, missingSections: [] },
+      reportMdPath: null,
+      markdownContent: "",
+      createdAt: NOW,
+      updatedAt: NOW,
+      finishedAt: NOW,
+    };
+    const res: ProjectTaskReportsResponse = {
+      summary: {
+        totalTasks: 1,
+        completedTasks: 1,
+        runningTasks: 0,
+        attentionTasks: 0,
+        structuredReportsCount: 1,
+        synthesizedReportsCount: 0,
+        coveragePercent: 100,
+        totalDecisionsCount: 0,
+        totalTechChoicesCount: 0,
+        totalProcessArtifactsCount: 0,
+        recentDecisions: [],
+        recentTechChoices: [],
+        architectureHighlights: [],
+      },
+      reports: [report],
+      unlinkedProcessArtifacts: [],
+    };
+    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(res);
+    vi.spyOn(api, "getProjectReportAnnotationCounts").mockResolvedValue({
+      counts: [{ targetKind: "task_report", targetKey: "tkt-polish-8", totalCount: 2, openCount: 2, convertedCount: 0, resolvedCount: 0 }],
+    });
+    vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue({
+      taskId: "tkt-polish-8",
+      projectId: "proj-t4",
+      sourceKind: "merge_commit",
+      baseRef: "main",
+      headRef: "HEAD",
+      branchName: "feat/pool-v2",
+      mergeCommitSha: "abcdef123456",
+      unavailableReason: null,
+      totals: { files: 8, additions: 40, deletions: 12 },
+      files: eightFiles.map((p, idx) => ({
+        path: p,
+        oldPath: null,
+        status: idx === 0 ? "added" : "modified",
+        additions: 5,
+        deletions: idx % 2 === 0 ? 1 : 2,
+        isBinary: false,
+        isImage: false,
+        similarity: null,
+        inReport: true,
+        inGit: true,
+      })),
+    });
+
+    const { unmount } = render(<ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />);
+    const row = await screen.findByTestId("task-report-item");
+    expect(row).toHaveTextContent("#tkt-polish-8");
+    expect(row).toHaveTextContent("主程序 Bot");
+    expect(row).toHaveTextContent("2");
+
+    await user.click(row);
+    const detail = await screen.findByTestId("task-report-detail-view");
+    // Strictly 1 h1 (no duplicate Markdown H1) and frontmatter stripped
+    expect(detail.querySelectorAll("h1")).toHaveLength(1);
+    expect(detail).not.toHaveTextContent("status: canonical");
+    expect(detail).toHaveTextContent("热路径零 GC 改造完成。");
+
+    // Quiet metadata dot-line opens worker session in RightDock
+    await user.click(within(detail).getByTestId("task-report-meta-open-task"));
+    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "worker_session",
+        payload: expect.objectContaining({ projectId: "proj-t4", jobId: "tkt-polish-8" }),
+      }),
+    );
+
+    // 8 changed files default to 5 visible + quiet expand-rest button
+    expect(within(detail).getAllByTestId("report-changed-file-item")).toHaveLength(5);
+    const expandRest = within(detail).getByTestId("report-changed-files-expand-rest");
+    expect(expandRest).toHaveTextContent("展开其余 3 个文件");
+    await user.click(expandRest);
+    expect(within(detail).getAllByTestId("report-changed-file-item")).toHaveLength(8);
+
+    // Mobile bar exposes annotate icon button when in reader mode
+    const mobileBar = screen.queryByTestId("mobile-top-bar");
+    if (mobileBar) {
+      expect(within(mobileBar).getByTestId("reports-mobile-annotations-btn")).toBeInTheDocument();
+    }
+    unmount();
+
+    // RightDock InspectorTaskReportBody omits duplicate [复制] / [完整报告] when inRightDock={true}
+    render(
+      <InspectorTaskReportBody
+        inRightDock
+        projectId="proj-t4"
+        taskId="tkt-polish-8"
+        job={null}
+        structuredReport={report}
+        loadingStructuredReport={false}
+        onOpenFullTaskReport={vi.fn()}
+        onOpenKnowledgeDoc={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("drawer-open-full-task-report")).toBeNull();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
   });
 });

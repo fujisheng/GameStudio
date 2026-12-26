@@ -42,9 +42,11 @@ const LazyAvatarPickerModal = lazy(() =>
   })),
 );
 import { Button } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { ErrorState } from "../ui/ErrorState";
 import { QuietTabs } from "../ui/QuietTabs";
 import { SkeletonGroup, SkeletonText } from "../ui/Skeleton";
+import { StatusDot } from "../ui/StatusDot";
 import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDockShellBridge";
 
 type ProfileTab = "profile" | "config" | "memory" | "turns" | "revisions";
@@ -626,6 +628,7 @@ export function MemberProfileRightDockPane({
               data-testid="profile-avatar-toggle-btn"
               onClick={() => setShowAvatarPicker(true)}
               title="点击更换头像"
+              aria-label="点击更换头像"
               className="rounded-2xl transition hover:opacity-90"
             >
               <MemberAvatar
@@ -648,13 +651,14 @@ export function MemberProfileRightDockPane({
                 {member?.displayName ?? "加载中…"}
               </span>
               {isDirector && (
-                <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-1.5 py-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
-                  总控
+                <span className="shrink-0 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))]">
+                  · 总控
                 </span>
               )}
               {profile?.isPaused && (
-                <span className="gs-badge gs-badge-warning shrink-0 px-1.5 py-0 text-[11px]">
-                  已暂停
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                  <StatusDot tone="warning" size={6} />
+                  <span>已暂停</span>
                 </span>
               )}
             </div>
@@ -856,7 +860,7 @@ export function MemberProfileRightDockPane({
                       className="gs-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-base sm:text-xs"
                     />
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="md"
                       testId="profile-reset-draft-btn"
                       disabled={saving}
@@ -906,7 +910,7 @@ export function MemberProfileRightDockPane({
               {assignedItems.length === 0 ? (
                 <div className="text-[11px] text-[var(--gs-text-muted)]">暂无指派任务。</div>
               ) : (
-                <div className="space-y-1">
+                <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                   {assignedItems.map((wi) => (
                     <button
                       key={wi.id}
@@ -918,7 +922,7 @@ export function MemberProfileRightDockPane({
                           payload: { projectId, itemId: wi.id },
                         })
                       }
-                      className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--gs-surface-hover)]"
+                      className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     >
                       <span className="truncate font-medium text-[var(--gs-text)]">{wi.title}</span>
                       <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">{wi.status}</span>
@@ -1162,7 +1166,7 @@ export function MemberProfileRightDockPane({
         )}
 
         {tab === "turns" && (
-          <div className="space-y-1.5" data-testid="member-turns-list">
+          <div className="divide-y divide-[var(--border,var(--gs-hairline))]" data-testid="member-turns-list">
             {turns.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] text-[var(--gs-text-muted)]">
                 暂无机器人回合记录（仅在被 @ 提及、指派任务或手动触发时运行）
@@ -1180,7 +1184,7 @@ export function MemberProfileRightDockPane({
                       payload: { projectId, turnId: t.id, memberId },
                     })
                   }
-                  className="w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-left text-[11px] space-y-1 hover:bg-[var(--gs-surface-hover)]"
+                  className="w-full rounded-[6px] border-0 bg-transparent px-2 py-2.5 text-left text-[11px] space-y-1 hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium text-[var(--gs-text)]">
@@ -1226,7 +1230,7 @@ export function MemberProfileRightDockPane({
                             data-testid={`charter-rollback-v${rev.version}`}
                             disabled={saving}
                             onClick={() => void handleRollback(rev.version)}
-                            className="gs-btn-ghost rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px]"
+                            className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium"
                           >
                             回滚此版
                           </button>
@@ -1267,69 +1271,64 @@ export function MemberProfileRightDockPane({
       </div>
 
       {/* Confirm Remove Dialog */}
-      {removeConfirmOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div
-            className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
-            onClick={() => {
-              if (!saving) setRemoveConfirmOpen(false);
-            }}
-          />
-          <div className="gs-surface-elevated relative z-10 w-full rounded-t-2xl border border-[var(--gs-border-strong)] p-5 space-y-3 text-xs sm:max-w-sm sm:rounded-2xl">
-            <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
-              确认移除「{member?.displayName}」？
-            </h3>
-            {removingLastDirector ? (
-              replacementCandidates.length === 0 ? (
-                <p className="text-[12px] text-[var(--gs-text-secondary)]">
-                  这是最后一位总控机器人，请先添加其他机器人再切换总控。
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  <p className="text-[12px] text-[var(--gs-text-secondary)]">
-                    请选择一位继任总控机器人：
-                  </p>
-                  <StudioSelect
-                    value={replacementDirectorId}
-                    onChange={setReplacementDirectorId}
-                    options={replacementCandidates.map((c) => ({
-                      value: c.memberId,
-                      label: c.displayName,
-                    }))}
-                  />
-                </div>
-              )
-            ) : (
-              <p className="text-[12px] text-[var(--gs-text-secondary)]">
-                移除后将停止其在本项目中的协作，历史记录会保留。
-              </p>
-            )}
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={() => setRemoveConfirmOpen(false)}
-                className="gs-btn-ghost min-h-[36px] rounded-lg border border-[var(--gs-border)] px-3 text-xs sm:min-h-[32px]"
+      <Dialog
+        open={removeConfirmOpen}
+        onClose={() => {
+          if (!saving) setRemoveConfirmOpen(false);
+        }}
+        size="sm"
+        title={`确认移除「${member?.displayName ?? ""}」？`}
+        dismissOnScrim={!saving}
+        dismissOnEscape={!saving}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              size="lg"
+              onClick={() => setRemoveConfirmOpen(false)}
+            >
+              取消
+            </Button>
+            {(!removingLastDirector || replacementCandidates.length > 0) && (
+              <Button
+                variant="danger"
+                dangerSolid
+                size="lg"
+                disabled={saving || (removingLastDirector && !replacementDirectorId)}
+                onClick={() => void handleConfirmRemove()}
               >
-                取消
-              </button>
-              {(!removingLastDirector || replacementCandidates.length > 0) && (
-                <button
-                  type="button"
-                  disabled={saving || (removingLastDirector && !replacementDirectorId)}
-                  onClick={() => void handleConfirmRemove()}
-                  className="gs-btn-danger min-h-[36px] rounded-lg px-3 text-xs font-semibold disabled:opacity-50 sm:min-h-[32px]"
-                >
-                  确认移除
-                </button>
-              )}
+                确认移除
+              </Button>
+            )}
+          </>
+        }
+      >
+        {removingLastDirector ? (
+          replacementCandidates.length === 0 ? (
+            <p className="text-[12px] text-[var(--gs-text-secondary)]">
+              这是最后一位总控机器人，请先添加其他机器人再切换总控。
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-[12px] text-[var(--gs-text-secondary)]">
+                请选择一位继任总控机器人：
+              </p>
+              <StudioSelect
+                value={replacementDirectorId}
+                onChange={setReplacementDirectorId}
+                options={replacementCandidates.map((c) => ({
+                  value: c.memberId,
+                  label: c.displayName,
+                }))}
+              />
             </div>
-          </div>
-        </div>
-      )}
+          )
+        ) : (
+          <p className="text-[12px] text-[var(--gs-text-secondary)]">
+            移除后将停止其在本项目中的协作，历史记录会保留。
+          </p>
+        )}
+      </Dialog>
     </div>
   );
 }

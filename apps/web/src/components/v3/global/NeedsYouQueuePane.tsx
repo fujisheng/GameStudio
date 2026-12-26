@@ -3,7 +3,6 @@ import type { NeedsYouQueuePanePayload, RightDockPaneRenderContext } from "../..
 import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { PresetAvatar } from "../avatar/PresetAvatar";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
@@ -140,6 +139,7 @@ export function NeedsYouQueuePane({
                 <Card
                   key={item.id}
                   padding="sm"
+                  variant="subtle"
                   testId={`needs-you-item-${item.id}`}
                   className="flex flex-col gap-2"
                 >
@@ -163,9 +163,9 @@ export function NeedsYouQueuePane({
                         {item.itemKey ? (
                           <span className="font-mono">{item.itemKey}</span>
                         ) : null}
-                        <Badge tone="neutral" size="sm">
-                          {SOURCE_LABELS[item.source]}
-                        </Badge>
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          · {SOURCE_LABELS[item.source]}
+                        </span>
                       </div>
                       <div className="mt-0.5 text-[13px] font-semibold leading-5 text-[var(--gs-text-strong)] hover:underline">
                         {item.title}
@@ -197,19 +197,25 @@ export function NeedsYouQueuePane({
                   <div className="flex items-center gap-1.5 pt-0.5">
                     {primaryOpt ? (
                       <Button
-                        variant={primaryOpt.tone === "danger" ? "danger" : "secondary"}
+                        variant={primaryOpt.tone === "danger" ? "danger" : "ghost"}
                         size="sm"
                         disabled={isBusy}
                         loading={isBusy}
+                        className={
+                          primaryOpt.tone === "danger"
+                            ? undefined
+                            : "bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                        }
                         onClick={() => void handleRespond(item, primaryOpt.value)}
                       >
                         {primaryOpt.label}
                       </Button>
                     ) : (
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         disabled={isBusy}
+                        className="bg-[var(--surface-hover,var(--gs-surface-subtle))] hover:bg-[var(--surface-selected,var(--gs-surface-hover))]"
                         onClick={() => void handleRespond(item, "")}
                       >
                         提交

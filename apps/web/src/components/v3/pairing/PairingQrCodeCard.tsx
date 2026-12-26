@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { parseRelayPairingString } from "@gamestudio/protocol";
 import { buildQrSvgModel, type QrSvgModel } from "../../../lib/v3/qr-pairing";
 import { StudioIcon } from "../../icons";
+import { Button } from "../../ui/Button";
 
 export interface PairingQrCodeCardProps {
   pairingString: string;
@@ -117,15 +118,15 @@ export function PairingQrCodeCard({
 
   if (collapsible && !expanded) {
     return (
-      <button
-        type="button"
-        data-testid={`${testIdPrefix}-toggle`}
+      <Button
+        variant="ghost"
+        size="md"
+        leadingIcon="qr-code"
+        testId={`${testIdPrefix}-toggle`}
         onClick={() => setExpanded(true)}
-        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium"
       >
-        <StudioIcon name="qr-code" size="xs" />
-        <span>{toggleLabel}</span>
-      </button>
+        {toggleLabel}
+      </Button>
     );
   }
 
@@ -211,24 +212,24 @@ export function PairingQrCodeCard({
           ) : null}
 
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <button
-              type="button"
-              data-testid={`${testIdPrefix}-copy`}
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={copied ? "check" : "copy"}
+              testId={`${testIdPrefix}-copy`}
               onClick={() => void handleCopy()}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
             >
-              <StudioIcon name={copied ? "check" : "copy"} size="xs" />
-              <span>{copied ? "已复制" : "复制配对串"}</span>
-            </button>
+              {copied ? "已复制" : "复制配对串"}
+            </Button>
             {collapsible ? (
-              <button
-                type="button"
-                data-testid={`${testIdPrefix}-collapse`}
+              <Button
+                variant="ghost"
+                size="sm"
+                testId={`${testIdPrefix}-collapse`}
                 onClick={() => setExpanded(false)}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
               >
-                <span>收起二维码</span>
-              </button>
+                收起二维码
+              </Button>
             ) : null}
           </div>
         </div>

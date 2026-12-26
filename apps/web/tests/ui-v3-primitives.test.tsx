@@ -84,6 +84,7 @@ describe("Button / IconButton", () => {
         <Button variant="warning">警告</Button>
         <Button variant="success">成功</Button>
         <Button variant="secondary">次要</Button>
+        <Button>默认</Button>
       </div>,
     );
     const primary = screen.getByRole("button", { name: "主要" });
@@ -94,7 +95,11 @@ describe("Button / IconButton", () => {
     expect(screen.getByRole("button", { name: "删除" })).toHaveClass("gs-btn-danger", "h-[32px]");
     expect(screen.getByRole("button", { name: "警告" })).toHaveClass("gs-btn-warning");
     expect(screen.getByRole("button", { name: "成功" })).toHaveClass("gs-btn-success");
-    expect(screen.getByRole("button", { name: "次要" })).toHaveAttribute("data-variant", "secondary");
+    const secondary = screen.getByRole("button", { name: "次要" });
+    expect(secondary).toHaveAttribute("data-variant", "secondary");
+    expect(secondary.className).not.toContain("gs-ring-hairline");
+    expect(secondary.className).toContain("border-0");
+    expect(screen.getByRole("button", { name: "默认" })).toHaveAttribute("data-variant", "ghost");
   });
 
   it("disables interaction and exposes aria-busy while loading", () => {

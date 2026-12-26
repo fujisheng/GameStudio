@@ -644,10 +644,10 @@ export function EmbeddedIframeScrollRegion({
             data-testid="embedded-iframe-interactive-toggle"
             aria-pressed={interactive}
             onClick={() => setInteractive((v) => !v)}
-            className={`absolute right-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+            className={`absolute right-2 top-2 z-20 inline-flex h-[24px] items-center gap-1 rounded-md border-0 px-2 text-[11px] font-medium transition ${
               interactive
-                ? "border-[var(--gs-accent)] bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]"
-                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                ? "bg-[var(--primary,var(--gs-accent))] text-[var(--primary-foreground,var(--gs-accent-fg))]"
+                : "bg-[var(--surface-raised,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             }`}
           >
             {interactive ? "退出交互" : "交互"}

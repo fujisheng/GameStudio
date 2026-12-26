@@ -1183,9 +1183,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("mobile-hyperlink-sheet");
     await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
-    // Sheet opens in report tab; expand changed files then open diff inside LIFO sheet stack (2/2)
+    // Sheet opens in report tab; changed files render visible (<=5) so click opens diff inside LIFO sheet stack (2/2)
     await screen.findByTestId("mobile-hyperlink-sheet");
-    await user.click(await screen.findByTestId("report-changed-files-toggle"));
     const changedFileBtn = await screen.findByTestId("report-changed-file-item");
     await user.click(changedFileBtn);
     await screen.findByTestId("task-report-file-diff-panel");

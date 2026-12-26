@@ -213,9 +213,9 @@ export function SupervisorBriefCard({
                 data-testid="supervisor-needs-you-toggle"
                 aria-expanded={decisionsOpen}
                 onClick={() => setDecisionsOpen((v) => !v)}
-                className="gs-v2-digest-decision-chip shrink-0"
+                className="inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 text-[11px] leading-[15px] font-medium text-[var(--warning,var(--gs-warning))] whitespace-nowrap transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
-                <StatusDot tone="warning" size={5} />
+                <StatusDot tone="warning" size={6} />
                 <span className="tabular-nums">待拍板 {effectiveNeedsYou.length}</span>
                 <StudioIcon
                   name="chevron-down"
@@ -314,7 +314,7 @@ export function SupervisorBriefCard({
                     刷新
                   </Button>
                   <Button
-                    variant="secondary"
+                    variant="ghost"
                     size="sm"
                     testId="supervisor-digest-deliver-btn"
                     loading={busyDeliver}
@@ -447,7 +447,7 @@ export function SupervisorBriefCard({
                               ? "primary"
                               : opt.tone === "danger"
                                 ? "danger"
-                                : "secondary"
+                                : "ghost"
                           }
                           size="sm"
                           disabled={isBusy}

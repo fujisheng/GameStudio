@@ -33,6 +33,7 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { FilterTrigger } from "../../ui/FilterTrigger";
 import { IconActionButton } from "../../ui/IconActionButton";
+import { StatusDot } from "../../ui/StatusDot";
 import { StudioHelpTip } from "../../ui/StudioHelpTip";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { InlineMenu } from "../pages/PageHeader";
@@ -721,8 +722,11 @@ export function TurnBasedInboxView({
         <div className="gs-v2-inbox-header-left">
           <h1>收件箱</h1>
           {fromInboxAlias ? (
-            <span className="gs-v2-ib-chip" data-testid="inbox-alias-note">
-              已合并
+            <span
+              data-testid="inbox-alias-note"
+              className="text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            >
+              · 已合并
             </span>
           ) : null}
           <InlineMenu
@@ -878,15 +882,25 @@ export function TurnBasedInboxView({
                     >
                       <div className="gs-v2-ib-card-body">
                         <div className="gs-v2-ib-meta">
+                          <StatusDot tone="warning" size={6} />
                           <span>{item.projectName}</span>
                           {item.itemKey ? (
-                            <span className="font-mono">{item.itemKey}</span>
+                            <>
+                              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                              <span className="font-mono tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {item.itemKey}
+                              </span>
+                            </>
                           ) : null}
-                          <span className="gs-v2-ib-chip">{item.sourceLabel}</span>
+                          <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                          <span>{item.sourceLabel}</span>
                           {item.timestamp > 0 ? (
-                            <span className="tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                              {formatRelativeClock(item.timestamp)}
-                            </span>
+                            <>
+                              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                              <span className="tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                                {formatRelativeClock(item.timestamp)}
+                              </span>
+                            </>
                           ) : null}
                         </div>
 
@@ -931,6 +945,7 @@ export function TurnBasedInboxView({
                             />
                             <button
                               type="submit"
+                              data-variant="primary"
                               data-testid={
                                 isDispatch
                                   ? `decision-submit-${item.rawEntityId}`
@@ -1074,7 +1089,9 @@ export function TurnBasedInboxView({
                       </div>
                     </div>
                     {item.itemKey ? (
-                      <span className="gs-v2-ib-chip shrink-0 font-mono">{item.itemKey}</span>
+                      <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {item.itemKey}
+                      </span>
                     ) : null}
                   </button>
                 ))

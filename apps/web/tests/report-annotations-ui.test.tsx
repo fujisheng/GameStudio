@@ -1665,4 +1665,121 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       }
     }
   });
+
+  it("opens inline annotation popover directly on pin click with quick-reply, 转总控, and 全部批注", async () => {
+    const originalGetBoundingClientRect = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getBoundingClientRect",
+    );
+    const originalGetClientRects = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getClientRects",
+    );
+    try {
+      const rect = makeDomRect(80, 120, 140, 18);
+      Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+        configurable: true,
+        value: () => rect,
+      });
+      Object.defineProperty(Range.prototype, "getClientRects", {
+        configurable: true,
+        value: () => [rect],
+      });
+
+      const user = userEvent.setup();
+      const onOpenAnnotationsDrawer = vi.fn();
+      const onRequestConvertInDrawer = vi.fn();
+      const updateAnnotation = vi.fn().mockResolvedValue(null);
+      const annotations: ReportAnnotation[] = [
+        {
+          id: "ann-pop-1",
+          projectId: "proj-ann-1",
+          targetKind: "task_report",
+          targetKey: "tkt-pop-1",
+          targetTitle: "报告标题",
+          sourceTaskId: "tkt-pop-1",
+          kind: "suggestion",
+          status: "open",
+          anchor: {
+            sectionKey: "executiveSummary",
+            sectionLabel: "执行摘要",
+            quoteText: "4 帧受击顿帧",
+          },
+          commentMd: "请确认移动端表现一致",
+          authorName: "制作人",
+          conversionId: null,
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000,
+          resolvedAt: null,
+        },
+      ];
+
+      function PopoverHarness() {
+        const containerRef = useRef<HTMLDivElement | null>(null);
+        return (
+          <div ref={containerRef} className="relative">
+            <section
+              data-annotation-section-key="executiveSummary"
+              data-annotation-section-label="执行摘要"
+            >
+              <p>本次验证了 4 帧受击顿帧配合格挡判定。</p>
+            </section>
+            <ReportInlineAnnotationLayer
+              containerRef={containerRef}
+              active
+              convertActionLabel="转总控"
+              onOpenAnnotationsDrawer={onOpenAnnotationsDrawer}
+              onRequestConvertInDrawer={onRequestConvertInDrawer}
+              controller={{
+                annotations,
+                conversions: [],
+                loading: false,
+                error: null,
+                clearError: vi.fn(),
+                reload: vi.fn().mockResolvedValue(undefined),
+                createAnnotation: vi.fn().mockResolvedValue(null),
+                updateAnnotation,
+                deleteAnnotation: vi.fn().mockResolvedValue(false),
+                convertAnnotations: vi.fn().mockResolvedValue(null),
+              }}
+            />
+          </div>
+        );
+      }
+
+      render(<PopoverHarness />);
+      await user.click(await screen.findByTestId("annotation-margin-pin-ann-pop-1"));
+      const popover = await screen.findByTestId("inline-annotation-popover");
+      expect(popover).toHaveTextContent("请确认移动端表现一致");
+      expect(within(popover).getByText("转总控")).toBeInTheDocument();
+
+      const quickReply = within(popover).getByTestId("inline-popover-quick-reply-input");
+      await user.type(quickReply, "已同步安卓实测");
+      await user.click(within(popover).getByRole("button", { name: "回复" }));
+      expect(updateAnnotation).toHaveBeenCalledWith(
+        "ann-pop-1",
+        expect.objectContaining({
+          commentMd: expect.stringContaining("已同步安卓实测"),
+        }),
+      );
+
+      await user.click(within(popover).getByRole("button", { name: "全部批注" }));
+      expect(onOpenAnnotationsDrawer).toHaveBeenCalledWith("ann-pop-1");
+    } finally {
+      if (originalGetBoundingClientRect) {
+        Object.defineProperty(
+          Range.prototype,
+          "getBoundingClientRect",
+          originalGetBoundingClientRect,
+        );
+      }
+      if (originalGetClientRects) {
+        Object.defineProperty(
+          Range.prototype,
+          "getClientRects",
+          originalGetClientRects,
+        );
+      }
+    }
+  });
 });

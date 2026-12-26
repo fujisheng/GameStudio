@@ -755,25 +755,33 @@ function DiagramCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            <div className="inline-flex rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
+            <div
+              role="tablist"
+              aria-label="切换图表与源码视图"
+              className="inline-flex items-center gap-0.5 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-0.5"
+            >
               <button
                 type="button"
+                role="tab"
+                aria-selected={viewMode === "diagram"}
                 onClick={() => setViewMode("diagram")}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                className={`rounded-[5px] border-0 px-2 py-0.5 text-[11px] transition-colors ${
                   viewMode === "diagram"
-                    ? "gs-btn-primary"
-                    : "gs-text-muted hover:text-[var(--gs-text)]"
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
                 }`}
               >
                 图表
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={viewMode === "source"}
                 onClick={() => setViewMode("source")}
-                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                className={`rounded-[5px] border-0 px-2 py-0.5 text-[11px] transition-colors ${
                   viewMode === "source"
-                    ? "gs-btn-primary"
-                    : "gs-text-muted hover:text-[var(--gs-text)]"
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
+                    : "bg-transparent font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
                 }`}
               >
                 源码

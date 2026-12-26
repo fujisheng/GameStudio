@@ -422,6 +422,7 @@ export function WorkItemDetailBody({
             }}
             className="rounded p-1 text-[var(--gs-text-muted)] hover:bg-[var(--gs-danger-soft)] hover:text-[var(--gs-danger)]"
             title="归档任务"
+            aria-label="归档任务"
           >
             <StudioIcon name="archive" className="h-3.5 w-3.5" />
           </button>
@@ -441,7 +442,7 @@ export function WorkItemDetailBody({
       {item.status === "needs_you" && item.needsYouPayload && (
         <div
           data-testid="work-item-needs-you-card"
-          className="rounded-[10px] border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] p-3 space-y-2"
+          className="rounded-[10px] border-0 bg-[var(--warning-soft,var(--gs-warning-soft))] p-3 space-y-2"
         >
           <div className="flex items-center gap-1.5 font-medium text-[var(--gs-text-strong)]">
             <StatusDot tone="warning" size={7} />
@@ -456,7 +457,7 @@ export function WorkItemDetailBody({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleAnswer(opt.label)}
-                  className="rounded-lg border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)]"
+                  className="rounded-lg border-0 bg-[var(--surface,var(--gs-surface))] px-2.5 py-1 text-[11px] font-medium text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   {opt.label}
                 </button>
@@ -475,7 +476,7 @@ export function WorkItemDetailBody({
               type="button"
               disabled={busy}
               onClick={() => void handleAnswer()}
-              className="rounded-lg bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-accent-fg)]"
+              className="rounded-lg border-0 bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-accent-fg)]"
             >
               答复
             </button>
@@ -541,7 +542,7 @@ export function WorkItemDetailBody({
             <button
               type="button"
               onClick={() => setPendingStatus(null)}
-              className="rounded border border-[var(--gs-border)] px-2 py-1 text-[11px]"
+              className="rounded border-0 bg-transparent px-2 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               取消
             </button>
@@ -549,7 +550,7 @@ export function WorkItemDetailBody({
               type="button"
               disabled={!reasonDraft.trim()}
               onClick={() => void handleTransition(pendingStatus, reasonDraft)}
-              className="rounded bg-[var(--gs-accent)] px-2 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
+              className="rounded border-0 bg-[var(--gs-accent)] px-2 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
             >
               确认
             </button>
@@ -773,7 +774,7 @@ export function WorkItemDetailBody({
             关联 CLI 工单 ({detail.linkedTickets.length})
           </h4>
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             leadingIcon="play"
             disabled={busy}
@@ -789,7 +790,7 @@ export function WorkItemDetailBody({
             纯人工任务可直接标记完成；如需代理执行可点击上方派发。
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
             {detail.linkedTickets.map((t) => (
               <button
                 key={t.id}
@@ -800,7 +801,7 @@ export function WorkItemDetailBody({
                     payload: { projectId: payload.projectId, jobId: t.id },
                   })
                 }
-                className="flex w-full items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-subtle)]"
+                className="flex w-full items-center justify-between rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <span className="truncate text-[var(--foreground,var(--gs-text))]">{t.title}</span>
                 <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{t.status}</span>
@@ -821,7 +822,7 @@ export function WorkItemDetailBody({
         {detail.dependencies.length === 0 && detail.dependents.length === 0 ? (
           <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">暂无前后置依赖关系。</div>
         ) : (
-          <div className="space-y-1">
+          <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
             {detail.dependencies.map((dep) => {
               const info = itemIndexById[dep.dependsOnItemId];
               const label = info
@@ -832,7 +833,7 @@ export function WorkItemDetailBody({
                   key={`up-${dep.dependsOnItemId}`}
                   type="button"
                   onClick={() => onOpenWorkItem?.(dep.dependsOnItemId)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <span className="truncate text-[var(--foreground,var(--gs-text))]">前置 · {label}</span>
                   <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -859,7 +860,7 @@ export function WorkItemDetailBody({
                   key={`down-${dep.itemId}`}
                   type="button"
                   onClick={() => onOpenWorkItem?.(dep.itemId)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md bg-[var(--surface,var(--gs-surface-subtle))] gs-ring-hairline px-2.5 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1.5 text-left text-[11px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 >
                   <span className="truncate text-[var(--foreground,var(--gs-text))]">阻塞 · {label}</span>
                   <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -918,6 +919,8 @@ export function WorkItemDetailBody({
                     })
                 }
                 className="text-[var(--gs-text-muted)] hover:text-[var(--gs-danger)]"
+                title="删除检查项"
+                aria-label="删除检查项"
               >
                 <StudioIcon name="close" className="h-3 w-3" />
               </button>
@@ -932,8 +935,9 @@ export function WorkItemDetailBody({
             placeholder="添加检查项…"
             className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-xs"
           />
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             disabled={!checklistInput.trim()}
             onClick={() =>
               void api
@@ -944,10 +948,9 @@ export function WorkItemDetailBody({
                   return load();
                 })
             }
-            className="rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] disabled:opacity-50"
           >
             添加
-          </button>
+          </Button>
         </div>
       </section>
 
@@ -973,7 +976,7 @@ export function WorkItemDetailBody({
                   return load();
                 })
             }
-            className="rounded-lg bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
+            className="rounded-lg border-0 bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] text-[var(--gs-accent-fg)] disabled:opacity-50"
           >
             发送
           </button>

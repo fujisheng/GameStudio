@@ -1,8 +1,8 @@
 import type { StudioOverviewProjectCard } from "@gamestudio/protocol";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { PriorityMicroText } from "../../board/WorkItemCard";
 import { PresetAvatar } from "../avatar/PresetAvatar";
-import { Badge } from "../../ui/Badge";
 import { Card } from "../../ui/Card";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { InlineMenu } from "../pages/PageHeader";
@@ -29,13 +29,6 @@ const HEALTH_DOT: Record<
   risk: { tone: "danger", label: "有风险" },
   normal: { tone: "success", label: "运行正常", pulse: true },
   idle: { tone: "neutral", label: "空闲" },
-};
-
-const PRIORITY_BADGE_TONE: Record<string, "danger" | "warning" | "neutral"> = {
-  p0: "danger",
-  p1: "warning",
-  p2: "neutral",
-  p3: "neutral",
 };
 
 function formatRelativeTime(ts?: number | null): string | null {
@@ -117,12 +110,14 @@ export function ProjectPulseCard({
               {projectName}
             </button>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              <StatusDot
-                tone={healthMeta.tone}
-                size={6}
-                pulse={healthMeta.pulse && pulse.runningCount > 0}
-                label={healthMeta.label}
-              />
+              {effectiveNeedsYouCount > 0 ? (
+                <StatusDot
+                  tone={healthMeta.tone}
+                  size={6}
+                  pulse={healthMeta.pulse && pulse.runningCount > 0}
+                  label={healthMeta.label}
+                />
+              ) : null}
               <span className="whitespace-nowrap">{engineLabel}</span>
               {pulse.runningCount > 0 ? (
                 <>
@@ -146,16 +141,21 @@ export function ProjectPulseCard({
                   payload: { projectId },
                 });
               }}
-              className="rounded-md transition hover:opacity-85"
+              className="inline-flex h-[24px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
-              <Badge tone="warning" size="md">
-                <span className="whitespace-nowrap">待拍板 {effectiveNeedsYouCount}</span>
-              </Badge>
+              <StatusDot tone="warning" size={6} />
+              <span className="whitespace-nowrap tabular-nums">待拍板 {effectiveNeedsYouCount}</span>
             </button>
           ) : (
-            <Badge tone="neutral" size="sm">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <StatusDot
+                tone={healthMeta.tone}
+                size={6}
+                pulse={healthMeta.pulse && pulse.runningCount > 0}
+                label={healthMeta.label}
+              />
               <span className="whitespace-nowrap">{healthMeta.label}</span>
-            </Badge>
+            </span>
           )}
         </div>
       </div>
@@ -190,17 +190,15 @@ export function ProjectPulseCard({
               payload: { projectId, itemId: keyItem.id },
             });
           }}
-          className={`flex w-full items-start gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-left transition hover:bg-[var(--surface-hover)] ${
-            expandedAttention ? "py-2.5" : "py-1.5"
+          className={`flex w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-1.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
+            expandedAttention ? "py-1.5" : "py-1"
           }`}
         >
-          <Badge tone={PRIORITY_BADGE_TONE[keyItem.priority] ?? "neutral"} size="sm">
-            {keyItem.priority.toUpperCase()}
-          </Badge>
-          <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <PriorityMicroText priority={keyItem.priority} />
+          <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {keyItem.key}
           </span>
-          <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--foreground,var(--gs-text-strong))]">
+          <span className="min-w-0 flex-1 truncate text-[12px] leading-4 text-[var(--foreground,var(--gs-text-strong))]">
             {keyItem.title}
           </span>
         </button>

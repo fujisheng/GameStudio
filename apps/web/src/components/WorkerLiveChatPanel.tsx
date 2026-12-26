@@ -262,9 +262,9 @@ function BorderlessToolRow({
 
   const accentClass =
     emphasizeMode === "failed"
-      ? "border-l-2 border-[var(--gs-border)] pl-2.5 pr-1 py-0.5 rounded-r-md hover:bg-[var(--gs-surface-subtle)]/70"
+      ? "bg-[var(--muted-fill,var(--gs-surface-subtle))]/70 px-2.5 py-0.5 rounded-md hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
       : emphasizeMode === "live" || desc.status === "running"
-        ? "border-l-2 border-[var(--gs-border-strong)] pl-2.5 pr-1 py-0.5"
+        ? "bg-[var(--muted-fill,var(--gs-surface-subtle))]/50 px-2.5 py-0.5 rounded-md"
         : "px-1.5 -mx-1.5 py-0.5 rounded-md hover:bg-[var(--gs-surface-subtle)]/70";
 
   return (
@@ -1057,7 +1057,7 @@ export function WorkerLiveChatPanel({
             {!hideHeaderContext && liveActivity && isRunning && liveHeadline && (
               <span
                 data-testid="worker-chat-live-phase"
-                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0 text-[11px] font-medium text-[var(--gs-text-secondary)] shrink-0 max-w-[160px]"
+                className="hidden sm:inline-flex overflow-hidden items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] shrink-0 max-w-[160px]"
               >
                 <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
                 <span className="min-w-0 truncate">{liveHeadline}</span>
@@ -1072,7 +1072,7 @@ export function WorkerLiveChatPanel({
                   type="button"
                   data-testid="worker-chat-expand-focused"
                   onClick={onExpandFocused}
-                  className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium"
                 >
                   聚焦对话
                 </button>
@@ -1083,7 +1083,7 @@ export function WorkerLiveChatPanel({
                   data-testid="worker-chat-open-canvas"
                   onClick={onOpenInCanvas}
                   title="在宽阔主画布中查看实时会话与步骤详情"
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]"
                 >
                   <StudioIcon name="maximize" size="xs" />
                   <span>主画布展开</span>
@@ -1111,13 +1111,13 @@ export function WorkerLiveChatPanel({
           >
             <div ref={streamInnerRef} className={innerColumnClass}>
               {loading && displayEntries.length === 0 ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-xs gs-text-muted">
+                <div className="flex items-center justify-center gap-2 py-10 text-[12px] gs-text-muted">
                   <StudioIcon name="loader" size="xs" spin />
                   <span>同步 Worker 实时会话流中…</span>
                 </div>
               ) : displayEntries.length === 0 ? (
                 <div className="py-8 text-center space-y-1.5">
-                  <div className="text-xs font-medium text-[var(--gs-text-secondary)]">
+                  <div className="text-[12px] font-medium text-[var(--gs-text-secondary)]">
                     {isMergingDisplay
                       ? "Worker 已完成开发，正在自动合入主干并执行门禁校验…"
                       : isRunning
@@ -1165,7 +1165,7 @@ export function WorkerLiveChatPanel({
                         </button>
                         {expanded && (
                           <div
-                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable pl-3 border-l border-[var(--gs-hairline)] text-[13px] text-[var(--gs-text-secondary)] break-words ${
+                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[13px] text-[var(--foreground,var(--gs-text-secondary))] break-words ${
                               selectedCardId === entry.id ? "gs-quote-card-selected" : ""
                             }`}
                             data-quote-target-id={entry.id}
@@ -1625,7 +1625,7 @@ export function WorkerLiveChatPanel({
                       ? "gs-callout gs-callout-danger rounded-xl px-4 py-3 space-y-1.5"
                       : isWarningReport
                         ? "gs-callout gs-callout-warning rounded-xl px-4 py-3 space-y-1.5"
-                        : "border-l-2 border-[var(--gs-border-strong)] pl-3.5 py-0.5 space-y-1.5";
+                        : "rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))]/45 px-3.5 py-2 space-y-1.5";
 
                     return (
                       <div

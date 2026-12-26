@@ -282,7 +282,7 @@ export function ThreadRepliesPane({
         <>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
             {rootMessage ? (
-              <div className="gs-ring-hairline space-y-1.5 rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] p-3">
+              <div className="space-y-1.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <button
                     type="button"
@@ -329,7 +329,7 @@ export function ThreadRepliesPane({
                         },
                       });
                     }}
-                    className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-[6px] bg-[var(--muted-fill)] px-2 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover)]"
+                    className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:underline"
                   >
                     <span className="truncate">关联 Diff：{rootFilePath}</span>
                   </button>
@@ -525,7 +525,7 @@ export function ThreadRepliesPane({
                     payload: { projectId, itemId: wi.id },
                   })
                 }
-                className="gs-ring-hairline flex w-full items-center justify-between gap-2 rounded-[8px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                className="flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <StatusDot

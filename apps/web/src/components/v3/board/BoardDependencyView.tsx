@@ -248,10 +248,10 @@ export function BoardDependencyView({
               data-testid="dependency-critical-toggle"
               aria-pressed={highlightCritical}
               onClick={() => setHighlightCritical(!highlightCritical)}
-              className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
+              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
                 highlightCritical
                   ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text-strong))]"
-                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               }`}
             >
               <StatusDot tone="accent" size={6} />
@@ -268,10 +268,10 @@ export function BoardDependencyView({
               data-testid="dependency-blocked-only-toggle"
               aria-pressed={blockedOnly}
               onClick={() => setBlockedOnly(!blockedOnly)}
-              className={`gs-ring-hairline inline-flex h-7 items-center gap-1.5 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
+              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
                 blockedOnly
                   ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-text-strong))]"
-                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               }`}
             >
               <StatusDot tone="danger" size={6} />
@@ -290,7 +290,7 @@ export function BoardDependencyView({
             </span>
             {onAddDependency ? (
               <Button
-                variant="secondary"
+                variant="ghost"
                 size="sm"
                 leadingIcon="plus"
                 onClick={() => setAdding((v) => !v)}
@@ -306,7 +306,7 @@ export function BoardDependencyView({
         <div
           role="alert"
           data-testid="dependency-cycle-error"
-          className="flex items-start gap-2 rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-[12px] text-[var(--gs-text-strong)]"
+          className="flex items-start gap-2 rounded-lg border-0 bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--foreground,var(--gs-text-strong))]"
         >
           <StatusDot tone="danger" size={7} className="mt-1.5 shrink-0" />
           <span>{criticalState.cycleError}</span>
@@ -314,7 +314,7 @@ export function BoardDependencyView({
       ) : null}
 
       {adding && onAddDependency ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 text-[12px]">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-2.5 text-[12px]">
           <div className="w-52">
             <StudioSelect
               value={upstreamId}
@@ -379,12 +379,12 @@ export function BoardDependencyView({
               data-critical={isCritical ? "true" : "false"}
               data-blocked={isBlocked ? "true" : "false"}
               onClick={() => onOpenWorkItem(item.id)}
-              className={`flex w-full flex-col items-stretch gap-1.5 overflow-hidden rounded-[10px] border bg-[var(--gs-card,var(--gs-surface))] px-3 py-2.5 text-left transition-colors ${
+              className={`flex w-full flex-col items-stretch gap-1.5 overflow-hidden rounded-[8px] border-0 px-3 py-2.5 text-left shadow-none transition-colors ${
                 isBlocked
-                  ? "border-[var(--gs-danger)]"
+                  ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]"
                   : isCritical
-                    ? "border-[var(--gs-accent)]"
-                    : "border-[var(--gs-border)]"
+                    ? "bg-[var(--brand-soft,var(--surface-selected,var(--gs-accent-soft)))]"
+                    : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
@@ -443,7 +443,7 @@ export function BoardDependencyView({
               <button
                 type="button"
                 onClick={() => setAdding((v) => !v)}
-                className="rounded px-1.5 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                className="inline-flex h-[24px] items-center rounded px-1.5 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 + 新建依赖
               </button>
@@ -496,7 +496,13 @@ export function BoardDependencyView({
                 data-critical={isCritical ? "true" : "false"}
                 data-blocked={isBlocked ? "true" : "false"}
                 onClick={() => onOpenWorkItem(item.id)}
-                className="gs-v3-dep-node gs-squircle"
+                className={`gs-squircle absolute flex w-[212px] flex-col items-stretch overflow-hidden gap-1 rounded-[var(--radius-board-card,8px)] border-0 px-3 py-2.5 text-left text-[var(--foreground,var(--gs-text))] shadow-none transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+                  isBlocked
+                    ? "bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+                    : isCritical
+                      ? "bg-[var(--brand-soft,var(--surface-selected,var(--gs-accent-soft)))]"
+                      : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                }`}
                 style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
               >
                 <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">

@@ -7,7 +7,11 @@ import type {
 import { api } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { formatMemoryFreshnessLabel } from "../../lib/org-labels";
+import { Button } from "../ui/Button";
+import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
+import "../../styles/v3/preview-team-v2.css";
 
 interface MemberMemoryPanelProps {
   projectId: string;
@@ -37,13 +41,13 @@ const SOURCE_LABELS: Record<string, string> = {
   template: "模板种子",
 };
 
-const STATE_DOT_CLASS: Record<string, string> = {
-  fresh: "bg-[var(--gs-success)]",
-  aging: "bg-[var(--gs-warning)]",
-  stale: "bg-[var(--gs-danger)]",
-  needs_review: "bg-[var(--gs-warning)]",
-  superseded: "bg-[var(--gs-text-muted)]",
-  forgotten: "bg-[var(--gs-text-muted)]",
+const STATE_DOT_TONE: Record<string, StatusDotTone> = {
+  fresh: "success",
+  aging: "warning",
+  stale: "danger",
+  needs_review: "warning",
+  superseded: "neutral",
+  forgotten: "neutral",
 };
 
 export function MemberMemoryPanel({
@@ -115,41 +119,44 @@ export function MemberMemoryPanel({
 
   return (
     <div className="space-y-3 text-xs" data-testid="member-memory-panel">
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-2 text-[11px] text-[var(--gs-text-secondary)]">
-        仅保存人类维护的个人风格与沟通偏好；Wiki 文档、任务报告、Work Items、线程消息与产物均由 Bot 按需实时读取，严禁写入记忆。
+      <div className="flex items-start gap-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+        <StudioIcon name="info" size="xs" className="mt-0.5 shrink-0" />
+        <span>
+          仅保存人类维护的个人风格与沟通偏好；Wiki 文档、任务报告、Work Items、线程消息与产物均由 Bot 按需实时读取，严禁写入记忆。
+        </span>
       </div>
 
       {/* Freshness health micro-bar */}
       {summary && (
         <div
-          className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1.5"
+          className="space-y-1.5 border-y border-[var(--border,var(--gs-border))] py-2.5"
           data-testid="memory-freshness-bar"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span className="font-medium text-[var(--gs-text)]">
+            <span className="font-medium text-[var(--foreground,var(--gs-text))]">
               活跃交互偏好 {summary.totalActive} 条（置顶 {summary.pinned}）
             </span>
-            <span className="text-[var(--gs-text-muted)]">
+            <span className="text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
               新鲜 {summary.fresh} · 老化 {summary.aging} · 过期 {summary.stale} · 待复核 {summary.needsReview}
             </span>
           </div>
-          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-hover)]">
+          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--muted-fill,var(--gs-surface-hover))]">
             {totalBar > 0 && (
               <>
                 <div
-                  className="bg-[var(--gs-success)] transition-all"
+                  className="bg-[var(--success,var(--gs-success))] transition-all"
                   style={{ width: `${(summary.fresh / totalBar) * 100}%` }}
                 />
                 <div
-                  className="bg-[var(--gs-accent)] transition-all"
+                  className="bg-[var(--brand,var(--gs-accent))] transition-all"
                   style={{ width: `${(summary.aging / totalBar) * 100}%` }}
                 />
                 <div
-                  className="bg-[var(--gs-warning)] transition-all"
+                  className="bg-[var(--warning,var(--gs-warning))] transition-all"
                   style={{ width: `${(summary.needsReview / totalBar) * 100}%` }}
                 />
                 <div
-                  className="bg-[var(--gs-danger)] transition-all"
+                  className="bg-[var(--destructive,var(--gs-danger))] transition-all"
                   style={{ width: `${(summary.stale / totalBar) * 100}%` }}
                 />
               </>
@@ -161,13 +168,13 @@ export function MemberMemoryPanel({
       {error && (
         <div
           data-testid="memory-error-banner"
-          className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--gs-danger)]"
+          className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[11px] text-[var(--destructive,var(--gs-danger))]"
         >
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-text-secondary)]">
+        <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
           {notice}
         </div>
       )}
@@ -175,78 +182,76 @@ export function MemberMemoryPanel({
       {/* Pending OD-7 compaction proposals */}
       {proposals.length > 0 && (
         <div
-          className="rounded-xl border border-[var(--gs-warning)] bg-[var(--gs-warning-soft)] p-2.5 space-y-2"
+          className="space-y-2 rounded-lg bg-[var(--warning-soft,var(--gs-warning-soft))] p-3"
           data-testid="memory-compaction-proposals"
         >
-          <div className="text-[11px] font-semibold text-[var(--gs-warning)]">
+          <div className="text-[11px] font-semibold text-[var(--warning,var(--gs-warning))]">
             记忆整理提案（需人工确认 · {proposals.length}）
           </div>
-          {proposals.map((p) => (
-            <div
-              key={p.id}
-              className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 space-y-1.5"
-            >
-              <div className="font-medium text-[var(--gs-text)]">{p.title}</div>
-              {p.rationale && <div className="text-[11px] text-[var(--gs-text-muted)]">{p.rationale}</div>}
-              {canReview && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid={`memory-proposal-approve-${p.id}`}
-                    disabled={busy}
-                    onClick={() =>
-                      void runAction(
-                        async () => {
-                          await api.decideMemberMemoryProposal(projectId, memberId, p.id, "approved");
-                        },
-                        "已批准整理提案",
-                      )
-                    }
-                    className="rounded-md bg-[var(--gs-accent)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-accent-fg)]"
-                  >
-                    批准
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`memory-proposal-reject-${p.id}`}
-                    disabled={busy}
-                    onClick={() =>
-                      void runAction(
-                        async () => {
-                          await api.decideMemberMemoryProposal(projectId, memberId, p.id, "rejected");
-                        },
-                        "已忽略整理提案",
-                      )
-                    }
-                    className="rounded-md border border-[var(--gs-border)] px-2 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
-                  >
-                    忽略
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
+          <div className="divide-y divide-[var(--border,var(--gs-border))]">
+            {proposals.map((p) => (
+              <div
+                key={p.id}
+                className="space-y-1.5 py-2 first:pt-0 last:pb-0"
+              >
+                <div className="font-medium text-[var(--foreground,var(--gs-text))]">{p.title}</div>
+                {p.rationale && <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">{p.rationale}</div>}
+                {canReview && (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      testId={`memory-proposal-approve-${p.id}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(
+                          async () => {
+                            await api.decideMemberMemoryProposal(projectId, memberId, p.id, "approved");
+                          },
+                          "已批准整理提案",
+                        )
+                      }
+                    >
+                      批准
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      testId={`memory-proposal-reject-${p.id}`}
+                      disabled={busy}
+                      onClick={() =>
+                        void runAction(
+                          async () => {
+                            await api.decideMemberMemoryProposal(projectId, memberId, p.id, "rejected");
+                          },
+                          "已忽略整理提案",
+                        )
+                      }
+                    >
+                      忽略
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
       {/* Filters & global actions */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {STATE_FILTER_OPTIONS.map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            data-testid={`memory-filter-${id}`}
-            onClick={() => setStateFilter(id)}
-            className={`rounded-md border px-2 py-1 text-[11px] transition ${
-              stateFilter === id
-                ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)] font-medium"
-                : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)]"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <QuietTabs
+        variant="underline"
+        height="compact"
+        ariaLabel="记忆状态筛选"
+        value={stateFilter}
+        onChange={setStateFilter}
+        items={STATE_FILTER_OPTIONS.map(([id, label]) => ({
+          value: id,
+          label,
+          testId: `memory-filter-${id}`,
+        }))}
+        className="overflow-x-auto border-b border-[var(--border,var(--gs-border))]"
+      />
 
       <div className="flex flex-wrap items-center gap-1.5">
         <div className="w-[108px] shrink-0">
@@ -267,12 +272,13 @@ export function MemberMemoryPanel({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="搜索交互偏好 / 槽位 / 来源…"
-          className="min-w-[140px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px]"
+          className="gs-v2-input h-[28px] min-w-[140px] flex-1"
         />
         {canReview && (
-          <button
-            type="button"
-            data-testid="memory-compact-btn"
+          <Button
+            variant="ghost"
+            size="sm"
+            testId="memory-compact-btn"
             disabled={busy}
             onClick={() =>
               void runAction(
@@ -284,16 +290,16 @@ export function MemberMemoryPanel({
                 },
               )
             }
-            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-subtle)]"
           >
             立即整理
-          </button>
+          </Button>
         )}
         {canAdmin && (
           <>
-            <button
-              type="button"
-              data-testid="memory-export-btn"
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="memory-export-btn"
               disabled={busy}
               onClick={() =>
                 void runAction(async () => {
@@ -304,41 +310,41 @@ export function MemberMemoryPanel({
                   setNotice(`已导出 ${bundle.facts.length} 条记忆 JSON`);
                 })
               }
-              className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text-secondary)]"
             >
               导出
-            </button>
-            <button
-              type="button"
-              data-testid="memory-import-toggle"
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="memory-import-toggle"
               onClick={() => setImportOpen((v) => !v)}
-              className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text-secondary)]"
             >
               导入
-            </button>
+            </Button>
           </>
         )}
       </div>
 
       {importOpen && canAdmin && (
-        <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2">
+        <div className="space-y-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
           <textarea
             rows={4}
             value={importJson}
             onChange={(e) => setImportJson(e.target.value)}
             placeholder='粘贴 gamestudio.member-memory.v1 JSON（导入条目将进入待复核）'
-            className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 font-mono text-[11px]"
+            className="w-full rounded-lg border-0 bg-[var(--surface,var(--gs-surface))] p-2 font-mono text-[11px] text-[var(--foreground,var(--gs-text))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
           />
           <div className="flex justify-end gap-1.5">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => setImportOpen(false)}
-              className="rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px]"
             >
               取消
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
               disabled={busy || !importJson.trim()}
               onClick={() =>
                 void runAction(async () => {
@@ -349,10 +355,9 @@ export function MemberMemoryPanel({
                   setNotice(`导入 ${res.importedFacts.length} 条（拦截 ${res.rejected.length} 条）`);
                 })
               }
-              className="rounded-md bg-[var(--gs-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-accent-fg)]"
             >
               确认导入
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -377,10 +382,10 @@ export function MemberMemoryPanel({
               "交互偏好已保存",
             );
           }}
-          className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
+          className="space-y-2 border-y border-[var(--border,var(--gs-border))] py-2.5"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="shrink-0 rounded bg-[var(--gs-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--gs-accent)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
               仅限交互偏好
             </span>
             <input
@@ -388,7 +393,7 @@ export function MemberMemoryPanel({
               value={newTopicKey}
               onChange={(e) => setNewTopicKey(e.target.value)}
               placeholder="偏好槽位（可选，如 style.reply）"
-              className="min-w-[120px] flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px]"
+              className="gs-v2-input h-[28px] min-w-[120px] flex-1"
             />
           </div>
           <div className="flex items-center gap-1.5">
@@ -398,184 +403,191 @@ export function MemberMemoryPanel({
               value={newText}
               onChange={(e) => setNewText(e.target.value)}
               placeholder="一行一条个人交互偏好（≤280 字，禁止写入 Wiki/报告/任务/代码内容或密钥）"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
+              className="gs-v2-input h-[28px] min-w-0 flex-1"
             />
-            <button
+            <Button
               type="submit"
-              data-testid="memory-add-submit"
+              variant="primary"
+              size="sm"
+              testId="memory-add-submit"
               disabled={busy || !newText.trim()}
-              className="shrink-0 rounded-lg bg-[var(--gs-accent)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--gs-accent-fg)] disabled:opacity-50"
             >
               添加
-            </button>
+            </Button>
           </div>
         </form>
       )}
 
       {/* Fact rows */}
-      <div className="space-y-1.5">
+      <div>
         {facts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] text-[var(--gs-text-muted)]">
+          <div className="py-6 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             当前筛选下暂无交互偏好条目
           </div>
         ) : (
-          facts.map((fact) => {
-            const effState = fact.computedFreshnessState ?? fact.freshnessState;
-            const ageDays = Math.floor(fact.ageDays ?? 0);
-            const isEditing = editingId === fact.id;
-            return (
-              <div
-                key={fact.id}
-                data-testid={`memory-fact-${fact.id}`}
-                className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5"
-              >
-                <div className="flex items-start gap-2">
-                  <span
-                    className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${STATE_DOT_CLASS[effState] ?? "bg-[var(--gs-text-muted)]"}`}
-                    title={formatMemoryFreshnessLabel(effState)}
-                  />
-                  <div className="min-w-0 flex-1 space-y-1">
-                    {isEditing ? (
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={editText}
-                          onChange={(e) => setEditText(e.target.value)}
-                          className="min-w-0 flex-1 rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px]"
-                        />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void runAction(async () => {
-                              await api.updateMemberMemoryFact(projectId, memberId, fact.id, {
-                                expectedVersion: fact.version,
-                                text: editText.trim(),
-                              });
-                              setEditingId(null);
-                            }, "已更新记忆")
-                          }
-                          className="rounded bg-[var(--gs-accent)] px-2 py-1 text-[11px] text-[var(--gs-accent-fg)]"
-                        >
-                          保存
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingId(null)}
-                          className="rounded border border-[var(--gs-border)] px-2 py-1 text-[11px]"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="text-[12px] leading-snug text-[var(--gs-text)] break-words">
-                        {fact.pinned && (
-                          <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-[var(--gs-accent-soft)] px-1 py-0.5 text-[11px] font-medium text-[var(--gs-accent)]">
-                            <StudioIcon name="bookmark-plus" size="xs" />
-                            <span>置顶</span>
-                          </span>
-                        )}
-                        {fact.text}
-                      </div>
-                    )}
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--gs-text-muted)]">
-                      <span>{SOURCE_LABELS[fact.sourceKind] ?? fact.sourceKind}</span>
-                      {fact.sourceRef && <span className="font-mono">{fact.sourceRef}</span>}
-                      {fact.topicKey && <span className="rounded bg-[var(--gs-surface-subtle)] px-1">{fact.topicKey}</span>}
-                      <span>{ageDays === 0 ? "今日已验证" : `验证于 ${ageDays} 天前`}</span>
-                      <span>状态：{formatMemoryFreshnessLabel(effState)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {(canReview || canAdmin) && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {effState === "forgotten" ? (
-                      canAdmin && (
-                        <button
-                          type="button"
-                          data-testid={`memory-restore-${fact.id}`}
-                          disabled={busy}
-                          onClick={() =>
-                            void runAction(
-                              async () => {
-                                await api.restoreMemberMemoryFact(projectId, memberId, fact.id);
-                              },
-                              "已从墓碑恢复",
-                            )
-                          }
-                          className="rounded border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium"
-                        >
-                          恢复
-                        </button>
-                      )
-                    ) : (
-                      canReview && (
-                        <>
-                          <button
-                            type="button"
-                            data-testid={`memory-verify-${fact.id}`}
-                            disabled={busy}
-                            onClick={() =>
-                              void runAction(
-                                async () => {
-                                  await api.verifyMemberMemoryFact(projectId, memberId, fact.id);
-                                },
-                                "已刷新验证时间",
-                              )
-                            }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
-                          >
-                            确认有效
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => {
-                              setEditingId(fact.id);
-                              setEditText(fact.text);
-                            }}
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`memory-pin-${fact.id}`}
+          <div className="divide-y divide-[var(--border,var(--gs-border))]">
+            {facts.map((fact) => {
+              const effState = fact.computedFreshnessState ?? fact.freshnessState;
+              const ageDays = Math.floor(fact.ageDays ?? 0);
+              const isEditing = editingId === fact.id;
+              return (
+                <div
+                  key={fact.id}
+                  data-testid={`memory-fact-${fact.id}`}
+                  className="space-y-1.5 py-2.5"
+                >
+                  <div className="flex items-start gap-2">
+                    <span className="mt-1.5 shrink-0">
+                      <StatusDot
+                        tone={STATE_DOT_TONE[effState] ?? "neutral"}
+                        size={6}
+                        label={formatMemoryFreshnessLabel(effState)}
+                      />
+                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      {isEditing ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={editText}
+                            onChange={(e) => setEditText(e.target.value)}
+                            className="gs-v2-input h-[28px] min-w-0 flex-1"
+                          />
+                          <Button
+                            variant="primary"
+                            size="sm"
                             disabled={busy}
                             onClick={() =>
                               void runAction(async () => {
-                                await api.pinMemberMemoryFact(projectId, memberId, fact.id, !fact.pinned);
-                              })
+                                await api.updateMemberMemoryFact(projectId, memberId, fact.id, {
+                                  expectedVersion: fact.version,
+                                  text: editText.trim(),
+                                });
+                                setEditingId(null);
+                              }, "已更新记忆")
                             }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] hover:bg-[var(--gs-surface-subtle)]"
                           >
-                            {fact.pinned ? "取消置顶" : "置顶"}
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`memory-forget-${fact.id}`}
+                            保存
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setEditingId(null)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="break-words text-[12px] leading-snug text-[var(--foreground,var(--gs-text))]">
+                          {fact.pinned && (
+                            <span className="mr-1.5 inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent))]">
+                              <StudioIcon name="pin" size="xs" />
+                              <span>置顶</span>
+                            </span>
+                          )}
+                          {fact.text}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span>{SOURCE_LABELS[fact.sourceKind] ?? fact.sourceKind}</span>
+                        {fact.sourceRef && <span className="font-mono">{fact.sourceRef}</span>}
+                        {fact.topicKey && <span className="font-mono">{fact.topicKey}</span>}
+                        <span>{ageDays === 0 ? "今日已验证" : `验证于 ${ageDays} 天前`}</span>
+                        <span>状态：{formatMemoryFreshnessLabel(effState)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {(canReview || canAdmin) && (
+                    <div className="flex flex-wrap items-center gap-1 pl-3.5 pt-0.5">
+                      {effState === "forgotten" ? (
+                        canAdmin && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            testId={`memory-restore-${fact.id}`}
                             disabled={busy}
                             onClick={() =>
                               void runAction(
                                 async () => {
-                                  await api.forgetMemberMemoryFact(projectId, memberId, fact.id);
+                                  await api.restoreMemberMemoryFact(projectId, memberId, fact.id);
                                 },
-                                "已遗忘并写入防复活墓碑",
+                                "已从墓碑恢复",
                               )
                             }
-                            className="rounded border border-[var(--gs-border)] px-2 py-0.5 text-[11px] text-[var(--gs-danger)] hover:bg-[var(--gs-danger-soft)]"
                           >
-                            遗忘
-                          </button>
-                        </>
-                      )
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })
+                            恢复
+                          </Button>
+                        )
+                      ) : (
+                        canReview && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              testId={`memory-verify-${fact.id}`}
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  async () => {
+                                    await api.verifyMemberMemoryFact(projectId, memberId, fact.id);
+                                  },
+                                  "已刷新验证时间",
+                                )
+                              }
+                            >
+                              确认有效
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingId(fact.id);
+                                setEditText(fact.text);
+                              }}
+                            >
+                              编辑
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              testId={`memory-pin-${fact.id}`}
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(async () => {
+                                  await api.pinMemberMemoryFact(projectId, memberId, fact.id, !fact.pinned);
+                                })
+                              }
+                            >
+                              {fact.pinned ? "取消置顶" : "置顶"}
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              testId={`memory-forget-${fact.id}`}
+                              disabled={busy}
+                              onClick={() =>
+                                void runAction(
+                                  async () => {
+                                    await api.forgetMemberMemoryFact(projectId, memberId, fact.id);
+                                  },
+                                  "已遗忘并写入防复活墓碑",
+                                )
+                              }
+                              className="text-[var(--destructive,var(--gs-danger))] hover:enabled:bg-[var(--destructive-soft,var(--gs-danger-soft))] hover:enabled:text-[var(--destructive,var(--gs-danger))]"
+                            >
+                              遗忘
+                            </Button>
+                          </>
+                        )
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

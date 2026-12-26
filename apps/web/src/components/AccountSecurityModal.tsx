@@ -2,9 +2,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
 import { AvatarPicker } from "./AvatarPicker";
 import { UserAvatar } from "./UserAvatar";
+import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
+import { StatusDot } from "./ui/StatusDot";
 import { ApiError, api } from "../lib/api";
 import { PERMISSION_LABELS } from "../lib/format";
-import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import { getDesktopPlatform, isCapacitorRuntime, isDesktopRuntime } from "../lib/runtime";
 import { useStudio } from "../lib/store";
 import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
@@ -62,10 +64,7 @@ function AccountSecurityModalDialog() {
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<string | null>(null);
   const [pwdErr, setPwdErr] = useState<string | null>(null);
-  const presence = useAnimatedPresence(
-    Boolean(accountModalOpen && user),
-    MOTION_DURATIONS.fast,
-  );
+  const open = Boolean(accountModalOpen && user);
 
   useEffect(() => {
     if (accountModalOpen && user) {
@@ -84,7 +83,7 @@ function AccountSecurityModalDialog() {
   useEffect(() => {
     if (!accountModalOpen || !user) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented) {
         setAccountModalOpen(false);
       }
     };
@@ -92,7 +91,7 @@ function AccountSecurityModalDialog() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [accountModalOpen, setAccountModalOpen, user]);
 
-  if (!presence.mounted || !user) {
+  if (!open || !user) {
     return null;
   }
 
@@ -168,45 +167,42 @@ function AccountSecurityModalDialog() {
           .join("、") || "暂未授权项目";
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="个人账号与安全设置"
-      data-testid="account-security-modal"
-      data-motion-state={presence.phase}
-      className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
-    >
-      <div
-        data-motion-state={presence.phase}
-        className="gs-modal-panel gs-surface-elevated w-full max-w-2xl max-h-[90vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-xl border"
-      >
-        <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <UserAvatar
-              user={user}
-              size="lg"
-              testId="account-modal-avatar"
-            />
-            <div>
-              <h2 className="text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
-                账户安全
-              </h2>
-              <p className="text-[11px] gs-text-muted mt-0.5">
-                修改默认登录用户名/昵称/密码，并查看当前账号的授权范围
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label="关闭账号设置"
-            onClick={() => setAccountModalOpen(false)}
-            className="gs-icon-btn gs-nav-item rounded-lg p-1.5 gs-text-muted"
+    <Dialog
+      open={open}
+      onClose={() => setAccountModalOpen(false)}
+      size="lg"
+      testId="account-security-modal"
+      title={
+        <span className="inline-flex items-center gap-2.5">
+          <UserAvatar user={user} size="sm" testId="account-modal-avatar" />
+          <span>账户安全</span>
+        </span>
+      }
+      description="修改默认登录用户名/昵称/密码，并查看当前账号的授权范围"
+      footer={
+        <div className="flex w-full items-center justify-between gap-2">
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="logout"
+            testId="account-security-logout"
+            onClick={() => void logout?.()}
+            className="hover:text-[var(--destructive,var(--gs-danger))]"
           >
-            <StudioIcon name="close" size="md" />
-          </button>
+            退出登录
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            testId="account-security-done"
+            onClick={() => setAccountModalOpen(false)}
+          >
+            完成
+          </Button>
         </div>
-
-        <div className="p-5 space-y-4 text-xs">
+      }
+    >
+        <div className="space-y-4 pt-1 text-xs">
           {user.mustChangePassword && (
             <div className="gs-callout gs-callout-warning flex items-start gap-2.5 rounded-xl px-3.5 py-3">
               <StudioIcon name="shield-alert" size="md" tone="warning" className="mt-0.5" />
@@ -274,13 +270,14 @@ function AccountSecurityModalDialog() {
               </div>
             )}
             <div className="flex justify-end">
-              <button
+              <Button
                 type="submit"
-                disabled={profileSaving}
-                className="gs-btn-ghost rounded-xl border px-3.5 py-1.5 font-medium disabled:opacity-50"
+                variant="ghost"
+                size="md"
+                loading={profileSaving}
               >
                 {profileSaving ? "保存中..." : "保存基本资料"}
-              </button>
+              </Button>
             </div>
           </form>
 
@@ -339,7 +336,7 @@ function AccountSecurityModalDialog() {
                 className="flex items-center gap-2 text-[11px] gs-text-muted"
               >
                 <span>密码强度</span>
-                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
+                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))]">
                   <div
                     className="h-full transition-all"
                     style={{
@@ -364,13 +361,14 @@ function AccountSecurityModalDialog() {
               </div>
             )}
             <div className="flex justify-end">
-              <button
+              <Button
                 type="submit"
-                disabled={pwdSaving}
-                className="gs-btn-primary rounded-xl px-4 py-1.5 font-semibold disabled:opacity-50"
+                variant="primary"
+                size="md"
+                loading={pwdSaving}
               >
                 {pwdSaving ? "更新中..." : "更新密码"}
-              </button>
+              </Button>
             </div>
           </form>
 
@@ -390,7 +388,10 @@ function AccountSecurityModalDialog() {
                 </div>
                 <div className="text-[11px] gs-text-muted">本机 · 当前会话</div>
               </div>
-              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">当前</span>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]">
+                <StatusDot tone="success" size={6} />
+                <span>当前</span>
+              </span>
             </div>
             <div className="text-[11px] gs-text-muted leading-relaxed">
               修改密码后，其他设备（手机 / 中转 / Web）的旧会话会被安全注销，需要重新登录或配对。
@@ -409,41 +410,23 @@ function AccountSecurityModalDialog() {
                 {visibleProjectNames}
               </span>
             </div>
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {(user.permissions ?? Object.keys(PERMISSION_LABELS)).map((p) => {
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              {(user.permissions ?? Object.keys(PERMISSION_LABELS)).map((p, idx) => {
                 const info = PERMISSION_LABELS[p as keyof typeof PERMISSION_LABELS];
                 return (
-                  <span
-                    key={p}
-                    className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
-                  >
-                    {info?.label ?? p}
+                  <span key={p} className="inline-flex items-center gap-1.5">
+                    {idx > 0 && (
+                      <span aria-hidden="true" className="opacity-50">
+                        ·
+                      </span>
+                    )}
+                    <span>{info?.label ?? p}</span>
                   </span>
                 );
               })}
             </div>
           </div>
         </div>
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--gs-border)] px-5 py-3">
-          <button
-            type="button"
-            data-testid="account-security-logout"
-            onClick={() => void logout?.()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:text-[var(--gs-danger)]"
-          >
-            <StudioIcon name="logout" size="xs" />
-            <span>退出登录</span>
-          </button>
-          <button
-            type="button"
-            data-testid="account-security-done"
-            onClick={() => setAccountModalOpen(false)}
-            className="gs-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold"
-          >
-            完成
-          </button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

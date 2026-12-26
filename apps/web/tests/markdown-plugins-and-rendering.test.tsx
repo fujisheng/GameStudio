@@ -302,10 +302,16 @@ describe("2. Architecture Diagrams Plugin (Mermaid Flowchart / State / Sequence 
     expect(svg.textContent).toContain("Wiki 知识库");
     expect(svg.textContent).toContain("/knowledge/raw");
 
-    // Toggle to source view and back
-    await user.click(within(card).getByRole("button", { name: "源码" }));
+    // Toggle to source view and back (borderless segmented role="tab" control)
+    const sourceTab = within(card).getByRole("tab", { name: "源码" });
+    const diagramTab = within(card).getByRole("tab", { name: "图表" });
+    expect(sourceTab).not.toHaveClass("gs-btn-primary");
+    expect(diagramTab).not.toHaveClass("gs-btn-primary");
+    await user.click(sourceTab);
+    expect(sourceTab).toHaveAttribute("aria-selected", "true");
     expect(within(card).getByText(/flowchart TB/)).toBeInTheDocument();
-    await user.click(within(card).getByRole("button", { name: "图表" }));
+    await user.click(diagramTab);
+    expect(diagramTab).toHaveAttribute("aria-selected", "true");
     expect(within(card).getByTestId("markdown-diagram-svg")).toBeInTheDocument();
   });
 

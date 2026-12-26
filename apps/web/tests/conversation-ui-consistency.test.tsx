@@ -809,9 +809,10 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
       assistantMsg.querySelector('svg[data-studio-icon="bot"]'),
     ).toBeTruthy();
 
-    // 系统守卫/错误继续使用左竖线强调卡
+    // 系统守卫/错误使用平铺淡底提醒卡（移除 gs-editorial-card 左竖条）
     const systemMsg = screen.getByTestId("global-msg-g-sys-1");
-    expect(systemMsg.querySelector(".gs-editorial-card")).not.toBeNull();
+    expect(systemMsg.querySelector(".gs-editorial-card")).toBeNull();
+    expect(within(systemMsg).getByText("系统守卫")).toBeInTheDocument();
 
     // 底部输入框统一使用 ChatComposerShell canvas
     const globalShell = screen.getByTestId("global-composer-shell");

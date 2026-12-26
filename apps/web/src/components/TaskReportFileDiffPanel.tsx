@@ -106,7 +106,10 @@ export function TaskReportFileDiffPanel({
             : statusMeta.label;
       return {
         value: f.path,
-        label: `[${statusMeta.code}] ${parts.name}`,
+        label:
+          f.status === "unavailable"
+            ? `– ${parts.name}`
+            : `[${statusMeta.code}] ${parts.name}`,
         hint: parts.dir ? `${parts.dir} · ${statHint}` : statHint,
       };
     });
@@ -406,7 +409,7 @@ export function TaskReportFileDiffPanel({
               </span>
             )}
             {shortRefLabel && (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+              <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {shortRefLabel}
               </span>
             )}
@@ -445,7 +448,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-error"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="alert-triangle" size="sm" tone="danger" />
                 <span>读取文件 Diff 失败</span>
@@ -457,7 +460,7 @@ export function TaskReportFileDiffPanel({
                 type="button"
                 data-testid="diff-retry-btn"
                 onClick={() => setRetryTick((n) => n + 1)}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
               >
                 <StudioIcon name="refresh" size="xs" />
                 <span>重试</span>
@@ -518,7 +521,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-binary"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-doc-entry space-y-2.5 text-xs">
+            <div className="space-y-2.5 text-xs">
               <div className="flex items-center gap-2 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon
                   name={diffData.isImage ? "image" : "file-text"}
@@ -535,21 +538,21 @@ export function TaskReportFileDiffPanel({
                     ? "不支持逐行文本对比，可下方查看图片预览。"
                     : "二进制文件不支持逐行 Diff。")}
               </p>
-              <div className="flex flex-wrap gap-2 font-mono text-[11px] gs-text-muted">
+              <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {diffData.oldSizeBytes !== null &&
                   diffData.oldSizeBytes !== undefined && (
-                    <span className="gs-badge gs-badge-neutral px-2 py-0.5">
+                    <span>
                       旧体积 {formatDiffByteSize(diffData.oldSizeBytes)}
                     </span>
                   )}
                 {diffData.newSizeBytes !== null &&
                   diffData.newSizeBytes !== undefined && (
-                    <span className="gs-badge gs-badge-neutral px-2 py-0.5">
+                    <span>
                       新体积 {formatDiffByteSize(diffData.newSizeBytes)}
                     </span>
                   )}
                 {diffData.mimeType && (
-                  <span className="gs-badge gs-badge-neutral px-2 py-0.5">
+                  <span>
                     {diffData.mimeType}
                   </span>
                 )}
@@ -610,7 +613,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-permission-denied"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-4 space-y-1.5 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-4 space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="lock" size="sm" tone="danger" />
                 <span>无权访问或路径受限</span>
@@ -626,7 +629,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unavailable"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-doc-entry space-y-1.5 text-xs">
+            <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="info" size="sm" tone="muted" />
                 <span>暂无可用 Git Diff</span>
@@ -642,7 +645,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-error"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-xs">
+            <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
                 <StudioIcon name="alert-triangle" size="sm" tone="danger" />
                 <span>读取文件 Diff 失败</span>
@@ -654,7 +657,7 @@ export function TaskReportFileDiffPanel({
                 type="button"
                 data-testid="diff-retry-btn"
                 onClick={() => setRetryTick((n) => n + 1)}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
               >
                 <StudioIcon name="refresh" size="xs" />
                 <span>重试</span>
@@ -666,7 +669,7 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unchanged"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="gs-doc-entry space-y-1.5 text-xs">
+            <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon
                   name={diffData.status === "renamed" ? "git-branch" : "info"}
@@ -735,7 +738,7 @@ export function TaskReportFileDiffPanel({
                   data-testid="diff-load-more-btn"
                   disabled={loadingMore}
                   onClick={handleLoadMore}
-                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
                 >
                   {loadingMore && <StudioIcon name="loader" size="xs" spin />}
                   <span>

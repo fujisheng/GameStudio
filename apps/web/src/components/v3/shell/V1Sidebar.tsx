@@ -682,7 +682,7 @@ export function V1Sidebar({
                 setAccountMenuOpen(false);
                 onReloadLatestWeb();
               }}
-              className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
+              className="gs-btn-ghost inline-flex h-[28px] w-full items-center justify-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors disabled:opacity-60"
             >
               <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
               <span>{reloadingLatestWeb ? "正在清理缓存并刷新..." : "立即刷新加载新版页面"}</span>
@@ -1443,12 +1443,13 @@ export function V1Sidebar({
                             type="button"
                             data-testid={`v1-nav-group-${group.id}`}
                             data-active={groupActive ? "true" : "false"}
+                            aria-current={groupActive ? "page" : undefined}
                             onClick={() => handleOpenGroup(group.id)}
                             className="gs-v2-sb-item"
                           >
                             <span
                               aria-hidden="true"
-                              className="inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center text-[13px] font-medium text-[var(--faint-foreground)]"
+                              className="gs-v2-sb-item-icon inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center text-[13px] font-medium"
                             >
                               #
                             </span>

@@ -623,7 +623,9 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     // Expand reveals deterministic KPIs without fake USD
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("supervisor-digest-deliver-btn")).toBeInTheDocument();
+    const deliverBtn = screen.getByTestId("supervisor-digest-deliver-btn");
+    expect(deliverBtn).toBeInTheDocument();
+    expect(deliverBtn).toHaveAttribute("data-variant", "ghost");
     expect(screen.getByTestId("supervisor-brief-card").textContent).toContain("4 张");
     expect(screen.getByTestId("supervisor-brief-card").textContent).not.toContain("$6.40");
 
@@ -645,6 +647,7 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     // Bi-directional sync with inbox snooze/restore (collapsed by default to <=12% header budget)
     expect(screen.queryByTestId("supervisor-needs-you-queue")).toBeNull();
     const decisionsToggle = screen.getByTestId("supervisor-needs-you-toggle");
+    expect(decisionsToggle.className).not.toContain("gs-v2-digest-decision-chip");
     expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(decisionsToggle);
     expect(screen.getByTestId("supervisor-needs-you-item-work_item:wi-1")).toBeInTheDocument();

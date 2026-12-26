@@ -6,8 +6,8 @@ import { getFlatButtonClass, type FlatButtonVariant } from "../../lib/theme-toke
  * UI v3 L4 通用按钮原语。
  *
  * - primary：Multica 墨黑/瓷白主按钮；
- * - secondary：轻 .gs-ring-hairline 次按钮；
- * - ghost：无框透明幽灵按钮；
+ * - secondary：无框极淡柔底次按钮（hover 柔和加深）；
+ * - ghost：默认无框透明幽灵按钮；
  * - danger：柔和浅红危险按钮（仅确认弹窗终确认传 `dangerSolid` 显实红）；
  * - 尺寸固定：sm = 24px（12px）、md = 28px（12px）、lg = 32px（13px）。
  */
@@ -33,7 +33,7 @@ const ICON_SIZE: Record<ButtonSize, "xs" | "sm" | "toolbar"> = {
 };
 
 const SECONDARY_CLASS =
-  "gs-ring-hairline border-0 bg-[var(--surface,var(--gs-surface))] text-[var(--foreground,var(--gs-text))] hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))]";
+  "border-0 bg-[var(--surface-hover,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))] hover:enabled:bg-[var(--surface-selected,var(--gs-surface-hover))]";
 
 const DANGER_SOLID_CLASS =
   "border border-transparent bg-[var(--destructive,var(--gs-danger))] text-[var(--primary-foreground,var(--gs-accent-fg))] hover:enabled:opacity-90";
@@ -65,7 +65,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
-    variant = "secondary",
+    variant = "ghost",
     size = "md",
     leadingIcon,
     trailingIcon,

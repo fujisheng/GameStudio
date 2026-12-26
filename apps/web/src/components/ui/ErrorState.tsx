@@ -53,7 +53,7 @@ export function ErrorState({
         </div>
       ) : null}
       {onRetry ? (
-        <Button variant="secondary" size={compact ? "md" : "lg"} leadingIcon="retry" loading={retrying} onClick={onRetry}>
+        <Button variant="ghost" size={compact ? "md" : "lg"} leadingIcon="retry" loading={retrying} onClick={onRetry}>
           {retryLabel}
         </Button>
       ) : null}

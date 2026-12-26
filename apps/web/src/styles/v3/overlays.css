@@ -11,17 +11,18 @@
   align-items: flex-start;
   gap: 0.25rem;
   border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface-subtle);
+  border: 0;
+  background: var(--surface, var(--gs-surface-subtle));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
   padding: 0.625rem 0.75rem;
   text-align: left;
-  color: var(--gs-text);
-  transition: background-color 140ms ease, border-color 140ms ease;
+  color: var(--foreground, var(--gs-text));
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .gs-v3-dock-empty-card:hover {
-  border-color: var(--gs-border-strong);
-  background: var(--gs-surface-hover);
+  background: var(--surface-hover, var(--gs-surface-hover));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border-strong));
 }
 
 .gs-v3-dock-empty-card:focus-visible {
@@ -30,17 +31,16 @@
 }
 
 .gs-v3-dock-tab-overflow {
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface-subtle);
-  color: var(--gs-text-muted);
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .gs-v3-dock-tab-overflow:hover,
 .gs-v3-dock-tab-overflow[aria-expanded="true"] {
-  border-color: var(--gs-border-strong);
-  background: var(--gs-surface-hover);
-  color: var(--gs-text-strong);
+  background: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
 }
 
 .gs-v3-palette-mark {
@@ -55,8 +55,8 @@
   display: inline-flex;
   align-items: center;
   border-radius: 4px;
-  border: 1px solid var(--gs-border);
-  background: var(--gs-surface-subtle);
+  border: 0;
+  background: var(--muted-fill, var(--gs-surface-subtle));
   padding: 0 5px;
   height: 18px;
   font-size: 11px;

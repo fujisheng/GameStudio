@@ -210,11 +210,20 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(onOpenStudioPages).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("mobile-me-notifications"));
     expect(onOpenNotifications).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("mobile-me-search-btn"));
+    const searchBtn = screen.getByTestId("mobile-me-search-btn");
+    expect(searchBtn.className).not.toContain("gs-ring-hairline");
+    expect(searchBtn.className).not.toMatch(/\bborder\b/);
+    fireEvent.click(searchBtn);
     expect(onOpenSearch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("mobile-me-quota-card"));
+    const quotaBtn = screen.getByTestId("mobile-me-quota-card");
+    expect(quotaBtn.className).not.toContain("gs-ring-hairline");
+    expect(quotaBtn.className).not.toMatch(/\bborder\b/);
+    fireEvent.click(quotaBtn);
     expect(onOpenQuota).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByTestId("mobile-me-logout-btn"));
+    const logoutBtn = screen.getByTestId("mobile-me-logout-btn");
+    expect(logoutBtn.className).not.toContain("gs-ring-hairline");
+    expect(logoutBtn.className).not.toMatch(/\bborder\b/);
+    fireEvent.click(logoutBtn);
     expect(onLogout).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("mobile-me-avatar-btn")).toBeTruthy();
   });
@@ -596,7 +605,10 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(screen.getByTestId("mobile-push-banner")).toBeTruthy();
     expect(screen.getByTestId("mobile-confirm-delete").getAttribute("role")).toBe("alertdialog");
     expect(screen.getByTestId("connection-sync-banner")).toBeTruthy();
-    expect(screen.getByTestId("connection-sync-retry-button")).toBeTruthy();
+    const retryBtn = screen.getByTestId("connection-sync-retry-button");
+    expect(retryBtn).toBeTruthy();
+    expect(retryBtn.getAttribute("data-variant")).not.toBe("secondary");
+    expect(retryBtn.className).not.toMatch(/\bborder\b/);
     expect(screen.getByTestId("cui-slash-palette")).toBeTruthy();
     expect(screen.getByTestId("cui-slash-item-slice")).toBeTruthy();
   });
@@ -747,7 +759,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       path.resolve(__dirname, "../src/components/CreateProjectModal.tsx"),
       "utf8",
     );
-    expect(createModalSrc).toContain('data-presentation="sheet"');
+    expect(createModalSrc).toContain("<Dialog");
     expect(CreateProjectModal).toBeTruthy();
   });
 

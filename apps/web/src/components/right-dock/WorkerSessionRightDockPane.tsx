@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatQuote } from "@gamestudio/protocol";
 import {
+  ApiError,
   api,
   hasSendableChatQuoteContent,
   type WorkerLiveActivity,
@@ -19,9 +20,9 @@ import type {
 } from "../../lib/right-dock";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { useStudio } from "../../lib/store";
-import { getStatusBadgeClass } from "../../lib/theme-tokens";
 import { upsertWorkerStreamEntry } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
+import { StatusDot } from "../ui/StatusDot";
 import { WorkerLiveChatPanel } from "../WorkerLiveChatPanel";
 import {
   FocusedTaskHeaderBanner,
@@ -57,10 +58,12 @@ export function WorkerSessionRightDockPane({
   const { projectId, project } = useResolvedDockProject(payload.projectId);
   const jobId = payload.jobId;
   const {
+    dispatchState,
     sortedJobs,
     ticketById,
     mergeByTicketId,
     schedulingTickets,
+    hasLoaded,
     loadState,
   } = useProjectTaskData(projectId);
 
@@ -99,9 +102,17 @@ export function WorkerSessionRightDockPane({
   );
   const isMultiSession = sortedSessions.length > 1;
 
+  const isStandaloneMissingJob =
+    hasLoaded && dispatchState !== null && !job && !ticket;
+
   const loadAssignmentLogs = useCallback(
     async (assignmentId: string) => {
-      if (!projectId || !jobId || typeof api.getDispatchWorkerLogs !== "function") {
+      if (
+        !projectId ||
+        !jobId ||
+        isStandaloneMissingJob ||
+        typeof api.getDispatchWorkerLogs !== "function"
+      ) {
         return;
       }
       setAssignmentBuckets((prev) => ({
@@ -153,14 +164,31 @@ export function WorkerSessionRightDockPane({
             liveActivity: prev[assignmentId]?.liveActivity ?? null,
           },
         }));
-        setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
+        if (err instanceof ApiError && err.status === 404) {
+          setActionError(null);
+        } else {
+          setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
+        }
       }
     },
-    [jobId, projectId],
+    [isStandaloneMissingJob, jobId, projectId],
   );
 
   const loadLogs = useCallback(async () => {
     if (!projectId || !jobId || typeof api.getDispatchWorkerLogs !== "function") {
+      return;
+    }
+    if (!hasLoaded) {
+      return;
+    }
+    if (isStandaloneMissingJob) {
+      setLogs([]);
+      setStreamEntries([]);
+      setWorkerSessions([]);
+      setCanSendMessage(false);
+      setCannotSendReason("该报告未关联后台派发任务会话。");
+      setActionError(null);
+      setLoadingLogs(false);
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -201,14 +229,23 @@ export function WorkerSessionRightDockPane({
       }
     } catch (err) {
       if (reqSeqRef.current === seq) {
-        setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
+        if (err instanceof ApiError && err.status === 404) {
+          setLogs([]);
+          setStreamEntries([]);
+          setWorkerSessions([]);
+          setCanSendMessage(false);
+          setCannotSendReason("该报告未关联后台派发任务会话。");
+          setActionError(null);
+        } else {
+          setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
+        }
       }
     } finally {
       if (reqSeqRef.current === seq) {
         setLoadingLogs(false);
       }
     }
-  }, [jobId, projectId]);
+  }, [hasLoaded, isStandaloneMissingJob, jobId, projectId]);
 
   useEffect(() => {
     void loadLogs();
@@ -403,7 +440,7 @@ export function WorkerSessionRightDockPane({
       />
 
       {actionError && (
-        <div className="gs-callout gs-callout-danger mx-3 mt-2 rounded-xl px-3 py-1.5 text-xs">
+        <div className="gs-callout gs-callout-danger mx-3 mt-2 rounded-xl px-3 py-1.5 text-[12px]">
           {actionError}
         </div>
       )}
@@ -425,10 +462,10 @@ export function WorkerSessionRightDockPane({
                 key={ws.assignmentId}
                 data-testid={`drawer-session-card-${ws.assignmentId}`}
                 data-session-active={ws.isActive ? "true" : "false"}
-                className={`gs-card min-w-0 overflow-hidden rounded-xl border p-2.5 space-y-2 transition ${
+                className={`min-w-0 overflow-hidden rounded-lg p-2.5 space-y-2 transition ${
                   isExpanded
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-surface-elevated)]"
-                    : "hover:border-[var(--gs-border-strong)]"
+                    ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                    : "bg-[var(--surface,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                 }`}
               >
                 <button
@@ -436,7 +473,7 @@ export function WorkerSessionRightDockPane({
                   data-testid={`task-worker-session-${ws.assignmentId}`}
                   aria-expanded={isExpanded}
                   onClick={() => handleToggleSessionCard(ws.assignmentId)}
-                  className="flex w-full items-center justify-between gap-2 text-left text-xs"
+                  className="flex w-full items-center justify-between gap-2 text-left text-[12px]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
                     <StudioIcon
@@ -454,10 +491,9 @@ export function WorkerSessionRightDockPane({
                       {ws.providerId}
                     </span>
                   </div>
-                  <span
-                    className={`${getStatusBadgeClass(wsTone)} px-1.5 py-0.5 text-[11px] shrink-0`}
-                  >
-                    {getWorkerStatusLabel(ws.status)}
+                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <StatusDot tone={wsTone} size={6} />
+                    <span>{getWorkerStatusLabel(ws.status)}</span>
                   </span>
                 </button>
 

@@ -637,7 +637,7 @@ describe("First-Run Onboarding Wizard", () => {
     const modal = await screen.findByTestId("create-project-modal");
     const textarea = modal.querySelector("textarea")!;
     await user.type(textarea, "做一个横版像素动作冒险游戏");
-    await user.click(within(modal).getByRole("button", { name: "创建游戏并进入总控对话" }));
+    await user.click(within(modal).getByRole("button", { name: "创建项目" }));
 
     const createdCard = await screen.findByTestId("onboarding-created-project-card");
     expect(createdCard).toHaveTextContent("星际探索");

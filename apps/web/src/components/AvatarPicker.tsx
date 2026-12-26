@@ -9,8 +9,8 @@ import {
   type UserAvatarPresetId,
   type V3AvatarPresetId,
 } from "@gamestudio/protocol";
-import { StudioIcon } from "./icons";
 import { UserAvatar } from "./UserAvatar";
+import { Button } from "./ui/Button";
 import { ApiError, api } from "../lib/api";
 import {
   AVATAR_TONE_META,
@@ -191,39 +191,36 @@ export function AvatarPicker({
             onChange={handleFileChange}
             className="hidden"
           />
-          <button
-            type="button"
-            data-testid="avatar-open-modal-button"
+          <Button
+            variant="ghost"
+            size="md"
             disabled={busy}
+            testId="avatar-open-modal-button"
             onClick={() => setModalOpen(true)}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-50"
           >
-            <span>全部预设</span>
-          </button>
-          <button
-            type="button"
-            data-testid="avatar-upload-button"
+            全部预设
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="plus"
+            loading={busy}
             disabled={busy}
+            testId="avatar-upload-button"
             onClick={() => inputRef.current?.click()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-50"
           >
-            {busy ? (
-              <StudioIcon name="loader" size="xs" spin />
-            ) : (
-              <StudioIcon name="plus" size="xs" />
-            )}
-            <span>上传图片</span>
-          </button>
-          <button
-            type="button"
-            data-testid="avatar-reset-button"
+            上传图片
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="retry"
             disabled={busy || isDefaultState}
+            testId="avatar-reset-button"
             onClick={() => void handleReset()}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition disabled:opacity-45"
           >
-            <StudioIcon name="retry" size="xs" />
-            <span>恢复默认</span>
-          </button>
+            恢复默认
+          </Button>
         </div>
       </div>
 
@@ -246,15 +243,20 @@ export function AvatarPicker({
               title={tone.label}
               disabled={busy}
               onClick={() => void applyPresetAndTone(activePreset.id, tone.id)}
-              style={{
-                backgroundColor: `var(--gs-avatar-${tone.id}-bg, var(--gs-surface-elevated))`,
-                borderColor: isSelected
-                  ? `var(--gs-avatar-${tone.id}-mid, var(--gs-accent))`
-                  : "var(--gs-border)",
-              }}
-              className="rounded-md border px-2 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] transition hover:text-[var(--gs-text)] disabled:opacity-50"
+              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                isSelected
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              }`}
             >
-              {tone.shortLabel}
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor: `var(--gs-avatar-${tone.id}-mid, var(--gs-accent))`,
+                }}
+              />
+              <span>{tone.shortLabel}</span>
             </button>
           );
         })}
@@ -281,10 +283,10 @@ export function AvatarPicker({
               onClick={() =>
                 void applyPresetAndTone(preset.id, preset.defaultTone)
               }
-              className={`group flex flex-col items-center gap-1.5 rounded-xl p-2 transition disabled:opacity-60 ${
+              className={`group flex flex-col items-center gap-1.5 rounded-xl border-0 p-2 transition-colors disabled:opacity-60 ${
                 isSelected
-                  ? "bg-[var(--gs-surface-hover)] ring-2 ring-[var(--gs-accent)]"
-                  : "ring-1 ring-inset ring-transparent hover:bg-[var(--gs-surface-hover)] hover:ring-[var(--gs-border)]"
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                  : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               }`}
             >
               <PresetAvatar

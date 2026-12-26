@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import {
   isBotMemberKind,
   type Archetype,
@@ -26,6 +26,8 @@ import {
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Button, IconButton } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
 import { StudioSelect } from "../ui/StudioSelect";
 
 const AvatarPickerModal = lazy(() =>
@@ -122,6 +124,7 @@ export function MemberTemplateEditorModal({
   const initialBudget = (template?.budget ?? {}) as Record<string, unknown>;
 
   // Section 1: Identity
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(template?.name ?? "");
   const [kind, setKind] = useState<"human" | "bot" | "any">(template?.kind ?? "bot");
   const [avatarId, setAvatarId] = useState<V3AvatarPresetId>(initialPreset.id);
@@ -239,21 +242,23 @@ export function MemberTemplateEditorModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      data-testid="member-template-editor-modal"
-    >
-      <div
-        className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
-        onClick={() => {
+    <>
+      <Dialog
+        open
+        onClose={() => {
           if (!saving) onClose();
         }}
-      />
-      <div className="gs-surface-elevated relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--gs-border-strong)] sm:max-h-[88vh] sm:max-w-2xl sm:rounded-2xl">
+        ariaLabel={name.trim() || (isEdit ? "编辑角色模板" : "新建角色模板")}
+        size="lg"
+        testId="member-template-editor-modal"
+        hideCloseButton
+        initialFocusRef={nameInputRef}
+        dismissOnScrim={!saving}
+        dismissOnEscape={!saving && !avatarModalOpen}
+        bodyClassName="flex min-h-0 flex-1 flex-col !p-0"
+      >
         {/* Live Persona Preview Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-4 py-3 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-3 gs-hairline-b px-4 py-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-3">
             <MemberAvatar
               kind={isBot ? "bot" : "human"}
@@ -263,48 +268,46 @@ export function MemberTemplateEditorModal({
               size="lg"
             />
             <div className="min-w-0">
-              <h3 className="truncate text-[15px] font-semibold text-[var(--gs-text-strong)]">
+              <h3 className="truncate text-[15px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                 {name.trim() || (isEdit ? "编辑角色模板" : "新建角色模板")}
               </h3>
-              <p className="truncate text-[11px] text-[var(--gs-text-muted)]">
+              <p className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {defaultTitle.trim() || formatTemplateCategoryLabel(category)} ·{" "}
                 {formatBehaviorProfileLabel(behaviorProfile)} ·{" "}
                 {formatReadScopeLabel(readScopeTier, true)}
               </p>
             </div>
           </div>
-          <button
-            type="button"
+          <IconButton
+            icon="close"
+            label="关闭"
             onClick={onClose}
-            aria-label="关闭"
-            className="gs-icon-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)]"
-          >
-            <StudioIcon name="close" size="md" />
-          </button>
+            data-overlay-close="true"
+          />
         </div>
 
         <form onSubmit={handleSave} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-4 px-4 py-3.5 text-xs sm:px-5 sm:py-4">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-5 px-4 py-3.5 text-xs sm:px-5 sm:py-4">
             {/* 1. 基本资料 */}
-            <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
-              <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
+            <section className="space-y-3">
+              <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                 1. 基本资料
               </div>
               {isBot && (
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                    <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                       几何头像（12 款 Bot 预设）
                     </span>
-                    <button
-                      type="button"
-                      data-testid="tpl-editor-open-avatar-modal"
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      leadingIcon="sparkles"
+                      testId="tpl-editor-open-avatar-modal"
                       onClick={() => setAvatarModalOpen(true)}
-                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium"
                     >
-                      <StudioIcon name="sparkles" size="xs" />
-                      <span>更多头像</span>
-                    </button>
+                      更多头像
+                    </Button>
                   </div>
                   <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                     {V3_BOT_AVATAR_PRESETS.map((preset) => (
@@ -313,10 +316,10 @@ export function MemberTemplateEditorModal({
                         type="button"
                         data-testid={`tpl-editor-avatar-${preset.id}`}
                         onClick={() => setAvatarId(preset.id)}
-                        className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
+                        className={`flex flex-col items-center gap-1 rounded-[8px] border-0 p-1.5 transition-colors ${
                           avatarId === preset.id
-                            ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                            : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
+                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
+                            : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
                         <MemberAvatar
@@ -326,14 +329,14 @@ export function MemberTemplateEditorModal({
                           displayName={preset.name}
                           size="md"
                         />
-                        <span className="text-[11px] text-[var(--gs-text-secondary)] truncate max-w-full">
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] truncate max-w-full">
                           {preset.name}
                         </span>
                       </button>
                     ))}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] text-[var(--gs-text-muted)] mr-1">色调</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mr-1">色调</span>
                     {AVATAR_TONE_META.map((tone) => {
                       const selected = avatarTone === tone.id;
                       return (
@@ -343,15 +346,15 @@ export function MemberTemplateEditorModal({
                           data-testid={`tpl-editor-tone-${tone.id}`}
                           aria-pressed={selected}
                           onClick={() => setAvatarTone(tone.id)}
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition ${
+                          className={`inline-flex h-[24px] items-center gap-1.5 rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
                             selected
-                              ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                              : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                              ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
+                              : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                           }`}
                         >
                           <span
                             aria-hidden="true"
-                            className="h-2.5 w-2.5 rounded-full border border-[var(--gs-border)]"
+                            className="h-2.5 w-2.5 rounded-full"
                             style={{ backgroundColor: `var(--gs-avatar-${tone.id}-bg)` }}
                           />
                           <span>{tone.shortLabel}</span>
@@ -368,6 +371,7 @@ export function MemberTemplateEditorModal({
                     名称 <span className="text-[var(--gs-status-danger)]">*</span>
                   </span>
                   <input
+                    ref={nameInputRef}
                     type="text"
                     data-testid="tpl-editor-name-input"
                     value={name}
@@ -430,7 +434,7 @@ export function MemberTemplateEditorModal({
             </section>
 
             {/* 2. 人设与职责 */}
-            <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+            <section className="gs-hairline-t space-y-3 pt-4">
               <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 2. 人设与职责（SOUL）
               </div>
@@ -486,7 +490,7 @@ export function MemberTemplateEditorModal({
             </section>
 
             {/* 3. 调度与模型偏好 */}
-            <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+            <section className="gs-hairline-t space-y-3 pt-4">
               <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 3. 调度与模型偏好
               </div>
@@ -618,7 +622,7 @@ export function MemberTemplateEditorModal({
             </section>
 
             {/* 4. 权限与协作策略 */}
-            <section className="space-y-3 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+            <section className="gs-hairline-t space-y-3 pt-4">
               <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
                 4. 权限与协作策略
               </div>
@@ -673,31 +677,28 @@ export function MemberTemplateEditorModal({
             </section>
 
             {error && (
-              <div className="rounded-lg border border-[var(--gs-danger)] bg-[var(--gs-danger-soft)] px-3 py-2 text-[var(--gs-danger)]">
+              <div className="rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[var(--destructive,var(--gs-danger))]">
                 {error}
               </div>
             )}
           </div>
 
-          <div className="flex shrink-0 flex-col-reverse gap-2 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-4 py-3 sm:flex-row sm:justify-end sm:px-5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="gs-btn-ghost min-h-[38px] rounded-lg border border-[var(--gs-border)] px-4 text-xs sm:min-h-[34px]"
-            >
+          <div className="flex shrink-0 flex-col-reverse gap-2 gs-hairline-t bg-[var(--surface,var(--gs-surface-subtle))] px-4 py-3 sm:flex-row sm:justify-end sm:px-5">
+            <Button variant="ghost" size="lg" onClick={onClose}>
               取消
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
-              data-testid="tpl-editor-save-btn"
-              disabled={saving}
-              className="gs-btn-primary min-h-[38px] rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[34px]"
+              variant="primary"
+              size="lg"
+              loading={saving}
+              testId="tpl-editor-save-btn"
             >
               {saving ? "保存中…" : "保存模板"}
-            </button>
+            </Button>
           </div>
         </form>
-      </div>
+      </Dialog>
 
       {avatarModalOpen && isBot && (
         <Suspense fallback={null}>
@@ -716,6 +717,6 @@ export function MemberTemplateEditorModal({
           />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }

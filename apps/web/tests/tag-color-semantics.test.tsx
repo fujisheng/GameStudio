@@ -539,7 +539,7 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       for (const code of ["A", "M", "D", "R"]) {
         const badge = screen.getByText(code);
-        expect(badge).toHaveClass("gs-badge", "gs-badge-neutral");
+        expect(badge.className).toMatch(/gs-diff-code-(?:add|mod|del|ren)/);
         expect(badge.className).not.toMatch(/gs-badge-(?:success|info|warning|danger)/);
       }
     });
@@ -594,11 +594,11 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("结构化提交")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("0/1 通过")).toHaveClass("gs-badge-danger");
+      expect(screen.getByText("结构化提交").className).not.toMatch(/gs-badge-(?:success|info|warning|danger|accent)/);
+      expect(screen.getByText("0/1 通过").className).toContain("destructive");
 
       const dims = screen.getByTestId("drawer-structured-report-dimensions");
-      expect(within(dims).getByText("选定方案")).toHaveClass("gs-badge-neutral");
+      expect(within(dims).queryByText("选定方案")).toBeNull();
 
       rerender(
         <InspectorTaskReportBody
@@ -619,8 +619,8 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("人工修订")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("1/1 通过")).toHaveClass("gs-badge-success");
+      expect(screen.getByText("人工修订").className).not.toMatch(/gs-badge-(?:success|info|warning|danger|accent)/);
+      expect(screen.getByText("1/1 通过").className).toContain("success");
     });
 
     it("neutralizes source, chosen-option, and outcome metric pills in ProjectTaskReportsView", async () => {
@@ -737,11 +737,13 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       await user.click(screen.getByText("结构化报告治理"));
       const detail = await screen.findByTestId("task-report-detail-view");
+      // Technical metadata (source/completeness) folds cleanly behind quiet "技术详情" toggle
+      await user.click(within(detail).getByTestId("report-mobile-meta-toggle"));
       const sourceMatches = within(detail).getAllByText(/结构化提交/);
       expect(sourceMatches.length).toBeGreaterThan(0);
       expect(sourceMatches.some((el) => el.className.includes("gs-badge-danger") || el.className.includes("gs-badge-warning"))).toBe(false);
-      expect(within(detail).getByText("选定方案")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("WCAG AA 达标")).toHaveClass("gs-badge-neutral");
+      expect(within(detail).queryByText("选定方案")).toBeNull();
+      expect(within(detail).getByText("WCAG AA 达标").className).not.toMatch(/gs-badge-(?:danger|warning|accent|info|success)/);
     });
 
     it("neutralizes metadata/source/scope/ready tags in ProjectCapabilitiesView while keeping deprecated/missing/cost warnings", async () => {
@@ -865,21 +867,25 @@ describe("Tag & Badge Color Semantics Governance", () => {
         expect(within(detail).getByTestId("capability-readiness-panel")).toBeInTheDocument();
       });
 
-      expect(within(detail).getByText("项目专属")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("本地同步").closest(".gs-badge")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("已启用")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("可执行工具驱动")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByText("CUI /ui-audit")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByTestId("capability-readiness-panel")).toHaveClass("gs-badge-warning");
-      expect(within(detail).getByText("Tier 3 · 需消费估价审批")).toHaveClass("gs-badge-warning");
+      expect(within(detail).getByText("项目专属").closest(".gs-badge")).toBeNull();
+      expect(within(detail).getByText("本地同步").closest(".gs-badge")).toBeNull();
+      const enabledLabel = within(detail).getByText("已启用");
+      expect(enabledLabel.closest(".gs-badge")).toBeNull();
+      expect(enabledLabel.parentElement?.querySelector('[data-tone="neutral"]')).not.toBeNull();
+      const execLabel = within(detail).getByText("可执行工具驱动");
+      expect(execLabel.closest(".gs-badge")).toBeNull();
+      expect(execLabel.parentElement?.querySelector('[data-tone="neutral"]')).not.toBeNull();
+      expect(within(detail).getByText("CUI /ui-audit").closest(".gs-badge")).toBeNull();
+      expect(within(detail).getByTestId("capability-readiness-panel").querySelector('[data-tone="warning"]')).not.toBeNull();
+      expect(within(detail).getByText("Tier 3 · 需消费估价审批").parentElement?.querySelector('[data-tone="warning"]')).not.toBeNull();
 
       await user.click(screen.getByText("旧版停用能力"));
       await waitFor(() => {
         expect(within(detail).getByText("已停用")).toBeInTheDocument();
       });
-      expect(within(detail).getByText("已停用")).toHaveClass("gs-badge-warning");
-      expect(within(detail).getByText("内置").closest(".gs-badge")).toHaveClass("gs-badge-neutral");
-      expect(within(detail).getByTestId("capability-readiness-panel")).toHaveClass("gs-badge-neutral");
+      expect(within(detail).getByText("已停用").parentElement?.querySelector('[data-tone="warning"]')).not.toBeNull();
+      expect(within(detail).getByText("内置").closest(".gs-badge")).toBeNull();
+      expect(within(detail).getByTestId("capability-readiness-panel").querySelector('[data-tone="neutral"]')).not.toBeNull();
     });
 
     it("neutralizes draft & docType tags in ProjectKnowledgeBaseView while keeping superseded warning", async () => {
@@ -1039,15 +1045,15 @@ describe("Tag & Badge Color Semantics Governance", () => {
       const user = userEvent.setup();
       const { unmount } = render(<StudioGlobalBoardView />);
 
-      expect(await screen.findByText("2 排队")).toHaveClass("gs-badge-neutral");
+      expect((await screen.findByText("2 排队")).closest(".gs-badge")).toBeNull();
       expect(
-        within(screen.getByTestId("global-board-task-t-g-1")).getByText("通用调度"),
-      ).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("1 待处理")).toHaveClass("gs-badge-warning");
-      expect(screen.getByText("1 进行中")).toHaveClass("gs-badge-success");
+        within(screen.getByTestId("global-board-task-t-g-1")).getByText(/通用调度/).closest(".gs-badge"),
+      ).toBeNull();
+      expect(screen.getByText("1 待处理").parentElement?.querySelector('[data-tone="warning"]')).not.toBeNull();
+      expect(screen.getByText("1 进行中").parentElement?.querySelector('[data-tone="success"]')).not.toBeNull();
 
       await user.click(screen.getByTestId("global-board-mode-reports"));
-      expect(await screen.findByText("完整度 5/5")).toHaveClass("gs-badge-neutral");
+      expect((await screen.findByText(/完整度 5\/5/)).closest(".gs-badge")).toBeNull();
 
       unmount();
 
@@ -1107,8 +1113,10 @@ describe("Tag & Badge Color Semantics Governance", () => {
 
       render(<StudioGlobalDispatcherChatView />);
 
-      expect(await screen.findByText("@StarRunner")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("已确认：全部中性化")).toHaveClass("gs-badge-neutral");
+      expect((await screen.findByText("@StarRunner")).closest(".gs-badge")).toBeNull();
+      const confirmedEl = screen.getByText("已确认：全部中性化");
+      expect(confirmedEl.closest(".gs-badge")).toBeNull();
+      expect(confirmedEl.parentElement?.querySelector('[data-tone="neutral"]')).not.toBeNull();
     });
 
     it("governs QuickTriageView, ExecutionTraceNetworkView, and MobileNavDrawer tag semantics", async () => {
@@ -1190,12 +1198,18 @@ describe("Tag & Badge Color Semantics Governance", () => {
         />,
       );
 
-      expect(screen.getByText("最新在前")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("发起需求")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("跨 CLI 接力")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("专家会诊")).toHaveClass("gs-badge-neutral");
-      expect(screen.getByText("自愈重派")).toHaveClass("gs-badge-warning");
-      expect(screen.getByText("执行失败")).toHaveClass("gs-badge-danger");
+      // Style v4: ExecutionTraceNetworkView renders quiet flat text (zero gs-badge pills) while retaining warning/danger text tones
+      expect(screen.getByText("最新在前")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("发起需求")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("跨 CLI 接力")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("专家会诊")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("自愈重派")).toHaveClass("gs-status-text-warning");
+      expect(screen.getByText("自愈重派")).not.toHaveClass("gs-badge");
+      expect(screen.getByText("执行失败")).toHaveClass("gs-status-text-danger");
+      expect(screen.getByText("执行失败")).not.toHaveClass("gs-badge");
+      expect(
+        screen.getByTestId("execution-trace-view").querySelectorAll(".gs-badge"),
+      ).toHaveLength(0);
       unmountTrace();
 
       const pausedProject: Project = {

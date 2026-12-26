@@ -1842,7 +1842,6 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
 
     // 4. Changed-file diff opens file_diff tab and "返回报告" returns to task_report tab
-    await user.click(within(detail).getByTestId("report-changed-files-toggle"));
     const fileItems = await within(detail).findAllByTestId("report-changed-file-item");
     await user.click(fileItems[0]!);
     const diffPane = await within(drawerAfterAnn).findByTestId("right-dock-file-diff-pane");

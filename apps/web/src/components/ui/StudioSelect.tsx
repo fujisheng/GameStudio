@@ -60,7 +60,7 @@ function SelectOptionAvatarBadge({
   }
   const initial = (avatar.initial || label || "?").slice(0, 1).toUpperCase();
   return (
-    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] font-medium text-[var(--gs-text)]">
+    <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
       {initial}
     </span>
   );

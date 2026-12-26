@@ -3,13 +3,12 @@ import type { BotTurn, OrgProjectCostSummary } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { Card, CardHeader } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
+import { IconActionButton } from "../../ui/IconActionButton";
 import { ProgressBar } from "../../ui/ProgressBar";
-import { SegmentedControl } from "../../ui/SegmentedControl";
+import { QuietTabs } from "../../ui/QuietTabs";
 import { Skeleton, SkeletonGroup } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { buildDailyTurnCostBuckets, formatTurnsCostCsv } from "./turns-cost-utils";
@@ -136,18 +135,19 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+          <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             回合与成本趋势
           </h2>
-          <p className="text-[12px] text-[var(--gs-text-muted)]">
+          <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             按自然日汇总协调成本与执行开销（前端基于最近回合记录聚合）
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            size="sm"
+          <QuietTabs
+            variant="underline"
+            height="compact"
             ariaLabel="成本统计时间窗口"
-            options={WINDOW_OPTIONS}
+            items={WINDOW_OPTIONS}
             value={windowDays}
             onChange={(next) => setWindowDays(next)}
           />
@@ -161,14 +161,12 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
           >
             导出 CSV
           </Button>
-          <Button
-            variant="ghost"
+          <IconActionButton
+            icon="refresh"
+            label="刷新成本趋势"
             size="sm"
-            leadingIcon="refresh"
             onClick={() => void load()}
-          >
-            刷新
-          </Button>
+          />
         </div>
       </div>
 
@@ -191,43 +189,50 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
         </SkeletonGroup>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="turns-cost-kpis">
-            <div className="gs-v3-kpi-card">
+          <div
+            className="grid grid-cols-2 divide-y divide-[var(--border,var(--gs-border))] border-y border-[var(--border,var(--gs-border))] lg:grid-cols-4 lg:divide-x lg:divide-y-0"
+            data-testid="turns-cost-kpis"
+          >
+            <div className="flex min-w-0 flex-col gap-1 px-3 py-3 first:pl-0">
               <span className="gs-v3-kpi-label">{windowDays} 日累计成本</span>
               <span className="gs-v3-kpi-value">{fmtUsd(costs?.totalCostUsd)}</span>
-              <span className="gs-v3-tabular text-[11px] text-[var(--gs-text-muted)]">
+              <span className="gs-v3-tabular text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 协调占比 {typeof costs?.overheadRatioPct === "number" ? `${costs.overheadRatioPct.toFixed(1)}%` : "0.0%"}
               </span>
             </div>
-            <div className="gs-v3-kpi-card">
+            <div className="flex min-w-0 flex-col gap-1 px-3 py-3 first:pl-0">
               <span className="gs-v3-kpi-label">协调回合数</span>
               <span className="gs-v3-kpi-value">{costs?.coordinationTurns ?? turns.length}</span>
-              <span className="gs-v3-tabular text-[11px] text-[var(--gs-text-muted)]">
+              <span className="gs-v3-tabular text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 协调 Token {fmtTokens(costs?.coordinationTokens)}
               </span>
             </div>
-            <div className="gs-v3-kpi-card">
+            <div className="flex min-w-0 flex-col gap-1 px-3 py-3 first:pl-0">
               <span className="gs-v3-kpi-label">拦截 / 暂停回合</span>
               <span className="gs-v3-kpi-value">{costs?.heldTurns ?? turns.filter((t) => t.status === "held").length}</span>
-              <span className="text-[11px] text-[var(--gs-text-muted)]">
+              <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 触发护栏自动挂起
               </span>
             </div>
-            <div className="gs-v3-kpi-card">
+            <div className="flex min-w-0 flex-col gap-1 px-3 py-3 first:pl-0">
               <span className="gs-v3-kpi-label">今日预算余量</span>
               <span className="gs-v3-kpi-value">{remainingBudgetText}</span>
-              <span className="gs-v3-tabular text-[11px] text-[var(--gs-text-muted)]">
+              <span className="gs-v3-tabular text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {dailyBudget !== null ? `日限额 ${fmtUsd(dailyBudget)}` : "未配置日限额"}
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            <Card className="lg:col-span-2" padding="md" data-testid="turns-cost-daily-chart">
-              <CardHeader
-                title="每日成本与回合趋势"
-                subtitle={`展示近 ${windowDays} 个自然日的预估成本分布`}
-              />
+          <div className="grid grid-cols-1 gap-6 border-b border-[var(--border,var(--gs-border))] pb-4 lg:grid-cols-3">
+            <div className="min-w-0 lg:col-span-2" data-testid="turns-cost-daily-chart">
+              <div className="mb-1">
+                <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                  每日成本与回合趋势
+                </h3>
+                <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {`展示近 ${windowDays} 个自然日的预估成本分布`}
+                </p>
+              </div>
               {!hasAnyBucketData ? (
                 <div className="py-6">
                   <EmptyState
@@ -251,7 +256,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                         title={`${bucket.dateKey}: ${bucket.turns} 回合 · ${fmtUsd(bucket.costUsd)} · ${fmtTokens(bucket.totalTokens)} tokens`}
                         className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1.5"
                       >
-                        <span className="gs-v3-tabular truncate text-[11px] text-[var(--gs-text-muted)]">
+                        <span className="gs-v3-tabular truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {bucket.costUsd > 0 ? fmtUsd(bucket.costUsd) : bucket.turns > 0 ? `${bucket.turns}次` : ""}
                         </span>
                         <div className="gs-v3-chart-track flex-1" style={{ maxHeight: 100 }}>
@@ -266,7 +271,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                             style={{ height: `${barHeight}%` }}
                           />
                         </div>
-                        <span className="gs-v3-tabular text-[11px] text-[var(--gs-text-subtle)]">
+                        <span className="gs-v3-tabular text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                           {bucket.label}
                         </span>
                       </div>
@@ -274,12 +279,19 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                   })}
                 </div>
               )}
-            </Card>
+            </div>
 
-            <Card padding="md" data-testid="turns-cost-by-member">
-              <CardHeader title="按成员分布" subtitle="累计成本占比" />
+            <div className="min-w-0" data-testid="turns-cost-by-member">
+              <div className="mb-1">
+                <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                  按成员分布
+                </h3>
+                <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  累计成本占比
+                </p>
+              </div>
               {!costs?.byMember?.length ? (
-                <div className="py-6 text-center text-[12px] text-[var(--gs-text-muted)]">
+                <div className="py-6 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   暂无成员消耗数据
                 </div>
               ) : (
@@ -290,10 +302,10 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                     return (
                       <div key={m.memberId} className="space-y-1">
                         <div className="flex items-center justify-between gap-2 text-[12px]">
-                          <span className="truncate font-medium text-[var(--gs-text)]">
+                          <span className="truncate font-medium text-[var(--foreground,var(--gs-text))]">
                             {m.displayName || m.memberId}
                           </span>
-                          <span className="gs-v3-tabular shrink-0 text-[11px] text-[var(--gs-text-muted)]">
+                          <span className="gs-v3-tabular shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {fmtUsd(m.totalCostUsd)} · {m.turnCount} 回合
                           </span>
                         </div>
@@ -303,16 +315,16 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                   })}
                 </div>
               )}
-            </Card>
+            </div>
           </div>
 
           {turns.length > 0 && (
-            <Card padding="none" className="overflow-hidden" data-testid="turns-cost-table">
-              <div className="border-b border-[var(--gs-border)] px-4 py-2.5">
-                <span className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
+            <div className="space-y-2" data-testid="turns-cost-table">
+              <div className="flex flex-wrap items-baseline gap-2 pb-1">
+                <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   最近回合明细
                 </span>
-                <span className="ml-2 text-[11px] text-[var(--gs-text-muted)]">
+                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                   点击任意行在右侧打开回合回放
                 </span>
               </div>
@@ -347,19 +359,19 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                             })
                           }
                         >
-                          <td className="font-medium text-[var(--gs-text-strong)]">
+                          <td className="font-medium text-[var(--foreground,var(--gs-text-strong))]">
                             {turn.memberDisplayName || turn.memberId}
                           </td>
                           <td>
-                            <Badge tone={st.tone} size="sm">
+                            <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--foreground,var(--gs-text))]">
                               <StatusDot tone={st.tone} size={6} />
-                              {st.label}
-                            </Badge>
+                              <span>{st.label}</span>
+                            </span>
                           </td>
-                          <td className="text-[var(--gs-text-muted)]">{turn.triggerKind}</td>
+                          <td className="text-[var(--muted-foreground,var(--gs-text-muted))]">{turn.triggerKind}</td>
                           <td className="gs-v3-tabular">{fmtTokens(turn.totalTokens)}</td>
                           <td className="gs-v3-tabular">{fmtUsd(turn.estimatedCostUsd)}</td>
-                          <td className="gs-v3-tabular text-[var(--gs-text-muted)]">
+                          <td className="gs-v3-tabular text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {fmtDuration(turn.durationMs)}
                           </td>
                         </tr>
@@ -368,7 +380,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                   </tbody>
                 </table>
               </div>
-            </Card>
+            </div>
           )}
         </>
       )}

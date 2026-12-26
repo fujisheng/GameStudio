@@ -9,6 +9,7 @@ import {
 } from "../../../lib/v3/workspace-state";
 import { SettingsRow, SettingsSection } from "../../settings/SettingsControls";
 import { DeleteProjectConfirmDialog } from "../projects/DeleteProjectConfirmDialog";
+import { Button } from "../../ui/Button";
 import { Skeleton } from "../../ui/Skeleton";
 import { StudioSelect } from "../../ui/StudioSelect";
 
@@ -253,14 +254,14 @@ export function SettingsProjectAutomationsSection({
               <span className="min-w-0 flex-1 break-words">
                 加载项目成员失败：{membersError}
               </span>
-              <button
-                type="button"
-                data-testid="settings-org-automations-retry"
+              <Button
+                variant="ghost"
+                size="sm"
+                testId="settings-org-automations-retry"
                 onClick={() => setReloadSeq((n) => n + 1)}
-                className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-danger)] px-2 py-0.5 text-[11px] font-medium"
               >
                 重试
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -301,14 +302,14 @@ export function SettingsProjectAutomationsSection({
                 label="删除所选项目"
                 hint={`永久移除「${effectiveProject.name}」的项目记录、任务看板与关联会话，操作不可撤销`}
               >
-                <button
-                  type="button"
-                  data-testid="settings-project-delete-btn"
+                <Button
+                  variant="danger"
+                  size="lg"
+                  testId="settings-project-delete-btn"
                   onClick={() => setDeleteDialogOpen(true)}
-                  className="inline-flex h-8 items-center justify-center rounded-[8px] gs-ring-hairline bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-opacity hover:opacity-90"
                 >
                   删除项目…
-                </button>
+                </Button>
               </SettingsRow>
             </div>
           ) : null}

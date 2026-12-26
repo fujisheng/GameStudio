@@ -98,6 +98,7 @@ export function GlobalOverviewView() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
+              data-variant="primary"
               data-testid="workspace-header-new-project"
               onClick={() => studio?.openCreateProjectModal("idea")}
               className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
@@ -135,6 +136,13 @@ export function GlobalOverviewView() {
   const hasBudgetRemaining =
     totals?.budgetRemainingPct !== null && totals?.budgetRemainingPct !== undefined;
   const kpiCount = 4;
+
+  const kpiCardClass = (active: boolean) =>
+    `gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 rounded-[10px] border-0 px-[14px] py-[11px] text-left shadow-none transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+      active
+        ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
+        : "bg-[var(--board-column-bg,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+    }`;
 
   const studioTools: ReadonlyArray<{
     id: string;
@@ -281,6 +289,7 @@ export function GlobalOverviewView() {
           />
           <button
             type="button"
+            data-variant="primary"
             data-testid="workspace-header-new-project"
             onClick={() => studio?.openCreateProjectModal("idea")}
             className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] transition hover:opacity-90"
@@ -336,7 +345,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "all" ? "true" : "false"}
                 aria-pressed={filter === "all"}
                 onClick={() => v3?.setGlobalFilter("all")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                className={kpiCardClass(filter === "all")}
               >
                 <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   全部项目
@@ -351,7 +360,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "running" ? "true" : "false"}
                 aria-pressed={filter === "running"}
                 onClick={() => v3?.setGlobalFilter("running")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                className={kpiCardClass(filter === "running")}
               >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot tone="success" size={6} />
@@ -367,7 +376,7 @@ export function GlobalOverviewView() {
                 data-active={filter === "needs_you" ? "true" : "false"}
                 aria-pressed={filter === "needs_you"}
                 onClick={() => v3?.setGlobalFilter("needs_you")}
-                className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                className={kpiCardClass(filter === "needs_you")}
               >
                 <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   <StatusDot
@@ -387,7 +396,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                  className={kpiCardClass(filter === "attention")}
                 >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     今日花费
@@ -403,7 +412,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                  className={kpiCardClass(filter === "attention")}
                 >
                   <span className="gs-v3-global-kpi-label text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     预算剩余
@@ -419,7 +428,7 @@ export function GlobalOverviewView() {
                   data-active={filter === "attention" ? "true" : "false"}
                   aria-pressed={filter === "attention"}
                   onClick={() => v3?.setGlobalFilter("attention")}
-                  className="gs-v2-kpi-card gs-v3-global-kpi-card gs-squircle flex flex-col items-stretch overflow-hidden gap-1 text-left transition cursor-pointer"
+                  className={kpiCardClass(filter === "attention")}
                 >
                   <span className="gs-v3-global-kpi-label flex items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                     <StatusDot tone={totals.attentionProjects > 0 ? "warning" : "neutral"} size={6} />
@@ -499,7 +508,7 @@ export function GlobalOverviewView() {
               {filter === "attention" && collapsedNormalCount > 0 ? (
                 <div
                   data-testid="global-overview-collapsed-normal"
-                  className="gs-ring-hairline gs-squircle flex items-center justify-between gap-2 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  className="gs-squircle flex items-center justify-between gap-2 rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-3.5 py-2.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
                 >
                   <span>已折叠其余 {collapsedNormalCount} 个正常或空闲项目</span>
                   <Button

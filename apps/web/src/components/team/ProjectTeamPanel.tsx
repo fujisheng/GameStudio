@@ -15,8 +15,10 @@ import { useOptionalStudio } from "../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { IconActionButton } from "../ui/IconActionButton";
 import { QuietTabs } from "../ui/QuietTabs";
+import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { RightDockUtilityCluster } from "../right-dock";
 import { ProjectTurnsCostTrendPanel } from "../v3/pages";
@@ -318,7 +320,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             className="gs-v2-btn-pri h-[28px] px-2.5 text-[12px]"
           >
             <StudioIcon name="plus" size="xs" />
-            <span>添加</span>
+            <span>邀请成员</span>
           </button>
           <RightDockUtilityCluster showDivider />
         </div>
@@ -331,12 +333,12 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
           </div>
 
       {error && (
-        <div className="gs-v2-surface-card gs-ring-hairline rounded-lg px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))] bg-[var(--destructive-soft,var(--gs-danger-soft))]">
+        <div className="rounded-lg bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
           {error}
         </div>
       )}
       {notice && (
-        <div className="gs-v2-inset-row gs-ring-hairline px-3 py-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+        <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
           {notice}
         </div>
       )}
@@ -388,13 +390,13 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                             {m.displayName}
                           </span>
                           {m.orgRole === "director" && (
-                            <span className="gs-v2-chip gs-v2-chip-brand shrink-0">
-                              总控
+                            <span className="shrink-0 text-[11px] font-medium text-[var(--brand,var(--gs-accent))]">
+                              · 总控
                             </span>
                           )}
                           {m.orgRole === "owner" && (
-                            <span className="gs-v2-chip shrink-0">
-                              拥有者
+                            <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              · 拥有者
                             </span>
                           )}
                         </div>
@@ -408,9 +410,10 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                       <button
                         type="button"
                         onClick={() => void handleOpenDiff(m.memberId)}
-                        className="gs-v2-chip gs-v2-chip-warn shrink-0 cursor-pointer hover:opacity-90"
+                        className="inline-flex h-[24px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--warning,var(--gs-warning))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
-                        可同步 v{m.latestTemplateVersion}
+                        <StatusDot tone="warning" size={6} />
+                        <span>可同步 v{m.latestTemplateVersion}</span>
                       </button>
                     )}
                   </div>
@@ -433,7 +436,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                                 prev === m.memberId ? null : m.memberId,
                               )
                             }
-                            className="gs-v2-preview-icon-btn inline-flex h-7 w-7 items-center justify-center"
+                            className="gs-v2-preview-icon-btn inline-flex h-[28px] w-[28px] items-center justify-center"
                           >
                             <StudioIcon name="more-horizontal" size="xs" />
                           </button>
@@ -493,9 +496,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               type="button"
               data-testid="team-card-add-member"
               onClick={() => setAddModalOpen(true)}
-              className="gs-v2-dashed-card gs-squircle flex min-h-[112px] flex-col items-center justify-center gap-1.5 p-4 text-center text-[12px]"
+              className="flex min-h-[112px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-[12px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] p-4 text-center text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
-              <span className="gs-v2-surface-card gs-ring-hairline inline-flex h-9 w-9 items-center justify-center rounded-xl">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--surface,var(--gs-card))]">
                 <StudioIcon name="plus" size="md" />
               </span>
               <span className="font-medium text-[var(--foreground,var(--gs-text))]">添加一位新的机器人或人类协作者</span>
@@ -605,24 +608,25 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               </p>
             )}
             <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="lg"
                 disabled={removing}
                 onClick={() => setRemoveTarget(null)}
-                className="gs-v2-btn-ghost min-h-[38px] px-3.5 sm:min-h-[30px]"
               >
                 取消
-              </button>
+              </Button>
               {(!removingLastDirector || replacementCandidates.length > 0) && (
-                <button
-                  type="button"
-                  data-testid="remove-member-confirm-btn"
+                <Button
+                  variant="danger"
+                  dangerSolid
+                  size="lg"
+                  testId="remove-member-confirm-btn"
                   disabled={removing || (removingLastDirector && !replacementDirectorId)}
                   onClick={() => void handleConfirmRemove()}
-                  className="gs-v2-btn-danger min-h-[38px] px-3.5 font-semibold sm:min-h-[30px]"
                 >
                   {removing ? "移除中…" : "确认移除"}
-                </button>
+                </Button>
               )}
             </div>
           </div>
@@ -640,15 +644,16 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             {diffModal.diffs.length === 0 ? (
               <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">当前无字段差异。</div>
             ) : (
-              <div className="max-h-60 overflow-y-auto space-y-1.5">
+              <div className="max-h-60 divide-y divide-[var(--border,var(--gs-border))] overflow-y-auto">
                 {diffModal.diffs.map((d) => (
                   <div
                     key={d.field}
-                    className="gs-v2-inset-row gs-ring-hairline flex items-center justify-between gap-2 px-2.5 py-2"
+                    className="flex items-center justify-between gap-2 py-2"
                   >
                     <span className="truncate font-mono text-[var(--foreground,var(--gs-text))]">{d.field}</span>
-                    <button
-                      type="button"
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() =>
                         void api
                           .syncMemberFromTemplate(projectId, diffModal.memberId, [d.field])
@@ -658,22 +663,17 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                             return load();
                           })
                       }
-                      className="gs-v2-btn-ghost shrink-0 h-7 px-2 text-[11px]"
                     >
                       同步此项
-                    </button>
+                    </Button>
                   </div>
                 ))}
               </div>
             )}
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setDiffModal(null)}
-                className="gs-v2-btn-ghost min-h-[32px] px-3"
-              >
+              <Button variant="ghost" size="lg" onClick={() => setDiffModal(null)}>
                 关闭
-              </button>
+              </Button>
             </div>
           </div>
         </div>

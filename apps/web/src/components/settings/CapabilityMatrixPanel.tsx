@@ -30,6 +30,8 @@ import {
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
 import { Dialog } from "../ui/Dialog";
+import { Button } from "../ui/Button";
+import { StatusDot } from "../ui/StatusDot";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { ActionSheet } from "../ui/ActionSheet";
 import { useIsCompactViewport } from "../ui/Sheet";
@@ -398,7 +400,7 @@ export function CapabilityMatrixPanel({
         </h2>
         <span
           data-testid="matrix-selected-count"
-          className="gs-matrix-toolbar-count"
+          className="text-[11px] font-normal tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
         >
           {modelPool.entries.length} 个模型
         </span>
@@ -406,17 +408,17 @@ export function CapabilityMatrixPanel({
 
       <div className="flex flex-wrap items-center gap-2">
         {hasGeminiNotFirst && canManage && (
-          <button
-            type="button"
-            data-testid="matrix-pin-gemini"
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon="pin"
+            testId="matrix-pin-gemini"
             title="偏好 Gemini 置顶"
             aria-label="偏好 Gemini 置顶"
             onClick={() => onChangeModelPool(pinPreferredFamily(modelPool, "gemini"))}
-            className="gs-matrix-btn-quiet !h-[24px] !px-2 !text-[11px]"
           >
-            <StudioIcon name="pin" size="xs" />
-            <span>置顶</span>
-          </button>
+            置顶
+          </Button>
         )}
 
         {addingColumn ? (
@@ -447,13 +449,14 @@ export function CapabilityMatrixPanel({
               }}
               className="gs-input h-[26px] w-28 rounded-md px-2 text-base sm:text-[12px]"
             />
-            <button
+            <Button
               type="submit"
-              data-testid="matrix-new-column-submit"
-              className="gs-matrix-btn-primary !h-[26px] !px-2.5 !text-[11px]"
+              variant="primary"
+              size="sm"
+              testId="matrix-new-column-submit"
             >
               添加
-            </button>
+            </Button>
             <button
               type="button"
               onClick={() => {
@@ -468,19 +471,19 @@ export function CapabilityMatrixPanel({
             </button>
           </form>
         ) : (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            leadingIcon="plus"
             disabled={!canManage || (modelPool.customTags?.length ?? 0) >= 16}
-            data-testid="matrix-add-column-btn"
+            testId="matrix-add-column-btn"
             onClick={() => {
               setNewColError(null);
               setAddingColumn(true);
             }}
-            className="gs-matrix-btn-quiet !h-[26px] !px-2.5 !text-[11px]"
           >
-            <StudioIcon name="plus" size="xs" />
-            <span>新增能力</span>
-          </button>
+            新增能力
+          </Button>
         )}
       </div>
       {newColError && (
@@ -550,7 +553,7 @@ export function CapabilityMatrixPanel({
             `${col.label}：${formatDifficultyLong(val)}${canManage ? "（点击切换）" : ""}`
           }
           onClick={(e) => openCellEditor(e.currentTarget, entry, modelLabel, col)}
-          className="gs-matrix-cell-btn"
+          className={`gs-matrix-cell-btn ${isOpen ? "" : "!border-0 !shadow-none"}`}
         >
           <span>{formatDifficultyShort(val)}</span>
           {transport.kind === "cli_tool" && transport.badgeLabel && (
@@ -603,25 +606,21 @@ export function CapabilityMatrixPanel({
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="gs-matrix-rank-num">#{idx + 1}</span>
-                        <span
-                          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${
-                            !meta.available
-                              ? "bg-[var(--gs-text-subtle)]"
-                              : isCooled
-                                ? "bg-[var(--gs-warning)]"
-                                : "bg-[var(--gs-success)]"
-                          }`}
+                        <StatusDot
+                          tone={!meta.available ? "neutral" : isCooled ? "warning" : "success"}
+                          size={6}
                         />
                         <span className="gs-matrix-model-name truncate">
                           {meta.displayName}
                         </span>
                         {rowPrev?.kind === "primary" && (
-                          <span className="gs-matrix-preview-pill" data-kind="primary">
-                            #1 首选
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]">
+                            <StatusDot tone="accent" size={6} />
+                            <span>#1 首选</span>
                           </span>
                         )}
                         {rowPrev?.kind === "fallback" && (
-                          <span className="gs-matrix-preview-pill" data-kind="fallback">
+                          <span className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]">
                             #{rowPrev.rank} 回退
                           </span>
                         )}
@@ -629,17 +628,19 @@ export function CapabilityMatrixPanel({
                       <div className="gs-matrix-model-meta pl-6">
                         <span>{meta.cliShort}</span>
                         {meta.contextLabel && <span>· {meta.contextLabel}</span>}
-                        {entry.isFreeTierHint && (
-                          <span className="gs-matrix-micro-badge">免费</span>
-                        )}
+                        {entry.isFreeTierHint && <span>· 免费</span>}
                         {isCooled && (
-                          <span className="gs-matrix-micro-badge" data-tone="warning">
-                            冷却中
+                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
+                            <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
+                            <StatusDot tone="warning" size={6} />
+                            <span>冷却中</span>
                           </span>
                         )}
                         {rowPrev?.kind === "skipped" && rowPrev.skipShortLabel && (
-                          <span className="gs-matrix-preview-pill" data-kind="skipped">
-                            {rowPrev.skipShortLabel}
+                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]" data-kind="skipped">
+                            <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
+                            <StatusDot tone="warning" size={6} />
+                            <span>{rowPrev.skipShortLabel}</span>
                           </span>
                         )}
                       </div>
@@ -702,7 +703,7 @@ export function CapabilityMatrixPanel({
                           onClick={(e) =>
                             openCellEditor(e.currentTarget, entry, meta.displayName, col)
                           }
-                          className="gs-matrix-mobile-tile"
+                          className="gs-matrix-mobile-tile !border-0"
                         >
                           <span className="text-[11px] text-[var(--gs-text-muted)] truncate w-full">
                             {col.label}
@@ -837,13 +838,7 @@ export function CapabilityMatrixPanel({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 min-w-0">
                             <span
-                              className={`inline-block h-[6px] w-[6px] shrink-0 rounded-full ${
-                                !meta.available
-                                  ? "bg-[var(--gs-text-subtle)]"
-                                  : isCooled
-                                    ? "bg-[var(--gs-warning)]"
-                                    : "bg-[var(--gs-success)]"
-                              }`}
+                              className="inline-flex shrink-0 items-center"
                               title={
                                 !meta.available
                                   ? "CLI 离线"
@@ -851,24 +846,30 @@ export function CapabilityMatrixPanel({
                                     ? "额度池冷却中"
                                     : "CLI 可用"
                               }
-                            />
+                            >
+                              <StatusDot
+                                tone={!meta.available ? "neutral" : isCooled ? "warning" : "success"}
+                                size={6}
+                              />
+                            </span>
                             <span className="gs-matrix-model-name truncate">
                               {meta.displayName}
                             </span>
                             {rowPrev?.kind === "primary" && (
                               <span
                                 data-testid={`matrix-row-preview-badge-${idx}`}
-                                className="gs-matrix-preview-pill shrink-0"
                                 data-kind="primary"
+                                className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold tabular-nums text-[var(--brand,var(--gs-accent-text))]"
                               >
-                                #1 首选
+                                <StatusDot tone="accent" size={6} />
+                                <span>#1 首选</span>
                               </span>
                             )}
                             {rowPrev?.kind === "fallback" && (
                               <span
                                 data-testid={`matrix-row-preview-badge-${idx}`}
-                                className="gs-matrix-preview-pill shrink-0"
                                 data-kind="fallback"
+                                className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]"
                               >
                                 #{rowPrev.rank} 回退
                               </span>
@@ -877,24 +878,24 @@ export function CapabilityMatrixPanel({
                           <div className="gs-matrix-model-meta pl-3">
                             <span>{meta.cliShort}</span>
                             {meta.contextLabel && <span>· {meta.contextLabel}</span>}
-                            {meta.meta.fastLowCost && (
-                              <span className="gs-matrix-micro-badge">轻量</span>
-                            )}
-                            {entry.isFreeTierHint && (
-                              <span className="gs-matrix-micro-badge">免费</span>
-                            )}
+                            {meta.meta.fastLowCost && <span>· 轻量</span>}
+                            {entry.isFreeTierHint && <span>· 免费</span>}
                             {isCooled && (
-                              <span className="gs-matrix-micro-badge" data-tone="warning">
-                                冷却中
+                              <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
+                                <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
+                                <StatusDot tone="warning" size={6} />
+                                <span>冷却中</span>
                               </span>
                             )}
                             {rowPrev?.kind === "skipped" && rowPrev.skipShortLabel && (
                               <span
                                 title={rowPrev.skipDetail}
-                                className="gs-matrix-preview-pill"
                                 data-kind="skipped"
+                                className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]"
                               >
-                                {rowPrev.skipShortLabel}
+                                <span aria-hidden="true" className="text-[var(--muted-foreground,var(--gs-text-muted))]">·</span>
+                                <StatusDot tone="warning" size={6} />
+                                <span>{rowPrev.skipShortLabel}</span>
                               </span>
                             )}
                           </div>

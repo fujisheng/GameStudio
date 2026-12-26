@@ -21,31 +21,31 @@ const CALLOUT_META: Readonly<Record<CalloutType, CalloutStyleMeta>> = {
     label: "说明",
     icon: "info",
     tone: "muted",
-    containerClass: "border-l-2 border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]/45",
+    containerClass: "bg-[var(--muted-fill,var(--gs-surface-subtle))]",
   },
   tip: {
     label: "提示",
     icon: "lightbulb",
     tone: "secondary",
-    containerClass: "border-l-2 border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]/45",
+    containerClass: "bg-[var(--muted-fill,var(--gs-surface-subtle))]",
   },
   important: {
     label: "重要",
     icon: "sparkles",
     tone: "secondary",
-    containerClass: "border-l-2 border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]/60",
+    containerClass: "bg-[var(--surface-hover,var(--gs-surface-subtle))]",
   },
   warning: {
     label: "注意",
     icon: "alert-triangle",
     tone: "warning",
-    containerClass: "border-l-2 border-[var(--gs-warning)] bg-[var(--gs-warning-soft)]/55",
+    containerClass: "bg-[var(--warning-soft,var(--gs-warning-soft))]",
   },
   caution: {
     label: "警告",
     icon: "stop-alert",
     tone: "danger",
-    containerClass: "border-l-2 border-[var(--gs-danger)] bg-[var(--gs-danger-soft)]/55",
+    containerClass: "bg-[var(--destructive-soft,var(--gs-danger-soft))]",
   },
 };
 
@@ -105,7 +105,7 @@ function CalloutBlock({
     <aside
       data-testid="markdown-callout"
       data-callout-type={type}
-      className={`${meta.containerClass} gs-md-callout my-3 rounded-r-lg px-3.5 py-2.5 text-[13px] leading-relaxed`}
+      className={`${meta.containerClass} gs-md-callout my-3 rounded-lg px-3.5 py-2.5 text-[13px] leading-relaxed`}
     >
       <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
         <StudioIcon name={meta.icon} size="sm" tone={meta.tone} />

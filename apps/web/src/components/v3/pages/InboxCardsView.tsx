@@ -4,12 +4,11 @@ import {
   BLOCKER_CATEGORY_LABELS,
   GATE_TYPE_LABELS,
   formatTimeShort,
-  priorityBadgeClass,
 } from "../../../lib/format";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useStudio } from "../../../lib/store";
 import { ArtifactPreview } from "../../ArtifactPreview";
-import { Badge } from "../../ui/Badge";
+import { PriorityMicroText } from "../../board/WorkItemCard";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { EmptyState } from "../../ui/EmptyState";
@@ -246,23 +245,17 @@ export function InboxCardsView({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <Badge tone="danger" size="sm">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--destructive,var(--gs-danger))]">
                         <StatusDot tone="danger" size={6} />
-                        需要拍板 · {BLOCKER_CATEGORY_LABELS[blocker.category]}
-                      </Badge>
-                      <Badge tone="neutral" size="sm">
-                        {blocker.projectName}
-                      </Badge>
-                      <span
-                        className={`px-1.5 py-0.5 text-[11px] font-medium ${priorityBadgeClass(
-                          blocker.taskPriority,
-                        )}`}
-                      >
-                        {blocker.taskPriority.toUpperCase()}
+                        <span>需要拍板 · {BLOCKER_CATEGORY_LABELS[blocker.category]}</span>
                       </span>
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                      <span>{blocker.projectName}</span>
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                      <PriorityMicroText priority={blocker.taskPriority} />
                     </div>
-                    <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                    <h3 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                       {blocker.title}
                     </h3>
                     <button
@@ -277,7 +270,7 @@ export function InboxCardsView({
                           openTaskInspector(blocker.taskId);
                         }
                       }}
-                      className="text-left text-[12px] text-[var(--gs-accent)] hover:underline"
+                      className="text-left text-[12px] text-[var(--brand,var(--gs-accent))] hover:underline"
                     >
                       任务：{blocker.taskTitle}
                     </button>
@@ -372,27 +365,27 @@ export function InboxCardsView({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <Badge tone="warning" size="sm">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[var(--warning,var(--gs-warning))]">
                         <StatusDot tone="warning" size={6} />
-                        等你确认 · {GATE_TYPE_LABELS[gate.gateType]}
-                      </Badge>
-                      <Badge tone="neutral" size="sm">
-                        {gate.projectName}
-                      </Badge>
-                      <Badge tone="neutral" size="sm">
+                        <span>等你确认 · {GATE_TYPE_LABELS[gate.gateType]}</span>
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                      <span>{gate.projectName}</span>
+                      <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                      <span>
                         {gate.onApprove === "complete_task"
                           ? "满意即完成"
                           : "满意后继续下一步"}
-                      </Badge>
+                      </span>
                     </div>
-                    <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                    <h3 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                       {gate.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => openTaskInspector(gate.taskId)}
-                      className="text-left text-[12px] text-[var(--gs-accent)] hover:underline"
+                      className="text-left text-[12px] text-[var(--brand,var(--gs-accent))] hover:underline"
                     >
                       任务：{gate.taskTitle}
                     </button>

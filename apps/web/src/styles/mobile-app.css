@@ -77,20 +77,18 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
 }
 
 .gs-mobile-filter-pill {
-  background-color: var(--gs-surface-subtle);
-  border: 1px solid transparent;
-  color: var(--gs-text-secondary);
+  background-color: transparent;
+  border: 0;
+  color: var(--muted-foreground, var(--gs-text-secondary));
   transition:
     background-color var(--gs-dur-fast) var(--gs-ease-standard),
-    border-color var(--gs-dur-fast) var(--gs-ease-standard),
     color var(--gs-dur-fast) var(--gs-ease-standard),
     transform var(--gs-dur-fast) var(--gs-ease-spring);
 }
 
 .gs-mobile-filter-pill[data-active="true"] {
-  background-color: var(--gs-accent);
-  border-color: var(--gs-accent);
-  color: var(--gs-accent-fg);
+  background-color: var(--surface-selected, var(--gs-accent-soft));
+  color: var(--foreground, var(--gs-text-strong));
   font-weight: 600;
 }
 

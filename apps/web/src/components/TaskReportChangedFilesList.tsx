@@ -6,6 +6,7 @@ import {
   normalizeDiffPath,
   splitDiffFilePath,
 } from "../lib/report-diff-utils";
+import { formatSmartTruncatedDir } from "../lib/task-report-presentation";
 import "../styles/v3/reports-wiki-v2.css";
 
 export interface TaskReportChangedFilesListProps {
@@ -16,8 +17,26 @@ export interface TaskReportChangedFilesListProps {
   unavailableReason?: string | null;
   compact?: boolean;
   defaultExpanded?: boolean;
+  initialVisibleCount?: number;
   resetKey?: string | null;
   onSelectFile: (file: TaskReportDiffFileSummary) => void;
+}
+
+function getStatusCodeColorClass(status: TaskReportDiffFileSummary["status"]): string {
+  switch (status) {
+    case "added":
+      return "gs-diff-code-add";
+    case "deleted":
+      return "gs-diff-code-del";
+    case "renamed":
+    case "copied":
+      return "gs-diff-code-ren";
+    case "modified":
+    case "type_changed":
+      return "gs-diff-code-mod";
+    default:
+      return "gs-diff-code-muted";
+  }
 }
 
 export function TaskReportChangedFilesList({
@@ -27,23 +46,30 @@ export function TaskReportChangedFilesList({
   totals,
   unavailableReason,
   compact = false,
-  defaultExpanded = false,
+  defaultExpanded = true,
+  initialVisibleCount = 5,
   resetKey,
   onSelectFile,
 }: TaskReportChangedFilesListProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const [showAll, setShowAll] = useState(false);
   const panelId = useId();
 
   useEffect(() => {
     setExpanded(defaultExpanded);
+    setShowAll(false);
   }, [resetKey, defaultExpanded]);
 
   const normalizedActive = activeFilePath
     ? normalizeDiffPath(activeFilePath)
     : null;
 
+  const effectiveLimit = Math.max(1, initialVisibleCount);
+  const hiddenCount = Math.max(0, files.length - effectiveLimit);
+  const visibleFiles = showAll ? files : files.slice(0, effectiveLimit);
+
   return (
-    <div className="flex flex-col gap-2 min-w-0">
+    <div className="flex flex-col gap-1.5 min-w-0">
       <button
         type="button"
         data-testid="report-changed-files-toggle"
@@ -52,51 +78,45 @@ export function TaskReportChangedFilesList({
         data-open={expanded ? "true" : "false"}
         title={expanded ? "折叠改动文件列表" : "展开查看改动文件列表"}
         onClick={() => setExpanded((prev) => !prev)}
-        className="gs-changed-files-toggle gs-v2-changed-files-toggle"
+        className="gs-changed-files-toggle gs-v2-changed-files-toggle h-[28px]"
       >
-        <span className="inline-flex flex-wrap items-center gap-1.5 min-w-0">
-          {compact && (
-            <StudioIcon
-              name="file-code"
-              size="sm"
-              tone="muted"
-              className="shrink-0"
-            />
-          )}
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <StudioIcon
+            name="file-diff"
+            size="xs"
+            tone="muted"
+            className="shrink-0"
+          />
           <span
-            className={`${compact ? "text-xs font-semibold text-[var(--gs-text-strong)]" : "text-[12px] font-semibold text-[var(--gs-text-strong)]"} inline-flex items-center gap-1.5`}
+            className={`${
+              compact
+                ? "text-[12px] font-semibold"
+                : "text-[13px] font-semibold"
+            } text-[var(--foreground,var(--gs-text-strong))] inline-flex items-center gap-1.5`}
           >
-            <span>关键改动文件 ({files.length})</span>
+            <span>改动文件 ({files.length})</span>
           </span>
-          {expanded && (
-            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
-              点击查看 Diff
-            </span>
-          )}
           {loading && <StudioIcon name="loader" size="xs" spin tone="muted" />}
         </span>
 
         <span className="inline-flex items-center gap-2 shrink-0">
           {totals && (totals.additions > 0 || totals.deletions > 0) && (
-            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] shrink-0">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums shrink-0">
               {totals.additions > 0 && (
-                <span className="gs-diff-stat-add font-semibold">
+                <span className="gs-diff-code-add font-medium">
                   +{totals.additions}
                 </span>
               )}
               {totals.deletions > 0 && (
-                <span className="gs-diff-stat-del font-semibold">
+                <span className="gs-diff-code-del font-medium">
                   -{totals.deletions}
                 </span>
               )}
             </span>
           )}
-          <span className="text-[11px] font-medium gs-text-muted">
-            {expanded ? "折叠" : "展开"}
-          </span>
           <StudioIcon
             name="chevron-right"
-            size={compact ? "sm" : "xs"}
+            size="xs"
             tone="muted"
             className="gs-chevron shrink-0"
             data-open={expanded ? "true" : "false"}
@@ -108,32 +128,31 @@ export function TaskReportChangedFilesList({
         <div
           id={panelId}
           data-testid="report-changed-files-panel"
-          className="flex flex-col gap-2 min-w-0"
+          className="flex flex-col gap-0.5 min-w-0"
         >
           {unavailableReason && files.length > 0 && (
-            <div className="rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-inspector-band-bg)] px-2.5 py-1.5 text-[11px] gs-text-muted leading-snug">
-              {unavailableReason}（仍可点击条目查看状态说明）
+            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-1.5 my-1 text-[11px] gs-text-muted leading-snug">
+              {unavailableReason}
             </div>
           )}
 
-          <div className="flex flex-col gap-1.5 min-w-0">
-            {files.map((file) => {
+          <div className="flex flex-col gap-0.5 min-w-0">
+            {visibleFiles.map((file) => {
               const isActive =
                 normalizedActive !== null &&
                 (normalizeDiffPath(file.path) === normalizedActive ||
                   (Boolean(file.oldPath) &&
                     normalizeDiffPath(file.oldPath!) === normalizedActive));
               const statusMeta = getDiffFileStatusMeta(file.status);
+              const statusColorClass = getStatusCodeColorClass(file.status);
               const newParts = splitDiffFilePath(file.path);
               const oldParts = file.oldPath
                 ? splitDiffFilePath(file.oldPath)
                 : null;
-              const displayTitle = oldParts
+              const fileName = oldParts
                 ? `${oldParts.name} → ${newParts.name}`
                 : newParts.name;
-              const displaySub = oldParts
-                ? `${file.oldPath} → ${newParts.dir ? `${newParts.dir}/` : ""}${newParts.name}`
-                : newParts.dir;
+              const shortDir = formatSmartTruncatedDir(newParts.dir);
 
               return (
                 <button
@@ -148,89 +167,87 @@ export function TaskReportChangedFilesList({
                       : `${file.path}（点击查看 Diff）`
                   }
                   onClick={() => onSelectFile(file)}
-                  className="gs-changed-file-row gs-v2-changed-file-row group cursor-pointer border-0 bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))] data-[active=true]:bg-[var(--surface-selected,var(--gs-surface-active))]"
+                  className="gs-changed-file-row gs-v2-changed-file-row group cursor-pointer border-0 bg-transparent"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                     <span
                       title={statusMeta.label}
-                      className={`${statusMeta.badgeClass} shrink-0 px-1.5 py-0 font-mono text-[11px] font-semibold`}
+                      className={`${statusColorClass} w-3 shrink-0 text-center font-mono text-[11px] font-semibold`}
                     >
                       {statusMeta.code}
                     </span>
-                    <StudioIcon
-                      name={
-                        file.isImage
-                          ? "image"
-                          : file.isBinary
-                            ? "file-text"
-                            : "file-code"
-                      }
-                      size="xs"
-                      tone={isActive ? "primary" : "muted"}
-                      className="shrink-0"
-                    />
-                    <span className="min-w-0 flex-1 overflow-hidden">
-                      <span className="block truncate font-mono text-[12px] font-medium text-[var(--gs-text)]">
-                        {displayTitle}
-                      </span>
-                      {displaySub && (
-                        <span className="block truncate font-mono text-[11px] gs-text-muted">
-                          {displaySub}
-                        </span>
+                    <span className="min-w-0 flex-1 flex items-baseline overflow-hidden font-mono text-[12px]">
+                      {shortDir && !compact && (
+                        <>
+                          <span className="min-w-0 truncate text-[var(--faint-foreground,var(--gs-text-muted))]">
+                            {shortDir}
+                          </span>
+                          <span className="shrink-0 text-[var(--faint-foreground,var(--gs-text-muted))]">
+                            /
+                          </span>
+                        </>
                       )}
+                      <span className="shrink-0 max-w-full truncate font-medium text-[var(--foreground,var(--gs-text))]">
+                        {fileName}
+                      </span>
                     </span>
                   </span>
 
-                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+                  <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] tabular-nums">
                     {file.isImage ? (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                      <span className="font-sans text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">
                         图片
                       </span>
                     ) : file.isBinary ? (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                      <span className="font-sans text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">
                         二进制
                       </span>
                     ) : file.additions > 0 || file.deletions > 0 ? (
-                      <span className="inline-flex items-center gap-1">
+                      <span className="inline-flex items-center gap-1.5">
                         {file.additions > 0 && (
-                          <span className="gs-diff-stat-add font-semibold">
+                          <span className="gs-diff-code-add font-medium">
                             +{file.additions}
                           </span>
                         )}
                         {file.deletions > 0 && (
-                          <span className="gs-diff-stat-del font-semibold">
+                          <span className="gs-diff-code-del font-medium">
                             -{file.deletions}
                           </span>
                         )}
                       </span>
                     ) : file.status === "renamed" ? (
-                      <span className="text-[11px] gs-text-muted">
+                      <span className="font-sans text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">
                         {file.similarity !== null && file.similarity !== undefined
                           ? `${file.similarity}%`
                           : "重命名"}
                       </span>
                     ) : null}
-
-                    <span
-                      className={
-                        isActive
-                          ? "px-1 py-0 font-sans text-[11px] font-semibold text-[var(--gs-text-strong)]"
-                          : "px-1 py-0 font-sans text-[11px] font-medium gs-text-muted transition group-hover:text-[var(--gs-text)]"
-                      }
-                    >
-                      {isActive ? "查看中" : "Diff"}
-                    </span>
-                    <StudioIcon
-                      name="chevron-right"
-                      size="xs"
-                      tone={isActive ? "primary" : "muted"}
-                      className="shrink-0 transition-transform group-hover:translate-x-0.5"
-                    />
                   </span>
                 </button>
               );
             })}
           </div>
+
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              data-testid="report-changed-files-expand-rest"
+              aria-expanded={showAll}
+              onClick={() => setShowAll((prev) => !prev)}
+              className="mt-0.5 inline-flex h-[28px] w-fit items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] transition cursor-pointer"
+            >
+              <span>
+                {showAll
+                  ? `仅显示前 ${effectiveLimit} 个文件`
+                  : `展开其余 ${hiddenCount} 个文件`}
+              </span>
+              <StudioIcon
+                name="chevron-down"
+                size="xs"
+                className={`shrink-0 transition-transform duration-150 ${showAll ? "rotate-180" : ""}`}
+              />
+            </button>
+          )}
         </div>
       )}
     </div>

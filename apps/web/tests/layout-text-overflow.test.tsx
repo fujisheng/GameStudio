@@ -467,7 +467,7 @@ describe("Site-wide layout text overflow & container containment", () => {
     expect(root.querySelector(".gs-split-grid-wrap")).not.toBeNull();
     expect(root.querySelector(".gs-split-grid")).not.toBeNull();
 
-    const listBtn = root.querySelector("button.gs-cap-list-item");
+    const listBtn = root.querySelector('button[data-testid^="capability-card-"]');
     expect(listBtn).not.toBeNull();
     expect(listBtn?.className).toContain("items-stretch");
     expect(listBtn?.className).toContain("min-w-0");

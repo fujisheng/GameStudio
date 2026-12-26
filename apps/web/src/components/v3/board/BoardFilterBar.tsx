@@ -1,5 +1,7 @@
 import { useMemo } from "react";
 import { StudioIcon } from "../../icons";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { QuietTabs } from "../../ui/QuietTabs";
 import { StudioSelect } from "../../ui/StudioSelect";
 
 export { HighlightedText, type HighlightedTextProps } from "../../ui/HighlightedText";
@@ -148,69 +150,52 @@ export function BoardFilterBar({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {showWorkItemViews ? (
-            <div
-              data-testid="board-view-switcher"
-              className="gs-v2-view-seg shrink-0"
-            >
-              {VIEW_TABS.map((t) => {
-                const active = viewMode === t.mode;
-                return (
-                  <button
-                    key={t.mode}
-                    type="button"
-                    data-testid={`board-view-tab-${t.mode}`}
-                    data-active={active ? "true" : undefined}
-                    onClick={() => onChangeViewMode(t.mode)}
-                    className="gs-v2-view-seg-btn"
-                  >
-                    {t.label}
-                  </button>
-                );
-              })}
-            </div>
+            <QuietTabs
+              variant="underline"
+              height="compact"
+              testId="board-view-switcher"
+              ariaLabel="看板视图切换"
+              value={viewMode}
+              onChange={onChangeViewMode}
+              items={VIEW_TABS.map((t) => ({
+                value: t.mode,
+                label: t.label,
+                testId: `board-view-tab-${t.mode}`,
+              }))}
+            />
           ) : null}
 
-          <div className="gs-v2-board-qfilter-group gs-ring-hairline rounded-full bg-[var(--surface,var(--gs-surface))] p-0.5">
-            {(
-              [
-                { id: "all", label: "全部" },
-                { id: "active", label: "进行中" },
-                { id: "stale", label: "需关注" },
-              ] as const
-            ).map((btn) => {
-              const active = filter === btn.id;
-              return (
-                <button
-                  key={btn.id}
-                  type="button"
-                  data-testid={`kanban-filter-${btn.id}`}
-                  data-active={active ? "true" : "false"}
-                  onClick={() => onChangeFilter(btn.id)}
-                  className="gs-v2-board-qfilter-pill"
-                >
-                  {btn.label}
-                </button>
-              );
-            })}
-          </div>
+          <QuietTabs
+            variant="underline"
+            height="compact"
+            ariaLabel="任务状态筛选"
+            value={filter}
+            onChange={onChangeFilter}
+            items={[
+              { value: "all", label: "全部", testId: "kanban-filter-all" },
+              { value: "active", label: "进行中", testId: "kanban-filter-active" },
+              { value: "stale", label: "需关注", testId: "kanban-filter-stale" },
+            ]}
+          />
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="kanban-mobile-search-toggle"
-            aria-label="展开筛选与搜索"
+          <IconActionButton
+            tooltip={false}
+            icon="search"
+            label="展开筛选与搜索"
+            testId="kanban-mobile-search-toggle"
+            active={mobileSearchOpen}
             onClick={onToggleMobileSearch}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] md:hidden"
-          >
-            <StudioIcon name="search" size="xs" />
-          </button>
+            className="md:hidden"
+          />
           {showWorkItemViews && onOpenCreateWorkItem ? (
             <button
               type="button"
+              data-variant="primary"
               data-testid="board-toolbar-create-btn"
               onClick={onOpenCreateWorkItem}
-              className="inline-flex h-7 items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90"
+              className="inline-flex h-[28px] items-center gap-1 rounded-[7px] bg-[var(--primary,var(--gs-accent))] px-2.5 text-[12px] font-medium text-[var(--primary-foreground,var(--gs-accent-fg))] hover:opacity-90"
             >
               <StudioIcon name="plus" size="xs" />
               <span>新建工作项</span>
@@ -280,10 +265,10 @@ export function BoardFilterBar({
               data-testid="board-expand-linked-tickets-toggle"
               aria-pressed={expandLinkedTickets}
               onClick={onToggleExpandLinkedTickets}
-              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] leading-4 transition-colors ${
+              className={`inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-2 text-[12px] leading-4 transition-colors ${
                 expandLinkedTickets
-                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                  : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               }`}
             >
               <StudioIcon name="terminal" size="xs" />
@@ -303,7 +288,7 @@ export function BoardFilterBar({
               key={chip.id}
               type="button"
               onClick={chip.onRemove}
-              className="inline-flex h-6 items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+              className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
               <span>{chip.label}</span>
               <StudioIcon name="close" size="xs" />

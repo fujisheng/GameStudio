@@ -329,16 +329,16 @@
 }
 
 .gs-v3-dep-node[data-critical="true"] {
+  background: var(--brand-soft, var(--surface-selected, var(--gs-accent-soft)));
   box-shadow:
-    inset 3px 0 0 var(--brand, var(--gs-accent)),
-    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 55%, transparent),
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--brand, var(--gs-accent)) 45%, transparent),
     var(--surface-shadow, none);
 }
 
 .gs-v3-dep-node[data-blocked="true"] {
+  background: var(--destructive-soft, var(--gs-danger-soft));
   box-shadow:
-    inset 3px 0 0 var(--destructive, var(--gs-danger)),
-    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--destructive, var(--gs-danger)) 55%, transparent),
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--destructive, var(--gs-danger)) 45%, transparent),
     var(--surface-shadow, none);
 }
 

@@ -94,6 +94,6 @@ describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input
     );
     const input = screen.getByTestId("decision-input-card-mobile");
     expect(input.className).toContain("text-base");
-    expect(input.className).toContain("sm:text-xs");
+    expect(input.className).toMatch(/sm:text-(?:xs|\[12px\])/);
   });
 });

@@ -381,14 +381,14 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-001")!;
     await user.click(runningRow);
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "#tkt-001", "Release Automation Engineer");
 
     let pop = await openPopover();
     await user.click(within(pop).getByTestId("reports-filter-status-active"));
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "#tkt-001", "Release Automation Engineer");
 
     await user.click(within(pop).getByTestId("reports-filter-status-all"));
-    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "结构化", "1/5");
+    assertSelectedTaskRow("tkt-001", "进行中任务：自动构建与热更新发布", "#tkt-001", "Release Automation Engineer");
 
     // Select needs_input task in 待关注 and switch back to 全部
     await user.click(within(pop).getByTestId("reports-filter-status-attention"));
@@ -397,27 +397,27 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-002")!;
     await user.click(attentionRow);
-    assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "人工修订", "5/5");
+    assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "#tkt-002", "UI Interaction Engineer");
 
     pop = await openPopover();
     await user.click(within(pop).getByTestId("reports-filter-status-all"));
     await user.keyboard("{Escape}");
-    assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "人工修订", "5/5");
+    assertSelectedTaskRow("tkt-002", "待关注任务：移动端抽屉手势待拍板", "#tkt-002", "UI Interaction Engineer");
 
     // Select done task and verify source filter overlay preserves non-collapsing display
     const doneRow = screen
       .getAllByTestId("task-report-item")
       .find((el) => el.getAttribute("data-task-id") === "tkt-004")!;
     await user.click(doneRow);
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "#tkt-004", "Frontend Engineer");
 
     pop = await openPopover();
     await user.click(within(pop).getByTestId("reports-filter-status-done"));
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "#tkt-004", "Frontend Engineer");
 
     // Overlay source filters
     await user.click(within(pop).getByTestId("reports-filter-source-structured"));
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "#tkt-004", "Frontend Engineer");
 
     await user.click(within(pop).getByTestId("reports-filter-source-manual"));
     expect(screen.getByTestId("task-reports-rollup-tab")).toHaveClass("shrink-0");
@@ -428,7 +428,7 @@ describe("Task Reports Left Sidebar Selection & Filter Non-Collapse Contract", (
     await user.click(within(pop).getByTestId("reports-filter-source-all"));
     await user.click(within(pop).getByTestId("reports-filter-status-all"));
     await user.keyboard("{Escape}");
-    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "结构化", "5/5");
+    assertSelectedTaskRow("tkt-004", "已完成任务 #4：三栏工作台布局与调色板对齐", "#tkt-004", "Frontend Engineer");
 
     // Legacy artifact selection
     const legacySection = screen.getByTestId("task-reports-legacy-artifacts");

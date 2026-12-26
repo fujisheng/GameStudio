@@ -3403,7 +3403,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await within(projModal).findByText(/发现 1 个本地技能/),
     ).toBeInTheDocument();
     await user.click(
-      within(projModal).getByRole("button", { name: "创建并进入项目" }),
+      within(projModal).getByRole("button", { name: "导入项目" }),
     );
     await waitFor(() => {
       expect(screen.queryByTestId("create-project-modal")).toBeNull();
@@ -3423,7 +3423,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("promote-workflow-button"));
     const wfModal = await screen.findByTestId("launch-workflow-modal");
     await user.click(
-      within(wfModal).getByRole("button", { name: "立即启动流水线" }),
+      within(wfModal).getByRole("button", { name: "立即启动" }),
     );
 
     await waitFor(() => {
@@ -3745,7 +3745,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       "做一个 8x8 宝石三消",
     );
     await user.click(
-      within(craftModal).getByRole("button", { name: "创建游戏并进入总控对话" }),
+      within(craftModal).getByRole("button", { name: "创建项目" }),
     );
     await waitFor(() => {
       const craftCall = state.calls.find(
@@ -6429,7 +6429,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     const recoveryBadge = await within(drawer).findByTestId("job-recovery-badge-tkt-net-1");
     expect(recoveryBadge).toHaveTextContent(/等待网络恢复/);
-    expect(recoveryBadge).toHaveClass("gs-badge-warning");
+    expect(recoveryBadge.className).toContain("text-[var(--warning,var(--gs-warning))]");
+    expect(recoveryBadge.className).not.toContain("gs-badge");
 
     const errorSummary = await within(drawer).findByTestId("job-error-summary-tkt-net-1");
     expect(errorSummary).toHaveTextContent(recoveryReason);

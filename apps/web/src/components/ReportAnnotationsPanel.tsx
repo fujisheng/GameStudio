@@ -26,6 +26,7 @@ import {
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { StudioIcon } from "./icons";
+import { QuietTabs } from "./ui/QuietTabs";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import "../styles/v3/reports-wiki-v2.css";
 
@@ -423,7 +424,7 @@ export function ReportAnnotationsPanel({
             : "当前筛选下暂无批注。"}
         </div>
       ) : (
-        <div className="flex flex-col gap-2 min-w-0">
+        <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
           {visibleAnnotations.map((ann) => {
             const indexNumber = indexById.get(ann.id) ?? 1;
             const kindMeta = ANNOTATION_KIND_META[ann.kind];
@@ -448,7 +449,7 @@ export function ReportAnnotationsPanel({
                 data-hovered={isHovered ? "true" : "false"}
                 onMouseEnter={() => onHoverAnnotation?.(ann.id)}
                 onMouseLeave={() => onHoverAnnotation?.(null)}
-                className="gs-annotation-card gs-v2-rw-card gs-ring-hairline border-0 rounded-xl p-3 flex flex-col gap-2 min-w-0"
+                className="gs-annotation-card border-0 bg-transparent px-1 py-3 first:pt-1 flex flex-col gap-2 min-w-0"
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -465,13 +466,18 @@ export function ReportAnnotationsPanel({
                       {indexNumber}
                     </span>
                     <span
-                      className={`${kindMeta.badgeClass} px-1.5 py-0 text-[11px] shrink-0`}
+                      className={`text-[11px] font-medium shrink-0 ${
+                        ann.kind === "issue"
+                          ? "text-[var(--warning,var(--gs-warning))]"
+                          : "text-[var(--foreground,var(--gs-text-strong))]"
+                      }`}
                     >
                       {kindMeta.label}
                     </span>
-                    <span
-                      className={`${statusMeta.badgeClass} px-1.5 py-0 text-[11px] shrink-0`}
-                    >
+                    <span aria-hidden="true" className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      ·
+                    </span>
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">
                       {statusMeta.label}
                     </span>
                   </div>
@@ -481,7 +487,7 @@ export function ReportAnnotationsPanel({
                 </div>
 
                 {hasAnchor && (
-                  <div className="gs-annotation-quote rounded-lg px-2 py-1.5 text-[11px] flex flex-col gap-0.5 min-w-0">
+                  <div className="rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] flex flex-col gap-0.5 min-w-0">
                     <div className="flex items-center justify-between gap-1.5 min-w-0">
                       {ann.anchor.sectionLabel && (
                         <span className="font-medium text-[var(--gs-text)] truncate">
@@ -513,21 +519,17 @@ export function ReportAnnotationsPanel({
 
                 {isEditing ? (
                   <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap gap-1">
-                      {ANNOTATION_KIND_ORDER.map((k) => (
-                        <button
-                          key={k}
-                          type="button"
-                          data-active={editingKind === k ? "true" : "false"}
-                          onClick={() => setEditingKind(k)}
-                          className={`gs-wiki-pill rounded-md px-2 py-0.5 text-[11px] font-medium ${
-                            editingKind === k ? "gs-wiki-pill-accent" : ""
-                          }`}
-                        >
-                          {ANNOTATION_KIND_META[k].label}
-                        </button>
-                      ))}
-                    </div>
+                    <QuietTabs<ReportAnnotationKind>
+                      variant="subtle"
+                      height="compact"
+                      ariaLabel="批注类型"
+                      value={editingKind}
+                      onChange={setEditingKind}
+                      items={ANNOTATION_KIND_ORDER.map((k) => ({
+                        value: k,
+                        label: ANNOTATION_KIND_META[k].label,
+                      }))}
+                    />
                     <textarea
                       rows={2}
                       value={editingText}
@@ -538,7 +540,7 @@ export function ReportAnnotationsPanel({
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
+                        className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] border-0 px-2 text-[11px] font-medium"
                       >
                         取消
                       </button>
@@ -611,7 +613,7 @@ export function ReportAnnotationsPanel({
 
   const renderConvertConsole = () =>
     (openAnnotations.length > 0 || convertFeedback) && (
-      <div className="gs-v2-rw-card gs-ring-hairline rounded-xl p-3 flex flex-col gap-2.5 min-w-0">
+      <div className="pt-3 border-t border-[var(--border,var(--gs-hairline))] flex flex-col gap-2.5 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
             <StudioIcon name="bot" size="xs" tone="muted" />
@@ -626,26 +628,19 @@ export function ReportAnnotationsPanel({
 
         {openAnnotations.length > 0 && (
           <>
-            <div className="grid grid-cols-3 gap-1">
-              {SPLIT_STRATEGY_OPTIONS.map((opt) => {
-                const active = splitStrategy === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    data-testid={`annotation-split-${opt.key}`}
-                    data-active={active ? "true" : "false"}
-                    title={opt.hint}
-                    onClick={() => setSplitStrategy(opt.key)}
-                    className={`gs-wiki-pill rounded-lg px-2 py-1 text-[11px] font-medium text-center truncate ${
-                      active ? "gs-wiki-pill-accent" : ""
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            <QuietTabs<ReportAnnotationSplitStrategy>
+              variant="subtle"
+              height="compact"
+              ariaLabel="总控拆分策略"
+              className="w-full"
+              value={splitStrategy}
+              onChange={setSplitStrategy}
+              items={SPLIT_STRATEGY_OPTIONS.map((opt) => ({
+                value: opt.key,
+                label: opt.label,
+                testId: `annotation-split-${opt.key}`,
+              }))}
+            />
             <p className="text-[11px] gs-text-muted leading-relaxed">
               {
                 SPLIT_STRATEGY_OPTIONS.find((o) => o.key === splitStrategy)
@@ -665,13 +660,13 @@ export function ReportAnnotationsPanel({
               data-testid="annotation-convert-submit-btn"
               disabled={selectedOpenIds.length === 0 || converting}
               onClick={() => void handleConvertIds(selectedOpenIds)}
-              className="gs-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-45"
+              className="gs-btn-primary inline-flex h-[32px] w-full items-center justify-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium disabled:opacity-45"
             >
               <StudioIcon name="send" size="xs" />
               <span>
                 {converting
-                  ? "正在提交总控…"
-                  : `交由总控转任务（${selectedOpenIds.length} 条）`}
+                  ? "提交中…"
+                  : `转总控 (${selectedOpenIds.length})`}
               </span>
             </button>
           </>
@@ -723,7 +718,11 @@ export function ReportAnnotationsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span
-                      className={`${stateMeta.badgeClass} px-1.5 py-0 text-[11px]`}
+                      className={`text-[11px] font-medium ${
+                        conv.dispatchState === "dispatching"
+                          ? "text-[var(--warning,var(--gs-warning))]"
+                          : "text-[var(--foreground,var(--gs-text-strong))]"
+                      }`}
                     >
                       {stateMeta.label}
                     </span>
@@ -832,7 +831,7 @@ export function ReportAnnotationsPanel({
               data-testid="close-left-annotations-drawer"
               aria-label="收起批注栏"
               onClick={onClose}
-              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border-0 px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
+              className="gs-btn-ghost inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] shrink-0"
             >
               <StudioIcon name="arrow-left" size="xs" />
               <span>返回列表</span>
@@ -860,7 +859,7 @@ export function ReportAnnotationsPanel({
               type="button"
               data-active={statusFilter === tab.key ? "true" : "false"}
               onClick={() => setStatusFilter(tab.key)}
-              className="gs-v3-popover-option min-h-0 h-6 px-2 text-[11px]"
+              className="gs-v3-popover-option min-h-0 h-[24px] px-2 text-[11px]"
             >
               {tab.label}
             </button>
