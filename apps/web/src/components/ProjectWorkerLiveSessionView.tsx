@@ -720,7 +720,7 @@ export function ProjectWorkerLiveSessionView({
             />
           )}
           <IconActionButton
-            icon="panel-right-open"
+            icon="arrow-up-right"
             size="md"
             label="停靠右侧栏"
             tooltip="停靠右侧栏"

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import "../../styles/v3/comm.css";
 import { RightDockUtilityCluster } from "../right-dock/RightDockUtilityCluster";
+import { Col2RestoreTrigger } from "../v3/shell/Col2DomainHost";
 import { IconActionButton } from "../ui/IconActionButton";
 
 export interface UnifiedChatHeaderProps {
@@ -44,6 +45,7 @@ export function UnifiedChatHeader({
         className="gs-unified-chat-header"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
           {onBack ? (
             <IconActionButton
               icon="arrow-left"

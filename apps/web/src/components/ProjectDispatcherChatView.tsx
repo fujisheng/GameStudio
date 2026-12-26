@@ -194,9 +194,9 @@ export interface ProjectDispatcherChatViewProps {
 }
 
 const STARTER_PROMPTS = [
-  "梳理一版完整玩法策划案并列明关键数值",
-  "检查当前开发进度并给出下一步推进计划",
-  "生成可试玩原型并安排自动化 QA 验收",
+  "梳理玩法策划案与核心数值",
+  "检查进度并规划下一步计划",
+  "生成试玩原型并安排 QA 验收",
 ] as const;
 
 interface LightboxGalleryState {
@@ -2741,7 +2741,7 @@ export function ProjectDispatcherChatView({
                   </button>
                 </div>
               ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
-                <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-16 text-center space-y-4 sm:space-y-5">
+                <div className="@container w-full mx-auto max-w-[760px] py-10 sm:py-16 text-center space-y-5">
                   <div className="flex flex-col items-center gap-2.5">
                     {directorMember ? (
                       <button
@@ -2775,18 +2775,19 @@ export function ProjectDispatcherChatView({
                       </div>
                     )}
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
-                      <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+                      <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--foreground,var(--gs-text-strong))]">
                         {directorMember
                           ? directorMember.displayName
                           : `「${activeProject.name}」总控`}
                       </h3>
+                      <span aria-hidden="true" className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
                       <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {directorMember
                           ? (directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")
                           : "项目总控"}
                       </span>
                     </div>
-                    <p className="mx-auto max-w-md text-[13px] gs-text-muted leading-relaxed">
+                    <p className="mx-auto max-w-[580px] text-[13px] text-balance text-[var(--muted-foreground,var(--gs-text-muted))] leading-relaxed">
                       <span>
                         {formatCharterPreview(
                           directorProfile?.charterMd,
@@ -2834,24 +2835,23 @@ export function ProjectDispatcherChatView({
                         className="gs-btn-ghost inline-flex h-[32px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-medium"
                       >
                         <StudioIcon name="plus" size="xs" />
-                        <span>添加机器人</span>
+                        <span>添加成员</span>
                       </button>
                     </div>
                   </div>
-                  <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
+                  <div className="grid gap-2.5 @[520px]:grid-cols-3 pt-1 text-left">
                     {STARTER_PROMPTS.map((prompt) => (
                       <button
                         key={prompt}
                         type="button"
                         onClick={() => setDraftText(prompt)}
-                        className="gs-starter-card group flex items-start justify-between gap-2.5 rounded-xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                        className="gs-starter-card gs-ring-hairline group flex items-center justify-between gap-2.5 rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-3 text-left text-[12px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
-                        <span className="line-clamp-2">{prompt}</span>
+                        <span className="line-clamp-2 text-pretty">{prompt}</span>
                         <StudioIcon
                           name="arrow-right"
                           size="xs"
-                          tone="muted"
-                          className="mt-1 shrink-0 opacity-50 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100"
+                          className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))] transition-transform group-hover:translate-x-0.5 group-hover:text-[var(--foreground)]"
                         />
                       </button>
                     ))}
@@ -3223,16 +3223,18 @@ export function ProjectDispatcherChatView({
                           }`}
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                                isPending
-                                  ? "text-[var(--warning,var(--gs-warning))]"
-                                  : "text-[var(--muted-foreground,var(--gs-text-muted))]"
-                              }`}
-                            >
-                              <StudioIcon name={isPending ? "alert-triangle" : "check-circle"} size="xs" className="shrink-0" />
-                              <span>{title}</span>
-                            </span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                  isPending
+                                    ? "text-[var(--warning,var(--gs-warning))]"
+                                    : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                                }`}
+                              >
+                                {isPending ? (
+                                  <StudioIcon name="alert-triangle" size="xs" className="shrink-0" />
+                                ) : null}
+                                <span>{title}</span>
+                              </span>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {isResolved && (
                                 <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-secondary font-medium">
@@ -3382,16 +3384,18 @@ export function ProjectDispatcherChatView({
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                                anyFailed
-                                  ? "text-[var(--warning,var(--gs-warning))]"
-                                  : "text-[var(--foreground,var(--gs-text-strong))]"
-                              }`}
-                            >
-                              <StudioIcon name={anyFailed ? "alert-triangle" : "check-circle"} size="xs" className="shrink-0" />
-                              <span>{anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}</span>
-                            </span>
+                              <span
+                                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                  anyFailed
+                                    ? "text-[var(--warning,var(--gs-warning))]"
+                                    : "text-[var(--foreground,var(--gs-text-strong))]"
+                                }`}
+                              >
+                                {anyFailed ? (
+                                  <StudioIcon name="alert-triangle" size="xs" className="shrink-0" />
+                                ) : null}
+                                <span>{anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}</span>
+                              </span>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                               <QuoteSourceBadge
                                 targetId={msg.id}
@@ -3428,7 +3432,7 @@ export function ProjectDispatcherChatView({
                                   )
                                 }
                                 className={`${
-                                  previewUrl ? "gs-btn-ghost" : "gs-btn-primary font-semibold"
+                                  previewUrl ? "gs-btn-ghost" : "gs-btn-ghost bg-[var(--surface,var(--gs-surface-elevated))] text-[var(--foreground,var(--gs-text-strong))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                                 } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition`}
                               >
                                 <StudioIcon name="file-text" size="xs" />
@@ -4653,13 +4657,13 @@ export function ProjectDispatcherChatView({
                               open={desktopOutlineExpanded}
                               anchorRef={outlineBtnRef}
                               onClose={() => setUserToggledDesktopOutline(false)}
-                              width={300}
+                              width={312}
                               maxHeight={340}
                               align="start"
                               role="dialog"
                               ariaLabel="会话大纲"
                               testId="chat-outline-popover"
-                              className="p-0"
+                              className="p-0 !border-0 gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))]"
                             >
                               <div
                                 data-testid="chat-outline-panel"
@@ -4672,7 +4676,7 @@ export function ProjectDispatcherChatView({
                                     <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
                                       会话大纲
                                     </span>
-                                    <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                                    <span className="ml-0.5 font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
                                       {outlineItems.length}
                                     </span>
                                   </div>
@@ -4702,14 +4706,14 @@ export function ProjectDispatcherChatView({
                                         value={outlineFilterQuery}
                                         onChange={(e) => setOutlineFilterQuery(e.target.value)}
                                         placeholder="筛选我的发送…"
-                                        className="gs-ring-hairline h-[28px] w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] pl-6 pr-6 text-[11px] text-[var(--foreground)] outline-none placeholder:text-[var(--faint-foreground)]"
+                                        className="gs-ring-hairline h-[28px] w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] pl-6 pr-6 text-[11px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
                                       />
                                       {outlineFilterQuery ? (
                                         <button
                                           type="button"
                                           aria-label="清空大纲筛选"
                                           onClick={() => setOutlineFilterQuery("")}
-                                          className="absolute right-1.5 rounded border-0 bg-transparent p-0.5 text-[var(--faint-foreground)] hover:text-[var(--foreground)]"
+                                          className="absolute right-1.5 rounded border-0 bg-transparent p-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
                                         >
                                           <StudioIcon name="close" size="xs" />
                                         </button>
@@ -4723,7 +4727,7 @@ export function ProjectDispatcherChatView({
                                   className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2 py-2"
                                 >
                                   {filteredOutlineItems.length === 0 ? (
-                                    <div className="px-2 py-4 text-center text-[11px] text-[var(--faint-foreground)]">
+                                    <div className="px-2 py-4 text-center text-[11px] text-[var(--muted-foreground)]">
                                       没有匹配的发送记录
                                     </div>
                                   ) : (
@@ -4733,6 +4737,7 @@ export function ProjectDispatcherChatView({
                                         isHighlighted || activeOutlineMessageId === item.id;
                                       const isLoaded = loadedMessageIds.has(item.id);
                                       const isJumping = jumpingMessageId === item.id;
+                                      const shortTime = formatTimeShort(item.createdAt).replace(/:\d{2}$/, "");
                                       return (
                                         <button
                                           key={item.id}
@@ -4743,7 +4748,7 @@ export function ProjectDispatcherChatView({
                                           data-in-window={isLoaded ? "true" : "false"}
                                           disabled={Boolean(jumpingMessageId)}
                                           onClick={() => void handleSelectOutlineMessage(item.id)}
-                                          className={`flex w-full min-w-0 items-start gap-2 rounded-[6px] border-0 px-2 py-1.5 text-left transition-colors ${
+                                          className={`flex w-full min-w-0 items-start gap-2 rounded-[6px] border-0 px-2.5 py-2 text-left transition-colors ${
                                             isActive
                                               ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-semibold text-[var(--foreground)]"
                                               : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
@@ -4758,23 +4763,23 @@ export function ProjectDispatcherChatView({
                                                   isActive
                                                     ? "h-1.5 w-1.5 bg-[var(--brand,var(--gs-accent))]"
                                                     : isLoaded
-                                                      ? "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-60"
-                                                      : "h-1.5 w-1.5 bg-[var(--faint-foreground)] opacity-45"
+                                                      ? "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-70"
+                                                      : "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-45"
                                                 }`}
                                               />
                                             )}
                                           </span>
                                           <div className="min-w-0 flex-1 space-y-0.5">
-                                            <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--faint-foreground)]">
-                                              <span className="font-mono font-medium tabular-nums text-[var(--muted-foreground)]">
+                                            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
+                                              <span className="font-mono font-medium tabular-nums">
                                                 #{item.turnIndex}
                                               </span>
-                                              <span className="shrink-0 tabular-nums">
+                                              <span className="shrink-0 font-mono tabular-nums">
                                                 {!isLoaded ? "历史 · " : ""}
-                                                {formatTimeShort(item.createdAt)}
+                                                {shortTime}
                                               </span>
                                             </div>
-                                            <div className="line-clamp-2 break-words text-[12px] leading-snug text-[var(--foreground)]">
+                                            <div className="line-clamp-2 text-pretty text-[12px] leading-[17px] text-[var(--foreground)]">
                                               {item.preview}
                                             </div>
                                           </div>

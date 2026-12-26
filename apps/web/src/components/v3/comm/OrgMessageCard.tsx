@@ -51,6 +51,30 @@ function parseDiffLines(raw: unknown): DiffLine[] {
   return out;
 }
 
+const STATUS_LABELS_ZH: Record<string, string> = {
+  backlog: "待整理",
+  planned: "已规划",
+  ready: "就绪",
+  queued: "排队中",
+  in_progress: "进行中",
+  running: "运行中",
+  needs_you: "待拍板",
+  in_review: "待验收",
+  waiting: "等待中",
+  blocked: "阻塞中",
+  changes_requested: "待修改",
+  done: "已完成",
+  completed: "已完成",
+  succeeded: "已成功",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+function formatStatusZh(status: string | null): string {
+  if (!status) return "";
+  return STATUS_LABELS_ZH[status.toLowerCase()] ?? status;
+}
+
 function statusToTone(status: string | null): StatusDotTone {
   switch ((status ?? "").toLowerCase()) {
     case "done":
@@ -174,16 +198,21 @@ export function OrgMessageCard({
       {hasDiffCard ? (
         <div
           data-testid={`org-msg-diff-card-${message.id}`}
-          className="overflow-hidden rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))]"
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))]"
         >
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 py-1.5 text-[11px]">
-            <span className="min-w-0 truncate font-mono font-semibold text-[var(--gs-text-strong)]">
+          <div className="gs-hairline-b flex items-center justify-between gap-2 px-3 py-1.5 text-[11px]">
+            <span className="min-w-0 truncate font-mono font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               DIFF · {filePath ? splitDiffFilePath(filePath).name || filePath : "变更审阅"}
             </span>
             {(additions !== null || deletions !== null) ? (
-              <span className="shrink-0 font-mono text-[11px] text-[var(--gs-text-muted)] tabular-nums">
-                {additions !== null ? `+${additions}` : ""}{" "}
-                {deletions !== null ? `-${deletions}` : ""}
+              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums">
+                {additions !== null ? (
+                  <span className="text-[var(--success,var(--gs-success))]">+{additions}</span>
+                ) : null}
+                {additions !== null && deletions !== null ? " " : null}
+                {deletions !== null ? (
+                  <span className="text-[var(--destructive,var(--gs-danger))]">-{deletions}</span>
+                ) : null}
               </span>
             ) : null}
           </div>
@@ -193,12 +222,12 @@ export function OrgMessageCard({
               {diffLines.map((line, idx) => (
                 <div
                   key={idx}
-                  className={`truncate rounded-[3px] px-2 ${
+                  className={`truncate rounded-[4px] px-2.5 ${
                     line.kind === "add"
                       ? "gs-comm-diff-add"
                       : line.kind === "del"
                         ? "gs-comm-diff-del"
-                        : "text-[var(--gs-text-muted)]"
+                        : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                   }`}
                 >
                   {line.text}
@@ -206,7 +235,7 @@ export function OrgMessageCard({
               ))}
             </div>
           ) : (
-            <div className="px-3 py-2 text-[11px] text-[var(--gs-text-muted)]">
+            <div className="px-3 py-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {readString(payload, ["summary"]) || "可打开右侧查看完整变更或任务报告。"}
             </div>
           )}
@@ -214,13 +243,13 @@ export function OrgMessageCard({
           {actionError ? (
             <div
               role="alert"
-              className="border-t border-[var(--gs-border)] px-3 py-1.5 text-[11px] text-[var(--gs-danger)]"
+              className="gs-hairline-t px-3 py-1.5 text-[11px] text-[var(--destructive,var(--gs-danger))]"
             >
               {actionError}
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--gs-border)] px-3 py-2">
+          <div className="gs-hairline-t flex flex-wrap items-center gap-1.5 px-3 py-2">
             {ticketId && !resolvedState ? (
               <>
                 <Button
@@ -263,9 +292,9 @@ export function OrgMessageCard({
                 size="sm"
                 testId={`org-msg-open-diff-${message.id}`}
                 onClick={() => openDiff(taskId, filePath)}
-                className="text-[var(--gs-accent-text,var(--gs-accent))]"
+                className="gs-comm-link"
               >
-                在右栏看完整 Diff
+                在右栏看完整 Diff ›
               </Button>
             ) : taskId ? (
               <Button
@@ -273,12 +302,12 @@ export function OrgMessageCard({
                 size="sm"
                 testId={`org-msg-open-report-${message.id}`}
                 onClick={() => openReport(taskId)}
-                className="text-[var(--gs-accent-text,var(--gs-accent))]"
+                className="gs-comm-link"
               >
-                打开任务报告
+                打开任务报告 ›
               </Button>
             ) : !ticketId ? (
-              <span className="text-[11px] text-[var(--gs-text-muted)]">
+              <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 暂无可审批工单，请前往任务报告核查
               </span>
             ) : null}
@@ -291,10 +320,10 @@ export function OrgMessageCard({
           type="button"
           data-testid={`org-msg-work-item-${message.id}`}
           onClick={() => openWorkItem(workItemId)}
-          className="flex min-h-[44px] w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="gs-ring-hairline flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--gs-text-strong)]">
+            <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StatusDot tone={statusToTone(readString(payload, ["itemStatus"]))} size={6} />
               <span className="truncate">
                 {readString(payload, ["itemKey"]) ? `${readString(payload, ["itemKey"])} · ` : ""}
@@ -302,12 +331,12 @@ export function OrgMessageCard({
               </span>
             </div>
             {(readString(payload, ["summary"]) || readString(payload, ["itemStatus"])) ? (
-              <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
-                {readString(payload, ["summary"]) || `状态：${readString(payload, ["itemStatus"])}`}
+              <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {readString(payload, ["summary"]) || `状态：${formatStatusZh(readString(payload, ["itemStatus"]))}`}
               </div>
             ) : null}
           </div>
-          <span className="shrink-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+          <span className="gs-comm-link shrink-0 text-[11px] font-medium">
             打开详情 ›
           </span>
         </button>
@@ -318,19 +347,19 @@ export function OrgMessageCard({
           type="button"
           data-testid={`org-msg-report-card-${message.id}`}
           onClick={() => openReport(taskId)}
-          className="flex min-h-[44px] w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="gs-ring-hairline flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
+            <div className="truncate text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
               {readString(payload, ["title"]) || message.subject || "任务报告"}
             </div>
             {readString(payload, ["summary"]) ? (
-              <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
+              <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {readString(payload, ["summary"])}
               </div>
             ) : null}
           </div>
-          <span className="shrink-0 text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))]">
+          <span className="gs-comm-link shrink-0 text-[11px] font-medium">
             打开任务报告 ›
           </span>
         </button>
@@ -339,9 +368,9 @@ export function OrgMessageCard({
       {artifactObj ? (
         <div
           data-testid={`org-msg-artifact-${message.id}`}
-          className="flex max-w-[420px] items-center justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px]"
+          className="gs-ring-hairline flex w-full items-center justify-between gap-2 rounded-[8px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 text-[11px]"
         >
-          <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text-secondary)]">
+          <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text-secondary))]">
             <StatusDot tone="success" size={6} />
             <span className="truncate">
               关联产物：{readString(artifactObj, ["label", "name", "filePath"]) || "已生成产物"}
@@ -356,7 +385,7 @@ export function OrgMessageCard({
                   readString(artifactObj, ["filePath"])!,
                 )
               }
-              className="shrink-0 font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
+              className="gs-comm-link shrink-0 font-medium hover:underline"
             >
               查看 ›
             </button>

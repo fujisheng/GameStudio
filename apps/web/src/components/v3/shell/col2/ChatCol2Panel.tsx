@@ -127,6 +127,7 @@ export function ChatCol2Panel({
   const [activeOnly, setActiveOnly] = useState(false);
   const [sortMode, setSortMode] = useState<ChatSort>("recent");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
+  const [filterMenuAnchor, setFilterMenuAnchor] = useState<"header" | "slot">("header");
   const [workersGroupManualOpen, setWorkersGroupManualOpen] = useState<boolean | null>(null);
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [threads, setThreads] = useState<OrgThreadV3[]>([]);
@@ -593,7 +594,7 @@ export function ChatCol2Panel({
         testId="col2-chat-panel"
         title="会话"
         onCollapse={onCollapse}
-        searchPlaceholder="搜索会话或成员..."
+        searchPlaceholder="搜索会话或成员…"
         searchValue={query}
         onSearchChange={setQuery}
         headerActions={[
@@ -617,14 +618,17 @@ export function ChatCol2Panel({
               dotTone={filter !== "all" || activeOnly ? "brand" : null}
               testId="col2-chat-filter-btn"
               tooltipPlacement="bottom"
-              onClick={() => setFilterMenuOpen((v) => !v)}
+              onClick={() => {
+                setFilterMenuAnchor("header");
+                setFilterMenuOpen((v) => (filterMenuAnchor === "header" ? !v : true));
+              }}
             />
             <Menu
               open={filterMenuOpen}
               items={filterMenuItems}
-              anchorRef={filterBtnRef}
+              anchorRef={filterMenuAnchor === "slot" ? filterTriggerRef : filterBtnRef}
               ignoreOutsideRefs={[filterBtnRef, filterTriggerRef]}
-              align="end"
+              align={filterMenuAnchor === "slot" ? "start" : "end"}
               ariaLabel="筛选会话列表"
               testId="col2-chat-filter-menu"
               onClose={() => setFilterMenuOpen(false)}
@@ -636,9 +640,12 @@ export function ChatCol2Panel({
             ref={filterTriggerRef}
             label={filterLabel}
             active={filter !== "all" || activeOnly}
-            open={filterMenuOpen}
+            open={filterMenuOpen && filterMenuAnchor === "slot"}
             testId="col2-chat-filter-toggle"
-            onClick={() => setFilterMenuOpen((v) => !v)}
+            onClick={() => {
+              setFilterMenuAnchor("slot");
+              setFilterMenuOpen((v) => (filterMenuAnchor === "slot" ? !v : true));
+            }}
           />
         }
         sortSlot={
@@ -687,7 +694,7 @@ export function ChatCol2Panel({
                     testId="col2-chat-supervisor-pending-dot"
                   />
                 ) : supervisorThread?.updatedAt ? (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
                     {formatCommTime(supervisorThread.updatedAt)}
                   </span>
                 ) : null
@@ -704,7 +711,7 @@ export function ChatCol2Panel({
             testId="col2-chat-group-channels"
           >
             {groupThreads.length === 0 ? (
-              <div className="px-2.5 py-1.5 text-[12px] text-[var(--faint-foreground)]">
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
                 暂无群聊频道
               </div>
             ) : (
@@ -718,7 +725,7 @@ export function ChatCol2Panel({
                     commSelection.threadId === group.id
                   }
                   leading={
-                    <span className="inline-flex h-[16px] w-[16px] items-center justify-center font-mono text-[13px] text-[var(--faint-foreground)]">
+                    <span className="inline-flex h-[16px] w-[16px] items-center justify-center font-mono text-[13px] text-[var(--muted-foreground)]">
                       #
                     </span>
                   }
@@ -732,7 +739,7 @@ export function ChatCol2Panel({
                         testId={`col2-chat-group-unread-dot-${group.id}`}
                       />
                     ) : group.updatedAt ? (
-                      <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                      <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
                         {formatCommTime(group.updatedAt)}
                       </span>
                     ) : null
@@ -758,7 +765,9 @@ export function ChatCol2Panel({
                   inComm && commSelection.kind === "member" ? commSelection.memberId : null
                 }
                 selectedThreadId={
-                  inComm && commSelection.kind === "member" ? commSelection.threadId : undefined
+                  inComm && commSelection.kind === "member"
+                    ? (commSelection.threadId ?? threadsByMemberId[commSelection.memberId]?.[0]?.id)
+                    : undefined
                 }
                 memberPrefs={effectiveMemberPrefs}
                 unreadDisplay="dot"
@@ -788,13 +797,13 @@ export function ChatCol2Panel({
           <MasterListGroup
             label="运行中 Worker 实时会话"
             count={runningWorkers.length}
-            dotTone={runningWorkers.length > 0 ? "success" : "neutral"}
+            dotTone="neutral"
             open={workersGroupManualOpen ?? (runningWorkers.length > 0 || filter === "workers")}
             onToggle={(next) => setWorkersGroupManualOpen(next)}
             testId="col2-chat-group-workers"
           >
             {runningWorkers.length === 0 ? (
-              <div className="px-2.5 py-1.5 text-[12px] text-[var(--faint-foreground)]">
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
                 暂无运行中 Worker
               </div>
             ) : (
@@ -803,7 +812,13 @@ export function ChatCol2Panel({
                   key={worker.id}
                   testId={`col2-chat-worker-${worker.id}`}
                   active={focusedWorkerJobId === worker.id}
-                  leading={<StatusDot tone="success" size={6} pulse />}
+                  leading={
+                    <StatusDot
+                      tone={worker.status === "running" ? "success" : "neutral"}
+                      size={6}
+                      pulse={worker.status === "running"}
+                    />
+                  }
                   title={worker.title}
                   meta={
                     worker.roleLabel

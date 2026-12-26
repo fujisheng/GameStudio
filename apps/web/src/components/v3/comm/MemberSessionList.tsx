@@ -85,9 +85,9 @@ function MemberRowItem({
   const snippet =
     latestSession?.lastMessagePreview?.trim() ||
     latestSession?.title?.trim() ||
-    (isBot ? "点击发起 1v1 会话" : "点击发送私信");
+    "暂无会话记录";
   const timeText = formatCommTime(latestSession?.updatedAt);
-  const roleText = member.title?.trim() || (isBot ? "Bot" : "协作成员");
+  const roleText = member.title?.trim() || (isBot ? "AI 成员" : "协作成员");
 
   const menuTrigger = useMemberContextMenu({
     member,
@@ -121,9 +121,7 @@ function MemberRowItem({
         className={`gs-comm-member-row group relative flex h-12 w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
           isMemberSelected && !selectedThreadId
             ? "bg-[var(--surface-selected,var(--gs-sidebar-active,var(--gs-surface-active)))]"
-            : isMemberSelected
-              ? "bg-[var(--surface-hover,var(--gs-surface-hover))]"
-              : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         }`}
       >
         <button
@@ -135,7 +133,11 @@ function MemberRowItem({
             ev.stopPropagation();
             onToggleExpand(member.memberId, !isExpanded);
           }}
-          className="inline-flex h-5 w-4 shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-subtle))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-elevated))] hover:text-[var(--foreground,var(--gs-text))]"
+          className={`inline-flex h-5 w-4 shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] transition-opacity hover:bg-[var(--surface-hover,var(--gs-surface-elevated))] hover:text-[var(--foreground,var(--gs-text))] ${
+            sessions.length > 0 || isExpanded
+              ? "opacity-75 group-hover:opacity-100"
+              : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100"
+          }`}
         >
           <StudioIcon
             name={isExpanded ? "chevron-down" : "chevron-right"}
@@ -170,25 +172,25 @@ function MemberRowItem({
             ) : null}
             {isMuted ? (
               <span
-                className="shrink-0 text-[11px] text-[var(--gs-text-subtle)]"
+                className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
                 title="已静音"
               >
                 静音
               </span>
             ) : null}
-            <span className="min-w-0 truncate text-[11px] text-[var(--gs-text-subtle)]">
+            <span className="min-w-0 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               {roleText}
             </span>
           </div>
-          <div className="truncate text-[11px] text-[var(--gs-text-muted)]">
+          <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             {snippet}
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col items-end gap-0.5">
-          <div className="flex items-center gap-1">
+        <div className="flex shrink-0 flex-col items-end justify-center gap-1 self-stretch py-1.5">
+          <div className="relative flex h-[20px] min-w-[32px] items-center justify-end">
             {timeText ? (
-              <span className="text-[11px] text-[var(--gs-text-subtle)] tabular-nums group-hover:hidden">
+              <span className="font-mono text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                 {timeText}
               </span>
             ) : null}
@@ -197,7 +199,7 @@ function MemberRowItem({
               data-testid={`comm-member-more-${member.memberId}`}
               aria-label={`${member.displayName} 更多操作`}
               {...menuTrigger.moreButtonProps}
-              className="gs-comm-member-more inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="gs-comm-member-more absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name="more-horizontal" size="xs" />
             </button>
@@ -225,10 +227,10 @@ function MemberRowItem({
       {isExpanded ? (
         <div
           data-testid={`comm-member-sessions-${member.memberId}`}
-          className="gs-comm-session-rail ml-[22px] space-y-0.5 pl-2.5 pt-0.5 pb-1"
+          className="gs-comm-session-rail ml-[24px] space-y-0.5 pl-2 pt-0.5 pb-1"
         >
           {sessions.length === 0 ? (
-            <div className="px-2 py-1 text-[11px] text-[var(--gs-text-subtle)]">
+            <div className="px-2 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               暂无历史会话
             </div>
           ) : (
@@ -237,9 +239,10 @@ function MemberRowItem({
                 isMemberSelected && selectedThreadId === session.id;
               const statusMeta = formatTurnStatusMeta(session);
               const sessionTime = formatCommTime(session.updatedAt);
-              const subText = [statusMeta.text, sessionTime]
-                .filter(Boolean)
-                .join(" · ");
+              const subText =
+                statusMeta.text === "会话"
+                  ? sessionTime
+                  : [statusMeta.text, sessionTime].filter(Boolean).join(" · ");
               return (
                 <button
                   key={session.id}
@@ -259,9 +262,9 @@ function MemberRowItem({
                     </div>
                     <div
                       className={`truncate text-[11px] tabular-nums ${
-                        isSessionActive || statusMeta.isRunning
-                          ? "text-[var(--gs-accent-text,var(--gs-accent))]"
-                          : "text-[var(--gs-text-subtle)]"
+                        statusMeta.isRunning
+                          ? "text-[var(--brand,var(--gs-accent-text))]"
+                          : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                       }`}
                     >
                       {subText}
@@ -291,9 +294,10 @@ function MemberRowItem({
             type="button"
             data-testid={`comm-member-new-session-${member.memberId}`}
             onClick={() => onNewSession(member)}
-            className="flex h-6 w-full items-center gap-1 rounded-[6px] px-2 text-left text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] transition-colors hover:bg-[var(--gs-surface-hover)]"
+            className="flex h-6 w-full items-center gap-1 rounded-[6px] px-2 text-left text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
           >
-            <span>+ 新建会话</span>
+            <StudioIcon name="plus" size="xs" />
+            <span>新建会话</span>
           </button>
         </div>
       ) : null}
@@ -346,7 +350,7 @@ export function MemberSessionList({
     return (
       <div
         data-testid="comm-member-list-empty"
-        className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-3 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))]"
+        className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
       >
         暂无协作成员
       </div>
