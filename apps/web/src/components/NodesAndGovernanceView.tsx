@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
+import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot } from "./ui/StatusDot";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 import type {
   MemberKind,
@@ -612,62 +614,54 @@ export function NodesAndGovernanceView() {
           </Dialog>
 
           {/* Pairing Tokens List */}
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+          <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <StudioIcon name="key" size="md" className="text-[var(--gs-accent)]" />
-                <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+                <StudioIcon name="key" size="md" className="text-[var(--brand,var(--gs-accent))]" />
+                <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
                   Runner 配对令牌
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setTokenModalOpen(true)}
-                className="gs-btn-ghost h-7 rounded-md px-2 text-[12px]"
-              >
+              <Button variant="ghost" size="md" onClick={() => setTokenModalOpen(true)}>
                 生成令牌
-              </button>
+              </Button>
             </div>
 
             {createdToken && (
               <div
                 data-testid="created-runner-token"
-                className="rounded-xl border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] p-3 space-y-2 text-xs"
+                className="rounded-[10px] bg-[var(--muted-fill,var(--gs-accent-soft))] p-3 space-y-2 text-xs"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--gs-accent)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--foreground,var(--gs-accent))]">
                     令牌已签发（仅此一次完整展示）：{createdToken.name}
                   </span>
-                  <code className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[var(--gs-accent)]">
+                  <code className="max-w-full break-all rounded-[4px] bg-[var(--surface,var(--gs-surface-subtle))] px-2 py-0.5 font-mono text-[var(--foreground,var(--gs-accent))]">
                     {createdToken.plainToken}
                   </code>
                 </div>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2">
-                  <code className="flex-1 font-mono text-[11px] text-[var(--gs-text)] break-all">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-[8px] bg-[var(--surface,var(--gs-surface-subtle))] p-2">
+                  <code className="flex-1 font-mono text-[11px] text-[var(--foreground,var(--gs-text))] break-all">
                     {connectCmd}
                   </code>
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={copiedCmd ? "check" : "copy"}
                     onClick={() => void copyCommand()}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] shrink-0"
                   >
-                    {copiedCmd ? (
-                      <StudioIcon name="check" size="xs" tone="success" />
-                    ) : (
-                      <StudioIcon name="copy" size="xs" />
-                    )}
-                    <span>{copiedCmd ? "已复制" : "复制接入命令"}</span>
-                  </button>
+                    {copiedCmd ? "已复制" : "复制接入命令"}
+                  </Button>
                 </div>
               </div>
             )}
 
             {runnerTokens.length > 0 && (
-              <div className="space-y-1.5 pt-1">
+              <div className="divide-y divide-[var(--border,var(--gs-hairline))] pt-1">
                 {runnerTokens.map((tok) => (
                   <div
                     key={tok.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 py-2 text-xs"
                   >
                     <div className="min-w-0">
                       <span className="font-medium text-[var(--gs-text)]">
@@ -714,8 +708,8 @@ export function NodesAndGovernanceView() {
           </section>
 
           {/* Runners */}
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+          <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
               在线与历史 Runner 节点 ({runners.length})
             </h3>
             {runners.length === 0 ? (
@@ -727,22 +721,32 @@ export function NodesAndGovernanceView() {
                 {runners.map((r) => (
                   <div
                     key={r.id}
-                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-2 text-xs"
+                    className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 space-y-2 text-xs"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[var(--gs-text)]">
+                      <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                         {r.name}
                       </span>
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                           r.status === "degraded"
-                            ? "bg-[var(--gs-warning-soft)] gs-status-text-warning"
+                            ? "text-[var(--warning,var(--gs-warning))]"
                             : r.status === "online"
-                              ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
-                              : "bg-[var(--gs-surface-hover)] gs-text-muted"
+                              ? "text-[var(--foreground,var(--gs-text-secondary))]"
+                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                         }`}
                       >
-                        {RUNNER_STATUS_LABELS[r.status]}
+                        <StatusDot
+                          tone={
+                            r.status === "degraded"
+                              ? "warning"
+                              : r.status === "online"
+                                ? "success"
+                                : "neutral"
+                          }
+                          size={5}
+                        />
+                        <span>{RUNNER_STATUS_LABELS[r.status]}</span>
                       </span>
                     </div>
                     <div className="text-[11px] gs-text-muted">
@@ -784,10 +788,10 @@ export function NodesAndGovernanceView() {
                               return (
                                 <span
                                   key={poolName}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] tabular-nums ${
+                                  className={`inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] tabular-nums ${
                                     busy
-                                      ? "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning"
-                                      : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)]"
+                                      ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
+                                      : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                                   }`}
                                 >
                                   <span>{poolName}</span>
@@ -808,7 +812,7 @@ export function NodesAndGovernanceView() {
           </section>
 
           {/* Active Locks & Wait Queue */}
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+          <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
             <h3 className="text-sm font-semibold text-[var(--gs-text)]">
               两级资源锁与等待队列 (持有 {locks.locks.length} · 排队{" "}
               {locks.waitQueue.length})
@@ -987,76 +991,77 @@ export function NodesAndGovernanceView() {
               return (
                 <div
                   key={p.id}
-                  className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
+                  className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-[var(--gs-text)]">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
                           {p.name}
                         </span>
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
+                        <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           P{p.priority}
                         </span>
-                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
+                        <span className="opacity-45 text-[11px]">·</span>
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           {ENGINE_TYPE_LABELS[p.engineType]} ·{" "}
                           {PROJECT_STATUS_LABELS[p.status]}
                         </span>
                       </div>
-                      <p className="text-[11px] gs-text-muted">
+                      <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {p.slug} · {p.defaultWorkspaceMode} · 分支{" "}
                         {p.baseBranch}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="ghost"
+                        size="md"
                         onClick={() =>
                           void handleToggleProjectStatus(p.id, p.status)
                         }
-                        className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                       >
                         {p.status === "paused" ? "恢复活跃" : "暂停调度"}
-                      </button>
-                      <button
-                        type="button"
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="md"
                         onClick={() => void toggleExpandProject(p.id)}
-                        className="rounded-lg border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] px-3 py-1.5 text-[var(--gs-accent)] hover:bg-[var(--gs-surface-hover)]"
                       >
                         {expanded ? "收起绑定与编制" : "配置目录与成员"}
-                      </button>
+                      </Button>
                       {pendingDeleteProjectId === p.id ? (
-                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1">
-                          <span className="text-[11px] gs-text-muted">
+                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-1">
+                          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             仅移除工作台登记并自动备份，不删本地文件
                           </span>
-                          <button
-                            type="button"
-                            data-testid={`project-delete-confirm-${p.slug}`}
-                            disabled={deletingProjectId === p.id}
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            testId={`project-delete-confirm-${p.slug}`}
+                            loading={deletingProjectId === p.id}
                             onClick={() => void handleDeleteProject(p)}
-                            className="gs-btn-danger rounded-md px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
                           >
                             {deletingProjectId === p.id ? "移除中..." : "确认移除"}
-                          </button>
-                          <button
-                            type="button"
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             disabled={deletingProjectId === p.id}
                             onClick={() => setPendingDeleteProjectId(null)}
-                            className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                           >
                             取消
-                          </button>
+                          </Button>
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          data-testid={`project-delete-trigger-${p.slug}`}
+                        <Button
+                          variant="ghost"
+                          size="md"
+                          testId={`project-delete-trigger-${p.slug}`}
                           onClick={() => setPendingDeleteProjectId(p.id)}
-                          className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                         >
                           移除项目
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -1127,12 +1132,9 @@ export function NodesAndGovernanceView() {
                               className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[var(--gs-text)]"
                             />
                           </div>
-                          <button
-                            type="submit"
-                            className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-3 py-1 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                          >
+                          <Button type="submit" variant="secondary" size="sm">
                             保存路径绑定
-                          </button>
+                          </Button>
                         </form>
                       </div>
 
@@ -1176,12 +1178,9 @@ export function NodesAndGovernanceView() {
                               label: `${m.displayName} (${m.kind})`,
                             }))}
                           />
-                          <button
-                            type="submit"
-                            className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-3 py-1 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                          >
+                          <Button type="submit" variant="secondary" size="sm">
                             加入项目
-                          </button>
+                          </Button>
                         </form>
                       </div>
                     </div>
@@ -1197,7 +1196,7 @@ export function NodesAndGovernanceView() {
         <div className="space-y-4">
           <form
             onSubmit={handleSaveSkill}
-            className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
+            className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-[var(--gs-text)]">
@@ -1302,35 +1301,31 @@ export function NodesAndGovernanceView() {
             {skills.map((s) => (
               <div
                 key={s.id}
-                className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2 text-xs"
+                className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 space-y-2 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <span className="font-semibold text-[var(--gs-text)]">
+                    <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                       {s.name}
                     </span>
-                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
+                    <span className="ml-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {s.scope === "studio" ? "Studio 共享" : "项目专属"} · v
                       {s.version}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => startEditSkill(s)}
-                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]"
-                    >
+                  <div className="flex items-center gap-1">
+                    <Button variant="ghost" size="sm" onClick={() => startEditSkill(s)}>
                       编辑
-                    </button>
+                    </Button>
                     {s.scope === "project" && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon="arrow-up-right"
                         onClick={() => void handlePromoteSkill(s.id)}
-                        className="gs-btn-warning inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[11px]"
                       >
-                        <StudioIcon name="arrow-up-right" size="xs" />
-                        <span>升为 Studio</span>
-                      </button>
+                        升为 Studio
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1496,18 +1491,15 @@ export function NodesAndGovernanceView() {
                 className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-4 py-1.5 font-semibold text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                >
+                <Button type="submit" variant="primary" size="md">
                   {editingRoleId ? "保存角色" : "创建角色"}
-                </button>
+                </Button>
               </div>
             </form>
           </div>
 
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2 text-xs">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+          <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2 text-xs">
+            <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
               当前成员编制 ({members.length})
             </h3>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1516,17 +1508,17 @@ export function NodesAndGovernanceView() {
                 return (
                   <div
                     key={m.id}
-                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
+                    className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-1"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-[var(--gs-text)]">
+                      <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                         {m.displayName}
                       </span>
-                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {m.kind}
                       </span>
                     </div>
-                    <div className="text-[11px] gs-text-muted">
+                    <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       {role?.name ?? m.roleProfileId} · CLI:{" "}
                       {m.agentOverride.agentId ?? role?.defaultAgentId ?? "—"}
                     </div>
@@ -1536,29 +1528,25 @@ export function NodesAndGovernanceView() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2 text-xs">
-            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+          <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-2 text-xs">
+            <h3 className="text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
               角色能力包 ({roles.length})
             </h3>
             <div className="grid gap-2 sm:grid-cols-2">
               {roles.map((r) => (
                 <div
                   key={r.id}
-                  className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
+                  className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2.5 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[var(--gs-text)]">
+                    <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                       {r.name}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => startEditRole(r)}
-                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]"
-                    >
+                    <Button variant="ghost" size="sm" onClick={() => startEditRole(r)}>
                       编辑
-                    </button>
+                    </Button>
                   </div>
-                  <div className="text-[11px] gs-text-muted">
+                  <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {r.department} · {r.tier} · 默认 CLI: {r.defaultAgentId}
                   </div>
                 </div>

@@ -22,9 +22,11 @@ import {
   formatReadScopeLabel,
 } from "../../lib/org-labels";
 import { useOptionalStudio } from "../../lib/store";
-import { useBackOverlay } from "../../lib/back-overlay-registry";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Button, IconButton } from "../ui/Button";
+import { Dialog } from "../ui/Dialog";
+import { QuietTabs } from "../ui/QuietTabs";
 import { StudioSelect } from "../ui/StudioSelect";
 const LazyAvatarPickerModal = lazy(() =>
   import("../v3/avatar/AvatarPickerModal").then((mod) => ({
@@ -154,21 +156,6 @@ export function AddMemberModal({
     setFilter("all");
     void loadData();
   }, [open, initialTab, loadData]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, busy, onClose]);
-
-  useBackOverlay(open, () => {
-    if (!busy) onClose();
-  });
 
   const existingMemberIds = useMemo(
     () => new Set(existingMembers.map((m) => m.memberId)),
@@ -353,76 +340,63 @@ export function AddMemberModal({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="添加机器人或成员"
-      data-testid="add-member-modal"
-    >
-      <div
-        className="gs-sheet-backdrop gs-modal-scrim fixed inset-0"
-        onClick={() => {
+    <>
+      <Dialog
+        open={open}
+        onClose={() => {
           if (!busy) onClose();
         }}
-      />
-
-      <div className="relative z-10 flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-[var(--gs-border-strong)] bg-[var(--gs-sidebar)] sm:max-h-[85vh] sm:max-w-3xl sm:rounded-[12px]">
+        ariaLabel="添加机器人或成员"
+        size="lg"
+        testId="add-member-modal"
+        hideCloseButton
+        dismissOnScrim={!busy}
+        dismissOnEscape={!busy && !blankAvatarModalOpen && !tplAvatarModalOpen}
+        bodyClassName="flex min-h-0 flex-1 flex-col !p-0"
+      >
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-4 py-3 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-3 gs-hairline-b px-4 py-3 sm:px-5">
           <div className="min-w-0">
-            <h2 className="truncate text-[15px] font-semibold text-[var(--gs-text-strong)]">
+            <h2 className="truncate text-[15px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               添加机器人 / 成员
             </h2>
-            <p className="truncate text-xs text-[var(--gs-text-muted)]">
+            <p className="truncate text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
               {projectName ? `加入「${projectName}」` : "选择模板或从空白创建一个有名字与头像的新伙伴"}
               {existingMembers.length > 0 ? ` · 当前 ${existingMembers.length} 位成员` : ""}
             </p>
           </div>
-          <button
-            type="button"
-            data-testid="add-member-modal-close"
-            aria-label="关闭"
+          <IconButton
+            icon="close"
+            label="关闭"
+            testId="add-member-modal-close"
+            data-overlay-close="true"
             onClick={onClose}
-            className="gs-icon-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--gs-text-muted)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-          >
-            <StudioIcon name="close" size="md" />
-          </button>
+          />
         </div>
 
         {/* Tabs */}
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)] px-4 py-2 sm:px-5">
-          {(
-            [
-              { id: "template", label: "从模板选择", icon: "sparkles" },
-              { id: "blank", label: "从空白创建", icon: "plus" },
-              { id: "reuse", label: "工作室已有 / 团队预设", icon: "users" },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              data-testid={`add-member-tab-${tab.id}`}
-              onClick={() => {
-                setActiveTab(tab.id);
-                setError(null);
-              }}
-              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                activeTab === tab.id
-                  ? "bg-[var(--gs-surface-active)] text-[var(--gs-text-strong)]"
-                  : "text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-              }`}
-            >
-              <StudioIcon name={tab.icon} size="xs" />
-              <span>{tab.label}</span>
-            </button>
-          ))}
+        <div className="shrink-0 overflow-x-auto gs-hairline-b px-4 sm:px-5">
+          <QuietTabs<"template" | "blank" | "reuse">
+            variant="underline"
+            height="subbar"
+            ariaLabel="添加成员方式"
+            value={activeTab}
+            onChange={(id) => {
+              setActiveTab(id);
+              setError(null);
+            }}
+            items={[
+              { value: "template", label: "从模板选择", icon: "sparkles", testId: "add-member-tab-template" },
+              { value: "blank", label: "从空白创建", icon: "plus", testId: "add-member-tab-blank" },
+              { value: "reuse", label: "工作室已有 / 团队预设", icon: "users", testId: "add-member-tab-reuse" },
+            ]}
+          />
         </div>
 
         {error && (
           <div
             data-testid="add-member-error"
-            className="mx-4 mt-3 rounded-lg border border-[var(--gs-status-danger)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs text-[var(--gs-status-danger)] sm:mx-5"
+            className="mx-4 mt-3 rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-status-danger))] sm:mx-5"
           >
             {error}
           </div>
@@ -439,18 +413,18 @@ export function AddMemberModal({
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="搜索机器人角色或职能（如 策划 / 美术 / 测试）"
-                  className="gs-input w-full rounded-lg px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
+                  className="gs-input w-full rounded-[7px] px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
                 />
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0">
+                <div className="flex items-center gap-0.5 overflow-x-auto pb-0.5 sm:pb-0">
                   {CATEGORY_FILTERS.map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setFilter(f.id)}
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                      className={`h-[24px] shrink-0 rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
                         filter === f.id
-                          ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                          : "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+                          ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                       }`}
                     >
                       {f.label}
@@ -460,26 +434,26 @@ export function AddMemberModal({
               </div>
 
               {loading ? (
-                <div className="py-10 text-center text-xs text-[var(--gs-text-muted)]">
+                <div className="py-10 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                   正在加载模板库…
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {/* Blank shortcut card */}
                   <button
                     type="button"
                     data-testid="add-member-card-blank"
                     onClick={() => setActiveTab("blank")}
-                    className="flex min-h-[88px] items-center gap-3 rounded-xl border border-dashed border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] p-3 text-left transition hover:bg-[var(--gs-surface-hover)]"
+                    className="flex min-h-[84px] items-center gap-3 rounded-[8px] border border-dashed border-[var(--border,var(--gs-border-strong))] bg-transparent p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
-                    <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)]">
+                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--muted-fill,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                       <StudioIcon name="plus" size="lg" />
                     </span>
                     <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                      <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                         从空白创建
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--gs-text-muted)]">
+                      <div className="mt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         自由定制头像、名字、职责人设与权限
                       </div>
                     </div>
@@ -499,10 +473,10 @@ export function AddMemberModal({
                           setTplTitle(tpl.defaultTitle || "");
                           setTplAvatarOverride(null);
                         }}
-                        className={`flex min-h-[88px] items-start gap-3 rounded-xl border p-3 text-left transition ${
+                        className={`flex min-h-[84px] items-start gap-3 rounded-[8px] border-0 p-3 text-left transition-colors ${
                           isSelected
-                            ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                            : "border-[var(--gs-border)] bg-[var(--gs-surface)] hover:bg-[var(--gs-surface-hover)]"
+                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
+                            : "bg-[var(--muted-fill,var(--gs-surface))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
                         <MemberAvatar
@@ -513,20 +487,17 @@ export function AddMemberModal({
                         />
                         <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                            <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                               {tpl.name}
                             </span>
-                            <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[11px]">
-                              {isBot ? "机器人" : "人类"}
-                            </span>
-                            <span className="shrink-0 text-[11px] text-[var(--gs-text-muted)]">
-                              {formatTemplateSourceLabel(tpl.source)}
+                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {isBot ? "机器人" : "人类"} · {formatTemplateSourceLabel(tpl.source)}
                             </span>
                           </div>
-                          <div className="line-clamp-2 text-[11px] leading-relaxed text-[var(--gs-text-secondary)]">
+                          <div className="line-clamp-2 text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))]">
                             {tpl.description || tpl.defaultTitle || formatBehaviorProfileLabel(tpl.behaviorProfile)}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--gs-text-muted)]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             <span>{formatTemplateCategoryLabel(tpl.category)}</span>
                             <span>·</span>
                             <span>{formatReadScopeLabel(tpl.readScope?.tier, true)}</span>
@@ -537,7 +508,7 @@ export function AddMemberModal({
                   })}
 
                   {filteredTemplates.length === 0 && (
-                    <div className="sm:col-span-2 py-6 text-center text-xs text-[var(--gs-text-muted)]">
+                    <div className="sm:col-span-2 py-6 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                       没有匹配的模板，可以直接「从空白创建」。
                     </div>
                   )}
@@ -549,7 +520,7 @@ export function AddMemberModal({
           {activeTab === "blank" && (
             <div className="space-y-4">
               {/* Type toggle */}
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
                 {(
                   [
                     { id: "bot", label: "机器人伙伴" },
@@ -569,10 +540,10 @@ export function AddMemberModal({
                       );
                       setBlankAvatarTone(null);
                     }}
-                    className={`min-h-[38px] rounded-lg border px-3.5 text-xs font-medium transition ${
+                    className={`h-[32px] rounded-[7px] border-0 px-3.5 text-xs font-medium transition-colors ${
                       blankKind === item.id
-                        ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
-                        : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)]"
+                        ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
+                        : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                     }`}
                   >
                     {item.label}
@@ -583,19 +554,19 @@ export function AddMemberModal({
               {/* V3 24-preset avatar picker */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-[var(--gs-text-secondary)]">
+                  <div className="text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                     选择头像预设（{blankKind === "bot" ? "12 款圆角方形" : "12 款正圆形"}）
                   </div>
-                  <button
-                    type="button"
-                    data-testid="add-member-open-avatar-modal"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    testId="add-member-open-avatar-modal"
                     onClick={() => setBlankAvatarModalOpen(true)}
-                    className="text-[11px] font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
                   >
                     底色与全部 24 款…
-                  </button>
+                  </Button>
                 </div>
-                <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+                <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
                   {(blankKind === "bot" ? V3_BOT_AVATAR_PRESETS : V3_HUMAN_AVATAR_PRESETS).map((preset) => {
                     const active = blankAvatarId === preset.id;
                     return (
@@ -607,10 +578,10 @@ export function AddMemberModal({
                           setBlankAvatarId(preset.id);
                           setBlankAvatarTone(null);
                         }}
-                        className={`flex flex-col items-center gap-1 rounded-[9px] border p-2 transition ${
+                        className={`flex flex-col items-center gap-1 rounded-[8px] border-0 p-2 transition-colors ${
                           active
-                            ? "border-[var(--gs-accent)] bg-[var(--gs-sidebar-active,var(--gs-surface-active))]"
-                            : "border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] hover:bg-[var(--gs-surface-hover)]"
+                            ? "bg-[var(--surface-selected,var(--gs-surface-active))]"
+                            : "bg-[var(--muted-fill,var(--gs-surface-elevated))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
                         <PresetAvatar
@@ -621,7 +592,7 @@ export function AddMemberModal({
                           active={active}
                           alt={preset.name}
                         />
-                        <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                        <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                           {preset.name}
                         </span>
                       </button>
@@ -726,46 +697,43 @@ export function AddMemberModal({
                 <span>同时保存到「机器人模板库」，方便其他项目复用</span>
               </label>
 
-              <div className="flex flex-col-reverse gap-2 border-t border-[var(--gs-hairline)] pt-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="gs-btn-ghost min-h-[40px] rounded-lg border border-[var(--gs-border)] px-4 text-xs font-medium sm:min-h-[34px]"
-                >
+              <div className="flex flex-col-reverse gap-2 gs-hairline-t pt-3 sm:flex-row sm:justify-end">
+                <Button variant="ghost" size="lg" onClick={onClose}>
                   取消
-                </button>
-                <button
-                  type="button"
-                  data-testid="add-member-blank-submit"
-                  disabled={busy || !blankName.trim()}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  loading={busy}
+                  disabled={!blankName.trim()}
+                  testId="add-member-blank-submit"
                   onClick={() => void handleCreateBlank()}
-                  className="gs-btn-primary min-h-[40px] rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[34px]"
                 >
                   {busy ? "创建中…" : "创建并加入项目"}
-                </button>
+                </Button>
               </div>
             </div>
           )}
 
           {activeTab === "reuse" && (
             <div className="space-y-4">
-              <section className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+              <section className="space-y-2.5">
                 <div>
-                  <h3 className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     复用工作室已有成员
                   </h3>
-                  <p className="text-[11px] text-[var(--gs-text-muted)]">
+                  <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     将跨项目共享的机器人或人类成员直接拉入当前项目，保留其原有头像与人设。
                   </p>
                 </div>
                 {reusableMembers.length === 0 ? (
-                  <div className="rounded-lg bg-[var(--gs-surface-subtle)] px-3 py-3 text-xs text-[var(--gs-text-muted)]">
+                  <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-3 text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                     暂无其他可复用的共享成员。你可以在「工作室模板」中开启成员的跨项目共享，或直接从模板添加。
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_160px_auto] sm:items-end">
                     <div className="space-y-1">
-                      <span className="text-[11px] text-[var(--gs-text-muted)]">选择成员</span>
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">选择成员</span>
                       <StudioSelect
                         value={attachMemberId}
                         onChange={setAttachMemberId}
@@ -782,39 +750,40 @@ export function AddMemberModal({
                       />
                     </div>
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[var(--gs-text-muted)]">本项目头衔</span>
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">本项目头衔</span>
                       <input
                         type="text"
                         value={attachTitle}
                         onChange={(e) => setAttachTitle(e.target.value)}
                         placeholder="可选"
-                        className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
+                        className="gs-input w-full rounded-[7px] px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
                       />
                     </label>
-                    <button
-                      type="button"
-                      data-testid="team-attach-studio-member-btn"
-                      disabled={busy || !attachMemberId}
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      loading={busy}
+                      disabled={!attachMemberId}
+                      testId="team-attach-studio-member-btn"
                       onClick={() => void handleAttachStudioMember()}
-                      className="gs-btn-primary min-h-[40px] rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50 sm:min-h-[34px]"
                     >
                       加入项目
-                    </button>
+                    </Button>
                   </div>
                 )}
               </section>
 
-              <section className="space-y-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+              <section className="space-y-2.5 gs-hairline-t pt-4">
                 <div>
-                  <h3 className="text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                  <h3 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     一键应用团队预设编制
                   </h3>
-                  <p className="text-[11px] text-[var(--gs-text-muted)]">
+                  <p className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                     按预设同时添加多个角色机器人并自动连好汇报关系。
                   </p>
                 </div>
                 {orgTemplates.length === 0 ? (
-                  <div className="text-xs text-[var(--gs-text-muted)]">暂无团队预设模板。</div>
+                  <div className="text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">暂无团队预设模板。</div>
                 ) : (
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                     <div className="flex-1 min-w-0">
@@ -829,15 +798,16 @@ export function AddMemberModal({
                         testId="add-member-org-template-select"
                       />
                     </div>
-                    <button
-                      type="button"
-                      data-testid="add-member-apply-org-template-btn"
-                      disabled={busy || !selectedOrgTplSlug}
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      loading={busy}
+                      disabled={!selectedOrgTplSlug}
+                      testId="add-member-apply-org-template-btn"
                       onClick={() => void handleApplyOrgPreset()}
-                      className="gs-btn-ghost min-h-[40px] shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-3.5 text-xs font-medium disabled:opacity-50 sm:min-h-[34px]"
                     >
                       应用预设
-                    </button>
+                    </Button>
                   </div>
                 )}
               </section>
@@ -847,37 +817,37 @@ export function AddMemberModal({
 
         {/* Sticky confirm bar for template selection */}
         {activeTab === "template" && selectedTpl && (
-          <div className="shrink-0 border-t border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-4 py-3 sm:px-5">
+          <div className="shrink-0 gs-hairline-t bg-[var(--surface,var(--gs-surface-subtle))] px-4 py-3 sm:px-5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
               <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-4">
                 <label className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--gs-text-muted)]">昵称</span>
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">昵称</span>
                   <input
                     type="text"
                     data-testid="add-member-tpl-name-input"
                     value={tplName}
                     onChange={(e) => setTplName(e.target.value)}
-                    className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1 sm:text-xs"
+                    className="gs-input w-full rounded-[7px] px-2.5 py-2 text-base sm:py-1 sm:text-xs"
                   />
                 </label>
                 <label className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--gs-text-muted)]">项目头衔</span>
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">项目头衔</span>
                   <input
                     type="text"
                     data-testid="add-member-tpl-title-input"
                     value={tplTitle}
                     onChange={(e) => setTplTitle(e.target.value)}
                     placeholder="可选"
-                    className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1 sm:text-xs"
+                    className="gs-input w-full rounded-[7px] px-2.5 py-2 text-base sm:py-1 sm:text-xs"
                   />
                 </label>
                 <div className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--gs-text-muted)]">初始头像</span>
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">初始头像</span>
                   <button
                     type="button"
                     data-testid="add-member-tpl-avatar-btn"
                     onClick={() => setTplAvatarModalOpen(true)}
-                    className="flex h-[30px] w-full items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-input,var(--gs-composer))] px-2 text-left text-[11px] text-[var(--gs-text)] hover:border-[var(--gs-border-strong)]"
+                    className="flex h-[28px] w-full items-center gap-2 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2 text-left text-[11px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <MemberAvatar
                       kind={selectedTpl.kind}
@@ -889,7 +859,7 @@ export function AddMemberModal({
                   </button>
                 </div>
                 <div className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--gs-text-muted)]">汇报给</span>
+                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">汇报给</span>
                   <StudioSelect
                     value={tplReportsTo}
                     onChange={setTplReportsTo}
@@ -899,22 +869,22 @@ export function AddMemberModal({
                   />
                 </div>
               </div>
-              <button
-                type="button"
-                data-testid="add-member-confirm-template-btn"
-                disabled={busy}
+              <Button
+                variant="primary"
+                size="lg"
+                loading={busy}
+                testId="add-member-confirm-template-btn"
                 onClick={() => void handleConfirmTemplate()}
-                className="gs-btn-primary min-h-[40px] shrink-0 rounded-lg px-4 text-xs font-semibold disabled:opacity-50 sm:min-h-[34px]"
               >
                 {busy ? "添加中…" : "添加到项目"}
-              </button>
+              </Button>
             </div>
-            <div className="mt-2 text-[11px] text-[var(--gs-text-subtle)]">
+            <div className="mt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               提示：添加后将出现在左侧「成员」列表中，不自动加入任何群聊
             </div>
           </div>
         )}
-      </div>
+      </Dialog>
 
       {blankAvatarModalOpen && (
         <Suspense fallback={null}>
@@ -957,6 +927,6 @@ export function AddMemberModal({
           />
         </Suspense>
       )}
-    </div>
+    </>
   );
 }

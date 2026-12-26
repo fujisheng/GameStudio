@@ -868,12 +868,12 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       testId="command-palette-dialog"
     >
       <div className="flex flex-col gap-2 overflow-x-hidden">
-        <div className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 h-9">
+        <div className="flex shrink-0 items-center gap-2 rounded-[8px] gs-ring-hairline bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9">
           <StudioIcon
             name={searchStatus === "loading" && trimmedQuery ? "loader" : "search"}
             size="sm"
             spin={searchStatus === "loading" && Boolean(trimmedQuery)}
-            className="shrink-0 text-[var(--gs-text-muted)]"
+            className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
           />
           <input
             ref={inputRef}
@@ -907,26 +907,26 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               }
             }}
             placeholder="搜索项目、工作项（WI-）、报告、Wiki、成员或命令…"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--gs-text-strong)] placeholder:text-[var(--gs-text-muted)] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground,var(--gs-text-strong))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none"
           />
           {query ? (
             <button
               type="button"
               aria-label="清除搜索"
               onClick={() => setQuery("")}
-              className="gs-icon-btn rounded p-0.5 text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+              className="gs-icon-btn rounded p-0.5 text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name="close" size="xs" />
             </button>
           ) : null}
-          <kbd className="hidden sm:inline rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--gs-text-muted)]">
+          <kbd className="hidden sm:inline px-1 text-[11px] font-mono text-[var(--muted-foreground,var(--gs-text-muted))]">
             Esc
           </kbd>
           <button
             type="button"
             data-testid="command-palette-mobile-cancel"
             onClick={onClose}
-            className="sm:hidden shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--gs-text-secondary)]"
+            className="sm:hidden shrink-0 rounded-md px-2 py-1 text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             取消
           </button>
@@ -936,7 +936,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <div
             data-testid="command-palette-search-status"
             aria-live="polite"
-            className="flex shrink-0 items-center gap-1.5 px-1 text-[11px] text-[var(--gs-text-muted)]"
+            className="flex shrink-0 items-center gap-1.5 px-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
             <span>正在跨项目搜索…</span>
           </div>
@@ -944,7 +944,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <div
             data-testid="command-palette-search-fallback"
             role="status"
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--gs-text-muted)]"
+            className="flex shrink-0 items-center gap-1.5 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
             <StudioIcon name="info" size="xs" className="shrink-0" />
             <span className="truncate">跨项目搜索暂不可用，已切换为本地筛选</span>
@@ -957,8 +957,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         >
           {filtered.length === 0 ? (
             <div className="px-3 py-8 text-center space-y-1.5">
-              <div className="text-xs font-medium text-[var(--gs-text)]">没有匹配的结果</div>
-              <div className="text-[11px] text-[var(--gs-text-muted)]">
+              <div className="text-xs font-medium text-[var(--foreground,var(--gs-text))]">没有匹配的结果</div>
+              <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 尝试搜索项目名、工作项编号（如 WI-12）、报告、Wiki 或操作命令
               </div>
             </div>
@@ -966,7 +966,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             <div role="listbox" aria-label="快速跳转选项" className="flex flex-col gap-2">
               {grouped.map(([groupName, entries]) => (
                 <div key={groupName} className="flex flex-col gap-0.5 min-w-0">
-                  <div className="px-2.5 pt-1 text-[11px] font-medium text-[var(--gs-text-subtle)]">
+                  <div className="px-2.5 pt-1 text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {groupName}
                   </div>
                   {entries.map(({ item, flatIndex }) => {
@@ -985,37 +985,37 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         aria-selected={active}
                         onMouseEnter={() => setActiveIndex(flatIndex)}
                         onClick={item.onSelect}
-                        className={`flex min-h-[44px] sm:min-h-0 w-full min-w-0 max-w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
+                        className={`flex min-h-[44px] sm:min-h-0 w-full min-w-0 max-w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-[6px] px-2.5 py-2 text-left text-xs transition-colors ${
                           active
-                            ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text-strong)]"
-                            : "bg-transparent text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                            ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                            : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
                         <div className="flex w-full min-w-0 items-center gap-2">
                           <StudioIcon
                             name={item.icon}
                             size="sm"
-                            className="shrink-0 text-[var(--gs-text-muted)]"
+                            className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
                           />
                           {item.keyBadge ? (
-                            <span className="gs-v3-palette-chip shrink-0 font-mono">
+                            <kbd className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {renderHighlighted(item.keyBadge, query)}
-                            </span>
+                            </kbd>
                           ) : null}
                           <span className="min-w-0 flex-1 truncate font-medium">
                             {renderHighlighted(item.label, query)}
                           </span>
                           {item.projectBadge ? (
-                            <span className="gs-v3-palette-chip max-w-[110px] shrink-0 truncate">
+                            <span className="max-w-[110px] shrink-0 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {item.projectBadge}
                             </span>
                           ) : null}
                           {item.kindBadge ? (
-                            <span className="gs-v3-palette-chip gs-v3-palette-chip-muted shrink-0">
+                            <span className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                               {item.kindBadge}
                             </span>
                           ) : item.hint ? (
-                            <span className="max-w-[120px] shrink-0 truncate text-[11px] text-[var(--gs-text-subtle)]">
+                            <span className="max-w-[120px] shrink-0 truncate text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                               {renderHighlighted(item.hint, query)}
                             </span>
                           ) : null}
@@ -1034,7 +1034,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--gs-border)] pt-2 text-[11px] text-[var(--gs-text-subtle)]">
+        <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-t pt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
           <span className="hidden sm:inline font-mono">
             {`↑↓ 选择 · ↵ 打开 · ${formatModKey("Enter")} 右侧栏打开/主区打开 · Esc 关闭`}
           </span>

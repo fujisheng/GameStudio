@@ -14,9 +14,11 @@ import {
   formatTimeShort,
 } from "../lib/format";
 import { useStudio } from "../lib/store";
-import { useBackOverlay } from "../lib/back-overlay-registry";
+import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
+import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
 
@@ -59,16 +61,6 @@ export function LaunchWorkflowModal() {
     }
   }, [launchWorkflowModalState, projects, workflowTemplates]);
 
-  useBackOverlay(
-    launchWorkflowModalState.open,
-    () => setLaunchWorkflowModalState({ open: false }),
-    "launch-workflow-modal",
-  );
-
-  if (!launchWorkflowModalState.open) {
-    return null;
-  }
-
   const chosenTemplate = (workflowTemplates ?? []).find((t) => t.id === templateId);
 
   const handleLaunch = async (e: FormEvent) => {
@@ -106,32 +98,37 @@ export function LaunchWorkflowModal() {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="启动工作流流水线"
-      data-testid="launch-workflow-modal"
-      className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
-    >
-      <div className="gs-surface-elevated gs-modal-panel w-full lg:max-w-xl max-h-[92dvh] overflow-y-auto gs-scroll-pane rounded-t-2xl lg:rounded-2xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0">
-        <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
-        <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
-          <div className="flex items-center gap-2">
-            <StudioIcon name="play" size="md" className="text-[var(--gs-accent)]" />
-            <h2 className="text-sm font-bold text-[var(--gs-text)]">
-              启动游戏研发工作流
-            </h2>
-          </div>
-          <button
-            type="button"
+    <Dialog
+      open={launchWorkflowModalState.open}
+      onClose={() => setLaunchWorkflowModalState({ open: false })}
+      title="启动游戏研发工作流"
+      ariaLabel="启动工作流流水线"
+      testId="launch-workflow-modal"
+      size="lg"
+      footer={
+        <>
+          <Button
+            variant="ghost"
+            size="lg"
             onClick={() => setLaunchWorkflowModalState({ open: false })}
-            className="rounded-lg p-1.5 gs-text-muted hover:bg-[var(--gs-surface-subtle)]"
           >
-            <StudioIcon name="close" size="md" />
-          </button>
-        </div>
-
-        <form onSubmit={handleLaunch} noValidate className="p-5 space-y-4 text-xs">
+            取消
+          </Button>
+          <Button
+            type="submit"
+            form="launch-workflow-form"
+            variant="primary"
+            size="lg"
+            leadingIcon="play"
+            loading={launching}
+            testId="workflow-launch-submit-btn"
+          >
+            {launching ? "实例化并派发中..." : "立即启动流水线"}
+          </Button>
+        </>
+      }
+    >
+      <form id="launch-workflow-form" onSubmit={handleLaunch} noValidate className="space-y-4 text-xs">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <span className="text-[11px] gs-text-muted">目标项目 *</span>
@@ -176,18 +173,18 @@ export function LaunchWorkflowModal() {
           </div>
 
           {chosenTemplate && (
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-1.5">
-              <div className="text-[11px] gs-text-muted">
+            <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 space-y-1.5">
+              <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {chosenTemplate.description}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1">
                 {chosenTemplate.stages.map((st, idx) => (
-                  <div key={st.key} className="inline-flex items-center gap-1">
+                  <div key={st.key} className="inline-flex items-center gap-1.5">
                     {idx > 0 && <StudioIcon name="arrow-right" size="xs" className="gs-text-muted" />}
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]">
-                      {st.name}
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]">
+                      <span>{st.name}</span>
                       {st.requireGate && (
-                        <StudioIcon name="shield-check" size="xs" tone="warning" />
+                        <StatusDot tone="warning" size={5} label="需人工拍板" />
                       )}
                     </span>
                   </div>
@@ -204,7 +201,7 @@ export function LaunchWorkflowModal() {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="例如：新增冰霜减速防御塔系统"
-              className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] focus:border-[var(--gs-accent)] focus:outline-none"
+              className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))] focus:outline-none"
             />
           </label>
 
@@ -217,7 +214,7 @@ export function LaunchWorkflowModal() {
               value={goalMd}
               onChange={(e) => setGoalMd(e.target.value)}
               placeholder="描述你的目标、期望手感、数值或界面约束..."
-              className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] focus:border-[var(--gs-accent)] focus:outline-none"
+              className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))] focus:outline-none"
             />
           </label>
 
@@ -225,33 +222,13 @@ export function LaunchWorkflowModal() {
             <div
               role="alert"
               data-testid="workflow-launch-validation-error"
-              className="gs-callout gs-callout-danger rounded-lg px-3 py-2 gs-status-text-danger"
+              className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 gs-status-text-danger"
             >
               {errorMsg}
             </div>
           )}
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-[var(--gs-border)]">
-            <button
-              type="button"
-              onClick={() => setLaunchWorkflowModalState({ open: false })}
-              className="rounded-lg border border-[var(--gs-border)] px-4 py-2 text-[var(--gs-text-secondary)]"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              data-testid="workflow-launch-submit-btn"
-              disabled={launching}
-              className="inline-flex items-center gap-1.5 rounded-lg gs-btn-primary px-5 py-2 font-semibold disabled:opacity-50"
-            >
-              <StudioIcon name="play" size="sm" />
-              <span>{launching ? "实例化并派发中..." : "立即启动流水线"}</span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -444,15 +421,15 @@ export function WorkflowsView() {
         }
         actions={
           canManage ? (
-            <button
-              type="button"
-              data-testid="new-workflow-template-button"
+            <Button
+              variant="primary"
+              size="md"
+              leadingIcon="plus"
+              testId="new-workflow-template-button"
               onClick={() => openNewTemplate()}
-              className="inline-flex h-[28px] items-center gap-1 rounded-[7px] gs-btn-primary px-2.5 text-[12px] font-medium"
             >
-              <StudioIcon name="plus" size="xs" />
-              <span>新建模板</span>
-            </button>
+              新建模板
+            </Button>
           ) : undefined
         }
       />
@@ -476,45 +453,45 @@ export function WorkflowsView() {
           <div
             key={tpl.id}
             data-testid={`workflow-template-${tpl.slug}`}
-            className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 flex flex-col justify-between space-y-3"
+            className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 flex flex-col justify-between space-y-3"
           >
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span title={tpl.name} className="min-w-0 truncate text-sm font-semibold text-[var(--gs-text)]">
+                    <span title={tpl.name} className="min-w-0 truncate text-sm font-semibold text-[var(--foreground,var(--gs-text))]">
                       {tpl.name}
                     </span>
                     {tpl.isBuiltin && (
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px]">
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         内置推荐
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 text-xs gs-text-muted">
+                  <p className="mt-0.5 text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
                     {tpl.description}
                   </p>
                 </div>
               </div>
 
-              {/* 阶段流程图 */}
-              <div className="space-y-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
+              {/* 阶段流程图（平铺细线分隔，去嵌套框） */}
+              <div className="gs-hairline-t pt-2 divide-y divide-[var(--border,var(--gs-hairline))]">
                 {tpl.stages.map((st) => (
                   <div
                     key={st.key}
-                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                    className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-[11px]"
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-medium text-[var(--gs-text)]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-[var(--foreground,var(--gs-text))]">
                         {st.name}
                       </span>
                       {st.dependsOn.length > 0 && (
-                        <span className="text-[11px] gs-text-muted">
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           ← 依赖 {st.dependsOn.join(", ")}
                         </span>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       {(st.capabilityIds.length > 0
                         ? st.capabilityIds.map(
                             (id) =>
@@ -524,15 +501,15 @@ export function WorkflowsView() {
                       ).map((label) => (
                         <span
                           key={label}
-                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
+                          className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                         >
                           {label}
                         </span>
                       ))}
                       {st.requireGate && (
-                        <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[11px]">
-                          <StudioIcon name="shield-check" size="xs" />
-                          拍板点
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                          <StatusDot tone="warning" size={5} />
+                          <span>拍板点</span>
                         </span>
                       )}
                     </div>
@@ -625,56 +602,68 @@ export function WorkflowsView() {
               return (
                 <div
                   key={run.id}
-                  className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 flex items-center justify-between gap-3 text-xs"
+                  className="rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5 flex items-center justify-between gap-3 text-xs"
                 >
                   <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
                       <span
                         title={projName}
-                        className="gs-badge-clamp max-w-[160px] rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]"
+                        className="max-w-[160px] truncate text-[var(--muted-foreground,var(--gs-text-secondary))]"
                       >
                         {projName}
                       </span>
+                      <span className="opacity-45">·</span>
                       <span
-                        className={`px-1.5 py-0.5 text-[11px] ${
+                        className={`inline-flex items-center gap-1.5 font-medium ${
                           run.status === "active"
-                            ? "gs-badge gs-badge-success"
+                            ? "text-[var(--success,var(--gs-success))]"
                             : run.status === "failed"
-                              ? "gs-badge gs-badge-danger"
-                              : "gs-badge gs-badge-neutral"
+                              ? "text-[var(--destructive,var(--gs-danger))]"
+                              : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                         }`}
                       >
-                        {WORKFLOW_RUN_STATUS_LABELS[run.status]}
+                        <StatusDot
+                          tone={
+                            run.status === "active"
+                              ? "success"
+                              : run.status === "failed"
+                                ? "danger"
+                                : "neutral"
+                          }
+                          size={5}
+                        />
+                        <span>{WORKFLOW_RUN_STATUS_LABELS[run.status]}</span>
                       </span>
-                      <span className="text-[11px] gs-text-muted">
+                      <span className="opacity-45">·</span>
+                      <span className="text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                         {formatTimeShort(run.createdAt)}
                       </span>
                     </div>
-                    <div className="font-semibold text-[var(--gs-text)] truncate">
+                    <div className="font-semibold text-[var(--foreground,var(--gs-text))] truncate">
                       {run.title}
                     </div>
-                    <div className="text-[11px] gs-text-muted truncate">
+                    <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] truncate">
                       模板：{run.templateName}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => openTaskInspector(run.epicTaskId)}
-                      className="rounded-lg border border-[var(--gs-border)] px-2.5 py-1.5 text-[11px] text-[var(--gs-text)] hover:border-[var(--gs-accent)]"
                     >
                       详情
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
                       onClick={() => {
                         setSelectedProjectId(run.projectId);
                         setActiveTab("chat");
                       }}
-                      className="rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-accent)] hover:bg-[var(--gs-surface-hover)]"
                     >
                       打开项目
-                    </button>
+                    </Button>
                   </div>
                 </div>
               );
@@ -685,28 +674,29 @@ export function WorkflowsView() {
       )}
 
       {/* 可视化工作流编辑器弹窗 */}
-      {editorOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-end lg:items-center justify-center p-0 lg:p-4"
-        >
-          <div className="gs-surface-elevated gs-modal-panel w-full lg:max-w-3xl max-h-[92dvh] overflow-y-auto gs-scroll-pane rounded-t-2xl lg:rounded-2xl border pb-[calc(env(safe-area-inset-bottom,0px)+4px)] lg:pb-0">
-            <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mt-2.5 lg:hidden" />
-            <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
-              <h2 className="text-sm font-bold text-[var(--gs-text)]">
-                {editingTpl ? `编辑模板 · ${editingTpl.name}` : "自定义游戏研发工作流"}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setEditorOpen(false)}
-                className="rounded-lg p-1.5 gs-text-muted hover:bg-[var(--gs-surface-subtle)]"
-              >
-                <StudioIcon name="close" size="md" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTemplate} className="p-5 space-y-4 text-xs">
+      <Dialog
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        title={editingTpl ? `编辑模板 · ${editingTpl.name}` : "自定义游戏研发工作流"}
+        size="lg"
+        footer={
+          <>
+            <Button variant="ghost" size="lg" onClick={() => setEditorOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="workflow-template-editor-form"
+              variant="primary"
+              size="lg"
+              loading={saving}
+            >
+              {saving ? "保存中..." : "保存工作流模板"}
+            </Button>
+          </>
+        }
+      >
+        <form id="workflow-template-editor-form" onSubmit={handleSaveTemplate} className="space-y-4 text-xs">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1">
                   <span className="text-[11px] gs-text-muted">模板名称 *</span>
@@ -716,7 +706,7 @@ export function WorkflowsView() {
                     value={tplName}
                     onChange={(e) => setTplName(e.target.value)}
                     placeholder="例如：英雄制作与上线验收流"
-                    className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                    className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
                   />
                 </label>
                 <label className="space-y-1">
@@ -726,7 +716,7 @@ export function WorkflowsView() {
                     required
                     value={tplSlug}
                     onChange={(e) => setTplSlug(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 font-mono text-[var(--gs-text)]"
+                    className="gs-input w-full rounded-[7px] px-3 py-2 font-mono text-[var(--foreground,var(--gs-text))]"
                   />
                 </label>
               </div>
@@ -736,29 +726,29 @@ export function WorkflowsView() {
                   type="text"
                   value={tplDesc}
                   onChange={(e) => setTplDesc(e.target.value)}
-                  className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
+                  className="gs-input w-full rounded-[7px] px-3 py-2 text-[var(--foreground,var(--gs-text))]"
                 />
               </label>
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-[var(--gs-text)]">
+                  <span className="font-semibold text-[var(--foreground,var(--gs-text))]">
                     流水线阶段 ({stages.length})
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon="plus"
                     onClick={addStage}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] px-2.5 py-1 text-[11px] text-[var(--gs-accent)]"
                   >
-                    <StudioIcon name="plus" size="xs" />
-                    <span>加一个阶段</span>
-                  </button>
+                    加一个阶段
+                  </Button>
                 </div>
 
                 {stages.map((st, idx) => (
                   <div
                     key={st.key}
-                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 space-y-2.5"
+                    className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3 space-y-2.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="grid flex-1 gap-2 sm:grid-cols-3">
@@ -770,7 +760,7 @@ export function WorkflowsView() {
                             updateStage(idx, { name: e.target.value })
                           }
                           placeholder="阶段名称"
-                          className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[var(--gs-text)]"
+                          className="gs-input rounded-[7px] px-2.5 py-1.5 text-[var(--foreground,var(--gs-text))]"
                         />
                         <input
                           type="text"
@@ -780,7 +770,7 @@ export function WorkflowsView() {
                             updateStage(idx, { key: e.target.value })
                           }
                           placeholder="stage_key"
-                          className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 font-mono text-[var(--gs-text)]"
+                          className="gs-input rounded-[7px] px-2.5 py-1.5 font-mono text-[var(--foreground,var(--gs-text))]"
                         />
                         <StudioSelect
                           ariaLabel="阶段任务类型"
@@ -801,17 +791,17 @@ export function WorkflowsView() {
                         />
                       </div>
                       {stages.length > 1 && (
-                        <button
-                          type="button"
+                        <IconActionButton
+                          icon="trash"
+                          size="sm"
+                          tone="danger"
+                          label={`删除阶段 ${st.name}`}
                           onClick={() =>
                             setStages((prev) =>
                               prev.filter((_, i) => i !== idx),
                             )
                           }
-                          className="gs-btn-danger rounded-lg p-1.5"
-                        >
-                          <StudioIcon name="trash" size="sm" />
-                        </button>
+                        />
                       )}
                     </div>
 
@@ -824,14 +814,14 @@ export function WorkflowsView() {
                         })
                       }
                       placeholder="该阶段任务执行目标说明..."
-                      className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1.5 text-[var(--gs-text)]"
+                      className="gs-input w-full rounded-[7px] px-2.5 py-1.5 text-[var(--foreground,var(--gs-text))]"
                     />
 
                     <div>
-                      <div className="text-[11px] gs-text-muted mb-1">
+                      <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mb-1">
                         组合能力包（可多选，自动合成锁与规范）
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-1">
                         {skills.map((sk) => {
                           const active = st.capabilityIds.includes(sk.id);
                           return (
@@ -839,10 +829,10 @@ export function WorkflowsView() {
                               key={sk.id}
                               type="button"
                               onClick={() => toggleStageCap(idx, sk.id)}
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] border ${
+                              className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
                                 active
-                                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
-                                  : "border-[var(--gs-border)] gs-text-muted"
+                                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
+                                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                               }`}
                             >
                               {sk.name}
@@ -853,8 +843,8 @@ export function WorkflowsView() {
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] gs-text-muted">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           前置依赖:
                         </span>
                         {stages
@@ -866,10 +856,10 @@ export function WorkflowsView() {
                                 key={other.key}
                                 type="button"
                                 onClick={() => toggleStageDep(idx, other.key)}
-                                className={`rounded px-2 py-0.5 text-[11px] border ${
+                                className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
                                   dep
-                                    ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
-                                    : "border-[var(--gs-border)] gs-text-muted"
+                                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
+                                    : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                                 }`}
                               >
                                 {other.name}
@@ -879,7 +869,7 @@ export function WorkflowsView() {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--gs-text-secondary)] cursor-pointer">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] cursor-pointer">
                           <input
                             type="checkbox"
                             checked={st.requireGate}
@@ -918,31 +908,12 @@ export function WorkflowsView() {
               </div>
 
               {errorMsg && (
-                <div className="gs-callout gs-callout-danger rounded-lg px-3 py-2 gs-status-text-danger">
+                <div className="gs-callout gs-callout-danger rounded-[8px] px-3 py-2 gs-status-text-danger">
                   {errorMsg}
                 </div>
               )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--gs-border)]">
-                <button
-                  type="button"
-                  onClick={() => setEditorOpen(false)}
-                  className="rounded-lg border border-[var(--gs-border)] px-4 py-2 text-[var(--gs-text-secondary)]"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="rounded-lg gs-btn-primary px-5 py-2 font-semibold "
-                >
-                  {saving ? "保存中..." : "保存工作流模板"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+        </form>
+      </Dialog>
       </div>
     </div>
   );
