@@ -43,7 +43,7 @@ export function MessageQuoteList({
             data-testid={`message-quote-card-${quote.id}`}
             onClick={() => onJumpToSource?.(quote)}
             title={onJumpToSource ? "点击定位到被引用的原文位置" : undefined}
-            className="gs-quote-sent-card w-full text-left rounded-lg border py-1.5 pl-2.5 pr-2 transition flex flex-col items-stretch overflow-hidden gap-0.5 min-w-0"
+            className="w-full text-left rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] flex flex-col items-stretch overflow-hidden gap-0.5 min-w-0"
           >
             <div className="flex items-center justify-between gap-2 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -57,13 +57,12 @@ export function MessageQuoteList({
                   {headerText}
                 </span>
                 {intent !== "default" && (
-                  <span
-                    className={`gs-badge px-1.5 py-0 text-[11px] shrink-0 ${
-                      intent === "task" ? "gs-badge-warning" : "gs-badge-neutral"
-                    }`}
-                  >
-                    {intentMeta.label}
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
+                    <span className={`shrink-0 text-[11px] font-medium ${intent === "task" ? "text-[var(--warning,var(--gs-warning))]" : "text-[var(--muted-foreground,var(--gs-text-muted))]"}`}>
+                      {intentMeta.label}
+                    </span>
+                  </>
                 )}
               </div>
               {onJumpToSource && (

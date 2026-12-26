@@ -45,10 +45,10 @@ export function QuoteSourceBadge({
             ? "已加入当前待发送引用队列"
             : "点击跳转到引用此内容的后续消息"
         }
-        className={`gs-quote-source-badge inline-flex items-center gap-1 rounded-full border px-1.5 py-0 text-[11px] font-medium transition ${
+        className={`inline-flex h-[20px] items-center gap-1 rounded-[5px] px-1.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] ${
           summary.state === "draft"
-            ? "gs-quote-source-badge-draft"
-            : "gs-quote-source-badge-referenced"
+            ? "text-[var(--warning,var(--gs-warning))]"
+            : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
         }`}
       >
         <StudioIcon name="quote" size="xs" />

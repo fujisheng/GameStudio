@@ -555,7 +555,7 @@ export function MobileCommPage({
             </Suspense>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
-              <div className="space-y-1.5">
+              <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
                 {groupThreads.map((group) => (
                   <button
                     key={group.id}
@@ -565,7 +565,7 @@ export function MobileCommPage({
                       setCommSelection({ kind: "group", threadId: group.id });
                       setInDetail(true);
                     }}
-                    className="gs-ring-hairline flex min-h-[58px] w-full items-center gap-2.5 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="flex min-h-[58px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span
                       aria-hidden="true"

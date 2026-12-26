@@ -142,13 +142,13 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
     expect(violations).toEqual([]);
   });
 
-  it("replaces raw lightning emoji in ProjectDispatcherChatView decision avatar with StudioIcon and uses editorial cards", () => {
+  it("replaces raw lightning emoji in ProjectDispatcherChatView decision avatar with StudioIcon and uses flat borderless cards", () => {
     const chatSrc = fs.readFileSync(
       path.join(COMPONENTS_DIR, "ProjectDispatcherChatView.tsx"),
       "utf8",
     );
     expect(chatSrc).not.toContain(">\n                          ⚡\n");
-    expect(chatSrc).toContain("gs-editorial-card");
+    expect(chatSrc).not.toContain("gs-editorial-card");
     expect(chatSrc).toContain("gs-starter-card");
   });
 

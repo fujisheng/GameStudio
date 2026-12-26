@@ -217,10 +217,10 @@ export function ComposerAttachMenu({
           }
         }}
         title="添加图片、链接或调用能力指令"
-        className={`gs-icon-btn relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition disabled:opacity-40 ${
+        className={`gs-icon-btn relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] transition-colors disabled:opacity-40 ${
           menuOpen || slashOpen
-            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]"
-            : "border-transparent text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+            ? "bg-[var(--surface-selected,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text-strong))]"
+            : "text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
         }`}
       >
         <span
@@ -325,7 +325,7 @@ export function ComposerAttachMenu({
                     setLinkViewOpen(false);
                     setLinkError(null);
                   }}
-                  className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2.5 text-[11px] font-medium"
                 >
                   取消
                 </button>
@@ -333,7 +333,7 @@ export function ComposerAttachMenu({
                   type="button"
                   data-testid="dispatch-link-submit-btn"
                   onClick={handleSubmitLink}
-                  className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                  className="gs-btn-primary inline-flex h-[24px] items-center rounded-[6px] px-2.5 text-[11px] font-semibold"
                 >
                   添加
                 </button>
@@ -398,7 +398,7 @@ export function ComposerAttachMenu({
                       <StudioIcon name="sparkles" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                       <span className="truncate font-medium">能力指令</span>
                     </span>
-                    <kbd className="shrink-0 rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[11px] leading-none gs-text-muted">
+                    <kbd className="shrink-0 rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 font-mono text-[11px] leading-none text-[var(--muted-foreground,var(--gs-text-muted))]">
                       /
                     </kbd>
                   </button>

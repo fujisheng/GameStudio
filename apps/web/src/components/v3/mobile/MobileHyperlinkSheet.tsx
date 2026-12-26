@@ -809,7 +809,7 @@ export function MobileHyperlinkSheet({
                     setMoreMenuOpen(false);
                     setStackMenuOpen((prev) => !prev);
                   }}
-                  className="gs-mob-hyperlink-stack-pill tabular-nums"
+                  className="inline-flex h-[24px] shrink-0 items-center justify-center rounded-[6px] px-1.5 text-[11px] leading-[15px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                 >
                   ({stack.position}/{stack.depth})
                 </button>
@@ -1139,6 +1139,7 @@ export function MobileHyperlinkSheet({
                   <button
                     type="button"
                     data-testid="mobile-knowledge-doc-open-wiki"
+                    data-variant="primary"
                     onClick={() => {
                       studio.openKnowledgeDoc(
                         knowledgePayload.path!,

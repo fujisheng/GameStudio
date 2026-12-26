@@ -1057,7 +1057,7 @@ export function WorkerLiveChatPanel({
             {!hideHeaderContext && liveActivity && isRunning && liveHeadline && (
               <span
                 data-testid="worker-chat-live-phase"
-                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0 text-[11px] font-medium text-[var(--gs-text-secondary)] shrink-0 max-w-[160px]"
+                className="hidden sm:inline-flex overflow-hidden items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] shrink-0 max-w-[160px]"
               >
                 <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
                 <span className="min-w-0 truncate">{liveHeadline}</span>
@@ -1072,7 +1072,7 @@ export function WorkerLiveChatPanel({
                   type="button"
                   data-testid="worker-chat-expand-focused"
                   onClick={onExpandFocused}
-                  className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center rounded-[6px] px-2 text-[11px] font-medium"
                 >
                   聚焦对话
                 </button>
@@ -1083,7 +1083,7 @@ export function WorkerLiveChatPanel({
                   data-testid="worker-chat-open-canvas"
                   onClick={onOpenInCanvas}
                   title="在宽阔主画布中查看实时会话与步骤详情"
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]"
                 >
                   <StudioIcon name="maximize" size="xs" />
                   <span>主画布展开</span>
@@ -1165,7 +1165,7 @@ export function WorkerLiveChatPanel({
                         </button>
                         {expanded && (
                           <div
-                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable pl-3 border-l border-[var(--gs-hairline)] text-[13px] text-[var(--gs-text-secondary)] break-words ${
+                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[13px] text-[var(--foreground,var(--gs-text-secondary))] break-words ${
                               selectedCardId === entry.id ? "gs-quote-card-selected" : ""
                             }`}
                             data-quote-target-id={entry.id}

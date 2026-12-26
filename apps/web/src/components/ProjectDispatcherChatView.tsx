@@ -27,10 +27,7 @@ import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import {
-  CHAT_CANVAS_SCROLL_CLASS,
-  CHAT_LOAD_OLDER_PILL_CLASS,
-} from "../lib/chat-surface";
+import { CHAT_CANVAS_SCROLL_CLASS } from "../lib/chat-surface";
 import {
   appendPendingChatQuote,
   buildDispatchMessageQuote,
@@ -2680,14 +2677,14 @@ export function ProjectDispatcherChatView({
                       setMobileOutlineOpen((prev) => !prev);
                     }
                   }}
-                  className={`pointer-events-auto inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition ${
+                  className={`pointer-events-auto inline-flex h-[28px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium transition-colors ${
                     (
                       isDesktopViewport
                         ? desktopOutlineExpanded
                         : mobileOutlineOpen
                     )
-                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                      : "gs-surface border-[var(--gs-border)] gs-text-muted hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)]"
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text))]"
+                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
                   }`}
                 >
                   <StudioIcon
@@ -2734,7 +2731,7 @@ export function ProjectDispatcherChatView({
                         data-testid="chat-load-older-button"
                         disabled={loadingOlder}
                         onClick={() => void handleLoadOlder()}
-                        className={CHAT_LOAD_OLDER_PILL_CLASS}
+                        className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[6px] px-3 text-[11px] font-medium disabled:opacity-50"
                       >
                       {loadingOlder ? (
                         <StudioIcon name="loader" size="xs" spin />
@@ -2790,6 +2787,7 @@ export function ProjectDispatcherChatView({
                       <button
                         type="button"
                         data-testid="chat-empty-director-avatar"
+                        aria-label={`打开「${directorMember.displayName}」的档案与设置`}
                         title={`打开「${directorMember.displayName}」的档案与设置`}
                         onClick={() =>
                           openRightDockPane?.({
@@ -2822,7 +2820,7 @@ export function ProjectDispatcherChatView({
                           ? directorMember.displayName
                           : `「${activeProject.name}」总控`}
                       </h3>
-                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
+                      <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                         {directorMember
                           ? (directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")
                           : "项目总控"}
@@ -2863,7 +2861,7 @@ export function ProjectDispatcherChatView({
                               },
                             })
                           }
-                          className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-3 text-xs font-medium"
+                          className="gs-btn-ghost inline-flex h-[32px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-medium"
                         >
                           <StudioIcon name="sliders" size="xs" />
                           <span>设置人设与模型</span>
@@ -2873,7 +2871,7 @@ export function ProjectDispatcherChatView({
                         type="button"
                         data-testid="chat-empty-add-bot-btn"
                         onClick={() => setAddBotOpen(true)}
-                        className="gs-btn-ghost inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[var(--gs-border-strong)] px-3 text-xs font-medium"
+                        className="gs-btn-ghost inline-flex h-[32px] items-center gap-1.5 rounded-[7px] px-3 text-[12px] font-medium"
                       >
                         <StudioIcon name="plus" size="xs" />
                         <span>添加机器人</span>
@@ -2997,7 +2995,7 @@ export function ProjectDispatcherChatView({
                                 );
                               }
                             }}
-                            className="mb-1 inline-flex max-w-[86%] sm:max-w-[78%] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                            className="gs-btn-ghost mb-1 inline-flex max-w-[86%] sm:max-w-[78%] items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium"
                           >
                             <StudioIcon name="file-text" size="xs" className="shrink-0" />
                             <span className="truncate">
@@ -3227,10 +3225,10 @@ export function ProjectDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
                             isPending
-                              ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
-                              : "gs-surface-subtle border-[var(--gs-border)] gs-text-muted"
+                              ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
                           }`}
                         >
                           <StudioIcon
@@ -3256,23 +3254,24 @@ export function ProjectDispatcherChatView({
                               isCard: true,
                             })
                           }
-                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-[12px] p-4 ${
                             isPending
-                              ? "gs-editorial-card gs-editorial-card-warning"
-                              : "gs-surface-subtle border opacity-85"
+                              ? "bg-[var(--warning-soft,var(--gs-warning-soft))]"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] opacity-85"
                           } ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <span
-                              className={`text-xs font-semibold ${
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
                                 isPending
-                                  ? "gs-status-text-warning"
-                                  : "gs-text-muted"
+                                  ? "text-[var(--warning,var(--gs-warning))]"
+                                  : "text-[var(--muted-foreground,var(--gs-text-muted))]"
                               }`}
                             >
-                              {title}
+                              <StudioIcon name={isPending ? "alert-triangle" : "check-circle"} size="xs" className="shrink-0" />
+                              <span>{title}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {isResolved && (
@@ -3414,23 +3413,24 @@ export function ProjectDispatcherChatView({
                               isCard: true,
                             })
                           }
-                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-[12px] p-4 ${
                             anyFailed
-                              ? "gs-editorial-card gs-editorial-card-warning"
-                              : "gs-card border"
+                              ? "bg-[var(--warning-soft,var(--gs-warning-soft))]"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))]"
                           } ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
-                              className={`text-xs font-semibold ${
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
                                 anyFailed
-                                  ? "gs-status-text-warning"
-                                  : "text-[var(--gs-text-strong)]"
+                                  ? "text-[var(--warning,var(--gs-warning))]"
+                                  : "text-[var(--foreground,var(--gs-text-strong))]"
                               }`}
                             >
-                              {anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}
+                              <StudioIcon name={anyFailed ? "alert-triangle" : "check-circle"} size="xs" className="shrink-0" />
+                              <span>{anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                               <QuoteSourceBadge
@@ -3468,7 +3468,7 @@ export function ProjectDispatcherChatView({
                                   )
                                 }
                                 className={`${
-                                  previewUrl ? "gs-btn-ghost border" : "gs-btn-primary font-semibold"
+                                  previewUrl ? "gs-btn-ghost" : "gs-btn-primary font-semibold"
                                 } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition`}
                               >
                                 <StudioIcon name="file-text" size="xs" />
@@ -3549,7 +3549,7 @@ export function ProjectDispatcherChatView({
                         data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
-                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-danger-soft)] border border-[var(--gs-danger-border)] gs-status-text-danger">
+                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]">
                           <StudioIcon name="alert-triangle" size="sm" />
                         </div>
                         <div
@@ -3566,13 +3566,14 @@ export function ProjectDispatcherChatView({
                               isCard: true,
                             })
                           }
-                          className={`gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact gs-quote-card-selectable min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)] ${msgQuoteStateClass} ${
+                          className={`bg-[var(--destructive-soft,var(--gs-danger-soft))] gs-chat-prose-compact gs-quote-card-selectable min-w-0 flex-1 rounded-[12px] px-4 py-3 text-[var(--foreground,var(--gs-text))] ${msgQuoteStateClass} ${
                             selectedCardId === msg.id ? "gs-quote-card-selected" : ""
                           }`}
                         >
                           <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-semibold gs-status-text-danger">
-                              调度提示
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--destructive,var(--gs-danger))]">
+                              <StudioIcon name="alert-triangle" size="xs" className="shrink-0" />
+                              <span>调度提示</span>
                             </span>
                             <QuoteSourceBadge
                               targetId={msg.id}
@@ -3594,7 +3595,7 @@ export function ProjectDispatcherChatView({
                                   type="button"
                                   data-testid="error-open-model-settings-button"
                                   onClick={() => openSettings("models")}
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+                                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium text-[var(--foreground,var(--gs-text))]"
                                 >
                                   <StudioIcon name="sliders" size="xs" />
                                   <span>前往模型设置</span>
@@ -3650,26 +3651,27 @@ export function ProjectDispatcherChatView({
                         <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
                           <StudioIcon name="lightbulb" size="sm" weight="duotone" />
                         </div>
-                        <div className="min-w-0 flex-1 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-3 space-y-2">
+                        <div className="min-w-0 flex-1 rounded-[12px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-4 py-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <span className="text-[13px] font-semibold text-[var(--gs-text-strong)] truncate">
+                              <span className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))] truncate">
                                 {creativeCard.title}
                               </span>
-                              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] font-mono tabular-nums">
+                              <span className="text-[11px] font-mono text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                                 v{creativeCard.revision}
                               </span>
+                              <span aria-hidden="true" className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
                               {cardRevising ? (
-                                <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[11px]">
-                                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--success,var(--gs-success))]">
+                                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--success,var(--gs-success))] gs-dot-breathe" />
                                   <span>修订中</span>
                                 </span>
                               ) : cardConverted ? (
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px] tabular-nums">
+                                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                                   已定稿 · 已转 {creativeCard.expandedTicketIds.length} 个工单
                                 </span>
                               ) : (
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                                <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                                   创意报告待审阅
                                 </span>
                               )}
@@ -3713,9 +3715,9 @@ export function ProjectDispatcherChatView({
                                 }
                                 className={`${
                                   cardConverted
-                                    ? "gs-btn-ghost border"
+                                    ? "gs-btn-ghost"
                                     : "gs-btn-primary"
-                                } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
+                                } inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2.5 text-[11px] font-medium`}
                               >
                                 <StudioIcon name="file-text" size="xs" />
                                 <span>
@@ -3733,7 +3735,7 @@ export function ProjectDispatcherChatView({
                                       { mode: "fullpage", navigationMode: "drill" },
                                     )
                                   }
-                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+                                  className="gs-btn-ghost inline-flex h-[24px] items-center gap-1 rounded-[6px] px-2 text-[11px] font-medium"
                                 >
                                   <span>宽屏批注</span>
                                   <StudioIcon name="arrow-up-right" size="xs" />
@@ -3855,7 +3857,7 @@ export function ProjectDispatcherChatView({
                         )}
                         {isLegacyExploreMsg && (
                           <div className="mb-1 flex items-center justify-between gap-2">
-                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[11px]">
+                            <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                               历史创意讨论
                             </span>
                             <button
@@ -3911,7 +3913,7 @@ export function ProjectDispatcherChatView({
                     data-testid="chat-load-newer-button"
                     disabled={loadingNewer}
                     onClick={() => void handleLoadNewer()}
-                    className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] disabled:opacity-50 transition"
+                    className="gs-btn-ghost inline-flex h-[28px] items-center gap-1.5 rounded-[6px] px-3 text-[11px] font-medium disabled:opacity-50"
                   >
                     {loadingNewer ? (
                       <StudioIcon name="loader" size="xs" spin />
@@ -4257,7 +4259,7 @@ export function ProjectDispatcherChatView({
                               isCard: true,
                             })
                           }
-                          className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl bg-[var(--muted-fill,var(--gs-surface-subtle))] gs-ring-hairline px-3 py-1.5 text-[11px] gs-text-secondary gs-quote-card-selectable ${
+                          className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-1.5 text-[11px] gs-text-secondary gs-quote-card-selectable ${
                             planQuoteSummary.state === "draft"
                               ? "gs-quoted-target-draft"
                               : planQuoteSummary.state === "referenced"

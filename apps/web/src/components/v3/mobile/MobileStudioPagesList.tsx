@@ -1,7 +1,6 @@
 import { useOptionalStudio, type StudioTab } from "../../../lib/store";
 import { StudioIcon, type StudioIconName } from "../../icons";
-import { Badge } from "../../ui/Badge";
-import { Card } from "../../ui/Card";
+import { StatusDot } from "../../ui/StatusDot";
 
 export interface MobileStudioPagesListProps {
   onNavigate?: (tab: StudioTab) => void;
@@ -156,7 +155,7 @@ export function MobileStudioPagesList({
           <div className="px-1 text-[11px] font-semibold text-[var(--gs-text-muted)]">
             {group}
           </div>
-          <Card padding="none" className="overflow-hidden divide-y divide-[var(--gs-border)]">
+          <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
             {STUDIO_PAGE_ENTRIES.filter((entry) => entry.group === group).map((entry) => {
               const badge = badgeFor(entry.id);
               return (
@@ -188,16 +187,23 @@ export function MobileStudioPagesList({
                         className="gs-mob-other-dot"
                       />
                     ) : badge ? (
-                      <Badge tone={badge.tone} size="sm">
-                        {badge.text}
-                      </Badge>
+                      badge.tone === "success" ? (
+                        <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--success,var(--gs-success))] tabular-nums">
+                          <StatusDot tone="success" size={6} />
+                          <span>{badge.text}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                          {badge.text}
+                        </span>
+                      )
                     ) : null}
                     <StudioIcon name="chevron-right" size="sm" tone="muted" />
                   </span>
                 </button>
               );
             })}
-          </Card>
+          </div>
         </section>
       ))}
       </div>

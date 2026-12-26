@@ -3,7 +3,6 @@ import type { OrgMessage } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { splitDiffFilePath } from "../../../lib/report-diff-utils";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
@@ -235,7 +234,7 @@ export function OrgMessageCard({
                   批准合入
                 </Button>
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   testId={`org-msg-merge-discard-${message.id}`}
                   disabled={busyAction !== null}
@@ -246,9 +245,16 @@ export function OrgMessageCard({
                 </Button>
               </>
             ) : resolvedState ? (
-              <Badge tone={resolvedState === "approved" ? "success" : "neutral"} size="sm">
-                {resolvedState === "approved" ? "已批准合入" : "已退回修改"}
-              </Badge>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                  resolvedState === "approved"
+                    ? "text-[var(--success,var(--gs-success))]"
+                    : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                }`}
+              >
+                <StatusDot tone={resolvedState === "approved" ? "success" : "neutral"} size={6} />
+                <span>{resolvedState === "approved" ? "已批准合入" : "已退回修改"}</span>
+              </span>
             ) : null}
 
             {taskId && filePath ? (
@@ -285,7 +291,7 @@ export function OrgMessageCard({
           type="button"
           data-testid={`org-msg-work-item-${message.id}`}
           onClick={() => openWorkItem(workItemId)}
-          className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2.5 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+          className="flex min-h-[44px] w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--gs-text-strong)]">
@@ -312,7 +318,7 @@ export function OrgMessageCard({
           type="button"
           data-testid={`org-msg-report-card-${message.id}`}
           onClick={() => openReport(taskId)}
-          className="flex w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] border border-[var(--gs-border)] bg-[var(--gs-card,var(--gs-surface-elevated))] px-3 py-2 text-left transition-colors hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+          className="flex min-h-[44px] w-full max-w-[440px] items-center justify-between gap-3 rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <div className="min-w-0 flex-1">
             <div className="truncate text-[12px] font-medium text-[var(--gs-text-strong)]">
@@ -333,7 +339,7 @@ export function OrgMessageCard({
       {artifactObj ? (
         <div
           data-testid={`org-msg-artifact-${message.id}`}
-          className="flex max-w-[420px] items-center justify-between gap-2 rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] px-3 py-2 text-[11px]"
+          className="flex max-w-[420px] items-center justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2 text-[11px]"
         >
           <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text-secondary)]">
             <StatusDot tone="success" size={6} />
