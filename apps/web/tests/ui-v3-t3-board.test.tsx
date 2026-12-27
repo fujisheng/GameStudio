@@ -708,7 +708,7 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
 
     const css = fs.readFileSync(path.join(webSrc, "styles/v3/board.css"), "utf8");
     expect(css).toContain("@container (min-width: 1080px)");
-    expect(css).toContain("repeat(4, minmax(244px, 1fr)) minmax(196px, 212px)");
+    expect(css).not.toContain("data-done-folded");
     expect(css).toContain("repeat(5, minmax(244px, 1fr))");
     expect(css).not.toContain("@media (min-width: 1280px)");
   });

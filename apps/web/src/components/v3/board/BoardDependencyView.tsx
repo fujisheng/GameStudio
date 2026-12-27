@@ -11,6 +11,7 @@ import {
   type CriticalPathResult,
 } from "../../../lib/v3/critical-path";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
+import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -30,20 +31,72 @@ export interface BoardDependencyViewProps {
 }
 
 const NODE_W = 260;
-const NODE_H = 80;
+const NODE_H = 84;
 const ROW_GAP = 22;
 const PAD_X = 32;
-const PAD_Y = 24;
+const PAD_Y = 46;
 
 const STATUS_TONE: Record<string, StatusDotTone> = {
   planned: "neutral",
   in_progress: "info",
+  reviewing: "info",
   needs_you: "warning",
   blocked: "danger",
   waiting: "neutral",
   done: "success",
   canceled: "neutral",
 };
+
+const STATUS_LABELS: Record<string, string> = {
+  planned: "待办",
+  in_progress: "进行中",
+  reviewing: "验收中",
+  needs_you: "待拍板",
+  blocked: "阻塞",
+  waiting: "等待中",
+  done: "已完成",
+  canceled: "已取消",
+};
+
+const STATUS_TEXT_CLASS: Record<string, string> = {
+  planned: "text-[var(--muted-foreground,var(--gs-text-muted))]",
+  in_progress: "text-[var(--info,var(--gs-accent-text))]",
+  reviewing: "text-[var(--info,var(--gs-accent-text))]",
+  needs_you: "text-[var(--warning,var(--gs-warning))]",
+  blocked: "text-[var(--destructive,var(--gs-danger))]",
+  waiting: "text-[var(--muted-foreground,var(--gs-text-muted))]",
+  done: "text-[var(--muted-foreground,var(--gs-text-muted))]",
+  canceled: "text-[var(--faint-foreground,var(--gs-text-subtle))]",
+};
+
+function resolveNodeStatusKey(item: WorkItem): string {
+  const derived = deriveTaskLifecycleStage({
+    status: item.status,
+    lifecycleStage: item.lifecycleStage,
+    actualStartAt: item.actualStartAt,
+    archivedAt: item.archivedAt,
+    needsYouPayload: item.needsYouPayload,
+    linkedTickets: item.linkedTickets,
+    hasPlan: item.hasPlan,
+    explorePlanIds: item.explorePlanIds,
+    reportCount: item.reportCount,
+  });
+  if (derived.stage === "reviewing" && item.status === "in_progress") {
+    return "reviewing";
+  }
+  return item.status;
+}
+
+function isBlockingEdge(fromItem?: WorkItem, toItem?: WorkItem): boolean {
+  if (!fromItem || !toItem) return false;
+  if (fromItem.status === "done" || fromItem.status === "canceled") return false;
+  return (
+    fromItem.status === "blocked" ||
+    toItem.status === "blocked" ||
+    toItem.status === "waiting" ||
+    fromItem.status === "needs_you"
+  );
+}
 
 interface LayoutNode {
   item: WorkItem;
@@ -228,7 +281,7 @@ export function BoardDependencyView({
       colItems.forEach((item, idx) => rowIndexById.set(item.id, idx));
     }
 
-    const colGap = maxDepth <= 1 ? 148 : maxDepth === 2 ? 112 : 92;
+    const colGap = maxDepth <= 1 ? 156 : maxDepth === 2 ? 124 : 104;
     const dagHeight = maxRows * NODE_H + Math.max(0, maxRows - 1) * ROW_GAP;
     const dagContentW = (maxDepth + 1) * NODE_W + maxDepth * colGap;
     const colsPerRow = activeOrphans.length > 0 ? Math.min(3, Math.max(2, activeOrphans.length)) : 0;
@@ -307,10 +360,15 @@ export function BoardDependencyView({
     let bandY: number | null = null;
 
     if (activeOrphans.length > 0) {
+      const sortedOrphans = activeOrphans.slice().sort((a, b) => {
+        const aDone = a.status === "done" || a.status === "canceled" ? 1 : 0;
+        const bDone = b.status === "done" || b.status === "canceled" ? 1 : 0;
+        return aDone - bDone;
+      });
       const orphanOffsetX = Math.round((totalW - orphanContentW) / 2);
       bandY = maxDagBottom + 44;
-      const orphanStartY = bandY + 28;
-      activeOrphans.forEach((item, idx) => {
+      const orphanStartY = bandY + 38;
+      sortedOrphans.forEach((item, idx) => {
         const col = idx % colsPerRow;
         const row = Math.floor(idx / colsPerRow);
         const x = orphanOffsetX + col * (NODE_W + ROW_GAP);
@@ -359,29 +417,81 @@ export function BoardDependencyView({
     return (
       <div
         data-testid="board-dependency-view"
-        className="gs-v2-board-surface gs-squircle p-6"
+        className="flex min-h-0 flex-1 items-center justify-center bg-[var(--page-canvas,var(--gs-surface))] p-6"
       >
         <EmptyState
           size="sm"
-          icon="git-branch"
+          icon="network"
           title="暂无可展示的依赖节点"
-          description={blockedOnly ? "当前筛选下没有受阻或等待中的任务。" : "创建工作项并建立前后置依赖后，这里会自动高亮关键路径。"}
+          description={
+            blockedOnly
+              ? "当前筛选下没有受阻或等待中的任务。"
+              : "依赖视图用于梳理任务前后置关系、高亮关键路径与定位阻塞卡点。创建任务并建立依赖后自动生成。"
+          }
         />
       </div>
     );
   }
 
+  const hasZeroLinks = visibleDeps.length === 0 && !criticalState.cycleError;
+
+  const renderLegendItems = () => (
+    <>
+      {highlightCritical && criticalEdgeSet.size > 0 ? (
+        <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
+          <span className="inline-block h-[2px] w-3.5 rounded-full bg-[var(--brand,var(--gs-accent))]" />
+          <span>关键路径{criticalState.result ? ` ${criticalState.result.totalHours}h` : ""}</span>
+        </span>
+      ) : null}
+      <span
+        data-testid="dependency-legend-blocked"
+        className="inline-flex shrink-0 items-center gap-1.5"
+      >
+        <span
+          aria-hidden="true"
+          className="inline-block h-0 w-3.5 border-t-2 border-dashed border-[var(--destructive,var(--gs-danger))]"
+        />
+        <span>阻塞连线</span>
+      </span>
+      <span className="inline-flex shrink-0 items-center gap-1.5">
+        <span className="inline-block h-[1px] w-3.5 bg-[var(--muted-foreground,var(--gs-border-strong))]" />
+        <span>普通依赖</span>
+      </span>
+      <span
+        data-testid="dependency-legend-parallel"
+        className="inline-flex shrink-0 items-center gap-1.5"
+      >
+        <span
+          aria-hidden="true"
+          className="inline-block h-2 w-2 rounded-full border border-dashed border-[var(--muted-foreground,var(--gs-border-strong))]"
+        />
+        <span className="tabular-nums">
+          无前置可并行{isolatedItems.length > 0 ? ` (${isolatedItems.length})` : ""}
+        </span>
+      </span>
+    </>
+  );
+
   return (
-    <div data-testid="board-dependency-view" className="relative flex min-h-0 flex-1 flex-col gap-3">
+    <div
+      data-testid="board-dependency-view"
+      className="relative flex min-h-0 flex-1 flex-col bg-[var(--page-canvas,var(--gs-surface))]"
+    >
       {!hostedInPageHeader ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-3 px-4 py-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span
+              data-testid="dependency-purpose-hint"
+              className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            >
+              梳理任务前后置关系，一眼识别关键路径、阻塞卡点与可并行任务
+            </span>
             <button
               type="button"
               data-testid="dependency-critical-toggle"
               aria-pressed={highlightCritical}
               onClick={() => setHighlightCritical(!highlightCritical)}
-              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
+              className={`inline-flex h-[24px] items-center gap-1.5 rounded-[5px] border-0 px-2 text-[11px] font-medium transition-colors ${
                 highlightCritical
                   ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-text-strong))]"
                   : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
@@ -401,7 +511,7 @@ export function BoardDependencyView({
               data-testid="dependency-blocked-only-toggle"
               aria-pressed={blockedOnly}
               onClick={() => setBlockedOnly(!blockedOnly)}
-              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-medium transition-colors ${
+              className={`inline-flex h-[24px] items-center gap-1.5 rounded-[5px] border-0 px-2 text-[11px] font-medium transition-colors ${
                 blockedOnly
                   ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-text-strong))]"
                   : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
@@ -412,30 +522,17 @@ export function BoardDependencyView({
             </button>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            {highlightCritical && criticalEdgeSet.size > 0 ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-[2px] w-3 rounded-full bg-[var(--brand,var(--gs-accent))]" />
-                关键边
-              </span>
-            ) : null}
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-[1px] w-3 bg-[var(--faint-foreground,var(--gs-border-strong))]" />
-              普通依赖
-            </span>
-            <span data-testid="dependency-legend-blocked" className="inline-flex items-center gap-1.5">
-              <StatusDot tone="danger" size={6} />
-              阻塞
-            </span>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            {renderLegendItems()}
             {onAddDependency ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                leadingIcon="plus"
+              <button
+                type="button"
+                data-testid="dependency-add-btn"
                 onClick={() => setAdding((v) => !v)}
+                className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
-                新建依赖
-              </Button>
+                + 新建依赖
+              </button>
             ) : null}
           </div>
         </div>
@@ -445,7 +542,7 @@ export function BoardDependencyView({
         <div
           role="alert"
           data-testid="dependency-cycle-error"
-          className="flex items-start gap-2 rounded-lg border-0 bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--foreground,var(--gs-text-strong))]"
+          className="gs-hairline-b flex items-start gap-2 bg-[var(--destructive-soft,var(--gs-danger-soft))] px-4 py-2 text-[12px] text-[var(--foreground,var(--gs-text-strong))]"
         >
           <StatusDot tone="danger" size={7} className="mt-1.5 shrink-0" />
           <span>{criticalState.cycleError}</span>
@@ -453,7 +550,7 @@ export function BoardDependencyView({
       ) : null}
 
       {adding && onAddDependency ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-2.5 text-[12px]">
+        <div className="gs-hairline-b flex flex-wrap items-center gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_50%,var(--page-canvas,var(--gs-surface)))] px-4 py-2 text-[12px]">
           <div className="w-52">
             <StudioSelect
               value={upstreamId}
@@ -497,12 +594,37 @@ export function BoardDependencyView({
       {/* Mobile (<768px) vertical dependency chain */}
       <div
         data-testid="board-dependency-mobile-list"
-        className="space-y-2 md:hidden"
+        className="space-y-2 p-3 md:hidden"
       >
+        {hasZeroLinks ? (
+          <div
+            data-testid="dependency-mobile-no-links-empty"
+            className="gs-hairline-b pb-3"
+          >
+            <EmptyState
+              size="sm"
+              icon="network"
+              title="暂未建立任务前后置依赖"
+              description="依赖视图用于梳理先后顺序、高亮关键路径与定位阻塞卡点。添加依赖后即可生成依赖图。"
+              primaryAction={
+                onAddDependency
+                  ? {
+                      label: "新建依赖",
+                      icon: "plus",
+                      variant: "ghost",
+                      onClick: () => setAdding(true),
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        ) : null}
         {nodes.map(({ item, depth }) => {
           const isCritical = criticalNodeSet.has(item.id);
           const isBlocked = item.status === "blocked";
           const dur = resolveWorkItemDurationHours(item);
+          const statusKey = resolveNodeStatusKey(item);
+const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
           const upstreamIds = visibleDeps
             .filter((d) => d.itemId === item.id)
             .map((d) => {
@@ -527,18 +649,31 @@ export function BoardDependencyView({
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--gs-text-muted)]">
-                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                  <StatusDot
-                    tone={STATUS_TONE[item.status] ?? "neutral"}
-                    size={6}
-                    pulse={item.status === "in_progress"}
-                  />
-                  {formatWorkItemKey(item)}
-                  <span className="text-[11px] leading-[15px] text-[var(--gs-text-subtle)]">
-                    L{depth + 1}
-                  </span>
+                <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
+                  {item.status === "done" ? (
+                    <StudioIcon
+                      name="check-circle"
+                      size="xs"
+                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      aria-hidden
+                    />
+                  ) : (
+                    <StatusDot
+                      tone={STATUS_TONE[statusKey] ?? "neutral"}
+                      size={6}
+                      pulse={statusKey === "in_progress"}
+                    />
+                  )}
+                  <span>{formatWorkItemKey(item)}</span>
+                  <span aria-hidden="true" className="opacity-60">·</span>
+                  <span className={STATUS_TEXT_CLASS[statusKey] ?? ""}>{statusLabel}</span>
+                  {!hasZeroLinks && depth >= 0 ? (
+                    <span className="text-[11px] leading-[15px] text-[var(--gs-text-subtle)]">
+                      L{depth + 1}
+                    </span>
+                  ) : null}
                 </span>
-                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                <span className="inline-flex shrink-0 items-center gap-1.5 tabular-nums">
                   <span>{dur}h</span>
                   {isBlocked ? (
                     <span className="text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]">
@@ -560,7 +695,7 @@ export function BoardDependencyView({
                 {upstreamIds.length > 0 ? (
                   <span className="font-mono">前置: {upstreamIds.join(", ")}</span>
                 ) : (
-                  <span>起始节点</span>
+                  <span>无前置 · 可并行</span>
                 )}
               </div>
             </button>
@@ -568,178 +703,399 @@ export function BoardDependencyView({
         })}
       </div>
 
-      {/* Desktop horizontal DAG canvas */}
-      <div className="gs-v3-dep-canvas gs-squircle hidden flex-1 md:flex">
+      {/* Desktop full-bleed horizontal DAG canvas */}
+      <div className="gs-v3-dep-canvas hidden flex-1 md:flex">
         {hostedInPageHeader ? (
           <div
             data-testid="dependency-floating-legend"
-            className="gs-hairline-b flex h-10 shrink-0 items-center justify-between gap-3 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_45%,transparent)] px-3.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            className="gs-hairline-b flex min-h-[36px] shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_35%,var(--page-canvas,var(--gs-surface)))] px-4 py-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
-            <div className="flex items-center gap-4">
-              {highlightCritical && criticalEdgeSet.size > 0 ? (
-                <span className="inline-flex items-center gap-1.5 tabular-nums">
-                  <span className="inline-block h-[2px] w-3.5 rounded-full bg-[var(--brand,var(--gs-accent))]" />
-                  关键路径{criticalState.result ? ` ${criticalState.result.totalHours}h` : ""}
-                </span>
+            <span
+              data-testid="dependency-purpose-hint"
+              className="min-w-0 truncate"
+            >
+              梳理任务前后置关系，一眼识别关键路径、阻塞卡点与可并行任务
+            </span>
+            <div className="flex shrink-0 flex-wrap items-center gap-3.5">
+              {renderLegendItems()}
+              {onAddDependency ? (
+                <>
+                  <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border,var(--gs-border))]" />
+                  <button
+                    type="button"
+                    data-testid="dependency-add-btn"
+                    onClick={() => setAdding((v) => !v)}
+                    className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  >
+                    + 新建依赖
+                  </button>
+                </>
               ) : null}
-              <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block h-[1px] w-3.5 bg-[var(--muted-foreground,var(--gs-border-strong))]" />
-                普通依赖
-              </span>
-              <span data-testid="dependency-legend-blocked" className="inline-flex items-center gap-1.5">
-                <StatusDot tone="danger" size={6} />
-                阻塞
-              </span>
             </div>
-            {onAddDependency ? (
-              <div className="flex items-center gap-2">
-                <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border,var(--gs-border))]" />
-                <button
-                  type="button"
-                  onClick={() => setAdding((v) => !v)}
-                  className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                >
-                  + 新建依赖
-                </button>
-              </div>
-            ) : null}
           </div>
         ) : null}
-        <div className="flex flex-1 overflow-auto p-3">
-        <div className="relative m-auto shrink-0" style={{ width: `${width}px`, height: `${height}px` }}>
-          <svg
-            aria-hidden="true"
-            width={width}
-            height={height}
-            className="pointer-events-none absolute inset-0"
-          >
-            <defs>
-              <marker
-                id="dep-arrow-normal"
-                viewBox="0 0 8 8"
-                refX="7"
-                refY="4"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto"
+
+        {hasZeroLinks ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+            <div
+              data-testid="dependency-no-links-empty"
+              className="flex shrink-0 items-center justify-center px-6 py-8"
+            >
+              <EmptyState
+                size="sm"
+                icon="network"
+                title="暂未建立任务前后置依赖"
+                description="依赖视图用于梳理先后顺序、高亮关键路径与定位阻塞卡点。点击下方「新建依赖」或在任务详情中关联前置任务即可生成依赖图。"
+                primaryAction={
+                  onAddDependency
+                    ? {
+                        label: "新建依赖",
+                        icon: "plus",
+                        variant: "ghost",
+                        testId: "dependency-empty-add-btn",
+                        onClick: () => setAdding(true),
+                      }
+                    : undefined
+                }
+              />
+            </div>
+            <div className="gs-hairline-t flex-1 px-6 py-4">
+              <div
+                data-testid="dependency-parallel-band"
+                className="mb-3 flex flex-wrap items-center gap-2 text-[11px] leading-[15px]"
               >
-                <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-foreground, var(--gs-border-strong))" />
-              </marker>
-              <marker
-                id="dep-arrow-critical"
-                viewBox="0 0 8 8"
-                refX="7"
-                refY="4"
-                markerWidth="6"
-                markerHeight="6"
-                orient="auto"
+                <span className="font-semibold text-[var(--foreground,var(--gs-text-secondary))]">
+                  无前置 · 可并行支线 ({visibleItems.length})
+                </span>
+                <span className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  暂无前置依赖，可立即并行推进
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3">
+                {visibleItems.map((item) => {
+                  const isBlocked = item.status === "blocked";
+                  const dur = resolveWorkItemDurationHours(item);
+                  const statusKey = resolveNodeStatusKey(item);
+const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`dependency-node-${item.id}`}
+                      data-critical="false"
+                      data-blocked={isBlocked ? "true" : "false"}
+                      onClick={() => onOpenWorkItem(item.id)}
+                      className="gs-v3-dep-node gs-squircle !static !w-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                      style={{ minHeight: `${NODE_H}px` }}
+                    >
+                      <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
+                          {item.status === "done" ? (
+                            <StudioIcon
+                              name="check-circle"
+                              size="xs"
+                              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                              aria-hidden
+                            />
+                          ) : (
+                            <StatusDot
+                              tone={STATUS_TONE[statusKey] ?? "neutral"}
+                              size={6}
+                              pulse={statusKey === "in_progress"}
+                            />
+                          )}
+                          <span>{formatWorkItemKey(item)}</span>
+                          <span aria-hidden="true" className="opacity-60">·</span>
+                          <span className={`font-sans ${STATUS_TEXT_CLASS[statusKey] ?? ""}`}>
+                            {statusLabel}
+                          </span>
+                        </span>
+                        <span className="shrink-0 tabular-nums">{dur}h</span>
+                      </div>
+                      <div
+                        title={item.title}
+                        className="w-full truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]"
+                      >
+                        {item.title}
+                      </div>
+                      <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                        <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                        {isBlocked ? (
+                          <span className="shrink-0 font-medium text-[var(--destructive,var(--gs-danger))]">
+                            阻塞
+                          </span>
+                        ) : null}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1 overflow-auto px-4 py-3">
+            <div className="relative m-auto shrink-0" style={{ width: `${width}px`, height: `${height}px` }}>
+              {connectedItems.length > 0 ? (
+                <div
+                  data-testid="dependency-chain-band"
+                  style={{ left: PAD_X, top: 12, right: PAD_X }}
+                  className="pointer-events-none absolute flex items-center gap-2 text-[11px] leading-[15px]"
+                >
+                  <span className="font-semibold text-[var(--foreground,var(--gs-text-secondary))]">
+                    前后置依赖链
+                  </span>
+                  <span className="tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                    {connectedItems.length} 项任务 · {visibleDeps.length} 条依赖
+                  </span>
+                </div>
+              ) : null}
+
+              <svg
+                aria-hidden="true"
+                width={width}
+                height={height}
+                className="pointer-events-none absolute inset-0"
               >
-                <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--brand, var(--gs-accent))" />
-              </marker>
-            </defs>
-            {visibleDeps
-              .slice()
-              .sort((a, b) => {
-                const aCrit = criticalEdgeSet.has(`${a.dependsOnItemId}->${a.itemId}`) ? 1 : 0;
-                const bCrit = criticalEdgeSet.has(`${b.dependsOnItemId}->${b.itemId}`) ? 1 : 0;
-                return aCrit - bCrit;
-              })
-              .map((dep) => {
-                const from = nodePosById.get(dep.dependsOnItemId);
-                const to = nodePosById.get(dep.itemId);
-                if (!from || !to) return null;
-                const x1 = from.x + NODE_W;
-                const y1 = from.y + NODE_H / 2;
-                const x2 = to.x - 3;
-                const y2 = to.y + NODE_H / 2;
-                const cOffset = Math.max(36, Math.abs(x2 - x1) * 0.45);
-                const isCritical = criticalEdgeSet.has(`${dep.dependsOnItemId}->${dep.itemId}`);
+                <defs>
+                  <marker
+                    id="dep-arrow-normal"
+                    viewBox="0 0 8 8"
+                    refX="6"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--muted-foreground, var(--gs-border-strong))" />
+                  </marker>
+                  <marker
+                    id="dep-arrow-critical"
+                    viewBox="0 0 8 8"
+                    refX="6"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--brand, var(--gs-accent))" />
+                  </marker>
+                  <marker
+                    id="dep-arrow-blocked"
+                    viewBox="0 0 8 8"
+                    refX="6"
+                    refY="4"
+                    markerWidth="7"
+                    markerHeight="7"
+                    orient="auto"
+                  >
+                    <path d="M 0 1 L 7 4 L 0 7 z" fill="var(--destructive, var(--gs-danger))" />
+                  </marker>
+                </defs>
+                {(() => {
+                  const sortedDeps = visibleDeps.slice().sort((a, b) => {
+                    const aEdge = `${a.dependsOnItemId}->${a.itemId}`;
+                    const bEdge = `${b.dependsOnItemId}->${b.itemId}`;
+                    const aBlock = isBlockingEdge(
+                      nodePosById.get(a.dependsOnItemId)?.item,
+                      nodePosById.get(a.itemId)?.item,
+                    )
+                      ? 2
+                      : criticalEdgeSet.has(aEdge)
+                        ? 1
+                        : 0;
+                    const bBlock = isBlockingEdge(
+                      nodePosById.get(b.dependsOnItemId)?.item,
+                      nodePosById.get(b.itemId)?.item,
+                    )
+                      ? 2
+                      : criticalEdgeSet.has(bEdge)
+                        ? 1
+                        : 0;
+                    return aBlock - bBlock;
+                  });
+                  const edgePaths = sortedDeps.map((dep) => {
+                    const from = nodePosById.get(dep.dependsOnItemId);
+                    const to = nodePosById.get(dep.itemId);
+                    if (!from || !to) return null;
+                    const x1 = from.x + NODE_W;
+                    const y1 = from.y + NODE_H / 2;
+                    const x2 = to.x - 1;
+                    const y2 = to.y + NODE_H / 2;
+                    const cOffset = Math.max(36, Math.abs(x2 - x1) * 0.45);
+                    const edgeKey = `${dep.dependsOnItemId}->${dep.itemId}`;
+                    const isCritical = criticalEdgeSet.has(edgeKey);
+                    const isBlocked = isBlockingEdge(from.item, to.item);
+                    const strokeColor = isBlocked
+                      ? "var(--destructive, var(--gs-danger))"
+                      : isCritical
+                        ? "var(--brand, var(--gs-accent))"
+                        : "var(--muted-foreground, var(--gs-border-strong))";
+                    const marker = isBlocked
+                      ? "url(#dep-arrow-blocked)"
+                      : isCritical
+                        ? "url(#dep-arrow-critical)"
+                        : "url(#dep-arrow-normal)";
+                    return (
+                      <g key={edgeKey}>
+                        <path
+                          d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
+                          fill="none"
+                          stroke={strokeColor}
+                          strokeOpacity={isBlocked || isCritical ? 1 : 0.55}
+                          strokeWidth={isBlocked || isCritical ? 2 : 1.25}
+                          strokeDasharray={isBlocked ? "5 3" : undefined}
+                          markerEnd={marker}
+                          data-critical={isCritical ? "true" : "false"}
+                          data-blocked-edge={isBlocked ? "true" : "false"}
+                        />
+                        <circle cx={x1} cy={y1} r={2.5} fill={strokeColor} />
+                      </g>
+                    );
+                  });
+                  const blockedLabels = sortedDeps.map((dep) => {
+                    const from = nodePosById.get(dep.dependsOnItemId);
+                    const to = nodePosById.get(dep.itemId);
+                    if (!from || !to || !isBlockingEdge(from.item, to.item)) return null;
+                    const x1 = from.x + NODE_W;
+                    const y1 = from.y + NODE_H / 2;
+                    const x2 = to.x - 1;
+                    const y2 = to.y + NODE_H / 2;
+                    const mx = Math.round((x1 + x2) / 2);
+                    const my = Math.round((y1 + y2) / 2);
+                    return (
+                      <g
+                        key={`lbl-${dep.dependsOnItemId}->${dep.itemId}`}
+                        data-testid={`dependency-edge-blocked-label-${dep.dependsOnItemId}-${dep.itemId}`}
+                      >
+                        <rect
+                          x={mx - 19}
+                          y={my - 9}
+                          width={38}
+                          height={18}
+                          rx={4}
+                          fill="var(--page-canvas, var(--gs-surface))"
+                          stroke="var(--destructive, var(--gs-danger))"
+                          strokeOpacity={0.5}
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={mx}
+                          y={my + 4}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fontWeight="600"
+                          fill="var(--destructive, var(--gs-danger))"
+                        >
+                          阻塞
+                        </text>
+                      </g>
+                    );
+                  });
+                  return (
+                    <>
+                      {edgePaths}
+                      {blockedLabels}
+                    </>
+                  );
+                })()}
+              </svg>
+
+              {isolatedBandY !== null ? (() => {
+                const parallelNodes = nodes.filter((n) => n.depth === -1);
+                const parallelDone = parallelNodes.filter(
+                  (n) => n.item.status === "done" || n.item.status === "canceled",
+                ).length;
+                const parallelOpen = parallelNodes.length - parallelDone;
                 return (
-                  <g key={`${dep.dependsOnItemId}->${dep.itemId}`}>
-                    <path
-                      d={`M ${x1} ${y1} C ${x1 + cOffset} ${y1}, ${x2 - cOffset} ${y2}, ${x2} ${y2}`}
-                      fill="none"
-                      stroke={
-                        isCritical
-                          ? "var(--brand, var(--gs-accent))"
-                          : "var(--muted-foreground, var(--gs-border-strong))"
-                      }
-                      strokeOpacity={isCritical ? 1 : 0.55}
-                      strokeWidth={isCritical ? 2 : 1.25}
-                      markerEnd={
-                        isCritical ? "url(#dep-arrow-critical)" : "url(#dep-arrow-normal)"
-                      }
-                      data-critical={isCritical ? "true" : "false"}
-                    />
-                    <circle
-                      cx={x1}
-                      cy={y1}
-                      r={2.5}
-                      fill={
-                        isCritical
-                          ? "var(--brand, var(--gs-accent))"
-                          : "var(--muted-foreground, var(--gs-border-strong))"
-                      }
-                    />
-                  </g>
+                  <div
+                    data-testid="dependency-parallel-band"
+                    style={{ left: PAD_X, top: isolatedBandY, right: PAD_X }}
+                    className="gs-hairline-t pointer-events-none absolute flex items-center gap-2 pt-2.5 text-[11px] leading-[15px]"
+                  >
+                    <span className="font-semibold text-[var(--foreground,var(--gs-text-secondary))]">
+                      无前置 · 可并行支线 ({parallelNodes.length})
+                    </span>
+                    <span className="text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      {parallelDone > 0
+                        ? `${parallelOpen} 项可并行推进 · ${parallelDone} 项已完成`
+                        : "暂无前置依赖，可立即并行推进"}
+                    </span>
+                  </div>
+                );
+              })() : null}
+
+              {nodes.map(({ item, x, y }) => {
+                const isCritical = criticalNodeSet.has(item.id);
+                const isBlocked = item.status === "blocked";
+                const dur = resolveWorkItemDurationHours(item);
+                const statusKey = resolveNodeStatusKey(item);
+const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-testid={`dependency-node-${item.id}`}
+                    data-critical={isCritical ? "true" : "false"}
+                    data-blocked={isBlocked ? "true" : "false"}
+                    onClick={() => onOpenWorkItem(item.id)}
+                    className="gs-v3-dep-node gs-squircle outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                    style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-mono tabular-nums">
+                        {item.status === "done" ? (
+                          <StudioIcon
+                            name="check-circle"
+                            size="xs"
+                            className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                            aria-hidden
+                          />
+                        ) : (
+                          <StatusDot
+                            tone={STATUS_TONE[statusKey] ?? "neutral"}
+                            size={6}
+                            pulse={statusKey === "in_progress"}
+                          />
+                        )}
+                        <span className="shrink-0">{formatWorkItemKey(item)}</span>
+                        <span aria-hidden="true" className="shrink-0 opacity-60">·</span>
+                        <span className={`truncate font-sans ${STATUS_TEXT_CLASS[statusKey] ?? ""}`}>
+                          {statusLabel}
+                        </span>
+                      </span>
+                      <span className="shrink-0 tabular-nums">{dur}h</span>
+                    </div>
+                    <div
+                      title={item.title}
+                      className="w-full truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]"
+                    >
+                      {item.title}
+                    </div>
+                    <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                      <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5">
+                        {isBlocked ? (
+                          <span className="font-medium text-[var(--destructive,var(--gs-danger))]">阻塞</span>
+                        ) : null}
+                        {isCritical ? (
+                          <span
+                            className={
+                              isBlocked
+                                ? "rounded-[4px] bg-[var(--page-canvas,var(--gs-surface))]/85 px-1 font-medium text-[var(--foreground,var(--gs-text-strong))]"
+                                : "font-medium text-[var(--brand,var(--gs-accent-text))]"
+                            }
+                          >
+                            关键路径
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  </button>
                 );
               })}
-          </svg>
-
-          {isolatedBandY !== null ? (
-            <div
-              style={{ left: PAD_X, top: isolatedBandY, right: PAD_X }}
-              className="gs-hairline-t pointer-events-none absolute pt-2 text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
-            >
-              独立工作项 ({nodes.filter((n) => n.depth === -1).length})
             </div>
-          ) : null}
-
-          {nodes.map(({ item, x, y }) => {
-            const isCritical = criticalNodeSet.has(item.id);
-            const isBlocked = item.status === "blocked";
-            const dur = resolveWorkItemDurationHours(item);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`dependency-node-${item.id}`}
-                data-critical={isCritical ? "true" : "false"}
-                data-blocked={isBlocked ? "true" : "false"}
-                onClick={() => onOpenWorkItem(item.id)}
-                className="gs-v3-dep-node gs-squircle outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
-                style={{ left: `${x}px`, top: `${y}px`, height: `${NODE_H}px` }}
-              >
-                <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                    <StatusDot
-                      tone={STATUS_TONE[item.status] ?? "neutral"}
-                      size={6}
-                      pulse={item.status === "in_progress"}
-                    />
-                    {formatWorkItemKey(item)}
-                  </span>
-                  <span className="tabular-nums">{dur}h</span>
-                </div>
-                <div className="w-full truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
-                  {item.title}
-                </div>
-                <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
-                  <span className="inline-flex shrink-0 items-center gap-1.5">
-                    {isBlocked ? (
-                      <span className="font-medium text-[var(--destructive,var(--gs-danger))]">阻塞</span>
-                    ) : null}
-                    {isCritical ? (
-                      <span className="font-medium text-[var(--brand,var(--gs-accent-text))]">关键</span>
-                    ) : null}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

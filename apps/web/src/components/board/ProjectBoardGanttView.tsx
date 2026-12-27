@@ -141,17 +141,24 @@ export function ProjectBoardGanttView({
   } | null>(null);
 
   useEffect(() => {
-    const onResize = () => {
+    const syncSize = () => {
       setIsMobile(window.innerWidth < 768);
       if (rightScrollRef.current) {
         setViewportH(rightScrollRef.current.clientHeight || 480);
         setViewportW(rightScrollRef.current.clientWidth || 720);
       }
     };
-    onResize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    syncSize();
+    window.addEventListener("resize", syncSize);
+    const el = rightScrollRef.current;
+    const ro =
+      el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncSize) : null;
+    if (el && ro) ro.observe(el);
+    return () => {
+      window.removeEventListener("resize", syncSize);
+      ro?.disconnect();
+    };
+  }, [isMobile, loading, timeline]);
 
   const scheduledRows = timeline?.rows ?? [];
   const unscheduledRows = timeline?.unscheduledRows ?? [];
@@ -372,7 +379,7 @@ export function ProjectBoardGanttView({
 
   if (loading && !timeline) {
     return (
-      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-8 text-center text-[12px] leading-4 text-[var(--gs-text-muted)]">
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-[var(--page-canvas,var(--gs-surface))] p-8 text-center text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
         加载时间线中…
       </div>
     );
@@ -382,18 +389,18 @@ export function ProjectBoardGanttView({
   if (isMobile) {
     const buckets = bucketTimelineRowsForAgenda(scheduledRows, unscheduledRows, nowMs);
     return (
-      <div className="space-y-3" data-testid="gantt-mobile-agenda">
+      <div className="space-y-3 p-3" data-testid="gantt-mobile-agenda">
         {buckets.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--gs-border)] p-6 text-center text-[12px] leading-4 text-[var(--gs-text-muted)]">
+          <div className="py-10 text-center text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             暂无排期任务。
           </div>
         ) : (
           buckets.map((bucket) => (
             <section
               key={bucket.key}
-              className="gs-v2-board-surface gs-squircle p-3"
+              className="gs-hairline-b pb-3 last:border-b-0"
             >
-              <h4 className="mb-2 text-[12px] font-semibold leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <h4 className="mb-1.5 text-[12px] font-semibold leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                 {bucket.label} ({bucket.rows.length})
               </h4>
               <div className="divide-y divide-[var(--border,var(--gs-border))]">
@@ -426,56 +433,16 @@ export function ProjectBoardGanttView({
   }
 
   const todayX = timeToGanttX(nowMs, rangeStartAt, pxPerDay);
+  const showUnscheduledTray = unscheduledRows.length > 0 || trayOpen;
 
   return (
     <div
-      className="gs-v2-board-surface gs-squircle relative flex flex-col overflow-hidden"
+      className="gs-board-gantt-fullbleed relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       data-testid="board-gantt-view"
     >
-      {/* Toolbar: dedicated 36px strip when hosted in v3 PageHeader (zero collision with week ticks) */}
-      {hostedInPageHeader ? (
-        <div className="gs-hairline-b flex h-9 shrink-0 items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_45%,transparent)] px-3">
-          <div className="flex min-w-0 items-center gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            <span className="truncate tabular-nums">
-              {scheduledRows.length} 项已排期
-              {links.length > 0 ? ` · ${links.length} 条依赖` : ""}
-            </span>
-          </div>
-          <div
-            data-testid="gantt-floating-microbar"
-            className="inline-flex h-[28px] shrink-0 items-center gap-0.5 rounded-[6px] text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
-          >
-            <div role="tablist" aria-label="甘特缩放" className="inline-flex items-center gap-0.5">
-              {ZOOM_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={zoom === opt.value}
-                  data-active={zoom === opt.value ? "true" : "false"}
-                  onClick={() => setZoom(opt.value)}
-                  className={`inline-flex h-[24px] items-center rounded-[5px] border-0 px-2 text-[11px] font-medium leading-[15px] transition-colors ${
-                    zoom === opt.value
-                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <span aria-hidden="true" className="mx-1 h-3 w-px bg-[var(--border,var(--gs-border))]" />
-            <button
-              type="button"
-              onClick={handleJumpToday}
-              className="inline-flex h-[24px] items-center rounded-[5px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              今日
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_55%,transparent)] px-3 py-2">
+      {/* Standalone toolbar only (hosted mode merges zoom/today directly into the top header edge) */}
+      {!hostedInPageHeader ? (
+        <div className="gs-hairline-b flex flex-wrap items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-1.5">
           <div className="flex items-center gap-2">
             <QuietTabs
               variant="underline"
@@ -491,9 +458,9 @@ export function ProjectBoardGanttView({
             <button
               type="button"
               onClick={handleJumpToday}
-              className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              className="gs-gantt-today-btn"
             >
-              今日
+              今天
             </button>
             <div className="w-28">
               <StudioSelect
@@ -506,7 +473,7 @@ export function ProjectBoardGanttView({
           </div>
 
           <div className="flex items-center gap-3 text-[11px] text-[var(--gs-text-secondary)]">
-            <label className="inline-flex items-center gap-1 cursor-pointer">
+            <label className="inline-flex cursor-pointer items-center gap-1">
               <input
                 type="checkbox"
                 checked={showDeps}
@@ -514,7 +481,7 @@ export function ProjectBoardGanttView({
               />
               依赖连线
             </label>
-            <label className="inline-flex items-center gap-1 cursor-pointer">
+            <label className="inline-flex cursor-pointer items-center gap-1">
               <input
                 type="checkbox"
                 checked={cascadeDownstream}
@@ -524,20 +491,55 @@ export function ProjectBoardGanttView({
             </label>
           </div>
         </div>
-      )}
+      ) : null}
 
       {dragError && (
-        <div className="border-b border-[var(--gs-border)] bg-[var(--gs-danger-soft)] px-3 py-1.5 text-[12px] leading-4 text-[var(--gs-danger)]">
+        <div className="gs-hairline-b bg-[var(--gs-danger-soft)] px-4 py-1.5 text-[12px] leading-4 text-[var(--gs-danger)]">
           {dragError}
         </div>
       )}
 
-      {/* Split frozen left tree + right SVG/bars canvas */}
-      <div className="flex max-h-[600px] min-h-[320px]">
+      {/* Full-bleed split frozen left task rail + right SVG/bars timeline canvas */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left frozen tree */}
-        <div className="gs-hairline-r flex w-[240px] shrink-0 flex-col bg-[var(--page-canvas,var(--gs-surface))]">
-          <div className="gs-hairline-b flex h-9 shrink-0 items-center bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] px-3 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            任务 ({scheduledRows.length})
+        <div className="gs-hairline-r gs-gantt-left-rail flex flex-col bg-[var(--page-canvas,var(--gs-surface))]">
+          <div className="gs-hairline-b flex h-10 shrink-0 items-center justify-between gap-1.5 bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_35%,var(--page-canvas,var(--gs-surface)))] px-3 text-[11px] leading-[15px]">
+            <div className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <span className="truncate">任务</span>
+              <span className="shrink-0 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                {scheduledRows.length}
+              </span>
+            </div>
+            {hostedInPageHeader ? (
+              <div
+                data-testid="gantt-floating-microbar"
+                className="gs-gantt-edge-controls"
+              >
+                <div role="tablist" aria-label="甘特缩放" className="inline-flex items-center gap-0.5">
+                  {ZOOM_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={zoom === opt.value}
+                      data-active={zoom === opt.value ? "true" : "false"}
+                      onClick={() => setZoom(opt.value)}
+                      className="gs-gantt-zoom-btn"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--border,var(--gs-border))]" />
+                <button
+                  type="button"
+                  onClick={handleJumpToday}
+                  className="gs-gantt-today-btn"
+                >
+                  今天
+                </button>
+              </div>
+            ) : null}
           </div>
           <div
             ref={leftScrollRef}
@@ -609,16 +611,16 @@ export function ProjectBoardGanttView({
         <div
           ref={rightScrollRef}
           onScroll={(e) => syncRightScroll(e.currentTarget)}
-          className="relative flex-1 overflow-auto"
+          className="relative flex-1 overflow-auto bg-[var(--page-canvas,var(--gs-surface))]"
         >
-          <div style={{ width: canvasWidth, position: "relative" }}>
-            {/* Tick header */}
-            <div className="gs-hairline-b sticky top-0 z-10 flex h-9 items-center bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_60%,transparent)] relative">
+          <div style={{ width: canvasWidth, position: "relative" }} className="min-h-full">
+            {/* Tick header (40px: top lane for date ticks, bottom lane for 今天 pill — zero collision or overhang) */}
+            <div className="gs-hairline-b sticky top-0 z-10 flex h-10 items-start overflow-hidden bg-[color-mix(in_oklab,var(--muted-fill,var(--gs-surface-subtle))_35%,var(--page-canvas,var(--gs-surface)))]">
               {ticks.map((t) => (
                 <div
                   key={t.key}
                   style={{ left: t.x, width: t.width }}
-                  className={`absolute bottom-0 top-0 flex items-center border-r border-[var(--border,var(--gs-border))] px-1.5 text-[11px] leading-[15px] tabular-nums ${
+                  className={`absolute bottom-0 top-0 flex items-start border-r border-[var(--border,var(--gs-border))] px-1.5 pt-1 text-[11px] leading-[15px] tabular-nums ${
                     t.isMajor
                       ? "font-medium text-[var(--foreground,var(--gs-text-secondary))]"
                       : "text-[var(--muted-foreground,var(--gs-text-muted))]"
@@ -630,13 +632,21 @@ export function ProjectBoardGanttView({
               {todayX >= 0 && todayX <= canvasWidth && (
                 <span
                   aria-hidden="true"
-                  style={{ left: todayX }}
-                  className="pointer-events-none absolute bottom-0 -translate-x-1/2 rounded-t-[4px] bg-[var(--brand,var(--gs-accent))] px-1.5 py-0.5 text-[11px] font-medium leading-none text-[var(--primary-foreground,var(--gs-surface))]"
+                  style={{ left: Math.max(18, Math.min(canvasWidth - 18, todayX)) }}
+                  className="pointer-events-none absolute bottom-[3px] z-[2] inline-flex h-[16px] -translate-x-1/2 items-center rounded-[4px] bg-[var(--brand,var(--gs-accent))] px-1.5 text-[11px] font-medium leading-none text-[var(--primary-foreground,var(--gs-surface))]"
                 >
-                  今日
+                  今天
                 </span>
               )}
             </div>
+
+            {scheduledRows.length === 0 ? (
+              <div className="flex min-h-[240px] items-center justify-center px-6 py-12 text-center text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {unscheduledRows.length > 0
+                  ? "暂无已排期任务，可在下方未排期列表中快速排期。"
+                  : "暂无排期任务。"}
+              </div>
+            ) : null}
 
             {/* Bars + SVG dependency layer */}
             <div style={{ height: virtual.totalHeight, position: "relative" }}>
@@ -707,7 +717,7 @@ export function ProjectBoardGanttView({
                             ? "color-mix(in oklab, var(--destructive, var(--gs-danger)) 65%, var(--muted-foreground, var(--gs-border-strong)))"
                             : "var(--muted-foreground, var(--gs-border-strong))"
                         }
-                        strokeOpacity={link.violated ? 0.65 : 0.45}
+                        strokeOpacity={link.violated ? 0.65 : 0.35}
                         strokeWidth={link.violated ? 1.25 : 1}
                         strokeDasharray={link.violated ? "4 2" : undefined}
                         markerEnd={
@@ -888,7 +898,7 @@ export function ProjectBoardGanttView({
                           </div>
                           {!labelInside ? (
                             <span
-                              style={{ left: geom.x + dragOffsetX + barW + 8, top: 12 }}
+                              style={{ left: geom.x + dragOffsetX + barW + 14, top: 12 }}
                               className={`pointer-events-none absolute z-[3] whitespace-nowrap rounded bg-[var(--surface,var(--gs-surface))]/90 px-1 text-[11px] font-medium leading-[16px] ${
                                 isDone
                                   ? "text-[var(--muted-foreground,var(--gs-text-muted))]"
@@ -908,13 +918,14 @@ export function ProjectBoardGanttView({
         </div>
       </div>
 
-      {/* Collapsible bottom unscheduled tray (OD-4) */}
-      <div className="border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]">
+      {/* Collapsible bottom unscheduled tray (hidden when 0 unscheduled) */}
+      {showUnscheduledTray ? (
+      <div className="gs-hairline-t shrink-0 bg-[var(--page-canvas,var(--gs-surface))]">
         <button
           type="button"
           data-testid="gantt-unscheduled-tray-toggle"
           onClick={() => setTrayOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-3 py-2 text-[12px] leading-4 text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+          className="flex h-9 w-full items-center justify-between border-0 bg-transparent px-4 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
         >
           <span>未排期任务 ({unscheduledRows.length})</span>
           <StudioIcon
@@ -923,21 +934,21 @@ export function ProjectBoardGanttView({
           />
         </button>
         {trayOpen && (
-          <div className="max-h-40 overflow-y-auto border-t border-[var(--gs-border)] divide-y divide-[var(--gs-border)]">
+          <div className="gs-hairline-t max-h-40 divide-y divide-[var(--border,var(--gs-border))] overflow-y-auto">
             {unscheduledRows.length === 0 ? (
-              <div className="px-3 py-2 text-[12px] leading-4 text-[var(--gs-text-muted)]">
+              <div className="px-4 py-2 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 所有任务均已排期。
               </div>
             ) : (
               unscheduledRows.map((row) => (
                 <div
                   key={row.id}
-                  className="flex items-center justify-between gap-3 px-3 py-1.5 text-[12px] leading-4"
+                  className="flex items-center justify-between gap-3 px-4 py-1.5 text-[12px] leading-4"
                 >
                   <button
                     type="button"
                     onClick={() => onOpenWorkItem(row.id)}
-                    className="truncate text-[var(--gs-text)] hover:text-[var(--gs-accent)]"
+                    className="truncate border-0 bg-transparent p-0 text-left text-[var(--foreground,var(--gs-text))] hover:text-[var(--brand,var(--gs-accent))]"
                   >
                     {row.number ? `WI-${row.number} ` : ""}
                     {row.title}
@@ -945,7 +956,7 @@ export function ProjectBoardGanttView({
                   <button
                     type="button"
                     onClick={() => handleQuickScheduleToday(row)}
-                    className="shrink-0 inline-flex h-[24px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="inline-flex h-[24px] shrink-0 items-center rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     设为今日起 (+1天)
                   </button>
@@ -955,12 +966,13 @@ export function ProjectBoardGanttView({
           </div>
         )}
       </div>
+      ) : null}
 
       {/* Undo toast */}
       {undoEntry && (
         <div
           data-testid="gantt-undo-toast"
-          className="flex items-center justify-between gap-3 border-t border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[12px] leading-4"
+          className="gs-hairline-t flex shrink-0 items-center justify-between gap-3 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-4 py-2 text-[12px] leading-4"
         >
           <span className="text-[var(--gs-text)]">{undoEntry.label}</span>
           <div className="flex items-center gap-2">

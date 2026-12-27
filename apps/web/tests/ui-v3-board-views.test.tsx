@@ -165,40 +165,51 @@ describe("ui-v3 board views", () => {
     expect(screen.queryByTestId("kanban-column-needs_you")).toBeNull();
   });
 
-  it("renders ProjectBoardListView with 7 ordered columns, responsive @container rules, and unified done check icon", () => {
+  it("renders ProjectBoardListView as a full-bleed grouped Linear table with 7 ordered columns, row navigation, responsive @container rules, and unified done check icon", () => {
+    const onOpen = vi.fn();
     const { container } = render(
       <ProjectBoardListView
         items={[
-          makeItem({ id: "w-1", number: 42, title: "Boss 三阶段血条优化", phaseName: "M2 核心战斗闭环" }),
+          makeItem({ id: "w-1", number: 42, title: "Boss 三阶段血条优化", phaseName: "M2 核心战斗闭环", status: "in_progress", childCount: 3 }),
           makeItem({ id: "w-2", number: 43, title: "音效回归", status: "done", progressPct: 100 }),
         ]}
         projectMembers={MEMBERS}
         searchQuery="Boss"
-        onOpen={vi.fn()}
+        onOpen={onOpen}
         onClaim={vi.fn()}
         onStatusChange={vi.fn()}
       />,
     );
     const listWrap = screen.getByTestId("board-list-view");
     expect(listWrap.className).toContain("gs-board-list-wrap");
+    expect(listWrap.className).toContain("gs-board-list-fullbleed");
+    expect(listWrap.className).not.toContain("gs-v2-board-surface");
     const table = container.querySelector("table")!;
     expect(table.className).not.toContain("min-w-[740px]");
     const headerEls = screen.getAllByRole("columnheader");
     expect(headerEls.map((th) => th.textContent?.trim())).toEqual([
       "编号",
-      "标题",
-      "状态",
+      "任务标题",
       "优先级",
-      "执行人",
-      "截止日期",
-      "进度",
+      "负责人",
+      "子单/进度",
+      "截止日",
+      "操作/快速状态",
     ]);
-    expect(headerEls[1]!.className).toContain("min-w-[160px]");
+    expect(headerEls[1]!.className).toContain("min-w-[220px]");
     expect(headerEls[5]!.className).toContain("gs-bl-col-due");
+    // Only non-empty groups render (executing + completed; reviewing & backlog omitted)
+    expect(screen.getByTestId("board-list-group-executing")).toBeTruthy();
+    expect(screen.getByTestId("board-list-group-completed")).toBeTruthy();
+    expect(screen.queryByTestId("board-list-group-reviewing")).toBeNull();
+    expect(screen.queryByTestId("board-list-group-backlog")).toBeNull();
+    expect(screen.getByText("3 子单")).toBeTruthy();
     expect(container.querySelector(".gs-bl-phase-tag")?.textContent).toContain("M2 核心战斗闭环");
     expect(container.querySelector(".gs-dot-success")).toBeNull();
     expect(container.querySelector('svg[data-studio-icon="check-circle"]')).not.toBeNull();
     expect(screen.getByTestId("search-highlight").textContent).toBe("Boss");
+    fireEvent.click(screen.getByTestId("board-list-row-w-1"));
+    expect(onOpen).toHaveBeenCalledWith("w-1");
 
     const boardCss = fs.readFileSync(
       path.resolve(__dirname, "../src/styles/v3/board.css"),
@@ -259,6 +270,7 @@ describe("ui-v3 board views", () => {
       { dependsOnItemId: "p1", itemId: "c2", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
       { dependsOnItemId: "p2", itemId: "c3", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
       { dependsOnItemId: "p2", itemId: "c4", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
+      { dependsOnItemId: "blk", itemId: "c1", depType: "finish_to_start", lagHours: 0, createdAt: NOW },
     ];
     const { container, rerender: rerenderRich } = render(
       <BoardDependencyView
@@ -273,9 +285,13 @@ describe("ui-v3 board views", () => {
     const criticalPaths = container.querySelectorAll('svg path[data-critical="true"]');
     expect(criticalPaths.length).toBeGreaterThan(0);
     const legend = screen.getByTestId("dependency-floating-legend");
+    expect(screen.getByTestId("dependency-purpose-hint").textContent).toContain("梳理任务前后置关系");
     expect(legend.textContent).toContain("12h");
     expect(legend.textContent).not.toContain("168h");
     expect(screen.getByTestId("dependency-legend-blocked").textContent).toContain("阻塞");
+    expect(screen.getByTestId("dependency-legend-parallel").textContent).toContain("无前置可并行");
+    expect(screen.getByTestId("dependency-edge-blocked-label-blk-c1").textContent).toContain("阻塞");
+    expect(screen.getByTestId("dependency-parallel-band").textContent).toContain("无前置 · 可并行支线");
     const blkNode = screen.getByTestId("dependency-node-blk");
     expect(blkNode.getAttribute("data-blocked")).toBe("true");
     expect(blkNode.textContent).toContain("阻塞");
@@ -283,6 +299,19 @@ describe("ui-v3 board views", () => {
     const topOf = (id: string) => parseFloat(screen.getByTestId(`dependency-node-${id}`).style.top);
     expect(Math.abs(topOf("p1") - (topOf("c1") + topOf("c2")) / 2)).toBeLessThanOrEqual(2);
     expect(Math.abs(topOf("p2") - (topOf("c3") + topOf("c4")) / 2)).toBeLessThanOrEqual(2);
+
+    // Zero dependencies shows restrained purpose empty state + parallel branch cards
+    rerenderRich(
+      <BoardDependencyView
+        items={items}
+        dependencies={[]}
+        hostedInPageHeader
+        onOpenWorkItem={onOpen}
+        onAddDependency={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("dependency-no-links-empty")).toBeTruthy();
+    expect(screen.getByTestId("dependency-parallel-band").textContent).toContain("无前置 · 可并行支线 (3)");
 
     rerenderRich(
       <BoardDependencyView

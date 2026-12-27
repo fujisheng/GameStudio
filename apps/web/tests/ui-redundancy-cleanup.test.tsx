@@ -382,15 +382,12 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(workersPanel).getByText("当前执行中的 Worker")).toBeInTheDocument();
     expect(within(workersPanel).queryByText(/当前执行中的 Worker（/)).toBeNull();
 
-    // Folded done summary does not repeat the done count (10) in both its heading and expand button
+    // Completed column shows top 5 newest items directly + frameless expand-more button with remaining count
     const doneCol = screen.getByTestId("kanban-column-completed");
-    const folded = within(doneCol).getByTestId("kanban-done-folded-summary");
-    expect(within(folded).queryByText(/已收纳 10 项/)).toBeNull();
-    expect(within(folded).getByTestId("kanban-done-expand-button")).toHaveTextContent(
-      "展开全部",
-    );
-    expect(within(folded).getByTestId("kanban-done-expand-button")).not.toHaveTextContent(
-      "(10)",
+    expect(within(doneCol).queryByTestId("kanban-done-folded-summary")).toBeNull();
+    expect(within(doneCol).getAllByTestId(/^kanban-job-card-/).length).toBe(5);
+    expect(within(doneCol).getByTestId("kanban-done-expand-button")).toHaveTextContent(
+      "展开查看更多（还有 5 项）",
     );
   });
 

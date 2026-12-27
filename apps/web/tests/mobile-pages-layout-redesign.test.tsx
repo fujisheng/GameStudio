@@ -582,11 +582,11 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
 
     expect(within(board).getByTestId("kanban-mobile-more-actions")).toBeInTheDocument();
 
-    // Empty lanes (backlog, reviewing, completed) hidden on mobile when totalCount > 0 and lane filter is 'all'
+    // Empty active lanes hidden on mobile when totalCount > 0 and lane filter is 'all'; zero-done column is omitted entirely
     expect(within(board).getByTestId("kanban-column-executing").className).not.toContain("hidden md:flex");
     expect(within(board).getByTestId("kanban-column-backlog").className).toContain("hidden md:flex");
     expect(within(board).getByTestId("kanban-column-reviewing").className).toContain("hidden md:flex");
-    expect(within(board).getByTestId("kanban-column-completed").className).toContain("hidden md:flex");
+    expect(within(board).queryByTestId("kanban-column-completed")).toBeNull();
   });
 
   it("4. ProjectCapabilitiesView: hides list header when entering reader pane, prevents input zoom, and moves detail actions to overflow menu", async () => {

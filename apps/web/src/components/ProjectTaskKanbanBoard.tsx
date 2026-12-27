@@ -77,7 +77,6 @@ import {
 import { TASK_STATUS_LABELS } from "../lib/format";
 import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
 import {
-  DONE_AUTO_COLLAPSE_THRESHOLD,
   DONE_VIRTUALIZE_THRESHOLD,
   buildVirtualDoneRows,
   formatRelativeTimeZh,
@@ -90,7 +89,19 @@ import {
 
 type KanbanColumnKey = KanbanLifecycleColumnKey;
 type BoardQuickFilter = "all" | "active" | "stale";
-const DONE_COLLAPSE_COUNT = 6;
+const DONE_PREVIEW_LIMIT = 5;
+
+function getWorkItemRecency(item: WorkItem): number {
+  return item.completedAt ?? item.updatedAt ?? item.createdAt ?? 0;
+}
+
+function getJobRecency(job: WorkerJob): number {
+  return job.finishedAt ?? job.updatedAt ?? job.createdAt ?? 0;
+}
+
+function getDagTaskRecency(task: Task): number {
+  return task.updatedAt ?? task.createdAt ?? 0;
+}
 
 export interface BoardDeleteOptions {
   mode: TaskBoardDeleteMode;
@@ -549,10 +560,8 @@ export function ProjectTaskKanbanBoard({
   >("all");
   const [mobileToolbarOpen, setMobileToolbarOpen] = useState(false);
 
-  // 已完成区折叠与分组控制
-  const [doneExpandedOverride, setDoneExpandedOverride] = useState<
-    boolean | null
-  >(null);
+  // 已完成列默认展示前 5 项，支持展开查看更多与收起
+  const [doneExpanded, setDoneExpanded] = useState(false);
   const [collapsedDoneBuckets, setCollapsedDoneBuckets] = useState<
     Record<string, boolean>
   >({});
@@ -889,6 +898,7 @@ export function ProjectTaskKanbanBoard({
     map.backlog = sortLifecycleColumnWorkItems(map.backlog, linkedJobsByWorkItemId);
     map.executing = sortLifecycleColumnWorkItems(map.executing, linkedJobsByWorkItemId);
     map.reviewing = sortLifecycleColumnWorkItems(map.reviewing, linkedJobsByWorkItemId);
+    map.completed.sort((a, b) => getWorkItemRecency(b) - getWorkItemRecency(a));
     return map;
   }, [filteredWorkItems, linkedJobsByWorkItemId]);
 
@@ -1065,6 +1075,8 @@ export function ProjectTaskKanbanBoard({
       if (diff !== 0) return diff;
       return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
     });
+    map.completed.jobs.sort((a, b) => getJobRecency(b) - getJobRecency(a));
+    map.completed.dagTasks.sort((a, b) => getDagTaskRecency(b) - getDagTaskRecency(a));
 
     return map;
   }, [visibleJobs, visibleDagTasks, jobStalenessMap]);
@@ -1126,14 +1138,8 @@ export function ProjectTaskKanbanBoard({
   );
 
   const visibleDoneCount = doneEntries.length;
-  const shouldAutoFoldDone = visibleDoneCount > DONE_AUTO_COLLAPSE_THRESHOLD;
-  // 搜索时自动展开匹配项，保证“找得到”；否则遵循手动开关或超阈值默认收纳
-  const isDoneExpanded =
-    trimmedSearch.length > 0
-      ? true
-      : doneExpandedOverride !== null
-        ? doneExpandedOverride
-        : !shouldAutoFoldDone;
+  // 搜索时自动展开匹配项，保证“找得到”；默认展示前 5 项，可手动展开/收起
+  const isDoneExpanded = trimmedSearch.length > 0 || doneExpanded;
 
   const useDoneVirtualList =
     isDoneExpanded && visibleDoneCount > DONE_VIRTUALIZE_THRESHOLD;
@@ -1162,7 +1168,7 @@ export function ProjectTaskKanbanBoard({
 
   const { scrollRef: featherDoneScrollRef } = useScrollFeather(doneViewportRef, [
     visibleVirtualRows.length,
-    doneExpandedOverride,
+    doneExpanded,
   ]);
 
   useEffect(() => {
@@ -1807,10 +1813,18 @@ export function ProjectTaskKanbanBoard({
   const runningPct = totalCount > 0 ? (runningCount / totalCount) * 100 : 0;
   const attentionPct = totalCount > 0 ? (attentionCount / totalCount) * 100 : 0;
 
+  const isFullBleedHosted =
+    hostedInPageHeader &&
+    (viewMode === "list" || viewMode === "gantt" || viewMode === "dep_graph");
+
   return (
     <div
       data-testid="project-task-kanban-board"
-      className="gs-kanban-container relative w-full min-w-0 space-y-3 pb-6"
+      className={
+        isFullBleedHosted
+          ? "gs-kanban-container relative flex min-h-0 w-full min-w-0 flex-1 flex-col"
+          : "gs-kanban-container relative w-full min-w-0 space-y-3 pb-6"
+      }
     >
       {/* Standalone toolbar only: when hostedInPageHeader === true, all controls live in the single 48px PageHeader */}
       {!hostedInPageHeader ? (
@@ -2602,6 +2616,9 @@ export function ProjectTaskKanbanBoard({
           onOpenReport={onOpenWorkItemReport}
           onClaim={(item) => void handleClaimWorkItem(item)}
           onStatusChange={(item, next) => void handleWorkItemStatusChange(item, next)}
+          onStageChange={(item, nextStatus, nextStage) =>
+            void handleWorkItemStageChange(item, nextStatus, nextStage)
+          }
         />
       ) : orgBoardEnabled && viewMode === "gantt" && projectId ? (
         <Suspense fallback={<div className="flex-1 min-h-[240px]" aria-busy="true" />}>
@@ -2712,7 +2729,26 @@ export function ProjectTaskKanbanBoard({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col space-y-3">
-          {/* 移动端专属水平状态筛选条（独立模式保留；嵌入 ProjectBoardHome 时由顶栏筛选浮层承担以维持 <=2 层顶栏） */}
+          {(() => {
+            const completedTotalCount =
+              grouped.completed.jobs.length +
+              grouped.completed.dagTasks.length +
+              groupedWorkItems.completed.length;
+            const visibleColumns =
+              completedTotalCount > 0
+                ? COLUMNS
+                : COLUMNS.filter((col) => col.key !== "completed");
+            const effectiveMobileLane: "all" | KanbanColumnKey =
+              mobileLaneFilter === "completed" && completedTotalCount === 0
+                ? "all"
+                : mobileLaneFilter;
+            const allActiveColsEmpty =
+              grouped.backlog.jobs.length + grouped.backlog.dagTasks.length + groupedWorkItems.backlog.length === 0 &&
+              grouped.executing.jobs.length + grouped.executing.dagTasks.length + groupedWorkItems.executing.length === 0 &&
+              grouped.reviewing.jobs.length + grouped.reviewing.dagTasks.length + groupedWorkItems.reviewing.length === 0 &&
+              completedTotalCount > 0;
+            return (
+          <>
           {!hostedInPageHeader && (
             <QuietTabs
               variant="underline"
@@ -2720,25 +2756,26 @@ export function ProjectTaskKanbanBoard({
               testId="kanban-mobile-lane-filter"
               ariaLabel="移动端看板状态筛选"
               className="overflow-x-auto pb-0.5 md:hidden"
-              value={mobileLaneFilter}
+              value={effectiveMobileLane}
               onChange={setMobileLaneFilter}
               items={[
                 { value: "all", label: "全部", count: totalCount, testId: "kanban-mobile-lane-all" },
                 { value: "backlog", label: "待办", count: queuedCount, testId: "kanban-mobile-lane-backlog" },
                 { value: "executing", label: "进行中", count: runningCount, testId: "kanban-mobile-lane-executing" },
                 { value: "reviewing", label: "验收中", count: reviewingCount, testId: "kanban-mobile-lane-reviewing" },
-                { value: "completed", label: "已完成", count: doneCount, testId: "kanban-mobile-lane-completed" },
+                ...(completedTotalCount > 0
+                  ? [
+                      {
+                        value: "completed" as const,
+                        label: "已完成",
+                        count: completedTotalCount,
+                        testId: "kanban-mobile-lane-completed",
+                      },
+                    ]
+                  : []),
               ]}
             />
           )}
-
-          {(() => {
-            const allActiveColsEmpty =
-              grouped.backlog.jobs.length + grouped.backlog.dagTasks.length + groupedWorkItems.backlog.length === 0 &&
-              grouped.executing.jobs.length + grouped.executing.dagTasks.length + groupedWorkItems.executing.length === 0 &&
-              grouped.reviewing.jobs.length + grouped.reviewing.dagTasks.length + groupedWorkItems.reviewing.length === 0 &&
-              grouped.completed.jobs.length + grouped.completed.dagTasks.length + groupedWorkItems.completed.length > 0;
-            return (
           <div
             ref={kanbanScrollWrapRef}
             data-can-scroll-left={kanbanScrollEdges.left ? "true" : "false"}
@@ -2748,12 +2785,11 @@ export function ProjectTaskKanbanBoard({
           <div
             ref={kanbanScrollRef}
             onScroll={syncKanbanScrollEdges}
-            data-kanban-cols="4"
+            data-kanban-cols={completedTotalCount > 0 ? "4" : "3"}
             data-all-completed={allActiveColsEmpty ? "true" : "false"}
-            data-done-folded={!isDoneExpanded ? "true" : "false"}
             className="gs-v2-board-scroll"
           >
-          {COLUMNS.map((col) => {
+          {visibleColumns.map((col) => {
             const colWorkItems = groupedWorkItems[col.key];
             const colJobs = grouped[col.key].jobs;
             const colDagTasks = grouped[col.key].dagTasks;
@@ -2762,13 +2798,27 @@ export function ProjectTaskKanbanBoard({
             const isCompactEmptyCol = !isDoneCol && colCount === 0 && allActiveColsEmpty;
             const isExpandedDoneCol = isDoneCol && allActiveColsEmpty;
             const hiddenOnMobile =
-              mobileLaneFilter !== "all"
-                ? mobileLaneFilter !== col.key
+              effectiveMobileLane !== "all"
+                ? effectiveMobileLane !== col.key
                 : colCount === 0 && totalCount > 0;
-            const foldedHiddenCount = Math.max(
-              0,
-              colCount - Math.min(DONE_COLLAPSE_COUNT, colWorkItems.length),
-            );
+            const shouldSliceDone = isDoneCol && !isDoneExpanded && colCount > DONE_PREVIEW_LIMIT;
+            const foldedHiddenCount = shouldSliceDone ? colCount - DONE_PREVIEW_LIMIT : 0;
+            const donePreviewEntries = shouldSliceDone
+              ? [
+                  ...colWorkItems.map((wi) => ({
+                    kind: "work_item" as const,
+                    ts: getWorkItemRecency(wi),
+                    wi,
+                  })),
+                  ...doneEntries.map((entry) => ({
+                    kind: "done_entry" as const,
+                    ts: entry.timestamp,
+                    entry,
+                  })),
+                ]
+                  .sort((a, b) => b.ts - a.ts)
+                  .slice(0, DONE_PREVIEW_LIMIT)
+              : [];
 
             return (
               <section
@@ -2856,27 +2906,6 @@ export function ProjectTaskKanbanBoard({
                         <StudioIcon name="plus" size="xs" />
                       </button>
                     )}
-
-                    {isDoneCol && colCount > 0 && (
-                      <button
-                        type="button"
-                        data-testid="kanban-done-collapse-toggle"
-                        onClick={() => setDoneExpandedOverride(!isDoneExpanded)}
-                        className="inline-flex items-center gap-0.5 rounded-[6px] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] transition shrink-0"
-                      >
-                        {isDoneExpanded ? (
-                          <>
-                            <StudioIcon name="chevron-down" size="xs" />
-                            <span>收纳</span>
-                          </>
-                        ) : (
-                          <>
-                            <StudioIcon name="chevron-right" size="xs" />
-                            <span>展开</span>
-                          </>
-                        )}
-                      </button>
-                    )}
                   </div>
                 </div>
 
@@ -2888,57 +2917,64 @@ export function ProjectTaskKanbanBoard({
                       : col.emptyText}
                   </div>
                 ) : isDoneCol ? (
-                  !isDoneExpanded ? (
-                    /* 已完成区默认收纳态（#39：移除动态时间桶胶囊墙，仅留 6 张预览 + 一键展开） */
-                    <div
-                      data-testid="kanban-done-folded-summary"
-                      className="rounded-lg bg-[var(--gs-board-card-done-bg)] p-3 space-y-2.5"
-                    >
-                      {colWorkItems.length > 0 && (
-                        <div className="space-y-1.5">
-                          {colWorkItems.slice(0, DONE_COLLAPSE_COUNT).map((wi) => (
-                            <WorkItemCard
-                              key={wi.id}
-                              item={wi}
-                              linkedJobs={linkedJobsByWorkItemId.get(wi.id) ?? []}
-                              currentMemberId={currentMemberId}
-                              searchQuery={searchQuery}
-                              onOpen={(id) => onOpenWorkItem?.(id)}
-                              onOpenInDock={onOpenWorkItemInDock}
-                              onOpenReport={onOpenWorkItemReport}
-                              onFocusNeedsYou={onFocusNeedsYou}
-                              onQuickDispatch={onQuickDispatchWorkItem}
-                              onOpenDiscussion={onOpenWorkItemDiscussion}
-                              onStageChange={(item, nextStatus, nextStage) =>
-                                void handleWorkItemStageChange(item, nextStatus, nextStage)
-                              }
-                              onOpenJob={(job) => onSelectJob(job.id)}
-                            />
-                          ))}
-                        </div>
+                  shouldSliceDone ? (
+                    /* 已完成列默认展示前 5 项（按最近更新/完成排序），超出时底部克制无框「展开查看更多」 */
+                    <div className="space-y-2">
+                      {donePreviewEntries.map((entry) =>
+                        entry.kind === "work_item" ? (
+                          <WorkItemCard
+                            key={entry.wi.id}
+                            item={entry.wi}
+                            linkedJobs={linkedJobsByWorkItemId.get(entry.wi.id) ?? []}
+                            currentMemberId={currentMemberId}
+                            searchQuery={searchQuery}
+                            onOpen={(id) => onOpenWorkItem?.(id)}
+                            onOpenInDock={onOpenWorkItemInDock}
+                            onOpenReport={onOpenWorkItemReport}
+                            onFocusNeedsYou={onFocusNeedsYou}
+                            onQuickDispatch={onQuickDispatchWorkItem}
+                            onOpenDiscussion={onOpenWorkItemDiscussion}
+                            onStageChange={(item, nextStatus, nextStage) =>
+                              void handleWorkItemStageChange(item, nextStatus, nextStage)
+                            }
+                            onStatusChange={(item, next) =>
+                              void handleWorkItemStatusChange(item, next)
+                            }
+                            onArchive={
+                              projectId
+                                ? (item) => {
+                                    void api
+                                      .archiveOrDeleteWorkItem(projectId, item.id, "archive")
+                                      .then(() => onRefreshWorkItems?.());
+                                  }
+                                : undefined
+                            }
+                            onOpenJob={(job) => onSelectJob(job.id)}
+                          />
+                        ) : (
+                          renderDoneEntryRow(entry.entry)
+                        ),
                       )}
-                      {foldedHiddenCount > 0 && (
-                        <div className="flex items-center gap-2 text-[11px] text-[var(--gs-text-secondary)]">
-                          <StudioIcon name="history" size="xs" tone="muted" />
-                          <span className="tabular-nums">另有 {foldedHiddenCount} 项已完成已收纳</span>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        data-testid="kanban-done-expand-button"
-                        onClick={() => {
-                          setCollapsedDoneBuckets({});
-                          setDoneExpandedOverride(true);
-                        }}
-                        className="inline-flex h-[28px] w-full items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                      >
-                        <StudioIcon name="chevron-down" size="xs" />
-                        <span>展开全部</span>
-                      </button>
+                      {foldedHiddenCount > 0 ? (
+                        <button
+                          type="button"
+                          data-testid="kanban-done-expand-button"
+                          onClick={() => {
+                            setCollapsedDoneBuckets({});
+                            setDoneExpanded(true);
+                          }}
+                          className="inline-flex h-[28px] w-full items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                        >
+                          <StudioIcon name="chevron-down" size="xs" aria-hidden />
+                          <span className="tabular-nums">
+                            展开查看更多（还有 {foldedHiddenCount} 项）
+                          </span>
+                        </button>
+                      ) : null}
                     </div>
                   ) : useDoneVirtualList ? (
                     /* 大任务量（>18项）虚拟滚动视口，保证 DOM 数量受控、滚动丝滑 */
+                    <div className="space-y-2">
                     <div
                       ref={featherDoneScrollRef}
                       data-testid="kanban-done-virtual-viewport"
@@ -3002,6 +3038,18 @@ export function ProjectTaskKanbanBoard({
                         )}
                       </div>
                     </div>
+                    {trimmedSearch.length === 0 && colCount > DONE_PREVIEW_LIMIT ? (
+                      <button
+                        type="button"
+                        data-testid="kanban-done-collapse-button"
+                        onClick={() => setDoneExpanded(false)}
+                        className="inline-flex h-[28px] w-full items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                      >
+                        <StudioIcon name="chevron-down" size="xs" className="rotate-180" aria-hidden />
+                        <span>收起（仅显示前 {DONE_PREVIEW_LIMIT} 项）</span>
+                      </button>
+                    ) : null}
+                    </div>
                   ) : (
                     /* 中小任务量已完成区：按时间分组展示紧凑低权重行 + 已完成工作项 */
                     <div className="space-y-2.5">
@@ -3050,8 +3098,7 @@ export function ProjectTaskKanbanBoard({
                             data-testid={`kanban-done-group-${group.key}`}
                             className="space-y-1.5"
                           >
-                            {(doneTimeGroups.length > 1 ||
-                              visibleDoneCount > DONE_AUTO_COLLAPSE_THRESHOLD) && (
+                            {doneTimeGroups.length > 1 && (
                               <button
                                 type="button"
                                 onClick={() => toggleDoneBucket(group.key)}
@@ -3080,6 +3127,17 @@ export function ProjectTaskKanbanBoard({
                           </div>
                         );
                       })}
+                      {trimmedSearch.length === 0 && colCount > DONE_PREVIEW_LIMIT ? (
+                        <button
+                          type="button"
+                          data-testid="kanban-done-collapse-button"
+                          onClick={() => setDoneExpanded(false)}
+                          className="inline-flex h-[28px] w-full items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                        >
+                          <StudioIcon name="chevron-down" size="xs" className="rotate-180" aria-hidden />
+                          <span>收起（仅显示前 {DONE_PREVIEW_LIMIT} 项）</span>
+                        </button>
+                      ) : null}
                     </div>
                   )
                 ) : (
@@ -3565,6 +3623,7 @@ export function ProjectTaskKanbanBoard({
           })}
           </div>
           </div>
+          </>
             );
           })()}
         </div>

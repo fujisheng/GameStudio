@@ -141,6 +141,7 @@ import { StudioContext, type StudioContextValue } from "../src/lib/store";
 import {
   clearProjectOverviewCache,
   resetBoardUiState,
+  setBoardSearchQuery,
 } from "../src/lib/v3/use-project-overview-data";
 import {
   getWorkCol2State,
@@ -727,6 +728,49 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     await user.click(screen.getByTestId("col2-work-sort-toggle"));
     await user.click(await screen.findByRole("menuitem", { name: /优先级/ }));
     expect(getWorkCol2State(PROJECT.id).sortBy).toBe("priority");
+  });
+
+  it("hides all empty categories and renders a clean minimal empty state when project or search has zero tasks", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
+    vi.spyOn(api, "getProjectHarnessState").mockResolvedValue({ plans: [] } as never);
+
+    const { unmount } = renderWithProviders(
+      <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
+    );
+
+    const emptyState = await screen.findByTestId("col2-work-empty");
+    expect(emptyState.textContent).toContain("暂无任务");
+    expect(screen.getByTestId("col2-work-empty-create-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-work-group-executing")).toBeNull();
+    expect(screen.queryByTestId("col2-work-group-reviewing")).toBeNull();
+    expect(screen.queryByTestId("col2-work-group-backlog")).toBeNull();
+    expect(screen.queryByTestId("col2-work-group-completed")).toBeNull();
+    expect(screen.queryByTestId("col2-work-unlinked-reports")).toBeNull();
+    expect(screen.queryByTestId("col2-work-explore-plans")).toBeNull();
+    unmount();
+
+    // Partial project (only executing item) hides empty reviewing/backlog/completed groups
+    clearProjectOverviewCache(PROJECT.id);
+    const executingOnly = ITEMS.find((item) => item.id === "wi-1215")!;
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [executingOnly] } as never);
+    renderWithProviders(
+      <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
+    );
+    await screen.findByTestId("col2-work-item-wi-1215");
+    expect(screen.getByTestId("col2-work-group-executing")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-work-group-reviewing")).toBeNull();
+    expect(screen.queryByTestId("col2-work-group-backlog")).toBeNull();
+    expect(screen.queryByTestId("col2-work-group-completed")).toBeNull();
+
+    // Search yielding 0 matches renders clean empty state + reset button with 0 empty group headers
+    setBoardSearchQuery(PROJECT.id, "完全不存在的任务关键字");
+    const searchEmpty = await screen.findByTestId("col2-work-empty");
+    expect(searchEmpty.textContent).toContain("无匹配任务");
+    expect(screen.queryByTestId("col2-work-group-executing")).toBeNull();
+    await user.click(screen.getByTestId("col2-work-empty-reset-btn"));
+    expect(await screen.findByTestId("col2-work-item-wi-1215")).toBeInTheDocument();
   });
 
   it("nests child WorkItems under parent row with compact progress and auto-expands on child selection", async () => {

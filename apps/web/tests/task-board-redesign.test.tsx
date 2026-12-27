@@ -267,9 +267,14 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
     );
 
     const doneCol = screen.getByTestId("kanban-column-completed");
-    // Piled-up completed column defaults to folded summary instead of rendering 42 cards
-    expect(within(doneCol).getByTestId("kanban-done-folded-summary")).toBeInTheDocument();
-    expect(within(doneCol).queryByTestId("kanban-job-card-done-1")).toBeNull();
+    // Piled-up completed column displays top 5 newest items + frameless expand-more button (no 42-card dump)
+    expect(within(doneCol).getByTestId("kanban-job-card-done-1")).toBeInTheDocument();
+    expect(within(doneCol).getByTestId("kanban-job-card-done-5")).toBeInTheDocument();
+    expect(within(doneCol).queryByTestId("kanban-job-card-done-6")).toBeNull();
+    expect(within(doneCol).queryByTestId("kanban-job-card-done-36")).toBeNull();
+    expect(within(doneCol).getByTestId("kanban-done-expand-button")).toHaveTextContent(
+      "展开查看更多（还有 37 项）",
+    );
 
     // Searching auto-reveals matching completed task ("找得到")
     const searchInput = screen.getByTestId("kanban-search-input");
@@ -278,17 +283,30 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
       await within(doneCol).findByTestId("kanban-job-card-done-36"),
     ).toBeInTheDocument();
 
-    // Clearing search returns to folded summary; clicking expand reveals time-grouped virtualized list
+    // Clearing search returns to top-5 preview + expand-more button; clicking expand reveals time-grouped virtualized list
     fireEvent.change(searchInput, { target: { value: "" } });
-    expect(within(doneCol).getByTestId("kanban-done-folded-summary")).toBeInTheDocument();
+    expect(within(doneCol).queryByTestId("kanban-job-card-done-6")).toBeNull();
+    expect(within(doneCol).getByTestId("kanban-done-expand-button")).toHaveTextContent(
+      "展开查看更多（还有 37 项）",
+    );
 
     await user.click(within(doneCol).getByTestId("kanban-done-expand-button"));
     expect(within(doneCol).getByTestId("kanban-done-group-today")).toBeInTheDocument();
     expect(within(doneCol).getByTestId("kanban-done-virtual-viewport")).toBeInTheDocument();
+    expect(within(doneCol).getByTestId("kanban-done-collapse-button")).toHaveTextContent(
+      "收起（仅显示前 5 项）",
+    );
     // Virtualization caps rendered DOM nodes well below 42
     const renderedDoneCards = within(doneCol).getAllByTestId(/^kanban-job-card-done-/);
     expect(renderedDoneCards.length).toBeLessThan(30);
     expect(renderedDoneCards.length).toBeGreaterThan(0);
+
+    // Clicking collapse button returns to top 5 preview
+    await user.click(within(doneCol).getByTestId("kanban-done-collapse-button"));
+    expect(within(doneCol).queryByTestId("kanban-job-card-done-6")).toBeNull();
+    expect(within(doneCol).getByTestId("kanban-done-expand-button")).toHaveTextContent(
+      "展开查看更多（还有 37 项）",
+    );
   });
 
   it("supports archived recycle bin panel loading and restoring archived tasks", async () => {
