@@ -10,12 +10,16 @@ import {
 import { createPortal } from "react-dom";
 import {
   computeBatchCleanupCandidates,
+  computePhaseSummaries,
+  computeProjectProgressSummary,
+  deriveTaskLifecycleStage,
   evaluateDagTaskStaleness,
   evaluateWorkerJobStaleness,
+  resolveProjectMilestoneSummary,
   type ProjectOrgMember,
   type WorkItem,
 } from "@gamestudio/protocol";
-import { api, type ProjectDispatchState, type WorkerJob } from "../../../lib/api";
+import { api, type ProjectDispatchState } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import { buildMemberSelectOptions } from "../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
@@ -28,9 +32,6 @@ import {
   countActiveBoardFilters,
   requestBoardArchivedToggle,
   requestBoardBatchCleanup,
-  requestBoardDepToggleAdd,
-  requestBoardGanttJumpToday,
-  requestBoardGanttToggleUnscheduled,
   setBoardDependencyOptions,
   setBoardExpandLinkedTickets,
   setBoardGanttOptions,
@@ -41,7 +42,9 @@ import {
   setBoardPriorityFilter,
   setBoardQuickFilterExact,
   setBoardSearchQuery,
+  setBoardStageFilter,
   useBoardFilterState,
+  type MilestoneSummaryData,
 } from "../../../lib/v3/use-project-overview-data";
 import type { BoardView } from "../../../lib/v3/workspace-state";
 import type {
@@ -60,9 +63,13 @@ import { StudioTooltip } from "../../ui/StudioTooltip";
 import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import {
   setWorkCol2SelectedItemId,
+  setWorkDetailSubTab,
   useWorkCol2State,
+  type WorkDetailSubTab,
 } from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
+import { MilestonePopover } from "./MilestonePopover";
+import { ProjectNeedsYouStrip } from "./ProjectNeedsYouStrip";
 import "../../../styles/work-detail-v5.css";
 
 const WorkItemDetailCanvas = lazyWithRetry(() =>
@@ -71,25 +78,36 @@ const WorkItemDetailCanvas = lazyWithRetry(() =>
   })),
 );
 
+const WorkStandaloneReportView = lazyWithRetry(() =>
+  import("./WorkStandaloneReportView").then((m) => ({
+    default: m.WorkStandaloneReportView,
+  })),
+);
+
+const WorkItemCreateModal = lazyWithRetry(() =>
+  import("../../board/WorkItemCreateModal").then((m) => ({
+    default: m.WorkItemCreateModal,
+  })),
+);
+
+const ProjectTaskKanbanBoard = lazyWithRetry(() =>
+  import("../../ProjectTaskKanbanBoard").then((m) => ({
+    default: m.ProjectTaskKanbanBoard,
+  })),
+);
+
 const BOARD_VIEW_TABS: ReadonlyArray<{
-  value: BoardView;
+  value: Exclude<BoardView, "overview">;
   label: string;
   icon: StudioIconName;
   tooltip: string;
   testId: string;
 }> = [
   {
-    value: "overview",
-    label: "概览",
-    icon: "grid-overview",
-    tooltip: "概览 · 项目进度与关键任务",
-    testId: "board-view-switcher-overview",
-  },
-  {
     value: "kanban",
     label: "看板",
     icon: "kanban",
-    tooltip: "看板 · 5 列任务流转",
+    tooltip: "看板 · 4 列生命周期流转",
     testId: "board-view-switcher-kanban",
   },
   {
@@ -117,37 +135,13 @@ const BOARD_VIEW_TABS: ReadonlyArray<{
 
 const WEEK_MS = 7 * 86_400_000;
 
-const ProjectOverviewHome = lazyWithRetry(() =>
-  import("./ProjectOverviewHome").then((m) => ({
-    default: m.ProjectOverviewHome,
-  })),
-);
-
-const WorkItemCreateModal = lazyWithRetry(() =>
-  import("../../board/WorkItemCreateModal").then((m) => ({
-    default: m.WorkItemCreateModal,
-  })),
-);
-
-const ProjectTaskKanbanBoard = lazyWithRetry(() =>
-  import("../../ProjectTaskKanbanBoard").then((m) => ({
-    default: m.ProjectTaskKanbanBoard,
-  })),
-);
-
-function mapJobToFiveColDone(job: WorkerJob): boolean {
-  return job.status === "done";
-}
-
-function mapDagToFiveColDone(status: string): boolean {
-  return status === "done" || status === "cancelled";
-}
-
 /**
- * Unified UI v3 Track 3 任务看板工作区主页：
- * - 单行 48px 页眉（QuietTabs 5 视图 · 极轻纯文字进度 · 可展开搜索 · 单筛选浮层 · ⋯ 菜单 · [+ 新建] · RightDockUtilityCluster）
- * - 页眉下方 0 常驻第二排按钮条
- * - 统一管理筛选状态，联动概览 / 看板 / 列表 / 甘特 / 依赖 5 视图
+ * v8 Work Domain Home (D1–D3 + #14 P1):
+ * - Default straight into 4-column Kanban (no heavy ProjectOverviewHome dashboard).
+ * - Single 48px PageHeader (4 views + compact MilestonePopover trigger + active workers +
+ *   Col 2-aware unique search + single FilterTrigger + [⋯] + [+ 新建] + RightDockUtilityCluster).
+ * - ProjectNeedsYouStrip mounted directly under header (0px when 0 pending decisions).
+ * - Unified main click enters Col 3 WorkItemDetailCanvas; Mode C mounts lazy WorkStandaloneReportView.
  */
 export function ProjectBoardHome() {
   const studio = useOptionalStudio();
@@ -168,8 +162,10 @@ export function ProjectBoardHome() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [milestonePopoverOpen, setMilestonePopoverOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [workersPopoverOpen, setWorkersPopoverOpen] = useState(false);
+  const [focusedNeedsYouItemId, setFocusedNeedsYouItemId] = useState<string | null>(null);
   const [workersPopoverPos, setWorkersPopoverPos] = useState<{ top: number; left: number }>({
     top: 56,
     left: 16,
@@ -179,6 +175,7 @@ export function ProjectBoardHome() {
   const desktopFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const mobileFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const activeFilterAnchorRef = useRef<HTMLElement | null>(null);
+  const milestoneBtnRef = useRef<HTMLButtonElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const workersBtnRef = useRef<HTMLButtonElement | null>(null);
   const workersPanelRef = useRef<HTMLDivElement | null>(null);
@@ -186,20 +183,21 @@ export function ProjectBoardHome() {
   const prevProjectIdRef = useRef<string>("");
 
   const projectId = project?.id ?? "";
+  const col2Open = studio?.col2Open ?? true;
   const workCol2State = useWorkCol2State(projectId);
   const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
+  const selectedStandaloneReportId = v3?.selectedStandaloneReportId ?? null;
+  const standaloneWorkView = v3?.standaloneWorkView ?? null;
   const dispatchVersion = studio?.dispatchVersionByProject?.[projectId] ?? 0;
   const workItemsVersion = studio?.workItemsVersionByProject?.[projectId] ?? 0;
   const orgMembersVersion = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
-  const boardView = v3?.boardView ?? "overview";
-  const effectiveBoardView: BoardView =
-    boardView === "overview" && studio?.projectViewMode === "board"
-      ? "kanban"
-      : boardView;
+  const rawBoardView = v3?.boardView ?? "kanban";
+  const effectiveBoardView: Exclude<BoardView, "overview"> =
+    rawBoardView === "overview" ? "kanban" : rawBoardView;
   const filterState = useBoardFilterState(projectId);
   const lastCreateSeqRef = useRef(filterState.createRequestSeq);
 
-  const isSearchVisible = searchExpanded || filterState.searchQuery.length > 0;
+  const isSearchVisible = !col2Open && (searchExpanded || filterState.searchQuery.length > 0);
 
   useEffect(() => {
     if (filterState.createRequestSeq > lastCreateSeqRef.current) {
@@ -208,7 +206,7 @@ export function ProjectBoardHome() {
     }
   }, [filterState.createRequestSeq]);
 
-  // Global "/" keyboard shortcut to expand and focus inline search
+  // Global "/" shortcut focuses Col 2 search when expanded, else Col 3 search
   useEffect(() => {
     if (!projectId) return;
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -226,6 +224,15 @@ export function ProjectBoardHome() {
         }
       }
       ev.preventDefault();
+      if (col2Open) {
+        const col2Input = document.querySelector<HTMLInputElement>(
+          '[data-testid="col2-work-panel"] input[type="search"], [data-testid="col2-work-panel"] input[type="text"]',
+        );
+        if (col2Input) {
+          col2Input.focus();
+          return;
+        }
+      }
       setSearchExpanded(true);
       window.setTimeout(() => {
         searchInputRef.current?.focus();
@@ -233,9 +240,8 @@ export function ProjectBoardHome() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [projectId]);
+  }, [col2Open, projectId]);
 
-  // Position & dismiss running workers popover (never takes document flow)
   const updateWorkersPopoverPos = useCallback(() => {
     const anchor = workersBtnRef.current;
     if (!anchor || typeof window === "undefined") return;
@@ -261,18 +267,15 @@ export function ProjectBoardHome() {
       setWorkersPopoverOpen(false);
     };
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        setWorkersPopoverOpen(false);
-      }
+      if (ev.key === "Escape") setWorkersPopoverOpen(false);
     };
-    const onResize = () => updateWorkersPopoverPos();
     window.addEventListener("mousedown", onMouseDown);
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", updateWorkersPopoverPos);
     return () => {
       window.removeEventListener("mousedown", onMouseDown);
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", updateWorkersPopoverPos);
     };
   }, [updateWorkersPopoverPos, workersPopoverOpen]);
 
@@ -319,55 +322,48 @@ export function ProjectBoardHome() {
   }, [autoRefresh, loadData, projectId]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !projectId) return;
-    let highlightTimer: number | null = null;
-    let retryTimer: number | null = null;
-    const onHighlight = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ projectId?: string; itemId?: string }>).detail;
-      if (!detail || detail.projectId !== projectId || !detail.itemId) return;
-      const selector = `[data-testid="kanban-work-item-card-${detail.itemId}"]`;
-      const apply = (attempt: number) => {
-        const el = document.querySelector(selector) as HTMLElement | null;
-        if (!el) {
-          if (attempt < 8) {
-            retryTimer = window.setTimeout(() => apply(attempt + 1), 150);
-          }
-          return;
-        }
-        el.scrollIntoView({ block: "center", inline: "nearest" });
-        el.setAttribute("data-highlighted", "true");
-        if (highlightTimer) window.clearTimeout(highlightTimer);
-        highlightTimer = window.setTimeout(() => {
-          el.removeAttribute("data-highlighted");
-        }, 3500);
-      };
-      apply(0);
-    };
-    window.addEventListener("gs:board-highlight-work-item", onHighlight);
-    return () => {
-      window.removeEventListener("gs:board-highlight-work-item", onHighlight);
-      if (highlightTimer) window.clearTimeout(highlightTimer);
-      if (retryTimer) window.clearTimeout(retryTimer);
-    };
-  }, [projectId]);
-
-  useEffect(() => {
     const prevId = prevProjectIdRef.current;
     prevProjectIdRef.current = projectId;
     if (prevId && prevId !== projectId) {
       v3?.setSelectedWorkItemId?.(null);
+      v3?.setSelectedStandaloneReportId?.(null);
+      v3?.setStandaloneWorkView?.(null);
       setWorkCol2SelectedItemId(prevId, null);
+      setFocusedNeedsYouItemId(null);
     }
   }, [projectId, v3]);
 
   const handleBackToBoard = useCallback(() => {
-    v3?.setSelectedWorkItemId?.(null);
+    if (v3?.clearWorkDetailAndStandalone) {
+      v3.clearWorkDetailAndStandalone();
+    } else {
+      v3?.setSelectedWorkItemId?.(null);
+      v3?.setSelectedStandaloneReportId?.(null);
+      v3?.setStandaloneWorkView?.(null);
+    }
     if (projectId) {
       setWorkCol2SelectedItemId(projectId, null);
     }
   }, [projectId, v3]);
 
+  // Unified main click: ALWAYS opens Col 3 WorkItemDetailCanvas
   const handleOpenWorkItem = useCallback(
+    (itemId: string, subTab?: WorkDetailSubTab) => {
+      if (!projectId) return;
+      v3?.setSelectedStandaloneReportId?.(null);
+      v3?.setStandaloneWorkView?.(null);
+      v3?.setSelectedWorkItemId?.(itemId);
+      setWorkCol2SelectedItemId(projectId, itemId);
+      if (subTab) {
+        setWorkDetailSubTab(projectId, itemId, subTab);
+        v3?.setSelectedWorkDetailSubTab?.(subTab);
+      }
+    },
+    [projectId, v3],
+  );
+
+  // Secondary explicit dock open (Cmd/Ctrl+Click or card overflow menu)
+  const handleOpenWorkItemInDock = useCallback(
     (itemId: string) => {
       if (!project) return;
       rightDockActions?.openRightDockPane({
@@ -465,10 +461,7 @@ export function ProjectBoardHome() {
         ) {
           return job;
         }
-        return {
-          ...job,
-          liveActivity: snap.activity,
-        };
+        return { ...job, liveActivity: snap.activity };
       }),
     [rawJobs, liveWorkerActivityByTicketId],
   );
@@ -502,20 +495,12 @@ export function ProjectBoardHome() {
               payload: { projectId: project.id, jobId: res.ticketId },
             });
           })
-          .catch(() => {
-            rightDockActions?.openRightDockPane({
-              kind: "work_item",
-              payload: { projectId: project.id, itemId: item.id },
-            });
-          });
+          .catch(() => handleOpenWorkItem(item.id));
         return;
       }
-      rightDockActions?.openRightDockPane({
-        kind: "work_item",
-        payload: { projectId: project.id, itemId: item.id },
-      });
+      handleOpenWorkItem(item.id);
     },
-    [jobs, loadData, project, rightDockActions, studio],
+    [handleOpenWorkItem, jobs, loadData, project, rightDockActions, studio],
   );
 
   const handleOpenWorkItemDiscussion = useCallback(
@@ -539,42 +524,66 @@ export function ProjectBoardHome() {
     () => workItems.filter((w) => w.archivedAt == null),
     [workItems],
   );
-  const allWorkItemIds = useMemo(
-    () => new Set(workItems.map((w) => w.id)),
-    [workItems],
-  );
   const orgBoardEnabled =
     studio?.orgFeatureFlags?.org_work_items_board_v1 !== false &&
     Boolean(projectId || workItems.length > 0);
 
-  const unlinkedJobs = useMemo(() => {
-    if (!orgBoardEnabled || workItems.length === 0 || filterState.expandLinkedTickets) {
-      return jobs;
-    }
-    return jobs.filter((j) => !j.itemId || !allWorkItemIds.has(j.itemId));
-  }, [allWorkItemIds, filterState.expandLinkedTickets, jobs, orgBoardEnabled, workItems.length]);
+  const projectProgressSummary = useMemo(
+    () => computeProjectProgressSummary(activeWorkItems),
+    [activeWorkItems],
+  );
 
-  const progressSummary = useMemo(() => {
-    let total = 0;
-    let done = 0;
-    for (const wi of orgBoardEnabled ? activeWorkItems : []) {
-      total += 1;
-      if (wi.status === "done" || wi.status === "canceled") done += 1;
-    }
-    for (const j of unlinkedJobs) {
-      total += 1;
-      if (mapJobToFiveColDone(j)) done += 1;
-    }
-    for (const t of dagTasks) {
-      total += 1;
-      if (mapDagToFiveColDone(t.status)) done += 1;
+  const milestoneData = useMemo<MilestoneSummaryData>(() => {
+    const selected = resolveProjectMilestoneSummary(activeWorkItems);
+    if (selected) {
+      return {
+        id: selected.item.id,
+        title: selected.item.title,
+        isFallback: false,
+        dueAt: selected.item.dueAt ?? null,
+        doneCount: selected.doneCount,
+        totalCount: selected.totalCount,
+        progressPct: selected.progressPct,
+      };
     }
     return {
-      total,
-      done,
-      pct: total > 0 ? Math.round((done / total) * 100) : 0,
+      id: null,
+      title: "全部活跃工作项",
+      isFallback: true,
+      dueAt: null,
+      doneCount: projectProgressSummary.doneCount,
+      totalCount: projectProgressSummary.totalCount,
+      progressPct: projectProgressSummary.completionPct,
     };
-  }, [activeWorkItems, dagTasks, orgBoardEnabled, unlinkedJobs]);
+  }, [activeWorkItems, projectProgressSummary.completionPct, projectProgressSummary.doneCount, projectProgressSummary.totalCount]);
+
+  const phaseSummaries = useMemo(
+    () =>
+      computePhaseSummaries(activeWorkItems).map(({ name, total, done, progressPct }) => ({
+        name,
+        total,
+        done,
+        progressPct,
+      })),
+    [activeWorkItems],
+  );
+
+  const headerMilestoneLabel = useMemo(() => {
+    if (activeWorkItems.length === 0 && (jobs.length > 0 || dagTasks.length > 0)) {
+      const total = jobs.length + dagTasks.length;
+      const done =
+        jobs.filter((j) => j.status === "done").length +
+        dagTasks.filter((t) => t.status === "done" || t.status === "cancelled").length;
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+      return `进度 · ${done}/${total} (${pct}%)`;
+    }
+    const shortTitle = milestoneData.isFallback
+      ? "进度"
+      : milestoneData.title.length > 10
+        ? `${milestoneData.title.slice(0, 10)}…`
+        : milestoneData.title;
+    return `${shortTitle} · ${projectProgressSummary.doneCount}/${projectProgressSummary.totalCount} 完成`;
+  }, [activeWorkItems.length, dagTasks, jobs, milestoneData.isFallback, milestoneData.title, projectProgressSummary.doneCount, projectProgressSummary.totalCount]);
 
   const activeWorkerJobs = useMemo(
     () =>
@@ -637,52 +646,34 @@ export function ProjectBoardHome() {
     let staleJobs = 0;
     let staleDags = 0;
     for (const job of jobs) {
-      if (evaluateWorkerJobStaleness(job, { nowMs, jobStatusById }).isStale) {
-        staleJobs += 1;
-      }
+      if (evaluateWorkerJobStaleness(job, { nowMs, jobStatusById }).isStale) staleJobs += 1;
     }
     for (const task of dagTasks) {
-      if (evaluateDagTaskStaleness(task, { nowMs }).isStale) {
-        staleDags += 1;
-      }
+      if (evaluateDagTaskStaleness(task, { nowMs }).isStale) staleDags += 1;
     }
-    const staleItems = activeWorkItems.filter((w) =>
-      w.healthFlags?.includes("overdue"),
-    ).length;
-
-    const needsYou =
-      activeWorkItems.filter((w) => w.status === "needs_you").length +
-      jobs.filter((j) => j.status === "needs_input").length;
-    const running =
-      activeWorkItems.filter((w) => w.status === "in_progress").length +
-      jobs.filter((j) => j.status === "running" || j.status === "starting").length;
-    const dueSoon = activeWorkItems.filter(
-      (w) =>
-        w.status !== "done" &&
-        w.status !== "canceled" &&
-        w.dueAt != null &&
-        w.dueAt <= nowMs + WEEK_MS,
-    ).length;
-    const unassigned = activeWorkItems.filter(
-      (w) =>
-        w.status !== "done" &&
-        w.status !== "canceled" &&
-        w.assigneeMemberId == null,
-    ).length;
-
+    const staleItems = activeWorkItems.filter((w) => w.healthFlags?.includes("overdue")).length;
     const q = filterState.searchQuery.trim().toLowerCase();
     const matchedItems = activeWorkItems.filter((item) => {
+      const derived = deriveTaskLifecycleStage({
+        status: item.status,
+        lifecycleStage: item.lifecycleStage,
+        actualStartAt: item.actualStartAt,
+        archivedAt: item.archivedAt,
+        needsYouPayload: item.needsYouPayload,
+        linkedTickets: item.linkedTickets,
+        hasPlan: item.hasPlan,
+        explorePlanIds: item.explorePlanIds,
+        reportCount: item.reportCount,
+      });
       if (q) {
         const hay = `#${item.number} WI-${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      if (
-        filterState.lifecycleFilter === "active" &&
-        (item.status === "done" || item.status === "canceled")
-      ) {
+      if (filterState.lifecycleFilter === "active" && derived.stage === "completed") return false;
+      if (filterState.lifecycleFilter === "stale" && !item.healthFlags?.includes("overdue")) {
         return false;
       }
-      if (filterState.lifecycleFilter === "stale" && !item.healthFlags?.includes("overdue")) {
+      if (filterState.stageFilter !== "all" && derived.stage !== filterState.stageFilter) {
         return false;
       }
       if (filterState.priorityFilter !== "all" && item.priority !== filterState.priorityFilter) {
@@ -694,32 +685,7 @@ export function ProjectBoardHome() {
       ) {
         return false;
       }
-      if (filterState.milestoneOnly && !item.isMilestone) {
-        return false;
-      }
-      if (filterState.quickFilter === "needs_you" && item.status !== "needs_you") {
-        return false;
-      }
-      if (filterState.quickFilter === "running" && item.status !== "in_progress") {
-        return false;
-      }
-      if (
-        filterState.quickFilter === "due_soon" &&
-        (item.status === "done" ||
-          item.status === "canceled" ||
-          item.dueAt == null ||
-          item.dueAt > nowMs + WEEK_MS)
-      ) {
-        return false;
-      }
-      if (
-        filterState.quickFilter === "unassigned" &&
-        (item.status === "done" ||
-          item.status === "canceled" ||
-          item.assigneeMemberId != null)
-      ) {
-        return false;
-      }
+      if (filterState.milestoneOnly && !item.isMilestone) return false;
       const curMemberId = studio?.currentMemberId ?? null;
       if (filterState.memberFilter === "mine" && curMemberId) {
         if (item.assigneeMemberId !== curMemberId && item.ownerMemberId !== curMemberId) {
@@ -738,19 +704,23 @@ export function ProjectBoardHome() {
       return true;
     }).length;
 
-    const totalAll = progressSummary.total;
-    const staleTotal = staleItems + staleJobs + staleDags;
-    const doneTotal = progressSummary.done;
-
     return {
-      total: totalAll,
+      total: projectProgressSummary.totalCount,
       matched: matchedItems,
-      active: Math.max(0, totalAll - doneTotal),
-      stale: staleTotal,
-      needsYou,
-      dueSoon,
-      running,
-      unassigned,
+      active: Math.max(0, projectProgressSummary.totalCount - projectProgressSummary.doneCount),
+      stale: staleItems + staleJobs + staleDags,
+      needsYou: projectProgressSummary.needsYouCount,
+      dueSoon: activeWorkItems.filter(
+        (w) =>
+          w.status !== "done" &&
+          w.status !== "canceled" &&
+          w.dueAt != null &&
+          w.dueAt <= nowMs + WEEK_MS,
+      ).length,
+      running: projectProgressSummary.inProgressCount,
+      unassigned: activeWorkItems.filter(
+        (w) => w.status !== "done" && w.status !== "canceled" && w.assigneeMemberId == null,
+      ).length,
     };
   }, [
     activeWorkItems,
@@ -760,11 +730,13 @@ export function ProjectBoardHome() {
     filterState.milestoneOnly,
     filterState.phaseFilter,
     filterState.priorityFilter,
-    filterState.quickFilter,
     filterState.searchQuery,
+    filterState.stageFilter,
     jobs,
-    progressSummary.done,
-    progressSummary.total,
+    projectProgressSummary.doneCount,
+    projectProgressSummary.inProgressCount,
+    projectProgressSummary.needsYouCount,
+    projectProgressSummary.totalCount,
     studio?.currentMemberId,
   ]);
 
@@ -802,6 +774,7 @@ export function ProjectBoardHome() {
     );
   }
 
+  // Mode B: Task Detail Canvas (4 closed-loop sub-tabs + 5-step lifecycle stepper)
   if (selectedWorkItemId) {
     return (
       <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
@@ -818,13 +791,27 @@ export function ProjectBoardHome() {
     );
   }
 
-  const handleSelectBoardView = (nextView: BoardView) => {
-    if (nextView === "overview") {
-      v3?.setBoardView("overview");
-      studio.setProjectViewMode("overview");
-    } else {
-      v3?.setBoardView(nextView);
-    }
+  // Mode C: Standalone unlinked report / project delivery rollup / draft ExplorePlan
+  if (selectedStandaloneReportId || standaloneWorkView) {
+    return (
+      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+        <WorkStandaloneReportView
+          project={project}
+          workItems={workItems}
+          jobs={jobs}
+          standaloneReportId={selectedStandaloneReportId}
+          standaloneWorkView={standaloneWorkView}
+          onBackToBoard={handleBackToBoard}
+          onOpenWorkItem={handleOpenWorkItem}
+          onOpenStandaloneReport={(taskId) => v3?.openStandaloneReport?.(project.id, taskId)}
+          onRefreshBoard={loadData}
+        />
+      </Suspense>
+    );
+  }
+
+  const handleSelectBoardView = (nextView: Exclude<BoardView, "overview">) => {
+    v3?.setBoardView(nextView);
   };
 
   const handleOpenFilterFrom = (el: HTMLElement | null) => {
@@ -833,24 +820,25 @@ export function ProjectBoardHome() {
   };
 
   const activeChipList: Array<{ id: string; label: string; onRemove: () => void }> = [];
-  if (filterState.quickFilter !== "none") {
-    const map: Record<string, string> = {
-      needs_you: "待我拍板",
-      running: "运行中",
-      due_soon: "本周截止",
-      unassigned: "未指派",
-    };
-    activeChipList.push({
-      id: "quick",
-      label: map[filterState.quickFilter] ?? filterState.quickFilter,
-      onRemove: () => setBoardQuickFilterExact(project.id, "none"),
-    });
-  }
   if (filterState.lifecycleFilter !== "all") {
     activeChipList.push({
       id: "lifecycle",
       label: filterState.lifecycleFilter === "active" ? "活跃" : "已过期",
       onRemove: () => setBoardLifecycleFilter(project.id, "all"),
+    });
+  }
+  if (filterState.stageFilter !== "all") {
+    const stageLabels: Record<string, string> = {
+      backlog: "需求待办",
+      planning: "方案设计",
+      executing: "执行中",
+      reviewing: "验收中",
+      completed: "已完成",
+    };
+    activeChipList.push({
+      id: "stage",
+      label: stageLabels[filterState.stageFilter] ?? filterState.stageFilter,
+      onRemove: () => setBoardStageFilter(project.id, "all"),
     });
   }
   if (filterState.priorityFilter !== "all") {
@@ -885,6 +873,7 @@ export function ProjectBoardHome() {
     });
   }
 
+  // #14: single canonical action location (no duplicate gantt-today, unscheduled, dep-add, expand-tickets)
   const moreMenuItems: MenuItem[] = [
     {
       id: "refresh",
@@ -902,47 +891,14 @@ export function ProjectBoardHome() {
       checked: autoRefresh,
       onSelect: () => setAutoRefresh((v) => !v),
     },
-    ...(effectiveBoardView === "gantt"
-      ? [
-          {
-            id: "gantt-today",
-            label: "跳转今日",
-            icon: "history" as const,
-            dividerBefore: true,
-            onSelect: () => requestBoardGanttJumpToday(project.id),
-          },
-          {
-            id: "gantt-unscheduled",
-            label: "未排期任务",
-            icon: "layers" as const,
-            onSelect: () => requestBoardGanttToggleUnscheduled(project.id),
-          },
-        ]
-      : []),
-    ...(effectiveBoardView === "dependency"
-      ? [
-          {
-            id: "dep-add",
-            label: "新建依赖",
-            icon: "git-branch" as const,
-            dividerBefore: true,
-            onSelect: () => requestBoardDepToggleAdd(project.id),
-          },
-        ]
-      : []),
-    ...(effectiveBoardView === "kanban" || effectiveBoardView === "list"
-      ? [
-          {
-            id: "expand-tickets",
-            label: "展开底层工单",
-            icon: "terminal" as const,
-            checked: filterState.expandLinkedTickets,
-            dividerBefore: true,
-            onSelect: () =>
-              setBoardExpandLinkedTickets(project.id, !filterState.expandLinkedTickets),
-          },
-        ]
-      : []),
+    {
+      id: "work-rollup",
+      label: "项目交付汇总",
+      icon: "clipboard-check",
+      dividerBefore: true,
+      testId: "work-rollup-trigger",
+      onSelect: () => v3?.openWorkRollup?.(project.id),
+    },
     {
       id: "batch-cleanup",
       label:
@@ -952,24 +908,14 @@ export function ProjectBoardHome() {
       icon: "sparkles",
       dividerBefore: true,
       testId: "kanban-batch-cleanup-trigger",
-      onSelect: () => {
-        if (effectiveBoardView === "overview") {
-          handleSelectBoardView("kanban");
-        }
-        requestBoardBatchCleanup(project.id);
-      },
+      onSelect: () => requestBoardBatchCleanup(project.id),
     },
     {
       id: "archived",
       label: archivedTotalCount > 0 ? `已归档回收站 (${archivedTotalCount})` : "已归档回收站",
       icon: "archive",
       testId: "kanban-archived-drawer-trigger",
-      onSelect: () => {
-        if (effectiveBoardView === "overview") {
-          handleSelectBoardView("kanban");
-        }
-        requestBoardArchivedToggle(project.id);
-      },
+      onSelect: () => requestBoardArchivedToggle(project.id),
     },
     {
       id: "back-to-chat",
@@ -989,7 +935,7 @@ export function ProjectBoardHome() {
       <header
         data-testid="board-page-header"
         data-v2-page-header="true"
-        className="gs-v2-page-header gs-v5-col3-header hidden lg:flex"
+        className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
       >
         <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
           <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
@@ -1030,11 +976,7 @@ export function ProjectBoardHome() {
                     tabIndex={active ? 0 : -1}
                     data-active={active ? "true" : "false"}
                     data-testid={tab.testId}
-                    onClick={() => {
-                      if (tab.value !== effectiveBoardView) {
-                        handleSelectBoardView(tab.value);
-                      }
-                    }}
+                    onClick={() => handleSelectBoardView(tab.value)}
                     className="gs-board-view-tab outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                   >
                     <StudioIcon name={tab.icon} size="sm" strokeWidth={1.6} aria-hidden />
@@ -1050,8 +992,8 @@ export function ProjectBoardHome() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {/* Quiet progress text + floating active worker indicator (hidden <860px container) */}
-          <div className="gs-board-header-progress mr-2 shrink-0">
+          {/* Compact 1-line milestone progress button + running workers */}
+          <div className="gs-board-header-progress mr-1.5 flex shrink-0 items-center gap-1.5">
             {activeWorkerJobs.length > 0 ? (
               <button
                 ref={workersBtnRef}
@@ -1059,7 +1001,7 @@ export function ProjectBoardHome() {
                 data-testid="kanban-active-workers-toggle"
                 aria-expanded={workersPopoverOpen}
                 onClick={() => setWorkersPopoverOpen((v) => !v)}
-                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 text-[12px] leading-4 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                className="inline-flex h-6 shrink-0 items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] leading-4 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <span
                   aria-hidden="true"
@@ -1068,72 +1010,76 @@ export function ProjectBoardHome() {
                 <span>{activeWorkersTotal} 运行中</span>
               </button>
             ) : null}
-            <span
+            <button
+              ref={milestoneBtnRef}
+              type="button"
               data-testid="board-header-progress"
-              className="whitespace-nowrap text-[12px] leading-4 tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              aria-haspopup="dialog"
+              aria-expanded={milestonePopoverOpen}
+              onClick={() => setMilestonePopoverOpen((v) => !v)}
+              className="inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] leading-4 tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
             >
-              {progressSummary.done}/{progressSummary.total} · {progressSummary.pct}%
-            </span>
+              {headerMilestoneLabel}
+            </button>
           </div>
 
-          {/* Expandable inline search ([🔍] -> 200×28 input) */}
-          {isSearchVisible ? (
-            <div className="gs-board-header-search relative flex h-7 w-[200px] shrink-0 items-center">
-              <StudioIcon
-                name="search"
-                size="xs"
-                className="pointer-events-none absolute left-2 text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                aria-hidden
-              />
-              <input
-                ref={searchInputRef}
-                type="text"
-                autoFocus
-                data-testid="kanban-search-input"
-                value={filterState.searchQuery}
-                onChange={(e) => setBoardSearchQuery(project.id, e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
+          {/* Unique search box: only shown in Col 3 when Col 2 is collapsed */}
+          {!col2Open ? (
+            isSearchVisible ? (
+              <div className="gs-board-header-search relative flex h-7 w-[200px] shrink-0 items-center">
+                <StudioIcon
+                  name="search"
+                  size="xs"
+                  className="pointer-events-none absolute left-2 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                  aria-hidden
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  autoFocus
+                  data-testid="kanban-search-input"
+                  value={filterState.searchQuery}
+                  onChange={(e) => setBoardSearchQuery(project.id, e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setBoardSearchQuery(project.id, "");
+                      setSearchExpanded(false);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!filterState.searchQuery.trim()) setSearchExpanded(false);
+                  }}
+                  placeholder="搜索任务、WI-编号…"
+                  className="gs-ring-hairline h-7 w-full rounded-[6px] border-0 bg-[var(--surface,var(--gs-surface))] pl-7 pr-6 text-[12px] leading-4 text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                />
+                <button
+                  type="button"
+                  aria-label="清空并收起搜索"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
                     setBoardSearchQuery(project.id, "");
                     setSearchExpanded(false);
-                  }
-                }}
-                onBlur={() => {
-                  if (!filterState.searchQuery.trim()) {
-                    setSearchExpanded(false);
-                  }
-                }}
-                placeholder="搜索任务、编号、阶段…"
-                className="gs-ring-hairline h-7 w-full rounded-[6px] border-0 bg-[var(--surface,var(--gs-surface))] pl-7 pr-6 text-[12px] leading-4 text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
-              />
-              <button
-                type="button"
-                aria-label="清空并收起搜索"
-                onMouseDown={(e) => e.preventDefault()}
+                  }}
+                  className="absolute right-1 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <StudioIcon name="close" size="xs" aria-hidden />
+                </button>
+              </div>
+            ) : (
+              <IconActionButton
+                icon="search"
+                label="搜索任务"
+                shortcut="/"
+                testId="board-header-search-toggle"
                 onClick={() => {
-                  setBoardSearchQuery(project.id, "");
-                  setSearchExpanded(false);
+                  setSearchExpanded(true);
+                  window.setTimeout(() => searchInputRef.current?.focus(), 0);
                 }}
-                className="absolute right-1 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-              >
-                <StudioIcon name="close" size="xs" aria-hidden />
-              </button>
-            </div>
-          ) : (
-            <IconActionButton
-              icon="search"
-              label="搜索任务"
-              shortcut="/"
-              testId="board-header-search-toggle"
-              onClick={() => {
-                setSearchExpanded(true);
-                window.setTimeout(() => searchInputRef.current?.focus(), 0);
-              }}
-            />
-          )}
+              />
+            )
+          ) : null}
 
-          {/* Single FilterTrigger -> 312px BoardFilterPopover */}
           <FilterTrigger
             ref={desktopFilterBtnRef}
             label="筛选"
@@ -1145,7 +1091,6 @@ export function ProjectBoardHome() {
             onClear={() => clearAllBoardFilters(project.id)}
           />
 
-          {/* More menu [⋯] */}
           <IconActionButton
             ref={moreBtnRef}
             icon="more-horizontal"
@@ -1169,7 +1114,6 @@ export function ProjectBoardHome() {
             testId="kanban-batch-actions-menu"
           />
 
-          {/* Single short primary CTA */}
           <Button
             variant="primary"
             size="sm"
@@ -1181,12 +1125,11 @@ export function ProjectBoardHome() {
             新建
           </Button>
 
-          {/* RightDockUtilityCluster with hairline divider (replaces duplicate preview btn) */}
           <RightDockUtilityCluster showDivider className="ml-0.5" />
         </div>
       </header>
 
-      {/* Mobile (<1024) single control row: scrollable 5 views + compact search/filter */}
+      {/* Mobile (<1024) single control row */}
       <nav
         aria-label="看板视图切换"
         data-testid="mobile-board-subtabs"
@@ -1228,7 +1171,18 @@ export function ProjectBoardHome() {
         </div>
       </nav>
 
-      {/* Optional 24px transparent active-filter summary strip (0px when no filters active) */}
+      {/* D2: Conditional 36px project-scoped needs-you strip (0px when empty) */}
+      <ProjectNeedsYouStrip
+        projectId={project.id}
+        projectName={project.name}
+        focusedItemId={focusedNeedsYouItemId}
+        onClearFocusedItem={() => setFocusedNeedsYouItemId(null)}
+        onOpenWorkItem={(itemId) => handleOpenWorkItem(itemId)}
+        onViewAllInbox={() => studio.setActiveTab("triage")}
+        onDecisionResolved={loadData}
+      />
+
+      {/* Optional 24px active filter summary strip */}
       {activeChipList.length > 0 ? (
         <div
           data-testid="board-active-filter-chips"
@@ -1262,87 +1216,86 @@ export function ProjectBoardHome() {
             : "overflow-y-auto"
         }`}
       >
-        {effectiveBoardView === "overview" ? (
+        <div
+          data-board-view={effectiveBoardView}
+          className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col px-3 lg:px-4 ${
+            effectiveBoardView === "kanban" ? "pt-2.5 pb-0 lg:pt-3 lg:pb-0" : "py-2.5 lg:py-3"
+          }`}
+        >
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
-            <ProjectOverviewHome
-              project={project}
-              onOpenWorkItem={handleOpenWorkItem}
-              onCreateWorkItem={() => setCreateModalOpen(true)}
-              embeddedInBoardShell
-              quickFilter={filterState.quickFilter}
+            <ProjectTaskKanbanBoard
+              projectId={project.id}
+              projectName={project.name}
+              jobs={jobs}
+              dagTasks={dagTasks}
+              workItems={workItems}
+              projectMembers={projectMembers}
+              currentMemberId={studio.currentMemberId}
+              orgFeatureFlags={studio.orgFeatureFlags}
+              hostedInPageHeader
+              onOpenCreateWorkItem={() => setCreateModalOpen(true)}
+              onRefreshWorkItems={() => {
+                clearProjectOverviewCache(project.id);
+                return loadData();
+              }}
+              onOpenWorkItem={(itemId) => handleOpenWorkItem(itemId)}
+              onOpenWorkItemInDock={handleOpenWorkItemInDock}
+              onOpenWorkItemReport={(itemId) => handleOpenWorkItem(itemId, "report")}
+              onFocusNeedsYou={(itemId) => setFocusedNeedsYouItemId(itemId)}
+              onQuickDispatchWorkItem={handleQuickDispatchWorkItem}
+              onOpenWorkItemDiscussion={handleOpenWorkItemDiscussion}
+              archivedJobsCount={archivedTotalCount}
+              threadStatus={dispatchState?.thread?.status ?? "idle"}
+              loading={loading}
+              autoRefresh={autoRefresh}
+              onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+              refreshIntervalSec={15}
+              lastUpdatedAt={lastUpdatedAt}
+              onRefreshNow={() => {
+                clearProjectOverviewCache(project.id);
+                void loadData();
+              }}
+              onSelectJob={(jobId) => {
+                const matched = jobs.find((item) => item.id === jobId);
+                if (matched) {
+                  studio.markCompletedJobSeen(project.id, matched);
+                }
+                studio.openExecutionDrawer("report", jobId, matched?.dispatchMessageId ?? null);
+              }}
+              onDeleteJob={handleDeleteJob}
+              onDeleteDagTask={handleDeleteDagTask}
+              onBatchCleanup={handleBatchCleanup}
+              onRestoreItems={handleRestoreBoardItems}
+              onLoadArchivedItems={handleLoadArchivedBoardItems}
+              isJobCompletionUnread={(job) => studio.isCompletedJobUnread(project.id, job)}
+              onMarkJobCompletionSeen={(job) => studio.markCompletedJobSeen(project.id, job)}
+              onOpenWorkerChat={(jobId) => {
+                studio.openWorkerLiveSession(jobId, {
+                  projectId: project.id,
+                  returnView: "overview",
+                });
+              }}
+              onSelectDagTask={(taskId) => studio.openTaskInspector(taskId)}
+              onOpenKnowledgePath={(docPath) => studio.openKnowledgeDoc(docPath, project.id)}
+              onBackToChat={() => studio.setProjectViewMode("comm")}
             />
           </Suspense>
-        ) : (
-          <div
-            data-board-view={effectiveBoardView}
-            className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col px-3 lg:px-4 ${
-              effectiveBoardView === "kanban"
-                ? "pt-2.5 pb-0 lg:pt-3 lg:pb-0"
-                : effectiveBoardView === "dependency"
-                  ? "py-2.5 lg:py-3"
-                  : "py-2.5 lg:py-3"
-            }`}
-          >
-            <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
-              <ProjectTaskKanbanBoard
-                projectId={project.id}
-                projectName={project.name}
-                jobs={jobs}
-                dagTasks={dagTasks}
-                workItems={workItems}
-                projectMembers={projectMembers}
-                currentMemberId={studio.currentMemberId}
-                orgFeatureFlags={studio.orgFeatureFlags}
-                hostedInPageHeader
-                onOpenCreateWorkItem={() => setCreateModalOpen(true)}
-                onRefreshWorkItems={() => {
-                  clearProjectOverviewCache(project.id);
-                  return loadData();
-                }}
-                onOpenWorkItem={handleOpenWorkItem}
-                onQuickDispatchWorkItem={handleQuickDispatchWorkItem}
-                onOpenWorkItemDiscussion={handleOpenWorkItemDiscussion}
-                archivedJobsCount={archivedTotalCount}
-                threadStatus={dispatchState?.thread?.status ?? "idle"}
-                loading={loading}
-                autoRefresh={autoRefresh}
-                onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
-                refreshIntervalSec={15}
-                lastUpdatedAt={lastUpdatedAt}
-                onRefreshNow={() => {
-                  clearProjectOverviewCache(project.id);
-                  void loadData();
-                }}
-                onSelectJob={(jobId) => {
-                  const matched = jobs.find((item) => item.id === jobId);
-                  if (matched) {
-                    studio.markCompletedJobSeen(project.id, matched);
-                  }
-                  studio.openExecutionDrawer("report", jobId, matched?.dispatchMessageId ?? null);
-                }}
-                onDeleteJob={handleDeleteJob}
-                onDeleteDagTask={handleDeleteDagTask}
-                onBatchCleanup={handleBatchCleanup}
-                onRestoreItems={handleRestoreBoardItems}
-                onLoadArchivedItems={handleLoadArchivedBoardItems}
-                isJobCompletionUnread={(job) => studio.isCompletedJobUnread(project.id, job)}
-                onMarkJobCompletionSeen={(job) => studio.markCompletedJobSeen(project.id, job)}
-                onOpenWorkerChat={(jobId) => {
-                  studio.openWorkerLiveSession(jobId, {
-                    projectId: project.id,
-                    returnView: "overview",
-                  });
-                }}
-                onSelectDagTask={(taskId) => studio.openTaskInspector(taskId)}
-                onOpenKnowledgePath={(docPath) => studio.openKnowledgeDoc(docPath, project.id)}
-                onBackToChat={() => studio.setProjectViewMode("comm")}
-              />
-            </Suspense>
-          </div>
-        )}
+        </div>
       </div>
 
-      {/* Shared BoardFilterPopover */}
+      {/* Milestone progress popover */}
+      <MilestonePopover
+        open={milestonePopoverOpen}
+        anchorRef={milestoneBtnRef}
+        onClose={() => setMilestonePopoverOpen(false)}
+        milestone={milestoneData}
+        progressSummary={projectProgressSummary}
+        phases={phaseSummaries}
+        activePhaseFilter={filterState.phaseFilter}
+        onSelectPhase={(phase) => setBoardPhaseFilter(project.id, phase)}
+      />
+
+      {/* Shared BoardFilterPopover (single instance in Col 3) */}
       <BoardFilterPopover
         open={filterPopoverOpen}
         anchorRef={activeFilterAnchorRef}
@@ -1355,6 +1308,7 @@ export function ProjectBoardHome() {
         phaseOptions={phaseOptions}
         onSelectQuickFilter={(next) => setBoardQuickFilterExact(project.id, next)}
         onSelectLifecycleFilter={(next) => setBoardLifecycleFilter(project.id, next)}
+        onSelectStageFilter={(next) => setBoardStageFilter(project.id, next)}
         onSelectPriorityFilter={(next) => setBoardPriorityFilter(project.id, next)}
         onSelectMemberFilter={(next) => setBoardMemberFilter(project.id, next)}
         onSelectPhaseFilter={(next) => setBoardPhaseFilter(project.id, next)}
@@ -1365,7 +1319,7 @@ export function ProjectBoardHome() {
         onClearAll={() => clearAllBoardFilters(project.id)}
       />
 
-      {/* Running workers floating popover (zero document flow intrusion) */}
+      {/* Running workers floating popover */}
       {workersPopoverOpen && activeWorkerJobs.length > 0 && typeof document !== "undefined"
         ? createPortal(
             <div

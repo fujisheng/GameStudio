@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazyWithRetry } from "../lib/lazy-with-retry";
 import { StudioIcon } from "./icons";
 import { MediaLightbox } from "./media";
 import { QuietTabs } from "./ui/QuietTabs";
@@ -9,12 +10,26 @@ import { StudioSelect } from "./ui/StudioSelect";
 import { PriorityMicroText, WorkItemCard } from "./board/WorkItemCard";
 import { WorkItemCreateModal } from "./board/WorkItemCreateModal";
 import { ProjectBoardListView } from "./board/ProjectBoardListView";
-import { ProjectBoardGanttView } from "./board/ProjectBoardGanttView";
-import { BoardDependencyView } from "./v3/board/BoardDependencyView";
 import {
-  mapWorkItemToFiveColumn,
-  type KanbanFiveColumnKey,
+  KANBAN_LIFECYCLE_COLUMNS,
+  deriveWorkItemLifecycle,
+  mapDagTaskToLifecycleColumn,
+  mapJobToLifecycleColumn,
+  mapWorkItemToLifecycleColumn,
+  sortLifecycleColumnWorkItems,
+  type KanbanLifecycleColumnKey,
 } from "./v3/board/BoardKanbanView";
+
+const LazyProjectBoardGanttView = lazyWithRetry(() =>
+  import("./board/ProjectBoardGanttView").then((m) => ({
+    default: m.ProjectBoardGanttView,
+  })),
+);
+const LazyBoardDependencyView = lazyWithRetry(() =>
+  import("./v3/board/BoardDependencyView").then((m) => ({
+    default: m.BoardDependencyView,
+  })),
+);
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import {
   clearBoardSidebarFilters,
@@ -46,6 +61,7 @@ import {
   type ProjectOrgMember,
   type Task,
   type TaskBoardDeleteMode,
+  type TaskLifecycleStage,
   type TaskStalenessResult,
   type WorkItem,
   type WorkItemDependency,
@@ -72,8 +88,9 @@ import {
   type DoneEntry,
 } from "../lib/task-board";
 
-type KanbanColumnKey = KanbanFiveColumnKey;
+type KanbanColumnKey = KanbanLifecycleColumnKey;
 type BoardQuickFilter = "all" | "active" | "stale";
+const DONE_COLLAPSE_COUNT = 6;
 
 export interface BoardDeleteOptions {
   mode: TaskBoardDeleteMode;
@@ -132,6 +149,9 @@ interface ProjectTaskKanbanBoardProps {
   onOpenCreateWorkItem?: () => void;
   onRefreshWorkItems?: () => Promise<void> | void;
   onOpenWorkItem?: (itemId: string) => void;
+  onOpenWorkItemInDock?: (itemId: string) => void;
+  onOpenWorkItemReport?: (itemId: string) => void;
+  onFocusNeedsYou?: (itemId: string) => void;
   onQuickDispatchWorkItem?: (item: WorkItem) => void;
   onOpenWorkItemDiscussion?: (item: WorkItem) => void;
   archivedJobsCount?: number;
@@ -224,43 +244,31 @@ const COLUMNS: ReadonlyArray<{
   accentStyle: string;
   emptyText: string;
   targetWorkItemStatus: WorkItemStatus;
-}> = [
-  {
-    key: "planned",
-    title: "待办",
-    accentStyle: "var(--gs-border-strong)",
-    emptyText: "暂无待办任务",
-    targetWorkItemStatus: "planned",
-  },
-  {
-    key: "in_progress",
-    title: "进行中",
-    accentStyle: "var(--gs-accent)",
-    emptyText: "当前无进行中任务",
-    targetWorkItemStatus: "in_progress",
-  },
-  {
-    key: "needs_you",
-    title: "待我拍板",
-    accentStyle: "var(--gs-warning)",
-    emptyText: "暂无待拍板项",
-    targetWorkItemStatus: "needs_you",
-  },
-  {
-    key: "waiting_blocked",
-    title: "阻塞/等待",
-    accentStyle: "var(--gs-danger)",
-    emptyText: "无阻塞或等待项",
-    targetWorkItemStatus: "blocked",
-  },
-  {
-    key: "done",
-    title: "已完成",
-    accentStyle: "var(--gs-border)",
-    emptyText: "尚无已完成任务",
-    targetWorkItemStatus: "done",
-  },
-];
+  targetLifecycleStage: TaskLifecycleStage;
+  allowCreate: boolean;
+}> = KANBAN_LIFECYCLE_COLUMNS.map((col) => ({
+  key: col.key,
+  title: col.title,
+  accentStyle:
+    col.key === "executing"
+      ? "var(--gs-accent)"
+      : col.key === "reviewing"
+        ? "var(--info, var(--gs-accent))"
+        : col.key === "completed"
+          ? "var(--gs-border)"
+          : "var(--gs-border-strong)",
+  emptyText:
+    col.key === "backlog"
+      ? "暂无待办任务"
+      : col.key === "executing"
+        ? "当前无进行中任务"
+        : col.key === "reviewing"
+          ? "暂无验收中任务"
+          : "尚无已完成任务",
+  targetWorkItemStatus: col.targetWorkItemStatus,
+  targetLifecycleStage: col.targetLifecycleStage,
+  allowCreate: col.allowCreate,
+}));
 
 const CLEANUP_PRESETS: ReadonlyArray<{
   key: BatchCleanupPreset;
@@ -295,42 +303,11 @@ function formatDurationMs(ms: number): string {
 }
 
 function mapJobToColumn(job: WorkerJob): KanbanColumnKey {
-  if (job.status === "queued" && job.blockedReason) {
-    return "waiting_blocked";
-  }
-  switch (job.status) {
-    case "queued":
-      return "planned";
-    case "starting":
-    case "running":
-      return "in_progress";
-    case "needs_input":
-      return "needs_you";
-    case "failed":
-    case "stopped":
-      return "waiting_blocked";
-    case "done":
-      return "done";
-  }
+  return mapJobToLifecycleColumn(job);
 }
 
 function mapDagTaskToColumn(status: Task["status"]): KanbanColumnKey {
-  switch (status) {
-    case "backlog":
-    case "ready":
-      return "planned";
-    case "in_progress":
-    case "queued":
-      return "in_progress";
-    case "in_review":
-      return "needs_you";
-    case "blocked":
-    case "changes_requested":
-      return "waiting_blocked";
-    case "done":
-    case "cancelled":
-      return "done";
-  }
+  return mapDagTaskToLifecycleColumn(status);
 }
 
 function LiveJobElapsedLabel({
@@ -399,6 +376,9 @@ export function ProjectTaskKanbanBoard({
   onOpenCreateWorkItem,
   onRefreshWorkItems,
   onOpenWorkItem,
+  onOpenWorkItemInDock,
+  onOpenWorkItemReport,
+  onFocusNeedsYou,
   onQuickDispatchWorkItem,
   onOpenWorkItemDiscussion,
   archivedJobsCount = 0,
@@ -721,7 +701,8 @@ export function ProjectTaskKanbanBoard({
   const filteredJobs = useMemo(() => {
     return jobs.filter((job) => {
       if (!matchesJobSearch(job, trimmedSearch)) return false;
-      if (quickFilter === "active" && mapJobToColumn(job) === "done") {
+      const jobCol = mapJobToColumn(job);
+      if (quickFilter === "active" && jobCol === "completed") {
         return false;
       }
       if (quickFilter === "stale" && !jobStalenessMap.get(job.id)?.isStale) {
@@ -744,7 +725,7 @@ export function ProjectTaskKanbanBoard({
   const filteredDagTasks = useMemo(() => {
     return dagTasks.filter((task) => {
       if (!matchesDagTaskSearch(task, trimmedSearch)) return false;
-      if (quickFilter === "active" && mapDagTaskToColumn(task.status) === "done") {
+      if (quickFilter === "active" && mapDagTaskToColumn(task.status) === "completed") {
         return false;
       }
       if (quickFilter === "stale" && !dagStalenessMap.get(task.id)?.isStale) {
@@ -760,22 +741,29 @@ export function ProjectTaskKanbanBoard({
     });
   }, [dagTasks, trimmedSearch, quickFilter, dagStalenessMap, sidebarFilter.quickFilter]);
 
-  // Work Items 过滤与无重复卡片投影（OD-3）
+  // Work Items 过滤与无重复卡片投影（OD-3 + WI-N 搜索修复）
   const filteredWorkItems = useMemo(() => {
     if (!orgBoardEnabled) return [] as WorkItem[];
     return workItems.filter((item) => {
-      if (item.archivedAt !== null) return false;
+      if (item.archivedAt != null) return false;
+      const derived = deriveWorkItemLifecycle(item);
       if (trimmedSearch) {
-        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        const hay = `#${item.number} WI-${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         if (!hay.includes(trimmedSearch)) return false;
       }
       if (
         quickFilter === "active" &&
-        (item.status === "done" || item.status === "canceled")
+        derived.stage === "completed"
       ) {
         return false;
       }
       if (quickFilter === "stale" && !item.healthFlags?.includes("overdue")) {
+        return false;
+      }
+      if (
+        sidebarFilter.stageFilter !== "all" &&
+        derived.stage !== sidebarFilter.stageFilter
+      ) {
         return false;
       }
       if (priorityFilter !== "all" && item.priority !== priorityFilter) {
@@ -790,24 +778,23 @@ export function ProjectTaskKanbanBoard({
       if (milestoneOnly && !item.isMilestone) {
         return false;
       }
-      if (sidebarFilter.quickFilter === "needs_you" && item.status !== "needs_you") {
+      if (sidebarFilter.quickFilter === "needs_you" && !derived.needsYou) {
         return false;
       }
       if (
         sidebarFilter.quickFilter === "due_soon" &&
-        (item.status === "done" ||
-          item.status === "canceled" ||
+        (derived.stage === "completed" ||
           item.dueAt == null ||
           item.dueAt > nowMs + 7 * 86_400_000)
       ) {
         return false;
       }
-      if (sidebarFilter.quickFilter === "running" && item.status !== "in_progress") {
+      if (sidebarFilter.quickFilter === "running" && derived.stage !== "executing") {
         return false;
       }
       if (
         sidebarFilter.quickFilter === "unassigned" &&
-        (item.status === "done" || item.status === "canceled" || item.assigneeMemberId != null)
+        (derived.stage === "completed" || item.assigneeMemberId != null)
       ) {
         return false;
       }
@@ -840,6 +827,7 @@ export function ProjectTaskKanbanBoard({
     currentMemberId,
     sidebarFilter.phaseFilter,
     sidebarFilter.quickFilter,
+    sidebarFilter.stageFilter,
     milestoneOnly,
     nowMs,
   ]);
@@ -890,17 +878,19 @@ export function ProjectTaskKanbanBoard({
 
   const groupedWorkItems = useMemo(() => {
     const map: Record<KanbanColumnKey, WorkItem[]> = {
-      planned: [],
-      in_progress: [],
-      needs_you: [],
-      waiting_blocked: [],
-      done: [],
+      backlog: [],
+      executing: [],
+      reviewing: [],
+      completed: [],
     };
     for (const wi of filteredWorkItems) {
-      map[mapWorkItemToFiveColumn(wi.status)].push(wi);
+      map[mapWorkItemToLifecycleColumn(wi, linkedJobsByWorkItemId.get(wi.id))].push(wi);
     }
+    map.backlog = sortLifecycleColumnWorkItems(map.backlog, linkedJobsByWorkItemId);
+    map.executing = sortLifecycleColumnWorkItems(map.executing, linkedJobsByWorkItemId);
+    map.reviewing = sortLifecycleColumnWorkItems(map.reviewing, linkedJobsByWorkItemId);
     return map;
-  }, [filteredWorkItems]);
+  }, [filteredWorkItems, linkedJobsByWorkItemId]);
 
   const handleClaimWorkItem = useCallback(
     async (item: WorkItem) => {
@@ -924,6 +914,7 @@ export function ProjectTaskKanbanBoard({
         await api.transitionWorkItem(projectId, item.id, {
           expectedVersion: item.version,
           toStatus: "done",
+          lifecycleStage: "completed",
         });
         await onRefreshWorkItems?.();
       } catch (err) {
@@ -941,8 +932,16 @@ export function ProjectTaskKanbanBoard({
         await api.transitionWorkItem(projectId, item.id, {
           expectedVersion: item.version,
           toStatus: nextStatus,
+          lifecycleStage:
+            nextStatus === "done"
+              ? "completed"
+              : nextStatus === "planned"
+                ? "backlog"
+                : nextStatus === "in_progress"
+                  ? "executing"
+                  : undefined,
           waitingNote: nextStatus === "waiting" ? "等待外部响应" : undefined,
-          blockedReason: nextStatus === "blocked" ? "拖拽至受阻列" : undefined,
+          blockedReason: nextStatus === "blocked" ? "看板标为受阻" : undefined,
           reason: nextStatus === "canceled" ? "看板操作取消" : undefined,
         });
         await onRefreshWorkItems?.();
@@ -953,41 +952,82 @@ export function ProjectTaskKanbanBoard({
     [projectId, onRefreshWorkItems],
   );
 
-  // 全量分组统计（用于顶部进度条，不受搜索干扰）
+  const handleWorkItemStageChange = useCallback(
+    async (item: WorkItem, nextStatus: WorkItemStatus, nextStage: TaskLifecycleStage) => {
+      if (!projectId) return;
+      const curCol = mapWorkItemToLifecycleColumn(item, linkedJobsByWorkItemId.get(item.id));
+      const nextCol =
+        nextStage === "backlog" || nextStage === "planning"
+          ? "backlog"
+          : nextStage === "executing"
+            ? "executing"
+            : nextStage === "reviewing"
+              ? "reviewing"
+              : "completed";
+      if (curCol === nextCol && item.lifecycleStage === nextStage && item.status === nextStatus) {
+        return;
+      }
+      setOrgNotice(null);
+      try {
+        await api.transitionWorkItem(projectId, item.id, {
+          expectedVersion: item.version,
+          toStatus: nextStatus,
+          lifecycleStage: nextStage,
+        });
+        await onRefreshWorkItems?.();
+      } catch (err) {
+        setOrgNotice(err instanceof Error ? err.message : "阶段更新失败");
+      }
+    },
+    [linkedJobsByWorkItemId, onRefreshWorkItems, projectId],
+  );
+
+  // 全量分组统计（过滤已归档项，不受搜索干扰）
   const rawCounts = useMemo(() => {
     const counts: Record<KanbanColumnKey, number> = {
-      planned: 0,
-      in_progress: 0,
-      needs_you: 0,
-      waiting_blocked: 0,
-      done: 0,
+      backlog: 0,
+      executing: 0,
+      reviewing: 0,
+      completed: 0,
     };
+    let attention = 0;
     const allWorkItemIds = new Set(workItems.map((w) => w.id));
     for (const wi of orgBoardEnabled ? workItems : []) {
-      counts[mapWorkItemToFiveColumn(wi.status)] += 1;
+      if (wi.archivedAt != null) continue;
+      const derived = deriveWorkItemLifecycle(wi);
+      counts[mapWorkItemToLifecycleColumn(wi)] += 1;
+      if (derived.needsYou || derived.exception === "blocked" || derived.exception === "failed") {
+        attention += 1;
+      }
     }
     for (const job of jobs) {
       if (orgBoardEnabled && !expandLinkedTickets && job.itemId && allWorkItemIds.has(job.itemId)) {
         continue;
       }
       counts[mapJobToColumn(job)] += 1;
+      if (job.status === "needs_input" || job.status === "failed" || job.blockedReason) {
+        attention += 1;
+      }
     }
-    for (const task of dagTasks) counts[mapDagTaskToColumn(task.status)] += 1;
-    return counts;
+    for (const task of dagTasks) {
+      counts[mapDagTaskToColumn(task.status)] += 1;
+      if (task.status === "blocked" || task.status === "in_review") {
+        attention += 1;
+      }
+    }
+    return { ...counts, attention };
   }, [jobs, dagTasks, workItems, orgBoardEnabled, expandLinkedTickets]);
 
   const totalCount =
-    rawCounts.planned +
-    rawCounts.in_progress +
-    rawCounts.needs_you +
-    rawCounts.waiting_blocked +
-    rawCounts.done;
-  const doneCount = rawCounts.done;
-  const runningCount = rawCounts.in_progress;
-  const queuedCount = rawCounts.planned;
-  const needsYouCount = rawCounts.needs_you;
-  const blockedCount = rawCounts.waiting_blocked;
-  const attentionCount = needsYouCount + blockedCount;
+    rawCounts.backlog +
+    rawCounts.executing +
+    rawCounts.reviewing +
+    rawCounts.completed;
+  const doneCount = rawCounts.completed;
+  const runningCount = rawCounts.executing;
+  const queuedCount = rawCounts.backlog;
+  const reviewingCount = rawCounts.reviewing;
+  const attentionCount = rawCounts.attention;
   const activeCount = totalCount - doneCount;
   const progressPct =
     totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
@@ -998,11 +1038,10 @@ export function ProjectTaskKanbanBoard({
       KanbanColumnKey,
       { jobs: WorkerJob[]; dagTasks: Task[] }
     > = {
-      planned: { jobs: [], dagTasks: [] },
-      in_progress: { jobs: [], dagTasks: [] },
-      needs_you: { jobs: [], dagTasks: [] },
-      waiting_blocked: { jobs: [], dagTasks: [] },
-      done: { jobs: [], dagTasks: [] },
+      backlog: { jobs: [], dagTasks: [] },
+      executing: { jobs: [], dagTasks: [] },
+      reviewing: { jobs: [], dagTasks: [] },
+      completed: { jobs: [], dagTasks: [] },
     };
 
     for (const job of visibleJobs) {
@@ -1012,11 +1051,18 @@ export function ProjectTaskKanbanBoard({
       map[mapDagTaskToColumn(task.status)].dagTasks.push(task);
     }
 
-    // 受阻/过期区优先把过期条目排前面便于第一时间清理
-    map.waiting_blocked.jobs.sort((a, b) => {
-      const aStale = jobStalenessMap.get(a.id)?.isStale ? 1 : 0;
-      const bStale = jobStalenessMap.get(b.id)?.isStale ? 1 : 0;
-      if (bStale !== aStale) return bStale - aStale;
+    // 进行中列优先把待拍板/失败/受阻工单置顶
+    map.executing.jobs.sort((a, b) => {
+      const rank = (j: WorkerJob) =>
+        j.status === "needs_input"
+          ? 0
+          : j.status === "failed" || Boolean(j.blockedReason)
+            ? 1
+            : jobStalenessMap.get(j.id)?.isStale
+              ? 2
+              : 3;
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
       return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
     });
 
@@ -1055,7 +1101,7 @@ export function ProjectTaskKanbanBoard({
   // 已完成区：按时间分组 + 智能默认折叠 + 虚拟列表数据
   const doneEntries = useMemo<DoneEntry[]>(() => {
     const entries: DoneEntry[] = [];
-    for (const job of grouped.done.jobs) {
+    for (const job of grouped.completed.jobs) {
       entries.push({
         kind: "job",
         id: job.id,
@@ -1063,7 +1109,7 @@ export function ProjectTaskKanbanBoard({
         job,
       });
     }
-    for (const task of grouped.done.dagTasks) {
+    for (const task of grouped.completed.dagTasks) {
       entries.push({
         kind: "dag",
         id: task.id,
@@ -1072,7 +1118,7 @@ export function ProjectTaskKanbanBoard({
       });
     }
     return entries;
-  }, [grouped.done]);
+  }, [grouped.completed]);
 
   const doneTimeGroups = useMemo(
     () => groupCompletedByTimeBucket(doneEntries, (e) => e.timestamp, nowMs),
@@ -1480,15 +1526,6 @@ export function ProjectTaskKanbanBoard({
     }
   };
 
-  const handleExpandDoneToBucket = (bucketKey: CompletedTimeBucketKey) => {
-    setDoneExpandedOverride(true);
-    const nextCollapsed: Record<string, boolean> = {};
-    for (const g of doneTimeGroups) {
-      nextCollapsed[g.key] = g.key !== bucketKey;
-    }
-    setCollapsedDoneBuckets(nextCollapsed);
-  };
-
   const toggleDoneBucket = (bucketKey: CompletedTimeBucketKey) => {
     setCollapsedDoneBuckets((prev) => ({
       ...prev,
@@ -1681,7 +1718,7 @@ export function ProjectTaskKanbanBoard({
     if (!timeline) return null;
     const matchRow = (r: BoardTimelineResponse["rows"][number]) => {
       if (trimmedSearch) {
-        const hay = `${r.number ? `#${r.number} ` : ""}${r.title} ${r.phaseName ?? ""}`.toLowerCase();
+        const hay = `${r.number ? `#${r.number} WI-${r.number} ` : ""}${r.title} ${r.phaseName ?? ""}`.toLowerCase();
         if (!hay.includes(trimmedSearch)) return false;
       }
       if (quickFilter === "active" && (r.status === "done" || r.status === "canceled")) {
@@ -2561,11 +2598,14 @@ export function ProjectTaskKanbanBoard({
           currentMemberId={effectiveCurrentMemberId}
           searchQuery={searchQuery}
           onOpen={(id) => onOpenWorkItem?.(id)}
+          onOpenInDock={onOpenWorkItemInDock}
+          onOpenReport={onOpenWorkItemReport}
           onClaim={(item) => void handleClaimWorkItem(item)}
           onStatusChange={(item, next) => void handleWorkItemStatusChange(item, next)}
         />
       ) : orgBoardEnabled && viewMode === "gantt" && projectId ? (
-        <ProjectBoardGanttView
+        <Suspense fallback={<div className="flex-1 min-h-[240px]" aria-busy="true" />}>
+        <LazyProjectBoardGanttView
           projectId={projectId}
           timeline={filteredTimeline}
           loading={timelineLoading}
@@ -2605,8 +2645,10 @@ export function ProjectTaskKanbanBoard({
           onOpenWorkItem={(id) => onOpenWorkItem?.(id)}
           onOpenJob={(jobId) => onSelectJob(jobId)}
         />
+        </Suspense>
       ) : orgBoardEnabled && viewMode === "dep_graph" ? (
-        <BoardDependencyView
+        <Suspense fallback={<div className="flex-1 min-h-[240px]" aria-busy="true" />}>
+        <LazyBoardDependencyView
           items={filteredWorkItems}
           dependencies={dependencyEdges}
           hostedInPageHeader={hostedInPageHeader}
@@ -2634,6 +2676,7 @@ export function ProjectTaskKanbanBoard({
               : undefined
           }
         />
+        </Suspense>
       ) : totalCount === 0 ? (
         <div className="gs-surface rounded-2xl border border-dashed p-10 text-center space-y-3">
           <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]">
@@ -2681,22 +2724,20 @@ export function ProjectTaskKanbanBoard({
               onChange={setMobileLaneFilter}
               items={[
                 { value: "all", label: "全部", count: totalCount, testId: "kanban-mobile-lane-all" },
-                { value: "planned", label: "待办", count: queuedCount, testId: "kanban-mobile-lane-planned" },
-                { value: "in_progress", label: "进行中", count: runningCount, testId: "kanban-mobile-lane-in_progress" },
-                { value: "needs_you", label: "待拍板", count: needsYouCount, testId: "kanban-mobile-lane-needs_you" },
-                { value: "waiting_blocked", label: "阻塞/等待", count: blockedCount, testId: "kanban-mobile-lane-waiting_blocked" },
-                { value: "done", label: "已完成", count: doneCount, testId: "kanban-mobile-lane-done" },
+                { value: "backlog", label: "待办", count: queuedCount, testId: "kanban-mobile-lane-backlog" },
+                { value: "executing", label: "进行中", count: runningCount, testId: "kanban-mobile-lane-executing" },
+                { value: "reviewing", label: "验收中", count: reviewingCount, testId: "kanban-mobile-lane-reviewing" },
+                { value: "completed", label: "已完成", count: doneCount, testId: "kanban-mobile-lane-completed" },
               ]}
             />
           )}
 
           {(() => {
             const allActiveColsEmpty =
-              grouped.planned.jobs.length + grouped.planned.dagTasks.length + groupedWorkItems.planned.length === 0 &&
-              grouped.in_progress.jobs.length + grouped.in_progress.dagTasks.length + groupedWorkItems.in_progress.length === 0 &&
-              grouped.needs_you.jobs.length + grouped.needs_you.dagTasks.length + groupedWorkItems.needs_you.length === 0 &&
-              grouped.waiting_blocked.jobs.length + grouped.waiting_blocked.dagTasks.length + groupedWorkItems.waiting_blocked.length === 0 &&
-              grouped.done.jobs.length + grouped.done.dagTasks.length + groupedWorkItems.done.length > 0;
+              grouped.backlog.jobs.length + grouped.backlog.dagTasks.length + groupedWorkItems.backlog.length === 0 &&
+              grouped.executing.jobs.length + grouped.executing.dagTasks.length + groupedWorkItems.executing.length === 0 &&
+              grouped.reviewing.jobs.length + grouped.reviewing.dagTasks.length + groupedWorkItems.reviewing.length === 0 &&
+              grouped.completed.jobs.length + grouped.completed.dagTasks.length + groupedWorkItems.completed.length > 0;
             return (
           <div
             ref={kanbanScrollWrapRef}
@@ -2707,6 +2748,7 @@ export function ProjectTaskKanbanBoard({
           <div
             ref={kanbanScrollRef}
             onScroll={syncKanbanScrollEdges}
+            data-kanban-cols="4"
             data-all-completed={allActiveColsEmpty ? "true" : "false"}
             data-done-folded={!isDoneExpanded ? "true" : "false"}
             className="gs-v2-board-scroll"
@@ -2716,13 +2758,17 @@ export function ProjectTaskKanbanBoard({
             const colJobs = grouped[col.key].jobs;
             const colDagTasks = grouped[col.key].dagTasks;
             const colCount = colWorkItems.length + colJobs.length + colDagTasks.length;
-            const isDoneCol = col.key === "done";
+            const isDoneCol = col.key === "completed";
             const isCompactEmptyCol = !isDoneCol && colCount === 0 && allActiveColsEmpty;
             const isExpandedDoneCol = isDoneCol && allActiveColsEmpty;
             const hiddenOnMobile =
               mobileLaneFilter !== "all"
                 ? mobileLaneFilter !== col.key
                 : colCount === 0 && totalCount > 0;
+            const foldedHiddenCount = Math.max(
+              0,
+              colCount - Math.min(DONE_COLLAPSE_COUNT, colWorkItems.length),
+            );
 
             return (
               <section
@@ -2745,7 +2791,11 @@ export function ProjectTaskKanbanBoard({
                   const dragged = draggedWorkItemRef.current;
                   draggedWorkItemRef.current = null;
                   if (!dragged) return;
-                  void handleWorkItemStatusChange(dragged, col.targetWorkItemStatus);
+                  void handleWorkItemStageChange(
+                    dragged,
+                    col.targetWorkItemStatus,
+                    col.targetLifecycleStage,
+                  );
                 }}
                 className={`gs-v2-board-column gs-squircle space-y-2 ${
                   hiddenOnMobile ? "hidden md:block" : ""
@@ -2757,27 +2807,22 @@ export function ProjectTaskKanbanBoard({
                       : "min-h-0 md:min-h-[220px]"
                 }`}
               >
-                {/* 列标题（Multica 无顶色条、6px 鲜明状态点、弱化计数） */}
+                {/* 列标题（4 列纯净工作流，无顶色条、6px 状态点、弱化计数） */}
                 <div className="gs-v2-board-column-header">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    {col.key === "in_progress" ? (
+                    {col.key === "executing" ? (
                       <span
                         aria-hidden="true"
                         className={`h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--status-in-progress,var(--gs-warning))] ${
                           colCount > 0 ? "gs-dot-breathe" : ""
                         }`}
                       />
-                    ) : col.key === "needs_you" ? (
+                    ) : col.key === "reviewing" ? (
                       <span
                         aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--warning,var(--gs-warning))]"
+                        className="h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--info,var(--gs-accent))]"
                       />
-                    ) : col.key === "waiting_blocked" ? (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--destructive,var(--gs-danger))]"
-                      />
-                    ) : col.key === "done" ? (
+                    ) : col.key === "completed" ? (
                       <StudioIcon name="check-circle" size="xs" tone="muted" />
                     ) : (
                       <span
@@ -2800,21 +2845,7 @@ export function ProjectTaskKanbanBoard({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
-                    {!hostedInPageHeader &&
-                      col.key === "waiting_blocked" &&
-                      colCount > 0 &&
-                      onBatchCleanup &&
-                      defaultCleanupCandidates.totalCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => openBatchCleanupModal("stale_and_blocked")}
-                          className="text-[11px] font-medium text-[var(--warning,var(--gs-warning))] hover:underline shrink-0"
-                        >
-                          批量清理
-                        </button>
-                      )}
-
-                    {!isDoneCol && orgBoardEnabled && projectId && (
+                    {col.allowCreate && orgBoardEnabled && projectId && (
                       <button
                         type="button"
                         aria-label={`在${col.title}新建任务`}
@@ -2858,14 +2889,14 @@ export function ProjectTaskKanbanBoard({
                   </div>
                 ) : isDoneCol ? (
                   !isDoneExpanded ? (
-                    /* 已完成区默认收纳态：时间桶分布 + 一键展开，彻底解决尾部堆积 */
+                    /* 已完成区默认收纳态（#39：移除动态时间桶胶囊墙，仅留 6 张预览 + 一键展开） */
                     <div
                       data-testid="kanban-done-folded-summary"
                       className="rounded-lg bg-[var(--gs-board-card-done-bg)] p-3 space-y-2.5"
                     >
                       {colWorkItems.length > 0 && (
                         <div className="space-y-1.5">
-                          {colWorkItems.slice(0, 5).map((wi) => (
+                          {colWorkItems.slice(0, DONE_COLLAPSE_COUNT).map((wi) => (
                             <WorkItemCard
                               key={wi.id}
                               item={wi}
@@ -2873,38 +2904,25 @@ export function ProjectTaskKanbanBoard({
                               currentMemberId={currentMemberId}
                               searchQuery={searchQuery}
                               onOpen={(id) => onOpenWorkItem?.(id)}
+                              onOpenInDock={onOpenWorkItemInDock}
+                              onOpenReport={onOpenWorkItemReport}
+                              onFocusNeedsYou={onFocusNeedsYou}
                               onQuickDispatch={onQuickDispatchWorkItem}
                               onOpenDiscussion={onOpenWorkItemDiscussion}
+                              onStageChange={(item, nextStatus, nextStage) =>
+                                void handleWorkItemStageChange(item, nextStatus, nextStage)
+                              }
                               onOpenJob={(job) => onSelectJob(job.id)}
                             />
                           ))}
                         </div>
                       )}
-                      <div className="flex items-start gap-2">
-                        <StudioIcon name="history" size="sm" tone="muted" className="mt-0.5" />
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="text-[12px] font-medium text-[var(--gs-text-secondary)]">
-                            历史已完成任务已收纳
-                          </div>
+                      {foldedHiddenCount > 0 && (
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--gs-text-secondary)]">
+                          <StudioIcon name="history" size="xs" tone="muted" />
+                          <span className="tabular-nums">另有 {foldedHiddenCount} 项已完成已收纳</span>
                         </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {doneTimeGroups.map((group) => (
-                          <button
-                            key={group.key}
-                            type="button"
-                            data-testid={`kanban-done-bucket-pill-${group.key}`}
-                            onClick={() => handleExpandDoneToBucket(group.key)}
-                            className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] px-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] tabular-nums"
-                          >
-                            <span>{group.label}</span>
-                            <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                              {group.items.length}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
+                      )}
 
                       <button
                         type="button"
@@ -2997,8 +3015,14 @@ export function ProjectTaskKanbanBoard({
                               currentMemberId={currentMemberId}
                               searchQuery={searchQuery}
                               onOpen={(id) => onOpenWorkItem?.(id)}
+                              onOpenInDock={onOpenWorkItemInDock}
+                              onOpenReport={onOpenWorkItemReport}
+                              onFocusNeedsYou={onFocusNeedsYou}
                               onQuickDispatch={onQuickDispatchWorkItem}
                               onOpenDiscussion={onOpenWorkItemDiscussion}
+                              onStageChange={(item, nextStatus, nextStage) =>
+                                void handleWorkItemStageChange(item, nextStatus, nextStage)
+                              }
                               onStatusChange={(item, next) =>
                                 void handleWorkItemStatusChange(item, next)
                               }
@@ -3069,10 +3093,16 @@ export function ProjectTaskKanbanBoard({
                         currentMemberId={currentMemberId}
                         searchQuery={searchQuery}
                         onOpen={(id) => onOpenWorkItem?.(id)}
+                        onOpenInDock={onOpenWorkItemInDock}
+                        onOpenReport={onOpenWorkItemReport}
+                        onFocusNeedsYou={onFocusNeedsYou}
                         onQuickDispatch={onQuickDispatchWorkItem}
                         onOpenDiscussion={onOpenWorkItemDiscussion}
                         onClaim={(item) => void handleClaimWorkItem(item)}
                         onComplete={(item) => void handleCompleteWorkItem(item)}
+                        onStageChange={(item, nextStatus, nextStage) =>
+                          void handleWorkItemStageChange(item, nextStatus, nextStage)
+                        }
                         onStatusChange={(item, next) =>
                           void handleWorkItemStatusChange(item, next)
                         }
@@ -3724,24 +3754,25 @@ export function ProjectTaskKanbanBoard({
               </button>
             </div>
 
-            {/* 预设范围快捷切换 */}
-            <div className="flex flex-wrap gap-1.5">
-              {CLEANUP_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  data-testid={`kanban-cleanup-preset-${preset.key}`}
-                  onClick={() => handleSelectBatchPreset(preset.key)}
-                  title={preset.desc}
-                  className={`inline-flex h-[28px] items-center rounded-[6px] border-0 px-2.5 text-[11px] font-medium leading-[15px] transition-colors ${
-                    batchPreset === preset.key
-                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              ))}
+            {/* 预设范围选择（#39：预设项转 StudioSelect） */}
+            <div className="flex items-center gap-2">
+              <div className="w-[180px] shrink-0">
+                <StudioSelect
+                  testId="kanban-cleanup-preset-select"
+                  ariaLabel="清理范围预设"
+                  value={batchPreset}
+                  onChange={(v) => handleSelectBatchPreset(v as BatchCleanupPreset)}
+                  options={CLEANUP_PRESETS.map((preset) => ({
+                    value: preset.key,
+                    label: preset.label,
+                  }))}
+                  size="sm"
+                  className="w-full"
+                />
+              </div>
+              <span className="min-w-0 truncate text-[11px] gs-text-muted">
+                {CLEANUP_PRESETS.find((p) => p.key === batchPreset)?.desc}
+              </span>
             </div>
 
             {/* 候选勾选清单 */}

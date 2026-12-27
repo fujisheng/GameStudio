@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
 import {
+  deriveTaskLifecycleStage,
   isBotMemberKind,
   type OrgMemberSummary,
+  type TaskLifecycleStage,
   type WorkItem,
   type WorkItemPriority,
   type WorkItemStatus,
@@ -25,10 +27,18 @@ export interface WorkItemCardProps {
   currentMemberId?: string | null;
   searchQuery?: string;
   onOpen: (itemId: string) => void;
+  onOpenInDock?: (itemId: string) => void;
+  onOpenReport?: (itemId: string) => void;
+  onFocusNeedsYou?: (itemId: string) => void;
   onClaim?: (item: WorkItem) => void;
   onComplete?: (item: WorkItem) => void;
   onArchive?: (item: WorkItem) => void;
   onStatusChange?: (item: WorkItem, nextStatus: WorkItemStatus) => void;
+  onStageChange?: (
+    item: WorkItem,
+    nextStatus: WorkItemStatus,
+    nextStage: TaskLifecycleStage,
+  ) => void;
   onOpenJob?: (job: WorkerJob) => void;
   onQuickDispatch?: (item: WorkItem) => void;
   onOpenDiscussion?: (item: WorkItem) => void;
@@ -193,12 +203,15 @@ function visibleWorkItemLabels(labels: readonly string[] | undefined): string[] 
   });
 }
 
-const STATUS_MENU_ORDER: ReadonlyArray<WorkItemStatus> = [
-  "planned",
-  "in_progress",
-  "needs_you",
-  "blocked",
-  "done",
+const STAGE_MENU_OPTIONS: ReadonlyArray<{
+  key: string;
+  label: string;
+  status: WorkItemStatus;
+  stage: TaskLifecycleStage;
+}> = [
+  { key: "backlog", label: "待办", status: "planned", stage: "backlog" },
+  { key: "executing", label: "进行中", status: "in_progress", stage: "executing" },
+  { key: "reviewing", label: "验收中", status: "in_progress", stage: "reviewing" },
 ];
 
 export function WorkItemCard({
@@ -207,10 +220,14 @@ export function WorkItemCard({
   currentMemberId,
   searchQuery,
   onOpen,
+  onOpenInDock,
+  onOpenReport,
+  onFocusNeedsYou,
   onClaim,
   onComplete,
   onArchive,
   onStatusChange,
+  onStageChange,
   onOpenJob,
   onQuickDispatch,
   onOpenDiscussion,
@@ -221,7 +238,26 @@ export function WorkItemCard({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  const isClosed = item.status === "done" || item.status === "canceled";
+  const derived = deriveTaskLifecycleStage({
+    status: item.status,
+    lifecycleStage: item.lifecycleStage,
+    actualStartAt: item.actualStartAt,
+    archivedAt: item.archivedAt,
+    needsYouPayload: item.needsYouPayload,
+    linkedTickets:
+      item.linkedTickets && item.linkedTickets.length > 0
+        ? item.linkedTickets
+        : linkedJobs.map((j) => ({
+            status: j.status,
+            ticketStatus: j.ticketStatus ?? null,
+            dependencyBlocked: j.blockedReason ?? null,
+          })),
+    hasPlan: item.hasPlan,
+    explorePlanIds: item.explorePlanIds,
+    reportCount: item.reportCount,
+  });
+
+  const isClosed = derived.stage === "completed";
   const overdue = Boolean(item.healthFlags?.includes("overdue"));
   const atRisk = Boolean(item.healthFlags?.includes("at_risk"));
   const dueLabel = formatDueShort(item.dueAt);
@@ -242,7 +278,14 @@ export function WorkItemCard({
   ).length;
   const checklistTotal = item.checklistTotal ?? 0;
   const checklistDone = item.checklistDone ?? 0;
+  const reportCount = item.reportCount ?? 0;
   const isUnassigned = !item.assignee && !item.assigneeMemberId;
+  const exceptionText =
+    derived.exception === "blocked"
+      ? `阻塞：${item.blockedReason?.trim() || item.waitingNote?.trim() || "依赖未就绪"}`
+      : derived.exception === "failed"
+        ? "失败：执行异常"
+        : null;
 
   const menuItems: MenuItem[] = [
     {
@@ -251,6 +294,27 @@ export function WorkItemCard({
       icon: "eye",
       onSelect: () => onOpen(item.id),
     },
+    ...(onOpenInDock
+      ? [
+          {
+            id: "open-dock",
+            label: "在右侧栏打开",
+            icon: "panel-right-open" as const,
+            testId: `work-item-open-dock-${item.id}`,
+            onSelect: () => onOpenInDock(item.id),
+          },
+        ]
+      : []),
+    ...(reportCount > 0 && onOpenReport
+      ? [
+          {
+            id: "open-report",
+            label: "查看交付报告",
+            icon: "clipboard-check" as const,
+            onSelect: () => onOpenReport(item.id),
+          },
+        ]
+      : []),
     ...(isUnassigned && !isClosed && onClaim
       ? [
           {
@@ -273,15 +337,22 @@ export function WorkItemCard({
           },
         ]
       : []),
-    ...(onStatusChange
-      ? STATUS_MENU_ORDER.filter((st) => st !== item.status && st !== "done").map(
-          (st, idx) => ({
-            id: `status-${st}`,
-            label: `移至${STATUS_LABELS[st]}`,
-            dividerBefore: idx === 0,
-            onSelect: () => onStatusChange(item, st),
-          }),
-        )
+    ...(onStageChange || onStatusChange
+      ? STAGE_MENU_OPTIONS.filter((opt) => {
+          if (opt.key === "backlog") return derived.stage !== "backlog" && derived.stage !== "planning";
+          return derived.stage !== opt.stage;
+        }).map((opt, idx) => ({
+          id: `stage-${opt.key}`,
+          label: `移至${opt.label}`,
+          dividerBefore: idx === 0,
+          onSelect: () => {
+            if (onStageChange) {
+              onStageChange(item, opt.status, opt.stage);
+            } else if (onStatusChange) {
+              onStatusChange(item, opt.status);
+            }
+          },
+        }))
       : []),
     ...(onArchive
       ? [
@@ -298,26 +369,49 @@ export function WorkItemCard({
       : []),
   ];
 
-  // L1 semantic micro-text (strictly <= 1, borderless)
-  const semanticText =
-    activeJobCount > 0 ? (
-      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-        <span
-          aria-hidden="true"
-          className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]"
-        />
-        <span>运行中</span>
-      </span>
-    ) : item.isMilestone ? (
-      <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
-        <span aria-hidden="true">◆</span>
-        <span>里程碑</span>
-      </span>
-    ) : focusItem ? (
-      <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
-        · 重点
-      </span>
-    ) : null;
+  // L1 orthogonal semantic micro-text (strictly <= 1, borderless, zero left bars)
+  const semanticText = derived.needsYou ? (
+    <button
+      type="button"
+      data-testid={`work-item-needs-you-badge-${item.id}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (onFocusNeedsYou) {
+          onFocusNeedsYou(item.id);
+        } else {
+          onOpen(item.id);
+        }
+      }}
+      className="inline-flex shrink-0 items-center gap-1 rounded border-0 bg-transparent p-0 text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))] hover:underline"
+    >
+      <span
+        aria-hidden="true"
+        className="h-1.5 w-1.5 rounded-full bg-[var(--warning,var(--gs-warning))]"
+      />
+      <span>待拍板</span>
+    </button>
+  ) : activeJobCount > 0 ? (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+      <span
+        aria-hidden="true"
+        className="gs-dot-breathe h-1.5 w-1.5 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]"
+      />
+      <span>运行中</span>
+    </span>
+  ) : derived.stage === "planning" ? (
+    <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+      方案中
+    </span>
+  ) : item.isMilestone ? (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+      <span aria-hidden="true">◆</span>
+      <span>里程碑</span>
+    </span>
+  ) : focusItem ? (
+    <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
+      · 重点
+    </span>
+  ) : null;
 
   return (
     <article
@@ -327,6 +421,10 @@ export function WorkItemCard({
       onClick={(e) => {
         // Ignore clicks that originated in a portaled menu outside this article
         if (!(e.currentTarget as HTMLElement).contains(e.target as Node)) return;
+        if (e.metaKey || e.ctrlKey) {
+          (onOpenInDock ?? onOpen)(item.id);
+          return;
+        }
         onOpen(item.id);
       }}
       onKeyDown={(e) => {
@@ -339,6 +437,20 @@ export function WorkItemCard({
       tabIndex={0}
       className="gs-v2-board-card gs-squircle group relative flex cursor-pointer flex-col gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
     >
+      {/* Compact single-line exception notice (blocked/failed) */}
+      {exceptionText ? (
+        <div
+          data-testid={`work-item-exception-line-${item.id}`}
+          title={exceptionText}
+          className="flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]"
+        >
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--destructive,var(--gs-danger))]"
+          />
+          <span className="truncate">{exceptionText}</span>
+        </div>
+      ) : null}
       {/* L1: Borderless monospace P0..P3 + WI-# + <=1 quiet semantic text; hover actions are absolute-positioned (0 layout shift) */}
       <div className="flex min-h-[20px] items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -487,6 +599,26 @@ export function WorkItemCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
+          {reportCount > 0 ? (
+            <button
+              type="button"
+              data-testid={`work-item-report-indicator-${item.id}`}
+              aria-label={`查看 ${reportCount} 份交付报告`}
+              title={`${reportCount} 份交付报告`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onOpenReport) {
+                  onOpenReport(item.id);
+                } else {
+                  onOpen(item.id);
+                }
+              }}
+              className="inline-flex items-center gap-0.5 rounded border-0 bg-transparent p-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="clipboard-check" size="xs" aria-hidden />
+              <span>{reportCount}</span>
+            </button>
+          ) : null}
           {checklistTotal > 0 ? (
             <span
               data-testid={`work-item-subcount-${item.id}`}

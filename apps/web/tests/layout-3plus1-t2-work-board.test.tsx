@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -405,7 +405,7 @@ describe("Wave 2 T2 — work-col2-store", () => {
     setWorkDetailSubTab("p-1", "wi-1", "plan");
     expect(getWorkCol2State("p-1").sortBy).toBe("priority");
     expect(getWorkDetailSubTab(getWorkCol2State("p-1"), "wi-1")).toBe("plan");
-    expect(getWorkDetailSubTab(getWorkCol2State("p-1"), "wi-2")).toBe("detail");
+    expect(getWorkDetailSubTab(getWorkCol2State("p-1"), "wi-2")).toBe("overview");
 
     expect(toggleWorkItemBookmark("p-1", "wi-1")).toBe(true);
     expect(getWorkCol2State("p-1").bookmarkedItemIds).toEqual(["wi-1"]);
@@ -587,7 +587,7 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     );
   }
 
-  it("renders WorkCol2Panel with 6 focus filters, milestone strip, running workers, 5 groups (done collapsed), and selects item without touching Col 4 (C3)", async () => {
+  it("renders WorkCol2Panel with single status dropdown, sort dropdown, 4 lifecycle groups (completed collapsed), and selects item without touching Col 4 (C3)", async () => {
     const user = userEvent.setup();
     renderWithProviders(
       <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
@@ -597,38 +597,26 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       expect(screen.getByTestId("col2-work-item-wi-1215")).toBeInTheDocument();
     });
 
-    // Header actions
+    // Header actions: create + collapse (duplicate Col 2 filter popover removed per #14)
     expect(screen.getByTestId("col2-work-create-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-work-filter-popover-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-work-filter-popover-btn")).toBeNull();
     expect(screen.getByTestId("sidebar-collapse-button")).toBeInTheDocument();
 
-    // Milestone strip + expandLinkedTickets chevron toggle (no cryptic terminal >_)
-    expect(screen.getByTestId("col2-work-milestone-strip")).toBeInTheDocument();
-    const expandToggle = screen.getByTestId("col2-work-expand-tickets-toggle");
-    expect(expandToggle.querySelector('svg[data-studio-icon="terminal"]')).toBeNull();
-    expect(expandToggle.querySelector('svg[data-studio-icon="chevron-right"]')).not.toBeNull();
-    await user.click(expandToggle);
-    expect(expandToggle.querySelector('svg[data-studio-icon="chevron-down"]')).not.toBeNull();
-    await user.click(expandToggle);
+    // Focus chip wall removed per #1 P0; single status dropdown replaces it
+    expect(screen.queryByTestId("col2-work-focus-all")).toBeNull();
+    expect(screen.getByTestId("col2-work-status-filter")).toBeInTheDocument();
 
-    // 6 focus filters
-    for (const key of ["all", "needs_you", "running", "due_soon", "unassigned", "stale"]) {
-      expect(screen.getByTestId(`col2-work-focus-${key}`)).toBeInTheDocument();
-    }
-
-    // Running workers quick-jump
-    expect(screen.getByTestId("col2-work-running-workers")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-work-running-worker-job-1215")).toBeInTheDocument();
-
-    // 5 status groups; done collapsed by default; needs_you aligned with Kanban 待我拍板 (r2-adv-02)
-    const needsYouGroup = screen.getByTestId("col2-work-group-needs_you");
-    expect(needsYouGroup.textContent).toContain("待我拍板");
-    expect(needsYouGroup.textContent).not.toContain("待验收");
-    const doneGroup = screen.getByTestId("col2-work-group-done");
-    expect(within(doneGroup).getByRole("button", { expanded: false })).toBeInTheDocument();
-    expect(within(doneGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
-    expect(doneGroup.querySelector(".gs-dot-success")).toBeNull();
-    expect(doneGroup.querySelector('svg[data-studio-icon="check-circle"]')).not.toBeNull();
+    // 4 lifecycle groups: default "active" hides completed; switching to "all" reveals completed
+    const executingGroup = screen.getByTestId("col2-work-group-executing");
+    expect(executingGroup.textContent).toContain("进行中");
+    expect(screen.queryByTestId("col2-work-group-completed")).toBeNull();
+    await user.click(screen.getByTestId("col2-work-status-filter"));
+    await user.click(await screen.findByRole("menuitem", { name: "全部任务" }));
+    const completedGroup = screen.getByTestId("col2-work-group-completed");
+    const completedToggle = within(completedGroup).getByRole("button", { expanded: true });
+    expect(within(completedGroup).getByTestId("col2-work-item-wi-1190")).toBeInTheDocument();
+    await user.click(completedToggle);
+    expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
 
     // Row anatomy: P1 monospace, WI-1215, Kiro, 5/8
     const row = screen.getByTestId("col2-work-item-wi-1215");
@@ -645,19 +633,21 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(openRightDock).not.toHaveBeenCalled();
     expect(closeRightDock).not.toHaveBeenCalled();
 
-    // Focus filter: stale shows overdue item only
-    await user.click(screen.getByTestId("col2-work-focus-stale"));
+    // Single status dropdown filters to exception (blocked/failed/needs_you)
+    await user.click(screen.getByTestId("col2-work-status-filter"));
+    await user.click(await screen.findByRole("menuitem", { name: "阻塞与异常" }));
     expect(screen.getByTestId("col2-work-item-wi-1214")).toBeInTheDocument();
     expect(screen.queryByTestId("col2-work-item-wi-1215")).toBeNull();
 
-    // Reset focus filter and test sort menu
-    await user.click(screen.getByTestId("col2-work-focus-all"));
+    // Reset status dropdown to active and test sort dropdown
+    await user.click(screen.getByTestId("col2-work-status-filter"));
+    await user.click(await screen.findByRole("menuitem", { name: "全部进行中" }));
     await user.click(screen.getByTestId("col2-work-sort-toggle"));
-    await user.click(await screen.findByTestId("col2-work-sort-opt-priority"));
+    await user.click(await screen.findByRole("menuitem", { name: /优先级/ }));
     expect(getWorkCol2State(PROJECT.id).sortBy).toBe("priority");
   });
 
-  it("mounts WorkItemDetailCanvas with 48px header, 5 sub-tabs, amber annotation toggle, review verbs, C4 diff links, and Back to Board", async () => {
+  it("mounts WorkItemDetailCanvas with 48px header, 5-step stepper, 4 closed-loop sub-tabs, amber annotation toggle, review verbs, C4 diff links, and Back to Board", async () => {
     const user = userEvent.setup();
     mockV3State.selectedWorkItemId = "wi-1215";
     renderWithProviders(<ProjectBoardHome />);
@@ -672,19 +662,25 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(header.textContent).not.toContain("#1215");
     expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
     expect(within(header).getByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
-    expect(within(header).getByTestId("work-detail-copy-link-btn")).toBeInTheDocument();
+    // #15 P1: copy-link moved into ⋯ menu
+    expect(within(header).queryByTestId("work-detail-copy-link-btn")).toBeNull();
     expect(within(header).getByTestId("work-detail-review-btn")).toHaveTextContent("审阅");
     expect(within(header).getByTestId("work-detail-more-btn")).toBeInTheDocument();
     expect(within(header).getByTestId("right-dock-utility-cluster")).toBeInTheDocument();
+    await user.click(within(header).getByTestId("work-detail-more-btn"));
+    expect(await screen.findByTestId("work-detail-menu-copy-link")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
 
-    // 5 sub-tabs with soft neutral fill (zero left accent borders)
+    // Row 2: 5-step TaskLifecycleStepper
+    expect(screen.getByTestId("task-lifecycle-stepper")).toBeInTheDocument();
+
+    // Row 3: 4 closed-loop sub-tabs with soft neutral fill (zero left accent borders)
     const subtabs = screen.getByTestId("work-detail-subtabs");
     for (const [key, label] of [
-      ["detail", "详情"],
-      ["plan", "方案"],
-      ["report", "报告"],
-      ["diff", "代码变更"],
-      ["trace", "执行轨迹"],
+      ["overview", "概览与需求"],
+      ["plan", "技术方案"],
+      ["execution", "执行过程"],
+      ["report", "交付报告与成果"],
     ] as const) {
       expect(within(subtabs).getByTestId(`work-detail-tab-${key}`)).toHaveTextContent(label);
     }
@@ -694,16 +690,14 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       expect(within(subtabs).getByTestId("work-detail-annotations-toggle")).toHaveTextContent("1");
     });
 
-    // Switch through Plan, Report, Diff (C4), Trace
+    // Switch through Plan, Execution (C4 diff), Report
     await user.click(within(subtabs).getByTestId("work-detail-tab-plan"));
     expect(await screen.findByTestId("work-detail-pane-plan")).toBeInTheDocument();
     expect(screen.getByTestId("work-detail-tab-plan")).toHaveAttribute("data-active", "true");
 
-    await user.click(within(subtabs).getByTestId("work-detail-tab-report"));
-    expect(await screen.findByTestId("work-detail-pane-report")).toBeInTheDocument();
-
-    await user.click(within(subtabs).getByTestId("work-detail-tab-diff"));
-    expect(await screen.findByTestId("work-detail-pane-diff")).toBeInTheDocument();
+    await user.click(within(subtabs).getByTestId("work-detail-tab-execution"));
+    expect(await screen.findByTestId("work-detail-pane-execution")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-ticket-chip-job-1215")).toBeInTheDocument();
     await user.click(screen.getByTestId("work-detail-diff-open-dock"));
     expect(openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -716,12 +710,11 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       }),
     );
 
-    await user.click(within(subtabs).getByTestId("work-detail-tab-trace"));
-    expect(await screen.findByTestId("work-detail-pane-trace")).toBeInTheDocument();
-    expect(screen.getByTestId("work-detail-trace-ticket-job-1215")).toBeInTheDocument();
+    await user.click(within(subtabs).getByTestId("work-detail-tab-report"));
+    expect(await screen.findByTestId("work-detail-pane-report")).toBeInTheDocument();
 
     // Disabled & enabled comment 发送 and 添加 keep variant="ghost" and readable inline-submit styling
-    await user.click(within(subtabs).getByTestId("work-detail-tab-detail"));
+    await user.click(within(subtabs).getByTestId("work-detail-tab-overview"));
     const prioSelect = await screen.findByRole("combobox", { name: "工作项优先级" });
     expect(prioSelect.className).toContain("gs-work-detail-priority-select");
     expect(prioSelect).toHaveAttribute("data-value", "p1");
@@ -736,11 +729,12 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(sendBtn).not.toBeDisabled();
     expect(sendBtn.className).toContain("gs-work-detail-send-active");
 
-    // Review button opens bar and demotes itself so at most 1 solid primary CTA is visible
+    // Review button opens bar (without removed 标为待拍板 button) and demotes itself so at most 1 solid primary CTA is visible
     expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "primary");
     await user.click(screen.getByTestId("work-detail-review-btn"));
     expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "secondary");
     expect(screen.getByTestId("work-detail-review-approve")).toHaveAttribute("data-variant", "primary");
+    expect(screen.queryByTestId("work-detail-review-needs-you")).toBeNull();
     expect(
       screen.getByTestId("work-item-detail-canvas").querySelectorAll('[data-variant="primary"]').length,
     ).toBeLessThanOrEqual(1);
@@ -751,11 +745,11 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       expect(api.transitionWorkItem).toHaveBeenCalledWith(
         PROJECT.id,
         "wi-1215",
-        expect.objectContaining({ toStatus: "done" }),
+        expect.objectContaining({ toStatus: "done", lifecycleStage: "completed" }),
       );
     });
 
-    // Back to board returns to iconized 5-view board header
+    // Back to board returns to iconized 4-view board header
     await user.click(screen.getByTestId("work-detail-back-to-board"));
     expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith(null);
     await waitFor(() => {
@@ -763,13 +757,14 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     });
   });
 
-  it("renders iconized 5-view switcher in ProjectBoardHome and 4-row WorkItemCard with P0..P3 & hover 24x24 actions", async () => {
+  it("renders iconized 4-view switcher in ProjectBoardHome and 4-row WorkItemCard with P0..P3 & hover 24x24 actions", async () => {
     const user = userEvent.setup();
     renderWithProviders(<ProjectBoardHome />);
 
     const header = await screen.findByTestId("board-page-header");
     const switcher = within(header).getByTestId("desktop-board-view-switcher");
-    for (const view of ["overview", "kanban", "list", "gantt", "dependency"]) {
+    expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
+    for (const view of ["kanban", "list", "gantt", "dependency"]) {
       const btn = within(switcher).getByTestId(`board-view-switcher-${view}`);
       expect(btn.querySelector("svg")).not.toBeNull();
     }

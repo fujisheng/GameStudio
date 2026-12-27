@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExplorePlan } from "@gamestudio/protocol";
@@ -580,10 +580,15 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     await user.click(await screen.findByTestId("col2-docs-report-item"));
     expect(mockOpenRightDockPane).not.toHaveBeenCalled();
 
-    // Iconized toolbar buttons exist
-    expect(await screen.findByTestId("reports-header-edit-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("reports-header-download-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("reports-header-open-diff-btn")).toBeInTheDocument();
+    // #3 P0: edit & download moved into ⋯ menu, diff stays in header
+    expect(screen.queryByTestId("reports-header-edit-btn")).toBeNull();
+    expect(screen.queryByTestId("reports-header-download-btn")).toBeNull();
+    expect(await screen.findByTestId("reports-header-open-diff-btn")).toBeInTheDocument();
+    await user.click(screen.getByTestId("reports-header-more-btn"));
+    const moreMenu = await screen.findByTestId("reports-header-more-menu");
+    expect(moreMenu.textContent).toContain("编辑");
+    expect(moreMenu.textContent).toContain("导出");
+    fireEvent.keyDown(window, { key: "Escape" });
 
     // Clicking [file-diff] opens RightDock file_diff
     await user.click(screen.getByTestId("reports-header-open-diff-btn"));

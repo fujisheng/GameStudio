@@ -356,7 +356,8 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     const pop = await screen.findByTestId("reports-filter-popover");
     expect(within(pop).getByTestId("reports-filter-status-done")).toBeInTheDocument();
     expect(within(pop).getByTestId("reports-filter-source-structured")).toBeInTheDocument();
-    expect(within(pop).getByTestId("reports-filter-type-all")).toBeInTheDocument();
+    expect(within(pop).getByTestId("reports-filter-type-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("reports-sort-select")).toBeInTheDocument();
   });
 
   it("3. isolates long unbroken code lines inside diff-code-scroll with 4-col colgroup and external pagination footer", async () => {

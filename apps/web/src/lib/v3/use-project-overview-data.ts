@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   clampProgressPct,
   computePhaseSummaries,
+  computeProjectProgressSummary,
+  deriveTaskLifecycleStage,
   resolveProjectMilestoneSummary,
   type BotTurn,
   type DirectorDailyDigest,
   type GanttZoomLevel,
   type OrgProjectCostSummary,
   type ProjectOrgMember,
+  type ProjectProgressSummary,
+  type TaskLifecycleStage,
   type WorkItem,
   type WorkItemPriority,
 } from "@gamestudio/protocol";
@@ -30,6 +34,7 @@ export type BoardGanttGroupMode = "none" | "phase" | "member";
 export interface BoardFilterState {
   quickFilter: BoardSidebarQuickFilter;
   lifecycleFilter: BoardLifecycleFilter;
+  stageFilter: "all" | TaskLifecycleStage;
   searchQuery: string;
   memberFilter: string;
   priorityFilter: "all" | WorkItemPriority;
@@ -53,6 +58,7 @@ export interface BoardFilterState {
 const DEFAULT_FILTER_STATE: BoardFilterState = {
   quickFilter: "none",
   lifecycleFilter: "all",
+  stageFilter: "all",
   searchQuery: "",
   memberFilter: "all",
   priorityFilter: "all",
@@ -122,6 +128,16 @@ export function setBoardLifecycleFilter(
   patchProjectFilterState(projectId, (prev) => ({
     ...prev,
     lifecycleFilter,
+  }));
+}
+
+export function setBoardStageFilter(
+  projectId: string,
+  stageFilter: "all" | TaskLifecycleStage,
+): void {
+  patchProjectFilterState(projectId, (prev) => ({
+    ...prev,
+    stageFilter,
   }));
 }
 
@@ -211,6 +227,7 @@ export function clearAllBoardFilters(projectId: string): void {
     ...prev,
     quickFilter: "none",
     lifecycleFilter: "all",
+    stageFilter: "all",
     searchQuery: "",
     memberFilter: "all",
     priorityFilter: "all",
@@ -229,6 +246,7 @@ export function countActiveBoardFilters(
   let count = 0;
   if (state.quickFilter !== "none") count += 1;
   if (state.lifecycleFilter !== "all") count += 1;
+  if (state.stageFilter !== "all") count += 1;
   if (state.priorityFilter !== "all") count += 1;
   if (state.memberFilter !== "all") count += 1;
   if (state.phaseFilter !== "all") count += 1;
@@ -353,6 +371,7 @@ export interface QuickFilterCounts {
 
 export interface ProjectOverviewData {
   milestone: MilestoneSummaryData;
+  progressSummary: ProjectProgressSummary;
   statusCounts: ProjectOverviewStatusCounts;
   keyTasks: WorkItem[];
   recentReports: TaskReportRecord[];
@@ -571,21 +590,42 @@ export function computeOverview(
   };
 
   for (const it of workItems) {
-    const closed = it.status === "done" || it.status === "canceled";
-    if (it.status === "planned") statusCounts.planned += 1;
-    else if (it.status === "in_progress") statusCounts.in_progress += 1;
-    else if (it.status === "needs_you") statusCounts.needs_you += 1;
-    else if (it.status === "waiting" || it.status === "blocked") statusCounts.waiting_blocked += 1;
-    else if (closed) statusCounts.done += 1;
+    const derived = deriveTaskLifecycleStage({
+      status: it.status,
+      lifecycleStage: it.lifecycleStage,
+      actualStartAt: it.actualStartAt,
+      archivedAt: it.archivedAt,
+      needsYouPayload: it.needsYouPayload,
+      linkedTickets: it.linkedTickets,
+      hasPlan: it.hasPlan,
+      explorePlanIds: it.explorePlanIds,
+      reportCount: it.reportCount,
+    });
+    const closed = derived.stage === "completed";
+    if (derived.stage === "backlog" || derived.stage === "planning") {
+      statusCounts.planned += 1;
+    } else if (derived.stage === "executing" || derived.stage === "reviewing") {
+      statusCounts.in_progress += 1;
+    } else if (closed) {
+      statusCounts.done += 1;
+    }
+    if (derived.needsYou) {
+      statusCounts.needs_you += 1;
+      quickFilterCounts.needs_you += 1;
+    }
+    if (derived.exception === "blocked" || derived.exception === "failed") {
+      statusCounts.waiting_blocked += 1;
+    }
 
     if (it.startAt != null || it.dueAt != null) scheduledCount += 1;
     dependencyCount += it.dependsOnItemIds?.length ?? 0;
 
-    if (it.status === "needs_you") quickFilterCounts.needs_you += 1;
     if (!closed && it.dueAt != null && it.dueAt <= now + WEEK_MS) quickFilterCounts.due_soon += 1;
-    if (it.status === "in_progress") quickFilterCounts.running += 1;
+    if (derived.stage === "executing") quickFilterCounts.running += 1;
     if (!closed && !it.assigneeMemberId) quickFilterCounts.unassigned += 1;
   }
+
+  const progressSummary = computeProjectProgressSummary(workItems);
 
   // Pick nearest unfinished explicit milestone, or fallback to all items.
   const selectedMilestone = resolveProjectMilestoneSummary(workItems);
@@ -676,6 +716,7 @@ export function computeOverview(
 
   return {
     milestone,
+    progressSummary,
     statusCounts,
     keyTasks: selectKeyTasks(workItems, now, 5),
     recentReports,
