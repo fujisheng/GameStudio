@@ -46,12 +46,15 @@ export function SupervisorReportView({
 
   const bridgedStudio = useMemo<StudioContextValue | null>(() => {
     if (!studio) return null;
-    if (studio.projectViewMode !== "comm") return studio;
+    if (studio.projectViewMode !== "comm" && studio.selectedProjectId === projectId) {
+      return studio;
+    }
     return {
       ...studio,
+      selectedProjectId: projectId,
       projectViewMode: "chat",
     };
-  }, [studio]);
+  }, [projectId, studio]);
 
   const directorName = directorMember?.displayName || "主管";
   const projectName = useMemo(

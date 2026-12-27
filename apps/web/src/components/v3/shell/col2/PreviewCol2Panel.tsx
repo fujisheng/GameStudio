@@ -7,6 +7,16 @@ import {
 } from "../../../../lib/inspector-ordering";
 import { resolveApiUrl, resolveMediaUrl } from "../../../../lib/runtime";
 import { useOptionalStudio } from "../../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
+import {
+  setGlobalPreviewProjectId,
+  useAllProjectsInlineState,
+  type WorkspaceScope,
+} from "../../../../lib/v3/workspace-scope";
+import {
+  getProjectBadgeToneClass,
+  getProjectInitial,
+} from "../ProjectSwitcherPopover";
 import {
   publishPreviewCol2StageSnapshot,
   usePreviewCol2ProjectState,
@@ -36,12 +46,309 @@ function mapStatusTone(
   return "neutral";
 }
 
+async function hydratePreviewArtifactsForProject(projectId: string): Promise<{
+  shots: PreviewArtifactShot[];
+  reports: PreviewBuildReportItem[];
+} | null> {
+  if (!projectId || typeof api.getProjectDispatch !== "function") return null;
+  const dispatchState = await api.getProjectDispatch(projectId);
+  if (!dispatchState) return null;
+  const sortedJobs = sortJobsNewestFirst(dispatchState.jobs ?? []);
+  const shots: PreviewArtifactShot[] = [];
+  const seen = new Set<string>();
+  for (const shot of [...(dispatchState.screenshots ?? [])].reverse()) {
+    const src = resolveApiUrl(shot.url);
+    if (seen.has(src)) continue;
+    seen.add(src);
+    shots.push({
+      id: `shot:${shot.name}`,
+      src,
+      title: shot.name,
+      alt: shot.name,
+      sourcePath: shot.name,
+      sourceLabel: "QA 验收截图",
+    });
+  }
+  for (const job of sortedJobs) {
+    for (const deliv of job.deliverables ?? []) {
+      if (deliv.kind !== "image" || !deliv.rawUrl) continue;
+      const src = resolveMediaUrl(deliv.rawUrl);
+      if (seen.has(src)) continue;
+      seen.add(src);
+      shots.push({
+        id: `deliv:${job.id}:${deliv.path}`,
+        src,
+        title: deliv.name,
+        alt: deliv.name,
+        sourcePath: deliv.path,
+        sourceLabel: `${job.roleLabel} 产出`,
+      });
+    }
+  }
+  const reports: PreviewBuildReportItem[] = sortedJobs
+    .slice(0, 8)
+    .map((job) => ({
+      id: job.id,
+      title: job.taskTitle,
+      status: job.status,
+      statusLabel: getWorkerStatusLabel(job.status),
+      statusTone: mapStatusTone(getWorkerStatusTone(job.status)),
+      updatedAt:
+        job.finishedAt ?? job.updatedAt ?? job.startedAt ?? job.createdAt,
+    }));
+  if (shots.length > 0 || reports.length > 0) {
+    publishPreviewCol2StageSnapshot(projectId, {
+      screenshots: shots,
+      buildReports: reports,
+    });
+  }
+  return { shots, reports };
+}
+
+const GLOBAL_PREVIEW_ENGINE_LABELS: Record<string, string> = {
+  unity: "Unity",
+  godot: "Godot",
+  unreal: "Unreal",
+  web: "Web",
+  custom: "工具",
+};
+
+function AllProjectsPreviewCol2View({
+  onCollapse,
+}: {
+  onCollapse?: () => void;
+}) {
+  const studio = useOptionalStudio();
+  const inlineState = useAllProjectsInlineState();
+  const projects = studio?.projects ?? [];
+  const [query, setQuery] = useState("");
+  const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+  const [artifactsByProject, setArtifactsByProject] = useState<
+    Record<string, { shots: PreviewArtifactShot[]; reports: PreviewBuildReportItem[]; loaded: boolean }>
+  >({});
+
+  const loadProjectArtifacts = (pid: string) => {
+    void hydratePreviewArtifactsForProject(pid)
+      .then((res) => {
+        setArtifactsByProject((prev) => ({
+          ...prev,
+          [pid]: {
+            shots: res?.shots ?? [],
+            reports: res?.reports ?? [],
+            loaded: true,
+          },
+        }));
+      })
+      .catch(() => {
+        setArtifactsByProject((prev) => ({
+          ...prev,
+          [pid]: { shots: [], reports: [], loaded: true },
+        }));
+      });
+  };
+
+  const q = query.trim().toLowerCase();
+  const filteredProjects = useMemo(
+    () =>
+      projects.filter(
+        (p) => !q || `${p.name} ${p.slug} ${p.engineType}`.toLowerCase().includes(q),
+      ),
+    [projects, q],
+  );
+
+  return (
+    <ContextualMasterListShell
+      testId="col2-global-preview-panel"
+      title="跨项目预览"
+      count={projects.length}
+      onCollapse={onCollapse}
+      searchPlaceholder="搜索要预览的项目..."
+      searchValue={query}
+      onSearchChange={setQuery}
+    >
+      <MasterListGroup
+        label="选择项目启动预览"
+        count={filteredProjects.length}
+        testId="col2-global-preview-projects"
+      >
+        {filteredProjects.map((proj) => {
+          const isExpanded = Boolean(expandedProjectIds[proj.id]);
+          const isSelected = inlineState.previewProjectId === proj.id;
+          const art = artifactsByProject[proj.id];
+          return (
+            <div key={proj.id} className="space-y-0.5">
+              <div
+                role="button"
+                tabIndex={0}
+                data-testid={`col2-global-preview-project-${proj.id}`}
+                data-active={isSelected ? "true" : "false"}
+                aria-current={isSelected ? "page" : undefined}
+                onClick={() => setGlobalPreviewProjectId(proj.id)}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    setGlobalPreviewProjectId(proj.id);
+                  }
+                }}
+                className={`group flex h-[44px] w-full cursor-pointer items-center gap-2 rounded-[8px] px-2 text-left transition-colors ${
+                  isSelected
+                    ? "bg-[var(--surface-selected)]"
+                    : "hover:bg-[var(--surface-hover)]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`gs-v2-proj-badge !h-[24px] !w-[24px] shrink-0 !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                >
+                  {getProjectInitial(proj)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div
+                    className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                      isSelected ? "font-semibold" : "font-medium"
+                    }`}
+                  >
+                    {proj.name}
+                  </div>
+                  <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+                    {GLOBAL_PREVIEW_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid={`col2-global-preview-project-expand-${proj.id}`}
+                  aria-expanded={isExpanded}
+                  aria-label={isExpanded ? `收起 ${proj.name} 产物` : `展开 ${proj.name} 产物`}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    const next = !isExpanded;
+                    setExpandedProjectIds((prev) => ({ ...prev, [proj.id]: next }));
+                    if (next && !artifactsByProject[proj.id]?.loaded) {
+                      loadProjectArtifacts(proj.id);
+                    }
+                  }}
+                  className={`inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground)] transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] ${
+                    isExpanded
+                      ? "opacity-100"
+                      : "opacity-60 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 lg:focus-visible:opacity-100"
+                  }`}
+                >
+                  <StudioIcon
+                    name={isExpanded ? "chevron-down" : "chevron-right"}
+                    size="xs"
+                    aria-hidden
+                  />
+                </button>
+              </div>
+
+              {isExpanded ? (
+                <div
+                  data-testid={`col2-global-preview-artifacts-${proj.id}`}
+                  className="ml-3 space-y-1 pt-0.5 pb-1"
+                >
+                  {!art?.loaded ? (
+                    <div className="px-2 py-1 text-[11px] text-[var(--faint-foreground)]">
+                      正在加载截图与构建报告…
+                    </div>
+                  ) : art.shots.length === 0 && art.reports.length === 0 ? (
+                    <div className="px-2 py-1 text-[11px] text-[var(--faint-foreground)]">
+                      暂无验收截图与构建报告
+                    </div>
+                  ) : (
+                    <>
+                      {art.shots.map((shot, idx) => (
+                        <MasterListRow
+                          key={shot.id}
+                          testId={`col2-preview-shot-${proj.id}-${idx}`}
+                          leading={
+                            shot.src ? (
+                              <img
+                                src={shot.src}
+                                alt={shot.alt}
+                                className="h-[20px] w-[32px] rounded-[4px] bg-[var(--muted-fill)] object-cover"
+                              />
+                            ) : (
+                              <StudioIcon name="image" size="xs" className="text-[var(--muted-foreground)]" />
+                            )
+                          }
+                          title={shot.title}
+                          meta={shot.sourceLabel ?? "QA 验收截图"}
+                          onClick={() => {
+                            setGlobalPreviewProjectId(proj.id);
+                            studio?.openRightDockPane?.({
+                              kind: "image_viewer",
+                              singletonKey: `image:${shot.sourcePath ?? shot.id}`,
+                              title: shot.title,
+                              payload: {
+                                src: shot.src,
+                                alt: shot.alt,
+                                title: shot.title,
+                                sourcePath: shot.sourcePath,
+                                sourceLabel: shot.sourceLabel,
+                                gallery: art.shots,
+                              },
+                            });
+                          }}
+                        />
+                      ))}
+                      {art.reports.map((rep) => (
+                        <MasterListRow
+                          key={rep.id}
+                          testId={`col2-preview-report-${proj.id}-${rep.id}`}
+                          leading={
+                            <StudioIcon
+                              name="clipboard-check"
+                              size="xs"
+                              className="text-[var(--muted-foreground)]"
+                            />
+                          }
+                          title={rep.title}
+                          meta={rep.statusLabel}
+                          trailing={<StatusDot tone={rep.statusTone} size={6} />}
+                          onClick={() => {
+                            setGlobalPreviewProjectId(proj.id);
+                            studio?.openRightDockPane?.({
+                              kind: "task_report",
+                              singletonKey: `report:${rep.id}`,
+                              title: rep.title,
+                              payload: { projectId: proj.id, taskId: rep.id },
+                            });
+                          }}
+                        />
+                      ))}
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </MasterListGroup>
+    </ContextualMasterListShell>
+  );
+}
+
 /**
  * Game Preview Col 2 panel (cleaned up).
  * Houses ONLY real build outputs: 验收截图 (QA screenshots) and 构建报告 (build reports).
  * All runtime mode / viewport / reload / screenshot controls live solely in the Col 3 stage titlebar.
  */
 export function PreviewCol2Panel({
+  projectId,
+  project: _project,
+  scope,
+  onCollapse,
+}: PreviewCol2PanelProps) {
+  const v3 = useOptionalWorkspaceV3();
+  const effectiveScope: WorkspaceScope =
+    scope ?? (v3?.isAllProjectsScope ? { kind: "all" } : { kind: "project", projectId: projectId ?? "" });
+  if (effectiveScope.kind === "all") {
+    return <AllProjectsPreviewCol2View onCollapse={onCollapse} />;
+  }
+  return <ProjectPreviewCol2View projectId={projectId} project={_project} onCollapse={onCollapse} />;
+}
+
+function ProjectPreviewCol2View({
   projectId,
   project: _project,
   onCollapse,
@@ -60,65 +367,12 @@ export function PreviewCol2Panel({
       return;
     }
     let cancelled = false;
-    void api
-      .getProjectDispatch(projectId)
-      .then((dispatchState) => {
-        if (cancelled || !dispatchState) return;
-        const sortedJobs = sortJobsNewestFirst(dispatchState.jobs ?? []);
-        const shots: PreviewArtifactShot[] = [];
-        const seen = new Set<string>();
-        for (const shot of [...(dispatchState.screenshots ?? [])].reverse()) {
-          const src = resolveApiUrl(shot.url);
-          if (seen.has(src)) continue;
-          seen.add(src);
-          shots.push({
-            id: `shot:${shot.name}`,
-            src,
-            title: shot.name,
-            alt: shot.name,
-            sourcePath: shot.name,
-            sourceLabel: "QA 验收截图",
-          });
-        }
-        for (const job of sortedJobs) {
-          for (const deliv of job.deliverables ?? []) {
-            if (deliv.kind !== "image" || !deliv.rawUrl) continue;
-            const src = resolveMediaUrl(deliv.rawUrl);
-            if (seen.has(src)) continue;
-            seen.add(src);
-            shots.push({
-              id: `deliv:${job.id}:${deliv.path}`,
-              src,
-              title: deliv.name,
-              alt: deliv.name,
-              sourcePath: deliv.path,
-              sourceLabel: `${job.roleLabel} 产出`,
-            });
-          }
-        }
-        const reports: PreviewBuildReportItem[] = sortedJobs
-          .slice(0, 8)
-          .map((job) => ({
-            id: job.id,
-            title: job.taskTitle,
-            status: job.status,
-            statusLabel: getWorkerStatusLabel(job.status),
-            statusTone: mapStatusTone(getWorkerStatusTone(job.status)),
-            updatedAt:
-              job.finishedAt ?? job.updatedAt ?? job.startedAt ?? job.createdAt,
-          }));
-        if (shots.length > 0 || reports.length > 0) {
-          publishPreviewCol2StageSnapshot(projectId, {
-            screenshots: shots,
-            buildReports: reports,
-          });
-        }
-      })
-      .catch(() => {
-        // ignore optional hydration errors
-      });
+    void hydratePreviewArtifactsForProject(projectId).catch(() => {
+      // ignore optional hydration errors
+    });
     return () => {
       cancelled = true;
+      void cancelled;
     };
   }, [
     previewState.buildReports.length,

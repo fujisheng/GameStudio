@@ -2,6 +2,13 @@ import { Suspense, lazy, useMemo } from "react";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  setAllProjectsBoardSubView,
+  setAllProjectsCommSubView,
+  setGlobalBoardProjectFilter,
+  setGlobalCommTarget,
+  setGlobalCrossBoardView,
+} from "../../../lib/v3/workspace-scope";
 import type { GlobalOverviewFilter } from "../../../lib/v3/workspace-state";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -60,6 +67,12 @@ export function GlobalOverviewView() {
   }, [filter, totals, visibleCards.length]);
 
   const handleEnterBoard = (projectId: string) => {
+    if (v3?.isAllProjectsScope) {
+      setGlobalBoardProjectFilter(projectId);
+      setGlobalCrossBoardView("kanban");
+      setAllProjectsBoardSubView("cross_board");
+      return;
+    }
     if (v3) {
       v3.enterProjectBoard(projectId, { navigationMode: "drill" });
     } else {
@@ -68,6 +81,12 @@ export function GlobalOverviewView() {
   };
 
   const handleEnterComm = (projectId: string) => {
+    if (v3?.isAllProjectsScope) {
+      setGlobalCommTarget({ kind: "project_supervisor", projectId });
+      setAllProjectsCommSubView("global_chat");
+      studio?.setActiveTab("global_chat", { navigationMode: "peer" });
+      return;
+    }
     if (v3) {
       v3.enterProjectComm(projectId, { navigationMode: "drill" });
     } else {
@@ -163,6 +182,47 @@ export function GlobalOverviewView() {
           <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
             全部项目
           </h1>
+          {v3?.isAllProjectsScope ? (
+            <div
+              role="tablist"
+              aria-label="跨项目看板模式"
+              data-testid="global-board-mode-switcher"
+              className="flex shrink-0 items-center gap-0.5 pl-1"
+            >
+              {(
+                [
+                  { id: "overview", label: "总览" },
+                  { id: "kanban", label: "看板" },
+                  { id: "list", label: "列表" },
+                  { id: "gantt", label: "甘特" },
+                  { id: "dependency", label: "依赖" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={opt.id === "overview"}
+                  data-testid={`global-board-tab-${opt.id}`}
+                  onClick={() => {
+                    if (opt.id === "overview") {
+                      setAllProjectsBoardSubView("overview");
+                      return;
+                    }
+                    setGlobalCrossBoardView(opt.id);
+                    setAllProjectsBoardSubView("cross_board");
+                  }}
+                  className={`inline-flex h-[26px] shrink-0 items-center rounded-[6px] border-0 px-2 text-[12px] transition-colors ${
+                    opt.id === "overview"
+                      ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                      : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <InlineMenu
             align="start"
             testId="global-filter-menu"

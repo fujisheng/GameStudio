@@ -59,6 +59,8 @@ import { Menu, type MenuItem } from "./ui/Menu";
 import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { setGlobalDocTarget } from "../lib/v3/workspace-scope";
 import {
   bumpDocsDataVersion,
   resetDocsFilters,
@@ -275,6 +277,7 @@ export function ProjectKnowledgeBaseView({
   projectName: _projectName,
 }: ProjectKnowledgeBaseViewProps) {
   const {
+    selectedProjectId,
     selectedKnowledgePath,
     knowledgeMobilePane,
     setKnowledgeMobilePane,
@@ -290,6 +293,7 @@ export function ProjectKnowledgeBaseView({
     dispatchVersionByProject,
     stageQuoteToProjectChat,
   } = useStudio();
+  const v3 = useOptionalWorkspaceV3();
   const rightDockActions = useOptionalRightDockActions();
   const hasRightDockUtilityCluster = (() => {
     try {
@@ -362,11 +366,18 @@ export function ProjectKnowledgeBaseView({
   const filters = docsState.wikiFilters;
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
+  const scopedSelectedKnowledgePath =
+    v3?.isAllProjectsScope && selectedProjectId !== projectId
+      ? null
+      : selectedKnowledgePath;
+
   const [expandedBuckets, setExpandedBuckets] = useState<
     Partial<Record<PurifiedDocBucket, boolean>>
   >(() => {
     const initialPath =
-      selectedKnowledgePath ?? readPersistedWikiActivePath(projectId);
+      docsState.wikiActivePath ??
+      scopedSelectedKnowledgePath ??
+      readPersistedWikiActivePath(projectId);
     if (!initialPath) return {};
     const matched = initialCachedListing?.items?.find(
       (i) => i.path === initialPath || i.path.endsWith(`/${initialPath}`),
@@ -407,16 +418,22 @@ export function ProjectKnowledgeBaseView({
   const [refreshingLedgers, setRefreshingLedgers] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [activePath, setActivePath] = useState<string | null>(
-    () => selectedKnowledgePath ?? readPersistedWikiActivePath(projectId),
+    () =>
+      docsState.wikiActivePath ??
+      scopedSelectedKnowledgePath ??
+      readPersistedWikiActivePath(projectId),
   );
 
   // 仅当用户主动修改筛选条件时触发自动对齐预览，绝不在点选文档/刷新/外链跳转时重置筛选或回退选中项
   const pendingFilterAutoPickRef = useRef(false);
-  const lastHandledStorePathRef = useRef<string | null>(selectedKnowledgePath);
+  const lastHandledStorePathRef = useRef<string | null>(scopedSelectedKnowledgePath);
   const prevProjectIdRef = useRef(projectId);
 
   const [fileContent, setFileContent] = useState<string | null>(() => {
-    const initialPath = selectedKnowledgePath ?? readPersistedWikiActivePath(projectId);
+    const initialPath =
+      docsState.wikiActivePath ??
+      scopedSelectedKnowledgePath ??
+      readPersistedWikiActivePath(projectId);
     return initialPath ? getCachedKnowledgeFile(projectId, initialPath) : null;
   });
   const [loadingFile, setLoadingFile] = useState(false);
@@ -629,22 +646,25 @@ export function ProjectKnowledgeBaseView({
 
   // 外部导航（如看板、任务报告或右侧检查栏调用 openKnowledgeDoc）同步目标文档，但严禁清空或覆盖筛选条件
   useEffect(() => {
-    if (!selectedKnowledgePath) {
+    if (!scopedSelectedKnowledgePath) {
       return;
     }
     const nonceChanged =
       safeKnowledgeNavNonce !== lastHandledNavNonceRef.current;
     if (
       !nonceChanged &&
-      selectedKnowledgePath === lastHandledStorePathRef.current
+      scopedSelectedKnowledgePath === lastHandledStorePathRef.current
     ) {
       return;
     }
     lastHandledNavNonceRef.current = safeKnowledgeNavNonce;
-    lastHandledStorePathRef.current = selectedKnowledgePath;
+    lastHandledStorePathRef.current = scopedSelectedKnowledgePath;
     pendingFilterAutoPickRef.current = false;
-    setActivePath(selectedKnowledgePath);
-    writePersistedWikiActivePath(projectId, selectedKnowledgePath);
+    setActivePath(scopedSelectedKnowledgePath);
+    writePersistedWikiActivePath(projectId, scopedSelectedKnowledgePath);
+    if (v3?.isAllProjectsScope) {
+      setGlobalDocTarget({ projectId, path: scopedSelectedKnowledgePath });
+    }
     setCreateOpen(false);
     if (
       nonceChanged ||
@@ -652,7 +672,7 @@ export function ProjectKnowledgeBaseView({
     ) {
       setMobilePane("reader");
     }
-  }, [selectedKnowledgePath, safeKnowledgeNavNonce, projectId, setMobilePane]);
+  }, [scopedSelectedKnowledgePath, safeKnowledgeNavNonce, projectId, setMobilePane, v3?.isAllProjectsScope]);
 
   // Reload listing & annotation counts when Col 2 / Reports triggers a data change
   useEffect(() => {
@@ -917,17 +937,20 @@ export function ProjectKnowledgeBaseView({
       return;
     }
 
-    if (!activeExistsInProject) {
-      const preferred = pickPreferredWikiDoc(
-        filteredItems.length > 0 ? filteredItems : items,
-      );
-      if (preferred) {
-        setActivePath(preferred.path);
-        writePersistedWikiActivePath(projectId, preferred.path);
-      } else if (activePath !== null) {
-        setActivePath(null);
+      if (!activeExistsInProject) {
+        const preferred = pickPreferredWikiDoc(
+          filteredItems.length > 0 ? filteredItems : items,
+        );
+        if (preferred) {
+          setActivePath(preferred.path);
+          writePersistedWikiActivePath(projectId, preferred.path);
+          if (v3?.isAllProjectsScope) {
+            setGlobalDocTarget({ projectId, path: preferred.path });
+          }
+        } else if (activePath !== null) {
+          setActivePath(null);
+        }
       }
-    }
   }, [listingProjectId, projectId, items, filteredItems, activePath]);
 
   const activeItem =
@@ -2354,11 +2377,15 @@ export function ProjectKnowledgeBaseView({
               onHoverAnnotation={setHoveredAnnotationId}
               focusAnnotationId={drawerFocusAnnotationId}
               onLocateAnnotation={handleLocateWikiAnnotation}
-              onOpenCoordinatorChat={() =>
+              onOpenCoordinatorChat={() => {
+                if (v3?.isAllProjectsScope && v3.enterProjectComm) {
+                  v3.enterProjectComm(projectId, { navigationMode: "peer" });
+                  return;
+                }
                 openProjectView?.(projectId, "comm", {
                   navigationMode: "drill",
-                })
-              }
+                });
+              }}
               onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
               onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
               onAnnotationsChanged={() => {
@@ -3200,11 +3227,15 @@ export function ProjectKnowledgeBaseView({
                 onHoverAnnotation={setHoveredAnnotationId}
                 focusAnnotationId={drawerFocusAnnotationId}
                 onLocateAnnotation={handleLocateWikiAnnotation}
-                onOpenCoordinatorChat={() =>
+                onOpenCoordinatorChat={() => {
+                  if (v3?.isAllProjectsScope && v3.enterProjectComm) {
+                    v3.enterProjectComm(projectId, { navigationMode: "peer" });
+                    return;
+                  }
                   openProjectView?.(projectId, "comm", {
                     navigationMode: "drill",
-                  })
-                }
+                  });
+                }}
                 onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
                 onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
                 onAnnotationsChanged={() => {
@@ -3244,6 +3275,10 @@ export function ProjectKnowledgeBaseView({
               testId="wiki-goto-task-reports"
               onClick={() => {
                 setGovernanceOpen(false);
+                if (v3?.isAllProjectsScope && v3.openWorkRollup) {
+                  v3.openWorkRollup(projectId);
+                  return;
+                }
                 openProjectView?.(projectId, "reports", {
                   navigationMode: "drill",
                 });

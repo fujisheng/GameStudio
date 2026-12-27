@@ -16,8 +16,11 @@ import {
   evaluateDagTaskStaleness,
   evaluateWorkerJobStaleness,
   resolveProjectMilestoneSummary,
+  type BoardTimelineResponse,
   type ProjectOrgMember,
   type WorkItem,
+  type WorkItemDependency,
+  type WorkItemStatus,
 } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
@@ -26,6 +29,16 @@ import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { useScopedWorkItems } from "../../../lib/v3/use-scoped-work-items";
+import {
+  setAllProjectsBoardSubView,
+  setGlobalBoardProjectFilter,
+  setGlobalCrossBoardView,
+  setGlobalStandaloneTaskProjectId,
+  setGlobalTaskTarget,
+  useAllProjectsInlineState,
+  type WorkspaceScope,
+} from "../../../lib/v3/workspace-scope";
 import {
   clearAllBoardFilters,
   clearProjectOverviewCache,
@@ -69,7 +82,8 @@ import {
   type WorkDetailSubTab,
 } from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
-import { deriveWorkItemLifecycle } from "./BoardKanbanView";
+import { BoardKanbanView, deriveWorkItemLifecycle } from "./BoardKanbanView";
+import { ProjectBoardListView } from "../../board/ProjectBoardListView";
 import { MilestonePopover } from "./MilestonePopover";
 import "../../../styles/work-detail-v5.css";
 
@@ -94,6 +108,18 @@ const WorkItemCreateModal = lazyWithRetry(() =>
 const LazyWorkCol2Panel = lazyWithRetry(() =>
   import("../shell/col2/WorkCol2Panel").then((m) => ({
     default: m.WorkCol2Panel,
+  })),
+);
+
+const LazyBoardGanttView = lazyWithRetry(() =>
+  import("../../board/ProjectBoardGanttView").then((m) => ({
+    default: m.ProjectBoardGanttView,
+  })),
+);
+
+const LazyBoardDependencyView = lazyWithRetry(() =>
+  import("./BoardDependencyView").then((m) => ({
+    default: m.BoardDependencyView,
   })),
 );
 
@@ -150,15 +176,45 @@ const WEEK_MS = 7 * 86_400_000;
  *   (看板 | 列表 | 甘特 | 依赖) with ZERO ProjectNeedsYouStrip — only a quiet frameless header jump
  *   link `● 待确认 N ↗` routed to Inbox when pending count > 0.
  */
-export function ProjectBoardHome() {
+export interface ProjectBoardHomeProps {
+  scope?: WorkspaceScope;
+  forceDomain?: "tasks" | "board";
+}
+
+export function ProjectBoardHome({
+  scope,
+  forceDomain,
+}: ProjectBoardHomeProps = {}) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const inlineState = useAllProjectsInlineState();
   const rightDockActions = useOptionalRightDockActions();
+  const projects = studio?.projects ?? [];
+  const resolvedScope: WorkspaceScope = useMemo(() => {
+    if (scope) return scope;
+    if (v3?.isAllProjectsScope) return { kind: "all" };
+    const pid =
+      studio?.selectedProjectId && studio.selectedProjectId !== "all"
+        ? studio.selectedProjectId
+        : "";
+    return { kind: "project", projectId: pid };
+  }, [scope, studio?.selectedProjectId, v3?.isAllProjectsScope]);
+  const isAllScope = resolvedScope.kind === "all";
+  const scopedData = useScopedWorkItems(resolvedScope, projects, {
+    enabled: isAllScope,
+    includeDispatch: true,
+    includeMembers: true,
+  });
+  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  const [globalTimeline, setGlobalTimeline] = useState<BoardTimelineResponse | null>(null);
+  const [globalDeps, setGlobalDeps] = useState<WorkItemDependency[]>([]);
+  const [globalTimelineLoading, setGlobalTimelineLoading] = useState(false);
+
   const project = useMemo(() => {
-    if (!studio) return null;
+    if (!studio || isAllScope) return null;
     if (studio.selectedProjectId === "all") return null;
     return studio.projects.find((p) => p.id === studio.selectedProjectId) ?? null;
-  }, [studio]);
+  }, [isAllScope, studio]);
 
   const [dispatchState, setDispatchState] = useState<ProjectDispatchState | null>(null);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
@@ -200,30 +256,47 @@ export function ProjectBoardHome() {
 
   const projectId = project?.id ?? "";
   const activeDomain = v3?.activeDomain;
-  const isTasksDomain = activeDomain === "tasks" || activeDomain === "work";
-  const isExplicitBoardDomain = activeDomain === "board";
+  const isTasksDomain = forceDomain
+    ? forceDomain === "tasks"
+    : activeDomain === "tasks" || activeDomain === "work";
+  const isExplicitBoardDomain = forceDomain
+    ? forceDomain === "board"
+    : activeDomain === "board";
   const col2Open = studio?.col2Open ?? true;
   const workCol2State = useWorkCol2State(projectId);
-  const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
+  const selectedWorkItemId = isAllScope
+    ? (inlineState.taskTarget?.itemId ?? null)
+    : (v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null);
   const selectedStandaloneReportId = v3?.selectedStandaloneReportId ?? null;
   const standaloneWorkView = v3?.standaloneWorkView ?? null;
   const dispatchVersion = studio?.dispatchVersionByProject?.[projectId] ?? 0;
   const workItemsVersion = studio?.workItemsVersionByProject?.[projectId] ?? 0;
   const orgMembersVersion = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
-  const rawBoardView = v3?.boardView ?? "kanban";
+  const rawBoardView = isAllScope ? inlineState.crossBoardView : (v3?.boardView ?? "kanban");
   const effectiveBoardView: Exclude<BoardView, "overview"> =
     rawBoardView === "overview" ? "kanban" : rawBoardView;
   const filterState = useBoardFilterState(projectId);
   const lastCreateSeqRef = useRef(filterState.createRequestSeq);
+  const createTargetProjectId = isAllScope
+    ? (inlineState.boardProjectFilter !== "all"
+        ? inlineState.boardProjectFilter
+        : inlineState.tasksProjectFilter !== "all"
+          ? inlineState.tasksProjectFilter
+          : projects[0]?.id ?? "")
+    : projectId;
+  const globalFilterState = useBoardFilterState(createTargetProjectId);
 
-  const isSearchVisible = !col2Open && (searchExpanded || filterState.searchQuery.length > 0);
+  const isSearchVisible = isAllScope
+    ? searchExpanded || globalSearchQuery.length > 0
+    : !col2Open && (searchExpanded || filterState.searchQuery.length > 0);
 
   useEffect(() => {
-    if (filterState.createRequestSeq > lastCreateSeqRef.current) {
-      lastCreateSeqRef.current = filterState.createRequestSeq;
+    const seq = isAllScope ? globalFilterState.createRequestSeq : filterState.createRequestSeq;
+    if (seq > lastCreateSeqRef.current) {
+      lastCreateSeqRef.current = seq;
       setCreateModalOpen(true);
     }
-  }, [filterState.createRequestSeq]);
+  }, [filterState.createRequestSeq, globalFilterState.createRequestSeq, isAllScope]);
 
   // Global "/" shortcut focuses Col 2 search when expanded, else Col 3 search
   useEffect(() => {
@@ -322,7 +395,66 @@ export function ProjectBoardHome() {
     }
   }, [projectId]);
 
+  const loadGlobalTimelines = useCallback(async () => {
+    if (!isAllScope || !isExplicitBoardDomain) return;
+    if (effectiveBoardView !== "gantt" && effectiveBoardView !== "dependency") return;
+    const targetPids =
+      inlineState.boardProjectFilter !== "all"
+        ? [inlineState.boardProjectFilter]
+        : projects.map((p) => p.id);
+    if (targetPids.length === 0 || typeof api.getProjectBoardTimeline !== "function") {
+      setGlobalTimeline(null);
+      setGlobalDeps([]);
+      return;
+    }
+    setGlobalTimelineLoading(true);
+    try {
+      const results = await Promise.allSettled(
+        targetPids.map((pid) => api.getProjectBoardTimeline(pid)),
+      );
+      const rows: BoardTimelineResponse["rows"] = [];
+      const unscheduledRows: BoardTimelineResponse["unscheduledRows"] = [];
+      const links: BoardTimelineResponse["links"] = [];
+      let rangeStartAt = Number.POSITIVE_INFINITY;
+      let rangeEndAt = 0;
+      let nowMs = Date.now();
+      for (const r of results) {
+        if (r.status !== "fulfilled" || !r.value) continue;
+        rows.push(...(r.value.rows ?? []));
+        unscheduledRows.push(...(r.value.unscheduledRows ?? []));
+        links.push(...(r.value.links ?? []));
+        if (r.value.rangeStartAt) rangeStartAt = Math.min(rangeStartAt, r.value.rangeStartAt);
+        if (r.value.rangeEndAt) rangeEndAt = Math.max(rangeEndAt, r.value.rangeEndAt);
+        if (r.value.nowMs) nowMs = r.value.nowMs;
+      }
+      const dependencies: WorkItemDependency[] = links.map((l) => ({
+        itemId: l.toItemId,
+        dependsOnItemId: l.fromItemId,
+        depType: l.depType,
+        lagHours: l.lagHours,
+        createdAt: nowMs,
+      }));
+      setGlobalDeps(dependencies);
+      setGlobalTimeline({
+        projectId: targetPids[0] ?? "all",
+        rangeStartAt: Number.isFinite(rangeStartAt) ? rangeStartAt : nowMs - 7 * 86_400_000,
+        rangeEndAt: rangeEndAt > 0 ? rangeEndAt : nowMs + 14 * 86_400_000,
+        nowMs,
+        rows,
+        unscheduledRows,
+        links,
+      });
+    } finally {
+      setGlobalTimelineLoading(false);
+    }
+  }, [effectiveBoardView, inlineState.boardProjectFilter, isAllScope, isExplicitBoardDomain, projects]);
+
   useEffect(() => {
+    void loadGlobalTimelines();
+  }, [loadGlobalTimelines]);
+
+  useEffect(() => {
+    if (isAllScope) return;
     if (!projectId) {
       setDispatchState(null);
       setWorkItems([]);
@@ -330,7 +462,7 @@ export function ProjectBoardHome() {
       return;
     }
     void loadData();
-  }, [projectId, dispatchVersion, workItemsVersion, orgMembersVersion, loadData]);
+  }, [isAllScope, projectId, dispatchVersion, workItemsVersion, orgMembersVersion, loadData]);
 
   useEffect(() => {
     if (!autoRefresh || !projectId) return;
@@ -341,6 +473,7 @@ export function ProjectBoardHome() {
   }, [autoRefresh, loadData, projectId]);
 
   useEffect(() => {
+    if (isAllScope) return;
     const prevId = prevProjectIdRef.current;
     prevProjectIdRef.current = projectId;
     if (prevId && prevId !== projectId) {
@@ -349,7 +482,7 @@ export function ProjectBoardHome() {
       v3?.setStandaloneWorkView?.(null);
       setWorkCol2SelectedItemId(prevId, null);
     }
-  }, [projectId, v3]);
+  }, [isAllScope, projectId, v3]);
 
   const handleBackToBoard = useCallback(() => {
     if (v3?.clearWorkDetailAndStandalone) {
@@ -868,6 +1001,682 @@ export function ProjectBoardHome() {
     (dispatchState?.archivedDagTasksCount ?? 0);
 
   const activeFilterCount = countActiveBoardFilters(filterState, effectiveBoardView);
+
+  if (isAllScope) {
+    if (!studio) return null;
+
+    const allFilteredByProject = <T extends { projectId: string }>(items: T[]): T[] =>
+      inlineState.boardProjectFilter === "all"
+        ? items
+        : items.filter((w) => w.projectId === inlineState.boardProjectFilter);
+
+    const handleGlobalOpenWorkItem = (itemId: string, subTab?: WorkDetailSubTab) => {
+      const matched = scopedData.allWorkItems.find((w) => w.id === itemId);
+      const targetPid = matched?.projectId || projects[0]?.id || "";
+      if (!targetPid) return;
+      setGlobalTaskTarget({
+        projectId: targetPid,
+        itemId,
+        subTab: subTab ?? undefined,
+      });
+      setGlobalStandaloneTaskProjectId(null);
+      if (v3?.enterProjectTasks) {
+        v3.enterProjectTasks(targetPid, {
+          navigationMode: "peer",
+          itemId,
+          subTab: subTab ?? null,
+        });
+      }
+    };
+
+    const handleGlobalMutation = async (
+      item: WorkItem,
+      fn: () => Promise<unknown>,
+    ) => {
+      await fn();
+      studio.bumpWorkItemsVersion?.(item.projectId);
+      await scopedData.refreshProject(item.projectId);
+      if (effectiveBoardView === "gantt" || effectiveBoardView === "dependency") {
+        void loadGlobalTimelines();
+      }
+    };
+
+    const renderGlobalCreateModal = () =>
+      createModalOpen && createTargetProjectId ? (
+        <Suspense fallback={null}>
+          <WorkItemCreateModal
+            projectId={createTargetProjectId}
+            members={scopedData.membersByProject.get(createTargetProjectId) ?? []}
+            currentMemberId={studio.currentMemberId}
+            onClose={() => setCreateModalOpen(false)}
+            onCreated={() => {
+              clearProjectOverviewCache(createTargetProjectId);
+              studio.bumpWorkItemsVersion?.(createTargetProjectId);
+              void scopedData.refreshProject(createTargetProjectId);
+            }}
+          />
+        </Suspense>
+      ) : null;
+
+    if (isTasksDomain) {
+      const standalonePid = inlineState.standaloneTaskProjectId;
+      const standaloneProject = standalonePid
+        ? projects.find((p) => p.id === standalonePid) ?? null
+        : null;
+
+      if ((selectedStandaloneReportId || standaloneWorkView) && standaloneProject) {
+        return (
+          <div
+            data-testid="all-projects-tasks-view"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+              <WorkStandaloneReportView
+                project={standaloneProject}
+                workItems={scopedData.workItemsByProject.get(standaloneProject.id) ?? []}
+                jobs={scopedData.jobsByProject.get(standaloneProject.id) ?? []}
+                standaloneReportId={selectedStandaloneReportId}
+                standaloneWorkView={standaloneWorkView}
+                hideBackToBoard={!isMobileViewport && col2Open}
+                backLabel={isMobileViewport ? "返回任务" : "返回任务列表"}
+                backTestId={isMobileViewport ? "mobile-task-detail-back" : undefined}
+                onBackToBoard={() => {
+                  setGlobalTaskTarget(null);
+                  setGlobalStandaloneTaskProjectId(null);
+                  v3?.clearWorkDetailAndStandalone?.();
+                }}
+                onOpenWorkItem={(itemId) => handleGlobalOpenWorkItem(itemId)}
+                onOpenStandaloneReport={(taskId) =>
+                  v3?.openStandaloneReport?.(standaloneProject.id, taskId)
+                }
+                onRefreshBoard={() => scopedData.refreshProject(standaloneProject.id)}
+              />
+            </Suspense>
+            {renderGlobalCreateModal()}
+          </div>
+        );
+      }
+
+      const activeGlobalTasks = scopedData.allWorkItems.filter((w) => {
+        if (w.archivedAt != null) return false;
+        if (
+          inlineState.tasksProjectFilter !== "all" &&
+          w.projectId !== inlineState.tasksProjectFilter
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const fallbackItem = !isMobileViewport
+        ? activeGlobalTasks.slice().sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0] ?? null
+        : null;
+      const targetItem = inlineState.taskTarget
+        ? scopedData.allWorkItems.find((w) => w.id === inlineState.taskTarget!.itemId) ?? null
+        : fallbackItem;
+      const targetPid =
+        inlineState.taskTarget?.projectId || targetItem?.projectId || "";
+      const targetProject = targetPid
+        ? projects.find((p) => p.id === targetPid) ?? null
+        : null;
+      const resolvedItemId = inlineState.taskTarget?.itemId ?? targetItem?.id ?? null;
+
+      if (targetProject && resolvedItemId) {
+        return (
+          <div
+            data-testid="all-projects-tasks-view"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          >
+            <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+              <WorkItemDetailCanvas
+                key={`${targetProject.id}:${resolvedItemId}`}
+                project={targetProject}
+                itemId={resolvedItemId}
+                workItems={scopedData.workItemsByProject.get(targetProject.id) ?? []}
+                jobs={scopedData.jobsByProject.get(targetProject.id) ?? []}
+                projectMembers={scopedData.membersByProject.get(targetProject.id) ?? []}
+                hideBackToBoard={!isMobileViewport}
+                backLabel={isMobileViewport ? "返回任务" : "返回看板"}
+                backTestId={isMobileViewport ? "mobile-task-detail-back" : "work-detail-back-to-board"}
+                onBackToBoard={() => {
+                  setGlobalTaskTarget(null);
+                  v3?.clearWorkDetailAndStandalone?.();
+                }}
+                onRefreshBoard={() => scopedData.refreshProject(targetProject.id)}
+              />
+            </Suspense>
+            {renderGlobalCreateModal()}
+          </div>
+        );
+      }
+
+      if (isMobileViewport) {
+        return (
+          <div
+            data-testid="all-projects-tasks-view"
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+          >
+            <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+              <LazyWorkCol2Panel
+                scope={{ kind: "all" }}
+                projectId={null}
+                project={null}
+              />
+            </Suspense>
+            {renderGlobalCreateModal()}
+          </div>
+        );
+      }
+
+      return (
+        <div
+          data-testid="all-projects-tasks-view"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <header
+            data-testid="global-tasks-header"
+            data-v2-page-header="true"
+            className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+              <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                跨项目任务
+              </h1>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+                {projects.length} 个项目
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <IconActionButton
+                icon="refresh"
+                label="刷新跨项目任务"
+                loading={scopedData.loading}
+                onClick={() => void scopedData.refreshAll()}
+              />
+              <div className="hidden lg:inline-flex items-center">
+                <RightDockUtilityCluster showDivider className="ml-0.5" />
+              </div>
+            </div>
+          </header>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+            {scopedData.loading ? (
+              <div className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                正在加载跨项目任务…
+              </div>
+            ) : (
+              <EmptyState
+                icon="clipboard-check"
+                title={projects.length === 0 ? "暂无项目任务" : "选择左侧任务查看详情"}
+                description={
+                  projects.length === 0
+                    ? "创建第一个项目后即可跨项目追踪任务与待拍板事项。"
+                    : "可在左侧搜索、按项目或阶段筛选并直接处理各项目任务。"
+                }
+                primaryAction={
+                  projects.length === 0
+                    ? {
+                        label: "新建项目",
+                        icon: "plus",
+                        onClick: () => studio.openCreateProjectModal("idea"),
+                      }
+                    : createTargetProjectId
+                      ? {
+                          label: "新建任务",
+                          icon: "plus",
+                          onClick: () => setCreateModalOpen(true),
+                        }
+                      : undefined
+                }
+              />
+            )}
+          </div>
+          {renderGlobalCreateModal()}
+        </div>
+      );
+    }
+
+    const gq = globalSearchQuery.trim().toLowerCase();
+    const visibleWorkItems = allFilteredByProject(scopedData.allWorkItems).filter((wi) => {
+      if (wi.archivedAt != null) return false;
+      if (!gq) return true;
+      const pname = scopedData.projectNameById.get(wi.projectId) ?? "";
+      return `${wi.title} #${wi.number} WI-${wi.number} ${pname} ${wi.phaseName ?? ""}`
+        .toLowerCase()
+        .includes(gq);
+    });
+    const visibleJobs = allFilteredByProject(
+      scopedData.allJobs.map((j) => {
+        const snap = studio.liveWorkerActivityByTicketId?.[j.id];
+        if (!snap || snap.projectId !== j.projectId) return j;
+        return { ...j, liveActivity: snap.activity };
+      }),
+    ).filter((j) => {
+      if (!gq) return true;
+      const pname = scopedData.projectNameById.get(j.projectId) ?? "";
+      return `${j.taskTitle} ${j.roleLabel} ${pname}`.toLowerCase().includes(gq);
+    });
+    const linkedJobsByWi = new Map<string, typeof visibleJobs>();
+    for (const j of visibleJobs) {
+      if (!j.itemId) continue;
+      const arr = linkedJobsByWi.get(j.itemId) ?? [];
+      arr.push(j);
+      linkedJobsByWi.set(j.itemId, arr);
+    }
+    const projectIdByItemId = new Map<string, string>();
+    for (const wi of scopedData.allWorkItems) {
+      projectIdByItemId.set(wi.id, wi.projectId);
+    }
+    const activeProjectFilterName =
+      inlineState.boardProjectFilter === "all"
+        ? "全部项目"
+        : (scopedData.projectNameById.get(inlineState.boardProjectFilter) ?? "项目");
+    const globalProjectMenuItems: MenuItem[] = [
+      {
+        id: "all",
+        label: "全部项目",
+        checked: inlineState.boardProjectFilter === "all",
+        testId: "global-board-project-opt-all",
+        onSelect: () => setGlobalBoardProjectFilter("all"),
+      },
+      ...projects.map((p) => ({
+        id: p.id,
+        label: p.name,
+        checked: inlineState.boardProjectFilter === p.id,
+        testId: `global-board-project-opt-${p.id}`,
+        onSelect: () => setGlobalBoardProjectFilter(p.id),
+      })),
+    ];
+
+    return (
+      <div
+        data-testid="v3-project-board-home"
+        data-board-scope="all"
+        className="gs-board-home-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+      >
+        <header
+          data-testid="board-page-header"
+          data-v2-page-header="true"
+          className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
+        >
+          <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            <div
+              role="tablist"
+              aria-label="跨项目看板视图切换"
+              data-testid="desktop-board-view-switcher"
+              data-variant="underline"
+              className="gs-board-view-switcher"
+            >
+              {BOARD_VIEW_TABS.map((tab) => {
+                const active = effectiveBoardView === tab.value;
+                return (
+                  <StudioTooltip key={tab.value} content={tab.tooltip} placement="bottom">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      aria-label={tab.label}
+                      data-active={active ? "true" : "false"}
+                      data-testid={tab.testId}
+                      onClick={() => setGlobalCrossBoardView(tab.value)}
+                      className="gs-board-view-tab outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+                    >
+                      <StudioIcon name={tab.icon} size="sm" strokeWidth={1.6} aria-hidden />
+                      <span className="gs-board-view-tab-label">{tab.label}</span>
+                      {active ? (
+                        <span className="gs-board-view-tab-underline" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  </StudioTooltip>
+                );
+              })}
+            </div>
+            <span aria-hidden="true" className="gs-header-utility-divider mx-1" />
+            <button
+              type="button"
+              data-testid="global-board-back-to-overview"
+              onClick={() => setAllProjectsBoardSubView("overview")}
+              className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <StudioIcon name="grid-overview" size="xs" />
+              <span>项目总览</span>
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {isSearchVisible ? (
+              <div className="gs-board-header-search relative flex h-7 w-[180px] shrink-0 items-center">
+                <StudioIcon
+                  name="search"
+                  size="xs"
+                  className="pointer-events-none absolute left-2 text-[var(--faint-foreground)]"
+                  aria-hidden
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  autoFocus
+                  data-testid="kanban-search-input"
+                  value={globalSearchQuery}
+                  onChange={(e) => setGlobalSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setGlobalSearchQuery("");
+                      setSearchExpanded(false);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (!globalSearchQuery.trim()) setSearchExpanded(false);
+                  }}
+                  placeholder="搜索跨项目任务…"
+                  className="gs-ring-hairline h-7 w-full rounded-[6px] border-0 bg-[var(--surface)] pl-7 pr-6 text-[12px] leading-4 text-[var(--foreground)] outline-none placeholder:text-[var(--faint-foreground)]"
+                />
+                <button
+                  type="button"
+                  aria-label="清空并收起搜索"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setGlobalSearchQuery("");
+                    setSearchExpanded(false);
+                  }}
+                  className="absolute right-1 inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)]"
+                >
+                  <StudioIcon name="close" size="xs" aria-hidden />
+                </button>
+              </div>
+            ) : (
+              <IconActionButton
+                icon="search"
+                label="搜索跨项目任务"
+                shortcut="/"
+                testId="board-header-search-toggle"
+                onClick={() => {
+                  setSearchExpanded(true);
+                  window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                }}
+              />
+            )}
+
+            <FilterTrigger
+              ref={desktopFilterBtnRef}
+              label={activeProjectFilterName}
+              icon="layers"
+              active={inlineState.boardProjectFilter !== "all"}
+              open={filterPopoverOpen}
+              testId="global-board-project-filter"
+              onClick={() => setFilterPopoverOpen((v) => !v)}
+              onClear={
+                inlineState.boardProjectFilter !== "all"
+                  ? () => setGlobalBoardProjectFilter("all")
+                  : undefined
+              }
+            />
+            <Menu
+              open={filterPopoverOpen}
+              items={globalProjectMenuItems}
+              onClose={() => setFilterPopoverOpen(false)}
+              anchorRef={desktopFilterBtnRef}
+              ignoreOutsideRefs={[desktopFilterBtnRef]}
+              align="end"
+              minWidth={180}
+              ariaLabel="按项目筛选看板"
+              testId="global-board-project-menu"
+            />
+
+            <IconActionButton
+              icon="refresh"
+              label="刷新跨项目看板"
+              loading={scopedData.loading || globalTimelineLoading}
+              onClick={() => {
+                void scopedData.refreshAll();
+                void loadGlobalTimelines();
+              }}
+            />
+
+            {createTargetProjectId ? (
+              <Button
+                variant="primary"
+                size="sm"
+                leadingIcon="plus"
+                testId="board-header-create-btn"
+                onClick={() => setCreateModalOpen(true)}
+                className="ml-0.5"
+              >
+                新建
+              </Button>
+            ) : null}
+
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider className="ml-0.5" />
+            </div>
+          </div>
+        </header>
+
+        <nav
+          aria-label="跨项目看板视图切换"
+          data-testid="mobile-board-subtabs"
+          className="gs-hairline-b flex shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas)] px-3 py-1.5 lg:hidden"
+        >
+          <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {BOARD_VIEW_TABS.map((tab) => {
+              const isActive = effectiveBoardView === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  data-testid={`mobile-board-tab-${tab.value}`}
+                  data-active={isActive ? "true" : "false"}
+                  onClick={() => setGlobalCrossBoardView(tab.value)}
+                  className={`h-[28px] shrink-0 rounded-[6px] px-2.5 text-[12px] font-medium ${
+                    isActive
+                      ? "bg-[var(--surface-selected)] text-[var(--foreground)]"
+                      : "text-[var(--muted-foreground)]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <FilterTrigger
+            ref={mobileFilterBtnRef}
+            label={activeProjectFilterName}
+            icon="layers"
+            active={inlineState.boardProjectFilter !== "all"}
+            open={moreMenuOpen}
+            testId="mobile-global-board-project-filter"
+            onClick={() => setMoreMenuOpen((v) => !v)}
+            onClear={
+              inlineState.boardProjectFilter !== "all"
+                ? () => setGlobalBoardProjectFilter("all")
+                : undefined
+            }
+          />
+          <Menu
+            open={moreMenuOpen}
+            items={globalProjectMenuItems}
+            onClose={() => setMoreMenuOpen(false)}
+            anchorRef={mobileFilterBtnRef}
+            ignoreOutsideRefs={[mobileFilterBtnRef]}
+            align="end"
+            minWidth={172}
+            ariaLabel="按项目筛选看板"
+            testId="mobile-global-board-project-menu"
+          />
+        </nav>
+
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden ${
+            effectiveBoardView === "kanban" ||
+            effectiveBoardView === "dependency" ||
+            effectiveBoardView === "gantt"
+              ? "overflow-y-auto md:overflow-y-hidden"
+              : "overflow-y-auto"
+          }`}
+        >
+          <div
+            data-board-view={effectiveBoardView}
+            className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col ${
+              effectiveBoardView === "list" ||
+              effectiveBoardView === "gantt" ||
+              effectiveBoardView === "dependency"
+                ? "p-0"
+                : "px-3 pt-2.5 pb-0 lg:px-4 lg:pt-3 lg:pb-0"
+            }`}
+          >
+            <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+              {effectiveBoardView === "list" ? (
+                <ProjectBoardListView
+                  items={visibleWorkItems}
+                  projectMembers={scopedData.allMembers}
+                  projectNameById={scopedData.projectNameById}
+                  currentMemberId={studio.currentMemberId}
+                  searchQuery={globalSearchQuery}
+                  onOpen={(id) => handleGlobalOpenWorkItem(id)}
+                  onOpenInDock={(id) => {
+                    const pid = projectIdByItemId.get(id) ?? "";
+                    if (pid) {
+                      rightDockActions?.openRightDockPane({
+                        kind: "work_item",
+                        payload: { projectId: pid, itemId: id },
+                      });
+                    }
+                  }}
+                  onOpenReport={(id) => handleGlobalOpenWorkItem(id, "report")}
+                  onClaim={(item) => {
+                    void handleGlobalMutation(item, () =>
+                      api.claimWorkItem(item.projectId, item.id, item.version),
+                    );
+                  }}
+                  onStatusChange={(item, nextStatus: WorkItemStatus) => {
+                    void handleGlobalMutation(item, () =>
+                      api.transitionWorkItem(item.projectId, item.id, {
+                        expectedVersion: item.version,
+                        toStatus: nextStatus,
+                      }),
+                    );
+                  }}
+                  onStageChange={(item, nextStatus, nextStage) => {
+                    void handleGlobalMutation(item, () =>
+                      api.transitionWorkItem(item.projectId, item.id, {
+                        expectedVersion: item.version,
+                        toStatus: nextStatus,
+                        lifecycleStage: nextStage,
+                      }),
+                    );
+                  }}
+                />
+              ) : effectiveBoardView === "gantt" ? (
+                <LazyBoardGanttView
+                  projectId={createTargetProjectId}
+                  timeline={globalTimeline}
+                  projectNameById={scopedData.projectNameById}
+                  projectIdByItemId={projectIdByItemId}
+                  loading={globalTimelineLoading}
+                  hostedInPageHeader
+                  onRefresh={async () => {
+                    await Promise.allSettled([scopedData.refreshAll(), loadGlobalTimelines()]);
+                  }}
+                  onOpenWorkItem={(id) => handleGlobalOpenWorkItem(id)}
+                  onOpenJob={(jobId) => {
+                    const matched = visibleJobs.find((j) => j.id === jobId);
+                    if (matched) {
+                      rightDockActions?.openRightDockPane({
+                        kind: "task_report",
+                        payload: { projectId: matched.projectId, taskId: jobId },
+                      });
+                    }
+                  }}
+                />
+              ) : effectiveBoardView === "dependency" ? (
+                <LazyBoardDependencyView
+                  items={visibleWorkItems}
+                  dependencies={globalDeps}
+                  projectNameById={scopedData.projectNameById}
+                  hostedInPageHeader
+                  onOpenWorkItem={(id) => handleGlobalOpenWorkItem(id)}
+                />
+              ) : (
+                <BoardKanbanView
+                  workItems={visibleWorkItems}
+                  jobs={visibleJobs}
+                  dagTasks={[]}
+                  linkedJobsByWorkItemId={linkedJobsByWi}
+                  projectNameById={scopedData.projectNameById}
+                  currentMemberId={studio.currentMemberId}
+                  searchQuery={globalSearchQuery}
+                  onOpenWorkItem={(id) => handleGlobalOpenWorkItem(id)}
+                  onOpenWorkItemInDock={(id) => {
+                    const pid = projectIdByItemId.get(id) ?? "";
+                    if (pid) {
+                      rightDockActions?.openRightDockPane({
+                        kind: "work_item",
+                        payload: { projectId: pid, itemId: id },
+                      });
+                    }
+                  }}
+                  onOpenWorkItemReport={(id) => handleGlobalOpenWorkItem(id, "report")}
+                  onFocusNeedsYou={(id) => handleGlobalOpenWorkItem(id)}
+                  onOpenJob={(jobId) => {
+                    const matched = visibleJobs.find((j) => j.id === jobId);
+                    if (matched) {
+                      rightDockActions?.openRightDockPane({
+                        kind: "task_report",
+                        payload: { projectId: matched.projectId, taskId: jobId },
+                      });
+                    }
+                  }}
+                  onOpenDagTask={(taskId) => studio.openTaskInspector(taskId)}
+                  onClaimWorkItem={(item) => {
+                    void handleGlobalMutation(item, () =>
+                      api.claimWorkItem(item.projectId, item.id, item.version),
+                    );
+                  }}
+                  onCompleteWorkItem={(item) => {
+                    void handleGlobalMutation(item, () =>
+                      api.transitionWorkItem(item.projectId, item.id, {
+                        expectedVersion: item.version,
+                        toStatus: "done",
+                        lifecycleStage: "completed",
+                      }),
+                    );
+                  }}
+                  onArchiveWorkItem={(item) => {
+                    void handleGlobalMutation(item, () =>
+                      api.archiveOrDeleteWorkItem(item.projectId, item.id, "archive"),
+                    );
+                  }}
+                  onMoveWorkItemStage={(item, nextStatus, nextStage) => {
+                    void handleGlobalMutation(item, () =>
+                      api.transitionWorkItem(item.projectId, item.id, {
+                        expectedVersion: item.version,
+                        toStatus: nextStatus,
+                        lifecycleStage: nextStage,
+                      }),
+                    );
+                  }}
+                  onOpenWorkItemDiscussion={(item) => {
+                    v3?.enterProjectComm(item.projectId, {
+                      navigationMode: "peer",
+                      selection: item.assigneeMemberId
+                        ? { kind: "member", memberId: item.assigneeMemberId }
+                        : { kind: "supervisor" },
+                    });
+                  }}
+                  onRequestCreateInColumn={
+                    createTargetProjectId ? () => setCreateModalOpen(true) : undefined
+                  }
+                />
+              )}
+            </Suspense>
+          </div>
+        </div>
+
+        {renderGlobalCreateModal()}
+      </div>
+    );
+  }
 
   if (!project || !studio) {
     return (

@@ -1,6 +1,7 @@
 import type { StudioOverviewProjectCard } from "@gamestudio/protocol";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { PriorityMicroText } from "../../board/WorkItemCard";
 import { PresetAvatar } from "../avatar/PresetAvatar";
 import { Card } from "../../ui/Card";
@@ -57,6 +58,7 @@ export function ProjectPulseCard({
 }: ProjectPulseCardProps) {
   const rightDock = useOptionalRightDockActions();
   const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const { pulse, milestone, keyItem, directorSnippet, runningMembers, needsYouCount, health } =
     card;
   const effectiveNeedsYouCount = needsYouCountOverride ?? needsYouCount;
@@ -318,8 +320,16 @@ export function ProjectPulseCard({
                 id: "team",
                 label: "团队设置",
                 icon: "users",
-                onSelect: () =>
-                  studio?.openProjectView?.(projectId, "team", { navigationMode: "drill" }),
+                onSelect: () => {
+                  if (v3?.isAllProjectsScope) {
+                    (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
+                      kind: "project_overview",
+                      payload: { projectId },
+                    });
+                    return;
+                  }
+                  studio?.openProjectView?.(projectId, "team", { navigationMode: "drill" });
+                },
               },
             ]}
           />

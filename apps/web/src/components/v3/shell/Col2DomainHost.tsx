@@ -35,12 +35,24 @@ import {
   useOptionalWorkspaceV3,
   type ActiveDomainV5,
 } from "../../../lib/v3/workspace-context";
+import {
+  resetAllProjectsInlineStateForTests,
+  setAllProjectsBoardSubView,
+  setAllProjectsCommSubView,
+  setAllProjectsTeamSubView,
+  setGlobalBoardProjectFilter,
+  useAllProjectsSubView,
+  type AllProjectsSubViewSnapshot,
+  type GlobalBoardSubView,
+  type GlobalCommSubView,
+  type GlobalTeamSubView,
+  type WorkspaceScope,
+} from "../../../lib/v3/workspace-scope";
 import { formatCol2ToggleShortcut } from "../../../lib/platform-shortcuts";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
-import { StatusDot } from "../../ui/StatusDot";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -51,18 +63,19 @@ import {
   getProjectInitial,
 } from "./ProjectSwitcherPopover";
 
-export type GlobalCommSubView = "global_chat" | "discussions";
-export type GlobalBoardSubView = "overview" | "workflows" | "studio";
-export type GlobalTeamSubView =
-  | "member_templates"
-  | "capabilities"
-  | "nodes"
-  | "users"
-  | "workflows"
-  | "studio"
-  | "overview"
-  | "global_chat"
-  | "discussions";
+export type {
+  AllProjectsSubViewSnapshot,
+  GlobalBoardSubView,
+  GlobalCommSubView,
+  GlobalTeamSubView,
+};
+export {
+  setAllProjectsBoardSubView,
+  setAllProjectsCommSubView,
+  setAllProjectsTeamSubView,
+  useAllProjectsSubView,
+};
+
 export type InboxCategoryFilter =
   | "all"
   | "decisions"
@@ -70,69 +83,8 @@ export type InboxCategoryFilter =
   | "alerts"
   | "read_history";
 
-export interface AllProjectsSubViewSnapshot {
-  comm: GlobalCommSubView;
-  board: GlobalBoardSubView;
-  team: GlobalTeamSubView;
-}
-
-const DEFAULT_ALL_PROJECTS_SUB_VIEW: AllProjectsSubViewSnapshot = {
-  comm: "global_chat",
-  board: "overview",
-  team: "member_templates",
-};
-
-let allProjectsSubViewState: AllProjectsSubViewSnapshot = {
-  ...DEFAULT_ALL_PROJECTS_SUB_VIEW,
-};
-const allProjectsSubViewListeners = new Set<() => void>();
-
-function emitAllProjectsSubView(next: Partial<AllProjectsSubViewSnapshot>): void {
-  allProjectsSubViewState = { ...allProjectsSubViewState, ...next };
-  for (const listener of allProjectsSubViewListeners) {
-    listener();
-  }
-}
-
-function subscribeAllProjectsSubView(listener: () => void): () => void {
-  allProjectsSubViewListeners.add(listener);
-  return () => {
-    allProjectsSubViewListeners.delete(listener);
-  };
-}
-
-function getAllProjectsSubViewSnapshot(): AllProjectsSubViewSnapshot {
-  return allProjectsSubViewState;
-}
-
-export function useAllProjectsSubView(): AllProjectsSubViewSnapshot {
-  return useSyncExternalStore(
-    subscribeAllProjectsSubView,
-    getAllProjectsSubViewSnapshot,
-    getAllProjectsSubViewSnapshot,
-  );
-}
-
-export function setAllProjectsCommSubView(comm: GlobalCommSubView): void {
-  if (allProjectsSubViewState.comm === comm) return;
-  emitAllProjectsSubView({ comm });
-}
-
-export function setAllProjectsBoardSubView(board: GlobalBoardSubView): void {
-  if (allProjectsSubViewState.board === board) return;
-  emitAllProjectsSubView({ board });
-}
-
-export function setAllProjectsTeamSubView(team: GlobalTeamSubView): void {
-  if (allProjectsSubViewState.team === team) return;
-  emitAllProjectsSubView({ team });
-}
-
 export function resetAllProjectsSubViewForTests(): void {
-  allProjectsSubViewState = { ...DEFAULT_ALL_PROJECTS_SUB_VIEW };
-  for (const listener of allProjectsSubViewListeners) {
-    listener();
-  }
+  resetAllProjectsInlineStateForTests();
 }
 
 let inboxCategoryFilterState: InboxCategoryFilter = "all";
@@ -255,242 +207,6 @@ function resolveGlobalSkillTitle(
   return rawName || sk.slug;
 }
 
-function GlobalCommCol2Panel({
-  projects,
-  onCollapse,
-}: {
-  projects: ReadonlyArray<Project>;
-  onCollapse: () => void;
-}) {
-  const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const subView = useAllProjectsSubView();
-  const [query, setQuery] = useState("");
-  const discussions = studio?.discussions ?? [];
-  const canDiscuss = studio?.can?.("discuss") ?? false;
-  const isDiscussions = subView.comm === "discussions";
-
-  useEffect(() => {
-    if (!isDiscussions) return;
-    return registerStudioCol2Host();
-  }, [isDiscussions]);
-
-  const q = query.trim().toLowerCase();
-  const filteredDiscussions = useMemo(() => {
-    const sorted = [...discussions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    if (!q) return sorted;
-    return sorted.filter((disc) => disc.title.toLowerCase().includes(q));
-  }, [discussions, q]);
-
-  const filteredProjects = useMemo(
-    () =>
-      projects.filter(
-        (p) => !q || `${p.name} ${p.slug} ${p.engineType}`.toLowerCase().includes(q),
-      ),
-    [projects, q],
-  );
-
-  return (
-    <ContextualMasterListShell
-      testId="col2-global-comm-panel"
-      title="跨项目会话"
-      onCollapse={onCollapse}
-      searchPlaceholder="搜索会话、讨论或项目..."
-      searchValue={query}
-      onSearchChange={setQuery}
-      headerActions={
-        isDiscussions && canDiscuss
-          ? [
-              {
-                id: "create-discussion",
-                icon: "plus",
-                label: "新建讨论",
-                testId: "col2-discussions-create",
-                onClick: () => requestOpenCreateDiscussion(),
-              },
-            ]
-          : []
-      }
-    >
-      <MasterListGroup label="全局会话" testId="col2-global-comm-group">
-        <MasterListRow
-          testId="col2-studio-tool-global_chat"
-          active={subView.comm === "global_chat"}
-          leading={<StudioIcon name="sparkles" size="sm" className="text-[var(--muted-foreground)]" />}
-          title="全局调度"
-          meta="跨项目总管对话"
-          onClick={() => {
-            setAllProjectsCommSubView("global_chat");
-            studio?.setActiveTab("global_chat", { navigationMode: "peer" });
-          }}
-        />
-        <MasterListRow
-          testId="col2-studio-tool-discussions"
-          active={subView.comm === "discussions"}
-          leading={<StudioIcon name="lightbulb" size="sm" className="text-[var(--muted-foreground)]" />}
-          title="方案讨论室"
-          meta="跨成员方案讨论"
-          trailing={
-            discussions.length > 0 ? (
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {discussions.length}
-              </span>
-            ) : undefined
-          }
-          onClick={() => {
-            setAllProjectsCommSubView("discussions");
-            studio?.setActiveTab("discussions", { navigationMode: "peer" });
-          }}
-        />
-      </MasterListGroup>
-
-      {isDiscussions ? (
-        <MasterListGroup
-          label="讨论列表"
-          count={filteredDiscussions.length}
-          testId="col2-studio-discussions-list"
-        >
-          {filteredDiscussions.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
-              暂无匹配的方案讨论
-            </div>
-          ) : (
-            filteredDiscussions.map((disc) => {
-              const projName = disc.projectId
-                ? projects.find((p) => p.id === disc.projectId)?.name ?? "项目"
-                : "跨项目脑暴";
-              const statusLabel = disc.activeRunId
-                ? "思考中"
-                : DISCUSSION_STATUS_LABELS[disc.status];
-              return (
-                <MasterListRow
-                  key={disc.id}
-                  testId={`col2-discussion-item-${disc.id}`}
-                  active={studio?.selectedDiscussionId === disc.id}
-                  title={disc.title}
-                  meta={`${statusLabel} · ${projName} · ${formatTimeShort(disc.updatedAt)}`}
-                  onClick={() => studio?.setSelectedDiscussionId(disc.id)}
-                />
-              );
-            })
-          )}
-        </MasterListGroup>
-      ) : null}
-
-      <MasterListGroup
-        label="进入单项目会话"
-        count={filteredProjects.length}
-        testId="col2-global-comm-projects"
-      >
-        {filteredProjects.map((proj) => (
-          <MasterListRow
-            key={proj.id}
-            testId={`col2-global-comm-project-${proj.id}`}
-            leading={
-              <span
-                aria-hidden="true"
-                className={`gs-v2-proj-badge !h-[22px] !w-[22px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-              >
-                {getProjectInitial(proj)}
-              </span>
-            }
-            title={proj.name}
-            meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
-            onClick={() => {
-              v3?.selectSingleProjectScope(proj.id);
-              v3?.enterProjectComm(proj.id, { navigationMode: "peer" });
-            }}
-          />
-        ))}
-      </MasterListGroup>
-    </ContextualMasterListShell>
-  );
-}
-
-function GlobalTasksCol2Panel({
-  projects,
-  onCollapse,
-}: {
-  projects: ReadonlyArray<Project>;
-  onCollapse: () => void;
-}) {
-  const v3 = useOptionalWorkspaceV3();
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-  const attentionById = v3?.projectAttentionById ?? {};
-
-  const filteredProjects = useMemo(
-    () =>
-      projects.filter(
-        (p) => !q || `${p.name} ${p.slug} ${p.engineType}`.toLowerCase().includes(q),
-      ),
-    [projects, q],
-  );
-
-  return (
-    <ContextualMasterListShell
-      testId="col2-global-tasks-panel"
-      title="跨项目任务"
-      count={projects.length}
-      onCollapse={onCollapse}
-      searchPlaceholder="搜索项目..."
-      searchValue={query}
-      onSearchChange={setQuery}
-    >
-      <MasterListGroup label="全局视角" testId="col2-global-tasks-overview-group">
-        <MasterListRow
-          testId="col2-global-tasks-overview"
-          active={true}
-          leading={<StudioIcon name="clipboard-check" size="sm" className="text-[var(--foreground)]" />}
-          title="跨项目任务总览"
-          meta="汇总各项目推进与待拍板"
-          onClick={() => undefined}
-        />
-      </MasterListGroup>
-      <MasterListGroup
-        label="按项目进入任务"
-        count={filteredProjects.length}
-        testId="col2-global-tasks-projects"
-      >
-        {filteredProjects.map((proj) => {
-          const attn = attentionById[proj.id];
-          const needsCount = attn?.needsYouCount ?? 0;
-          return (
-            <MasterListRow
-              key={proj.id}
-              testId={`col2-global-tasks-project-${proj.id}`}
-              leading={
-                <span
-                  aria-hidden="true"
-                  className={`gs-v2-proj-badge !h-[22px] !w-[22px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-                >
-                  {getProjectInitial(proj)}
-                </span>
-              }
-              title={proj.name}
-              meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
-              trailing={
-                <span className="inline-flex items-center gap-1.5">
-                  {attn?.isRunning ? <StatusDot tone="success" size={6} /> : null}
-                  {needsCount > 0 ? (
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--warning)]">
-                      {needsCount}
-                    </span>
-                  ) : null}
-                </span>
-              }
-              onClick={() => {
-                v3?.selectSingleProjectScope(proj.id);
-                v3?.enterProjectTasks(proj.id, { navigationMode: "peer" });
-              }}
-            />
-          );
-        })}
-      </MasterListGroup>
-    </ContextualMasterListShell>
-  );
-}
-
 function GlobalBoardCol2Panel({
   projects,
   onCollapse,
@@ -499,7 +215,6 @@ function GlobalBoardCol2Panel({
   onCollapse: () => void;
 }) {
   const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
   const subView = useAllProjectsSubView();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -552,6 +267,18 @@ function GlobalBoardCol2Panel({
           }}
         />
         <MasterListRow
+          testId="col2-studio-tool-cross_board"
+          active={subView.board === "cross_board"}
+          leading={<StudioIcon name="kanban" size="sm" className="text-[var(--muted-foreground)]" />}
+          title="跨项目看板"
+          meta="看板 / 列表 / 甘特 / 依赖"
+          onClick={() => {
+            setGlobalBoardProjectFilter("all");
+            setAllProjectsBoardSubView("cross_board");
+            studio?.setActiveTab("global_board", { navigationMode: "peer" });
+          }}
+        />
+        <MasterListRow
           testId="col2-studio-tool-workflows"
           active={subView.board === "workflows"}
           leading={<StudioIcon name="git-branch" size="sm" className="text-[var(--muted-foreground)]" />}
@@ -576,7 +303,7 @@ function GlobalBoardCol2Panel({
       </MasterListGroup>
 
       <MasterListGroup
-        label="进入单项目看板"
+        label="按项目筛选看板"
         count={filteredProjects.length}
         testId="col2-global-board-projects"
       >
@@ -595,81 +322,12 @@ function GlobalBoardCol2Panel({
             title={proj.name}
             meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
             onClick={() => {
-              v3?.selectSingleProjectScope(proj.id);
-              v3?.enterProjectBoard(proj.id, { navigationMode: "peer" });
+              setGlobalBoardProjectFilter(proj.id);
+              setAllProjectsBoardSubView("cross_board");
+              studio?.setActiveTab("global_board", { navigationMode: "peer" });
             }}
           />
         ))}
-      </MasterListGroup>
-    </ContextualMasterListShell>
-  );
-}
-
-function GlobalDocsCol2Panel({
-  projects,
-  onCollapse,
-}: {
-  projects: ReadonlyArray<Project>;
-  onCollapse: () => void;
-}) {
-  const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-
-  const filteredProjects = useMemo(
-    () =>
-      projects.filter(
-        (p) => !q || `${p.name} ${p.slug} ${p.engineType}`.toLowerCase().includes(q),
-      ),
-    [projects, q],
-  );
-
-  return (
-    <ContextualMasterListShell
-      testId="col2-global-docs-panel"
-      title="跨项目文档"
-      count={projects.length}
-      onCollapse={onCollapse}
-      searchPlaceholder="搜索项目文档..."
-      searchValue={query}
-      onSearchChange={setQuery}
-    >
-      <MasterListGroup
-        label="选择项目查看文档"
-        count={filteredProjects.length}
-        testId="col2-global-docs-projects"
-      >
-        {filteredProjects.map((proj) => {
-          const docCount = studio?.knowledgeCountByProject?.[proj.id];
-          return (
-            <MasterListRow
-              key={proj.id}
-              testId={`col2-global-docs-project-${proj.id}`}
-              leading={
-                <span
-                  aria-hidden="true"
-                  className={`gs-v2-proj-badge !h-[22px] !w-[22px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-                >
-                  {getProjectInitial(proj)}
-                </span>
-              }
-              title={proj.name}
-              meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
-              trailing={
-                typeof docCount === "number" ? (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                    {docCount}
-                  </span>
-                ) : undefined
-              }
-              onClick={() => {
-                v3?.selectSingleProjectScope(proj.id);
-                studio?.openProjectView(proj.id, "knowledge", { navigationMode: "peer" });
-              }}
-            />
-          );
-        })}
       </MasterListGroup>
     </ContextualMasterListShell>
   );
@@ -977,66 +635,11 @@ function GlobalTeamCol2Panel({
   );
 }
 
-function GlobalPreviewCol2Panel({
-  projects,
-  onCollapse,
-}: {
-  projects: ReadonlyArray<Project>;
-  onCollapse: () => void;
-}) {
-  const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const [query, setQuery] = useState("");
-  const q = query.trim().toLowerCase();
-
-  const filteredProjects = useMemo(
-    () =>
-      projects.filter(
-        (p) => !q || `${p.name} ${p.slug} ${p.engineType}`.toLowerCase().includes(q),
-      ),
-    [projects, q],
-  );
-
-  return (
-    <ContextualMasterListShell
-      testId="col2-global-preview-panel"
-      title="跨项目预览"
-      count={projects.length}
-      onCollapse={onCollapse}
-      searchPlaceholder="搜索要预览的项目..."
-      searchValue={query}
-      onSearchChange={setQuery}
-    >
-      <MasterListGroup
-        label="选择项目启动预览"
-        count={filteredProjects.length}
-        testId="col2-global-preview-projects"
-      >
-        {filteredProjects.map((proj) => (
-          <MasterListRow
-            key={proj.id}
-            testId={`col2-global-preview-project-${proj.id}`}
-            leading={
-              <span
-                aria-hidden="true"
-                className={`gs-v2-proj-badge !h-[22px] !w-[22px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-              >
-                {getProjectInitial(proj)}
-              </span>
-            }
-            title={proj.name}
-            meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
-            onClick={() => {
-              v3?.selectSingleProjectScope(proj.id);
-              studio?.openProjectView(proj.id, "preview", { navigationMode: "peer" });
-            }}
-          />
-        ))}
-      </MasterListGroup>
-    </ContextualMasterListShell>
-  );
-}
-
+const LazyGlobalCommCol2Panel = lazyWithRetry(() =>
+  import("../global/GlobalCommCol2Panel").then((m) => ({
+    default: m.GlobalCommCol2Panel,
+  })),
+);
 const LazyInboxCol2Panel = lazyWithRetry(() =>
   import("./col2/InboxCol2Panel").then((m) => ({ default: m.InboxCol2Panel })),
 );
@@ -1220,20 +823,23 @@ export function Col2DomainHost({
   const commonProps = { projectId, project, onCollapse: handleCollapse };
 
   const renderPanel = () => {
+    const scope: WorkspaceScope = isAllScope
+      ? { kind: "all" }
+      : { kind: "project", projectId: projectId ?? "" };
     if (isAllScope && effectiveDomain !== "settings" && effectiveDomain !== "inbox") {
       switch (effectiveDomain) {
         case "comm":
-          return <GlobalCommCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <LazyGlobalCommCol2Panel projects={projects} onCollapse={handleCollapse} />;
         case "tasks":
-          return <GlobalTasksCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <LazyWorkCol2Panel {...commonProps} scope={scope} />;
         case "board":
           return <GlobalBoardCol2Panel projects={projects} onCollapse={handleCollapse} />;
         case "docs":
-          return <GlobalDocsCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
         case "team":
           return <GlobalTeamCol2Panel projects={projects} onCollapse={handleCollapse} />;
         case "preview":
-          return <GlobalPreviewCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
       }
     }
     switch (activeDomain) {
@@ -1249,9 +855,9 @@ export function Col2DomainHost({
       case "work":
       case "tasks":
       case "board":
-        return <LazyWorkCol2Panel {...commonProps} />;
+        return <LazyWorkCol2Panel {...commonProps} scope={scope} />;
       case "docs":
-        return <LazyDocsCol2Panel {...commonProps} />;
+        return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
       case "team":
         return (
           <LazyTeamCol2Panel
@@ -1261,7 +867,7 @@ export function Col2DomainHost({
           />
         );
       case "preview":
-        return <LazyPreviewCol2Panel {...commonProps} />;
+        return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
       case "studio":
         return (
           <LazyStudioCenterCol2Panel

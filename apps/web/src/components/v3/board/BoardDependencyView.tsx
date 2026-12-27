@@ -20,6 +20,7 @@ import { StudioSelect } from "../../ui/StudioSelect";
 export interface BoardDependencyViewProps {
   items: ReadonlyArray<WorkItem>;
   dependencies: ReadonlyArray<WorkItemDependency>;
+  projectNameById?: ReadonlyMap<string, string>;
   hostedInPageHeader?: boolean;
   highlightCritical?: boolean;
   onHighlightCriticalChange?: (next: boolean) => void;
@@ -108,6 +109,7 @@ interface LayoutNode {
 export function BoardDependencyView({
   items,
   dependencies,
+  projectNameById,
   hostedInPageHeader = false,
   highlightCritical: controlledHighlightCritical,
   onHighlightCriticalChange,
@@ -665,6 +667,17 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                     />
                   )}
                   <span>{formatWorkItemKey(item)}</span>
+                  {projectNameById?.get(item.projectId) ? (
+                    <>
+                      <span aria-hidden="true" className="opacity-60">·</span>
+                      <span
+                        data-testid="dep-node-project-badge"
+                        className="max-w-[88px] truncate font-sans text-[var(--muted-foreground)]"
+                      >
+                        {projectNameById.get(item.projectId)}
+                      </span>
+                    </>
+                  ) : null}
                   <span aria-hidden="true" className="opacity-60">·</span>
                   <span className={STATUS_TEXT_CLASS[statusKey] ?? ""}>{statusLabel}</span>
                   {!hasZeroLinks && depth >= 0 ? (
@@ -805,6 +818,17 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                             />
                           )}
                           <span>{formatWorkItemKey(item)}</span>
+                          {projectNameById?.get(item.projectId) ? (
+                            <>
+                              <span aria-hidden="true" className="opacity-60">·</span>
+                              <span
+                                data-testid="dep-node-project-badge"
+                                className="max-w-[80px] truncate font-sans text-[var(--muted-foreground)]"
+                              >
+                                {projectNameById.get(item.projectId)}
+                              </span>
+                            </>
+                          ) : null}
                           <span aria-hidden="true" className="opacity-60">·</span>
                           <span className={`font-sans ${STATUS_TEXT_CLASS[statusKey] ?? ""}`}>
                             {statusLabel}
@@ -1058,6 +1082,17 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                           />
                         )}
                         <span className="shrink-0">{formatWorkItemKey(item)}</span>
+                        {projectNameById?.get(item.projectId) ? (
+                          <>
+                            <span aria-hidden="true" className="shrink-0 opacity-60">·</span>
+                            <span
+                              data-testid="dep-node-project-badge"
+                              className="max-w-[76px] shrink-0 truncate font-sans text-[var(--muted-foreground)]"
+                            >
+                              {projectNameById.get(item.projectId)}
+                            </span>
+                          </>
+                        ) : null}
                         <span aria-hidden="true" className="shrink-0 opacity-60">·</span>
                         <span className={`truncate font-sans ${STATUS_TEXT_CLASS[statusKey] ?? ""}`}>
                           {statusLabel}

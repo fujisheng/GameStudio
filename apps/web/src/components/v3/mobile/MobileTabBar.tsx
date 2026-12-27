@@ -15,6 +15,10 @@ import {
   deriveActiveDomain,
   useOptionalWorkspaceV3,
 } from "../../../lib/v3/workspace-context";
+import {
+  setGlobalPreviewProjectId,
+  setGlobalTaskTarget,
+} from "../../../lib/v3/workspace-scope";
 import { resolveRailDomain, useAllProjectsSubView } from "../shell/Col2DomainHost";
 import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
@@ -186,6 +190,7 @@ export function MobileTabBar({
     if (studio) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
+        setGlobalTaskTarget(null);
         v3.setActiveDomain("tasks");
       } else if (targetProject) {
         if (v3?.enterProjectTasks) {
@@ -239,6 +244,9 @@ export function MobileTabBar({
     if (studio) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
+        if (effectiveDomain === "preview") {
+          setGlobalPreviewProjectId(null);
+        }
         v3.setActiveDomain("preview");
       } else if (targetProject) {
         studio.openProjectView(targetProject.id, "preview", {
