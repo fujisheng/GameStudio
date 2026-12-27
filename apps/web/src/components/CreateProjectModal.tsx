@@ -151,11 +151,7 @@ export function CreateProjectModal() {
     setCreateProjectModalTab,
     runners,
     refreshAll,
-    openGameStudio,
     openProjectChat,
-    setSelectedProjectId,
-    setActiveTab,
-    proMode,
     studioSettings,
   } = useStudio();
 
@@ -389,32 +385,18 @@ export function CreateProjectModal() {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      if (!proMode || ideaEngineType !== "web") {
-        const created = await api.createCraftProject({
-          name: ideaName.trim() || undefined,
-          idea: ideaText.trim(),
-          engineType: ideaEngineType,
-          ...(ideaEngineType === "web" ? { genre, artStyle } : {}),
-          ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
-          orgTemplateSlug,
-          autoStart: true,
-        });
-        await refreshAll();
-        setCreateProjectModalOpen(false);
-        openProjectChat(created.project.id);
-      } else {
-        const res = await api.createProjectFromIdea({
-          name: ideaName.trim() || undefined,
-          idea: ideaText.trim(),
-          genre,
-          artStyle,
-          orgTemplateSlug,
-          ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
-        });
-        await refreshAll();
-        setCreateProjectModalOpen(false);
-        openGameStudio(res.project.id, res.discussion.id);
-      }
+      const created = await api.createCraftProject({
+        name: ideaName.trim() || undefined,
+        idea: ideaText.trim(),
+        engineType: ideaEngineType,
+        ...(ideaEngineType === "web" ? { genre, artStyle } : {}),
+        ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
+        orgTemplateSlug,
+        autoStart: true,
+      });
+      await refreshAll();
+      setCreateProjectModalOpen(false);
+      openProjectChat(created.project.id);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "创建游戏失败");
     } finally {
@@ -466,12 +448,7 @@ export function CreateProjectModal() {
       });
       await refreshAll();
       setCreateProjectModalOpen(false);
-      if (proMode) {
-        setSelectedProjectId(res.project.id);
-        setActiveTab("board");
-      } else {
-        openProjectChat(res.project.id);
-      }
+      openProjectChat(res.project.id);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "导入项目失败");
     } finally {

@@ -28,10 +28,18 @@ export type {
   MarkdownSurface,
 } from "./types";
 export {
+  MARKDOWN_PLUGINS_STORAGE_KEY,
   MarkdownPluginRegistry,
+  clearLegacyMarkdownPluginOverrides,
+  collectPendingLegacyMarkdownPluginMigrations,
+  computeLegacyMarkdownPluginMigrations,
   createMarkdownPluginRegistry,
   defaultMarkdownPluginRegistry,
+  extractMarkdownPluginEnabledStates,
+  readLegacyMarkdownPluginOverrides,
   useMarkdownPlugins,
+  type MarkdownPluginMigrationPatch,
+  type MarkdownPluginSyncSourceRecord,
   type ResolvedPluginMatch,
 } from "./registry";
 export { PluginErrorBoundary, PluginSlot } from "./PluginErrorBoundary";

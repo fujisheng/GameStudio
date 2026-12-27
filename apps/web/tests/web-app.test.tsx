@@ -19,6 +19,10 @@ import type {
   WorkflowTemplate,
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import { AppShell } from "../src/components/AppShell";
+import { ToastProvider } from "../src/components/ui/Toast";
+import { StudioProvider, useStudio, type StudioTab } from "../src/lib/store";
+import { WorkspaceV3Provider } from "../src/lib/v3/workspace-context";
 import {
   resetAllProjectsSubViewForTests,
   resetInboxCategoryFilterForTests,
@@ -2415,10 +2419,40 @@ describe("@gamestudio/web PWA & Workbench", () => {
     window.localStorage.setItem("gamestudio_project_view", "chat");
   }
 
+  let switchTestTab: ((tab: StudioTab) => void) | null = null;
+  function TestTabBridge() {
+    const studio = useStudio();
+    switchTestTab = studio.setActiveTab;
+    return null;
+  }
+
+  function renderAppWithTabBridge() {
+    switchTestTab = null;
+    return render(
+      <ToastProvider>
+        <StudioProvider>
+          <WorkspaceV3Provider>
+            <TestTabBridge />
+            <AppShell />
+          </WorkspaceV3Provider>
+        </StudioProvider>
+      </ToastProvider>,
+    );
+  }
+
   async function openViaCommandPalette(
     user: ReturnType<typeof userEvent.setup>,
     itemId: string,
   ) {
+    if (itemId === "board" || itemId === "chats" || itemId === "dashboard") {
+      await waitFor(() => {
+        expect(switchTestTab).toBeTypeOf("function");
+      });
+      act(() => {
+        switchTestTab?.(itemId);
+      });
+      return;
+    }
     await user.keyboard("{Control>}k{/Control}");
     await user.click(await screen.findByTestId(`palette-item-${itemId}`));
   }
@@ -2436,13 +2470,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await user.click(screen.getByTestId(`settings-nav-${section}`));
     }
     return settingsView;
-  }
-
-  async function toggleProModeViaSettings(
-    user: ReturnType<typeof userEvent.setup>,
-  ) {
-    const settingsView = await openSettings(user, "general");
-    await user.click(within(settingsView).getByTestId("pro-mode-toggle"));
   }
 
   it("1. handles login flow and renders 4-Tab navigation & Desktop sidebar project list", async () => {
@@ -2468,8 +2495,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(await screen.findByText("FrostTD")).toBeInTheDocument();
     expect(await screen.findByText("3DBubble")).toBeInTheDocument();
 
-    // 2) 通过头像菜单进入设置并开启专业模式后，移动端无底部导航且左滑抽屉保持纯项目维度，全局侧栏可直达工作室与管理入口
-    await toggleProModeViaSettings(user);
+    // 2) 移动端无底部导航且左滑抽屉保持纯项目维度，全局侧栏可直达工作室与管理入口
 
     expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
     const origWidth = window.innerWidth;
@@ -2502,7 +2528,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
       });
     }
 
-    await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("project-view-tab-team"));
@@ -2662,8 +2687,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     installFetchMock(state);
     const user = userEvent.setup();
 
-    render(<App />);
-    await toggleProModeViaSettings(user);
+    renderAppWithTabBridge();
     await openViaCommandPalette(user, "board");
 
     // Board renders tasks
@@ -2706,8 +2730,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     installFetchMock(state);
     const user = userEvent.setup();
 
-    render(<App />);
-    await toggleProModeViaSettings(user);
+    renderAppWithTabBridge();
     await openViaCommandPalette(user, "chats");
 
     // Collapsed tool block hides full output until clicked
@@ -2795,8 +2818,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await toggleProModeViaSettings(user);
-    await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("project-view-tab-team"));
@@ -2989,9 +3010,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     installFetchMock(state);
     const user = userEvent.setup();
-    render(<App />);
-
-    await toggleProModeViaSettings(user);
+    renderAppWithTabBridge();
     await openViaCommandPalette(user, "chats");
 
     // Initial load uses direction=desc and renders newest message #60 immediately
@@ -3149,7 +3168,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     installFetchMock(state);
     const user = userEvent.setup();
 
-    render(<App />);
+    renderAppWithTabBridge();
     await openViaCommandPalette(user, "triage");
 
     // ArtifactPreview falls back to raw URL when thumbnailReady is false
@@ -3207,8 +3226,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
     );
 
     // Skill requiredTools input via NodesAndGovernanceView -> 通用能力库 (ProjectCapabilitiesView)
-    await toggleProModeViaSettings(user);
-    await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("project-view-tab-team"));
@@ -3422,9 +3439,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(screen.queryByTestId("create-project-modal")).toBeNull();
     });
 
-    // 2. 开启专业模式，切回全部项目会话确认「方案讨论室」已移除且「全局调度」完整保留
-    await toggleProModeViaSettings(user);
-    await user.click(screen.getByTestId("settings-back-to-workspace"));
+    // 2. 切回全部项目会话确认「方案讨论室」已移除且「全局调度」完整保留
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
@@ -3438,9 +3453,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const state = createMockState(true);
     installFetchMock(state);
     const user = userEvent.setup();
-    render(<App />);
+    renderAppWithTabBridge();
 
-    // 默认深炭石墨主题，并在设置中心支持一键切换深浅主题与专业工程视图
+    // 默认深炭石墨主题，并在设置中心支持一键切换深浅主题
     expect(document.documentElement.dataset.theme).toBe("dark");
     const settingsView = await openSettings(user, "appearance");
     expect(within(settingsView).queryByTestId("theme-toggle-button")).toBeNull();
@@ -3449,9 +3464,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(within(settingsView).getByTestId("settings-theme-mode-dark"));
     expect(document.documentElement.dataset.theme).toBe("dark");
 
-    // 1. 切到专业模式的游戏大厅并使用自然语言描述想做的游戏
-    await user.click(screen.getByTestId("settings-nav-general"));
-    await user.click(within(settingsView).getByTestId("pro-mode-toggle"));
+    // 1. 切到游戏大厅并使用自然语言描述想做的游戏
     await openViaCommandPalette(user, "dashboard");
     await user.type(
       await screen.findByTestId("lobby-idea-input"),

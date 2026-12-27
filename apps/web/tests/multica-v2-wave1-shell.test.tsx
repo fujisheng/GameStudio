@@ -527,12 +527,15 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     // Zero double sidebar inside StudioSettingsView
     expect(settingsView.querySelector(".gs-settings-sidebar")).toBeNull();
 
-    // 4 groups and 12 sections including CLI 与模型
+    // 3 groups and 12 sections including CLI 与模型, templates, studio_members, channels
     expect(within(settingsSidebar).getByTestId("settings-nav-group-preferences")).toBeInTheDocument();
     expect(within(settingsSidebar).getByTestId("settings-nav-group-agents")).toBeInTheDocument();
     expect(within(settingsSidebar).getByTestId("settings-nav-group-connections")).toBeInTheDocument();
-    expect(within(settingsSidebar).getByTestId("settings-nav-group-studio")).toBeInTheDocument();
+    expect(within(settingsSidebar).queryByTestId("settings-nav-group-studio")).toBeNull();
     expect(within(settingsSidebar).getByTestId("settings-nav-models")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-templates")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-studio_members")).toBeInTheDocument();
+    expect(within(settingsSidebar).getByTestId("settings-nav-channels")).toBeInTheDocument();
 
     // Return to workspace
     fireEvent.click(within(settingsSidebar).getByTestId("settings-back-to-workspace"));

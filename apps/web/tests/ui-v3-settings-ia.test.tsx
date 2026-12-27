@@ -76,8 +76,6 @@ function makeMockStudioContext(overrides: Partial<StudioContextValue> = {}): Stu
     studioTheme: {} as StudioContextValue["studioTheme"],
     setStudioTheme: vi.fn(),
     resetStudioTheme: vi.fn(),
-    proMode: true,
-    setProMode: vi.fn(),
     notificationsEnabled: true,
     setNotificationsEnabled: vi.fn(),
     sendShortcut: "enter",
@@ -152,12 +150,11 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
     vi.unstubAllGlobals();
   });
 
-  it("defines 4 groups / 12 sections and keeps backward-compatible aliases", () => {
+  it("defines 3 groups / 12 sections and keeps backward-compatible aliases", () => {
     expect(SETTINGS_GROUPS.map((g) => g.id)).toEqual([
       "preferences",
       "agents",
       "connections",
-      "studio",
     ]);
     expect(SETTINGS_SECTIONS).toHaveLength(12);
     expect(normalizeSettingsSection("members")).toBe("templates");

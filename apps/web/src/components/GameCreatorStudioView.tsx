@@ -174,7 +174,6 @@ export function GameCreatorStudioView() {
     navigationBackTarget,
     goBackNavigation,
     setActiveTab,
-    setProMode,
   } = useStudio();
 
   const activeProject = useMemo(() => {
@@ -1836,12 +1835,11 @@ export function GameCreatorStudioView() {
                               variant="ghost"
                               size="sm"
                               onClick={() => {
-                                setProMode(true);
                                 setSelectedProjectId(activeProject.id);
                                 setActiveTab("chat");
                               }}
                             >
-                              切到专业看板 &amp; DAG →
+                              进入项目工作区 →
                             </Button>
                           </div>
                           <h2 className="text-[20px] font-semibold tracking-[-0.015em] leading-[28px] text-[var(--foreground,var(--gs-text-strong))]">

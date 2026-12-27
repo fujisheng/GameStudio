@@ -21,17 +21,15 @@ import { api } from "../lib/api";
 import { SettingsSection, SettingsSwitch } from "./settings/SettingsControls";
 import { StudioSelect } from "./ui/StudioSelect";
 import { Button } from "./ui/Button";
+import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
-import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot, type StatusDotTone } from "./ui/StatusDot";
 import { InlineMenu } from "./v3/pages/PageHeader";
 
-type StoreTab = "browse" | "installed" | "register";
-
 const KIND_LABELS: Record<StudioPluginKind, string> = {
+  tool: "工具",
   game_preview: "游戏预览",
   markdown_renderer: "内容渲染",
-  tool: "研发工具",
   engine_adapter: "引擎适配",
 };
 
@@ -47,11 +45,27 @@ const ENGINE_OPTIONS: ReadonlyArray<{
 ];
 
 function resolvePluginIconName(rawIcon: string): StudioIconName {
-  if (rawIcon === "gamepad") return "gamepad";
-  if (rawIcon === "globe") return "globe";
-  if (rawIcon === "code") return "code";
-  if (rawIcon === "wrench") return "wrench";
-  return "blocks";
+  switch (rawIcon) {
+    case "gamepad":
+    case "globe":
+    case "code":
+    case "wrench":
+    case "network":
+    case "video":
+    case "info":
+    case "quote":
+    case "sparkles":
+    case "paperclip":
+    case "file-code":
+    case "image":
+    case "audio":
+    case "book-open":
+    case "link":
+    case "terminal":
+      return rawIcon;
+    default:
+      return "blocks";
+  }
 }
 
 function getStatusMeta(record: StudioPluginRecord): {
@@ -84,9 +98,10 @@ export function PluginStoreSection({
   onPluginsChange,
   onRefreshPlugins,
 }: PluginStoreSectionProps) {
-  const [activeTab, setActiveTab] = useState<StoreTab>("browse");
   const [searchQuery, setSearchQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<"all" | StudioPluginKind>("all");
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [registerError, setRegisterError] = useState<string | null>(null);
   const [busyPluginId, setBusyPluginId] = useState<string | null>(null);
   const [expandedConfigId, setExpandedConfigId] = useState<string | null>(null);
   const [configDrafts, setConfigDrafts] = useState<
@@ -144,31 +159,39 @@ export function PluginStoreSection({
 
   const filteredPlugins = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return plugins.filter((rec) => {
-      if (activeTab === "installed" && !rec.installed) {
-        return false;
-      }
-      if (kindFilter !== "all" && rec.manifest.kind !== kindFilter) {
-        return false;
-      }
-      if (!q) return true;
-      const hay = [
-        rec.manifest.id,
-        rec.manifest.name,
-        rec.manifest.description,
-        ...rec.manifest.tags,
-        ...rec.manifest.engineTypes,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [plugins, activeTab, kindFilter, searchQuery]);
+    return plugins
+      .filter((rec) => {
+        if (kindFilter !== "all" && rec.manifest.kind !== kindFilter) {
+          return false;
+        }
+        if (!q) return true;
+        const hay = [
+          rec.manifest.id,
+          rec.manifest.name,
+          rec.manifest.description,
+          KIND_LABELS[rec.manifest.kind],
+          ...rec.manifest.tags,
+          ...rec.manifest.engineTypes,
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => b.manifest.priority - a.manifest.priority);
+  }, [plugins, kindFilter, searchQuery]);
 
-  const installedCount = useMemo(
-    () => plugins.filter((p) => p.installed).length,
-    [plugins],
-  );
+  const kindOptions = useMemo(() => {
+    const base: Array<{ value: "all" | StudioPluginKind; label: string }> = [
+      { value: "all", label: "全部" },
+      { value: "tool", label: "工具" },
+      { value: "game_preview", label: "游戏预览" },
+      { value: "markdown_renderer", label: "内容渲染" },
+    ];
+    if (plugins.some((p) => p.manifest.kind === "engine_adapter")) {
+      base.push({ value: "engine_adapter", label: "引擎适配" });
+    }
+    return base;
+  }, [plugins]);
 
   const replaceRecord = useCallback(
     (updated: StudioPluginRecord) => {
@@ -372,10 +395,17 @@ export function PluginStoreSection({
     }
   };
 
-  const handleRegisterSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!canManage) return;
+  const submitRegister = async () => {
+    if (!canManage || registering) return;
+    const cleanId = regId.trim();
+    const cleanName = regName.trim();
+    const cleanDesc = regDesc.trim();
+    if (!cleanId || !cleanName || !cleanDesc) {
+      setRegisterError("请填写插件 ID、显示名称与能力描述");
+      return;
+    }
     setRegistering(true);
+    setRegisterError(null);
     setStoreError(null);
     setStoreNotice(null);
     try {
@@ -389,9 +419,9 @@ export function PluginStoreSection({
         .filter(Boolean);
 
       const res = await api.registerStudioPlugin({
-        id: regId.trim(),
-        name: regName.trim(),
-        description: regDesc.trim(),
+        id: cleanId,
+        name: cleanName,
+        description: cleanDesc,
         kind: "game_preview",
         engineTypes: [regEngine],
         previewSubdirs:
@@ -406,13 +436,18 @@ export function PluginStoreSection({
         setRegId("");
         setRegName("");
         setRegDesc("");
-        setActiveTab("browse");
+        setRegisterModalOpen(false);
       }
     } catch (err) {
-      setStoreError(err instanceof Error ? err.message : "注册插件失败");
+      setRegisterError(err instanceof Error ? err.message : "注册插件失败");
     } finally {
       setRegistering(false);
     }
+  };
+
+  const handleRegisterSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submitRegister();
   };
 
   return (
@@ -420,84 +455,80 @@ export function PluginStoreSection({
       id="plugin-store"
       sectionRef={sectionRef}
       testId="settings-plugin-store-card"
-      title="插件 Store 与管理"
+      title="插件与扩展"
       highlighted={highlighted}
       right={
-        onRefreshPlugins && (
-          <IconActionButton
-            icon="refresh"
-            label="刷新插件列表"
+        <div className="flex items-center gap-1.5">
+          {onRefreshPlugins && (
+            <IconActionButton
+              icon="refresh"
+              label="刷新插件列表"
+              size="sm"
+              testId="plugin-store-refresh-btn"
+              onClick={() => void onRefreshPlugins()}
+            />
+          )}
+          <Button
+            variant="secondary"
             size="sm"
-            testId="plugin-store-refresh-btn"
-            onClick={() => void onRefreshPlugins()}
-          />
-        )
+            leadingIcon="plus"
+            disabled={!canManage}
+            testId="plugin-store-open-register-btn"
+            onClick={() => {
+              setRegisterError(null);
+              setRegisterModalOpen(true);
+            }}
+          >
+            注册插件
+          </Button>
+        </div>
       }
     >
-      {/* 顶部子导航：Store 浏览 / 已安装管理 / 注册插件 */}
-      <div className="flex flex-wrap items-end justify-between gap-2 px-3.5 pt-2 pb-0 sm:px-4">
-        <QuietTabs
-          ariaLabel="插件商店分类"
-          variant="underline"
-          height="subbar"
-          value={activeTab}
-          onChange={setActiveTab}
-          items={[
-            {
-              value: "browse",
-              label: "Store 浏览",
-              count: plugins.length,
-              testId: "plugin-store-tab-browse",
-            },
-            {
-              value: "installed",
-              label: "已安装管理",
-              count: installedCount,
-              testId: "plugin-store-tab-installed",
-            },
-            {
-              value: "register",
-              label: "注册插件",
-              testId: "plugin-store-tab-register",
-            },
-          ]}
-        />
-
-        {activeTab !== "register" && (
-          <div className="flex flex-wrap items-center gap-2 pb-2 min-w-0">
-            <div className="relative min-w-[160px]">
-              <StudioIcon
-                name="search"
-                size="xs"
-                tone="muted"
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
-              />
-              <input
-                type="text"
-                data-testid="plugin-store-search-input"
-                aria-label="搜索插件"
-                placeholder="搜索插件名称或引擎…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="gs-input h-8 w-full rounded-[7px] pl-7 pr-2.5 text-base sm:text-xs"
-              />
-            </div>
-            <StudioSelect
-              ariaLabel="筛选插件分类"
-              testId="plugin-store-kind-filter"
-              value={kindFilter}
-              onChange={(val) => setKindFilter(val as "all" | StudioPluginKind)}
-              options={[
-                { value: "all", label: "全部分类" },
-                { value: "game_preview", label: "游戏预览" },
-                { value: "engine_adapter", label: "引擎适配" },
-                { value: "tool", label: "研发工具" },
-                { value: "markdown_renderer", label: "内容渲染" },
-              ]}
-              className="w-[132px]"
-            />
-          </div>
-        )}
+      {/* 单一统一工具栏：搜索 + 计数 + 分类筛选 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4">
+        <div className="relative min-w-[180px] flex-1">
+          <StudioIcon
+            name="search"
+            size="xs"
+            tone="muted"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
+          />
+          <input
+            type="text"
+            data-testid="plugin-store-search-input"
+            aria-label="搜索插件"
+            placeholder="搜索插件名称、ID 或标签…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="gs-input h-8 w-full rounded-[7px] pl-7 pr-7 text-base sm:text-xs"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="清除搜索"
+              onClick={() => setSearchQuery("")}
+              className="gs-icon-btn absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--gs-text-muted)] hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon name="close" size="xs" />
+            </button>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            data-testid="plugin-store-result-count"
+            className="text-[11px] tabular-nums gs-text-muted"
+          >
+            共 {filteredPlugins.length} 项
+          </span>
+          <StudioSelect
+            ariaLabel="筛选插件分类"
+            testId="plugin-store-kind-filter"
+            value={kindFilter}
+            onChange={(val) => setKindFilter(val as "all" | StudioPluginKind)}
+            options={kindOptions}
+            className="w-[120px]"
+          />
+        </div>
       </div>
 
       {storeNotice && (
@@ -520,119 +551,7 @@ export function PluginStoreSection({
         </div>
       )}
 
-      {activeTab === "register" ? (
-        <form
-          onSubmit={(e) => void handleRegisterSubmit(e)}
-          className="px-4 py-4 space-y-3 text-[12px]"
-        >
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                插件 ID
-              </label>
-              <input
-                type="text"
-                required
-                data-testid="plugin-register-id"
-                placeholder="例如 custom.godot-preview"
-                value={regId}
-                onChange={(e) => setRegId(e.target.value)}
-                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                显示名称
-              </label>
-              <input
-                type="text"
-                required
-                data-testid="plugin-register-name"
-                placeholder="例如 Godot HTML5 预览"
-                value={regName}
-                onChange={(e) => setRegName(e.target.value)}
-                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-              能力描述
-            </label>
-            <input
-              type="text"
-              required
-              data-testid="plugin-register-description"
-              placeholder="描述该插件负责的引擎产物与预览方式"
-              value={regDesc}
-              onChange={(e) => setRegDesc(e.target.value)}
-              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
-            />
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                适配游戏引擎
-              </label>
-              <StudioSelect
-                ariaLabel="适配游戏引擎"
-                testId="plugin-register-engine"
-                value={regEngine}
-                onChange={(val) => setRegEngine(val as ProjectEngineType)}
-                options={[...ENGINE_OPTIONS]}
-                className="w-full"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-                默认构建扫描子目录（逗号分隔）
-              </label>
-              <input
-                type="text"
-                data-testid="plugin-register-subdirs"
-                placeholder="export/web, dist, build"
-                value={regSubdirs}
-                onChange={(e) => setRegSubdirs(e.target.value)}
-                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-[var(--gs-text)]">
-              标签（逗号分隔）
-            </label>
-            <input
-              type="text"
-              data-testid="plugin-register-tags"
-              placeholder="Godot, HTML5, WASM"
-              value={regTags}
-              onChange={(e) => setRegTags(e.target.value)}
-              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
-            />
-          </div>
-
-          <div className="pt-1 flex items-center gap-2">
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              leadingIcon="plus"
-              loading={registering}
-              disabled={!canManage || registering}
-              testId="plugin-register-submit"
-              title="注册并立即启用"
-            >
-              注册启用
-            </Button>
-          </div>
-        </form>
-      ) : filteredPlugins.length === 0 ? (
+      {filteredPlugins.length === 0 ? (
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <StudioIcon name="search" size="md" className="opacity-50" />
           <span>未找到符合筛选条件的插件</span>
@@ -728,34 +647,48 @@ export function PluginStoreSection({
                         仅桌面端可用：手机端仍可查看或启停服务端插件状态，外部链接将直接由手机系统浏览器打开。
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      {Array.from(
-                        new Set(
-                          [
-                            rec.manifest.source === "builtin"
-                              ? "内置"
-                              : rec.manifest.source === "local"
-                                ? "本地"
-                                : "扩展",
-                            KIND_LABELS[rec.manifest.kind],
-                            id,
-                            ...rec.manifest.engineTypes.map((e) => e.toUpperCase()),
-                            ...rec.manifest.tags,
-                          ]
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        ),
-                      )
-                        .filter((item, idx, arr) => {
-                          const lower = item.toLowerCase();
-                          return arr.findIndex((x) => x.toLowerCase() === lower) === idx;
-                        })
-                        .map((part, idx) => (
-                          <span key={`${part}-${idx}`} className="inline-flex items-center gap-1.5">
-                            {idx > 0 ? <span aria-hidden="true" className="opacity-45">·</span> : null}
-                            <span className={part === id ? "font-mono" : undefined}>{part}</span>
-                          </span>
-                        ))}
+                    <div
+                      data-testid={`plugin-store-meta-${id}`}
+                      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                    >
+                      {(() => {
+                        const sourceLabel =
+                          rec.manifest.source === "builtin"
+                            ? "内置"
+                            : rec.manifest.source === "local"
+                              ? "本地"
+                              : "扩展";
+                        const kindLabel = KIND_LABELS[rec.manifest.kind];
+                        const reservedLower = new Set([
+                          sourceLabel.toLowerCase(),
+                          kindLabel.toLowerCase(),
+                        ]);
+                        const displayTags: string[] = [];
+                        for (const rawTag of rec.manifest.tags) {
+                          const trimmed = rawTag.trim();
+                          if (!trimmed) continue;
+                          const lower = trimmed.toLowerCase();
+                          if (reservedLower.has(lower)) continue;
+                          reservedLower.add(lower);
+                          displayTags.push(trimmed);
+                          if (displayTags.length >= 3) break;
+                        }
+                        return [sourceLabel, kindLabel, ...displayTags].map(
+                          (part, idx) => (
+                            <span
+                              key={`${part}-${idx}`}
+                              className="inline-flex items-center gap-1.5"
+                            >
+                              {idx > 0 ? (
+                                <span aria-hidden="true" className="opacity-45">
+                                  ·
+                                </span>
+                              ) : null}
+                              <span>{part}</span>
+                            </span>
+                          ),
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -1008,6 +941,148 @@ export function PluginStoreSection({
           );
         })
       )}
+
+      <Dialog
+        open={registerModalOpen}
+        onClose={() => {
+          if (!registering) setRegisterModalOpen(false);
+        }}
+        title="注册自定义插件"
+        description="扩展游戏引擎预览或能力插件，注册后自动安装并启用。"
+        size="md"
+        className="gs-modal-fixed-height gs-modal-fixed-height-compact"
+        testId="plugin-register-dialog"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
+              disabled={registering}
+              onClick={() => setRegisterModalOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="plugin-register-form"
+              variant="primary"
+              size="md"
+              leadingIcon="plus"
+              loading={registering}
+              disabled={!canManage || registering}
+              testId="plugin-register-submit"
+              title="注册并立即启用"
+            >
+              注册启用
+            </Button>
+          </div>
+        }
+      >
+        <form
+          id="plugin-register-form"
+          onSubmit={handleRegisterSubmit}
+          className="space-y-3 text-[12px]"
+        >
+          {registerError && (
+            <div className="gs-callout gs-callout-danger flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px]">
+              <StudioIcon name="alert-circle" size="xs" tone="danger" />
+              <span className="text-[var(--gs-text)]">{registerError}</span>
+            </div>
+          )}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                插件 ID
+              </label>
+              <input
+                type="text"
+                required
+                data-testid="plugin-register-id"
+                placeholder="例如 custom.godot-preview"
+                value={regId}
+                onChange={(e) => setRegId(e.target.value)}
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                显示名称
+              </label>
+              <input
+                type="text"
+                required
+                data-testid="plugin-register-name"
+                placeholder="例如 Godot HTML5 预览"
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+              能力描述
+            </label>
+            <input
+              type="text"
+              required
+              data-testid="plugin-register-description"
+              placeholder="描述该插件负责的引擎产物与预览方式"
+              value={regDesc}
+              onChange={(e) => setRegDesc(e.target.value)}
+              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                适配游戏引擎
+              </label>
+              <StudioSelect
+                ariaLabel="适配游戏引擎"
+                testId="plugin-register-engine"
+                value={regEngine}
+                onChange={(val) => setRegEngine(val as ProjectEngineType)}
+                options={[...ENGINE_OPTIONS]}
+                className="w-full"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+                默认构建扫描子目录（逗号分隔）
+              </label>
+              <input
+                type="text"
+                data-testid="plugin-register-subdirs"
+                placeholder="export/web, dist, build"
+                value={regSubdirs}
+                onChange={(e) => setRegSubdirs(e.target.value)}
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+              标签（逗号分隔）
+            </label>
+            <input
+              type="text"
+              data-testid="plugin-register-tags"
+              placeholder="Godot, HTML5, WASM"
+              value={regTags}
+              onChange={(e) => setRegTags(e.target.value)}
+              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
+            />
+          </div>
+        </form>
+      </Dialog>
     </SettingsSection>
   );
 }

@@ -149,12 +149,14 @@ export function ConnectorsRightDockPane({
     !normalizedQuery ||
     fields.some((f) => typeof f === "string" && f.toLowerCase().includes(normalizedQuery));
 
-  const filteredPlugins = studioPlugins.filter((plugin) =>
-    matchesQuery(
-      plugin.manifest.name,
-      plugin.manifest.id,
-      plugin.manifest.contributes?.mcpServerName,
-    ),
+  const filteredPlugins = studioPlugins.filter(
+    (plugin) =>
+      plugin.manifest.kind !== "markdown_renderer" &&
+      matchesQuery(
+        plugin.manifest.name,
+        plugin.manifest.id,
+        plugin.manifest.contributes?.mcpServerName,
+      ),
   );
   const filteredProviders = providers.filter((p) =>
     matchesQuery(p.displayName, p.id, p.version),

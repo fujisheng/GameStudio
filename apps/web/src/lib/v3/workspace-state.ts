@@ -279,11 +279,7 @@ export function resolveStartupLocation(
         viewMode: "overview",
       };
     }
-    if (
-      savedTab === "global_chat" ||
-      savedTab === "discussions" ||
-      savedTab === "global_discussions"
-    ) {
+    if (savedTab === "global_chat") {
       return {
         activeTab: "global_chat",
         projectId: "all",

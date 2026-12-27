@@ -17,7 +17,7 @@ import {
 import type { SettingsCol2PanelProps } from "./types";
 
 /**
- * Wave 2 T5: Settings Col 2 panel (4 groups x 12 sections + live SETTINGS_SEARCH_INDEX results).
+ * Settings Col 2 panel (R7: 3 groups x 12 sections + live SETTINGS_SEARCH_INDEX results).
  * Col 1 stays pinned alongside this panel so users never lose workspace navigation context.
  */
 export function SettingsCol2Panel({

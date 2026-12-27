@@ -369,18 +369,18 @@ describe("5. Component Integration: Copy Cleanup, De-Boxed Surfaces & Interactiv
         <StudioSettingsView />
       </StudioProvider>,
     );
-    const proViewsHelp = await screen.findByTestId("settings-help-pro-views");
-    expect(proViewsHelp.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText(UI_HELP_COPY.proViews.body)).toBeNull();
+    const outputLangHelp = await screen.findByTestId("settings-help-output-language");
+    expect(outputLangHelp.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(UI_HELP_COPY.outputLanguage.body)).toBeNull();
 
-    fireEvent.mouseEnter(proViewsHelp);
+    fireEvent.mouseEnter(outputLangHelp);
     const popover = await screen.findByTestId("studio-help-tip-popover");
     expect(popover.className).toContain("gs-glass-popover");
-    expect(within(popover).getByText(UI_HELP_COPY.proViews.body)).toBeInTheDocument();
+    expect(within(popover).getByText(UI_HELP_COPY.outputLanguage.body)).toBeInTheDocument();
 
     await user.keyboard("{Escape}");
     await waitFor(() => {
-      expect(screen.queryByText(UI_HELP_COPY.proViews.body)).toBeNull();
+      expect(screen.queryByText(UI_HELP_COPY.outputLanguage.body)).toBeNull();
     });
 
     await user.click(screen.getByTestId("settings-nav-dispatch"));

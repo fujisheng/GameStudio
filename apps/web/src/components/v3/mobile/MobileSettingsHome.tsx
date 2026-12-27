@@ -50,7 +50,7 @@ export interface MobileSettingsHomeProps {
 }
 
 /**
- * UI v3 移动端「我的 / 设置首页」（4 组 12 分类），同时兼容 P4 `mobile-me-*` 全部 testid。
+ * UI v3 移动端「我的 / 设置首页」（R7：3 组 12 分类），同时兼容 P4 `mobile-me-*` testid。
  */
 export function MobileSettingsHome({
   displayName,
@@ -64,12 +64,12 @@ export function MobileSettingsHome({
   usage,
   usageLoading = false,
   usageError = null,
-  showMemberTemplates = true,
+  showMemberTemplates: _showMemberTemplates = true,
   unreadNotificationsCount = 0,
   initialAvatarPickerOpen = false,
   onOpenQuota,
   onOpenSettings,
-  onOpenMemberTemplates,
+  onOpenMemberTemplates: _onOpenMemberTemplates,
   onOpenStudioPages,
   onOpenNotifications,
   onOpenSearch,
@@ -327,7 +327,7 @@ export function MobileSettingsHome({
           ) : null}
         </div>
 
-        {/* 4 Groups × 12 Settings Categories */}
+        {/* 3 Groups × 12 Settings Categories */}
         {SETTINGS_GROUPS.map((group) => (
           <section
             key={group.id}
@@ -373,34 +373,6 @@ export function MobileSettingsHome({
 
         {/* System Actions & Sign Out */}
         <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
-          {showMemberTemplates && onOpenMemberTemplates ? (
-            <button
-              type="button"
-              data-testid="mobile-me-member-templates"
-              onClick={onOpenMemberTemplates}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            >
-              <span className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                <StudioIcon name="users" size="sm" tone="muted" />
-                <span>角色模板库</span>
-              </span>
-              <StudioIcon name="chevron-right" size="sm" tone="muted" />
-            </button>
-          ) : null}
-
-          <button
-            type="button"
-            data-testid="mobile-me-account-security"
-            onClick={onOpenAccountModal}
-            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-          >
-            <span className="flex items-center gap-2.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-              <StudioIcon name="user-cog" size="sm" tone="muted" />
-              <span>账户与安全</span>
-            </span>
-            <StudioIcon name="chevron-right" size="sm" tone="muted" />
-          </button>
-
           <button
             type="button"
             data-testid="mobile-me-refresh-all"

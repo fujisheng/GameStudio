@@ -1,12 +1,12 @@
 import type { StudioIconName } from "../components/icons";
 
 /**
- * UI v3 设置中心信息架构：4 组 12 分类（偏好 / 智能体 / 连接 / 工作室）。
- * 旧 3 组 10 分类中的 `members`（成员与机器人）迁移为工作室组的 `templates`（成员模板），
- * 旧深链 / 导航快照 / 搜索锚点通过 {@link normalizeSettingsSection} 与
+ * 设置中心信息架构（R7）：3 组 12 分类（偏好 / AI 与团队 / 扩展与系统）。
+ * 保留「CLI 与模型」原位不动，保留「角色模板与协作」与「工作室成员」，
+ * 历史深链 / 导航快照 / 搜索锚点通过 {@link normalizeSettingsSection} 与
  * {@link resolveSettingsSectionForAnchor} 无损兼容。
  */
-export type SettingsGroupId = "preferences" | "agents" | "connections" | "studio";
+export type SettingsGroupId = "preferences" | "agents" | "connections";
 
 export type SettingsSection =
   | "general"
@@ -30,6 +30,7 @@ export const LEGACY_SETTINGS_SECTION_ALIASES: Readonly<
 > = Object.freeze({
   members: "templates",
   member_templates: "templates",
+  org_policy: "templates",
   efficiency: "quotas",
   "studio-members": "studio_members",
   studioMembers: "studio_members",
@@ -67,7 +68,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     groupId: "preferences",
     label: "通用",
     icon: "sliders",
-    description: "语言、交互与启动行为",
+    description: "语言、交互、通知与启动行为",
   },
   {
     id: "appearance",
@@ -81,7 +82,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     groupId: "preferences",
     label: "账户与安全",
     icon: "user-cog",
-    description: "个人头像、登录口令与会话控制",
+    description: "个人资料、头像、登录口令与会话控制",
   },
   {
     id: "models",
@@ -93,16 +94,44 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
   {
     id: "dispatch",
     groupId: "agents",
-    label: "调度与自动化",
+    label: "调度与执行",
     icon: "git-branch",
-    description: "总控如何拆解、并发与自我约束",
+    description: "总控如何拆解、并发、合入与自进化",
   },
   {
     id: "quotas",
     groupId: "agents",
-    label: "额度与订阅",
+    label: "额度与预算",
     icon: "activity",
-    description: "订阅额度、冷却池、预算与回退容灾",
+    description: "订阅额度、冷却池、每日预算与回退容灾",
+  },
+  {
+    id: "templates",
+    groupId: "agents",
+    label: "角色模板与协作",
+    icon: "users",
+    description: "角色模板库、新建项目默认团队、人设记忆与协作护栏",
+  },
+  {
+    id: "studio_members",
+    groupId: "agents",
+    label: "工作室成员",
+    icon: "network",
+    description: "跨项目成员、角色与权限",
+  },
+  {
+    id: "plugins",
+    groupId: "connections",
+    label: "插件与扩展",
+    icon: "blocks",
+    description: "工具、游戏预览与内容渲染插件统一管理",
+  },
+  {
+    id: "channels",
+    groupId: "connections",
+    label: "外部渠道与桥接",
+    icon: "link",
+    description: "把日报与拍板推送到外部 / 调度 Orca Worker",
   },
   {
     id: "network",
@@ -114,37 +143,9 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
   {
     id: "updates",
     groupId: "connections",
-    label: "更新与分发",
+    label: "更新与维护",
     icon: "download",
-    description: "版本、更新渠道与移动端分发",
-  },
-  {
-    id: "plugins",
-    groupId: "connections",
-    label: "插件与扩展",
-    icon: "blocks",
-    description: "扩展停靠栏、状态栏与内容渲染",
-  },
-  {
-    id: "templates",
-    groupId: "studio",
-    label: "角色模板库",
-    icon: "users",
-    description: "新建机器人时可直接套用；默认团队、人设记忆与协作护栏",
-  },
-  {
-    id: "studio_members",
-    groupId: "studio",
-    label: "工作室成员",
-    icon: "network",
-    description: "跨项目成员、角色与权限",
-  },
-  {
-    id: "channels",
-    groupId: "studio",
-    label: "外部渠道与桥接",
-    icon: "link",
-    description: "把日报与拍板推送到外部 / 调度 Orca Worker",
+    description: "版本、更新通道、镜像源与回滚维护",
   },
 ];
 
@@ -156,18 +157,13 @@ export const SETTINGS_GROUPS: ReadonlyArray<SettingsGroupMeta> = [
   },
   {
     id: "agents",
-    label: "智能体",
-    sectionIds: ["models", "dispatch", "quotas"],
+    label: "AI 与团队",
+    sectionIds: ["models", "dispatch", "quotas", "templates", "studio_members"],
   },
   {
     id: "connections",
-    label: "连接",
-    sectionIds: ["network", "updates", "plugins"],
-  },
-  {
-    id: "studio",
-    label: "工作室",
-    sectionIds: ["templates", "studio_members", "channels"],
+    label: "扩展与系统",
+    sectionIds: ["plugins", "channels", "network", "updates"],
   },
 ];
 
@@ -215,11 +211,11 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "workspace-prefs",
-    title: "交互与视图（快捷键 / 专业视图 / 桌面提醒）",
-    description: "发送消息快捷键、专业工程视图开关与待我拍板提醒",
+    title: "交互与视图（快捷键 / 通知提醒）",
+    description: "发送消息快捷键与待我拍板提醒设置",
     sectionId: "general",
     anchorId: "settings-workspace-section",
-    keywords: ["快捷键", "发送", "enter", "专业工程视图", "pro", "提醒", "通知", "notification"],
+    keywords: ["快捷键", "发送", "enter", "提醒", "通知", "notification"],
   },
   {
     id: "rail-default-mode",
@@ -240,7 +236,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   {
     id: "startup-preference",
     title: "启动时打开（启动偏好）",
-    description: "默认回到上次打开项目的「项目看板」，也可固定打开全局总览或上次离开的位置",
+    description: "默认回到上次打开项目的「项目概览」，也可固定打开全局总览或恢复上次离开的位置",
     sectionId: "general",
     anchorId: "settings-startup-section",
     keywords: ["启动", "启动偏好", "启动时打开", "默认打开", "全局总览", "上次项目", "startup", "launch"],
@@ -442,19 +438,32 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "plugin-store",
-    title: "插件 Store 与管理",
-    description: "浏览、安装、配置或注册游戏预览、引擎适配与研发工具插件",
+    title: "插件与扩展（工具 / 预览 / 内容渲染）",
+    description: "统一管理内置浏览器、游戏预览、Mermaid 图表、KaTeX 公式、音视频与代码高亮等全部插件，支持自定义注册",
     sectionId: "plugins",
     anchorId: "plugin-store",
-    keywords: ["插件", "商店", "store", "plugin", "unity", "预览", "注册插件"],
-  },
-  {
-    id: "markdown-plugins",
-    title: "内容渲染插件",
-    description: "启用或关闭 Mermaid 图表、KaTeX 公式、游戏脚本高亮等 Markdown 增强",
-    sectionId: "plugins",
-    anchorId: "settings-markdown-plugins-section",
-    keywords: ["markdown", "渲染", "图表", "公式", "内容渲染插件", "katex", "mermaid"],
+    keywords: [
+      "插件",
+      "商店",
+      "store",
+      "plugin",
+      "unity",
+      "预览",
+      "注册插件",
+      "浏览器",
+      "markdown",
+      "渲染",
+      "内容渲染",
+      "内容渲染插件",
+      "图表",
+      "公式",
+      "katex",
+      "mermaid",
+      "音视频",
+      "代码高亮",
+      "折叠块",
+      "附件",
+    ],
   },
   {
     id: "lan-devices",
@@ -530,8 +539,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   },
   {
     id: "members-defaults",
-    title: "默认配置与机器人模板库",
-    description: "设置新建项目默认团队预设（单人起步或空白）并管理机器人角色模板库",
+    title: "新建项目默认团队预设",
+    description: "设置新建项目默认团队预设（单人起步或空白）",
     sectionId: "templates",
     anchorId: "settings-members-templates-section",
     keywords: ["机器人", "成员", "模板", "团队", "默认", "bot", "member", "template", "总控"],
@@ -547,7 +556,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   {
     id: "members-guardrails",
     title: "协作规模、预算与安全护栏",
-    description: "控制单项目机器人上限、汇报深度、预算护栏、跨项目共享与特性开关",
+    description: "控制单项目机器人上限、汇报深度、预算护栏与高级协作护栏",
     sectionId: "templates",
     anchorId: "settings-members-guardrails-section",
     keywords: [
@@ -632,10 +641,18 @@ export function searchSettingsCatalog(rawQuery: string): SettingsSearchMatch[] {
  * 根据设置锚点反查其所属分类（用于旧深链：例如 `openSettings("members", "settings-members-memory-section")`
  * 或 `openSettings("network", "settings-org-channels-section")` 在 v3 IA 下自动切换到正确分类）。
  */
+const LEGACY_SETTINGS_ANCHOR_SECTIONS: Readonly<Record<string, SettingsSection>> =
+  Object.freeze({
+    "settings-markdown-plugins-section": "plugins",
+    "settings-org-budget-link-section": "quotas",
+  });
+
 export function resolveSettingsSectionForAnchor(
   anchorId: string | null | undefined,
 ): SettingsSection | null {
   if (!anchorId) return null;
+  const legacySection = LEGACY_SETTINGS_ANCHOR_SECTIONS[anchorId];
+  if (legacySection) return legacySection;
   const entry = SETTINGS_SEARCH_INDEX.find((item) => item.anchorId === anchorId);
   return entry ? entry.sectionId : null;
 }

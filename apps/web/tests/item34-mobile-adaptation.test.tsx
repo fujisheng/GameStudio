@@ -156,6 +156,12 @@ function makeBrowserPluginRecord(
         defaultValue: "about:blank",
       },
       {
+        key: "shareUserSessionByDefault",
+        label: "AI 空间默认共享用户登录态",
+        type: "boolean",
+        defaultValue: true,
+      },
+      {
         key: "defaultViewport",
         label: "默认视口规格",
         type: "select",
@@ -615,7 +621,12 @@ describe("Item 34 · Mobile Adaptation (Capacitor Shell Kept)", () => {
 
       await user.click(screen.getByTestId(`plugin-store-config-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`));
       expect(await screen.findByTestId("browser-settings-runtime-status")).toBeInTheDocument();
-      expect(screen.getByTestId("browser-settings-share-session-toggle")).toBeInTheDocument();
+      expect(
+        screen.getByTestId(
+          `plugin-store-config-field-${BUILTIN_BROWSER_PLUGIN_ID}-shareUserSessionByDefault`,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("browser-settings-share-session-toggle")).toBeNull();
       expect(screen.getByTestId("browser-settings-reset-profile")).toBeInTheDocument();
       unmount();
 

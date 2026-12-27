@@ -142,6 +142,8 @@ export function UpdateDistributionSettingsCard({
   const [blacklisted, setBlacklisted] = useState<string[]>(() =>
     getBlacklistedUpdateVersions(),
   );
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const showSourcesAndRollback = sourcesExpanded || Boolean(prefsValidationError);
 
   const loadServerUpdateStatus = useCallback(
     async (channel: UpdateChannel) => {
@@ -947,49 +949,72 @@ export function UpdateDistributionSettingsCard({
           />
         </SettingsRow>
 
-        <SettingsRow label="移动网络大包下载前提醒">
-          <SettingsSwitch
-            testId="update-metered-toggle"
-            ariaLabel="移动网络大包下载前提醒"
-            checked={prefs.promptOnMeteredLargePackage}
-            onChange={(checked) => {
-              const next = saveUpdatePreferences({
-                ...prefs,
-                promptOnMeteredLargePackage: checked,
-              });
-              setPrefs(next);
-            }}
-          />
-        </SettingsRow>
+        {isMobile && (
+          <SettingsRow label="移动网络大包下载前提醒">
+            <SettingsSwitch
+              testId="update-metered-toggle"
+              ariaLabel="移动网络大包下载前提醒"
+              checked={prefs.promptOnMeteredLargePackage}
+              onChange={(checked) => {
+                const next = saveUpdatePreferences({
+                  ...prefs,
+                  promptOnMeteredLargePackage: checked,
+                });
+                setPrefs(next);
+              }}
+            />
+          </SettingsRow>
+        )}
       </SettingsSection>
 
       <SettingsSection
         testId="settings-updates-sources-card"
         title="更新源与版本回滚"
         right={
-          <span
-            data-testid="update-prefs-autosave-status"
-            aria-live="polite"
-            className="text-[11px] gs-text-muted inline-flex items-center gap-1"
-          >
-            {prefsAutoSaveStatus === "saving" && (
-              <>
-                <StudioIcon name="loader" size="xs" spin />
-                <span>保存中…</span>
-              </>
-            )}
-            {prefsAutoSaveStatus === "saved" && (
-              <>
-                <StudioIcon name="check" size="xs" />
-                <span>已自动保存</span>
-              </>
-            )}
-            {prefsAutoSaveStatus === "error" && prefsValidationError && (
-              <span className="text-[var(--gs-danger)]">输入有误</span>
-            )}
-          </span>
+          <div className="flex items-center gap-2">
+            <span
+              data-testid="update-prefs-autosave-status"
+              aria-live="polite"
+              className="text-[11px] gs-text-muted inline-flex items-center gap-1"
+            >
+              {prefsAutoSaveStatus === "saving" && (
+                <>
+                  <StudioIcon name="loader" size="xs" spin />
+                  <span>保存中…</span>
+                </>
+              )}
+              {prefsAutoSaveStatus === "saved" && (
+                <>
+                  <StudioIcon name="check" size="xs" />
+                  <span>已自动保存</span>
+                </>
+              )}
+              {prefsAutoSaveStatus === "error" && prefsValidationError && (
+                <span className="text-[var(--gs-danger)]">输入有误</span>
+              )}
+            </span>
+            <button
+              type="button"
+              data-testid="update-sources-rollback-toggle"
+              aria-expanded={showSourcesAndRollback}
+              onClick={() => setSourcesExpanded((prev) => !prev)}
+              className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            >
+              <StudioIcon
+                name={showSourcesAndRollback ? "chevron-down" : "chevron-right"}
+                size="xs"
+              />
+              <span>{showSourcesAndRollback ? "收起高级维护" : "展开镜像与回滚"}</span>
+            </button>
+          </div>
         }
       >
+        {!showSourcesAndRollback ? (
+          <div className="px-4 py-2.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            自有 HTTPS 镜像、GitHub Releases 仓库同步与历史槽位回滚已收起，点击右上「展开镜像与回滚」按需配置。
+          </div>
+        ) : (
+        <>
         <SettingsRow
           label="自有 HTTPS 镜像地址"
         >
@@ -1141,6 +1166,8 @@ export function UpdateDistributionSettingsCard({
               </Button>
             </SettingsRow>
           )}
+        </>
+        )}
       </SettingsSection>
     </div>
   );

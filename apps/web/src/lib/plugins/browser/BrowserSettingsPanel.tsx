@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
-  BUILTIN_BROWSER_PLUGIN_ID,
   type BuiltinBrowserStatusResponse,
   type BuiltinBrowserStorageState,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
-import { api } from "../../api";
 import {
   getElectronVaultStatus,
   isCapacitorRuntime,
@@ -52,11 +50,10 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
-/** 内置浏览器插件扩展设置面板（AI 会话共享、本地浏览器导入、加密密码库、登录窗口与 storageState 导入导出） */
+/** 内置浏览器插件扩展设置面板（本地浏览器导入、加密密码库、登录窗口与 storageState 导入导出） */
 export function BrowserSettingsPanel({
   record,
   canManage,
-  onRefreshPlugins,
 }: PluginSettingsPanelProps) {
   const pluginActive = record.installed && record.enabled;
   const [status, setStatus] = useState<BuiltinBrowserStatusResponse | null>(null);
@@ -70,7 +67,6 @@ export function BrowserSettingsPanel({
   const [importOpen, setImportOpen] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const shareSessionDefault = record.config?.shareUserSessionByDefault !== false;
   const electronReady = isElectronRuntime();
   const isMobileCapacitor = isCapacitorRuntime();
 
@@ -140,32 +136,6 @@ export function BrowserSettingsPanel({
       setNotice("已切回后台无头运行，独立 Profile 登录态已持久化。");
     } catch (err) {
       setError(err instanceof Error ? err.message : "返回后台运行失败");
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const handleToggleShareSession = async () => {
-    const nextValue = !shareSessionDefault;
-    setBusyAction("share_session");
-    setError(null);
-    setNotice(null);
-    try {
-      await api.updateStudioPlugin(BUILTIN_BROWSER_PLUGIN_ID, {
-        config: {
-          ...(record.config ?? {}),
-          shareUserSessionByDefault: nextValue,
-        },
-      });
-      await onRefreshPlugins?.();
-      await loadStatus();
-      setNotice(
-        nextValue
-          ? "已开启：AI 后台空间默认共享你的登录态（仍禁止导出 Cookie 与访问密码库）。"
-          : "已关闭：AI 后台空间默认使用空白隔离会话，需手动登录。",
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "更新 AI 会话共享设置失败");
     } finally {
       setBusyAction(null);
     }
@@ -360,38 +330,6 @@ export function BrowserSettingsPanel({
             </span>
           </div>
         </div>
-      </div>
-
-      {/* 1.5 AI 会话共享开关（自动保存） */}
-      <div
-        data-testid="browser-settings-ai-session-section"
-        className="flex items-center justify-between gap-3 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5"
-      >
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="font-semibold text-[var(--gs-text)]">
-            AI 后台空间共享我的登录态
-          </div>
-          <div className="text-[11px] gs-text-muted">
-            默认开启，AI 可直接访问已登录站点但严禁导出 Cookie 或读取密码库；关闭后 AI 空间默认使用空白隔离会话。
-          </div>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={shareSessionDefault}
-          data-testid="browser-settings-share-session-toggle"
-          disabled={!canManage || busyAction !== null}
-          onClick={() => void handleToggleShareSession()}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-50 ${
-            shareSessionDefault ? "bg-[var(--gs-accent)]" : "bg-[var(--gs-border-strong)]"
-          }`}
-        >
-          <span
-            className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--gs-surface)] transition-transform ${
-              shareSessionDefault ? "translate-x-5" : "translate-x-0.5"
-            }`}
-          />
-        </button>
       </div>
 
       {/* 1.6 本地浏览器数据导入与加密密码库 */}

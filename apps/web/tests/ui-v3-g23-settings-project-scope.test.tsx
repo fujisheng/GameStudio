@@ -130,8 +130,6 @@ function makeStudioContext(overrides: Partial<StudioContextValue> = {}): StudioC
     studioTheme: {} as StudioContextValue["studioTheme"],
     setStudioTheme: vi.fn(),
     resetStudioTheme: vi.fn(),
-    proMode: true,
-    setProMode: vi.fn(),
     notificationsEnabled: true,
     setNotificationsEnabled: vi.fn(),
     sendShortcut: "enter",

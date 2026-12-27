@@ -35,7 +35,6 @@ vi.mock("../src/lib/store", () => {
     openProjectChat: mockOpenProjectChat,
     setSelectedProjectId: mockSetSelectedProjectId,
     setActiveTab: mockSetActiveTab,
-    proMode: false,
     selectedKnowledgePath: null,
     setSelectedKnowledgePath: mockSetSelectedKnowledgePath,
     setProjectKnowledgeCount: mockSetProjectKnowledgeCount,

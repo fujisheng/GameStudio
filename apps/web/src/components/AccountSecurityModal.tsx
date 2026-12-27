@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
 import { AvatarPicker } from "./AvatarPicker";
+import { AccountProfileForm } from "./settings/AccountProfileForm";
 import { UserAvatar } from "./UserAvatar";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
@@ -52,13 +53,6 @@ function AccountSecurityModalDialog() {
     logout,
   } = useStudio();
 
-  const [username, setUsername] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [roleTitle, setRoleTitle] = useState("");
-  const [profileSaving, setProfileSaving] = useState(false);
-  const [profileMsg, setProfileMsg] = useState<string | null>(null);
-  const [profileErr, setProfileErr] = useState<string | null>(null);
-
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -69,11 +63,6 @@ function AccountSecurityModalDialog() {
 
   useEffect(() => {
     if (accountModalOpen && user) {
-      setUsername(user.username);
-      setDisplayName(user.displayName);
-      setRoleTitle(user.roleTitle ?? "");
-      setProfileMsg(null);
-      setProfileErr(null);
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -113,26 +102,6 @@ function AccountSecurityModalDialog() {
     }
     return { level: "weak", label: "弱", pct: 33, tone: "var(--gs-danger)" };
   })();
-
-  const handleSaveProfile = async (e: FormEvent) => {
-    e.preventDefault();
-    setProfileErr(null);
-    setProfileMsg(null);
-    setProfileSaving(true);
-    try {
-      const res = await api.updateMe({
-        username: username.trim(),
-        displayName: displayName.trim(),
-        roleTitle: roleTitle.trim() || null,
-      });
-      setUser(res.user);
-      setProfileMsg("账号基础信息已更新");
-    } catch (err) {
-      setProfileErr(err instanceof ApiError ? err.message : "保存资料失败");
-    } finally {
-      setProfileSaving(false);
-    }
-  };
 
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -174,6 +143,7 @@ function AccountSecurityModalDialog() {
       open={open}
       onClose={() => setAccountModalOpen(false)}
       size="lg"
+      className="gs-modal-fixed-height"
       testId="account-security-modal"
       title={
         <span className="inline-flex items-center gap-2.5">
@@ -230,75 +200,22 @@ function AccountSecurityModalDialog() {
             <AvatarPicker user={user} onUserUpdated={setUser} compact />
           </div>
 
-          {/* 基本资料 */}
-          <form
-            onSubmit={handleSaveProfile}
-            className="py-3 space-y-2.5"
-          >
+          {/* 基本资料（与设置中心「账户与安全」共享表单组件） */}
+          <div className="py-3 space-y-2.5">
             <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-              登录身份与显示名
+              登录身份与显示资料
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  登录用户名
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
-                />
-              </label>
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  页面显示昵称
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
-                />
-              </label>
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  职位 / 头衔
-                </span>
-                <input
-                  type="text"
-                  maxLength={80}
-                  data-testid="account-modal-role-title-input"
-                  value={roleTitle}
-                  onChange={(e) => setRoleTitle(e.target.value)}
-                  placeholder="默认：制作人"
-                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
-                />
-              </label>
-            </div>
-            {profileErr && (
-              <div className="text-[11px] gs-status-text-danger font-medium">
-                {profileErr}
-              </div>
-            )}
-            {profileMsg && (
-              <div className="text-[11px] gs-status-text-success font-medium">
-                {profileMsg}
-              </div>
-            )}
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                variant="secondary"
-                size="md"
-                loading={profileSaving}
-              >
-                {profileSaving ? "保存中..." : "保存基本资料"}
-              </Button>
-            </div>
-          </form>
+            <AccountProfileForm
+              user={user}
+              onUserUpdated={setUser}
+              showUsername
+              compact
+              roleTitleInputTestId="account-modal-role-title-input"
+              saveButtonVariant="secondary"
+              saveButtonLabel="保存资料"
+              className="space-y-2.5"
+            />
+          </div>
 
           {/* 修改密码 */}
           <form

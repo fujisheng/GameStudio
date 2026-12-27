@@ -225,7 +225,6 @@ function makePartialStudio(overrides: Partial<StudioContextValue> = {}): StudioC
     can: () => true,
     wsStatus: "connected",
     sendShortcut: "enter",
-    proMode: false,
     ...overrides,
   } as unknown as StudioContextValue;
 }

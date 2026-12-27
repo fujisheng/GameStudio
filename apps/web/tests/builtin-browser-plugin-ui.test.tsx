@@ -1032,13 +1032,37 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
           canManage={true}
         />,
       );
-      const shareSwitch = await screen.findByTestId("browser-settings-share-session-toggle");
-      expect(shareSwitch).toHaveAttribute("aria-checked", "true");
+      expect(await screen.findByTestId("browser-settings-runtime-status")).toBeInTheDocument();
+      expect(screen.queryByTestId("browser-settings-share-session-toggle")).toBeNull();
+      unmount();
+
+      // Single source of truth: shareUserSessionByDefault is rendered via settingsSchema in PluginStoreSection
+      const { unmount: unmountStore } = render(
+        <PluginStoreSection
+          plugins={[makeBrowserPluginRecord({ installed: true, enabled: true })]}
+          canManage={true}
+          onPluginsChange={() => {}}
+        />,
+      );
+      await user.click(
+        screen.getByTestId(`plugin-store-config-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`),
+      );
+      const shareSwitch = await screen.findByTestId(
+        `plugin-store-config-field-${BUILTIN_BROWSER_PLUGIN_ID}-shareUserSessionByDefault`,
+      );
+      expect(shareSwitch).toBeChecked();
+      expect(screen.queryByTestId("browser-settings-share-session-toggle")).toBeNull();
       await user.click(shareSwitch);
       await waitFor(() => {
-        expect(patchCalls.some((p) => (p.config as { shareUserSessionByDefault?: boolean })?.shareUserSessionByDefault === false)).toBe(true);
+        expect(
+          patchCalls.some(
+            (p) =>
+              (p.config as { shareUserSessionByDefault?: boolean })?.shareUserSessionByDefault ===
+              false,
+          ),
+        ).toBe(true);
       });
-      unmount();
+      unmountStore();
 
       // Workspace UI overlays
       const { container } = render(<BrowserWorkspace variant="docked" />);
