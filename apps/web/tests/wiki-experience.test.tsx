@@ -581,40 +581,29 @@ describe("3. Wiki Interactive Component Experience", () => {
       );
     });
 
-    // 单一下拉筛选：切换到「美术与视觉风格」仅保留 art 文档
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-art"));
+    // 单一搜索框过滤（无冗余分类下拉栏）：输入关键字自动展开匹配桶
+    expect(within(col2).queryByTestId("col2-docs-filter-toggle")).toBeNull();
+    const searchInput = within(col2).getByTestId("col2-search-input");
+    await user.type(searchInput, "hero");
     await waitFor(() => {
       const visible = within(col2).getAllByTestId("col2-docs-wiki-item");
       expect(visible).toHaveLength(1);
       expect(visible[0]).toHaveAttribute("data-path", "docs/art/hero-preview.png");
     });
+    await user.clear(searchInput);
 
-    // 切换到「全部含历史」自动展开历史分组，显示全部非账本 Wiki 文档
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-all"));
-    await waitFor(() => {
-      expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-        SAMPLE_ITEMS.length - 1,
-      );
-      expect(within(col2).getByTestId("col2-docs-wiki-historical-toggle")).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
-    });
-
-    // 排序循环恢复推荐排序：推荐排序 -> 最近更新 -> 标题 A-Z -> 推荐排序
+    // 排序图标循环恢复推荐排序：recommended -> updated_desc -> title_asc -> recommended
     const sortToggle = within(col2).getByTestId("col2-docs-sort-toggle");
-    expect(sortToggle).toHaveTextContent("推荐排序");
+    expect(sortToggle).toHaveAttribute("data-sort", "recommended");
     await user.click(sortToggle);
-    expect(sortToggle).toHaveTextContent("最近更新");
+    expect(sortToggle).toHaveAttribute("data-sort", "updated_desc");
     await user.click(sortToggle);
-    expect(sortToggle).toHaveTextContent("标题 A-Z");
+    expect(sortToggle).toHaveAttribute("data-sort", "title_asc");
     await user.click(sortToggle);
-    expect(sortToggle).toHaveTextContent("推荐排序");
+    expect(sortToggle).toHaveAttribute("data-sort", "recommended");
   });
 
-  it("preserves selected bucket filter when clicking any document item below (producer repro regression)", async () => {
+  it("preserves search filter when clicking any document item below and auto-expands only active bucket", async () => {
     mockWikiApi();
     const user = userEvent.setup();
 
@@ -632,27 +621,29 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
+    // Only the active doc's bucket (design) is auto-expanded; all other buckets incl. ledgers stay collapsed
+    expect(within(col2).getByTestId("col2-docs-group-design-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(within(col2).getByTestId("col2-docs-group-ledgers-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(within(col2).getByTestId("col2-docs-group-architecture-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(within(col2).getByTestId("col2-docs-wiki-historical-toggle")).toHaveAttribute("aria-expanded", "false");
 
-    // 1. 切换单一下拉筛选到「玩法与策划」
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-design"));
-    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("玩法与策划");
+    // 1. 搜索过滤保留在单一搜索框中
+    await user.type(within(col2).getByTestId("col2-search-input"), "产品方案 v2");
     expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
 
-    // 2. 点击该文档项 -> 筛选保持「玩法与策划」
+    // 2. 点击该文档项 -> 搜索条件保持不变
     await user.click(within(col2).getByText("GameStudio 产品方案 v2"));
     await waitFor(() => {
       expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
         "这是现行产品约束正文。",
       );
     });
-    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("玩法与策划");
+    expect(within(col2).getByTestId("col2-search-input")).toHaveValue("产品方案 v2");
     expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
 
-    // 3. 在「玩法与策划」筛选下账本分组被隐藏；切至「核心三账本」点击硬约束 -> 正文切至硬约束、显示受保护轻提示且筛选仍保持
-    expect(within(col2).queryByTestId("col2-docs-ledger-CONSTRAINTS.md")).toBeNull();
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-ledgers"));
+    // 3. 清空搜索后手动展开「核心三账本」点击硬约束 -> 正文切至硬约束、显示受保护轻提示
+    await user.clear(within(col2).getByTestId("col2-search-input"));
+    await user.click(await within(col2).findByTestId("col2-docs-group-ledgers-toggle"));
     await user.click(await within(col2).findByTestId("col2-docs-ledger-CONSTRAINTS.md"));
     await waitFor(() => {
       expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
@@ -660,10 +651,9 @@ describe("3. Wiki Interactive Component Experience", () => {
       );
     });
     expect(within(view).getByTestId("kb-ledger-protected-hint")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("核心三账本");
   });
 
-  it("persists purified bucket filter, search query, and sort across unmount/remount and isolates per project", async () => {
+  it("persists search query and sort across unmount/remount and isolates per project", async () => {
     mockWikiApi();
     const user = userEvent.setup();
 
@@ -681,13 +671,10 @@ describe("3. Wiki Interactive Component Experience", () => {
       expect(within(col2First).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
 
-    await user.click(within(col2First).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-architecture"));
     await user.click(within(col2First).getByTestId("col2-docs-sort-toggle"));
     await user.type(within(col2First).getByTestId("col2-search-input"), "草案");
     expect(within(col2First).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
-    expect(within(col2First).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
-    expect(within(col2First).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("最近更新");
+    expect(within(col2First).getByTestId("col2-docs-sort-toggle")).toHaveAttribute("data-sort", "updated_desc");
 
     // 模拟切走（卸载）再切回（重新挂载）
     first.unmount();
@@ -705,8 +692,7 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2Second).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
     });
-    expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
-    expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("最近更新");
+    expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveAttribute("data-sort", "updated_desc");
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("草案");
 
     // 切到 proj-2 不串联 proj-1 状态
@@ -719,9 +705,8 @@ describe("3. Wiki Interactive Component Experience", () => {
       </ReactiveStudioHarness>,
     );
     await waitFor(() => {
-      expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部现行");
+      expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveAttribute("data-sort", "recommended");
     });
-    expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("推荐排序");
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("");
 
     // 切回 proj-1 完整恢复
@@ -734,7 +719,7 @@ describe("3. Wiki Interactive Component Experience", () => {
       </ReactiveStudioHarness>,
     );
     await waitFor(() => {
-      expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
+      expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveAttribute("data-sort", "updated_desc");
     });
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("草案");
     second.unmount();
@@ -759,8 +744,6 @@ describe("3. Wiki Interactive Component Experience", () => {
       expect(within(col2).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
 
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-all"));
     await user.type(within(col2).getByTestId("col2-search-input"), "旧版架构");
     await waitFor(() => {
       expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);

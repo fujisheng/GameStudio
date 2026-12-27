@@ -517,8 +517,10 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     installFetch({ pendingOnProjectB: false });
     renderApp();
 
-    const settingsBtn = await screen.findByTestId("v1-footer-settings-btn");
-    fireEvent.click(settingsBtn);
+    const avatarTrigger = await screen.findByTestId("account-menu-trigger");
+    fireEvent.click(avatarTrigger);
+    const popover = await screen.findByTestId("account-menu-popover");
+    fireEvent.click(within(popover).getByTestId("nav-settings"));
 
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
     const settingsView = await screen.findByTestId("studio-settings-view");

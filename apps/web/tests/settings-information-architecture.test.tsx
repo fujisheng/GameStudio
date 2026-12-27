@@ -378,29 +378,25 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     return { patchCalls };
   }
 
-  async function openSettings(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(await screen.findByTestId("account-menu-trigger"));
-    const menu = await screen.findByTestId("account-menu-popover");
-    await user.click(within(menu).getByTestId("nav-settings"));
-    return screen.findByTestId("studio-settings-view");
-  }
-
   it("walks all 9 cohesive categories, verifies non-mixing boundaries, preserves footer minimalism, and reaches every setting", async () => {
     installMockBackend();
     const user = userEvent.setup();
     render(<App />);
 
-    // 3+1 shell: Col 1 Zone C holds notifications, settings, and account trigger (quota inside popover)
+    // 3+1 shell: Col 1 Zone C holds ONLY the clean single account trigger (settings/quota/theme inside popover)
     const sidebar = await screen.findByTestId("desktop-sidebar");
     const zoneC = await within(sidebar).findByTestId("primary-rail-zone-c");
     expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(zoneC).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
+    expect(within(zoneC).queryByTestId("v1-footer-settings-btn")).toBeNull();
+    expect(within(zoneC).queryByTestId("v1-footer-notifications-btn")).toBeNull();
     await user.click(within(zoneC).getByTestId("account-menu-trigger"));
-    expect(await screen.findByTestId("subscription-quota-trigger")).toBeInTheDocument();
+    const popover = await screen.findByTestId("account-menu-popover");
+    expect(within(popover).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
     expect(within(sidebar).queryByTestId("project-rail")).toBeNull();
     expect(screen.queryByTestId("bottom-status-bar")).toBeNull();
 
-    const settingsView = await openSettings(user);
+    await user.click(within(popover).getByTestId("nav-settings"));
+    const settingsView = await screen.findByTestId("studio-settings-view");
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
 
     // 4 groups + 12 single-line nav buttons (v3 IA) moved into V1SettingsSidebar

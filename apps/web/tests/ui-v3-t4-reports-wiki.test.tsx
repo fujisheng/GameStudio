@@ -405,9 +405,8 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 
-    // Purified Col 2 borderless filter trigger defaults to 全部现行 (never 全部来源)
-    expect(screen.getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部现行");
-    expect(screen.getByTestId("col2-docs-filter-toggle")).not.toHaveTextContent("全部来源");
+    // Purified Col 2 omits redundant bucket filter bar (single search input only)
+    expect(screen.queryByTestId("col2-docs-filter-toggle")).toBeNull();
 
     // Meta line contains no standalone · separators that can dangle on mobile wrap (P2-2)
     const metaLine = screen.getByTestId("task-report-meta-line");
@@ -489,18 +488,20 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     });
     expect(viewer.querySelector("h1")).toBeNull();
 
-    // Single dropdown filter in purified Col 2 filters by architecture bucket
-    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-architecture"));
+    // Single search input in purified Col 2 filters by keyword and auto-expands matching bucket
+    expect(screen.queryByTestId("col2-docs-filter-toggle")).toBeNull();
+    const searchInput = screen.getByTestId("col2-search-input");
+    await user.type(searchInput, "渲染");
     await waitFor(() => {
       const visible = screen.getAllByTestId("col2-docs-wiki-item");
       expect(visible).toHaveLength(1);
       expect(visible[0]).toHaveAttribute("data-path", "docs/tech/render-arch.md");
     });
-    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-active"));
+    await user.clear(searchInput);
 
-    // Re-select combat-spec.md after resetting filter, then inline edit + Cmd+S save triggers PUT
+    // Design bucket remained expanded after clearing search; select combat-spec.md and inline edit + Cmd+S save triggers PUT
+    const designToggleAfterReset = screen.getByTestId("col2-docs-group-design-toggle");
+    expect(designToggleAfterReset).toHaveAttribute("aria-expanded", "true");
     const combatRowAfterReset = (await screen.findAllByTestId("col2-docs-wiki-item")).find(
       (el) => el.getAttribute("data-path") === "docs/design/combat-spec.md",
     )!;
@@ -521,7 +522,8 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       });
     });
 
-    // Ledger doc disables delete inside overflow menu
+    // Ledger doc disables delete inside overflow menu (核心三账本 defaults collapsed, expand first)
+    await user.click(screen.getByTestId("col2-docs-group-ledgers-toggle"));
     const ledgerRow = await screen.findByTestId("col2-docs-ledger-CONSTRAINTS.md");
     await user.click(ledgerRow);
     await user.click(screen.getByTestId("wiki-governance-menu-trigger"));

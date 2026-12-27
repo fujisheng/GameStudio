@@ -48,6 +48,7 @@ export interface SubscriptionQuotaEntryProps {
   onOpenQuotaSettings: () => void;
   onClearCooldown?: (poolKey: string) => Promise<void> | void;
   variant?: "sidebar" | "compact" | "statusbar" | "sidebar-footer";
+  fullWidth?: boolean;
   wsStatus?: WsConnectionStatus;
   testIdPrefix?: string;
 }
@@ -372,6 +373,7 @@ export function SubscriptionQuotaEntry({
   onOpenQuotaSettings,
   onClearCooldown,
   variant = "sidebar",
+  fullWidth = false,
   wsStatus,
   testIdPrefix = "subscription-quota",
 }: SubscriptionQuotaEntryProps) {
@@ -891,7 +893,7 @@ export function SubscriptionQuotaEntry({
         data-quota-state={isSidebarFooter ? footerQuota.state : undefined}
         className={
           isSidebarFooter
-            ? "gs-v2-footer-quota tabular-nums"
+            ? `gs-v2-footer-quota tabular-nums${fullWidth ? " w-full justify-between" : ""}`
             : isStatusBar
               ? "gs-quota-trigger gs-status-bar-item text-[11px] tabular-nums"
               : `gs-quota-trigger inline-flex h-8 w-8 shrink-0 items-center justify-center ${
@@ -900,16 +902,41 @@ export function SubscriptionQuotaEntry({
         }
       >
         {isSidebarFooter ? (
-          <>
-            <span
-              aria-hidden="true"
-              className={`h-[6px] w-[6px] shrink-0 rounded-full ${
-                usage && usage.overall.totalActiveRuns > 0 ? "animate-pulse" : ""
-              }`}
-              style={{ backgroundColor: footerPulseColor }}
-            />
-            <span className="truncate leading-none">{footerSummaryText}</span>
-          </>
+          fullWidth ? (
+            <>
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`h-[6px] w-[6px] shrink-0 rounded-full ${
+                    usage && usage.overall.totalActiveRuns > 0 ? "animate-pulse" : ""
+                  }`}
+                  style={{ backgroundColor: footerPulseColor }}
+                />
+                <span className="truncate leading-none">{footerSummaryText}</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground)]">
+                <span>
+                  {footerQuota.state === "loading"
+                    ? "读取中…"
+                    : footerQuota.state === "unconfigured"
+                      ? "查看"
+                      : "详情"}
+                </span>
+                <StudioIcon name="chevron-right" size="xs" tone="muted" />
+              </span>
+            </>
+          ) : (
+            <>
+              <span
+                aria-hidden="true"
+                className={`h-[6px] w-[6px] shrink-0 rounded-full ${
+                  usage && usage.overall.totalActiveRuns > 0 ? "animate-pulse" : ""
+                }`}
+                style={{ backgroundColor: footerPulseColor }}
+              />
+              <span className="truncate leading-none">{footerSummaryText}</span>
+            </>
+          )
         ) : (
           <>
             <QuotaCooldownDial

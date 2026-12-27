@@ -421,14 +421,11 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
 
     expect(screen.getByTestId("project-knowledge-base-view").querySelector("aside")).toBeNull();
 
-    // Unified purified Col 2 ledgers group & single bucket dropdown (zero dual-layer sliders)
-    expect(await screen.findByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
+    // Unified purified Col 2 ledgers group (default collapsed, single search input only, zero dual-layer filter bar)
+    const ledgersGroup = await screen.findByTestId("col2-docs-group-ledgers");
+    expect(within(ledgersGroup).getByTestId("col2-docs-group-ledgers-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("col2-docs-filter-toggle")).toBeNull();
     expect(screen.queryByTestId("col2-docs-advanced-filter-btn")).toBeNull();
-    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
-    for (const opt of ["active", "ledgers", "standards", "architecture", "art", "design", "all"]) {
-      expect(await screen.findByTestId(`col2-docs-filter-opt-${opt}`)).toBeInTheDocument();
-    }
-    await user.keyboard("{Escape}");
 
     // Misplaced ProjectStructureStandardizationPanel trigger must be absent from Wiki ⋯ menu (hosted by T4 in Team -> Project Settings)
     await user.click(within(header).getByTestId("wiki-governance-menu-trigger"));

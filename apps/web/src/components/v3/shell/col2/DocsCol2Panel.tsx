@@ -26,7 +26,6 @@ import {
   requestCreateWikiDoc,
   resetDocsFilters,
   selectDocsWikiPath,
-  setDocsBucketFilter,
   setDocsSearchQuery,
   setDocsSort,
   useDocsCol2State,
@@ -38,7 +37,6 @@ import {
   setCachedReportAnnotationCounts,
 } from "../../../../lib/view-cache";
 import {
-  DOCS_BUCKET_FILTER_OPTIONS,
   DOCS_SORT_CYCLE_ORDER,
   DOCS_SORT_LABELS,
   filterAndSortPurifiedDocs,
@@ -47,7 +45,6 @@ import {
   PURIFIED_DOC_BUCKET_META,
   resolvePurifiedDocBucket,
   resolveWikiDocStatus,
-  type DocsBucketFilter,
   type PurifiedDocBucket,
 } from "../../../../lib/wiki-filters";
 import { StudioIcon, type StudioIconName } from "../../../icons";
@@ -59,9 +56,7 @@ import {
 } from "../../../quotes";
 import { Button } from "../../../ui/Button";
 import { Dialog } from "../../../ui/Dialog";
-import { FilterTrigger } from "../../../ui/FilterTrigger";
 import { IconActionButton } from "../../../ui/IconActionButton";
-import { Menu, type MenuItem } from "../../../ui/Menu";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -122,11 +117,13 @@ function formatCompactTime(ts: number): string {
 }
 
 /**
- * v8 Track W3: Purified Docs (Wiki) Col 2 panel.
- * Houses only durable project assets across 5 active semantic buckets
- * (Core Ledgers, Standards, Architecture, Art & Visual Style, Design & Gameplay)
- * plus a collapsed Historical & Superseded group, a single bucket filter dropdown,
- * and the shield-check admission governance dialog.
+ * v8.1 Purified Docs (Wiki) Col 2 panel.
+ * - Single filter entry: Slot 2 `/` search input (auto-expands matching buckets while typing).
+ * - Sort is folded into Slot 1 as a quiet compact icon trigger.
+ * - ALL 6 collapsible buckets (Core Ledgers, Standards, Architecture, Art & Visual Style,
+ *   Design & Gameplay, Historical & Superseded) default to COLLAPSED; only the single bucket
+ *   containing the currently active document auto-expands on initial load or navigation.
+ * - Empty 0-doc buckets are hidden.
  */
 export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
   const studio = useOptionalStudio();
@@ -142,23 +139,42 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     projectId ? (getCachedReportAnnotationCounts(projectId) ?? {}) : {},
   );
 
-  const [bucketMenuOpen, setBucketMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [updatingAdmissionPath, setUpdatingAdmissionPath] = useState<
     string | null
   >(null);
   const [refreshingLedgers, setRefreshingLedgers] = useState(false);
-  const [collapsedBuckets, setCollapsedBuckets] = useState<
+  const [expandedBuckets, setExpandedBuckets] = useState<
     Partial<Record<PurifiedDocBucket, boolean>>
-  >({});
-  const [historicalExpanded, setHistoricalExpanded] = useState(false);
+  >(() => {
+    if (!projectId || !docsState.wikiActivePath) return {};
+    const cached = getCachedKnowledgeListing(projectId);
+    const matched = cached?.items?.find(
+      (i) =>
+        i.path === docsState.wikiActivePath ||
+        i.path.endsWith(`/${docsState.wikiActivePath}`),
+    );
+    if (matched) return { [resolvePurifiedDocBucket(matched)]: true };
+    if (/^(?:docs\/_ledger|\.gamestudio\/_?ledger)\//i.test(docsState.wikiActivePath)) {
+      return { ledgers: true };
+    }
+    return {};
+  });
   const lastAutoExpandedDocPathRef = useRef<string | null>(null);
+  const prevProjectIdRef = useRef<string | null>(projectId);
 
-  const bucketFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const { contextMenu, openContextMenu, closeContextMenu } =
     useQuoteContextMenu();
 
   useEffect(() => markDocsCol2Mounted(), []);
+
+  useEffect(() => {
+    if (prevProjectIdRef.current !== projectId) {
+      prevProjectIdRef.current = projectId;
+      lastAutoExpandedDocPathRef.current = null;
+      setExpandedBuckets({});
+    }
+  }, [projectId]);
 
   const dispatchVersion = projectId
     ? (studio?.dispatchVersionByProject?.[projectId] ?? 0)
@@ -216,9 +232,9 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
   }, [projectId, dispatchVersion, docsState.dataVersion]);
 
   const inWiki =
-    studio?.activeTab === "chat" && studio?.projectViewMode === "knowledge";
+    !studio ||
+    (studio.activeTab === "chat" && studio.projectViewMode === "knowledge");
 
-  const bucketFilter: DocsBucketFilter = docsState.docsBucketFilter;
   const q = docsState.searchQuery.trim().toLowerCase();
 
   const knowledgeItems = useMemo(
@@ -289,25 +305,6 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     ],
   );
 
-  const bucketFilterCounts = useMemo<Record<DocsBucketFilter, number>>(() => {
-    const counts: Record<DocsBucketFilter, number> = {
-      active: 0,
-      ledgers: 0,
-      standards: 0,
-      architecture: 0,
-      art: 0,
-      design: 0,
-      all: queryFilteredAllItems.length,
-    };
-    for (const item of queryFilteredAllItems) {
-      const bucket = resolvePurifiedDocBucket(item);
-      if (bucket === "historical") continue;
-      counts.active += 1;
-      counts[bucket] += 1;
-    }
-    return counts;
-  }, [queryFilteredAllItems]);
-
   const groupedNonLedgerDocs = useMemo(() => {
     const groups: Record<
       Exclude<PurifiedDocBucket, "ledgers">,
@@ -327,72 +324,87 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     return groups;
   }, [queryFilteredAllItems]);
 
-  const showLedgersGroup =
-    (bucketFilter === "active" ||
-      bucketFilter === "all" ||
-      bucketFilter === "ledgers") &&
-    (!q || visibleLedgers.length > 0);
+  const showLedgersGroup = knowledgeItems.length > 0 && visibleLedgers.length > 0;
 
-  const activeBucketsToRender = useMemo(() => {
-    if (bucketFilter === "ledgers") return [] as const;
-    if (bucketFilter === "active" || bucketFilter === "all") {
-      return PURIFIED_ACTIVE_BUCKET_ORDER.filter(
+  const activeBucketsToRender = useMemo(
+    () =>
+      PURIFIED_ACTIVE_BUCKET_ORDER.filter(
         (key) => groupedNonLedgerDocs[key].length > 0,
-      );
-    }
-    return [bucketFilter] as ReadonlyArray<
-      (typeof PURIFIED_ACTIVE_BUCKET_ORDER)[number]
-    >;
-  }, [bucketFilter, groupedNonLedgerDocs]);
+      ),
+    [groupedNonLedgerDocs],
+  );
 
   const historicalDocs = groupedNonLedgerDocs.historical;
-  const showHistoricalGroup =
-    historicalDocs.length > 0 &&
-    (bucketFilter === "active" || bucketFilter === "all");
-
-  const activeWikiIsHistorical = useMemo(() => {
-    if (!docsState.wikiActivePath) return false;
-    const matched = knowledgeItems.find(
-      (i) => i.path === docsState.wikiActivePath,
-    );
-    return matched ? resolvePurifiedDocBucket(matched) === "historical" : false;
-  }, [docsState.wikiActivePath, knowledgeItems]);
+  const showHistoricalGroup = historicalDocs.length > 0;
 
   useEffect(() => {
     const activePath = docsState.wikiActivePath;
     if (!activePath || !inWiki) return;
-    const selectionKey = `${activePath}:${docsState.wikiSelectionNonce}`;
+    const selectionKey = `${projectId ?? ""}:${activePath}:${docsState.wikiSelectionNonce}`;
     if (lastAutoExpandedDocPathRef.current === selectionKey) return;
     const matched = knowledgeItems.find(
       (i) => i.path === activePath || i.path.endsWith(`/${activePath}`),
     );
-    if (!matched) return;
-    const bucket = resolvePurifiedDocBucket(matched);
+    const matchedLedger = !matched
+      ? resolvedLedgers.find(
+          (l) => l.path === activePath || l.path.endsWith(`/${activePath}`),
+        )
+      : null;
+    if (!matched && !matchedLedger) return;
+    const bucket: PurifiedDocBucket = matched
+      ? resolvePurifiedDocBucket(matched)
+      : "ledgers";
+    const isInitialForProject = lastAutoExpandedDocPathRef.current === null;
     lastAutoExpandedDocPathRef.current = selectionKey;
-    if (bucket === "ledgers") return;
-    if (bucket === "historical") {
-      setHistoricalExpanded(true);
+    if (isInitialForProject) {
+      setExpandedBuckets({ [bucket]: true });
       return;
     }
-    setCollapsedBuckets((prev) =>
-      prev[bucket] ? { ...prev, [bucket]: false } : prev,
+    setExpandedBuckets((prev) =>
+      prev[bucket] ? prev : { ...prev, [bucket]: true },
     );
-  }, [docsState.wikiActivePath, docsState.wikiSelectionNonce, inWiki, knowledgeItems]);
+  }, [
+    docsState.wikiActivePath,
+    docsState.wikiSelectionNonce,
+    inWiki,
+    knowledgeItems,
+    projectId,
+    resolvedLedgers,
+  ]);
 
-  const showHistoricalExpanded =
-    historicalExpanded ||
-    bucketFilter === "all" ||
-    Boolean(q) ||
-    activeWikiIsHistorical;
+  const isBucketOpen = (bucket: PurifiedDocBucket): boolean =>
+    Boolean(q) || Boolean(expandedBuckets[bucket]);
 
   const hasAnyVisibleDocs =
     showLedgersGroup ||
     activeBucketsToRender.length > 0 ||
     showHistoricalGroup;
 
-  const headerDocCount = knowledgeListing
-    ? bucketFilterCounts[bucketFilter]
-    : undefined;
+  const headerDocCount = useMemo(() => {
+    if (!knowledgeListing) return undefined;
+    if (q) {
+      const nonLedgerMatchCount =
+        groupedNonLedgerDocs.standards.length +
+        groupedNonLedgerDocs.architecture.length +
+        groupedNonLedgerDocs.art.length +
+        groupedNonLedgerDocs.design.length +
+        groupedNonLedgerDocs.historical.length;
+      return visibleLedgers.length + nonLedgerMatchCount;
+    }
+    return (
+      (showLedgersGroup ? visibleLedgers.length : 0) +
+      knowledgeItems.filter(
+        (item) => resolvePurifiedDocBucket(item) !== "historical",
+      ).length
+    );
+  }, [
+    groupedNonLedgerDocs,
+    knowledgeItems,
+    knowledgeListing,
+    q,
+    showLedgersGroup,
+    visibleLedgers.length,
+  ]);
 
   const governanceItems = useMemo<ExcludedKnowledgeCandidate[]>(
     () => knowledgeListing?.governance?.excludedItems ?? [],
@@ -400,10 +412,6 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
   );
   const excludedCount =
     knowledgeListing?.governance?.excludedCount ?? governanceItems.length;
-
-  const currentBucketOption =
-    DOCS_BUCKET_FILTER_OPTIONS.find((opt) => opt.key === bucketFilter) ??
-    DOCS_BUCKET_FILTER_OPTIONS[0]!;
 
   const openWikiCenter = useCallback(() => {
     if (!projectId) return;
@@ -478,26 +486,6 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
       DOCS_SORT_CYCLE_ORDER[(idx + 1) % DOCS_SORT_CYCLE_ORDER.length]!;
     setDocsSort(projectId, next);
   };
-
-  const bucketFilterMenuItems = useMemo<MenuItem[]>(
-    () =>
-      DOCS_BUCKET_FILTER_OPTIONS.map((opt) => ({
-        id: `bucket-${opt.key}`,
-        label: opt.label,
-        icon: bucketFilter === opt.key ? "check" : opt.icon,
-        shortcut: knowledgeListing
-          ? String(bucketFilterCounts[opt.key] ?? 0)
-          : undefined,
-        dividerBefore: opt.dividerBefore,
-        testId: `col2-docs-filter-opt-${opt.key}`,
-        onSelect: () => {
-          if (!projectId) return;
-          setDocsBucketFilter(projectId, opt.key);
-          openWikiCenter();
-        },
-      })),
-    [bucketFilter, bucketFilterCounts, knowledgeListing, openWikiCenter, projectId],
-  );
 
   const openWikiRowContextMenu = (
     e: ReactMouseEvent<HTMLElement>,
@@ -631,74 +619,47 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
         },
       ]}
       headerActionsExtra={
-        <IconActionButton
-          icon="shield-check"
-          label={
-            excludedCount > 0
-              ? `准入治理 · ${excludedCount} 份已隔离过程产物`
-              : "Wiki 准入治理"
-          }
-          testId="wiki-governance-toggle"
-          active={governanceOpen}
-          dotTone={excludedCount > 0 ? "warning" : null}
-          tooltipPlacement="bottom"
-          onClick={() => setGovernanceOpen(true)}
-        />
-      }
-      filterSlot={
         <>
-          <FilterTrigger
-            ref={bucketFilterBtnRef}
-            label={currentBucketOption.label}
-            testId="col2-docs-filter-toggle"
-            open={bucketMenuOpen}
-            active={bucketFilter !== "active"}
-            className="min-w-0 max-w-[144px]"
-            onClick={() => setBucketMenuOpen((v) => !v)}
-          />
-          <Menu
-            open={bucketMenuOpen}
-            anchorRef={bucketFilterBtnRef}
-            ignoreOutsideRefs={[bucketFilterBtnRef]}
-            align="start"
-            testId="col2-docs-bucket-filter-menu"
-            ariaLabel="筛选文档分类"
-            minWidth={204}
-            items={bucketFilterMenuItems}
-            onClose={() => setBucketMenuOpen(false)}
-          />
-        </>
-      }
-      sortSlot={
-        <button
-          type="button"
-          data-testid="col2-docs-sort-toggle"
-          title="切换文档排序方式"
-          onClick={handleCycleSort}
-          className="gs-v3-quiet-sort-btn shrink-0"
-        >
-          <span>{DOCS_SORT_LABELS[docsState.docsSort]}</span>
-          <StudioIcon
-            name={
+          <IconActionButton
+            icon={
               docsState.docsSort === "title_asc"
                 ? "arrow-up-down"
                 : "arrow-down"
             }
-            size="xs"
-            aria-hidden
+            label={`排序：${DOCS_SORT_LABELS[docsState.docsSort]}`}
+            tooltip={`切换排序（当前：${DOCS_SORT_LABELS[docsState.docsSort]}）`}
+            testId="col2-docs-sort-toggle"
+            data-sort={docsState.docsSort}
+            active={docsState.docsSort !== "recommended"}
+            tooltipPlacement="bottom"
+            onClick={handleCycleSort}
           />
-        </button>
+          <IconActionButton
+            icon="shield-check"
+            label={
+              excludedCount > 0
+                ? `准入治理 · ${excludedCount} 份已隔离过程产物`
+                : "Wiki 准入治理"
+            }
+            testId="wiki-governance-toggle"
+            active={governanceOpen}
+            dotTone={excludedCount > 0 ? "warning" : null}
+            tooltipPlacement="bottom"
+            onClick={() => setGovernanceOpen(true)}
+          />
+        </>
       }
     >
-      {/* 1. 核心三账本（置顶，带 [Lock] 与 0-Token [↻] 刷新） */}
+      {/* 1. 核心三账本（与其他桶一致可折叠，默认折叠，带 [Lock] 与 0-Token [↻] 刷新） */}
       {showLedgersGroup ? (
         <MasterListGroup
           label="核心三账本"
           count={visibleLedgers.length}
           testId="col2-docs-group-ledgers"
-          open={!collapsedBuckets.ledgers}
+          toggleTestId="col2-docs-group-ledgers-toggle"
+          open={isBucketOpen("ledgers")}
           onToggle={(next) =>
-            setCollapsedBuckets((prev) => ({ ...prev, ledgers: !next }))
+            setExpandedBuckets((prev) => ({ ...prev, ledgers: next }))
           }
           action={
             <IconActionButton
@@ -751,56 +712,35 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
             label={meta.label}
             count={docsInBucket.length}
             testId={`col2-docs-group-${bucketKey}`}
-            open={!collapsedBuckets[bucketKey]}
+            toggleTestId={`col2-docs-group-${bucketKey}-toggle`}
+            open={isBucketOpen(bucketKey)}
             onToggle={(next) =>
-              setCollapsedBuckets((prev) => ({ ...prev, [bucketKey]: !next }))
+              setExpandedBuckets((prev) => ({ ...prev, [bucketKey]: next }))
             }
           >
-            {docsInBucket.length === 0 ? (
-              <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
-                暂无此类文档
-              </div>
-            ) : (
-              <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
-                {docsInBucket.map((doc) => renderDocRow(doc, bucketKey))}
-              </div>
-            )}
+            <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+              {docsInBucket.map((doc) => renderDocRow(doc, bucketKey))}
+            </div>
           </MasterListGroup>
         );
       })}
 
-      {/* 6. 历史与已替代文档（默认折叠，视觉降噪） */}
+      {/* 6. 历史与已替代文档（与其他桶一致的普通折叠分组，置底，默认折叠） */}
       {showHistoricalGroup ? (
-        <div
-          data-testid="col2-docs-group-historical"
-          className="flex flex-col gap-0.5 min-w-0 pt-1"
+        <MasterListGroup
+          label={PURIFIED_DOC_BUCKET_META.historical.label}
+          count={historicalDocs.length}
+          testId="col2-docs-group-historical"
+          toggleTestId="col2-docs-wiki-historical-toggle"
+          open={isBucketOpen("historical")}
+          onToggle={(next) =>
+            setExpandedBuckets((prev) => ({ ...prev, historical: next }))
+          }
         >
-          <button
-            type="button"
-            data-testid="col2-docs-wiki-historical-toggle"
-            aria-expanded={showHistoricalExpanded}
-            onClick={() => setHistoricalExpanded((v) => !v)}
-            className="gs-v5-docs-dir-btn flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[12px] font-medium text-[var(--faint-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-          >
-            <StudioIcon
-              name={showHistoricalExpanded ? "chevron-down" : "chevron-right"}
-              size="xs"
-              className="shrink-0"
-            />
-            <StudioIcon name="history" size="xs" className="shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              {PURIFIED_DOC_BUCKET_META.historical.label}
-            </span>
-            <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums">
-              {historicalDocs.length}
-            </span>
-          </button>
-          {showHistoricalExpanded ? (
-            <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
-              {historicalDocs.map((doc) => renderDocRow(doc, "historical"))}
-            </div>
-          ) : null}
-        </div>
+          <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+            {historicalDocs.map((doc) => renderDocRow(doc, "historical"))}
+          </div>
+        </MasterListGroup>
       ) : null}
 
       {!hasAnyVisibleDocs ? (
@@ -808,15 +748,15 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
           data-testid="col2-docs-empty"
           className="flex flex-col items-center gap-2 px-3 py-6 text-center text-[12px] text-[var(--faint-foreground)]"
         >
-          <span>暂无匹配的文档</span>
-          {(q || bucketFilter !== "active") && projectId ? (
+          <span>{q ? "暂无匹配的文档" : "暂无项目文档"}</span>
+          {q && projectId ? (
             <button
               type="button"
               data-testid="col2-docs-reset-filters"
               onClick={() => resetDocsFilters(projectId)}
               className="border-0 bg-transparent px-2 py-1 rounded-[6px] text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] transition-colors"
             >
-              清空筛选
+              清空搜索
             </button>
           ) : null}
         </div>

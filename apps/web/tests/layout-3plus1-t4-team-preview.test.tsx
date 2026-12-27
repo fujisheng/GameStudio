@@ -735,11 +735,16 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
 
     const col2 = screen.getByTestId("col2-preview-panel");
     expect(within(col2).getByText("游戏预览")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-preview-refresh")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-preview-screenshot")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-preview-group-sources")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-preview-group-viewports")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-preview-group-artifacts")).toBeInTheDocument();
+    // Redundant controls mirroring ProjectPreviewView titlebar MUST be completely removed
+    expect(within(col2).queryByTestId("col2-preview-refresh")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-screenshot")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-filter-toggle")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-group-sources")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-group-viewports")).toBeNull();
+
+    // ONLY 验收截图 and 构建报告 groups exist
+    expect(await within(col2).findByTestId("col2-preview-group-screenshots")).toHaveTextContent("验收截图");
+    expect(await within(col2).findByTestId("col2-preview-group-reports")).toHaveTextContent("构建报告");
 
     // Hydrated screenshot & build report open RightDock C4 panes
     const shotRow = await within(col2).findByTestId("col2-preview-shot-0");
@@ -753,38 +758,12 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       expect.objectContaining({ kind: "task_report" }),
     );
 
-    // Strictly ONE active card in Col 2 (source row only; viewport preset uses subtle checkmark)
-    const activeRows = col2.querySelectorAll('[data-active="true"]');
-    expect(activeRows).toHaveLength(1);
-    expect(activeRows[0]?.getAttribute("data-testid")).toMatch(/^col2-preview-source-/);
-
-    // FilterTrigger opens real <Menu> dropdown for 1-click source filtering
-    await user.click(within(col2).getByTestId("col2-preview-filter-toggle"));
-    expect(await screen.findByTestId("col2-preview-filter-menu")).toBeInTheDocument();
-    await user.click(screen.getByTestId("col2-preview-filter-option-unity"));
-    expect(within(col2).getByTestId("col2-preview-source-unity")).toBeInTheDocument();
-    expect(within(col2).queryByTestId("col2-preview-source-web")).toBeNull();
-    await user.click(within(col2).getByTestId("col2-preview-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-preview-filter-option-all"));
-    expect(within(col2).getByTestId("col2-preview-source-web")).toBeInTheDocument();
-
-    // Viewport presets sync live Col 2 -> Col 3 without adding a second active card
-    await user.click(within(col2).getByTestId("col2-preview-viewport-desktop-16-9"));
-    await waitFor(() => {
-      expect(screen.getByTestId("preview-device-dropdown-trigger")).toHaveTextContent("1920×1080");
-    });
-    expect(col2.querySelectorAll('[data-active="true"]')).toHaveLength(1);
-
-    await user.click(within(col2).getByTestId("col2-preview-viewport-ipad"));
-    await waitFor(() => {
-      expect(screen.getByTestId("preview-device-dropdown-trigger")).toHaveTextContent("2752×2064");
-    });
-
-    // Reload icon triggers ProjectPreviewView reload
-    await user.click(within(col2).getByTestId("col2-preview-refresh"));
-    await waitFor(() => {
-      expect(onRefresh).toHaveBeenCalled();
-    });
+    // Search filters across 验收截图 & 构建报告 and shows minimalist empty state when no match
+    const searchInput = within(col2).getByTestId("col2-search-input");
+    await user.type(searchInput, "不存在的构建产物xyz");
+    expect(await within(col2).findByTestId("col2-preview-empty")).toBeInTheDocument();
+    await user.click(within(col2).getByTestId("col2-preview-reset-search"));
+    expect(await within(col2).findByTestId("col2-preview-shot-0")).toBeInTheDocument();
 
     // Toolbar keeps flip & layout toggle; restart is removed and screenshot moves into overflow menu
     expect(screen.getByTestId("preview-viewport-flip")).toBeInTheDocument();
@@ -805,6 +784,13 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     expect(within(overflowMenu).getByTestId("preview-screenshot-btn")).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
+    // Select 16:9 from Col 3 titlebar so fullscreen overlay includes flip control
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    await user.click(await screen.findByTestId("preview-quick-preset-16-9"));
+    await waitFor(() => {
+      expect(screen.getByTestId("preview-device-dropdown-trigger")).toHaveTextContent("1920×1080");
+    });
+
     // Fullscreen overlay controls are pure icon-only L1 buttons (zero visible text labels)
     await user.click(screen.getByTestId("preview-fullscreen-toggle"));
     const overlay = await screen.findByTestId("preview-fullscreen-controls");
@@ -822,7 +808,33 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     }
   });
 
-  it("5. checks zero left accent bars and zero stray hex across T4-owned components", () => {
+  it("5. renders minimalist empty state in PreviewCol2Panel with zero placeholder groups when project has no outputs", async () => {
+    resetMocks({ projectViewMode: "preview" }, { activeDomain: "preview" });
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: null,
+      messages: [],
+      jobs: [],
+      screenshots: [],
+      decisions: [],
+      pendingDecisions: [],
+      proposals: [],
+    } as never);
+    render(
+      <PreviewCol2Panel
+        projectId="proj-empty-preview"
+        project={{ ...SAMPLE_PROJECT, id: "proj-empty-preview" }}
+        onCollapse={vi.fn()}
+      />,
+    );
+    const col2 = await screen.findByTestId("col2-preview-panel");
+    expect(await within(col2).findByTestId("col2-preview-empty")).toHaveTextContent("暂无验收截图与构建报告");
+    expect(within(col2).queryByTestId("col2-preview-group-screenshots")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-group-reports")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-group-sources")).toBeNull();
+    expect(within(col2).queryByTestId("col2-preview-group-viewports")).toBeNull();
+  });
+
+  it("6. checks zero left accent bars and zero stray hex across T4-owned components", () => {
     const webRoot = path.resolve(__dirname, "..");
     const css = fs.readFileSync(
       path.join(webRoot, "src/styles/v3/preview-team-v2.css"),
