@@ -366,7 +366,7 @@ export function SupervisorBriefCard({
                                 key={item.itemId}
                                 type="button"
                                 onClick={() => openItem(item.itemId)}
-                                className="text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--destructive,var(--gs-danger))] hover:underline"
+                                className="gs-comm-link hover:text-[var(--destructive,var(--gs-danger))] hover:underline"
                               >
                                 <span>
                                   WI-{item.number} {item.title}

@@ -117,6 +117,14 @@ export const R5_POLISH_DOM_GATE_IDS = Object.freeze([
   "r5:global-comm-no-discussions",
 ]);
 
+export const R6_POLISH_DOM_GATE_IDS = Object.freeze([
+  "r6:topbar-drag-and-controls-nodrag",
+  "r6:auto-hide-5px-scrollbar-mounted",
+  "r6:fixed-height-modal-stable",
+  "r6:unified-36-avatars-no-click-avatar",
+  "r6:chat-36px-real-identity-and-inline-brief",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -2674,6 +2682,13 @@ async function pageAudit(cfg) {
       commHeaderClean: null,
       globalCommNoDiscussions: null,
     },
+    r6: {
+      topbarDrag: null,
+      autoHideScrollbar: null,
+      fixedHeightModal: null,
+      unifiedAvatars: null,
+      chatIdentityAndBrief: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3932,6 +3947,206 @@ async function pageAudit(cfg) {
     out.r5.globalCommNoDiscussions = { present: false };
   }
 
+  // ---- Trial Polish R6 conditional DOM collectors ----
+  const r6ScrollbarThumbVar = getComputedStyle(document.documentElement)
+    .getPropertyValue("--gs-scrollbar-thumb")
+    .trim();
+  const hasR6Shell = Boolean(
+    r6ScrollbarThumbVar || document.documentElement.hasAttribute("data-r6-audit"),
+  );
+  const readAppRegion = (el) => {
+    const cs = getComputedStyle(el);
+    return (cs.getPropertyValue("-webkit-app-region") || cs.webkitAppRegion || cs.appRegion || "")
+      .trim()
+      .toLowerCase();
+  };
+
+  if (window.innerWidth >= 1024 && hasR6Shell) {
+    const hdrEls = Array.from(
+      document.querySelectorAll(
+        '.gs-v5-col3-header, .gs-v2-page-header, [data-v2-page-header="true"], .gs-unified-chat-header, .gs-v5-master-header, .gs-v3-dock-header, .gs-v5-col4-header',
+      ),
+    ).filter(visible);
+    if (hdrEls.length > 0) {
+      const nonDragHeaders = [];
+      const nonNoDragControls = [];
+      for (const hdr of hdrEls) {
+        if (readAppRegion(hdr) !== "drag") {
+          nonDragHeaders.push(describe(hdr));
+        }
+        const ctrls = Array.from(
+          hdr.querySelectorAll(
+            'button, a, input, textarea, select, [role="button"], [role="tab"], [role="separator"], [data-resize-handle], [data-testid*="resize-handle"]',
+          ),
+        ).filter(visible);
+        for (const ctrl of ctrls) {
+          if (readAppRegion(ctrl) !== "no-drag") {
+            nonNoDragControls.push(describe(ctrl));
+          }
+        }
+      }
+      out.r6.topbarDrag = {
+        present: true,
+        headerCount: hdrEls.length,
+        nonDragHeaders,
+        nonNoDragControls,
+      };
+    } else {
+      out.r6.topbarDrag = { present: false };
+    }
+  } else {
+    out.r6.topbarDrag = { present: false };
+  }
+
+  if (hasR6Shell) {
+    let has5pxRule = false;
+    let hasScrollingStateRule = false;
+    const walkRules = (rules) => {
+      if (!rules) return;
+      for (const rule of Array.from(rules)) {
+        const text = rule.cssText || "";
+        const sel = rule.selectorText || "";
+        if (sel.includes("::-webkit-scrollbar") && !sel.includes("thumb") && !sel.includes("button") && !sel.includes("track") && !sel.includes("corner") && /5px/.test(text)) {
+          has5pxRule = true;
+        }
+        if (sel.includes("data-gs-scrolling") || text.includes('data-gs-scrolling="true"')) {
+          hasScrollingStateRule = true;
+        }
+        if (rule.cssRules) walkRules(rule.cssRules);
+      }
+    };
+    for (const sheet of Array.from(document.styleSheets)) {
+      try {
+        walkRules(sheet.cssRules);
+      } catch {
+        // Ignore inaccessible cross-origin sheets
+      }
+    }
+    out.r6.autoHideScrollbar = {
+      present: true,
+      hasThumbVar: Boolean(r6ScrollbarThumbVar),
+      has5pxRule,
+      hasScrollingStateRule,
+    };
+  } else {
+    out.r6.autoHideScrollbar = { present: false };
+  }
+
+  const r6ModalEl = firstVisible(".gs-modal-fixed-height, .gs-modal-fixed-height-wizard").el;
+  if (r6ModalEl) {
+    const r1 = r6ModalEl.getBoundingClientRect();
+    let heightDelta = 0;
+    const probeTabs = Array.from(r6ModalEl.querySelectorAll("[data-r6-modal-tab-probe]")).filter(visible);
+    if (probeTabs.length >= 2) {
+      probeTabs[1].click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const r2 = r6ModalEl.getBoundingClientRect();
+      heightDelta = Math.abs(r2.height - r1.height);
+      probeTabs[0].click();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    const hasScrollBody = Array.from(r6ModalEl.querySelectorAll("*")).some((node) => {
+      if (!visible(node)) return false;
+      const oy = getComputedStyle(node).overflowY;
+      return oy === "auto" || oy === "scroll";
+    });
+    out.r6.fixedHeightModal = {
+      present: true,
+      heightPx: r1.height,
+      viewportH: window.innerHeight,
+      hasScrollBody,
+      heightDelta,
+      probedTabs: probeTabs.length >= 2,
+    };
+  } else {
+    out.r6.fixedHeightModal = { present: false };
+  }
+
+  const r6GridEl = firstVisible('[data-testid="avatar-grid-unified"]').el;
+  const r6ProfileAvEl = firstVisible('[data-testid="profile-header-avatar"]').el;
+  const r6LegacyToggleEl = firstVisible('[data-testid="profile-avatar-toggle-btn"]').el;
+  if (r6GridEl || r6ProfileAvEl || r6LegacyToggleEl) {
+    const presetTiles = r6GridEl
+      ? Array.from(r6GridEl.querySelectorAll('[data-testid^="avatar-modal-preset-studio-a-"]')).filter(visible).length
+      : null;
+    const hasTonePalette = Boolean(firstVisible('[data-testid="avatar-tone-palette"]').el);
+    const gridScopeText = r6GridEl
+      ? (r6GridEl.closest('[role="dialog"], [data-testid="avatar-picker-modal"]') || r6GridEl).textContent || ""
+      : "";
+    const hasLegacyCopy = /(12|24)\s*款/.test(gridScopeText);
+    const profileAvatarIsButton = Boolean(
+      r6ProfileAvEl &&
+        (r6ProfileAvEl.tagName === "BUTTON" ||
+          r6ProfileAvEl.getAttribute("role") === "button" ||
+          r6ProfileAvEl.closest('button, [role="button"]')),
+    );
+    const hasExplicitSettingsBtn = r6ProfileAvEl
+      ? Boolean(firstVisible('[data-testid="profile-avatar-settings-btn"], [data-testid="profile-avatar-settings-section"]').el)
+      : true;
+    out.r6.unifiedAvatars = {
+      present: true,
+      gridVisible: Boolean(r6GridEl),
+      presetTiles,
+      hasTonePalette,
+      hasLegacyCopy,
+      legacyToggleVisible: Boolean(r6LegacyToggleEl),
+      profileVisible: Boolean(r6ProfileAvEl),
+      profileAvatarIsButton,
+      hasExplicitSettingsBtn,
+    };
+  } else {
+    out.r6.unifiedAvatars = { present: false };
+  }
+
+  const r6ChatAvatars = Array.from(document.querySelectorAll('[data-chat-stream-avatar="true"]')).filter(visible);
+  const r6BriefCards = Array.from(
+    document.querySelectorAll('[data-testid="supervisor-brief-card"], [data-testid="supervisor-digest-bar"]'),
+  ).filter(visible);
+  if (r6ChatAvatars.length > 0 || r6BriefCards.length > 0) {
+    const badAvatars = [];
+    for (const av of r6ChatAvatars) {
+      const ar = av.getBoundingClientRect();
+      const rad = parseFloat(getComputedStyle(av).borderTopLeftRadius || "0");
+      if (Math.abs(ar.width - 36) > 1.5 || Math.abs(ar.height - 36) > 1.5) {
+        badAvatars.push(`size=${ar.width.toFixed(1)}x${ar.height.toFixed(1)}`);
+      } else if (av.getAttribute("data-avatar-shape") !== "circle" || !(rad >= 16)) {
+        badAvatars.push(`shape=${av.getAttribute("data-avatar-shape")} rad=${rad.toFixed(1)}`);
+      }
+    }
+    const producerAsName = Array.from(document.querySelectorAll('[data-chat-sender-name="true"]'))
+      .filter(visible)
+      .filter((el) => (el.textContent || "").trim() === "制作人")
+      .map(describe);
+    const rawOwnerTitles = Array.from(document.querySelectorAll('[data-chat-sender-title="true"]'))
+      .filter(visible)
+      .filter((el) => /^owner$/i.test((el.textContent || "").trim()))
+      .map(describe);
+    const pinnedBriefs = [];
+    const nonInlineCards = [];
+    for (const bc of r6BriefCards) {
+      if (bc.closest('header, [data-testid="supervisor-report-header"]')) {
+        pinnedBriefs.push(describe(bc));
+      }
+      if (
+        bc.getAttribute("data-testid") === "supervisor-brief-card" &&
+        bc.getAttribute("data-brief-placement") !== "inline-message"
+      ) {
+        nonInlineCards.push(describe(bc));
+      }
+    }
+    out.r6.chatIdentityAndBrief = {
+      present: true,
+      avatarCount: r6ChatAvatars.length,
+      badAvatars,
+      producerAsName,
+      rawOwnerTitles,
+      pinnedBriefs,
+      nonInlineCards,
+    };
+  } else {
+    out.r6.chatIdentityAndBrief = { present: false };
+  }
+
   // ---- R4 Scheme A static DOM audit (single toggle collapsed + 36px A-class tool rail expanded) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
@@ -5074,6 +5289,90 @@ export function evaluateAudit(
     );
   }
 
+  // ---- Trial Polish R6 conditional DOM gates ----
+  const r6 = audit.r6 ?? {};
+
+  if (!r6.topbarDrag?.present) {
+    push("r6:topbar-drag-and-controls-nodrag", "SKIP", "no desktop R6 topbar headers visible");
+  } else {
+    const td = r6.topbarDrag;
+    const issues = [];
+    if ((td.nonDragHeaders ?? []).length > 0) issues.push(`nonDragHeaders=[${td.nonDragHeaders.slice(0, 3).join(", ")}]`);
+    if ((td.nonNoDragControls ?? []).length > 0) issues.push(`nonNoDragControls=[${td.nonNoDragControls.slice(0, 3).join(", ")}]`);
+    push(
+      "r6:topbar-drag-and-controls-nodrag",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `${td.headerCount} headers drag, controls no-drag` : issues.join(" | "),
+    );
+  }
+
+  if (!r6.autoHideScrollbar?.present) {
+    push("r6:auto-hide-5px-scrollbar-mounted", "SKIP", "R6 scrollbar theme var not mounted");
+  } else {
+    const sb = r6.autoHideScrollbar;
+    const issues = [];
+    if (!sb.hasThumbVar) issues.push("missing --gs-scrollbar-thumb");
+    if (!sb.has5pxRule) issues.push("missing 5px ::-webkit-scrollbar rule");
+    if (!sb.hasScrollingStateRule) issues.push("missing [data-gs-scrolling] rule");
+    push(
+      "r6:auto-hide-5px-scrollbar-mounted",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "5px auto-hide scrollbar rules & token mounted" : issues.join(" | "),
+    );
+  }
+
+  if (!r6.fixedHeightModal?.present) {
+    push("r6:fixed-height-modal-stable", "SKIP", "no fixed-height modal visible");
+  } else {
+    const fm = r6.fixedHeightModal;
+    const issues = [];
+    if (!(fm.heightPx >= 400 && fm.heightPx <= fm.viewportH - 16)) {
+      issues.push(`height=${fm.heightPx.toFixed(1)} (expect 400..${fm.viewportH - 16})`);
+    }
+    if (!fm.hasScrollBody) issues.push("missing internal overflow-y scroll body");
+    if (fm.probedTabs && fm.heightDelta > 1) issues.push(`tab heightDelta=${fm.heightDelta.toFixed(1)}px`);
+    push(
+      "r6:fixed-height-modal-stable",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `height=${fm.heightPx.toFixed(0)}px stable, inner scroll present` : issues.join(" | "),
+    );
+  }
+
+  if (!r6.unifiedAvatars?.present) {
+    push("r6:unified-36-avatars-no-click-avatar", "SKIP", "no unified avatar grid or profile header visible");
+  } else {
+    const ua = r6.unifiedAvatars;
+    const issues = [];
+    if (ua.gridVisible && ua.presetTiles !== 36) issues.push(`tiles=${ua.presetTiles} (expect 36)`);
+    if (ua.hasTonePalette) issues.push("legacy avatar-tone-palette visible");
+    if (ua.hasLegacyCopy) issues.push("legacy 12/24 款 copy visible");
+    if (ua.legacyToggleVisible) issues.push("legacy profile-avatar-toggle-btn visible");
+    if (ua.profileVisible && ua.profileAvatarIsButton) issues.push("profile-header-avatar is clickable button");
+    if (ua.profileVisible && !ua.hasExplicitSettingsBtn) issues.push("missing explicit profile-avatar-settings-btn");
+    push(
+      "r6:unified-36-avatars-no-click-avatar",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "36 Style A avatars unified, no click-avatar trigger" : issues.join(" | "),
+    );
+  }
+
+  if (!r6.chatIdentityAndBrief?.present) {
+    push("r6:chat-36px-real-identity-and-inline-brief", "SKIP", "no chat stream avatars or brief card visible");
+  } else {
+    const cb = r6.chatIdentityAndBrief;
+    const issues = [];
+    if ((cb.badAvatars ?? []).length > 0) issues.push(`badAvatars=[${cb.badAvatars.slice(0, 3).join(", ")}]`);
+    if ((cb.producerAsName ?? []).length > 0) issues.push(`producerAsName=${cb.producerAsName.length}`);
+    if ((cb.rawOwnerTitles ?? []).length > 0) issues.push(`rawOwnerTitles=${cb.rawOwnerTitles.length}`);
+    if ((cb.pinnedBriefs ?? []).length > 0) issues.push(`pinnedBriefs=[${cb.pinnedBriefs.slice(0, 2).join(", ")}]`);
+    if ((cb.nonInlineCards ?? []).length > 0) issues.push(`nonInlineCards=[${cb.nonInlineCards.slice(0, 2).join(", ")}]`);
+    push(
+      "r6:chat-36px-real-identity-and-inline-brief",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `${cb.avatarCount} 36px circular chat avatars, real identity, inline brief` : issues.join(" | "),
+    );
+  }
+
   return checks;
 }
 
@@ -5576,6 +5875,119 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r6-")) {
+    const isBadR6 = variant === "r6-bad-desktop";
+    const avatarDataUri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='18' fill='%238899aa'/%3E%3C/svg%3E";
+    const r6Tiles = Array.from({ length: isBadR6 ? 12 : 36 }, (_, i) => {
+      const idx = String(i + 1).padStart(2, "0");
+      return `<button type="button" data-testid="avatar-modal-preset-studio-a-t${idx}" style="width:24px;height:24px;border:0;padding:0;border-radius:9999px;background:transparent" aria-label="头像${idx}"><img src="${avatarDataUri}" alt="头像${idx}" width="24" height="24" style="border-radius:9999px;display:block"/></button>`;
+    }).join("");
+    const r6Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;${isBadR6 ? "" : "--gs-scrollbar-thumb:color-mix(in oklab,var(--foreground) 24%,transparent);"}color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+${isBadR6 ? "" : `@supports selector(::-webkit-scrollbar){:where(:not(.gs-v3-no-scrollbar))::-webkit-scrollbar{width:5px;height:5px}[data-gs-scrolling="true"]::-webkit-scrollbar-thumb{background:var(--gs-scrollbar-thumb)}}`}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.gs-resize-handle{position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20;-webkit-app-region:no-drag}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-v5-master-header{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;-webkit-app-region:${isBadR6 ? "no-drag" : "drag"}}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-unified-chat-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border);-webkit-app-region:${isBadR6 ? "no-drag" : "drag"}}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center;-webkit-app-region:${isBadR6 ? "drag" : "no-drag"}}
+.gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill)}
+.gs-chat-stream-avatar{width:${isBadR6 ? 28 : 36}px;height:${isBadR6 ? 28 : 36}px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:${isBadR6 ? "6px" : "9999px"};overflow:hidden}
+.gs-modal-fixed-height{position:fixed;right:24px;top:64px;width:360px;height:${isBadR6 ? 280 : 440}px;border-radius:12px;background:var(--surface-raised);display:flex;flex-direction:column;padding:12px;gap:8px;z-index:40}
+.gs-r6-modal-body{flex:1;min-height:0;overflow-y:${isBadR6 ? "visible" : "auto"};display:flex;flex-direction:column;gap:8px}
+.gs-r6-grid{display:grid;grid-template-columns:repeat(6,24px);gap:4px}
+.gs-tab-btn{border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);height:28px;padding:0 8px;font-size:12px}
+`;
+    const rIcon = (label, active, badge, tid, extra = "") =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""}${extra} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const r6Script = `<script>
+(function(){
+  var modal = document.querySelector('.gs-modal-fixed-height');
+  var tabs = document.querySelectorAll('[data-r6-modal-tab-probe]');
+  var alt = document.getElementById('r6-tab-alt');
+  if (modal && tabs.length >= 2 && alt) {
+    tabs[1].addEventListener('click', function(){ alt.style.display='block'; ${isBadR6 ? "modal.style.height='360px';" : ""} });
+    tabs[0].addEventListener('click', function(){ alt.style.display='none'; ${isBadR6 ? "modal.style.height='280px';" : ""} });
+  }
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN" data-r6-audit="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r6 self-test ${variant}</title><style>${r6Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", true, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", false, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      <button type="button" class="gs-rail-btn" data-testid="account-menu-trigger" aria-label="账户与设置">
+        <span class="gs-av-sm" data-avatar-kind="human" data-avatar-shape="circle"><img src="${avatarDataUri}" alt="账户" width="28" height="28" style="border-radius:9999px;display:block"/></span>
+      </button>
+    </div>
+    <div class="gs-resize-handle" data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏"></div>
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div class="gs-v5-master-header"><span>会话</span></div>
+    <div class="gs-resize-handle" data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度"></div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-unified-chat-header" data-testid="supervisor-report-header" data-v2-page-header="true">
+      <div style="display:flex;align-items:center;gap:6px"><span>主管汇报</span>${isBadR6 ? `<section data-testid="supervisor-digest-bar">顶置简报</section>` : ""}</div>
+      <div class="gs-c3-right" data-unified-chat-header-right="true">
+        <div data-testid="right-dock-utility-cluster">
+          <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
+        </div>
+      </div>
+    </header>
+    <div style="padding:16px;display:flex;flex-direction:column;gap:12px" data-testid="dispatch-chat-stream">
+      <div style="display:flex;align-items:flex-start;gap:10px">
+        <span class="gs-chat-stream-avatar" data-chat-stream-avatar="true" data-avatar-shape="${isBadR6 ? "rounded-square" : "circle"}"><img src="${avatarDataUri}" alt="叶凡" width="36" height="36" style="display:block;width:100%;height:100%"/></span>
+        <div>
+          <span data-chat-sender-name="true" style="font-weight:600">${isBadR6 ? "制作人" : "叶凡"}</span>
+          <span data-chat-sender-title="true" style="color:var(--muted-foreground);font-size:11px;margin-left:6px">${isBadR6 ? "Owner" : "游戏制作人"}</span>
+        </div>
+      </div>
+      <div data-testid="supervisor-brief-card" data-brief-placement="${isBadR6 ? "pinned-top" : "inline-message"}" style="padding:10px;border-radius:10px;background:var(--muted-fill)">内嵌简报卡</div>
+      <div style="display:flex;align-items:center;gap:8px">
+        ${isBadR6 ? `<button type="button" data-testid="profile-avatar-toggle-btn" class="gs-tab-btn" aria-label="改头像">改头像</button><button type="button" data-testid="profile-header-avatar" class="gs-tab-btn" aria-label="头部头像">头像</button>` : `<div data-testid="profile-header-avatar" style="width:36px;height:36px;border-radius:9999px;overflow:hidden"><img src="${avatarDataUri}" alt="星领" width="36" height="36" style="display:block"/></div><button type="button" data-testid="profile-avatar-settings-btn" class="gs-tab-btn">头像设置</button>`}
+      </div>
+    </div>
+  </main>
+</div>
+<div class="gs-modal-fixed-height" role="dialog" data-testid="avatar-picker-modal">
+  <div style="display:flex;gap:4px">
+    <button type="button" class="gs-tab-btn" data-r6-modal-tab-probe="a">页签一</button>
+    <button type="button" class="gs-tab-btn" data-r6-modal-tab-probe="b">页签二</button>
+  </div>
+  ${isBadR6 ? `<div data-testid="avatar-tone-palette">12 款预设</div>` : ""}
+  <div class="gs-r6-modal-body">
+    <div class="gs-r6-grid" data-testid="avatar-grid-unified">${r6Tiles}</div>
+    <div id="r6-tab-alt" style="display:none">页签二内容</div>
+  </div>
+</div>
+${r6Script}
+</body></html>`;
+  }
   if (variant.startsWith("r5-")) {
     const isBadR5 = variant === "r5-bad-desktop";
     const r5Css = `
@@ -6426,7 +6838,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+|r5-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+|r5-[a-z0-9-]+|r6-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -6483,10 +6895,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -6517,7 +6929,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -6628,7 +7040,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -6757,6 +7169,32 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "detect",
         expectedFailures: [...R5_POLISH_DOM_GATE_IDS],
+      },
+      {
+        id: "selftest-r6-good-desktop",
+        variant: "r6-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:scheme-a-single-toggle-and-rail",
+          "geometry:legacy-chrome-absent",
+          ...R5_POLISH_DOM_GATE_IDS.filter((id) => id !== "r5:global-comm-no-discussions"),
+          ...R6_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r6-bad-desktop",
+        variant: "r6-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [...R6_POLISH_DOM_GATE_IDS],
       },
     ];
     for (const c of cases) {

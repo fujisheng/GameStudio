@@ -11,10 +11,7 @@ import {
   type V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import {
-  V3_BOT_AVATAR_PRESETS,
-  V3_HUMAN_AVATAR_PRESETS,
-} from "../../lib/v3/avatar-presets";
+import { STUDIO_AVATAR_PRESETS } from "../../lib/v3/avatar-presets";
 import {
   formatBehaviorProfileLabel,
   formatTemplateCategoryLabel,
@@ -573,11 +570,11 @@ export function AddMemberModal({
                 ))}
               </div>
 
-              {/* V3 24-preset avatar picker */}
+              {/* R6 36-preset unified Style A avatar picker */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                    选择头像预设（12 款正圆形）
+                    选择头像预设（{STUDIO_AVATAR_PRESETS.length} 款正圆形）
                   </div>
                   <Button
                     variant="ghost"
@@ -585,11 +582,11 @@ export function AddMemberModal({
                     testId="add-member-open-avatar-modal"
                     onClick={() => setBlankAvatarModalOpen(true)}
                   >
-                    底色与全部 24 款…
+                    全部 {STUDIO_AVATAR_PRESETS.length} 款与自定义上传…
                   </Button>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-                  {(blankKind === "bot" ? V3_BOT_AVATAR_PRESETS : V3_HUMAN_AVATAR_PRESETS).map((preset) => {
+                  {STUDIO_AVATAR_PRESETS.map((preset) => {
                     const active = blankAvatarId === preset.id;
                     return (
                       <button

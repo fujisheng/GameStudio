@@ -7,7 +7,16 @@ import {
   type User,
 } from "@gamestudio/protocol";
 import { looksLikeRawMemberId } from "../../lib/member-display";
+import {
+  DEFAULT_USER_ROLE_TITLE,
+  resolveCurrentUserIdentity,
+} from "../../lib/user-identity";
+import {
+  getV3AvatarPreset,
+  resolveAvatarPresetUrl,
+} from "../../lib/v3/avatar-presets";
 import { MemberAvatar } from "../MemberAvatar";
+import { UserAvatar } from "../UserAvatar";
 
 export interface ChatSenderIdentity {
   kind: "human" | "bot";
@@ -17,6 +26,7 @@ export interface ChatSenderIdentity {
   avatarId?: string | null;
   avatarTone?: AvatarToneId | string | null;
   avatarUrl?: string | null;
+  resolvedAvatarUrl?: string | null;
 }
 
 function readAvatarField(
@@ -38,16 +48,12 @@ function sanitizeRoleTitle(raw: string | null | undefined): string | null {
   return cleaned || null;
 }
 
-function readOptionalUserTitle(user: User | null | undefined): string | null {
-  if (!user) return null;
-  const rec = user as unknown as Record<string, unknown>;
-  for (const key of ["roleTitle", "title"]) {
-    const val = rec[key];
-    if (typeof val === "string" && val.trim()) {
-      return sanitizeRoleTitle(val);
-    }
+function sanitizeHumanRoleTitle(raw: string | null | undefined): string | null {
+  const cleaned = sanitizeRoleTitle(raw);
+  if (!cleaned || /^owner$/i.test(cleaned)) {
+    return null;
   }
-  return null;
+  return cleaned;
 }
 
 function normalizeDisplayNameAndTitle(
@@ -99,6 +105,8 @@ export function resolveCurrentUserChatIdentity({
     (user?.id ? sMembers.find((m) => m.userId === user.id) : undefined) ??
     null;
 
+  const unified = resolveCurrentUserIdentity(user);
+
   const userDisplay = user?.displayName?.trim();
   const memberDisplay = selfProjectMember?.displayName?.trim();
   const studioDisplay = selfStudioMember?.displayName?.trim();
@@ -111,48 +119,45 @@ export function resolveCurrentUserChatIdentity({
     (studioDisplay && !looksLikeRawMemberId(studioDisplay) ? studioDisplay : null) ??
     (fallbackDisplay && !looksLikeRawMemberId(fallbackDisplay) ? fallbackDisplay : null) ??
     (usernameDisplay && !looksLikeRawMemberId(usernameDisplay) ? usernameDisplay : null) ??
-    "我";
+    unified.displayName;
 
-  const rawMemberTitle = sanitizeRoleTitle(selfProjectMember?.title);
-  const memberTitle =
-    rawMemberTitle &&
-    !(selfProjectMember?.orgRole === "owner" && rawMemberTitle === "Owner")
-      ? rawMemberTitle
-      : null;
-
+  const memberTitle = sanitizeHumanRoleTitle(selfProjectMember?.title);
   const derivedTitle =
-    readOptionalUserTitle(user) ??
+    sanitizeHumanRoleTitle(user?.roleTitle) ??
     memberTitle ??
-    (selfProjectMember?.orgRole === "owner" ||
-    user?.role === "admin" ||
-    user?.role === "producer"
-      ? "制作人"
+    (user || selfProjectMember?.orgRole === "owner"
+      ? sanitizeHumanRoleTitle(unified.roleTitle) ?? DEFAULT_USER_ROLE_TITLE
       : null);
 
   const normalized = normalizeDisplayNameAndTitle(rawName, derivedTitle);
   const memberAvatar = selfProjectMember?.avatar ?? selfStudioMember?.avatar ?? null;
 
-  const avatarUrl =
-    user?.avatarUrl?.trim() ||
-    readAvatarField(memberAvatar, ["customUrl", "avatarUrl", "url"]) ||
-    null;
-  const avatarId =
+  const avatarUrl = user
+    ? unified.avatarUrl
+    : readAvatarField(memberAvatar, ["customUrl", "avatarUrl", "url"]) || null;
+  const rawAvatarId =
     user?.avatarId?.trim() ||
     readAvatarField(memberAvatar, ["presetId", "avatarId"]) ||
-    "h01";
+    unified.avatarId;
+  const preset = getV3AvatarPreset(rawAvatarId, "human");
+  const avatarId = preset.id;
   const avatarTone =
     user?.avatarTone ??
     readAvatarField(memberAvatar, ["tone", "avatarTone"]) ??
-    null;
+    unified.avatar.tone ??
+    preset.defaultTone;
+  const resolvedAvatarUrl =
+    avatarUrl ?? resolveAvatarPresetUrl(preset.id, "human");
 
   return {
     kind: "human",
     displayName: normalized.displayName,
     roleTitle: normalized.roleTitle,
-    avatar: memberAvatar,
+    avatar: user ? null : memberAvatar,
     avatarId,
     avatarTone,
     avatarUrl,
+    resolvedAvatarUrl,
   };
 }
 
@@ -187,16 +192,28 @@ export function resolveOtherHumanOrBotIdentity({
         ? "AI 伙伴"
         : "协作成员";
   const rawTitle = sanitizeRoleTitle(roleTitle) ?? sanitizeRoleTitle(defaultRoleTitle);
-  const normalized = normalizeDisplayNameAndTitle(cleanName, rawTitle);
+  const effectiveTitle =
+    !isBot && rawTitle && /^owner$/i.test(rawTitle)
+      ? DEFAULT_USER_ROLE_TITLE
+      : rawTitle;
+  const normalized = normalizeDisplayNameAndTitle(cleanName, effectiveTitle);
+  const rawAvatarId =
+    avatarId ??
+    readAvatarField(avatar, ["presetId", "avatarId"]) ??
+    defaultAvatarId;
+  const preset = getV3AvatarPreset(rawAvatarId, isBot ? "bot" : "human");
+  const resolvedAvatarUrl =
+    avatarUrl ?? resolveAvatarPresetUrl(preset.id, isBot ? "bot" : "human");
 
   return {
     kind: isBot ? "bot" : "human",
     displayName: normalized.displayName,
     roleTitle: normalized.roleTitle,
     avatar,
-    avatarId: avatarId ?? (isBot ? defaultAvatarId ?? "b01" : defaultAvatarId ?? "h01"),
-    avatarTone,
+    avatarId: preset.id,
+    avatarTone: avatarTone ?? readAvatarField(avatar, ["tone", "avatarTone"]) ?? preset.defaultTone,
     avatarUrl,
+    resolvedAvatarUrl,
   };
 }
 
@@ -208,7 +225,7 @@ export interface ChatStreamAvatarProps {
 }
 
 /**
- * 聊天消息流统一 36px 正圆头像容器（仅通过 CSS 类覆盖尺寸，不改动 Track 2 的 MemberAvatar.tsx）。
+ * 聊天消息流统一 36px 正圆头像容器，直接复用 Track 2 UserAvatar / MemberAvatar size={36} 与 36 款风格 A 职业头像。
  */
 export function ChatStreamAvatar({
   identity,
@@ -222,18 +239,30 @@ export function ChatStreamAvatar({
       data-avatar-shape="circle"
       className={`gs-chat-stream-avatar inline-flex shrink-0 items-center justify-center rounded-full ${className}`.trim()}
     >
-      <MemberAvatar
-        kind={identity.kind}
-        avatar={identity.avatar}
-        avatarId={identity.avatarUrl ? undefined : identity.avatarId ?? undefined}
-        avatarTone={identity.avatarTone ?? undefined}
-        avatarUrl={identity.avatarUrl ?? undefined}
-        displayName={identity.displayName}
-        size="md"
-        status={status}
-        testId={testId}
-        className="gs-chat-stream-avatar"
-      />
+      {identity.kind === "human" && !status ? (
+        <UserAvatar
+          avatarId={identity.avatarUrl ? undefined : identity.avatarId ?? undefined}
+          avatarTone={identity.avatarTone ?? undefined}
+          avatarUrl={identity.avatarUrl ?? null}
+          displayName={identity.displayName}
+          size={36}
+          testId={testId}
+          className="gs-chat-stream-avatar"
+        />
+      ) : (
+        <MemberAvatar
+          kind={identity.kind}
+          avatar={identity.avatar}
+          avatarId={identity.avatarUrl ? undefined : identity.avatarId ?? undefined}
+          avatarTone={identity.avatarTone ?? undefined}
+          avatarUrl={identity.avatarUrl ?? null}
+          displayName={identity.displayName}
+          size={36}
+          status={status}
+          testId={testId}
+          className="gs-chat-stream-avatar"
+        />
+      )}
     </span>
   );
 }

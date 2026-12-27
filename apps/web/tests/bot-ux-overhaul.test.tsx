@@ -266,9 +266,9 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     fireEvent.click(screen.getByTestId("add-member-confirm-template-btn"));
     await waitFor(() => expect(instantiateSpy).toHaveBeenCalledTimes(1));
 
-    // Switch to blank tab and create a bot with v3 avatar b06
+    // Switch to blank tab and create a bot with unified Style A avatar
     fireEvent.click(screen.getByTestId("add-member-tab-blank"));
-    fireEvent.click(screen.getByTestId("add-member-avatar-b06"));
+    fireEvent.click(screen.getByTestId("add-member-avatar-studio-a-audio-1-bear-headphones"));
     fireEvent.change(screen.getByTestId("add-member-blank-name"), {
       target: { value: "音效师谐波" },
     });
@@ -279,7 +279,11 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
         expect.objectContaining({
           kind: "bot",
           displayName: "音效师谐波",
-          avatar: expect.objectContaining({ presetId: "b06", avatarId: "b06", icon: "bot" }),
+          avatar: expect.objectContaining({
+            presetId: "studio-a-audio-1-bear-headphones",
+            avatarId: "studio-a-audio-1-bear-headphones",
+            icon: "bot",
+          }),
         }),
       ),
     );
@@ -317,8 +321,7 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     );
 
     fireEvent.click(screen.getByTestId("tpl-editor-open-avatar-modal"));
-    fireEvent.click(await screen.findByTestId("avatar-modal-preset-b04"));
-    fireEvent.click(screen.getByTestId("avatar-tone-sage"));
+    fireEvent.click(await screen.findByTestId("avatar-modal-preset-studio-a-engineer-1-robocat-code"));
     fireEvent.click(screen.getByTestId("avatar-modal-apply-button"));
     fireEvent.change(screen.getByTestId("tpl-editor-name-input"), {
       target: { value: "关卡脚本脉冲" },
@@ -328,12 +331,13 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     const payload = createSpy.mock.calls[0]![0];
     expect(payload.slug).toBeTruthy();
-    expect(payload.avatar).toEqual({
-      presetId: "b04",
-      avatarId: "b04",
-      tone: "sage",
-      icon: "bot",
-    });
+    expect(payload.avatar).toEqual(
+      expect.objectContaining({
+        presetId: "studio-a-engineer-1-robocat-code",
+        avatarId: "studio-a-engineer-1-robocat-code",
+        icon: "bot",
+      }),
+    );
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 

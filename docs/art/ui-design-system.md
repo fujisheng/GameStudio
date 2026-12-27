@@ -82,7 +82,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 }
 ```
 
-- 顶栏空白区域声明 `-webkit-app-region: drag`，**全部**可点击按钮、标签、搜索框与 `[🌐][▶][+][◫]` 显式声明 `-webkit-app-region: no-drag`。
+- 桌面端 Col 1–4 顶栏空白区域统一声明 `-webkit-app-region: drag; user-select: none;`，**全部**可点击按钮、标签、搜索框、调宽手柄与 `[◫]` 显式声明 `-webkit-app-region: no-drag`（R6 全宽可拖窗口）。
 - 非 macOS Electron 下 Col 4 开启态强约束 `minWidth ≥ 340px`，确保缩放至最窄仍保留 `80px+` 标签可视区且与 `— □ ×` 零重叠。
 
 ## 2. Col 1 精确清点、6 处假嵌套侧栏清零与 8 大核心域规范
@@ -123,7 +123,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 > **统一 `WorkspaceScope` 原地全局作用域（R2 / R3 精修）**：全站 7 大核心域（收件箱 / 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）在桌面与移动端统一消费 `WorkspaceScope = { kind: "all" } | { kind: "project"; projectId: string }`；「全部项目」模式下点击项目行、成员、任务、卡片、文档或预览产物均原地复用 Col 3 画布并保持 `data-scope="all"` 不跳单项目，仅用户在左上项目切换器显式选择单项目时才退出全局作用域；且**全 7 域实现全局↔单项目强数据同步与隔离**（含项目主管会话历史、草稿、点击展开项目主管直达主管对话、成员私聊、任务计数与详情报告/评论、文档切换双向隔离、预览序列守卫与收件箱跨作用域已读同步）。
 
 1. **收件箱（`inbox` · Inbox Zero R1 精修）**：**彻底移除「推进中 / working」与「稍后 / waiting」旧分组**，仅呈现非空的 **`待我拍板 / 确认`**、**`已完成交付`**、**`异常与失败提醒`**（**零空分类头**），作用域由左上项目切换器统一驱动；标为已读/全部标为已读立即移出并实时扣减左轨角标（`2.5s` 可撤销 Toast），筛选下拉提供 **`已读历史`**。Col 3 通过懒加载 `InboxInlineReportPane` 与 `InboxInlineDecisionPane` **原地完整渲染交付报告与决策上下文**（右侧粘性栏首屏直达门禁/改动文件/方案单选卡与回复提交）。
-2. **会话（`message` · Orca / R5 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。**R5 移除顶栏右上角「简报详情」「成员列表」「成员档案」按钮**，收起态仅留 1 枚 `[◫]` 切换图标；群成员查看与增删并入群标题/群信息弹窗；全站「全部项目 → 会话」移除「方案讨论室」入口并完整保留「全局调度」。
+2. **会话（`message` · Orca / R5 / R6 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动会话树统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；**R6 精简机器人 `⋯` 菜单**为单个「设置」入口（打开 `member_profile`）+ 快捷动作（新建会话 / 发消息 / 置顶 / 静音 / 移除）；**子会话渐进展开 `3 → +5`**（无框「查看更多 (N)」）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲；**R6 聊天流统一 `36×36px` 正圆大头像**（复用 Track 2 `UserAvatar`/`MemberAvatar` `size={36}` 与 `resolveCurrentUserIdentity` 真实显示名/职位/36 款头像，禁 `Owner` 英文泄漏与 `"制作人"` 冒充用户名）并**取消固定顶置「今日简报」横条**，改为仅在存在待办/推进/风险/已完成事项时于 `dispatch-chat-stream` 内嵌 `SupervisorBriefCard`（`data-brief-placement="inline-message"`，风险链接使用 `gs-comm-link`）。**R5 移除顶栏右上角「简报详情」「成员列表」「成员档案」按钮**，收起态仅留 1 枚 `[◫]` 切换图标；群成员查看与增删并入群标题/群信息弹窗；全站「全部项目 → 会话」移除「方案讨论室」入口并完整保留「全局调度」。
 3. **任务与看板（`tasks` / `board` · R1 精修）**：`全部任务` Col 2 **隐藏所有 0 条空分类**（含 0 项未关联报告/草案），空状态呈现极简 `col2-work-empty`。全宽 `看板` **彻底移除已完成列整列折叠条**（`kanban-done-collapse-toggle` / `kanban-done-folded-summary`）；0 条已完成时隐藏整列（3 等分列），有已完成时按近期倒序直接展示前 5 项 + 无框 `展开查看更多 / 收起`；`列表` 为全出血 Linear 分组表，`甘特` 为无缝全出血时间轴（控制栏并入左上冻结尾格），`依赖` 为全出血可读拓扑图（区分依赖链与无前置可并行支线）。
 4. **统一文档（`book-open` · R1 精修）**：Col 2 聚合 **`核心三账本`（带 `[Lock]` 保护）+ 长期资产桶（`standards`/`architecture`/`art`/`design`）+ `历史与已替代文档`**，**零任务报告**；**移除冗余 Slot 3 类别下拉筛选**，仅保留单搜索框（键入自动展开匹配分组）与顶栏排序图标（`col2-docs-sort-toggle`）；**全部分组（含 `核心三账本`）默认折叠**（仅自动展开当前激活文档所属分组），隐藏 0 文档空桶。
 5. **团队与能力（`users`）**：Col 2 清晰分组 **`团队协作`**（成员名录 / 组织架构图［`OrgGraphPanel` 0 胶囊 / 0 带框钮］/ 待审提案）/ **`能力与扩展`**（`ProjectCapabilitiesView` 原位钻取）/ **`项目配置`（项目内就地配置：自动化 / 成本与预算护栏 / 外部渠道 / 项目设置与目录体检［`orgMode`、`ProjectStructureStandardizationPanel`、`DeleteProjectConfirmDialog`］——严禁将用户踢出至全局设置）**。
@@ -226,12 +226,13 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **v3.1 模型池与能力矩阵不变量（`4417594`）**：`设置 → CLI 与模型` 完整保留 `ModelPickerModal`、`DispatchTagSandboxBar`、能力承担难度与偏好顺位矩阵，未选模型全站隐藏。
 - **统一原语**：复用 `apps/web/src/components/ui/` 原语（零原生 `<select>`）；样式归口至 `apps/web/src/styles/multica-tokens.css` 与 `apps/web/src/styles/v3/{shell,board,comm,mobile,mobile-ext,overlays,pages,settings}.css`。
 
-## 5. 10 级整数字号阶梯、CJK 排版与 24 款几何预设头像系统
+## 5. 10 级整数字号阶梯、CJK 排版与 36 款风格 A 统一职业头像系统
 
 - **10 级整数字号阶梯（零半像素、零 `<11px`）**：`.gs-type-micro`（`11px/15px`）· `.gs-type-caption`（`12px/16px`）· `.gs-type-label`（`13px/18px`）· `.gs-type-body`（`14px/20px`）· `.gs-type-body-lg`（`15px/22px`）· `.gs-type-title-sm`（`16px/24px`）· `.gs-type-title`（`18px/28px`, `-0.01em`）· `.gs-type-title-lg`（`20px/28px`, `-0.015em`）· `.gs-type-display-sm`（`24px/32px`, `-0.02em`）· `.gs-type-display`（`36px/40px`, `-0.025em`）。
 - **CJK 排版细节**：`font-synthesis: style`、`text-autospace: ideograph-alpha ideograph-numeric`；亮色 `-webkit-font-smoothing: auto`，暗色 `-webkit-font-smoothing: antialiased`。
 - **字体与图标**：界面/对话默认 `Geist`、代码默认 `JetBrains Mono`（38 款离线自托管 SIL OFL 字体 + OS 字体枚举）；动态数字 `tabular-nums`；图标统一 `24×24` `viewBox`、`StudioIcon` 注册表。
-- **24 款几何预设头像与全站徽标（R3 精修）**：12 款 Bot **`b01..b12`** + 12 款人类 **`h01..h12`** 以及全部项目徽标（`.gs-v2-proj-badge` / `.gs-mob-proj-badge`）与群聊 `#` 徽标**统一采用 100% 正圆形**（`rounded-full`、`data-avatar-shape="circle"`、`<circle data-avatar-frame>`），旧 ID 无损映射；6 套低饱和底色（`slate/stone/sage/sand/dusk/iron`）由 `--gs-avatar-{tone}-{bg|fg|mid}` 供给；`AvatarPickerModal` 支持预设、底色、上传（`png/jpeg/webp ≤2MB`）与重置。
+- **36 款风格 A 统一职业头像与全站正圆徽标（R6 精修）**：9 大游戏职业 × 4 款 `256×256` WebP（`apps/web/public/avatars/studio-a/`，人类与机器人 100% 共用，40 个旧 ID `b01..b12` / `h01..h12` / `preset-1..8` / `bot-1..8` 确定性映射）；全部头像、项目徽标与群聊 `#` 徽标**统一 100% 正圆形**（`rounded-full`、`data-avatar-shape="circle"`）；`AvatarPickerModal` 采用单行职业筛选 + `6×6` 统一网格（支持 PNG/JPEG/WebP ≤2MB 上传与重置），**禁止点击头部头像直接改头像**，机器人资料页与项目团队统一经显式「头像设置」触发；用户自身统一身份（`displayName` + 36 款头像 + 可配置职位/头衔 `roleTitle`，持久化于 DB 迁移 `048_user_role_title.sql`）经 `resolveCurrentUserIdentity` 实时同步至设置、账户菜单、团队与全部聊天流。
+- **极细自动隐藏滚动条与固定高度弹框（R6 精修）**：全站滚动条统一 `5px` 极细圆角透明轨道，静息透明 → 滚动加 `data-gs-scrolling="true"` 显现 → 停滚 `2s` 淡出（`auto-hide-scrollbars.ts/css`，零触碰 `scrollTop`/`overflow` 保持 `1fe9316`）；多页签/多步骤/列表型弹框采用 `.gs-modal-fixed-height` 固定高度与粘性页脚、内容区内部滚动，切页零高度跳动。
 
 ## 6. 移动端规范（`390×844` 与 `3+1` 零认知折损对齐）
 
@@ -273,4 +274,10 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   2. **`r5:col2-non-collapsible-resizable`**：Col 2 可见时零折叠/恢复按钮（`sidebar-collapse-button` / `col2-collapse-btn` / `col3-restore-col2-btn` / `col2-restore-btn`），且存在 `left-sidebar-resize-handle`（`cursor: col-resize`）。
   3. **`r5:comm-header-only-dock-toggle`**：会话/主管顶栏零「简报详情」「成员列表」「成员档案」按钮，收起态（`col4Open=false`）右上角严格仅有 1 枚 `header-tool-dock-toggle`，展开态隐藏。
   4. **`r5:global-comm-no-discussions`**：全局会话与移动端工作室列表零 `col2-studio-tool-discussions` / `mobile-studio-page-discussions` 及「方案讨论室」文案，且保留 `col2-studio-tool-global_chat`（全局调度）。
-- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3988`。
+- **新增 5 项试用精修 R6 自动化 DOM 门禁（`R6_POLISH_DOM_GATE_IDS`，含 `r6-good-desktop` / `r6-bad-desktop` 夹具）**：
+  1. **`r6:topbar-drag-and-controls-nodrag`**：桌面顶栏空白区 `-webkit-app-region: drag`，内部交互控件与调宽手柄均为 `no-drag`。
+  2. **`r6:auto-hide-5px-scrollbar-mounted`**：`:root` 挂载 `--gs-scrollbar-thumb`，样式表含 `5px` `::-webkit-scrollbar` 与 `[data-gs-scrolling="true"]` 显隐规则。
+  3. **`r6:fixed-height-modal-stable`**：`.gs-modal-fixed-height` 弹框具备固定合理高度、内部滚动区，且切页高度跳动 `<= 1px`。
+  4. **`r6:unified-36-avatars-no-click-avatar`**：统一头像网格为 `36` 张 `studio-a` 预设、零调色板/旧 `12/24 款` 文案、零 `profile-avatar-toggle-btn` 且头部头像不可点击弹窗（显式「头像设置」触发）。
+  5. **`r6:chat-36px-real-identity-and-inline-brief`**：聊天流头像为 `36×36px` 正圆，发送者名禁 `"制作人"`、副标禁 `"Owner"`，且主管简报卡非顶置（`data-brief-placement="inline-message"`）。
+- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。
