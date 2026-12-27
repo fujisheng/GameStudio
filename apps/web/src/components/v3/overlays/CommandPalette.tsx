@@ -605,43 +605,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           onClose();
         },
       },
-      ...(studio.proMode
-        ? [
-            {
-              id: "board",
-              group: "工作室",
-              label: "研发看板",
-              hint: "全局任务与依赖图",
-              icon: "kanban" as StudioIconName,
-              onSelect: () => {
-                studio.setActiveTab("board");
-                onClose();
-              },
-            },
-            {
-              id: "chats",
-              group: "工作室",
-              label: "AI 会话",
-              hint: "执行会话历史",
-              icon: "message" as StudioIconName,
-              onSelect: () => {
-                studio.setActiveTab("chats");
-                onClose();
-              },
-            },
-            {
-              id: "dashboard",
-              group: "工作室",
-              label: "游戏大厅",
-              hint: "项目总览",
-              icon: "gamepad" as StudioIconName,
-              onSelect: () => {
-                studio.setActiveTab("dashboard");
-                onClose();
-              },
-            },
-          ]
-        : []),
       {
         id: "action-settings",
         group: "快捷操作",

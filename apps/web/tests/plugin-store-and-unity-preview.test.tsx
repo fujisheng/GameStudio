@@ -379,12 +379,12 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       "settings-nav-models",
       "settings-nav-dispatch",
       "settings-nav-quotas",
-      "settings-nav-network",
-      "settings-nav-updates",
-      "settings-nav-plugins",
       "settings-nav-templates",
       "settings-nav-studio_members",
+      "settings-nav-plugins",
       "settings-nav-channels",
+      "settings-nav-network",
+      "settings-nav-updates",
     ]);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
@@ -394,13 +394,13 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     ).toBeNull();
     await user.click(screen.getByTestId("settings-nav-plugins"));
 
-    // Plugin Store card & Markdown Plugins card both live inside plugins
+    // Unified Plugin Store card hosts all 9 plugins; legacy separate markdown card is removed
     const storeCard = await within(settingsView).findByTestId(
       "settings-plugin-store-card",
     );
     expect(
-      within(settingsView).getByTestId("settings-markdown-plugins-card"),
-    ).toBeInTheDocument();
+      within(settingsView).queryByTestId("settings-markdown-plugins-card"),
+    ).toBeNull();
     expect(storeCard).toHaveTextContent("Unity 游戏预览");
     expect(storeCard).toHaveTextContent("Web 游戏预览");
     expect(storeCard).toHaveTextContent("架构图与流程图");

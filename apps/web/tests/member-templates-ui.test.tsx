@@ -137,7 +137,6 @@ vi.mock("../src/lib/store", () => ({
     openProjectChat: vi.fn(),
     setSelectedProjectId: vi.fn(),
     setActiveTab: vi.fn(),
-    proMode: true,
   }),
 }));
 

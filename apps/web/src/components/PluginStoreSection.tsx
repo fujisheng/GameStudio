@@ -395,9 +395,15 @@ export function PluginStoreSection({
     }
   };
 
-  const handleRegisterSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!canManage) return;
+  const submitRegister = async () => {
+    if (!canManage || registering) return;
+    const cleanId = regId.trim();
+    const cleanName = regName.trim();
+    const cleanDesc = regDesc.trim();
+    if (!cleanId || !cleanName || !cleanDesc) {
+      setRegisterError("请填写插件 ID、显示名称与能力描述");
+      return;
+    }
     setRegistering(true);
     setRegisterError(null);
     setStoreError(null);
@@ -413,9 +419,9 @@ export function PluginStoreSection({
         .filter(Boolean);
 
       const res = await api.registerStudioPlugin({
-        id: regId.trim(),
-        name: regName.trim(),
-        description: regDesc.trim(),
+        id: cleanId,
+        name: cleanName,
+        description: cleanDesc,
         kind: "game_preview",
         engineTypes: [regEngine],
         previewSubdirs:
@@ -437,6 +443,11 @@ export function PluginStoreSection({
     } finally {
       setRegistering(false);
     }
+  };
+
+  const handleRegisterSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    void submitRegister();
   };
 
   return (
@@ -939,10 +950,38 @@ export function PluginStoreSection({
         title="注册自定义插件"
         description="扩展游戏引擎预览或能力插件，注册后自动安装并启用。"
         size="md"
+        className="gs-modal-fixed-height gs-modal-fixed-height-compact"
         testId="plugin-register-dialog"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="md"
+              disabled={registering}
+              onClick={() => setRegisterModalOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form="plugin-register-form"
+              variant="primary"
+              size="md"
+              leadingIcon="plus"
+              loading={registering}
+              disabled={!canManage || registering}
+              testId="plugin-register-submit"
+              title="注册并立即启用"
+            >
+              注册启用
+            </Button>
+          </div>
+        }
       >
         <form
-          onSubmit={(e) => void handleRegisterSubmit(e)}
+          id="plugin-register-form"
+          onSubmit={handleRegisterSubmit}
           className="space-y-3 text-[12px]"
         >
           {registerError && (
@@ -1041,30 +1080,6 @@ export function PluginStoreSection({
               onChange={(e) => setRegTags(e.target.value)}
               className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
             />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 border-t border-[var(--gs-hairline)] pt-3">
-            <Button
-              type="button"
-              variant="ghost"
-              size="md"
-              disabled={registering}
-              onClick={() => setRegisterModalOpen(false)}
-            >
-              取消
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              size="md"
-              leadingIcon="plus"
-              loading={registering}
-              disabled={!canManage || registering}
-              testId="plugin-register-submit"
-              title="注册并立即启用"
-            >
-              注册启用
-            </Button>
           </div>
         </form>
       </Dialog>

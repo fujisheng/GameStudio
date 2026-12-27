@@ -149,7 +149,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
       wsStatus: "connecting",
     });
     expect(settingsCtx.primary).toBe("设置中心");
-    expect(settingsCtx.secondary).toBe("额度与订阅");
+    expect(settingsCtx.secondary).toBe("额度与预算");
     expect(settingsCtx.showTopAccountTrigger).toBe(true);
     expect(settingsCtx.showInspectorTrigger).toBe(false);
     expect(settingsCtx.connectionLabel).toBe("重连中");
@@ -173,7 +173,7 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
         connectionChannel: "local",
         wsStatus: "connected",
       }).secondary,
-    ).toBe("更新与分发");
+    ).toBe("更新与维护");
   });
 
   it("unwinds Android hardware back button strictly by overlay/drawer/view priority back to global_home", () => {
@@ -657,7 +657,6 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
   }
 
   it("lands on global_board (GlobalOverviewView) by default on mobile when no last project exists, renders Multica v2 44px header + Bottom-Sheet + 4-Tab/More bar, and sets v4 migration key", async () => {
-    window.localStorage.setItem("gamestudio.proMode", "true");
     window.localStorage.setItem("gamestudio_active_tab", "chat");
     installMinimalAppFetchMock();
     const user = userEvent.setup();
@@ -712,9 +711,10 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
     await user.click(screen.getByTestId("mobile-me-settings-general"));
     const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
-    const proModeRow = within(settingsView).getByTestId("pro-mode-toggle").closest("div");
-    expect(proModeRow?.className).toContain("hidden");
-    expect(proModeRow?.className).toContain("lg:flex");
+    expect(within(settingsView).queryByTestId("pro-mode-toggle")).toBeNull();
+    const railDefaultRow = within(settingsView).getByTestId("settings-row-rail-default-mode");
+    expect(railDefaultRow.className).toContain("hidden");
+    expect(railDefaultRow.className).toContain("lg:flex");
   });
 
   it("keeps mobile stylesheet strictly token-based (--gs-*) with zero hardcoded forbidden Tailwind colors or hex codes", () => {

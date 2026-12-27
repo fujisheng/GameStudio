@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { isCapacitorRuntime } from "../runtime";
 import type { NotificationCategory, NotificationEntry } from "./notifications";
 
+export const NOTIFICATIONS_PREF_KEY = "gamestudio_notifications_enabled";
 export const NATIVE_NOTIFICATIONS_PREF_KEY = "gamestudio_v3_native_notifications";
 export const MAX_NATIVE_NOTIFICATION_BATCH = 12;
 
@@ -97,21 +98,72 @@ export function isNativeLocalNotificationsSupported(): boolean {
   return isCapacitorRuntime();
 }
 
-export function readNativeNotificationsEnabled(): boolean {
+/**
+ * 统一读取通知提醒开关（Web / 桌面默认开启；Capacitor 原生端默认关闭避免冷启动误弹系统授权）。
+ * 优先读取统一键 {@link NOTIFICATIONS_PREF_KEY}，原生端无统一键时兼容回退至旧键 {@link NATIVE_NOTIFICATIONS_PREF_KEY}。
+ */
+export function readNotificationsEnabled(): boolean {
+  const native = isCapacitorRuntime();
   if (typeof window === "undefined") {
-    return false;
+    return !native;
   }
   try {
-    return window.localStorage.getItem(NATIVE_NOTIFICATIONS_PREF_KEY) === "1";
+    const unified = window.localStorage.getItem(NOTIFICATIONS_PREF_KEY);
+    if (unified === "1") return true;
+    if (unified === "0") return false;
+    if (native) {
+      return window.localStorage.getItem(NATIVE_NOTIFICATIONS_PREF_KEY) === "1";
+    }
+    return true;
   } catch {
-    return false;
+    return !native;
   }
+}
+
+export function writeNotificationsEnabled(enabled: boolean): void {
+  if (typeof window !== "undefined") {
+    try {
+      const value = enabled ? "1" : "0";
+      window.localStorage.setItem(NOTIFICATIONS_PREF_KEY, value);
+      if (isCapacitorRuntime()) {
+        window.localStorage.setItem(NATIVE_NOTIFICATIONS_PREF_KEY, value);
+      }
+    } catch {
+      // ignore storage quota/privacy errors
+    }
+  }
+  for (const listener of prefListeners) {
+    listener();
+  }
+}
+
+export function subscribeNotificationsPreference(
+  listener: () => void,
+): () => void {
+  prefListeners.add(listener);
+  return () => {
+    prefListeners.delete(listener);
+  };
+}
+
+export function useNotificationsEnabled(): boolean {
+  return useSyncExternalStore(
+    subscribeNotificationsPreference,
+    readNotificationsEnabled,
+    () => false,
+  );
+}
+
+export function readNativeNotificationsEnabled(): boolean {
+  return readNotificationsEnabled();
 }
 
 export function writeNativeNotificationsEnabled(enabled: boolean): void {
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(NATIVE_NOTIFICATIONS_PREF_KEY, enabled ? "1" : "0");
+      const value = enabled ? "1" : "0";
+      window.localStorage.setItem(NATIVE_NOTIFICATIONS_PREF_KEY, value);
+      window.localStorage.setItem(NOTIFICATIONS_PREF_KEY, value);
     } catch {
       // ignore storage quota/privacy errors
     }
@@ -124,18 +176,11 @@ export function writeNativeNotificationsEnabled(enabled: boolean): void {
 export function subscribeNativeNotificationsPreference(
   listener: () => void,
 ): () => void {
-  prefListeners.add(listener);
-  return () => {
-    prefListeners.delete(listener);
-  };
+  return subscribeNotificationsPreference(listener);
 }
 
 export function useNativeNotificationsEnabled(): boolean {
-  return useSyncExternalStore(
-    subscribeNativeNotificationsPreference,
-    readNativeNotificationsEnabled,
-    () => false,
-  );
+  return useNotificationsEnabled();
 }
 
 /**

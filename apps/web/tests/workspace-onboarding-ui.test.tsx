@@ -83,7 +83,6 @@ vi.mock("../src/lib/store", () => ({
     setSelectedProjectId: mockSetSelectedProjectId,
     setActiveTab: mockSetActiveTab,
     can: mockCan,
-    proMode: false,
     loadingData: false,
     syncStatus: "idle",
     syncError: null,
@@ -295,7 +294,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
 
   it("lets user choose target parent directory and create new folder when creating a new project", async () => {
     const user = userEvent.setup();
-    mockStoreOverrides = { createProjectModalTab: "idea", proMode: false };
+    mockStoreOverrides = { createProjectModalTab: "idea" };
 
     vi.spyOn(api, "browseWorkspaceDirectories").mockImplementation(async (params) => {
       if (params?.path === "/Volumes/FData/NewStudioRoot") {
@@ -524,7 +523,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
 
   it("uses StudioSelect dropdowns in CreateProjectModal (idea + import advanced) and grouped quick roots in WorkspaceDirectoryPicker", async () => {
     const user = userEvent.setup();
-    mockStoreOverrides = { createProjectModalTab: "idea", proMode: false };
+    mockStoreOverrides = { createProjectModalTab: "idea" };
     vi.spyOn(api, "browseWorkspaceDirectories").mockResolvedValue({
       ...MOCK_BROWSE_ROOT,
       quickRoots: [
@@ -616,7 +615,7 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     });
 
     // Import tab Advanced engine StudioSelect auto-updates default locks
-    mockStoreOverrides = { createProjectModalTab: "import", proMode: false };
+    mockStoreOverrides = { createProjectModalTab: "import" };
     rerender(<CreateProjectModal />);
     await user.click(screen.getByText(/高级工程参数/));
     const importEngineSelect = await screen.findByTestId("create-project-import-engine-select");

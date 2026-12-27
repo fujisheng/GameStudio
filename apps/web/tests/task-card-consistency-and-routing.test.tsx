@@ -1110,7 +1110,6 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         installFullRoutingMock();
         const user = userEvent.setup();
         window.localStorage.clear();
-        window.localStorage.setItem("gamestudio.proMode", "true");
         window.localStorage.setItem("gamestudio_active_tab", "global_home");
         render(<App />);
 

@@ -218,8 +218,6 @@ function resetStudioMock(overrides: Record<string, unknown> = {}) {
       palette: "neutral",
       setPalette: vi.fn(),
       resetPalette: vi.fn(),
-      proMode: false,
-      setProMode: vi.fn(),
       notificationsEnabled: false,
       setNotificationsEnabled: vi.fn(),
       sendShortcut: "enter",

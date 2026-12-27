@@ -38,8 +38,6 @@ interface MockStudioContextValue {
   palette: "neutral";
   setPalette: () => void;
   resetPalette: () => void;
-  proMode: boolean;
-  setProMode: () => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: () => void;
   sendShortcut: "enter" | "mod_enter";
@@ -105,8 +103,6 @@ function createBaseStudioValue(
     palette: "neutral",
     setPalette: vi.fn(),
     resetPalette: vi.fn(),
-    proMode: false,
-    setProMode: vi.fn(),
     notificationsEnabled: true,
     setNotificationsEnabled: vi.fn(),
     sendShortcut: "enter",
@@ -790,6 +786,37 @@ describe("6. Wiki View & Settings Center Integration", () => {
       },
     });
 
+    const patchSpy = vi
+      .spyOn(api, "updateStudioPlugin")
+      .mockImplementation(async (pluginId, body) => ({
+        plugin: {
+          manifest: {
+            id: pluginId,
+            name: "架构图与流程图",
+            description: "渲染 Mermaid 与架构图",
+            version: "1.0.0",
+            author: "GameStudio",
+            icon: "network",
+            kind: "markdown_renderer",
+            source: "builtin",
+            engineTypes: [],
+            capabilities: ["markdown_renderer"],
+            tags: ["Mermaid"],
+            priority: 180,
+            defaultInstalled: true,
+            defaultEnabled: true,
+            removable: false,
+            previewSubdirs: [],
+            settingsSchema: [],
+          },
+          installed: true,
+          enabled: Boolean(body.enabled),
+          status: body.enabled ? "active" : "disabled",
+          config: {},
+          installedAt: 1_765_000_000_000,
+          updatedAt: 1_765_000_000_000,
+        },
+      }));
     const user = userEvent.setup();
     render(
       <MockStudioContext.Provider
@@ -799,14 +826,17 @@ describe("6. Wiki View & Settings Center Integration", () => {
       </MockStudioContext.Provider>,
     );
 
-    const card = await screen.findByTestId("settings-markdown-plugins-card");
+    const card = await screen.findByTestId("settings-plugin-store-card");
+    expect(screen.queryByTestId("settings-markdown-plugins-card")).toBeNull();
     const diagramToggle = within(card).getByTestId(
-      "settings-plugin-toggle-gs.diagram",
+      "plugin-store-toggle-gs.diagram",
     );
-    expect(diagramToggle).toHaveAttribute("aria-checked", "true");
+    expect(diagramToggle).toBeChecked();
     await user.click(diagramToggle);
-    expect(defaultMarkdownPluginRegistry.isEnabled("gs.diagram")).toBe(false);
-    expect(diagramToggle).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => {
+      expect(patchSpy).toHaveBeenCalledWith("gs.diagram", { enabled: false });
+      expect(defaultMarkdownPluginRegistry.isEnabled("gs.diagram")).toBe(false);
+    });
   });
 
   it("safely preprocesses standard HTML <details>, <video>, and <audio> tags without rehype-raw and blocks unsafe attributes", () => {

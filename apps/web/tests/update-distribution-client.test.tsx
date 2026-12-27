@@ -290,6 +290,7 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
 
     const card = await screen.findByTestId("update-settings-card");
     expect(within(card).getByTestId("update-version-summary")).toHaveTextContent("v0.4.0");
+    await user.click(within(card).getByTestId("update-sources-rollback-toggle"));
 
     await user.type(
       within(card).getByTestId("update-mirror-url-input"),
@@ -391,6 +392,7 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
     );
 
     const card = await screen.findByTestId("update-settings-card");
+    await user.click(within(card).getByTestId("update-sources-rollback-toggle"));
     const syncBtn = within(card).getByTestId("update-sync-github-button");
     await user.click(syncBtn);
 

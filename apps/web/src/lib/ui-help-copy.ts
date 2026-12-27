@@ -8,7 +8,6 @@ export type HelpCopyKey =
   | "worktree"
   | "workspaceIsolation"
   | "resourceLock"
-  | "proViews"
   | "railDefaultMode"
   | "sendShortcut"
   | "outputLanguage"
@@ -108,10 +107,6 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   resourceLock: {
     title: "默认防冲突资源锁",
     body: "为互斥资源（如场景文件或工程配置）预设锁名，排班冲突时会自动串行等待。",
-  },
-  proViews: {
-    title: "专业工程视图",
-    body: "开启后在全局导航显示任务流图（DAG）、Runner 工具台、Workflows 与 RBAC 管理入口。",
   },
   railDefaultMode: {
     title: "左侧导航栏默认状态",

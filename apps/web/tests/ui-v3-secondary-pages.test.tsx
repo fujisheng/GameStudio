@@ -157,7 +157,6 @@ function resetStudioState(overrides: Record<string, unknown> = {}) {
     refreshWorkflows: vi.fn(async () => undefined),
     refreshDiscussions: vi.fn(async () => undefined),
     refreshProjectDag: vi.fn(async () => undefined),
-    proMode: false,
     sendShortcut: "enter",
     createProjectModalOpen: true,
     setCreateProjectModalOpen: vi.fn(),

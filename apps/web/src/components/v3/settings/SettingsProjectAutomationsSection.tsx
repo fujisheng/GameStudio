@@ -10,6 +10,7 @@ import {
 } from "../../../lib/v3/workspace-state";
 import { SettingsRow, SettingsSection } from "../../settings/SettingsControls";
 import { DeleteProjectConfirmDialog } from "../projects/DeleteProjectConfirmDialog";
+import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { Skeleton } from "../../ui/Skeleton";
 import { StudioSelect } from "../../ui/StudioSelect";
@@ -105,6 +106,7 @@ export function SettingsProjectAutomationsSection({
     return selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : "";
   });
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [expanded, setExpanded] = useState(true);
 
   useEffect(() => {
     if (!active && !highlighted) return;
@@ -213,20 +215,41 @@ export function SettingsProjectAutomationsSection({
       bare
       highlighted={highlighted}
       right={
-        effectiveProject ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            trailingIcon="arrow-up-right"
-            testId="settings-jump-project-config"
-            onClick={handleOpenInProjectConfig}
-            className="max-w-full"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="settings-org-automations-collapse-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
           >
-            前往「{effectiveProject.name}」团队 → 项目配置
-          </Button>
-        ) : undefined
+            <StudioIcon
+              name={expanded ? "chevron-down" : "chevron-right"}
+              size="xs"
+            />
+            <span>{expanded ? "收起" : "展开"}</span>
+          </button>
+          {effectiveProject ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              trailingIcon="arrow-up-right"
+              testId="settings-jump-project-config"
+              onClick={handleOpenInProjectConfig}
+              className="max-w-full"
+            >
+              前往「{effectiveProject.name}」团队 → 项目配置
+            </Button>
+          ) : null}
+        </div>
       }
     >
+      {!expanded ? (
+        <div className="gs-settings-list gs-squircle px-4 py-2.5 text-[12px] gs-text-muted">
+          项目级自动化、成本护栏与危险区已折叠（按单个项目生效，点击右上「展开」管理）。
+        </div>
+      ) : (
+      <>
       <p
         data-testid="settings-org-automations-scope-note"
         className="px-0.5 text-[11px] leading-snug gs-text-muted"
@@ -351,6 +374,8 @@ export function SettingsProjectAutomationsSection({
             }}
           />
         </div>
+      )}
+      </>
       )}
     </SettingsSection>
   );

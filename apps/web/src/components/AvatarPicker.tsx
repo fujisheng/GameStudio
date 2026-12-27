@@ -12,7 +12,11 @@ import {
 import { UserAvatar } from "./UserAvatar";
 import { Button } from "./ui/Button";
 import { ApiError, api } from "../lib/api";
-import { getV3AvatarPreset, resolveAvatarTone } from "../lib/v3/avatar-presets";
+import {
+  STUDIO_AVATAR_PRESETS,
+  getV3AvatarPreset,
+  resolveAvatarTone,
+} from "../lib/v3/avatar-presets";
 
 const LazyAvatarPickerModal = lazy(() =>
   import("./v3/avatar/AvatarPickerModal").then((mod) => ({
@@ -174,7 +178,7 @@ export function AvatarPicker({
                 : `${activePreset.name} · ${activePreset.roleLabel}`}
             </div>
             <div className="text-[11px] gs-text-muted">
-              36 款风格 A 统一职业头像（人类与机器人共用），支持 PNG / JPEG / WEBP（≤2MB）
+              {STUDIO_AVATAR_PRESETS.length} 款风格 A 统一职业头像（人类与机器人共用），支持 PNG / JPEG / WEBP（≤2MB）
             </div>
           </div>
         </div>

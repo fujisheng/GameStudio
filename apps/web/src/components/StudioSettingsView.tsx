@@ -3,6 +3,7 @@ import { StudioIcon } from "./icons";
 import { AvatarPicker } from "./AvatarPicker";
 import { UserAvatar } from "./UserAvatar";
 import { resolveCurrentUserIdentity } from "../lib/user-identity";
+import { AccountProfileForm } from "./settings/AccountProfileForm";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
 const OrgExternalChannelsPanel = lazy(() =>
@@ -104,8 +105,9 @@ import {
 } from "../lib/typography";
 import {
   defaultMarkdownPluginRegistry,
-  useMarkdownPlugins,
+  extractMarkdownPluginEnabledStates,
 } from "../lib/markdown-plugins";
+import { requestNativeNotificationPermission } from "../lib/v3/native-notifications";
 import {
   getQuotaSourceLabel,
   getRemainingPercent,
@@ -208,8 +210,6 @@ export function StudioSettingsView({
     typography: studioTypography,
     setTypography: studioSetTypography,
     resetTypography: studioResetTypography,
-    proMode,
-    setProMode,
     col1DefaultMode,
     setCol1DefaultMode,
     notificationsEnabled,
@@ -218,8 +218,6 @@ export function StudioSettingsView({
     setSendShortcut,
     runtimeStatus,
     studioSettings,
-    orgFeatureFlags,
-    refreshOrgFeatureFlags,
     setStudioSettingsSnapshot,
     studioPlugins: rawStudioPlugins,
     refreshStudioPlugins,
@@ -256,18 +254,6 @@ export function StudioSettingsView({
   const setSection = setSettingsSection;
   const workspaceV3 = useOptionalWorkspaceV3();
   const currentUserIdentity = useMemo(() => resolveCurrentUserIdentity(user), [user]);
-  const [profileDisplayNameDraft, setProfileDisplayNameDraft] = useState(
-    () => user?.displayName ?? "",
-  );
-  const [profileRoleTitleDraft, setProfileRoleTitleDraft] = useState(
-    () => user?.roleTitle ?? "",
-  );
-  const [profileSaving, setProfileSaving] = useState(false);
-
-  useEffect(() => {
-    setProfileDisplayNameDraft(user?.displayName ?? "");
-    setProfileRoleTitleDraft(user?.roleTitle ?? "");
-  }, [user?.id, user?.displayName, user?.roleTitle]);
   const [localStartupPref, setLocalStartupPref] = useState<StartupPreference>(() =>
     readStartupPreference(),
   );
@@ -298,12 +284,19 @@ export function StudioSettingsView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsAnchorId, setSection]);
-  const markdownPlugins = useMarkdownPlugins();
   const [fallbackPlugins, setFallbackPlugins] = useState(() =>
     createDefaultBuiltinPluginRecords(),
   );
   const studioPlugins = rawStudioPlugins ?? fallbackPlugins;
-  const handlePluginsChange = setStudioPluginsSnapshot ?? setFallbackPlugins;
+  const handlePluginsChange = useCallback(
+    (next: Parameters<NonNullable<typeof setStudioPluginsSnapshot>>[0]) => {
+      (setStudioPluginsSnapshot ?? setFallbackPlugins)(next);
+      defaultMarkdownPluginRegistry.syncExternalEnabledStates(
+        extractMarkdownPluginEnabledStates(next),
+      );
+    },
+    [setStudioPluginsSnapshot],
+  );
   const [fallbackTypography, setFallbackTypography] =
     useState<StudioTypographySettings>(() => ({ ...DEFAULT_STUDIO_TYPOGRAPHY }));
   const typography = studioTypography ?? fallbackTypography;
@@ -365,6 +358,9 @@ export function StudioSettingsView({
     null,
   );
   const [membersAdvancedOpen, setMembersAdvancedOpen] = useState(false);
+  const [connectAdvancedOpen, setConnectAdvancedOpen] = useState(
+    () => isCapacitorRuntime() || Boolean(getRelayAccessToken()),
+  );
   const { pendingSettingsAnchorId } = useStudioCol2Store();
 
   useEffect(() => {
@@ -1737,7 +1733,7 @@ export function StudioSettingsView({
         }
       >
       <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[840px]" : ""}`}>
-        {/* 左侧分组导航与搜索（4 组 12 分类：偏好 / 智能体 / 连接 / 工作室；窄屏自动折叠为顶部胶囊条） */}
+        {/* 左侧分组导航与搜索（3 组 12 分类：偏好 / AI 与团队 / 扩展与系统；窄屏自动折叠为顶部胶囊条） */}
         {!externalSidebarNav ? (
         <aside className="gs-settings-sidebar md:sticky md:top-0">
           {onBackToSettingsHome ? (
@@ -2182,31 +2178,6 @@ export function StudioSettingsView({
                     </SettingsRow>
 
                     <SettingsRow
-                      label="专业工程视图"
-                      help={UI_HELP_COPY.proViews}
-                      helpTestId="settings-help-pro-views"
-                      className="hidden lg:flex"
-                    >
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={proMode}
-                        aria-label="专业工程视图"
-                        data-testid="pro-mode-toggle"
-                        onClick={() => setProMode(!proMode)}
-                        className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
-                      >
-                        <span
-                          className="gs-switch-track"
-                          data-checked={proMode ? "true" : "false"}
-                          aria-hidden="true"
-                        >
-                          <span className="gs-switch-thumb" />
-                        </span>
-                      </button>
-                    </SettingsRow>
-
-                    <SettingsRow
                       label={
                         isCapacitorRuntime()
                           ? "待我拍板通知提醒"
@@ -2223,9 +2194,25 @@ export function StudioSettingsView({
                             : "待我拍板桌面提醒"
                         }
                         data-testid="settings-notifications-toggle"
-                        onClick={() =>
-                          setNotificationsEnabled(!notificationsEnabled)
-                        }
+                        onClick={() => {
+                          if (!notificationsEnabled && isCapacitorRuntime()) {
+                            void requestNativeNotificationPermission().then(
+                              (perm) => {
+                                if (perm === "granted") {
+                                  setNotificationsEnabled(true);
+                                  setNotice("已开启系统本地通知提醒");
+                                } else {
+                                  setNotificationsEnabled(false);
+                                  setNotice(
+                                    "未授予系统通知权限，已保留应用内提醒",
+                                  );
+                                }
+                              },
+                            );
+                            return;
+                          }
+                          setNotificationsEnabled(!notificationsEnabled);
+                        }}
                         className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
                       >
                         <span
@@ -2250,7 +2237,7 @@ export function StudioSettingsView({
                       label="启动时打开"
                       hint={
                         STARTUP_PREFERENCE_OPTIONS.find((o) => o.value === startupPref)
-                          ?.hint ?? "默认回到上次打开项目的「项目看板」"
+                          ?.hint ?? "默认回到上次打开项目的概览视图"
                       }
                     >
                       <StudioSelect
@@ -2655,28 +2642,22 @@ export function StudioSettingsView({
                       data-testid="settings-member-templates-embed"
                       className="gs-v3-settings-embed"
                     >
-                      {orgFeatureFlags?.org_member_templates_v1 !== false ? (
-                        <Suspense
-                          fallback={
-                            <div className="gs-settings-list p-4">
-                              <Skeleton variant="rect" height={72} />
-                            </div>
-                          }
-                        >
-                          <MemberTemplatesView embedded />
-                        </Suspense>
-                      ) : (
-                        <div className="gs-settings-list gs-squircle px-4 py-6 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          成员模板功能已在下方「特性开关」中关闭
-                        </div>
-                      )}
+                      <Suspense
+                        fallback={
+                          <div className="gs-settings-list p-4">
+                            <Skeleton variant="rect" height={72} />
+                          </div>
+                        }
+                      >
+                        <MemberTemplatesView embedded />
+                      </Suspense>
                     </div>
                   </SettingsSection>
 
                   <SettingsSection
                     id="settings-members-templates-section"
                     testId="settings-members-templates-card"
-                    title="默认配置与模板库"
+                    title="新建项目默认配置"
                     highlighted={
                       highlightedAnchor === "settings-members-templates-section"
                     }
@@ -2706,17 +2687,6 @@ export function StudioSettingsView({
                         ]}
                         className="w-full sm:w-[240px]"
                       />
-                    </SettingsRow>
-                    <SettingsRow label="机器人与角色模板库">
-                      <Button
-                        variant="ghost"
-                        size="md"
-                        leadingIcon="users"
-                        testId="settings-open-member-templates-btn"
-                        onClick={() => setActiveTab("member_templates")}
-                      >
-                        管理模板库
-                      </Button>
                     </SettingsRow>
                   </SettingsSection>
 
@@ -2935,8 +2905,8 @@ export function StudioSettingsView({
                         />
                         <span>
                           {membersAdvancedOpen
-                            ? "收起高级护栏与特性开关"
-                            : "展开高级护栏与特性开关"}
+                            ? "收起高级协作护栏"
+                            : "展开高级协作护栏"}
                         </span>
                       </button>
                     </div>
@@ -3083,96 +3053,6 @@ export function StudioSettingsView({
                               void commitServerSettingsPayload({
                                 orgSettings: { autoCreateItemForL1Tickets: checked },
                               });
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="成员与组织模板库开关">
-                          <SettingsSwitch
-                            testId="settings-org-templates-toggle"
-                            ariaLabel="成员与组织模板库"
-                            checked={orgFeatureFlags?.org_member_templates_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_member_templates_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="统一任务看板 (Work Items)">
-                          <SettingsSwitch
-                            testId="settings-org-board-toggle"
-                            ariaLabel="统一任务看板"
-                            checked={orgFeatureFlags?.org_work_items_board_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_work_items_board_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="甘特图时间线视图">
-                          <SettingsSwitch
-                            testId="settings-org-gantt-toggle"
-                            ariaLabel="甘特图时间线视图"
-                            checked={orgFeatureFlags?.org_gantt_view_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_gantt_view_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="成员人设与偏好档案">
-                          <SettingsSwitch
-                            testId="settings-org-memory-freshness-toggle"
-                            ariaLabel="成员人设与偏好档案"
-                            checked={orgFeatureFlags?.org_memory_freshness_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_memory_freshness_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="多 Bot 组织与汇报层级">
-                          <SettingsSwitch
-                            testId="settings-org-multi-bot-toggle"
-                            ariaLabel="多 Bot 组织与汇报层级"
-                            checked={orgFeatureFlags?.org_multi_bot_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_multi_bot_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
-                            }}
-                          />
-                        </SettingsRow>
-                        <SettingsRow label="跨项目成员、自动化与外部桥接">
-                          <SettingsSwitch
-                            testId="settings-org-cross-project-toggle"
-                            ariaLabel="跨项目成员、自动化与外部桥接"
-                            checked={orgFeatureFlags?.org_cross_project_v1 !== false}
-                            disabled={!canManage}
-                            onChange={(checked) => {
-                              void commitServerSettingsPayload({
-                                orgSettings: {
-                                  featureFlags: { org_cross_project_v1: checked },
-                                },
-                              }).then(() => refreshOrgFeatureFlags?.());
                             }}
                           />
                         </SettingsRow>
@@ -4093,27 +3973,6 @@ export function StudioSettingsView({
                     </SettingsSection>
 
                     <SettingsSection
-                      id="settings-org-budget-link-section"
-                      testId="settings-org-budget-link-card"
-                      title="多机器人协调预算护栏"
-                    >
-                      <SettingsRow
-                        label="角色模板预算护栏"
-                        hint="机器人每日 Token / 预算护栏已统一收口至「工作室 · 角色模板库」"
-                      >
-                        <Button
-                          variant="ghost"
-                          size="md"
-                          trailingIcon="arrow-right"
-                          testId="settings-quotas-go-members-btn"
-                          onClick={() => setSection("templates")}
-                        >
-                          前往角色模板库
-                        </Button>
-                      </SettingsRow>
-                    </SettingsSection>
-
-                    <SettingsSection
                       id="settings-model-failover-section"
                       testId="settings-model-failover-card"
                       title="回退与容灾策略"
@@ -4195,69 +4054,13 @@ export function StudioSettingsView({
               )}
 
               {section === "plugins" && (
-                <>
-                  <PluginStoreSection
-                    highlighted={highlightedAnchor === "plugin-store"}
-                    plugins={studioPlugins}
-                    canManage={canManage}
-                    onPluginsChange={handlePluginsChange}
-                    onRefreshPlugins={refreshStudioPlugins}
-                  />
-
-                  <SettingsSection
-                    id="settings-markdown-plugins-section"
-                    testId="settings-markdown-plugins-card"
-                    title="内容渲染插件"
-                    help={UI_HELP_COPY.markdownPlugins}
-                    highlighted={
-                      highlightedAnchor === "settings-markdown-plugins-section"
-                    }
-                    right={
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon="retry"
-                        testId="settings-markdown-plugins-reset"
-                        onClick={() =>
-                          defaultMarkdownPluginRegistry.resetEnabledState()
-                        }
-                      >
-                        恢复默认
-                      </Button>
-                    }
-                  >
-                    {markdownPlugins.map(({ plugin, enabled }) => (
-                      <SettingsRow
-                        key={plugin.id}
-                        label={plugin.name}
-                        hint={plugin.description}
-                      >
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={enabled}
-                          aria-label={plugin.name}
-                          data-testid={`settings-plugin-toggle-${plugin.id}`}
-                          onClick={() =>
-                            defaultMarkdownPluginRegistry.setEnabled(
-                              plugin.id,
-                              !enabled,
-                            )
-                          }
-                          className="inline-flex shrink-0 items-center rounded-full py-0.5 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
-                        >
-                          <span
-                            className="gs-switch-track"
-                            data-checked={enabled ? "true" : "false"}
-                            aria-hidden="true"
-                          >
-                            <span className="gs-switch-thumb" />
-                          </span>
-                        </button>
-                      </SettingsRow>
-                    ))}
-                  </SettingsSection>
-                </>
+                <PluginStoreSection
+                  highlighted={highlightedAnchor === "plugin-store"}
+                  plugins={studioPlugins}
+                  canManage={canManage}
+                  onPluginsChange={handlePluginsChange}
+                  onRefreshPlugins={refreshStudioPlugins}
+                />
               )}
 
               {section === "network" && (
@@ -4583,7 +4386,14 @@ export function StudioSettingsView({
                         </div>
                       )}
 
-                      <SettingsRow label="启用外网中转">
+                      <SettingsRow
+                        label="启用外网中转"
+                        hint={
+                          relayEnabled
+                            ? undefined
+                            : "开启后展开自建中转节点、共享密钥与手机配对码配置"
+                        }
+                      >
                         <SettingsSwitch
                           testId="relay-enabled-toggle"
                           ariaLabel="启用外网中转"
@@ -4596,6 +4406,11 @@ export function StudioSettingsView({
                         />
                       </SettingsRow>
 
+                      {relayEnabled && (
+                        <div
+                          data-testid="relay-config-details"
+                          className="gs-settings-subgroup"
+                        >
                       <SettingsRow label="中转地址">
                         <input
                           id="relay-url-field"
@@ -4899,6 +4714,8 @@ export function StudioSettingsView({
                             )}
                         </>
                       )}
+                        </div>
+                      )}
                     </SettingsSection>
                   </div>
 
@@ -4908,6 +4725,21 @@ export function StudioSettingsView({
                     title="连接地址"
                     highlighted={
                       highlightedAnchor === "settings-connect-info-section"
+                    }
+                    right={
+                      <button
+                        type="button"
+                        data-testid="settings-connect-advanced-toggle"
+                        aria-expanded={connectAdvancedOpen}
+                        onClick={() => setConnectAdvancedOpen((prev) => !prev)}
+                        className="inline-flex min-h-[28px] items-center gap-1 rounded-md px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                      >
+                        <StudioIcon
+                          name={connectAdvancedOpen ? "chevron-down" : "chevron-right"}
+                          size="xs"
+                        />
+                        <span>{connectAdvancedOpen ? "收起高级接入" : "高级接入"}</span>
+                      </button>
                     }
                   >
                     {connectInfo &&
@@ -4942,6 +4774,8 @@ export function StudioSettingsView({
                           </div>
                         ))}
 
+                    {connectAdvancedOpen && (
+                      <div className="gs-settings-subgroup">
                     <SettingsRow
                       label="直连地址"
                       hint={
@@ -5034,6 +4868,8 @@ export function StudioSettingsView({
                         应用
                       </Button>
                     </SettingsRow>
+                      </div>
+                    )}
                   </SettingsSection>
                 </>
               )}
@@ -5178,89 +5014,24 @@ export function StudioSettingsView({
                     </div>
 
                     {user && (
-                      <form
-                        data-testid="settings-user-profile-form"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const nextName = profileDisplayNameDraft.trim();
-                          if (!nextName) {
-                            setNotice(null);
-                            setError("显示名称不能为空");
-                            return;
-                          }
-                          const nextRoleTitle = profileRoleTitleDraft.trim();
-                          setProfileSaving(true);
+                      <AccountProfileForm
+                        user={user}
+                        onUserUpdated={(updated) => setUser?.(updated)}
+                        onNotice={(msg) => {
                           setError(null);
-                          setNotice(null);
-                          void api
-                            .updateMe({
-                              displayName: nextName,
-                              roleTitle: nextRoleTitle || null,
-                            })
-                            .then((res) => {
-                              setUser?.(res.user);
-                              setNotice("个人资料已更新");
-                            })
-                            .catch((err) => {
-                              setError(
-                                err instanceof Error ? err.message : "保存个人资料失败",
-                              );
-                            })
-                            .finally(() => {
-                              setProfileSaving(false);
-                            });
+                          setNotice(msg);
                         }}
+                        onError={(msg) => {
+                          setNotice(null);
+                          setError(msg);
+                        }}
+                        formTestId="settings-user-profile-form"
+                        displayNameInputTestId="settings-profile-display-name-input"
+                        roleTitleInputTestId="settings-profile-role-title-input"
+                        saveButtonTestId="settings-profile-save-btn"
+                        helperText="修改后立即同步至会话发言、侧栏账户菜单与全站身份展示"
                         className="gs-hairline-t space-y-3 px-4 py-3.5 text-xs"
-                      >
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <label className="space-y-1">
-                            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                              显示名称
-                            </span>
-                            <input
-                              type="text"
-                              required
-                              maxLength={80}
-                              data-testid="settings-profile-display-name-input"
-                              value={profileDisplayNameDraft}
-                              disabled={profileSaving}
-                              onChange={(e) => setProfileDisplayNameDraft(e.target.value)}
-                              placeholder="例如：叶导演"
-                              className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[12px]"
-                            />
-                          </label>
-                          <label className="space-y-1">
-                            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                              职位 / 头衔
-                            </span>
-                            <input
-                              type="text"
-                              maxLength={80}
-                              data-testid="settings-profile-role-title-input"
-                              value={profileRoleTitleDraft}
-                              disabled={profileSaving}
-                              onChange={(e) => setProfileRoleTitleDraft(e.target.value)}
-                              placeholder="默认：制作人（可自由修改）"
-                              className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[12px]"
-                            />
-                          </label>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] gs-text-muted">
-                            修改后立即同步至会话发言、侧栏账户菜单与全站身份展示
-                          </span>
-                          <Button
-                            type="submit"
-                            variant="primary"
-                            size="md"
-                            loading={profileSaving}
-                            disabled={profileSaving}
-                            testId="settings-profile-save-btn"
-                          >
-                            {profileSaving ? "保存中…" : "保存资料"}
-                          </Button>
-                        </div>
-                      </form>
+                      />
                     )}
 
                     {user?.mustChangePassword && (
@@ -5359,7 +5130,7 @@ export function StudioSettingsView({
         <div
           aria-hidden="true"
           data-testid="settings-bottom-scroll-fade"
-          className="gs-settings-bottom-fade pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7"
+          className="gs-settings-bottom-fade pointer-events-none absolute left-0 right-3 bottom-0 z-10 h-6"
         />
       ) : null}
       </div>

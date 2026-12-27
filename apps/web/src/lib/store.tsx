@@ -73,6 +73,16 @@ import {
   STUDIO_THEME_VERSION_KEY,
 } from "./theme-tokens";
 import {
+  clearLegacyMarkdownPluginOverrides,
+  collectPendingLegacyMarkdownPluginMigrations,
+  defaultMarkdownPluginRegistry,
+  extractMarkdownPluginEnabledStates,
+} from "./markdown-plugins/registry";
+import {
+  useNotificationsEnabled,
+  writeNotificationsEnabled,
+} from "./v3/native-notifications";
+import {
   applyStudioTypographyAttributes,
   DEFAULT_STUDIO_TYPOGRAPHY,
   normalizeStudioTypography,
@@ -503,8 +513,6 @@ export interface StudioContextValue {
   typography: StudioTypographySettings;
   setTypography: (patch: Partial<StudioTypographySettings>) => void;
   resetTypography: () => void;
-  proMode: boolean;
-  setProMode: (value: boolean) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (value: boolean) => void;
   sendShortcut: SendShortcutMode;
@@ -1064,24 +1072,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       return { ...DEFAULT_STUDIO_TYPOGRAPHY };
     }
   });
-  const [proMode, setProModeState] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem("gamestudio_pro_mode") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [notificationsEnabled, setNotificationsEnabledState] =
-    useState<boolean>(() => {
-      try {
-        const saved = window.localStorage.getItem(
-          "gamestudio_notifications_enabled",
-        );
-        return saved === null ? true : saved !== "0";
-      } catch {
-        return true;
-      }
-    });
+  const notificationsEnabled = useNotificationsEnabled();
   const [sendShortcut, setSendShortcutState] = useState<SendShortcutMode>(
     () => {
       try {
@@ -1239,25 +1230,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setTypographyState({ ...DEFAULT_STUDIO_TYPOGRAPHY });
   }, []);
 
-  const setProMode = useCallback((value: boolean) => {
-    setProModeState(value);
-    try {
-      window.localStorage.setItem("gamestudio_pro_mode", value ? "1" : "0");
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
-
   const setNotificationsEnabled = useCallback((value: boolean) => {
-    setNotificationsEnabledState(value);
-    try {
-      window.localStorage.setItem(
-        "gamestudio_notifications_enabled",
-        value ? "1" : "0",
-      );
-    } catch {
-      // ignore storage errors
-    }
+    writeNotificationsEnabled(value);
   }, []);
 
   const setSendShortcut = useCallback((mode: SendShortcutMode) => {
@@ -1675,6 +1649,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [studioPlugins, setStudioPlugins] = useState<StudioPluginRecord[]>(() =>
     createDefaultBuiltinPluginRecords(),
   );
+  const [studioPluginsLoaded, setStudioPluginsLoaded] = useState(false);
+  const legacyMarkdownPluginsMigratedRef = useRef(false);
   const studioSettingsJsonRef = useRef<string | null>(null);
   const applyStudioSettingsIfChanged = useCallback((next: StudioSettings) => {
     const serialized = JSON.stringify(next);
@@ -3204,6 +3180,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const res = await api.listStudioPlugins();
       if (Array.isArray(res?.plugins)) {
         setStudioPlugins(res.plugins);
+        setStudioPluginsLoaded(true);
       }
     } catch {
       // 保留当前已加载插件状态
@@ -3213,9 +3190,60 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setStudioPluginsSnapshot = useCallback(
     (plugins: StudioPluginRecord[]) => {
       setStudioPlugins(plugins);
+      setStudioPluginsLoaded(true);
     },
     [],
   );
+
+  // R7: 将服务端 studioPlugins 中的 markdown_renderer 启停态实时同步至内存注册表
+  useEffect(() => {
+    if (!studioPluginsLoaded) return;
+    const states = extractMarkdownPluginEnabledStates(studioPlugins);
+    defaultMarkdownPluginRegistry.syncExternalEnabledStates(states);
+  }, [studioPlugins, studioPluginsLoaded]);
+
+  // R7: 具备 governance_manage 权限且首次拉取完服务端插件后，一次性无损迁移旧 localStorage 覆盖项
+  const canManageStudioPlugins = checkUserPermission(user, "governance_manage");
+  useEffect(() => {
+    if (
+      authStatus !== "authenticated" ||
+      !canManageStudioPlugins ||
+      !studioPluginsLoaded ||
+      legacyMarkdownPluginsMigratedRef.current ||
+      studioPlugins.length === 0
+    ) {
+      return;
+    }
+    legacyMarkdownPluginsMigratedRef.current = true;
+    const patches = collectPendingLegacyMarkdownPluginMigrations(studioPlugins);
+    if (patches.length === 0) {
+      clearLegacyMarkdownPluginOverrides();
+      return;
+    }
+    if (typeof api.updateStudioPlugin !== "function") {
+      return;
+    }
+    void (async () => {
+      try {
+        await Promise.all(
+          patches.map(({ pluginId, enabled }) =>
+            api.updateStudioPlugin(pluginId, { enabled }),
+          ),
+        );
+        clearLegacyMarkdownPluginOverrides();
+        await refreshStudioPlugins();
+      } catch {
+        // 迁移失败时保留本地旧覆盖值，允许后续会话安全重试
+        legacyMarkdownPluginsMigratedRef.current = false;
+      }
+    })();
+  }, [
+    authStatus,
+    canManageStudioPlugins,
+    studioPluginsLoaded,
+    studioPlugins,
+    refreshStudioPlugins,
+  ]);
 
   const refreshSubscriptionUsage = useCallback((forceRefresh = false) => {
     if (!forceRefresh && subscriptionUsageInFlightRef.current) {
@@ -3608,6 +3636,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       hasConnectedOnceRef.current = false;
       startupResolvedRef.current = false;
       userNavigatedRef.current = false;
+      legacyMarkdownPluginsMigratedRef.current = false;
+      setStudioPluginsLoaded(false);
       wsClientRef.current?.disconnect();
       userRef.current = null;
       setUser(null);
@@ -3864,6 +3894,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           Array.isArray(pluginsRes.value?.plugins)
         ) {
           setStudioPlugins(pluginsRes.value.plugins);
+          setStudioPluginsLoaded(true);
         }
         if (
           overviewRes.status === "fulfilled" &&
@@ -5741,6 +5772,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRunnerTokens([]);
     setSkills([]);
     setSkillsLoaded(false);
+    setStudioPluginsLoaded(false);
+    legacyMarkdownPluginsMigratedRef.current = false;
     setReportedSubviewSignals({});
     setSidebarSeenState({});
     setSidebarSeenLoadedUserId(null);
@@ -6880,8 +6913,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       typography,
       setTypography,
       resetTypography,
-      proMode,
-      setProMode,
       notificationsEnabled,
       setNotificationsEnabled,
       sendShortcut,
@@ -7172,8 +7203,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       typography,
       setTypography,
       resetTypography,
-      proMode,
-      setProMode,
       notificationsEnabled,
       setNotificationsEnabled,
       sendShortcut,

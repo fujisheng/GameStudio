@@ -437,8 +437,10 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     await user.click(screen.getByTestId("mobile-me-settings-general"));
     expect(onOpenSettings).toHaveBeenCalledWith("general");
 
-    await user.click(screen.getByTestId("mobile-me-member-templates"));
-    expect(onOpenMemberTemplates).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("mobile-me-member-templates")).toBeNull();
+    expect(screen.queryByTestId("mobile-me-account-security")).toBeNull();
+    await user.click(screen.getByTestId("mobile-me-settings-templates"));
+    expect(onOpenSettings).toHaveBeenCalledWith("templates");
 
     expect(screen.getByTestId("mobile-me-page")).toHaveTextContent("v0.7.0");
     await user.click(screen.getByTestId("mobile-me-logout-btn"));

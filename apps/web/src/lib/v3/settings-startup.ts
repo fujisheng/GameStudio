@@ -10,8 +10,8 @@ export const STARTUP_PREFERENCE_OPTIONS: ReadonlyArray<{
 }> = [
   {
     value: "last_project_board",
-    label: "上次项目 · 项目看板",
-    hint: "默认回到上次打开项目的「项目看板」；项目失效时回退全局总览",
+    label: "上次项目 · 项目概览",
+    hint: "默认回到上次打开项目的概览视图；项目失效时回退全局总览",
   },
   {
     value: "global_overview",
