@@ -1049,4 +1049,35 @@ describe("GET /api/studio/overview", () => {
     expect(noLegacyRes.statusCode).toBe(200);
     expect(noLegacyRes.json().legacyInbox).toBeUndefined();
   });
+
+  it("P1-03 falls back directorSnippet to latest task_reports entry when no home digest exists", async () => {
+    const { server, adminToken, createProject } = await bootServer();
+
+    const project = await createProject({
+      name: "报告回退测试",
+      slug: "report-fallback",
+      description: "测试最新交付报告聚合",
+      engineType: "unity",
+    });
+
+    const now = Date.now();
+    server.db
+      .prepare(
+        `INSERT INTO task_reports (task_id, project_id, title, executive_summary, created_at, updated_at)
+         VALUES ('job-rep-old', ?, '旧报告标题', '旧摘要', ?, ?),
+                ('job-rep-new', ?, '敌人波次平衡验证', '波次节奏与伤害曲线通过实测', ?, ?)`,
+      )
+      .run(project.id, now - 60_000, now - 60_000, project.id, now - 5_000, now - 5_000);
+
+    const res = await server.app.inject({
+      method: "GET",
+      url: "/api/studio/overview",
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = StudioOverviewResponseSchema.parse(res.json());
+    const card = body.projects.find((c) => c.pulse.projectId === project.id)!;
+    expect(card.directorSnippet?.text).toContain("敌人波次平衡验证");
+    expect(card.directorSnippet?.at).toBe(now - 5_000);
+  });
 });

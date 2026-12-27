@@ -217,11 +217,24 @@
   opacity: 0.45;
 }
 
+html[data-theme="dark"] .gs-lifecycle-step-connector {
+  border-top-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 26%, transparent);
+}
+
+html[data-theme="dark"] .gs-lifecycle-step-connector[data-completed="true"] {
+  border-top-color: var(--foreground, var(--gs-text-secondary));
+  opacity: 0.6;
+}
+
 .gs-lifecycle-stepper[data-variant="inline"] {
-  height: 32px;
-  padding: 0;
+  min-height: 32px;
+  height: auto;
+  padding: 4px 0;
   background-color: transparent;
   border-bottom: 0;
+  overflow: visible;
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .gs-lifecycle-stepper[data-variant="inline"] .gs-lifecycle-step-connector {
@@ -426,6 +439,7 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
 .gs-work-detail-subtab {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   height: 28px;
   padding: 0 10px;
@@ -442,6 +456,19 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
   transition: background-color 110ms ease, color 110ms ease;
 }
 
+@media (max-width: 639px) {
+  .gs-work-detail-subbar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .gs-work-detail-subtab {
+    padding: 0 8px;
+    gap: 4px;
+    font-size: 12px;
+  }
+}
+
 .gs-work-detail-subtab:hover {
   background-color: var(--surface-hover, var(--gs-surface-hover));
   color: var(--foreground, var(--gs-text-strong));
@@ -456,6 +483,12 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
 
 .gs-work-detail-subtab[data-active="true"] .gs-work-detail-subtab-count {
   color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
+.gs-work-detail-subtab .gs-work-detail-subtab-count[data-tone="success"],
+.gs-work-detail-subtab[data-active="true"] .gs-work-detail-subtab-count[data-tone="success"] {
+  color: var(--success, var(--gs-success));
+  font-weight: 500;
 }
 
 .gs-work-detail-meta-grid {

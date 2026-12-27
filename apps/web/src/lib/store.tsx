@@ -276,6 +276,7 @@ import {
   type StandaloneWorkView,
   type WorkDetailTargetSubTab,
 } from "./v3/workspace-state";
+import { selectDocsWikiPath } from "./v3/docs-col2-store";
 import { setWorkCol2SelectedItemId, setWorkDetailSubTab } from "./v3/work-col2-store";
 
 export interface PendingWorkRouteTarget {
@@ -2353,8 +2354,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         },
       );
       clearWorkerSessionFocus();
+      const resolvedCenterPid =
+        projectId ??
+        (targetPid && targetPid !== "all"
+          ? targetPid
+          : (projectsRef.current[0]?.id ?? ""));
       if (projectId) {
         applySelectedProjectIdOnly(projectId);
+      }
+      if (resolvedCenterPid) {
+        selectDocsWikiPath(resolvedCenterPid, filePath);
       }
       setSelectedKnowledgePath(filePath);
       setKnowledgeMobilePane("reader");

@@ -577,7 +577,7 @@ export function ComposerPlusMenu({
         open={open}
         anchorRef={plusBtnRef}
         onClose={() => closeMenu(false)}
-        width={subview === "root" ? 236 : 288}
+        width={subview === "root" ? 276 : 296}
         maxHeight={340}
         align="start"
         role={subview === "root" || subview === "mode_radio" ? "menu" : "dialog"}

@@ -70,7 +70,7 @@ describe("Multica UI v2 Phase 0: OKLCH tokens, hairline, CJK typography & 10-ste
     expect(lightBlock).toContain("--brand: oklch(0.5608 0.1945 256.41)");
     expect(lightBlock).toContain("--success: oklch(0.485 0.15 145)");
     expect(lightBlock).toContain("--warning: oklch(0.495 0.145 72)");
-    expect(lightBlock).toContain("--status-in-progress: oklch(0.79 0.165 80)");
+    expect(lightBlock).toContain("--status-in-progress: oklch(0.61 0.165 65)");
     expect(lightBlock).toContain("--info: oklch(0.485 0.18 250)");
     expect(lightBlock).toContain("--destructive: oklch(0.515 0.22 27.325)");
     expect(lightBlock).toContain("--category: oklch(0.485 0.22 293)");
@@ -136,7 +136,7 @@ describe("Multica UI v2 Phase 0: OKLCH tokens, hairline, CJK typography & 10-ste
 
     expect(lightVars["--app-shell"]).toBe("oklch(0.952 0.002 286.375)");
     expect(lightVars["--page-canvas"]).toBe("oklch(0.992 0 0)");
-    expect(lightVars["--status-in-progress"]).toBe("oklch(0.79 0.165 80)");
+    expect(lightVars["--status-in-progress"]).toBe("oklch(0.61 0.165 65)");
     expect(darkVars["--app-shell"]).toBe("oklch(0.135 0.005 285.823)");
     expect(darkVars["--page-canvas"]).toBe("oklch(0.168 0.005 285.823)");
     expect(darkVars["--status-in-progress"]).toBe("oklch(0.79 0.145 78)");

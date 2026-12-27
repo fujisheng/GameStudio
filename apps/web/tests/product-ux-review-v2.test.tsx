@@ -845,14 +845,22 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     await user.click(await screen.findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
 
+    // P1-04: Col 2 expanded hides competing Col 3 filter trigger; collapsing Col 2 exposes it
     expect(within(capView).queryByTestId("cap-scope-filter-studio")).toBeNull();
-    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
+    expect(within(capView).queryByTestId("capabilities-filter-trigger")).toBeNull();
+    await user.click(screen.getByTestId("col2-cap-scope-toggle"));
+    expect(await screen.findByTestId("col2-cap-filter-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-cap-category-art")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-cap-category-config")).toBeNull();
+    await user.click(screen.getByTestId("sidebar-collapse-button"));
+    await user.click(await within(capView).findByTestId("capabilities-filter-trigger"));
     expect(within(capView).getByTestId("cap-category-filter-art")).toBeInTheDocument();
     expect(within(capView).queryByTestId("cap-category-filter-config")).toBeNull();
     expect(within(capView).queryByTestId("capability-doctor-strip")).toBeNull();
     expect(within(capView).getByTestId("capabilities-filter-trigger")).toBeInTheDocument();
     expect(within(capView).queryByTestId("capabilities-doctor-pill")).toBeNull();
     expect(within(capView).getByTestId("capabilities-header-more")).toBeInTheDocument();
+    await user.click(screen.getByTestId("col3-restore-col2-btn"));
 
     const card = await screen.findByTestId("col2-cap-item-gamestudio-ui-design");
     expect(within(card).getByText("GameStudio UI 设计与视觉规范")).toBeInTheDocument();

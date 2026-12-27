@@ -1143,9 +1143,14 @@ export function Col2RestoreTrigger({
   if (col2Open) return null;
   if (slotMode === "shell-fallback" && claimCtx?.hasInlineRestore) return null;
 
+  const cleanClassName = className
+    .split(/\s+/)
+    .filter((tok) => tok && tok !== "hidden" && tok !== "lg:inline-flex")
+    .join(" ");
+
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1.5 ${className}`.trim()}
+      className={`hidden lg:inline-flex shrink-0 items-center gap-1.5 ${cleanClassName}`.trim()}
     >
       <IconActionButton
         icon="panel-left-open"

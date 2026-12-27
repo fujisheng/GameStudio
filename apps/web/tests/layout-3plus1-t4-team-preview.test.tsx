@@ -474,7 +474,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     );
 
     const panel = screen.getByTestId("col2-team-panel");
-    expect(within(panel).getByText("团队与能力")).toBeInTheDocument();
+    expect(within(panel).getByText("团队与治理")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-add-member")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-skills-shortcut")).toBeInTheDocument();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
@@ -546,7 +546,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     expect(mockSetTeamSubView).toHaveBeenCalledWith("skills");
 
     const backBtn = await screen.findByTestId("col2-team-drill-back");
-    expect(backBtn).toHaveTextContent("团队与能力");
+    expect(backBtn).toHaveTextContent("团队与治理");
     expect(screen.queryByTestId("col2-cap-group-categories")).toBeNull();
     expect(screen.getByTestId("col2-cap-group-list")).toBeInTheDocument();
 

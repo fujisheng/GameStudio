@@ -257,6 +257,9 @@ export const DirectorDailyDigestSchema = z.object({
     })
     .default({ dailyBudgetUsd: null, ticketsDispatchedInWindow: 0 }),
   markdownSummary: z.string().default(""),
+  projectProgressPct: z.number().int().min(0).max(100).nullable().optional(),
+  totalWorkItemsCount: z.number().int().nonnegative().optional(),
+  doneWorkItemsCount: z.number().int().nonnegative().optional(),
 });
 export type DirectorDailyDigest = z.infer<typeof DirectorDailyDigestSchema>;
 

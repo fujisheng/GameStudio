@@ -154,7 +154,21 @@ export function SupervisorBriefCard({
   const inProgressCount = digest?.inProgressCount ?? 0;
   const riskCount = digest?.risksAndBlocked.length ?? 0;
   const totalForPct = completedCount + inProgressCount + effectiveNeedsYou.length + riskCount;
-  const progressPct = totalForPct > 0 ? Math.round((completedCount / totalForPct) * 100) : null;
+  const overviewCard =
+    v3?.overview?.projects.find((c) => c.pulse.projectId === projectId) ?? null;
+  const overviewProgressPct =
+    overviewCard?.milestone?.progressPct ??
+    (overviewCard && overviewCard.pulse.totalCount > 0
+      ? Math.round((overviewCard.pulse.doneCount / overviewCard.pulse.totalCount) * 100)
+      : null);
+  const progressPct =
+    typeof digest?.projectProgressPct === "number"
+      ? digest.projectProgressPct
+      : overviewProgressPct !== null
+        ? overviewProgressPct
+        : totalForPct > 0
+          ? Math.round((completedCount / totalForPct) * 100)
+          : null;
   const shortDateKey =
     digest && /^\d{4}-\d{2}-\d{2}$/.test(digest.dateKey)
       ? digest.dateKey.slice(5)

@@ -1178,10 +1178,13 @@ export function ProjectCapabilitiesView({
 
   const isEmptyProjectOnly =
     isProjectMode && scopeFilter === "project" && projectOnlyCount === 0;
+  const isCol2ExpandedHosted = isCol2HostedDesktop && col2Open !== false;
   const isCol2CollapsedHosted = isCol2HostedDesktop && col2Open === false;
   const showHeaderFilterTrigger =
-    !isEmptyProjectOnly && !isCol2CollapsedHosted;
-  const placeFilterInActions = isCol2HostedDesktop && showHeaderFilterTrigger;
+    !isEmptyProjectOnly && (!isCol2HostedDesktop || isCol2CollapsedHosted);
+  const placeFilterInActions = isCol2CollapsedHosted && !isEmptyProjectOnly;
+  const isDetailHeaderMode =
+    isCol2ExpandedHosted && Boolean(activeSkill) && !editorOpen;
 
   return (
     <div
@@ -1198,21 +1201,32 @@ export function ProjectCapabilitiesView({
       >
         <PageHeader
           testId="capabilities-page-header"
-          title={headerTitle}
+          breadcrumbParent={isDetailHeaderMode ? headerTitle : undefined}
+          title={
+            isDetailHeaderMode && activeSkill
+              ? resolveDisplaySkillTitle(activeSkill)
+              : headerTitle
+          }
           className="hidden lg:flex lg:flex-col"
           badge={
-            <span className="inline-flex items-center gap-1.5">
-              <StudioHelpTip
-                testId="capabilities-header-help"
-                title={headerTitle}
-                content={headerSubtitle}
-              />
-              <span className="shrink-0 text-[12px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {isProjectMode && scopeFilter === "project"
-                  ? `${projectOnlyCount}`
-                  : `${scopedSkills.length}`}
+            isDetailHeaderMode && activeSkill ? (
+              <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {activeSkill.slug}
               </span>
-            </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <StudioHelpTip
+                  testId="capabilities-header-help"
+                  title={headerTitle}
+                  content={headerSubtitle}
+                />
+                <span className="shrink-0 text-[12px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {isProjectMode && scopeFilter === "project"
+                    ? `${projectOnlyCount}`
+                    : `${scopedSkills.length}`}
+                </span>
+              </span>
+            )
           }
           tabs={
             !isEmptyProjectOnly && (!isCol2HostedDesktop || categoryFilter !== "all") ? (

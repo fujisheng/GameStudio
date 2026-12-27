@@ -418,7 +418,7 @@ export function TeamCol2Panel({
             className="inline-flex h-[24px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           >
             <StudioIcon name="arrow-left" size="xs" />
-            <span className="truncate">团队与能力</span>
+            <span className="truncate">团队与治理</span>
           </button>
         }
         filterSlot={
@@ -596,7 +596,7 @@ export function TeamCol2Panel({
   return (
     <ContextualMasterListShell
       testId="col2-team-panel"
-      title="团队与能力"
+      title="团队与治理"
       onCollapse={onCollapse}
       searchPlaceholder="搜索成员、能力或配置"
       searchValue={rootQuery}

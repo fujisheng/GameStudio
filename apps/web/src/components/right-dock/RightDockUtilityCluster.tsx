@@ -310,7 +310,7 @@ export function RightDockUtilityCluster({
     <div
       data-testid="right-dock-utility-cluster"
       data-slot-mode={slotMode}
-      className={`inline-flex shrink-0 items-center gap-1 ${className}`.trim()}
+      className={`hidden lg:inline-flex shrink-0 items-center gap-1 ${className}`.trim()}
     >
       {showDivider ? (
         <span aria-hidden="true" className="gs-header-utility-divider mx-1" />

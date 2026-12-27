@@ -829,7 +829,9 @@ export function GameCreatorStudioView() {
           >
             看效果{pendingApprovalCount > 0 ? ` (${pendingApprovalCount})` : ""}
           </Button>
-          <RightDockUtilityCluster showDivider />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
         </div>
       </header>
 

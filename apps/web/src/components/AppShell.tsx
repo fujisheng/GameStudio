@@ -1187,7 +1187,9 @@ export function AppShell() {
               loading={Boolean(v3?.overviewLoading)}
               onClick={() => void v3?.refreshOverview?.()}
             />
-            <RightDockUtilityCluster showDivider />
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
           </div>
         </header>
 
@@ -1364,7 +1366,9 @@ export function AppShell() {
             跨项目文档
           </h1>
         </div>
-        <RightDockUtilityCluster showDivider />
+        <div className="hidden lg:inline-flex items-center">
+          <RightDockUtilityCluster showDivider />
+        </div>
       </header>
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
         <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
@@ -1450,7 +1454,9 @@ export function AppShell() {
             跨项目游戏预览
           </h1>
         </div>
-        <RightDockUtilityCluster showDivider />
+        <div className="hidden lg:inline-flex items-center">
+          <RightDockUtilityCluster showDivider />
+        </div>
       </header>
       <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
         <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">

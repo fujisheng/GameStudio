@@ -1504,7 +1504,7 @@ export function buildThemeCssVariables(
         "--brand": "oklch(0.5608 0.1945 256.41)",
         "--success": "oklch(0.485 0.15 145)",
         "--warning": "oklch(0.495 0.145 72)",
-        "--status-in-progress": "oklch(0.79 0.165 80)",
+        "--status-in-progress": "oklch(0.61 0.165 65)",
         "--info": "oklch(0.485 0.18 250)",
         "--destructive": "oklch(0.515 0.22 27.325)",
         "--category": "oklch(0.485 0.22 293)",

@@ -978,11 +978,13 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
-    // (e) Project Capabilities: scope toggle does not duplicate "(+1)" or "(2)", doctor strip omits duplicate "(1/2 就绪)"
+    // (e) Project Capabilities: Col 2 hosts single filter trigger while open; collapsed Col 2 moves it to Col 3 header
     await user.click(within(sidebar).getByTestId("project-view-tab-team"));
     await user.click(await within(sidebar).findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
-    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
+    expect(within(capView).queryByTestId("capabilities-filter-trigger")).toBeNull();
+    await user.click(within(sidebar).getByTestId("sidebar-collapse-button"));
+    await user.click(await within(capView).findByTestId("capabilities-filter-trigger"));
     const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");
     expect(scopeToggle).toHaveTextContent("仅项目专属");
     expect(scopeToggle).not.toHaveTextContent("+1");
@@ -995,6 +997,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     await user.click(await screen.findByTestId("capabilities-doctor-menu-item"));
     const doctorStrip = await within(capView).findByTestId("capability-doctor-strip");
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
+    await user.click(screen.getByTestId("col3-restore-col2-btn"));
 
     // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
     await user.click(screen.getByTestId("account-menu-trigger"));

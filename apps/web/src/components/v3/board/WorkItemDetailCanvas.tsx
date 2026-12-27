@@ -224,7 +224,7 @@ function IsoDateField({
   const iso = toDateInput(value);
   const inputRef = useRef<HTMLInputElement | null>(null);
   return (
-    <div className="relative flex h-[28px] min-w-0 flex-1 items-center rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] tabular-nums">
+    <div className="relative flex h-[28px] min-w-[104px] flex-1 items-center rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] tabular-nums">
       <button
         type="button"
         onClick={() => {
@@ -1337,6 +1337,13 @@ export function WorkItemDetailCanvas({
       onSelect: () => void handleDispatchTicket(),
     },
     {
+      id: "bookmark",
+      label: isBookmarked ? "取消收藏" : "收藏工作项",
+      icon: "bookmark",
+      testId: "work-detail-menu-bookmark",
+      onSelect: () => toggleWorkItemBookmark(project.id, itemId),
+    },
+    {
       id: "copy-link",
       label: "复制工作项链接",
       icon: "link",
@@ -1619,7 +1626,7 @@ export function WorkItemDetailCanvas({
       <header
         data-testid="work-detail-header"
         data-v2-page-header="true"
-        className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
+        className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
@@ -1661,29 +1668,31 @@ export function WorkItemDetailCanvas({
             disabled={busy || !detail?.item}
             className={
               hasInlinePrimaryCta
-                ? "!border-0 !shadow-none bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                : undefined
+                ? "!border-0 !shadow-none px-2 sm:px-2.5 bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : "px-2 sm:px-2.5"
             }
             onClick={primaryWorkflowAction.onClick}
           >
             {primaryWorkflowAction.label}
           </Button>
-          <IconActionButton
-            icon="bookmark"
-            label={isBookmarked ? "取消收藏" : "收藏工作项"}
-            tooltip={isBookmarked ? "取消收藏" : "收藏工作项"}
-            testId="work-detail-bookmark-btn"
-            active={isBookmarked}
-            onClick={() => toggleWorkItemBookmark(project.id, itemId)}
-          />
-          <IconActionButton
-            icon={copiedLink ? "check" : "link"}
-            label={copiedLink ? "已复制链接" : "复制分享链接"}
-            tooltip={copiedLink ? "已复制链接" : "复制分享链接"}
-            testId="work-detail-share-btn"
-            active={copiedLink}
-            onClick={handleCopyLink}
-          />
+          <div className="hidden sm:inline-flex items-center gap-1">
+            <IconActionButton
+              icon="bookmark"
+              label={isBookmarked ? "取消收藏" : "收藏工作项"}
+              tooltip={isBookmarked ? "取消收藏" : "收藏工作项"}
+              testId="work-detail-bookmark-btn"
+              active={isBookmarked}
+              onClick={() => toggleWorkItemBookmark(project.id, itemId)}
+            />
+            <IconActionButton
+              icon={copiedLink ? "check" : "link"}
+              label={copiedLink ? "已复制链接" : "复制分享链接"}
+              tooltip={copiedLink ? "已复制链接" : "复制分享链接"}
+              testId="work-detail-share-btn"
+              active={copiedLink}
+              onClick={handleCopyLink}
+            />
+          </div>
           <IconActionButton
             ref={moreBtnRef}
             icon="more-horizontal"
@@ -1746,7 +1755,14 @@ export function WorkItemDetailCanvas({
                 <StudioIcon name={tab.icon} size="xs" strokeWidth={1.6} aria-hidden />
                 <span>{tab.label}</span>
                 {metaText ? (
-                  <span className="gs-work-detail-subtab-count font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span
+                    data-tone={
+                      tab.key === "report" && reportTone === "success"
+                        ? "success"
+                        : undefined
+                    }
+                    className="gs-work-detail-subtab-count font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                  >
                     {metaText}
                   </span>
                 ) : null}
@@ -1844,7 +1860,7 @@ export function WorkItemDetailCanvas({
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               ref={docScrollRef}
-              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-8"
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
             >
               <div
                 ref={docContentRef}
@@ -1952,15 +1968,17 @@ export function WorkItemDetailCanvas({
                           </Button>
                         </>
                       ) : null}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon="panel-right-open"
-                        testId="work-detail-open-report-dock"
-                        onClick={() => openReportInCol4(activeReportTaskId)}
-                      >
-                        在右栏对照
-                      </Button>
+                      <div className="hidden lg:inline-flex">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon="panel-right-open"
+                          testId="work-detail-open-report-dock"
+                          onClick={() => openReportInCol4(activeReportTaskId)}
+                        >
+                          在右栏对照
+                        </Button>
+                      </div>
                     </div>
                   </div>
 
@@ -2053,9 +2071,9 @@ export function WorkItemDetailCanvas({
                     <EmptyState
                       icon="clipboard-check"
                       title="暂未生成结构化报告"
-                      description="关联工单尚未提交完整任务报告，可点击「在右栏对照」查看运行摘要与日志。"
+                      description="关联工单尚未提交完整任务报告，可查看运行摘要与日志。"
                       primaryAction={{
-                        label: "在右栏对照",
+                        label: "查看运行日志",
                         icon: "panel-right-open",
                         onClick: () => openReportInCol4(activeReportTaskId),
                       }}
@@ -2114,7 +2132,7 @@ export function WorkItemDetailCanvas({
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={docScrollRef}
-            className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-8"
+            className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
           >
             <div
               ref={docContentRef}
@@ -2391,7 +2409,7 @@ export function WorkItemDetailCanvas({
                       ) : null}
                     </div>
                   </div>
-                  <div className="space-y-1">
+                  <div className="col-span-2 space-y-1 sm:col-span-1">
                     <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                       开始 / 截止
                     </div>
@@ -3235,19 +3253,21 @@ export function WorkItemDetailCanvas({
                           </span>
                         ) : null}
                       </button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        leadingIcon="panel-right-open"
-                        disabled={Boolean(diffManifest?.unavailableReason)}
-                        testId="work-detail-diff-open-dock"
-                        onClick={() => {
-                          const targetPath = selectedDiffPath ?? reconciledDiffFiles[0]!.path;
-                          openDiffInCol4(targetPath, diffTaskId);
-                        }}
-                      >
-                        在右栏对照变更
-                      </Button>
+                      <div className="hidden lg:inline-flex">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          leadingIcon="panel-right-open"
+                          disabled={Boolean(diffManifest?.unavailableReason)}
+                          testId="work-detail-diff-open-dock"
+                          onClick={() => {
+                            const targetPath = selectedDiffPath ?? reconciledDiffFiles[0]!.path;
+                            openDiffInCol4(targetPath, diffTaskId);
+                          }}
+                        >
+                          在右栏对照变更
+                        </Button>
+                      </div>
                     </div>
 
                     {diffSectionOpen ? (

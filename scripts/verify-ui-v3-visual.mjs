@@ -4566,7 +4566,7 @@ const DEMO_TOKENS = {
     "--brand": "oklch(0.5608 0.1945 256.41)",
     "--success": "oklch(0.485 0.15 145)",
     "--warning": "oklch(0.495 0.145 72)",
-    "--status-in-progress": "oklch(0.79 0.165 80)",
+    "--status-in-progress": "oklch(0.61 0.165 65)",
     "--destructive": "oklch(0.515 0.22 27.325)",
     "--gs-bg": "#efeff0", "--gs-rail": "#efeff0", "--gs-sidebar": "#f8f8f8", "--gs-surface": "#fcfcfc",
     "--gs-card": "#ffffff", "--gs-surface-elevated": "#ffffff", "--gs-surface-hover": "#f2f2f4",

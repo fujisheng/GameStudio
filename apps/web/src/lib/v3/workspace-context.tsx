@@ -534,6 +534,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const pendingWorkRouteTarget = studio?.pendingWorkRouteTarget ?? null;
   const clearPendingWorkRouteTarget = studio?.clearPendingWorkRouteTarget;
+  const studioSetCol2Open = studio?.setCol2Open;
+  const studioSetSelectedCreativePlanId = studio?.setSelectedCreativePlanId;
   const lastAppliedWorkRouteNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!pendingWorkRouteTarget) return;
@@ -541,6 +543,21 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     lastAppliedWorkRouteNonceRef.current = pendingWorkRouteTarget.nonce;
 
     const pid = pendingWorkRouteTarget.projectId;
+    const hasTasksDetailTarget = Boolean(
+      pendingWorkRouteTarget.workItemId ||
+        pendingWorkRouteTarget.standaloneReportId ||
+        pendingWorkRouteTarget.standaloneWorkView ||
+        pendingWorkRouteTarget.creativePlanId,
+    );
+    if (hasTasksDetailTarget) {
+      writeAllProjectsScope(false);
+      setIsAllProjectsScope(false);
+      setWorkEntryDomain("tasks");
+      if (col2AutoCollapsedForBoardRef.current) {
+        col2AutoCollapsedForBoardRef.current = false;
+        studioSetCol2Open?.(true);
+      }
+    }
     if (pendingWorkRouteTarget.workItemId) {
       setSelectedWorkItemId(pendingWorkRouteTarget.workItemId);
       setSelectedStandaloneReportId(null);
@@ -555,6 +572,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           );
         }
       }
+      if (pendingWorkRouteTarget.creativePlanId) {
+        studioSetSelectedCreativePlanId?.(pendingWorkRouteTarget.creativePlanId);
+      }
       if (pid) setWorkCol2SelectedItemId(pid, pendingWorkRouteTarget.workItemId);
     } else if (pendingWorkRouteTarget.standaloneReportId) {
       setSelectedWorkItemId(null);
@@ -565,10 +585,24 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setSelectedWorkItemId(null);
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView(pendingWorkRouteTarget.standaloneWorkView);
+      if (pendingWorkRouteTarget.creativePlanId) {
+        studioSetSelectedCreativePlanId?.(pendingWorkRouteTarget.creativePlanId);
+      }
+      if (pid) setWorkCol2SelectedItemId(pid, null);
+    } else if (pendingWorkRouteTarget.creativePlanId) {
+      setSelectedWorkItemId(null);
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView("creative_plan");
+      studioSetSelectedCreativePlanId?.(pendingWorkRouteTarget.creativePlanId);
       if (pid) setWorkCol2SelectedItemId(pid, null);
     }
     clearPendingWorkRouteTarget?.(pendingWorkRouteTarget.nonce);
-  }, [clearPendingWorkRouteTarget, pendingWorkRouteTarget]);
+  }, [
+    clearPendingWorkRouteTarget,
+    pendingWorkRouteTarget,
+    studioSetCol2Open,
+    studioSetSelectedCreativePlanId,
+  ]);
 
   const clearWorkDetailAndStandalone = useCallback(() => {
     setSelectedWorkItemId(null);
@@ -582,6 +616,13 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const openStandaloneReport = useCallback(
     (projectId: string, taskId: string) => {
       if (!projectId || !taskId) return;
+      writeAllProjectsScope(false);
+      setIsAllProjectsScope(false);
+      setWorkEntryDomain("tasks");
+      if (col2AutoCollapsedForBoardRef.current) {
+        col2AutoCollapsedForBoardRef.current = false;
+        studio?.setCol2Open?.(true);
+      }
       setSelectedWorkItemId(null);
       setStandaloneWorkView(null);
       setSelectedStandaloneReportId(taskId);
@@ -595,6 +636,13 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const openWorkRollup = useCallback(
     (projectId: string) => {
       if (!projectId) return;
+      writeAllProjectsScope(false);
+      setIsAllProjectsScope(false);
+      setWorkEntryDomain("tasks");
+      if (col2AutoCollapsedForBoardRef.current) {
+        col2AutoCollapsedForBoardRef.current = false;
+        studio?.setCol2Open?.(true);
+      }
       setSelectedWorkItemId(null);
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("rollup");
@@ -608,6 +656,13 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const openStandaloneCreativePlan = useCallback(
     (projectId: string, planId: string) => {
       if (!projectId || !planId) return;
+      writeAllProjectsScope(false);
+      setIsAllProjectsScope(false);
+      setWorkEntryDomain("tasks");
+      if (col2AutoCollapsedForBoardRef.current) {
+        col2AutoCollapsedForBoardRef.current = false;
+        studio?.setCol2Open?.(true);
+      }
       setSelectedWorkItemId(null);
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("creative_plan");

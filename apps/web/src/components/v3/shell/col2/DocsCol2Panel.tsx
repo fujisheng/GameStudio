@@ -152,6 +152,7 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     Partial<Record<PurifiedDocBucket, boolean>>
   >({});
   const [historicalExpanded, setHistoricalExpanded] = useState(false);
+  const lastAutoExpandedDocPathRef = useRef<string | null>(null);
 
   const bucketFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const { contextMenu, openContextMenu, closeContextMenu } =
@@ -356,6 +357,27 @@ export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
     );
     return matched ? resolvePurifiedDocBucket(matched) === "historical" : false;
   }, [docsState.wikiActivePath, knowledgeItems]);
+
+  useEffect(() => {
+    const activePath = docsState.wikiActivePath;
+    if (!activePath || !inWiki) return;
+    const selectionKey = `${activePath}:${docsState.wikiSelectionNonce}`;
+    if (lastAutoExpandedDocPathRef.current === selectionKey) return;
+    const matched = knowledgeItems.find(
+      (i) => i.path === activePath || i.path.endsWith(`/${activePath}`),
+    );
+    if (!matched) return;
+    const bucket = resolvePurifiedDocBucket(matched);
+    lastAutoExpandedDocPathRef.current = selectionKey;
+    if (bucket === "ledgers") return;
+    if (bucket === "historical") {
+      setHistoricalExpanded(true);
+      return;
+    }
+    setCollapsedBuckets((prev) =>
+      prev[bucket] ? { ...prev, [bucket]: false } : prev,
+    );
+  }, [docsState.wikiActivePath, docsState.wikiSelectionNonce, inWiki, knowledgeItems]);
 
   const showHistoricalExpanded =
     historicalExpanded ||

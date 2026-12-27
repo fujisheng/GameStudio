@@ -1119,58 +1119,39 @@ export function TurnBasedInboxView({
               · 已合并
             </span>
           ) : null}
-          <InlineMenu
-            align="start"
-            testId="inbox-filter-menu"
-            trigger={(tp) => (
-              <FilterTrigger
-                {...tp}
-                label={
-                  isCol2Open
-                    ? sortMode === "newest"
-                      ? "最新排序"
-                      : "按优先级"
-                    : `${activeCategoryShortLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`
-                }
-                active={isCol2Open ? sortMode !== "newest" : categoryFilter !== "all"}
-                testId="inbox-filter-trigger"
-              />
-            )}
-            items={
-              isCol2Open
-                ? [
-                    {
-                      id: "sort-newest",
-                      label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
-                      onSelect: () => setInboxSortMode("newest"),
-                    },
-                    {
-                      id: "sort-priority",
-                      label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
-                      onSelect: () => setInboxSortMode("priority"),
-                    },
-                  ]
-                : [
-                    ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
-                      id: `cat-${opt.id}`,
-                      label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
-                      testId: `inbox-category-${opt.id}`,
-                      onSelect: () => setInboxCategoryFilter(opt.id),
-                    })),
-                    {
-                      id: "sort-newest",
-                      label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
-                      dividerBefore: true,
-                      onSelect: () => setInboxSortMode("newest"),
-                    },
-                    {
-                      id: "sort-priority",
-                      label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
-                      onSelect: () => setInboxSortMode("priority"),
-                    },
-                  ]
-            }
-          />
+          {!isCol2Open ? (
+            <InlineMenu
+              align="start"
+              testId="inbox-filter-menu"
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label={`${activeCategoryShortLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`}
+                  active={categoryFilter !== "all"}
+                  testId="inbox-filter-trigger"
+                />
+              )}
+              items={[
+                ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
+                  id: `cat-${opt.id}`,
+                  label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
+                  testId: `inbox-category-${opt.id}`,
+                  onSelect: () => setInboxCategoryFilter(opt.id),
+                })),
+                {
+                  id: "sort-newest",
+                  label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
+                  dividerBefore: true,
+                  onSelect: () => setInboxSortMode("newest"),
+                },
+                {
+                  id: "sort-priority",
+                  label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
+                  onSelect: () => setInboxSortMode("priority"),
+                },
+              ]}
+            />
+          ) : null}
           <StudioHelpTip
             testId="triage-help-tip"
             title={UI_HELP_COPY.triage.title}

@@ -74,8 +74,8 @@ html[data-theme="dark"] {
 .gs-v5-rail-sep {
   width: 24px;
   height: var(--gs-ring-w, 1px);
-  margin-top: 6px;
-  margin-bottom: 6px;
+  margin-top: 4px;
+  margin-bottom: 4px;
   background-color: var(--sidebar-border, var(--gs-border));
   flex-shrink: 0;
 }

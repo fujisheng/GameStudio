@@ -965,7 +965,7 @@ export function PrimaryIconRail({
       <div
         data-testid="primary-rail-zone-a"
         className={`flex shrink-0 flex-col gap-1 ${
-          isExpanded ? "px-2 pt-2 pb-1.5" : "items-center px-1.5 pt-2 pb-1"
+          isExpanded ? "px-2 pt-1.5 pb-1" : "items-center px-1.5 pt-1.5 pb-1"
         }`}
       >
         <div className={isExpanded ? "w-full relative" : "relative"}>
@@ -1000,8 +1000,8 @@ export function PrimaryIconRail({
               onClick={() => setSwitcherOpen((prev) => !prev)}
               className={`gs-v5-rail-btn ${
                 isExpanded
-                  ? "w-full justify-start gap-2 px-1.5 h-[34px]"
-                  : "h-[34px] w-[34px] justify-center"
+                  ? "w-full justify-start gap-2 px-1.5 h-[32px]"
+                  : "h-[32px] w-[32px] justify-center"
               }`}
             >
               {isAllScope ? (
@@ -1059,7 +1059,7 @@ export function PrimaryIconRail({
             className={`gs-v5-rail-btn ${
               isExpanded
                 ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
+                : "h-[30px] w-[32px] justify-center"
             }`}
           >
             <StudioIcon name="search" size="md" strokeWidth={1.65} className="shrink-0" />
@@ -1083,7 +1083,7 @@ export function PrimaryIconRail({
       <nav
         data-testid="primary-rail-zone-b"
         aria-label="核心项目域"
-        className={`flex shrink-0 flex-col gap-[3px] ${
+        className={`flex shrink-0 flex-col gap-[2px] ${
           isExpanded ? "px-2" : "items-center px-1.5"
         }`}
       >
@@ -1120,8 +1120,8 @@ export function PrimaryIconRail({
                   onClick={() => handleSelectDomain(item.domain)}
                   className={`gs-v5-rail-btn ${
                     isExpanded
-                      ? "w-full justify-start gap-2 px-2 h-[32px]"
-                      : "h-[34px] w-[34px] justify-center"
+                      ? "w-full justify-start gap-2 px-2 h-[30px]"
+                      : "h-[32px] w-[34px] justify-center"
                   }`}
                 >
                   <StudioIcon
@@ -1170,7 +1170,7 @@ export function PrimaryIconRail({
       <div
         data-testid="primary-rail-zone-c"
         className={`flex shrink-0 flex-col gap-[2px] ${
-          isExpanded ? "px-2 pb-2" : "items-center px-1.5 pb-2"
+          isExpanded ? "px-2 pb-3" : "items-center px-1.5 pb-3"
         }`}
       >
         {renderRailTooltip(
@@ -1185,8 +1185,8 @@ export function PrimaryIconRail({
             onClick={handleToggleBrowser}
             className={`gs-v5-rail-btn ${
               isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
+                ? "w-full justify-start gap-2 px-2 h-[28px]"
+                : "h-[30px] w-[32px] justify-center"
             }`}
           >
             <StudioIcon name="globe" size="md" strokeWidth={browserActive ? 1.85 : 1.65} className="shrink-0" />
@@ -1224,8 +1224,8 @@ export function PrimaryIconRail({
             onClick={handleToggleTrace}
             className={`gs-v5-rail-btn ${
               isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
+                ? "w-full justify-start gap-2 px-2 h-[28px]"
+                : "h-[30px] w-[32px] justify-center"
             }`}
           >
             <StudioIcon name="activity" size="md" strokeWidth={traceActive ? 1.85 : 1.65} className="shrink-0" />
@@ -1263,8 +1263,8 @@ export function PrimaryIconRail({
             onClick={handleOpenNotifications}
             className={`gs-v5-rail-btn ${
               isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
+                ? "w-full justify-start gap-2 px-2 h-[28px]"
+                : "h-[30px] w-[32px] justify-center"
             }`}
           >
             <StudioIcon name="bell" size="md" strokeWidth={1.65} className="shrink-0" />
@@ -1300,8 +1300,8 @@ export function PrimaryIconRail({
             onClick={() => handleSelectDomain("settings")}
             className={`gs-v5-rail-btn ${
               isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
+                ? "w-full justify-start gap-2 px-2 h-[28px]"
+                : "h-[30px] w-[32px] justify-center"
             }`}
           >
             <StudioIcon
@@ -1367,12 +1367,12 @@ export function PrimaryIconRail({
                   aria-label={railToggleLabel}
                   title={`${railToggleLabel} (${railToggleShortcut})`}
                   onClick={toggleCol1Mode}
-                  className="gs-v5-rail-btn h-[28px] w-[32px] justify-center"
+                  className="gs-v5-rail-btn h-[26px] w-[32px] justify-center"
                 >
                   <StudioIcon name="panel-left-open" size="sm" strokeWidth={1.65} />
                 </button>,
               )}
-              <div ref={accountContainerRef} className="relative flex justify-center pt-0.5">
+              <div ref={accountContainerRef} className="relative flex justify-center overflow-visible">
                 {accountPopover}
                 <button
                   type="button"

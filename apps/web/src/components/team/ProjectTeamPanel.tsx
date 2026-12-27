@@ -329,9 +329,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
       <header
         data-testid="team-page-header"
         data-v3-title-row="true"
-        className="gs-v2-team-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4"
+        className="gs-v2-team-header min-h-[48px] lg:h-[48px] shrink-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 lg:py-0"
       >
-        <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
+        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto">
           <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
           <div className="flex shrink-0 items-center gap-1.5 min-w-0">
             {projectName ? (
@@ -354,7 +354,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             ) : studio?.col2Open !== false ? (
               <>
                 <span className="hidden lg:inline shrink-0 text-[13px] font-normal leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  团队与能力
+                  团队与治理
                 </span>
                 <span
                   aria-hidden="true"
@@ -474,7 +474,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               <span>邀请成员</span>
             </button>
           ) : null}
-          <RightDockUtilityCluster showDivider />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
         </div>
       </header>
 

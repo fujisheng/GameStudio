@@ -427,6 +427,7 @@ export function ExecutionTraceNetworkView({
         width: 300,
         height: 168,
         maxCols: 1,
+        nodeWidth: NODE_W,
       };
     }
 
@@ -486,9 +487,11 @@ export function ExecutionTraceNetworkView({
       1,
       ...sortedLayers.map((layer) => byLayer.get(layer)?.length ?? 0),
     );
+    const effectiveNodeW = maxCols >= 2 ? 172 : NODE_W;
+    const effectiveColGap = maxCols >= 2 ? 18 : COL_GAP;
     const width = Math.max(
       300,
-      PAD * 2 + maxCols * NODE_W + Math.max(0, maxCols - 1) * COL_GAP,
+      PAD * 2 + maxCols * effectiveNodeW + Math.max(0, maxCols - 1) * effectiveColGap,
     );
     const height = Math.max(
       188,
@@ -501,21 +504,21 @@ export function ExecutionTraceNetworkView({
     sortedLayers.forEach((layer, layerIdx) => {
       const layerNodes = byLayer.get(layer) ?? [];
       const rowContentWidth =
-        layerNodes.length * NODE_W + Math.max(0, layerNodes.length - 1) * COL_GAP;
+        layerNodes.length * effectiveNodeW + Math.max(0, layerNodes.length - 1) * effectiveColGap;
       const startX = Math.max(PAD, Math.round((width - rowContentWidth) / 2));
       const y = PAD + layerIdx * (NODE_H + ROW_GAP);
 
       layerNodes.forEach((node, colIdx) => {
         positions.set(node.id, {
           node,
-          x: startX + colIdx * (NODE_W + COL_GAP),
+          x: startX + colIdx * (effectiveNodeW + effectiveColGap),
           y,
           layer: layerIdx,
         });
       });
     });
 
-    return { positions, width, height, maxCols };
+    return { positions, width, height, maxCols, nodeWidth: effectiveNodeW };
   }, [effectiveTrace?.nodes]);
 
   const edgeRenderItems = useMemo(() => {
@@ -550,9 +553,9 @@ export function ExecutionTraceNetworkView({
         const fromPos = layout.positions.get(edge.fromNodeId)!;
         const toPos = layout.positions.get(edge.toNodeId)!;
 
-        const fromCx = fromPos.x + NODE_W / 2;
+        const fromCx = fromPos.x + layout.nodeWidth / 2;
         const fromCy = fromPos.y + NODE_H / 2;
-        const toCx = toPos.x + NODE_W / 2;
+        const toCx = toPos.x + layout.nodeWidth / 2;
         const toCy = toPos.y + NODE_H / 2;
 
         let x1 = fromCx;
@@ -569,11 +572,11 @@ export function ExecutionTraceNetworkView({
             y2 = toPos.y + NODE_H;
           }
         } else if (toPos.x >= fromPos.x) {
-          x1 = fromPos.x + NODE_W;
+          x1 = fromPos.x + layout.nodeWidth;
           x2 = toPos.x;
         } else {
           x1 = fromPos.x;
-          x2 = toPos.x + NODE_W;
+          x2 = toPos.x + layout.nodeWidth;
         }
 
         const dx = x2 - x1;
@@ -1013,22 +1016,14 @@ export function ExecutionTraceNetworkView({
         {graphView === "svg" ? (
           <div
             data-testid="trace-collaboration-network"
-            className={`gs-trace-canvas rounded-[10px] gs-ring-hairline p-2.5 space-y-2.5 ${
-              layout.maxCols <= 1 ? "overflow-x-hidden" : "overflow-x-auto"
-            }`}
+            className="gs-trace-canvas rounded-[10px] gs-ring-hairline p-2.5 space-y-2.5 overflow-hidden"
           >
             <svg
               role="img"
               aria-label="总控与子代理协作关系网"
-              {...(layout.maxCols > 1
-                ? { width: layout.width, height: layout.height }
-                : {})}
               viewBox={`0 0 ${layout.width} ${layout.height}`}
-              className={
-                layout.maxCols <= 1
-                  ? "block w-full max-w-full h-auto"
-                  : "block min-w-full"
-              }
+              preserveAspectRatio="xMidYMin meet"
+              className="block w-full max-w-full h-auto"
             >
               <defs>
                 <marker
@@ -1138,9 +1133,9 @@ export function ExecutionTraceNetworkView({
                     const fromPos = ordered[0]!;
                     const toPos = ordered[1]!;
                     const sameLayer = Math.abs(toPos.y - fromPos.y) < NODE_H * 0.5;
-                    const x1 = sameLayer ? fromPos.x + NODE_W : fromPos.x + NODE_W / 2;
+                    const x1 = sameLayer ? fromPos.x + layout.nodeWidth : fromPos.x + layout.nodeWidth / 2;
                     const y1 = sameLayer ? fromPos.y + NODE_H / 2 : fromPos.y + NODE_H;
-                    const x2 = sameLayer ? toPos.x : toPos.x + NODE_W / 2;
+                    const x2 = sameLayer ? toPos.x : toPos.x + layout.nodeWidth / 2;
                     const y2 = sameLayer ? toPos.y + NODE_H / 2 : toPos.y;
                     const midX = (x1 + x2) / 2;
                     const midY = (y1 + y2) / 2;
@@ -1232,7 +1227,7 @@ export function ExecutionTraceNetworkView({
                     <rect
                       x={x}
                       y={y}
-                      width={NODE_W}
+                      width={layout.nodeWidth}
                       height={NODE_H}
                       rx={13}
                       fill={
@@ -1256,7 +1251,7 @@ export function ExecutionTraceNetworkView({
                       fontSize={11}
                       fontWeight={600}
                     >
-                      {truncateLabel(titleLine, 14)}
+                      {truncateLabel(titleLine, layout.maxCols >= 2 ? 12 : 14)}
                     </text>
                     <text
                       x={x + 12}
@@ -1265,7 +1260,7 @@ export function ExecutionTraceNetworkView({
                       fontSize={11}
                       fontFamily="var(--gs-font-mono)"
                     >
-                      {truncateLabel(runtimeLine, 21)}
+                      {truncateLabel(runtimeLine, layout.maxCols >= 2 ? 18 : 21)}
                     </text>
                     <text
                       x={x + 12}
@@ -1273,7 +1268,7 @@ export function ExecutionTraceNetworkView({
                       fill="var(--gs-text-muted)"
                       fontSize={11}
                     >
-                      {truncateLabel(metaLine, 20)}
+                      {truncateLabel(metaLine, layout.maxCols >= 2 ? 17 : 20)}
                     </text>
                   </g>
                 );

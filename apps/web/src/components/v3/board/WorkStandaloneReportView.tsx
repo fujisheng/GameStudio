@@ -608,7 +608,9 @@ export function WorkStandaloneReportView({
                 />
               </>
             ) : null}
-            <RightDockUtilityCluster showDivider className="ml-0.5" />
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider className="ml-0.5" />
+            </div>
           </div>
         </header>
 
@@ -797,7 +799,9 @@ export function WorkStandaloneReportView({
               项目交付汇总
             </h1>
           </div>
-          <RightDockUtilityCluster showDivider />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
@@ -1092,7 +1096,9 @@ export function WorkStandaloneReportView({
             {creativePlan?.title ?? "加载草案…"}
           </h1>
         </div>
-        <RightDockUtilityCluster showDivider />
+        <div className="hidden lg:inline-flex items-center">
+          <RightDockUtilityCluster showDivider />
+        </div>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">

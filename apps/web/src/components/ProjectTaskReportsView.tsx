@@ -2097,7 +2097,11 @@ export function ProjectTaskReportsView({
               onClick={() => void loadReports({ showLoading: true })}
             />
           )}
-          {hasRightDockUtilityCluster && <RightDockUtilityCluster showDivider />}
+          {hasRightDockUtilityCluster && (
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
+          )}
         </div>
       </header>
 

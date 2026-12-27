@@ -656,6 +656,42 @@ export class StudioOverviewService {
       }
     }
 
+    // 3.5 Latest structured task report per project as fallback when no home digest message exists
+    const latestReportSnippetByProject = new Map<string, StudioOverviewDirectorSnippet>();
+    try {
+      const reportRows = this.ctx.db
+        .prepare(
+          `SELECT project_id, title, executive_summary, updated_at
+           FROM task_reports
+           WHERE project_id IN (${placeholders})
+           ORDER BY updated_at DESC, rowid DESC`,
+        )
+        .all(...visibleProjectIds) as Array<{
+          project_id: string;
+          title: string | null;
+          executive_summary: string | null;
+          updated_at: number;
+        }>;
+      for (const r of reportRows) {
+        if (latestReportSnippetByProject.has(r.project_id)) continue;
+        const title = nonEmptyString(r.title);
+        const summary = nonEmptyString(r.executive_summary);
+        const text = title
+          ? summary && !summary.startsWith(title)
+            ? `${title} · ${summary}`
+            : title
+          : summary;
+        if (text) {
+          latestReportSnippetByProject.set(r.project_id, {
+            text: truncateText(text),
+            at: r.updated_at,
+          });
+        }
+      }
+    } catch {
+      // stripped schemas without task_reports
+    }
+
     // 4. Running bot turns (batched)
     const runningTurnRows = this.ctx.db
       .prepare(
@@ -898,11 +934,12 @@ export class StudioOverviewService {
 
       const homeSnippet = digestSnippetByProject.get(project.id) ?? null;
       const fallbackDigest = nonEmptyString(basePulse.latestDigest);
+      const latestReportSnippet = latestReportSnippetByProject.get(project.id) ?? null;
       const directorSnippet: StudioOverviewDirectorSnippet | null =
         homeSnippet ??
         (fallbackDigest
           ? { text: truncateText(fallbackDigest), at: basePulse.updatedAt }
-          : null);
+          : latestReportSnippet);
 
       const spendEntry = spendByProject.get(project.id);
       const todaySpendUsd =
