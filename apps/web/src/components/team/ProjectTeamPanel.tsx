@@ -12,6 +12,7 @@ import {
 } from "../../lib/org-labels";
 import { useOptionalRightDockActions } from "../../lib/right-dock";
 import { useOptionalStudio } from "../../lib/store";
+import { bumpDocsDataVersion } from "../../lib/v3/docs-col2-store";
 import {
   setTeamCol2PendingProposals,
   useTeamCol2State,
@@ -841,6 +842,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
               onRefresh={loadStructureAudit}
               onApplied={async (nextAudit) => {
                 setStructureAudit(nextAudit);
+                bumpDocsDataVersion(projectId);
               }}
               embedded
               closeLabel={null}

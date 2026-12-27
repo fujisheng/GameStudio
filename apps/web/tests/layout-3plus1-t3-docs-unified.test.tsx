@@ -1,12 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExplorePlan } from "@gamestudio/protocol";
+import { useRef } from "react";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { WikiFilterPopover } from "../src/components/WikiFilterPopover";
 import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import {
   api,
@@ -19,13 +21,13 @@ import {
   getDocsCol2Snapshot,
   markDocsCol2Mounted,
   resetDocsCol2StoreForTest,
-  selectDocsReportTarget,
+  resetDocsFilters,
   selectDocsWikiPath,
+  setDocsBucketFilter,
   setDocsSearchQuery,
   setDocsSort,
-  setDocsTypeFilter,
 } from "../src/lib/v3/docs-col2-store";
-import type { DocsSegmentV5 } from "../src/lib/v3/workspace-context";
+import { DEFAULT_WIKI_FILTERS } from "../src/lib/wiki-filters";
 
 const mockOpenRightDockPane = vi.fn();
 const mockOpenReportFileDiff = vi.fn();
@@ -36,7 +38,6 @@ const mockOpenProjectView = vi.fn();
 const mockSetSelectedTaskReportId = vi.fn();
 const mockSetSelectedCreativePlanId = vi.fn();
 const mockSetSelectedKnowledgePath = vi.fn();
-const mockSetDocsSegment = vi.fn();
 
 const mockStudioState = {
   selectedTaskReportId: null as string | null,
@@ -74,21 +75,9 @@ const mockStudioState = {
   stageQuoteToProjectChat: vi.fn(),
 };
 
-let mockDocsSegment: DocsSegmentV5 = "all";
-
 vi.mock("../src/lib/store", () => ({
   useStudio: () => mockStudioState,
   useOptionalStudio: () => mockStudioState,
-}));
-
-vi.mock("../src/lib/v3/workspace-context", () => ({
-  useOptionalWorkspaceV3: () => ({
-    docsSegment: mockDocsSegment,
-    setDocsSegment: (next: DocsSegmentV5) => {
-      mockDocsSegment = next;
-      mockSetDocsSegment(next);
-    },
-  }),
 }));
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -218,8 +207,8 @@ function makeCreativePlan(): ExplorePlan {
 function makeWikiListing(): ProjectKnowledgeListing {
   return {
     workspaceRoot: "/mock/docs-t3",
-    counts: { all: 5, design: 2, tech: 1, art: 1, qa: 0, general: 1 },
-    lifecycleCounts: { canonical: 4, draft: 0, superseded: 1, archived: 0 },
+    counts: { all: 7, design: 2, tech: 1, art: 2, qa: 0, general: 2 },
+    lifecycleCounts: { canonical: 6, draft: 0, superseded: 1, archived: 0 },
     items: [
       {
         path: "docs/_ledger/CONSTRAINTS.md",
@@ -261,6 +250,34 @@ function makeWikiListing(): ProjectKnowledgeListing {
         sizeBytes: 1100,
         updatedAt: NOW - 2000,
         excerpt: "确定性同步",
+        isLedger: false,
+      },
+      {
+        path: "DESIGN.md",
+        name: "DESIGN.md",
+        title: "视觉设计合约 DESIGN.md",
+        category: "art",
+        docType: "design_system",
+        docStatus: "canonical",
+        sourceGroup: "root",
+        kind: "markdown",
+        sizeBytes: 1800,
+        updatedAt: NOW - 2500,
+        excerpt: "色彩与排版合约",
+        isLedger: false,
+      },
+      {
+        path: "AGENTS.md",
+        name: "AGENTS.md",
+        title: "项目开发规范",
+        category: "general",
+        docType: "baseline",
+        docStatus: "canonical",
+        sourceGroup: "root",
+        kind: "markdown",
+        sizeBytes: 1400,
+        updatedAt: NOW - 2200,
+        excerpt: "研发硬约束",
         isLedger: false,
       },
       {
@@ -332,9 +349,8 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     resetDocsCol2StoreForTest();
-    mockDocsSegment = "all";
     mockStudioState.activeTab = "chat";
-    mockStudioState.projectViewMode = "reports";
+    mockStudioState.projectViewMode = "knowledge";
     mockStudioState.selectedTaskReportId = null;
     mockStudioState.selectedCreativePlanId = null;
     mockStudioState.selectedKnowledgePath = null;
@@ -424,29 +440,35 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     vi.restoreAllMocks();
   });
 
-  it("1. docs-col2-store preserves referential snapshot stability, per-project isolation, nonces, and mount ref-count", () => {
+  it("1. docs-col2-store preserves referential snapshot stability, per-project isolation, recommended sort, nonces, and mount ref-count", () => {
     const snapA1 = getDocsCol2Snapshot("proj-a");
     const snapA2 = getDocsCol2Snapshot("proj-a");
     expect(snapA1).toBe(snapA2);
+    expect(snapA1.docsBucketFilter).toBe("active");
+    expect(snapA1.docsSort).toBe("recommended");
 
     setDocsSearchQuery("proj-a", "连招");
-    setDocsTypeFilter("proj-a", "reports");
+    setDocsBucketFilter("proj-a", "art");
     setDocsSort("proj-a", "title_asc");
-    selectDocsReportTarget("proj-a", { kind: "task", taskId: "t1" });
     selectDocsWikiPath("proj-a", "docs/design/combat-core.md");
     bumpDocsDataVersion("proj-a");
 
     const snapAAfter = getDocsCol2Snapshot("proj-a");
     const snapB = getDocsCol2Snapshot("proj-b");
     expect(snapAAfter.searchQuery).toBe("连招");
-    expect(snapAAfter.docsTypeFilter).toBe("reports");
+    expect(snapAAfter.docsBucketFilter).toBe("art");
     expect(snapAAfter.docsSort).toBe("title_asc");
-    expect(snapAAfter.reportsSelectionNonce).toBe(1);
     expect(snapAAfter.wikiSelectionNonce).toBe(1);
     expect(snapAAfter.dataVersion).toBe(1);
     expect(snapB.searchQuery).toBe("");
-    expect(snapB.docsTypeFilter).toBe("all");
-    expect(snapB.reportsSelectionNonce).toBe(0);
+    expect(snapB.docsBucketFilter).toBe("active");
+    expect(snapB.docsSort).toBe("recommended");
+    expect(snapB.wikiSelectionNonce).toBe(0);
+
+    resetDocsFilters("proj-a");
+    expect(getDocsCol2Snapshot("proj-a").docsBucketFilter).toBe("active");
+    expect(getDocsCol2Snapshot("proj-a").docsSort).toBe("recommended");
+    expect(getDocsCol2Snapshot("proj-a").searchQuery).toBe("");
 
     const dispose1 = markDocsCol2Mounted();
     const dispose2 = markDocsCol2Mounted();
@@ -454,7 +476,7 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     dispose2();
   });
 
-  it("2. DocsCol2Panel renders header icons, filter/sort/segment controls, all 5 groups, collapsible Wiki dirs without tree lines, and archive governance dialog", async () => {
+  it("2. DocsCol2Panel renders purified 5+1 semantic groups, zero reports/rollup/creative/archives, single dropdown, recommended sort cycle, and shield-check governance dialog", async () => {
     const user = userEvent.setup();
     const promoteSpy = vi
       .spyOn(api, "updateKnowledgeDocAdmission")
@@ -470,40 +492,38 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     const panel = await screen.findByTestId("col2-docs-panel");
     expect(within(panel).getByText("文档")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-docs-add-btn")).toBeInTheDocument();
-    expect(within(panel).getByTestId("col2-docs-advanced-filter-btn")).toBeInTheDocument();
+    expect(within(panel).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
 
-    // All 5 groups exist
+    // No dual-layer [sliders] button or task report / rollup / creative / archive groups
+    expect(within(panel).queryByTestId("col2-docs-advanced-filter-btn")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-group-reports")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-group-creative")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-group-archives")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-report-item")).toBeNull();
+    expect(within(panel).queryByTestId("project-view-tab-reports")).toBeNull();
+
+    // All 5 active semantic buckets exist, and root DESIGN.md lands in 美术与视觉风格
     const ledgers = await within(panel).findByTestId("col2-docs-group-ledgers");
     expect(within(ledgers).getByTestId("col2-docs-ledger-CONSTRAINTS.md")).toBeInTheDocument();
     expect(within(ledgers).getByTestId("col2-docs-ledger-REPO_MAP.md")).toBeInTheDocument();
     expect(within(ledgers).getByTestId("col2-docs-ledger-STATE_DIGEST.md")).toBeInTheDocument();
+    expect(within(ledgers).getByTestId("col2-ledgers-refresh-btn")).toBeInTheDocument();
 
-    const reportsGroup = await within(panel).findByTestId("col2-docs-group-reports");
-    const reportRow = await within(reportsGroup).findByTestId("col2-docs-report-item");
-    expect(reportRow).toHaveTextContent("核心战斗连招与受击反馈里程碑验收报告");
-    expect(reportRow).toHaveTextContent("QA 盲审员");
-    expect(reportRow).toHaveTextContent("有条件");
-    expect(within(reportRow).getByTestId("col2-docs-report-ann-count")).toHaveTextContent("3");
+    expect(await within(panel).findByTestId("col2-docs-group-standards")).toHaveTextContent("硬约束与规范");
+    expect(await within(panel).findByTestId("col2-docs-group-architecture")).toHaveTextContent("架构设计");
+    const artGroup = await within(panel).findByTestId("col2-docs-group-art");
+    expect(artGroup).toHaveTextContent("美术与视觉风格");
+    expect(within(artGroup).getByText("视觉设计合约 DESIGN.md")).toBeInTheDocument();
+    expect(await within(panel).findByTestId("col2-docs-group-design")).toHaveTextContent("玩法与策划文档");
 
-    // ExplorePlan separated cleanly into 汇总与创意报告
-    const creativeGroup = await within(panel).findByTestId("col2-docs-group-creative");
-    expect(within(creativeGroup).getByTestId("project-view-tab-reports")).toBeInTheDocument();
-    expect(await within(creativeGroup).findByTestId("col2-docs-creative-item-plan-rogue-1")).toBeInTheDocument();
+    // 6th group (Historical) defaults to collapsed
+    const histToggle = await within(panel).findByTestId("col2-docs-wiki-historical-toggle");
+    expect(histToggle).toHaveAttribute("aria-expanded", "false");
 
-    // Project Wiki collapsible directories (zero vertical tree lines)
-    const wikiGroup = await within(panel).findByTestId("col2-docs-group-wiki");
-    expect(within(wikiGroup).getByTestId("project-view-tab-kb")).toBeInTheDocument();
-    const designDirBtn = await within(wikiGroup).findByTestId("col2-docs-wiki-dir-docs/design");
-    expect(designDirBtn).toHaveAttribute("aria-expanded", "true");
-    await user.click(designDirBtn);
-    expect(designDirBtn).toHaveAttribute("aria-expanded", "false");
-    await user.click(designDirBtn);
-    expect(designDirBtn).toHaveAttribute("aria-expanded", "true");
-
-    // Archive group header hosts shield-check governance toggle
-    const archiveGroup = await within(panel).findByTestId("col2-docs-group-archives");
-    const govToggle = within(archiveGroup).getByTestId("wiki-governance-toggle");
+    // Slot 1 [shield-check] hosts governance dialog with amber dot for excluded items
+    const govToggle = within(panel).getByTestId("wiki-governance-toggle");
+    expect(govToggle.querySelector('[data-dot-tone="warning"]')).not.toBeNull();
     await user.click(govToggle);
     const govPanel = await screen.findByTestId("wiki-governance-panel");
     expect(govPanel).toHaveTextContent("Sprint 01 过程记录");
@@ -516,27 +536,28 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       );
     });
 
-    // Sort cycles 最近更新 -> 最早更新 -> 标题 A-Z
+    // Sort cycles 推荐排序 -> 最近更新 -> 标题 A-Z -> 推荐排序
     const sortBtn = within(panel).getByTestId("col2-docs-sort-toggle");
+    expect(sortBtn).toHaveTextContent("推荐排序");
+    await user.click(sortBtn);
     expect(sortBtn).toHaveTextContent("最近更新");
     await user.click(sortBtn);
-    expect(sortBtn).toHaveTextContent("最早更新");
-    await user.click(sortBtn);
     expect(sortBtn).toHaveTextContent("标题 A-Z");
+    await user.click(sortBtn);
+    expect(sortBtn).toHaveTextContent("推荐排序");
 
-    // Unified borderless type filter menu (全部 / Wiki / 任务报告 / 三账本)
+    // Single dropdown contains all 7 purified filter options
     await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    expect(await screen.findByTestId("col2-docs-filter-opt-all")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-docs-filter-opt-wiki")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-docs-filter-opt-reports")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-docs-filter-opt-ledgers")).toBeInTheDocument();
+    for (const opt of ["active", "ledgers", "standards", "architecture", "art", "design", "all"]) {
+      expect(await screen.findByTestId(`col2-docs-filter-opt-${opt}`)).toBeInTheDocument();
+    }
     await user.click(screen.getByTestId("col2-docs-filter-opt-ledgers"));
-    expect(within(panel).queryByTestId("col2-docs-group-reports")).toBeNull();
+    expect(within(panel).queryByTestId("col2-docs-group-architecture")).toBeNull();
     expect(within(panel).getByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
 
-    // Reset filter & verify `/` search filters across groups
+    // Reset filter & verify `/` search filters across purified buckets
     await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-all"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-active"));
     const searchInput = within(panel).getByTestId("col2-search-input");
     await user.type(searchInput, "帧同步");
     await waitFor(() => {
@@ -544,68 +565,20 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       expect(visibleWiki).toHaveLength(1);
       expect(visibleWiki[0]).toHaveAttribute("data-path", "docs/tech/net-sync.md");
     });
-    expect(within(panel).queryByTestId("col2-docs-report-item")).toBeNull();
 
-    // Single consolidated borderless filter row (no duplicate col2-docs-seg-* bar)
+    // No duplicate segment switcher bar
     expect(within(panel).queryByTestId("col2-docs-seg-all")).toBeNull();
     expect(within(panel).queryByTestId("col2-docs-seg-wiki")).toBeNull();
     expect(within(panel).queryByTestId("col2-docs-seg-reports")).toBeNull();
-
-    // Switching via the single dropdown syncs with workspace docsSegment
-    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-wiki"));
-    expect(mockSetDocsSegment).toHaveBeenCalledWith("wiki");
-    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-reports"));
-    expect(mockSetDocsSegment).toHaveBeenCalledWith("reports");
   });
 
-  it("3. desktop Reports + Wiki have zero nested asides, preserve RightDock C4 openings, editorial toolbar, 403 delete guard, and omit structure trigger", async () => {
+  it("3. desktop Wiki converges PageHeader (#4 P0), moves download into ⋯ menu, deduplicates + New when Col 2 mounted, and replaces disabled lock button with meta hint", async () => {
     const user = userEvent.setup();
     vi.spyOn(api, "deleteProjectKnowledgeFile").mockRejectedValue(
       new Error("403 PROTECTED_LEDGER_FILE"),
     );
 
-    const { rerender } = render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-docs-t3" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-docs-t3" projectName="T3Demo" />
-      </div>,
-    );
-
-    const reportsView = await screen.findByTestId("project-task-reports-view");
-    expect(reportsView.querySelector("aside")).toBeNull();
-
-    // Clicking Col 2 report switches Col 3 without opening RightDock
-    await user.click(await screen.findByTestId("col2-docs-report-item"));
-    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
-
-    // #3 P0: edit & download moved into ⋯ menu, diff stays in header
-    expect(screen.queryByTestId("reports-header-edit-btn")).toBeNull();
-    expect(screen.queryByTestId("reports-header-download-btn")).toBeNull();
-    expect(await screen.findByTestId("reports-header-open-diff-btn")).toBeInTheDocument();
-    await user.click(screen.getByTestId("reports-header-more-btn"));
-    const moreMenu = await screen.findByTestId("reports-header-more-menu");
-    expect(moreMenu.textContent).toContain("编辑");
-    expect(moreMenu.textContent).toContain("导出");
-    fireEvent.keyDown(window, { key: "Escape" });
-
-    // Clicking [file-diff] opens RightDock file_diff
-    await user.click(screen.getByTestId("reports-header-open-diff-btn"));
-    expect(mockOpenReportFileDiff).toHaveBeenCalledWith(
-      "tkt-combat-m2",
-      "apps/web/src/components/ProjectTaskReportsView.tsx",
-      "proj-docs-t3",
-    );
-
-    // Desktop left annotations drawer opens outside any <aside>
-    await user.click(screen.getByTestId("task-report-annotations-toggle"));
-    const annDrawer = await screen.findByTestId("task-report-annotations-sidebar");
-    expect(annDrawer.closest("aside")).toBeNull();
-
-    // Switch to Wiki on desktop
-    mockStudioState.projectViewMode = "knowledge";
-    rerender(
+    render(
       <div className="flex">
         <DocsCol2Panel projectId="proj-docs-t3" project={null} onCollapse={vi.fn()} />
         <ProjectKnowledgeBaseView projectId="proj-docs-t3" projectName="T3Demo" />
@@ -613,14 +586,20 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     );
 
     const wikiView = await screen.findByTestId("project-knowledge-base-view");
+    const header = await screen.findByTestId("wiki-page-header");
     expect(wikiView.querySelector("aside")).toBeNull();
-    expect(await screen.findByTestId("kb-download-doc-btn")).toBeInTheDocument();
 
-    // Selecting ledger disables lock/delete guard
+    // #4 P0: disabled lock button removed, download moved to ⋯, + 新建 deduplicated while Col 2 is mounted
+    expect(within(header).queryByTestId("kb-ledger-lock-btn")).toBeNull();
+    expect(within(header).queryByTestId("kb-download-doc-btn")).toBeNull();
+    expect(within(header).queryByTestId("kb-new-doc-button")).toBeNull();
+
+    // Selecting ledger displays quiet protection hint in meta line under title
     await user.click(await screen.findByTestId("col2-docs-ledger-CONSTRAINTS.md"));
     await waitFor(() => {
-      expect(screen.getByTestId("kb-ledger-lock-btn")).toBeDisabled();
+      expect(screen.getByTestId("kb-ledger-protected-hint")).toHaveTextContent("核心账本受保护");
     });
+    expect(within(header).queryByTestId("kb-ledger-lock-btn")).toBeNull();
 
     // Wiki image doc opens RightDock image_viewer
     await user.click(
@@ -637,13 +616,14 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       }),
     );
 
-    // Select regular doc -> Wiki ⋯ menu omits structure trigger and keeps clear Chinese 删除文档 verb
+    // Select regular doc -> Wiki ⋯ menu includes 下载文档, omits structure trigger, and keeps clear Chinese 删除文档 verb
     await user.click(
       (await screen.findAllByTestId("col2-docs-wiki-item")).find(
         (el) => el.getAttribute("data-path") === "docs/design/combat-core.md",
       )!,
     );
     await user.click(screen.getByTestId("wiki-governance-menu-trigger"));
+    expect(await screen.findByTestId("kb-download-doc-btn")).toHaveTextContent("下载文档");
     expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
     const deleteMenuBtn = await screen.findByTestId("kb-delete-doc-button");
     expect(deleteMenuBtn).toHaveTextContent("删除文档");
@@ -654,19 +634,24 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       expect(document.body.textContent).toContain("核心三账本受保护，禁止删除。");
     });
 
-    // ProjectStructureStandardizationPanel.tsx must remain intact on disk for T4
+    // ProjectStructureStandardizationPanel.tsx remains intact and ProjectTeamPanel calls bumpDocsDataVersion
     expect(
       fs.existsSync(
         path.join(WEB_ROOT, "src/components/ProjectStructureStandardizationPanel.tsx"),
       ),
     ).toBe(true);
+    const teamPanelSrc = fs.readFileSync(
+      path.join(WEB_ROOT, "src/components/team/ProjectTeamPanel.tsx"),
+      "utf8",
+    );
+    expect(teamPanelSrc).toMatch(/onApplied=[\s\S]{0,120}bumpDocsDataVersion\(projectId\)/);
 
     // Col 2 [+ 新建] opens Wiki create form in Col 3
     await user.click(screen.getByTestId("col2-docs-add-btn"));
     expect(await screen.findByTestId("kb-create-form")).toBeInTheDocument();
   });
 
-  it("4. preserves mobile (<1024px) drill-down aside in both Reports and Wiki", async () => {
+  it("4. preserves mobile (<1024px) purified Wiki without 任务报告 tab and keeps Reports aside intact", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -684,15 +669,17 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     );
     const wikiView = await screen.findByTestId("project-knowledge-base-view");
     expect(wikiView.querySelector("aside")).not.toBeNull();
+    expect(within(wikiView).queryByTestId("mobile-docs-domain-switcher")).toBeNull();
+    expect(within(wikiView).queryByTestId("mobile-docs-switch-reports")).toBeNull();
+    expect(await within(wikiView).findByTestId("mobile-wiki-bucket-art")).toBeInTheDocument();
   });
 
-  it("5. passes Style v4 hygiene across all T3-owned files", () => {
+  it("5. passes Style v4 hygiene across all W3 files and refactors WikiFilterPopover (#16) to StudioSelect rows", () => {
     const t3Files = [
+      "src/lib/wiki-filters.ts",
       "src/lib/v3/docs-col2-store.ts",
       "src/components/v3/shell/col2/DocsCol2Panel.tsx",
-      "src/components/ProjectTaskReportsView.tsx",
       "src/components/ProjectKnowledgeBaseView.tsx",
-      "src/components/ReportsFilterPopover.tsx",
       "src/components/WikiFilterPopover.tsx",
       "src/styles/v3/reports-wiki-v2.css",
     ];
@@ -712,9 +699,46 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       "utf8",
     );
     expect(col2Src).not.toContain("知识库");
+    expect(col2Src).not.toContain("docsSegment");
+    expect(col2Src).not.toContain("docsTypeFilter");
+
+    // #16: WikiFilterPopover renders 6 labeled StudioSelect rows without duplicate 仅看现行 switch
+    function PopoverHarness() {
+      const anchorRef = useRef<HTMLButtonElement | null>(null);
+      return (
+        <div>
+          <button ref={anchorRef} type="button">anchor</button>
+          <WikiFilterPopover
+            open
+            anchorRef={anchorRef}
+            onClose={vi.fn()}
+            filters={{ ...DEFAULT_WIKI_FILTERS }}
+            onUpdateFilter={vi.fn()}
+            onToggleCanonicalOnly={vi.fn()}
+            onReset={vi.fn()}
+            categoryCounts={{ all: 5, design: 2, tech: 1, art: 1, qa: 0, general: 1 }}
+            docTypeCounts={{ all: 5, gdd: 2, decision: 0, architecture: 1, design_system: 1, baseline: 1, reference: 0 }}
+            statusOptionCounts={{ all: 5, active: 4, canonical: 4, draft: 0, superseded: 1, archived: 0, historical: 1 }}
+            filteredCount={5}
+            totalCount={5}
+            filtersActive={false}
+          />
+        </div>
+      );
+    }
+    const { unmount } = render(<PopoverHarness />);
+    const pop = screen.getByTestId("wiki-filter-popover");
+    expect(within(pop).queryByTestId("kb-canonical-only-toggle")).toBeNull();
+    expect(within(pop).getByTestId("wiki-filter-category-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("wiki-filter-doctype-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("wiki-filter-status-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("wiki-filter-source-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("wiki-filter-kind-select")).toBeInTheDocument();
+    expect(within(pop).getByTestId("wiki-filter-sort-select")).toBeInTheDocument();
+    unmount();
   });
 
-  it("6. enforces P3 craft regressions: mobile Wiki ledger dedupe, annotate icon, inline editor toolbar, dashed amber underlines, and MM-DD HH:mm dates", async () => {
+  it("6. enforces P3 craft regressions: mobile Wiki ledger dedupe, single bucket dropdown, annotate icon, inline editor toolbar, dashed amber underlines, and MM-DD HH:mm dates", async () => {
     const user = userEvent.setup();
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -742,22 +766,19 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
         activeRows.some((el) => el.getAttribute("data-path") === "docs/design/combat-core.md"),
       ).toBe(true);
 
-      // Filtering explicitly by ledger source re-includes canonical ledgers in the filtered list
+      // Filtering by ledgers keeps canonical ledgers ONLY in kb-ledgers-strip (no duplication)
       await user.click(screen.getByTestId("wiki-filters-toggle"));
-      await user.click(await screen.findByTestId("wiki-source-ledger"));
+      await user.click(await screen.findByTestId("mobile-wiki-filter-opt-ledgers"));
       await waitFor(() => {
-        const ledgerActiveRows = within(screen.getByTestId("wiki-section-active")).getAllByTestId("kb-doc-item");
-        expect(
-          ledgerActiveRows.some((el) => el.getAttribute("data-path") === "docs/_ledger/CONSTRAINTS.md"),
-        ).toBe(true);
+        expect(screen.getByTestId("kb-ledgers-strip")).toBeInTheDocument();
+        expect(screen.queryByTestId("wiki-section-active")).toBeNull();
       });
-      await user.click(screen.getByTestId("wiki-popover-clear-filters"));
       await user.click(screen.getByTestId("wiki-filters-toggle"));
+      await user.click(await screen.findByTestId("mobile-wiki-filter-opt-active"));
 
       // Enter mobile Wiki reader on a non-ledger doc
-      const combatRow = within(screen.getByTestId("wiki-section-active"))
-        .getAllByTestId("kb-doc-item")
-        .find((el) => el.getAttribute("data-path") === "docs/design/combat-core.md")!;
+      const combatRow = (await screen.findByTestId("wiki-section-active"))
+        .querySelector('[data-path="docs/design/combat-core.md"]') as HTMLElement;
       await user.click(combatRow);
       expect(await screen.findByTestId("kb-doc-viewer")).toBeInTheDocument();
 
@@ -773,13 +794,19 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       mockStudioState.knowledgeMobilePane = origKbMobilePane;
     }
 
-    // Desktop inline editor renders calm 36px Markdown toolbar
+    // Desktop inline editor renders calm 36px Markdown toolbar, and standalone header shows + 新建 when Col 2 unmounted
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
       value: 1440,
     });
     mockStudioState.projectViewMode = "knowledge";
+    const standalone = render(
+      <ProjectKnowledgeBaseView projectId="proj-docs-t3" projectName="StandaloneDemo" />,
+    );
+    expect(await screen.findByTestId("kb-new-doc-button")).toBeInTheDocument();
+    standalone.unmount();
+
     render(
       <div className="flex">
         <DocsCol2Panel projectId="proj-docs-t3" project={null} onCollapse={vi.fn()} />

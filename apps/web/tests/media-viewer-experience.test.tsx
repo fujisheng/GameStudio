@@ -41,7 +41,6 @@ import {
 import { MarkdownContent } from "../src/components/MarkdownContent";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
-import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import {
@@ -652,40 +651,52 @@ describe("3. Site-Wide Integration: Markdown, Task Reports, Wiki, Inspector & Gl
 
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(mockReports);
 
-    render(
-      <StudioHarness>
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
-          <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
-        </div>
-      </StudioHarness>,
-    );
-
-    const taskBtn = await screen.findByTestId("col2-docs-report-item");
-    await user.click(taskBtn);
-
-    // Image processArtifacts render immediately inline as thumbnails (not hidden behind click-to-load)
-    const grid = await screen.findByTestId("task-report-image-artifacts");
-    const gridImgs = within(grid).getAllByRole("img");
-    expect(gridImgs).toHaveLength(2);
-
-    await user.click(gridImgs[0]!);
-    const lightbox = await screen.findByTestId("media-lightbox");
-    expect(lightbox).toHaveTextContent("1 / 2");
-    expect(lightbox).toHaveTextContent("desktop-light.png");
-
-    fireEvent.keyDown(window, { key: "Escape" });
-    await waitFor(() => {
-      expect(screen.queryByTestId("media-lightbox")).toBeNull();
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
     });
+    try {
+      render(
+        <StudioHarness>
+          <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
+        </StudioHarness>,
+      );
 
-    // Legacy image artifact also opens unified Lightbox
-    await user.click(screen.getByText("legacy-shot.png"));
-    const legacyView = await screen.findByTestId("legacy-process-artifact-view");
-    const legacyImg = within(legacyView).getByRole("img", { name: "legacy-shot.png" });
-    await user.click(legacyImg);
-    expect(await screen.findByTestId("media-lightbox")).toHaveTextContent("legacy-shot.png");
-    fireEvent.keyDown(window, { key: "Escape" });
+      const taskBtn = await screen.findByTestId("task-report-item");
+      await user.click(taskBtn);
+
+      // Image processArtifacts render immediately inline as thumbnails (not hidden behind click-to-load)
+      const grid = await screen.findByTestId("task-report-image-artifacts");
+      const gridImgs = within(grid).getAllByRole("img");
+      expect(gridImgs).toHaveLength(2);
+
+      await user.click(gridImgs[0]!);
+      const lightbox = await screen.findByTestId("media-lightbox");
+      expect(lightbox).toHaveTextContent("1 / 2");
+      expect(lightbox).toHaveTextContent("desktop-light.png");
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      await waitFor(() => {
+        expect(screen.queryByTestId("media-lightbox")).toBeNull();
+      });
+
+      // Legacy image artifact also opens unified Lightbox
+      await user.click(screen.getByTestId("reports-mobile-back-to-list"));
+      await user.click(await screen.findByText("legacy-shot.png"));
+      const legacyView = await screen.findByTestId("legacy-process-artifact-view");
+      const legacyImg = within(legacyView).getByRole("img", { name: "legacy-shot.png" });
+      await user.click(legacyImg);
+      expect(await screen.findByTestId("media-lightbox")).toHaveTextContent("legacy-shot.png");
+      fireEvent.keyDown(window, { key: "Escape" });
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("renders Wiki direct image assets with unified multi-image Lightbox and Inspector visual deliverables with zoom & Prev/Next", async () => {

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -22,7 +23,7 @@ import type {
   WikiSourceFilter,
   WikiStatusFilter,
 } from "../lib/wiki-filters";
-import { StudioIcon } from "./icons";
+import { StudioSelect } from "./ui/StudioSelect";
 
 export interface WikiFilterPopoverProps {
   open: boolean;
@@ -119,13 +120,23 @@ const SORT_OPTIONS: ReadonlyArray<{
 
 const VIEWPORT_MARGIN = 8;
 
+function formatOptionLabel(label: string, count: number | undefined): string {
+  return typeof count === "number" ? `${label} (${count})` : label;
+}
+
+/**
+ * @deprecated v8 Track W3: primary Docs Col 2 and mobile Wiki now use the single
+ * purified semantic bucket dropdown (`DOCS_BUCKET_FILTER_OPTIONS`). Kept for
+ * compatibility callers with compact labeled `StudioSelect` rows (no duplicate
+ * `仅看现行` switch or 37-button wall).
+ */
 export function WikiFilterPopover({
   open,
   anchorRef,
   onClose,
   filters,
   onUpdateFilter,
-  onToggleCanonicalOnly,
+  onToggleCanonicalOnly: _onToggleCanonicalOnly,
   onReset,
   categoryCounts,
   docTypeCounts,
@@ -153,8 +164,8 @@ export function WikiFilterPopover({
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
     const popEl = popoverRef.current;
-    const w = popEl ? Math.ceil(popEl.getBoundingClientRect().width) || 276 : 276;
-    const h = popEl ? Math.ceil(popEl.getBoundingClientRect().height) || 480 : 480;
+    const w = popEl ? Math.ceil(popEl.getBoundingClientRect().width) || 296 : 296;
+    const h = popEl ? Math.ceil(popEl.getBoundingClientRect().height) || 320 : 320;
     const vw = window.innerWidth || 1440;
     const vh = window.innerHeight || 900;
     let left = rect.left;
@@ -181,14 +192,16 @@ export function WikiFilterPopover({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
+      const target = ev.target as Element | null;
       if (!target) return;
       if (popoverRef.current?.contains(target)) return;
       if (anchorRef.current?.contains(target)) return;
+      // Ignore clicks inside portaled StudioSelect dropdown listboxes
+      if (target.closest?.('[role="listbox"]')) return;
       close();
     };
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
+      if (ev.key === "Escape" && !ev.defaultPrevented) {
         ev.preventDefault();
         ev.stopPropagation();
         close();
@@ -205,12 +218,77 @@ export function WikiFilterPopover({
     };
   }, [anchorRef, close, open, updatePosition]);
 
+  const categorySelectOptions = useMemo(
+    () =>
+      CATEGORY_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: formatOptionLabel(opt.label, categoryCounts[opt.key]),
+      })),
+    [categoryCounts],
+  );
+
+  const docTypeSelectOptions = useMemo(
+    () =>
+      DOC_TYPE_FILTER_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: formatOptionLabel(opt.label, docTypeCounts[opt.key]),
+      })),
+    [docTypeCounts],
+  );
+
+  const statusSelectOptions = useMemo(
+    () =>
+      STATUS_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: formatOptionLabel(
+          opt.label,
+          opt.key === "all"
+            ? undefined
+            : statusOptionCounts?.[opt.key as KnowledgeDocStatus | "historical"],
+        ),
+      })),
+    [statusOptionCounts],
+  );
+
+  const sourceSelectOptions = useMemo(
+    () =>
+      SOURCE_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: formatOptionLabel(
+          opt.label,
+          opt.key === "all" ? undefined : sourceCounts?.[opt.key],
+        ),
+      })),
+    [sourceCounts],
+  );
+
+  const kindSelectOptions = useMemo(
+    () =>
+      KIND_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: formatOptionLabel(
+          opt.label,
+          opt.key === "all" ? undefined : kindCounts?.[opt.key],
+        ),
+      })),
+    [kindCounts],
+  );
+
+  const sortSelectOptions = useMemo(
+    () =>
+      SORT_OPTIONS.map((opt) => ({
+        value: opt.key,
+        label: opt.label,
+      })),
+    [],
+  );
+
   if (!open || typeof document === "undefined") {
     return null;
   }
 
-  const canonicalOnly =
-    filters.status === "active" || filters.status === "canonical";
+  const statusValue: WikiStatusFilter =
+    filters.status === "active" ? "canonical" : filters.status;
 
   return createPortal(
     <div
@@ -224,212 +302,121 @@ export function WikiFilterPopover({
         left: `${coords.left}px`,
         zIndex: 85,
       }}
-      className="gs-v3-filter-popover gs-v3-wiki-filter-popover gs-ring-hairline-menu gs-squircle p-2.5 flex flex-col gap-2 gs-scroll-pane"
+      className="gs-v3-filter-popover gs-v3-wiki-filter-popover gs-ring-hairline-menu gs-squircle p-3 flex flex-col gap-2.5 gs-scroll-pane"
     >
-      {/* 1. 领域分类（6 类） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          领域分类（6 类）
+      <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            领域分类
+          </span>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-category-select"
+              ariaLabel="领域分类"
+              value={filters.category}
+              onChange={(next) =>
+                onUpdateFilter("category", next as KnowledgeCategory | "all")
+              }
+              options={categorySelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-0.5">
-          {CATEGORY_OPTIONS.map((opt) => {
-            const active = filters.category === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`kb-filter-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("category", opt.key)}
-                className="gs-v3-popover-option px-1.5 text-[12px]"
-              >
-                <span className="truncate">{opt.label}</span>
-                <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                  {categoryCounts[opt.key] ?? 0}
-                </span>
-              </button>
-            );
-          })}
+
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            文档类型
+          </span>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-doctype-select"
+              ariaLabel="文档类型"
+              value={filters.docType ?? "all"}
+              onChange={(next) =>
+                onUpdateFilter("docType", next as WikiDocTypeFilter)
+              }
+              options={docTypeSelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
-      </div>
 
-      <div className="gs-hairline-t" />
-
-      {/* 2. 文档类型（6 文档型 + 全部） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          文档类型（6 文档型）
-        </div>
-        <div className="grid grid-cols-3 gap-0.5">
-          {DOC_TYPE_FILTER_OPTIONS.map((opt) => {
-            const active = (filters.docType ?? "all") === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`wiki-doctype-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("docType", opt.key)}
-                className="gs-v3-popover-option px-1.5 text-[12px]"
-              >
-                <span className="truncate">{opt.label}</span>
-                <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                  {docTypeCounts[opt.key] ?? 0}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="gs-hairline-t" />
-
-      {/* 3. 生命周期 + 仅看现行开关 */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             生命周期
           </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={canonicalOnly}
-            data-testid="kb-canonical-only-toggle"
-            data-active={canonicalOnly ? "true" : "false"}
-            onClick={onToggleCanonicalOnly}
-            className="gs-v3-popover-option min-h-0 h-5 px-1.5 text-[11px] gap-1"
-          >
-            {canonicalOnly ? (
-              <StudioIcon name="check-circle" size="xs" className="shrink-0" />
-            ) : (
-              <span
-                aria-hidden="true"
-                className="inline-block h-3 w-3 rounded-full border border-current opacity-65 shrink-0"
-              />
-            )}
-            <span>仅看现行</span>
-          </button>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-status-select"
+              ariaLabel="生命周期"
+              value={statusValue}
+              onChange={(next) =>
+                onUpdateFilter("status", next as WikiStatusFilter)
+              }
+              options={statusSelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-0.5">
-          {STATUS_OPTIONS.map((opt) => {
-            const active =
-              filters.status === opt.key ||
-              (opt.key === "canonical" && filters.status === "active");
-            const count =
-              opt.key === "all" ? undefined : statusOptionCounts?.[opt.key as KnowledgeDocStatus | "historical"];
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`wiki-status-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("status", opt.key)}
-                className="gs-v3-popover-option px-1.5 text-[12px]"
-              >
-                <span className="truncate">{opt.label}</span>
-                {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      <div className="gs-hairline-t" />
-
-      {/* 4. 目录来源 */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          目录来源
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            目录来源
+          </span>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-source-select"
+              ariaLabel="目录来源"
+              value={filters.source}
+              onChange={(next) =>
+                onUpdateFilter("source", next as WikiSourceFilter)
+              }
+              options={sourceSelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-0.5">
-          {SOURCE_OPTIONS.map((opt) => {
-            const active = filters.source === opt.key;
-            const count = opt.key === "all" ? undefined : sourceCounts?.[opt.key];
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`wiki-source-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("source", opt.key)}
-                className="gs-v3-popover-option px-1.5 text-[12px]"
-              >
-                <span className="truncate">{opt.label}</span>
-                {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      <div className="gs-hairline-t" />
-
-      {/* 5. 文件格式 */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          文件格式
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            文件格式
+          </span>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-kind-select"
+              ariaLabel="文件格式"
+              value={filters.kind}
+              onChange={(next) =>
+                onUpdateFilter("kind", next as WikiKindFilter)
+              }
+              options={kindSelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-0.5">
-          {KIND_OPTIONS.map((opt) => {
-            const active = filters.kind === opt.key;
-            const count = opt.key === "all" ? undefined : kindCounts?.[opt.key];
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`wiki-kind-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("kind", opt.key)}
-                className="gs-v3-popover-option px-1.5 text-[12px]"
-              >
-                <span className="truncate">{opt.label}</span>
-                {typeof count === "number" && (
-                  <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      <div className="gs-hairline-t" />
-
-      {/* 6. 排序方式（5 种） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
-          排序方式
-        </div>
-        <div className="grid grid-cols-2 gap-0.5">
-          {SORT_OPTIONS.map((opt) => {
-            const active = filters.sortBy === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                role="option"
-                aria-selected={active}
-                data-testid={`wiki-sort-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onUpdateFilter("sortBy", opt.key)}
-                className={`gs-v3-popover-option w-full px-1.5 text-[12px] ${
-                  opt.key === "recommended" ? "col-span-2" : ""
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-                {active && <StudioIcon name="check" size="xs" className="shrink-0" />}
-              </button>
-            );
-          })}
+        <div className="grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            排序方式
+          </span>
+          <div className="min-w-0">
+            <StudioSelect
+              testId="wiki-filter-sort-select"
+              ariaLabel="排序方式"
+              value={filters.sortBy}
+              onChange={(next) =>
+                onUpdateFilter("sortBy", next as KnowledgeSortBy)
+              }
+              options={sortSelectOptions}
+              size="sm"
+              className="w-full"
+            />
+          </div>
         </div>
       </div>
 

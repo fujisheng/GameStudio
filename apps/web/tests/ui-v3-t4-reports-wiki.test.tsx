@@ -387,6 +387,7 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       conversions: [],
     });
 
+    mockStudioState.selectedTaskReportId = report.taskId;
     render(
       <div className="flex">
         <DocsCol2Panel projectId="proj-t4" project={null} onCollapse={vi.fn()} />
@@ -397,18 +398,15 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     const reportsView = await screen.findByTestId("project-task-reports-view");
     expect(reportsView.querySelector("aside")).toBeNull();
     expect(screen.queryByTestId("reports-type-chip-ui_ux_craft")).toBeNull();
-
-    // Selecting Col 2 row must NOT open RightDock
-    await user.click(await screen.findByTestId("col2-docs-report-item"));
-    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("col2-docs-report-item")).toBeNull();
 
     // Header has conditional 转总控 (1) CTA and omits double ?
     expect(await screen.findByTestId("reports-header-convert-btn")).toHaveTextContent("转总控 (1)");
     expect(screen.queryByTestId("report-source-help")).toBeNull();
     expect(screen.queryByTestId("report-fivedim-help")).toBeNull();
 
-    // Unified Col 2 borderless filter trigger defaults to 全部 (never 全部来源)
-    expect(screen.getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部");
+    // Purified Col 2 borderless filter trigger defaults to 全部现行 (never 全部来源)
+    expect(screen.getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部现行");
     expect(screen.getByTestId("col2-docs-filter-toggle")).not.toHaveTextContent("全部来源");
 
     // Meta line contains no standalone · separators that can dangle on mobile wrap (P2-2)
@@ -435,6 +433,7 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     // Overflow menu exposes edit & export options
     await user.click(screen.getByTestId("reports-header-more-btn"));
     expect(await screen.findByTestId("task-report-edit-btn")).toBeInTheDocument();
+    mockStudioState.selectedTaskReportId = null;
   });
 
   it("3. renders unified Col 2 Wiki tree with zero desktop nested aside, docType filter popover, default-collapsed historical group, inline edit PUT, and safe DELETE guard", async () => {
@@ -490,20 +489,18 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
     });
     expect(viewer.querySelector("h1")).toBeNull();
 
-    // Filter popover via Col 2 type menu filters by docType = architecture
+    // Single dropdown filter in purified Col 2 filters by architecture bucket
     await user.click(screen.getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    const pop = await screen.findByTestId("wiki-filter-popover");
-    await user.click(within(pop).getByTestId("wiki-doctype-architecture"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-architecture"));
     await waitFor(() => {
       const visible = screen.getAllByTestId("col2-docs-wiki-item");
       expect(visible).toHaveLength(1);
       expect(visible[0]).toHaveAttribute("data-path", "docs/tech/render-arch.md");
     });
-    await user.click(within(pop).getByTestId("wiki-popover-clear-filters"));
-    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-active"));
 
-    // Re-select combat-spec.md after clearing the architecture filter, then inline edit + Cmd+S save triggers PUT
+    // Re-select combat-spec.md after resetting filter, then inline edit + Cmd+S save triggers PUT
     const combatRowAfterReset = (await screen.findAllByTestId("col2-docs-wiki-item")).find(
       (el) => el.getAttribute("data-path") === "docs/design/combat-spec.md",
     )!;
@@ -626,20 +623,16 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       })),
     });
 
+    mockStudioState.selectedTaskReportId = "tkt-polish-8";
     const { unmount } = render(
       <div className="flex">
         <DocsCol2Panel projectId="proj-t4" project={null} onCollapse={vi.fn()} />
         <ProjectTaskReportsView projectId="proj-t4" projectName="Track4Demo" />
       </div>,
     );
-    const row = await screen.findByTestId("col2-docs-report-item");
-    expect(row).toHaveTextContent("弹幕对象池重构交付");
-    expect(row).toHaveTextContent("主程序 Bot");
-    expect(row).toHaveTextContent("已完成");
-    expect(within(row).getByTestId("col2-docs-report-ann-count")).toHaveTextContent("2");
-
-    await user.click(row);
+    expect(screen.queryByTestId("col2-docs-report-item")).toBeNull();
     const detail = await screen.findByTestId("task-report-detail-view");
+    mockStudioState.selectedTaskReportId = null;
     // Strictly 1 h1 (no duplicate Markdown H1) and frontmatter stripped
     expect(detail.querySelectorAll("h1")).toHaveLength(1);
     expect(detail).not.toHaveTextContent("status: canonical");

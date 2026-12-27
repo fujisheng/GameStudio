@@ -355,55 +355,73 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
 
   it("2. renders Project Task Reports Rollup, per-task 5-dimension structured report, editor save, and legacy process archive", async () => {
     const user = userEvent.setup();
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
-      </div>,
-    );
-
-    // Default view shows Project Rollup summary
-    const rollup = await screen.findByTestId("task-reports-rollup-view");
-    expect(rollup).toHaveTextContent("Wiki 与过程报告物理分层");
-    expect(rollup).toHaveTextContent("任务报告持久化");
-    expect(rollup).toHaveTextContent("双轨知识分层架构");
-
-    // Click into a task report to inspect all 5 structured dimensions
-    const taskItems = await screen.findAllByTestId("col2-docs-report-item");
-    await user.click(taskItems[0]!);
-
-    const detail = await screen.findByTestId("task-report-detail-view");
-    expect(detail).toHaveTextContent("采用的关键决策");
-    expect(detail).toHaveTextContent("技术方案与选型理由");
-    expect(detail).toHaveTextContent("整体架构设计");
-    expect(detail).toHaveTextContent("最终实施方案");
-    expect(detail).toHaveTextContent("最终达成效果与验收证据");
-    expect(detail).toHaveTextContent("WikiAdmissionEvaluator");
-    expect(detail).toHaveTextContent("docs/tech/chat-pagination-report.md");
-
-    // Open inline editor via header ⋯ menu and save updated executive summary
-    await user.click(screen.getByTestId("reports-header-more-btn"));
-    await user.click(await screen.findByTestId("task-report-edit-btn"));
-    const form = await screen.findByTestId("task-report-editor-form");
-    const summaryInput = within(form).getByTestId("task-report-edit-summary");
-    await user.clear(summaryInput);
-    await user.type(summaryInput, "已更新的执行摘要");
-    await user.click(within(form).getByTestId("task-report-save-btn"));
-
-    await waitFor(() => {
-      expect(api.upsertProjectTaskReport).toHaveBeenCalledWith(
-        "proj-1",
-        "tkt-wiki-gov",
-        expect.objectContaining({
-          executiveSummary: "已更新的执行摘要",
-        }),
-      );
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
     });
+    try {
+      render(
+        <div className="flex">
+          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
+          <ProjectTaskReportsView projectId="proj-1" projectName="TestGame" />
+        </div>,
+      );
 
-    // Click legacy unlinked process artifact to read inline & promote
-    const legacySection = screen.getByTestId("col2-docs-group-archives");
-    await user.click(within(legacySection).getByText("旧项目迭代记录"));
-    const legacyView = await screen.findByTestId("legacy-process-artifact-view");
-    expect(legacyView).toHaveTextContent("docs/reports/legacy-sprint-notes.md");
+      // Purified DocsCol2Panel contains zero task reports or process archives
+      expect(screen.queryByTestId("col2-docs-group-reports")).toBeNull();
+      expect(screen.queryByTestId("col2-docs-group-archives")).toBeNull();
+
+      // Default view shows Project Rollup summary
+      const rollup = await screen.findByTestId("task-reports-rollup-view");
+      expect(rollup).toHaveTextContent("Wiki 与过程报告物理分层");
+      expect(rollup).toHaveTextContent("任务报告持久化");
+      expect(rollup).toHaveTextContent("双轨知识分层架构");
+
+      // Click into a task report to inspect all 5 structured dimensions
+      const taskItems = await screen.findAllByTestId("task-report-item");
+      await user.click(taskItems[0]!);
+
+      const detail = await screen.findByTestId("task-report-detail-view");
+      expect(detail).toHaveTextContent("采用的关键决策");
+      expect(detail).toHaveTextContent("技术方案与选型理由");
+      expect(detail).toHaveTextContent("整体架构设计");
+      expect(detail).toHaveTextContent("最终实施方案");
+      expect(detail).toHaveTextContent("最终达成效果与验收证据");
+      expect(detail).toHaveTextContent("WikiAdmissionEvaluator");
+      expect(detail).toHaveTextContent("docs/tech/chat-pagination-report.md");
+
+      // Open inline editor via header ⋯ menu and save updated executive summary
+      await user.click(screen.getByTestId("reports-header-more-btn"));
+      await user.click(await screen.findByTestId("task-report-edit-btn"));
+      const form = await screen.findByTestId("task-report-editor-form");
+      const summaryInput = within(form).getByTestId("task-report-edit-summary");
+      await user.clear(summaryInput);
+      await user.type(summaryInput, "已更新的执行摘要");
+      await user.click(within(form).getByTestId("task-report-save-btn"));
+
+      await waitFor(() => {
+        expect(api.upsertProjectTaskReport).toHaveBeenCalledWith(
+          "proj-1",
+          "tkt-wiki-gov",
+          expect.objectContaining({
+            executiveSummary: "已更新的执行摘要",
+          }),
+        );
+      });
+
+      // Click legacy unlinked process artifact inside Reports mobile aside
+      await user.click(screen.getByTestId("reports-mobile-back-to-list"));
+      await user.click(await screen.findByText("旧项目迭代记录"));
+      const legacyView = await screen.findByTestId("legacy-process-artifact-view");
+      expect(legacyView).toHaveTextContent("docs/reports/legacy-sprint-notes.md");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 });
