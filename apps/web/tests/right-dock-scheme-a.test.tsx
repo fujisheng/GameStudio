@@ -419,6 +419,9 @@ describe("Item 87: RightDock Scheme A & 20-Pane Independence", () => {
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
     expect(tabBar.className).toContain("h-[48px]");
+    expect(tabBar.className).toContain("pl-2.5");
+    expect(tabBar.className).toContain("pr-[4px]");
+    expect(tabBar.className).not.toContain("px-2.5");
     expect(within(tabBar).queryByTestId("header-tool-add-pane")).toBeNull();
     expect(within(tabBar).queryByTestId("header-tool-launcher")).toBeNull();
 
@@ -480,6 +483,48 @@ describe("Item 87: RightDock Scheme A & 20-Pane Independence", () => {
     );
     expect(within(screen.getByTestId("right-dock-tool-rail")).getAllByRole("button")).toHaveLength(2);
     expect(within(screen.getByTestId("right-dock-tool-rail")).queryByTestId("right-dock-tool-rail-browser")).toBeNull();
+  });
+
+  it("shows a 5px success indicator dot on connectors rail button when connectors tab is open in background", async () => {
+    const browserTab: RightDockTab = {
+      id: "tab-browser-bg-test",
+      kind: "browser",
+      singletonKey: "browser:default",
+      payload: {},
+      openedAt: NOW,
+    };
+    const connectorsTab: RightDockTab = {
+      id: "tab-conn-bg-test",
+      kind: "connectors",
+      singletonKey: "connectors",
+      payload: {},
+      openedAt: NOW,
+    };
+
+    render(
+      <ToastProvider>
+        <StudioContext.Provider
+          value={makeStudioValue({
+            rightDockOpen: true,
+            rightDockTabs: [browserTab, connectorsTab],
+            activeRightDockTabId: browserTab.id,
+            activeRightDockTab: browserTab,
+          })}
+        >
+          <RightDockHost inShellCard />
+        </StudioContext.Provider>
+      </ToastProvider>,
+    );
+
+    const rail = await screen.findByTestId("right-dock-tool-rail");
+    const connectorsBtn = within(rail).getByTestId("right-dock-tool-rail-connectors");
+    const connectorsDot = connectorsBtn.querySelector('[data-dot-tone="success"]');
+    expect(connectorsDot).not.toBeNull();
+    expect(connectorsDot?.className).toContain("h-[5px]");
+    expect(connectorsDot?.className).toContain("w-[5px]");
+
+    const browserBtn = within(rail).getByTestId("right-dock-tool-rail-browser");
+    expect(browserBtn.querySelector('[data-dot-tone="success"]')).toBeNull();
   });
 
   it("renders ONLY A-class tool cards in empty state and zero directional copy or B-class viewers", () => {

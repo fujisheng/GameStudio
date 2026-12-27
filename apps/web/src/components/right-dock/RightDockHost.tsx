@@ -818,7 +818,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="gs-v3-dock-header gs-v5-col4-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] px-2.5 border-b border-[var(--border,var(--gs-border))] overflow-hidden"
+            className="gs-v3-dock-header gs-v5-col4-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 bg-[var(--page-canvas,var(--gs-surface))] pl-2.5 pr-[4px] border-b border-[var(--border,var(--gs-border))] overflow-hidden"
           >
             <div
               ref={tabListRef}

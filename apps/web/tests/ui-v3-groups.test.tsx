@@ -421,6 +421,34 @@ describe("Group empty state, CreateGroupModal, GroupChatView, OrgMessageCard & T
     expect(screen.getByTestId("org-msg-diff-card-m-diff-2").textContent).toContain("暂无可审批工单");
   });
 
+  it("OrgMessageCard uses non-directional auxiliary panel fallback copy when diffLines and summary are absent", () => {
+    const msgEmpty: OrgMessage = {
+      id: "m-diff-empty",
+      projectId: "p-1",
+      threadId: GROUP_THREAD.id,
+      msgType: "chat",
+      authorMemberId: "m-dev",
+      authorUserId: null,
+      replyToMessageId: null,
+      workItemId: null,
+      subject: "",
+      bodyMd: "Diff",
+      payload: {
+        card: "ticket_merge",
+        filePath: "Assets/Empty.cs",
+      },
+      hopCount: 0,
+      idempotencyKey: null,
+      version: 1,
+      createdAt: NOW,
+    };
+
+    render(<OrgMessageCard projectId="p-1" message={msgEmpty} />);
+    const cardText = screen.getByTestId("org-msg-diff-card-m-diff-empty").textContent ?? "";
+    expect(cardText).toContain("可打开辅助面板查看完整变更或任务报告。");
+    expect(cardText).not.toContain("可打开右侧");
+  });
+
   it("ThreadRepliesPane posts reply with replyToMessageId", async () => {
     const rootMsg: OrgMessage = {
       id: "msg-r",

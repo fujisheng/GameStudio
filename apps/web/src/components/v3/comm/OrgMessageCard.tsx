@@ -236,7 +236,7 @@ export function OrgMessageCard({
             </div>
           ) : (
             <div className="px-3 py-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {readString(payload, ["summary"]) || "可打开右侧查看完整变更或任务报告。"}
+              {readString(payload, ["summary"]) || "可打开辅助面板查看完整变更或任务报告。"}
             </div>
           )}
 

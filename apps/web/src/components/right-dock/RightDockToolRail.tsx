@@ -68,7 +68,11 @@ export function RightDockToolRail({
           } else if (existingTab && !isActive) {
             dotTone = "success";
           }
-        } else if (tool.kind === "game_preview" && existingTab && !isActive) {
+        } else if (
+          (tool.kind === "game_preview" || tool.kind === "connectors") &&
+          existingTab &&
+          !isActive
+        ) {
           dotTone = "success";
         } else if (tool.pluginId) {
           const badge = utilityBadges[tool.pluginId];
