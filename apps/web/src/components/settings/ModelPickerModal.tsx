@@ -201,6 +201,8 @@ export function ModelPickerModal({
       description="仅勾选的模型会在能力矩阵与全站选择器中出现，取消后立即隐藏并自动回退。"
       testId="model-picker-modal"
       onClose={onClose}
+      className="gs-modal-fixed-height"
+      bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden !p-0"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
           <span
@@ -220,7 +222,7 @@ export function ModelPickerModal({
         </div>
       }
     >
-      <div className="space-y-3.5 text-xs">
+      <div className="shrink-0 space-y-2.5 gs-hairline-b px-4 pt-1 pb-3 text-xs">
         {/* 搜索与刷新栏 */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 min-w-[180px]">
@@ -304,7 +306,9 @@ export function ModelPickerModal({
             </Button>
           </div>
         )}
+      </div>
 
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 text-xs">
         {loading && discovered.length === 0 ? (
           <div className="flex items-center justify-center gap-2 py-12 text-[var(--gs-text-muted)]">
             <StudioIcon name="loader" size="sm" spin />

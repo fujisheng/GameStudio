@@ -504,7 +504,8 @@ export function CreateProjectModal() {
         dismissOnEscape={pickerMode === null}
         dismissOnScrim={!submitting && pickerMode === null}
         initialFocusRef={isImportTab ? importPathInputRef : ideaNameInputRef}
-        bodyClassName="!p-0"
+        className="gs-modal-fixed-height"
+        bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden !p-0"
         footer={
           <div className="flex w-full items-center justify-end gap-2">
             <Button
@@ -535,7 +536,7 @@ export function CreateProjectModal() {
         }
       >
           {/* 双通道切换 Tabs */}
-          <div className="gs-hairline-b px-5">
+          <div className="shrink-0 gs-hairline-b px-5">
             <QuietTabs<"idea" | "import">
               variant="underline"
               height="subbar"
@@ -552,6 +553,7 @@ export function CreateProjectModal() {
             />
           </div>
 
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
           {!isImportTab ? (
             <form id="create-project-form" onSubmit={handleIdeaSubmit} className="p-5 sm:p-6 space-y-4 text-[12px]">
               <label className="block space-y-1.5">
@@ -1225,6 +1227,7 @@ export function CreateProjectModal() {
               )}
             </form>
           )}
+          </div>
       </Dialog>
 
       <WorkspaceDirectoryPicker

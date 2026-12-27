@@ -296,7 +296,7 @@ export function OnboardingWizard() {
       <SystemThemeSync />
       <div
         data-motion-state="entered"
-        className="gs-v3-onboarding-shell h-dvh sm:h-auto max-h-dvh sm:max-h-[min(86dvh,720px)] rounded-none sm:rounded-[14px]"
+        className="gs-v3-onboarding-shell gs-modal-fixed-height-wizard h-dvh max-h-dvh rounded-none sm:rounded-[14px]"
       >
         {/* Left Rail (desktop) / Top Strip (mobile) — single tablist for unique step testids */}
         <aside className="gs-v3-onboarding-rail flex shrink-0 flex-col">
@@ -362,7 +362,7 @@ export function OnboardingWizard() {
         </aside>
 
         {/* Right Main Content */}
-        <div className="gs-v3-onboarding-main flex flex-col">
+        <div className="gs-v3-onboarding-main flex min-h-0 flex-1 flex-col overflow-hidden">
           <header className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-border)] px-5 py-3.5 sm:px-6">
             <div className="flex items-center gap-2 min-w-0">
               <span

@@ -354,7 +354,8 @@ export function AddMemberModal({
         hideCloseButton
         dismissOnScrim={!busy}
         dismissOnEscape={!busy && !blankAvatarModalOpen && !tplAvatarModalOpen}
-        bodyClassName="flex min-h-0 flex-1 flex-col !p-0"
+        className="gs-modal-fixed-height"
+        bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden !p-0"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 gs-hairline-b px-4 py-3 sm:px-5">
@@ -398,14 +399,17 @@ export function AddMemberModal({
         {error && (
           <div
             data-testid="add-member-error"
-            className="mx-4 mt-3 rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-status-danger))] sm:mx-5"
+            className="mx-4 mt-3 shrink-0 rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-xs text-[var(--destructive,var(--gs-status-danger))] sm:mx-5"
           >
             {error}
           </div>
         )}
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-4">
+        <div
+          data-testid="add-member-modal-body"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 sm:px-5 sm:py-4"
+        >
           {activeTab === "template" && (
             <div className="space-y-3">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -493,7 +497,7 @@ export function AddMemberModal({
                         }}
                         className={`flex min-h-[84px] items-start gap-3 rounded-[8px] border-0 p-3 text-left transition-colors ${
                           isSelected
-                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
+                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))] gs-ring-hairline"
                             : "bg-[var(--muted-fill,var(--gs-surface))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                         }`}
                       >
@@ -714,22 +718,6 @@ export function AddMemberModal({
                 />
                 <span>同时保存到「机器人模板库」，方便其他项目复用</span>
               </label>
-
-              <div className="flex flex-col-reverse gap-2 gs-hairline-t pt-3 sm:flex-row sm:justify-end">
-                <Button variant="ghost" size="lg" onClick={onClose}>
-                  取消
-                </Button>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  loading={busy}
-                  disabled={!blankName.trim()}
-                  testId="add-member-blank-submit"
-                  onClick={() => void handleCreateBlank()}
-                >
-                  {busy ? "创建中…" : "创建并加入项目"}
-                </Button>
-              </div>
             </div>
           )}
 
@@ -833,75 +821,109 @@ export function AddMemberModal({
           )}
         </div>
 
-        {/* Sticky confirm bar for template selection */}
-        {activeTab === "template" && selectedTpl && (
-          <div className="shrink-0 gs-hairline-t bg-[var(--surface,var(--gs-surface-subtle))] px-4 py-3 sm:px-5">
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
-              <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-4">
-                <label className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">昵称</span>
-                  <input
-                    type="text"
-                    data-testid="add-member-tpl-name-input"
-                    value={tplName}
-                    onChange={(e) => setTplName(e.target.value)}
-                    className="gs-input w-full rounded-[7px] px-2.5 py-2 text-base sm:py-1 sm:text-xs"
-                  />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">项目头衔</span>
-                  <input
-                    type="text"
-                    data-testid="add-member-tpl-title-input"
-                    value={tplTitle}
-                    onChange={(e) => setTplTitle(e.target.value)}
-                    placeholder="可选"
-                    className="gs-input w-full rounded-[7px] px-2.5 py-2 text-base sm:py-1 sm:text-xs"
-                  />
-                </label>
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">初始头像</span>
-                  <button
-                    type="button"
-                    data-testid="add-member-tpl-avatar-btn"
-                    onClick={() => setTplAvatarModalOpen(true)}
-                    className="flex h-[28px] w-full items-center gap-2 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2 text-left text-[11px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                  >
-                    <MemberAvatar
-                      kind={selectedTpl.kind}
-                      avatar={tplAvatarOverride ? { presetId: tplAvatarOverride.presetId, tone: tplAvatarOverride.tone } : selectedTpl.avatar}
-                      displayName={tplName || selectedTpl.name}
-                      size="xs"
+        {/* Sticky footer pinned across all tabs */}
+        <div
+          data-testid="add-member-modal-footer"
+          className="shrink-0 gs-hairline-t bg-[var(--surface,var(--gs-surface-subtle))] px-4 py-3 sm:px-5"
+        >
+          {activeTab === "template" && selectedTpl ? (
+            <>
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                <div className="grid flex-1 grid-cols-1 gap-2 sm:grid-cols-4">
+                  <label className="space-y-0.5">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">昵称</span>
+                    <input
+                      type="text"
+                      data-testid="add-member-tpl-name-input"
+                      value={tplName}
+                      onChange={(e) => setTplName(e.target.value)}
+                      className="gs-input h-[32px] w-full rounded-[7px] !border-[var(--border,var(--gs-border))] !bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-base sm:text-xs"
                     />
-                    <span className="truncate">更换…</span>
-                  </button>
+                  </label>
+                  <label className="space-y-0.5">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">项目头衔</span>
+                    <input
+                      type="text"
+                      data-testid="add-member-tpl-title-input"
+                      value={tplTitle}
+                      onChange={(e) => setTplTitle(e.target.value)}
+                      placeholder="可选"
+                      className="gs-input h-[32px] w-full rounded-[7px] !border-[var(--border,var(--gs-border))] !bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-base sm:text-xs"
+                    />
+                  </label>
+                  <div className="space-y-0.5">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">初始头像</span>
+                    <button
+                      type="button"
+                      data-testid="add-member-tpl-avatar-btn"
+                      onClick={() => setTplAvatarModalOpen(true)}
+                      className="flex h-[32px] w-full items-center gap-2 rounded-[7px] border border-[var(--border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-composer))] px-2 text-left text-[11px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <MemberAvatar
+                        kind={selectedTpl.kind}
+                        avatar={tplAvatarOverride ? { presetId: tplAvatarOverride.presetId, tone: tplAvatarOverride.tone } : selectedTpl.avatar}
+                        displayName={tplName || selectedTpl.name}
+                        size="xs"
+                      />
+                      <span className="truncate">更换…</span>
+                    </button>
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">汇报给</span>
+                    <StudioSelect
+                      value={tplReportsTo}
+                      onChange={setTplReportsTo}
+                      options={defaultReportsToOptions}
+                      size="sm"
+                      className="!h-[32px]"
+                      testId="add-member-tpl-reports-to"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-0.5">
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">汇报给</span>
-                  <StudioSelect
-                    value={tplReportsTo}
-                    onChange={setTplReportsTo}
-                    options={defaultReportsToOptions}
-                    size="sm"
-                    testId="add-member-tpl-reports-to"
-                  />
-                </div>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  loading={busy}
+                  testId="add-member-confirm-template-btn"
+                  className="!h-[32px]"
+                  onClick={() => void handleConfirmTemplate()}
+                >
+                  {busy ? "添加中…" : "添加到项目"}
+                </Button>
               </div>
+              <div className="mt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                提示：添加后将出现在左侧「成员」列表中，不自动加入任何群聊
+              </div>
+            </>
+          ) : activeTab === "blank" ? (
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+              <Button variant="ghost" size="lg" onClick={onClose}>
+                取消
+              </Button>
               <Button
                 variant="primary"
                 size="lg"
                 loading={busy}
-                testId="add-member-confirm-template-btn"
-                onClick={() => void handleConfirmTemplate()}
+                disabled={!blankName.trim()}
+                testId="add-member-blank-submit"
+                onClick={() => void handleCreateBlank()}
               >
-                {busy ? "添加中…" : "添加到项目"}
+                {busy ? "创建中…" : "创建并加入项目"}
               </Button>
             </div>
-            <div className="mt-2 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              提示：添加后将出现在左侧「成员」列表中，不自动加入任何群聊
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                {activeTab === "template"
+                  ? "请选择上方模板卡片，或切换到「从空白创建」"
+                  : "可直接在上方复用共享成员或一键应用团队预设"}
+              </span>
+              <Button variant="ghost" size="lg" onClick={onClose}>
+                {activeTab === "template" ? "取消" : "关闭"}
+              </Button>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </Dialog>
 
       {blankAvatarModalOpen && (

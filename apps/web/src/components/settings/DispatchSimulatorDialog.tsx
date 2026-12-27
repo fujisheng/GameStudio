@@ -295,7 +295,7 @@ export default function DispatchSimulatorDialog({
         aria-modal="true"
         aria-label="调度模拟器"
         data-testid="dispatch-simulator-dialog"
-        className="flex max-h-[88dvh] w-full max-w-[700px] flex-col overflow-hidden rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] text-xs text-[var(--gs-text)]"
+        className="gs-modal-fixed-height flex w-full max-w-[700px] flex-col overflow-hidden rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] text-xs text-[var(--gs-text)]"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-4 py-3 shrink-0">
           <div className="min-w-0">

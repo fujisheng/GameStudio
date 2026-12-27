@@ -187,9 +187,9 @@ export function BrowserVaultDialog({
         data-gs-overlay="true"
         data-motion-state="entered"
         data-testid="browser-vault-dialog"
-        className="gs-popover w-full max-w-[500px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs space-y-3"
+        className="gs-popover gs-modal-fixed-height gs-modal-fixed-height-md w-full max-w-[500px] rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs"
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex shrink-0 items-start justify-between gap-2 pb-3">
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-2">
               <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
@@ -221,27 +221,31 @@ export function BrowserVaultDialog({
         </div>
 
         {error && (
-          <div className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[11px]">
+          <div className="mb-2.5 shrink-0 gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[11px]">
             {error}
           </div>
         )}
         {notice && (
-          <div className="gs-callout rounded-lg px-2.5 py-1.5 text-[11px]">
+          <div className="mb-2.5 shrink-0 gs-callout rounded-lg px-2.5 py-1.5 text-[11px]">
             {notice}
           </div>
         )}
 
         {!isElectronRuntime() ? (
-          <div className="gs-surface-subtle rounded-lg p-3 text-[11px] gs-text-muted">
-            加密密码库仅在 GameStudio 桌面端可用。
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="gs-surface-subtle rounded-lg p-3 text-[11px] gs-text-muted">
+              加密密码库仅在 GameStudio 桌面端可用。
+            </div>
           </div>
         ) : status && !status.available ? (
-          <div className="gs-callout gs-callout-danger rounded-lg p-3 text-[11px]">
-            {status.unavailableReason}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <div className="gs-callout gs-callout-danger rounded-lg p-3 text-[11px]">
+              {status.unavailableReason}
+            </div>
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
               <input
                 type="text"
                 data-testid="browser-vault-search"
@@ -286,6 +290,7 @@ export function BrowserVaultDialog({
               </button>
             </div>
 
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2.5 pr-0.5">
             {editing && (
               <form
                 onSubmit={(e) => void handleSaveEdit(e)}
@@ -468,6 +473,7 @@ export function BrowserVaultDialog({
                 </div>
               </div>
             )}
+            </div>
           </>
         )}
       </div>

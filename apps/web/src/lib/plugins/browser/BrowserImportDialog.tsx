@@ -427,9 +427,9 @@ export function BrowserImportDialog({
         data-gs-overlay="true"
         data-motion-state="entered"
         data-testid="browser-import-dialog"
-        className="gs-popover w-full max-w-[490px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs space-y-3"
+        className="gs-popover gs-modal-fixed-height gs-modal-fixed-height-md w-full max-w-[490px] rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface)] p-4 text-xs"
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex shrink-0 items-start justify-between gap-2 pb-3">
           <div className="min-w-0 space-y-0.5">
             <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
               导入其他浏览器数据
@@ -449,7 +449,7 @@ export function BrowserImportDialog({
           </button>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-[var(--gs-surface-subtle)] p-0.5">
+        <div className="mb-3 flex shrink-0 items-center gap-1 rounded-lg bg-[var(--gs-surface-subtle)] p-0.5">
           <button
             type="button"
             data-testid="browser-import-tab-browser"
@@ -479,11 +479,12 @@ export function BrowserImportDialog({
         </div>
 
         {error && (
-          <div className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[11px]">
+          <div className="mb-3 shrink-0 gs-callout gs-callout-danger rounded-lg px-2.5 py-1.5 text-[11px]">
             {error}
           </div>
         )}
 
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-0.5">
         {!isElectronRuntime() ? (
           <div className="gs-surface-subtle rounded-lg p-3 text-[11px] gs-text-muted">
             本机浏览器数据直读与加密密码库导入仅在 GameStudio 桌面端可用。
@@ -833,41 +834,6 @@ export function BrowserImportDialog({
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  {busy ? (
-                    <button
-                      type="button"
-                      data-testid="browser-import-cancel"
-                      disabled={cancelling}
-                      onClick={handleCancelActiveJob}
-                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px] disabled:opacity-50"
-                    >
-                      {cancelling ? "正在取消…" : "取消导入"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleClose}
-                      className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px]"
-                    >
-                      关闭
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="browser-import-submit"
-                    disabled={busy || selectedTargets.length === 0}
-                    onClick={() => void handleRunBrowserImport()}
-                    className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50"
-                  >
-                    {busy && <StudioIcon name="loader" size="xs" spin />}
-                    <span>
-                      {selectedTargets.length > 1
-                        ? `开始导入 (${selectedTargets.length} 个配置)`
-                        : "开始导入"}
-                    </span>
-                  </button>
-                </div>
               </>
             )}
           </div>
@@ -952,6 +918,55 @@ export function BrowserImportDialog({
             )}
           </div>
         )}
+        </div>
+
+        <div className="mt-3 flex shrink-0 items-center justify-end gap-2 border-t border-[var(--gs-hairline)] pt-3">
+          {isElectronRuntime() && tab === "browser" && !loadingDetect ? (
+            <>
+              {busy ? (
+                <button
+                  type="button"
+                  data-testid="browser-import-cancel"
+                  disabled={cancelling}
+                  onClick={handleCancelActiveJob}
+                  className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px] disabled:opacity-50"
+                >
+                  {cancelling ? "正在取消…" : "取消导入"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleClose}
+                  className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px]"
+                >
+                  关闭
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="browser-import-submit"
+                disabled={busy || selectedTargets.length === 0}
+                onClick={() => void handleRunBrowserImport()}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold disabled:opacity-50"
+              >
+                {busy && <StudioIcon name="loader" size="xs" spin />}
+                <span>
+                  {selectedTargets.length > 1
+                    ? `开始导入 (${selectedTargets.length} 个配置)`
+                    : "开始导入"}
+                </span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={handleClose}
+              className="gs-btn-ghost rounded-lg border px-3 py-1.5 text-[12px]"
+            >
+              关闭
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,0 +1,116 @@
+/* GameStudio R6 · Global 5px auto-hide scrollbars
+ * Default hidden (transparent thumb & track) -> subtle neutral pill while scrolling
+ * (`[data-gs-scrolling="true"]`) -> fades out 2000ms after scroll stops.
+ * Strictly zero layout/overflow mutation (preserves 1fe9316 zero-jitter invariant),
+ * zero hardcoded hex colors, zero blur filters.
+ */
+
+:root,
+html[data-theme="light"] {
+  --gs-scrollbar-thumb: color-mix(in oklab, var(--foreground, var(--gs-text-muted)) 22%, transparent);
+  --gs-scrollbar-thumb-hover: color-mix(in oklab, var(--foreground, var(--gs-text-muted)) 38%, transparent);
+}
+
+html[data-theme="dark"] {
+  --gs-scrollbar-thumb: color-mix(in oklab, var(--foreground, var(--gs-text-muted)) 26%, transparent);
+  --gs-scrollbar-thumb-hover: color-mix(in oklab, var(--foreground, var(--gs-text-muted)) 44%, transparent);
+}
+
+@supports selector(::-webkit-scrollbar) {
+  /* Reset bare scrollbar-width on legacy/lazy rules so Chromium honors ::-webkit-scrollbar
+   * (specificity (0,1,1) beats lazy route CSS like reports-wiki-v2.css at (0,1,0)). */
+  html .gs-composer-textarea,
+  html .gs-v2-diff-code-scroll {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  /* Use :where() for the global exclusion chain so mobile-only @media hide rules ((0,1,0))
+   * win cleanly on WebKit/Safari while still overriding index.css bare ::-webkit-scrollbar. */
+  :where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar,
+  html .gs-composer-textarea::-webkit-scrollbar,
+  html .gs-v2-diff-code-scroll::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  :where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-track,
+  html .gs-composer-textarea::-webkit-scrollbar-track,
+  html .gs-v2-diff-code-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-corner,
+  html .gs-composer-textarea::-webkit-scrollbar-corner,
+  html .gs-v2-diff-code-scroll::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  :where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-button,
+  html .gs-composer-textarea::-webkit-scrollbar-button,
+  html .gs-v2-diff-code-scroll::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  :where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-thumb,
+  html .gs-composer-textarea::-webkit-scrollbar-thumb,
+  html .gs-v2-diff-code-scroll::-webkit-scrollbar-thumb {
+    background-color: transparent;
+    background-clip: border-box;
+    border: 0;
+    border-radius: 9999px;
+    transition: background-color 220ms ease;
+  }
+
+  [data-gs-scrolling="true"]:where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-thumb,
+  html .gs-composer-textarea[data-gs-scrolling="true"]::-webkit-scrollbar-thumb,
+  html .gs-v2-diff-code-scroll[data-gs-scrolling="true"]::-webkit-scrollbar-thumb {
+    background-color: var(--gs-scrollbar-thumb);
+  }
+
+  [data-gs-scrolling="true"]:where(:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop))::-webkit-scrollbar-thumb:hover,
+  html .gs-composer-textarea[data-gs-scrolling="true"]::-webkit-scrollbar-thumb:hover,
+  html .gs-v2-diff-code-scroll[data-gs-scrolling="true"]::-webkit-scrollbar-thumb:hover {
+    background-color: var(--gs-scrollbar-thumb-hover);
+  }
+
+  @media (max-width: 767px) {
+    .gs-settings-nav::-webkit-scrollbar,
+    .gs-wiki-category-tray::-webkit-scrollbar,
+    .gs-v2-page-tabs::-webkit-scrollbar,
+    .gs-v2-rw-reader::-webkit-scrollbar,
+    [data-testid="team-subtabs-bar"]::-webkit-scrollbar,
+    [data-testid="mobile-board-subtabs"]::-webkit-scrollbar,
+    [data-testid="kanban-mobile-lane-filter"]::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+  }
+
+  html[data-reduced-motion="true"] *::-webkit-scrollbar-thumb {
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *::-webkit-scrollbar-thumb {
+      transition: none;
+    }
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  :not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop) {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  html[data-gs-scrolling="true"],
+  [data-gs-scrolling="true"]:not([data-gs-embedded-scroll-viewport]):not(.gs-v3-no-scrollbar):not(.gs-mobile-pill-rail):not(.gs-inspector-pill-strip):not(.gs-v2-team-tabs):not(.gs-mob-more-pop) {
+    scrollbar-color: var(--gs-scrollbar-thumb) transparent;
+  }
+}
