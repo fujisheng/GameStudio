@@ -6,6 +6,123 @@ import type {
   KnowledgeSourceGroup,
   ProjectKnowledgeItem,
 } from "./api";
+import type { StudioIconName } from "../components/icons";
+
+export type PurifiedDocBucket =
+  | "ledgers"
+  | "standards"
+  | "architecture"
+  | "art"
+  | "design"
+  | "historical";
+
+export type DocsBucketFilter =
+  | "active"
+  | "ledgers"
+  | "standards"
+  | "architecture"
+  | "art"
+  | "design"
+  | "all";
+
+export type DocsPurifiedSortKey = "recommended" | "updated_desc" | "title_asc";
+
+export interface PurifiedDocBucketMeta {
+  key: PurifiedDocBucket;
+  label: string;
+  shortLabel: string;
+  icon: StudioIconName;
+}
+
+export const PURIFIED_ACTIVE_BUCKET_ORDER = [
+  "standards",
+  "architecture",
+  "art",
+  "design",
+] as const;
+
+export const PURIFIED_DOC_BUCKET_META: Readonly<
+  Record<PurifiedDocBucket, PurifiedDocBucketMeta>
+> = {
+  ledgers: {
+    key: "ledgers",
+    label: "核心三账本",
+    shortLabel: "核心三账本",
+    icon: "lock",
+  },
+  standards: {
+    key: "standards",
+    label: "硬约束与规范",
+    shortLabel: "硬约束与规范",
+    icon: "shield-check",
+  },
+  architecture: {
+    key: "architecture",
+    label: "架构设计",
+    shortLabel: "架构设计",
+    icon: "layers",
+  },
+  art: {
+    key: "art",
+    label: "美术与视觉风格",
+    shortLabel: "美术与视觉风格",
+    icon: "palette",
+  },
+  design: {
+    key: "design",
+    label: "玩法与策划文档",
+    shortLabel: "玩法与策划",
+    icon: "gamepad",
+  },
+  historical: {
+    key: "historical",
+    label: "历史与已替代文档",
+    shortLabel: "历史参考",
+    icon: "history",
+  },
+};
+
+export interface DocsBucketFilterOption {
+  key: DocsBucketFilter;
+  label: string;
+  icon: StudioIconName;
+  dividerBefore?: boolean;
+}
+
+export const DOCS_BUCKET_FILTER_OPTIONS: ReadonlyArray<DocsBucketFilterOption> = [
+  { key: "active", label: "全部现行", icon: "book-open" },
+  { key: "ledgers", label: "核心三账本", icon: "lock", dividerBefore: true },
+  { key: "standards", label: "硬约束与规范", icon: "shield-check" },
+  { key: "architecture", label: "架构设计", icon: "layers" },
+  { key: "art", label: "美术与视觉风格", icon: "palette" },
+  { key: "design", label: "玩法与策划", icon: "gamepad" },
+  { key: "all", label: "全部含历史", icon: "history", dividerBefore: true },
+];
+
+export const DOCS_SORT_CYCLE_ORDER: ReadonlyArray<DocsPurifiedSortKey> = [
+  "recommended",
+  "updated_desc",
+  "title_asc",
+];
+
+export const DOCS_SORT_LABELS: Readonly<Record<DocsPurifiedSortKey, string>> = {
+  recommended: "推荐排序",
+  updated_desc: "最近更新",
+  title_asc: "标题 A-Z",
+};
+
+const VALID_DOCS_BUCKET_FILTERS = new Set<DocsBucketFilter>([
+  "active",
+  "ledgers",
+  "standards",
+  "architecture",
+  "art",
+  "design",
+  "all",
+]);
+
+const WIKI_BUCKET_STORAGE_KEY = "gamestudio_docs_bucket_filter_v8";
+const memoryBucketFallback = new Map<string, DocsBucketFilter>();
 
 export type WikiStatusFilter =
   | "all"
@@ -707,6 +824,176 @@ export function stripMarkdownFrontmatter(raw: string): string {
     return raw;
   }
   return raw.slice(match[0].length).replace(/^\s+/, "");
+}
+
+export function resolvePurifiedDocBucket(
+  item: Pick<
+    ProjectKnowledgeItem,
+    "path" | "category" | "docType" | "docStatus" | "sourceGroup" | "isLedger"
+  >,
+): PurifiedDocBucket {
+  const normalized = normalizePath(item.path);
+  const baseName = normalized.split("/").pop()?.toLowerCase() ?? "";
+
+  if (
+    item.isLedger ||
+    /^(?:\.gamestudio\/_?ledger|docs\/_ledger)\//i.test(normalized)
+  ) {
+    return "ledgers";
+  }
+  if (isHistoricalWikiDoc(item)) {
+    return "historical";
+  }
+  if (
+    baseName === "design.md" ||
+    baseName === "ui-design-system.md" ||
+    item.docType === "design_system" ||
+    item.category === "art" ||
+    /^docs\/art\//i.test(normalized)
+  ) {
+    return "art";
+  }
+  if (
+    item.docType === "decision" ||
+    item.docType === "baseline" ||
+    item.category === "qa" ||
+    /^docs\/qa\//i.test(normalized) ||
+    baseName === "agents.md" ||
+    baseName === "readme.md"
+  ) {
+    return "standards";
+  }
+  if (
+    item.docType === "architecture" ||
+    item.category === "tech" ||
+    baseName === "architecture.md" ||
+    /^docs\/tech\//i.test(normalized)
+  ) {
+    return "architecture";
+  }
+  if (
+    item.docType === "gdd" ||
+    item.category === "design" ||
+    /^docs\/(?:design|product)\//i.test(normalized) ||
+    baseName === "gdd.md" ||
+    baseName === "game_design.md"
+  ) {
+    return "design";
+  }
+  return "standards";
+}
+
+export function isGeneralReferenceFallback(
+  item: Pick<
+    ProjectKnowledgeItem,
+    "path" | "category" | "docType" | "docStatus" | "sourceGroup" | "isLedger"
+  >,
+): boolean {
+  const normalized = normalizePath(item.path);
+  const baseName = normalized.split("/").pop()?.toLowerCase() ?? "";
+  return (
+    resolvePurifiedDocBucket(item) === "standards" &&
+    item.category === "general" &&
+    (item.docType === "reference" || !item.docType) &&
+    baseName !== "agents.md" &&
+    baseName !== "readme.md"
+  );
+}
+
+export function normalizeDocsBucketFilter(raw: unknown): DocsBucketFilter {
+  if (typeof raw === "string" && VALID_DOCS_BUCKET_FILTERS.has(raw as DocsBucketFilter)) {
+    return raw as DocsBucketFilter;
+  }
+  return "active";
+}
+
+export function readPersistedDocsBucketFilter(projectId: string): DocsBucketFilter {
+  if (!projectId) {
+    return "active";
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlProject = params.get("wiki_project");
+      const rawBucket = params.get("wiki_bucket");
+      if (rawBucket && (!urlProject || urlProject === projectId)) {
+        return normalizeDocsBucketFilter(rawBucket);
+      }
+    } catch {
+      // ignore invalid URL search params
+    }
+  }
+  const storedMap = readStorageRecord<unknown>(WIKI_BUCKET_STORAGE_KEY);
+  if (storedMap !== null) {
+    return normalizeDocsBucketFilter(storedMap[projectId]);
+  }
+  return memoryBucketFallback.get(projectId) ?? "active";
+}
+
+export function writePersistedDocsBucketFilter(
+  projectId: string,
+  bucket: DocsBucketFilter,
+): void {
+  if (!projectId) {
+    return;
+  }
+  const normalized = normalizeDocsBucketFilter(bucket);
+  const storedMap = readStorageRecord<DocsBucketFilter>(WIKI_BUCKET_STORAGE_KEY);
+  if (storedMap !== null) {
+    if (normalized === "active") {
+      delete storedMap[projectId];
+    } else {
+      storedMap[projectId] = normalized;
+    }
+    try {
+      window.localStorage.setItem(
+        WIKI_BUCKET_STORAGE_KEY,
+        JSON.stringify(storedMap),
+      );
+    } catch {
+      if (normalized === "active") {
+        memoryBucketFallback.delete(projectId);
+      } else {
+        memoryBucketFallback.set(projectId, normalized);
+      }
+    }
+  } else if (normalized === "active") {
+    memoryBucketFallback.delete(projectId);
+  } else {
+    memoryBucketFallback.set(projectId, normalized);
+  }
+}
+
+export function doesItemMatchDocsBucketFilter(
+  item: Pick<
+    ProjectKnowledgeItem,
+    "path" | "category" | "docType" | "docStatus" | "sourceGroup" | "isLedger"
+  >,
+  bucketFilter: DocsBucketFilter,
+): boolean {
+  if (bucketFilter === "active" || bucketFilter === "all") {
+    return true;
+  }
+  return resolvePurifiedDocBucket(item) === bucketFilter;
+}
+
+export function filterAndSortPurifiedDocs(
+  items: readonly ProjectKnowledgeItem[],
+  options: {
+    bucketFilter: DocsBucketFilter;
+    sortBy: DocsPurifiedSortKey;
+    query: string;
+    legacyFilters?: WikiFilterState;
+  },
+): ProjectKnowledgeItem[] {
+  const effectiveFilters: WikiFilterState = {
+    ...(options.legacyFilters ?? DEFAULT_WIKI_FILTERS),
+    sortBy: options.sortBy,
+    query: options.query,
+  };
+  return filterAndSortWikiItems(items, effectiveFilters).filter((item) =>
+    doesItemMatchDocsBucketFilter(item, options.bucketFilter),
+  );
 }
 
 /** 估算中英文混合文档阅读时长（分钟） */

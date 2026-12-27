@@ -429,39 +429,53 @@ describe("Site-wide layout text overflow & container containment", () => {
   });
 
   it("3. Task Reports view constrains left index items, legacy artifacts, role badges, and squeezed rollup/detail cards", async () => {
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId={SAMPLE_PROJECT.id} project={SAMPLE_PROJECT} onCollapse={() => {}} />
-        <ProjectTaskReportsView
-          projectId={SAMPLE_PROJECT.id}
-          projectName={LONG_PROJECT_NAME}
-        />
-      </div>,
-    );
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+    try {
+      render(
+        <div className="flex">
+          <DocsCol2Panel projectId={SAMPLE_PROJECT.id} project={SAMPLE_PROJECT} onCollapse={() => {}} />
+          <ProjectTaskReportsView
+            projectId={SAMPLE_PROJECT.id}
+            projectName={LONG_PROJECT_NAME}
+          />
+        </div>,
+      );
 
-    const repBtn = await screen.findByTestId("col2-docs-report-item");
-    const root = screen.getByTestId("project-task-reports-view");
-    const col2 = screen.getByTestId("col2-docs-panel");
-    const main = root.querySelector("main");
+      const repBtn = await screen.findByTestId("task-report-item");
+      const root = screen.getByTestId("project-task-reports-view");
+      const col2 = screen.getByTestId("col2-docs-panel");
+      const main = root.querySelector("main");
 
-    expect(root.className).toContain("gs-split-view");
-    expect(root.querySelector("aside")).toBeNull();
-    expect(col2.className).toContain("overflow-hidden");
-    expect(col2.className).toContain("min-w-0");
-    expect(main?.className).toContain("gs-split-main");
-    expect(main?.className).toContain("min-w-0");
-    expect(main?.className).toContain("overflow-x-hidden");
+      expect(root.className).toContain("gs-split-view");
+      expect(col2.className).toContain("overflow-hidden");
+      expect(col2.className).toContain("min-w-0");
+      expect(within(col2).queryByTestId("col2-docs-report-item")).toBeNull();
+      expect(main?.className).toContain("gs-split-main");
+      expect(main?.className).toContain("min-w-0");
+      expect(main?.className).toContain("overflow-x-hidden");
 
-    expect(repBtn.className).toContain("items-stretch");
-    expect(repBtn.className).toContain("min-w-0");
-    expect(repBtn.className).toContain("max-w-full");
-    expect(repBtn.textContent).toContain(LONG_TASK_TITLE);
+      expect(repBtn.className).toContain("items-stretch");
+      expect(repBtn.className).toContain("min-w-0");
+      expect(repBtn.className).toContain("max-w-full");
+      expect(repBtn.textContent).toContain(LONG_TASK_TITLE);
 
-    // Rollup overview KPI grid uses container-query responsive grid
-    expect(main?.querySelector(".gs-report-kpi-grid")).not.toBeNull();
-    // Rollup decision/tech headers wrap safely inside narrow containers
-    const decisionTitle = within(main!).getByText(LONG_DOC_TITLE);
-    expect(decisionTitle.className).toContain("break-words");
+      // Rollup overview KPI grid uses container-query responsive grid
+      expect(main?.querySelector(".gs-report-kpi-grid")).not.toBeNull();
+      // Rollup decision/tech headers wrap safely inside narrow containers
+      const decisionTitle = within(main!).getByText(LONG_DOC_TITLE);
+      expect(decisionTitle.className).toContain("break-words");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("4. Capabilities view uses container-query split grid and prevents button flex-col expansion", async () => {

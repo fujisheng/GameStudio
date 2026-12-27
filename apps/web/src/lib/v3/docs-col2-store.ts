@@ -1,23 +1,26 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type {
-  ReportsSortKey,
-  ReportsSourceFilterKey,
-  ReportsStatusFilterKey,
-  ReportsTypeFilterKey,
-} from "../../components/ReportsFilterPopover";
-import type { KnowledgeSortBy } from "../api";
+import type { KnowledgeSortBy, TaskReportSource, TaskReportType } from "../api";
 import {
   DEFAULT_WIKI_FILTERS,
+  readPersistedDocsBucketFilter,
   readPersistedWikiActivePath,
   readPersistedWikiFilters,
+  writePersistedDocsBucketFilter,
   writePersistedWikiActivePath,
   writePersistedWikiFilters,
+  type DocsBucketFilter,
+  type DocsPurifiedSortKey,
   type WikiFilterState,
 } from "../wiki-filters";
 
-export type DocsUnifiedTypeFilter = "all" | "wiki" | "reports" | "ledgers";
-export type DocsUnifiedSortKey = "updated_desc" | "updated_asc" | "title_asc";
+export type { DocsBucketFilter, DocsPurifiedSortKey };
 
+type CompatReportsStatusFilterKey = "all" | "done" | "active" | "attention";
+type CompatReportsSourceFilterKey = "all" | TaskReportSource;
+type CompatReportsTypeFilterKey = "all" | TaskReportType;
+type CompatReportsSortKey = "updated_desc" | "updated_asc" | "completeness_desc";
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
 export type DocsReportsActiveTarget =
   | { kind: "rollup" }
   | { kind: "task"; taskId: string }
@@ -26,36 +29,42 @@ export type DocsReportsActiveTarget =
 
 export interface DocsCol2ProjectState {
   searchQuery: string;
-  docsTypeFilter: DocsUnifiedTypeFilter;
-  docsSort: DocsUnifiedSortKey;
-  reportStatusFilter: ReportsStatusFilterKey;
-  reportSourceFilter: ReportsSourceFilterKey;
-  reportTypeFilter: ReportsTypeFilterKey;
-  reportSortBy: ReportsSortKey;
+  docsBucketFilter: DocsBucketFilter;
+  docsSort: DocsPurifiedSortKey;
   wikiFilters: WikiFilterState;
-  reportsTarget: DocsReportsActiveTarget;
-  reportsSelectionNonce: number;
   wikiActivePath: string | null;
   wikiSelectionNonce: number;
   createWikiNonce: number;
   dataVersion: number;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportStatusFilter: CompatReportsStatusFilterKey;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportSourceFilter: CompatReportsSourceFilterKey;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportTypeFilter: CompatReportsTypeFilterKey;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportSortBy: CompatReportsSortKey;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportsTarget: DocsReportsActiveTarget;
+  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+  reportsSelectionNonce: number;
 }
 
 const EMPTY_PROJECT_STATE: DocsCol2ProjectState = Object.freeze({
   searchQuery: "",
-  docsTypeFilter: "all",
-  docsSort: "updated_desc",
-  reportStatusFilter: "all",
-  reportSourceFilter: "all",
-  reportTypeFilter: "all",
-  reportSortBy: "updated_desc",
+  docsBucketFilter: "active",
+  docsSort: "recommended",
   wikiFilters: Object.freeze({ ...DEFAULT_WIKI_FILTERS }) as WikiFilterState,
-  reportsTarget: Object.freeze({ kind: "rollup" }) as DocsReportsActiveTarget,
-  reportsSelectionNonce: 0,
   wikiActivePath: null,
   wikiSelectionNonce: 0,
   createWikiNonce: 0,
   dataVersion: 0,
+  reportStatusFilter: "all",
+  reportSourceFilter: "all",
+  reportTypeFilter: "all",
+  reportSortBy: "updated_desc",
+  reportsTarget: Object.freeze({ kind: "rollup" }) as DocsReportsActiveTarget,
+  reportsSelectionNonce: 0,
 });
 
 const projectStates = new Map<string, DocsCol2ProjectState>();
@@ -65,28 +74,37 @@ const subscriberCountsByProject = new Map<string, number>();
 let docsCol2MountedCount = 0;
 const docsCol2MountedListeners = new Set<() => void>();
 
+function toPurifiedDocsSort(sortBy: KnowledgeSortBy): DocsPurifiedSortKey {
+  if (
+    sortBy === "recommended" ||
+    sortBy === "updated_desc" ||
+    sortBy === "title_asc"
+  ) {
+    return sortBy;
+  }
+  return "recommended";
+}
+
 function createInitialProjectState(projectId: string): DocsCol2ProjectState {
   const wikiFilters = readPersistedWikiFilters(projectId);
+  const docsBucketFilter = readPersistedDocsBucketFilter(projectId);
   const wikiActivePath = readPersistedWikiActivePath(projectId);
   return {
     searchQuery: wikiFilters.query,
-    docsTypeFilter: "all",
-    docsSort:
-      wikiFilters.sortBy === "updated_asc" || wikiFilters.sortBy === "title_asc"
-        ? wikiFilters.sortBy
-        : "updated_desc",
+    docsBucketFilter,
+    docsSort: toPurifiedDocsSort(wikiFilters.sortBy),
+    wikiFilters,
+    wikiActivePath,
+    wikiSelectionNonce: 0,
+    createWikiNonce: 0,
+    dataVersion: 0,
     reportStatusFilter: "all",
     reportSourceFilter: "all",
     reportTypeFilter: "all",
     reportSortBy:
       wikiFilters.sortBy === "updated_asc" ? "updated_asc" : "updated_desc",
-    wikiFilters,
     reportsTarget: { kind: "rollup" },
     reportsSelectionNonce: 0,
-    wikiActivePath,
-    wikiSelectionNonce: 0,
-    createWikiNonce: 0,
-    dataVersion: 0,
   };
 }
 
@@ -149,7 +167,7 @@ function noopSubscribe(): () => void {
 function areWikiFiltersEqual(a: WikiFilterState, b: WikiFilterState): boolean {
   return (
     a.category === b.category &&
-    a.docType === b.docType &&
+    (a.docType ?? "all") === (b.docType ?? "all") &&
     a.status === b.status &&
     a.source === b.source &&
     a.kind === b.kind &&
@@ -171,6 +189,7 @@ function subscribeProject(
     const hydrated = createInitialProjectState(projectId);
     if (
       !existing ||
+      existing.docsBucketFilter !== hydrated.docsBucketFilter ||
       !areWikiFiltersEqual(existing.wikiFilters, hydrated.wikiFilters) ||
       existing.wikiActivePath !== hydrated.wikiActivePath
     ) {
@@ -288,23 +307,27 @@ export function setDocsSearchQuery(
   });
 }
 
-export function setDocsTypeFilter(
+export function setDocsBucketFilter(
   projectId: string | null | undefined,
-  docsTypeFilter: DocsUnifiedTypeFilter,
+  docsBucketFilter: DocsBucketFilter,
 ): void {
-  updateProjectState(projectId, (prev) =>
-    prev.docsTypeFilter === docsTypeFilter ? prev : { ...prev, docsTypeFilter },
-  );
+  updateProjectState(projectId, (prev) => {
+    if (prev.docsBucketFilter === docsBucketFilter) {
+      return prev;
+    }
+    if (projectId) {
+      writePersistedDocsBucketFilter(projectId, docsBucketFilter);
+    }
+    return { ...prev, docsBucketFilter };
+  });
 }
 
 export function setDocsSort(
   projectId: string | null | undefined,
-  docsSort: DocsUnifiedSortKey,
+  docsSort: DocsPurifiedSortKey,
 ): void {
   updateProjectState(projectId, (prev) => {
     const nextWikiSort: KnowledgeSortBy = docsSort;
-    const nextReportSort: ReportsSortKey =
-      docsSort === "updated_asc" ? "updated_asc" : "updated_desc";
     const nextWikiFilters: WikiFilterState =
       prev.wikiFilters.sortBy === nextWikiSort
         ? prev.wikiFilters
@@ -314,7 +337,6 @@ export function setDocsSort(
     }
     if (
       prev.docsSort === docsSort &&
-      prev.reportSortBy === nextReportSort &&
       nextWikiFilters === prev.wikiFilters
     ) {
       return prev;
@@ -322,81 +344,26 @@ export function setDocsSort(
     return {
       ...prev,
       docsSort,
-      reportSortBy: nextReportSort,
       wikiFilters: nextWikiFilters,
     };
   });
 }
 
-export function setDocsReportStatusFilter(
-  projectId: string | null | undefined,
-  reportStatusFilter: ReportsStatusFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportStatusFilter === reportStatusFilter
-      ? prev
-      : { ...prev, reportStatusFilter },
-  );
-}
-
-export function setDocsReportSourceFilter(
-  projectId: string | null | undefined,
-  reportSourceFilter: ReportsSourceFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportSourceFilter === reportSourceFilter
-      ? prev
-      : { ...prev, reportSourceFilter },
-  );
-}
-
-export function setDocsReportTypeFilter(
-  projectId: string | null | undefined,
-  reportTypeFilter: ReportsTypeFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportTypeFilter === reportTypeFilter
-      ? prev
-      : { ...prev, reportTypeFilter },
-  );
-}
-
-export function setDocsReportSortBy(
-  projectId: string | null | undefined,
-  reportSortBy: ReportsSortKey,
-): void {
-  updateProjectState(projectId, (prev) => {
-    const nextDocsSort: DocsUnifiedSortKey =
-      reportSortBy === "updated_asc"
-        ? "updated_asc"
-        : reportSortBy === "updated_desc"
-          ? "updated_desc"
-          : prev.docsSort;
-    if (prev.reportSortBy === reportSortBy && prev.docsSort === nextDocsSort) {
-      return prev;
-    }
-    return { ...prev, reportSortBy, docsSort: nextDocsSort };
-  });
-}
-
-export function resetDocsReportFilters(
+export function resetDocsFilters(
   projectId: string | null | undefined,
 ): void {
   updateProjectState(projectId, (prev) => {
-    if (
-      prev.reportStatusFilter === "all" &&
-      prev.reportSourceFilter === "all" &&
-      prev.reportTypeFilter === "all" &&
-      prev.reportSortBy === "updated_desc"
-    ) {
-      return prev;
+    const nextWikiFilters: WikiFilterState = { ...DEFAULT_WIKI_FILTERS };
+    if (projectId) {
+      writePersistedDocsBucketFilter(projectId, "active");
+      writePersistedWikiFilters(projectId, nextWikiFilters);
     }
     return {
       ...prev,
-      reportStatusFilter: "all",
-      reportSourceFilter: "all",
-      reportTypeFilter: "all",
-      reportSortBy: "updated_desc",
+      searchQuery: "",
+      docsBucketFilter: "active",
+      docsSort: "recommended",
+      wikiFilters: nextWikiFilters,
     };
   });
 }
@@ -419,10 +386,10 @@ export function updateDocsWikiFilter<K extends keyof WikiFilterState>(
     }
     const nextSearchQuery =
       key === "query" ? String(value ?? "") : prev.searchQuery;
-    const nextDocsSort: DocsUnifiedSortKey =
+    const nextDocsSort: DocsPurifiedSortKey =
       key === "sortBy" &&
-      (value === "updated_desc" ||
-        value === "updated_asc" ||
+      (value === "recommended" ||
+        value === "updated_desc" ||
         value === "title_asc")
         ? value
         : prev.docsSort;
@@ -458,39 +425,7 @@ export function toggleDocsWikiCanonicalOnly(
 export function resetDocsWikiFilters(
   projectId: string | null | undefined,
 ): void {
-  updateProjectState(projectId, (prev) => {
-    const nextWikiFilters: WikiFilterState = { ...DEFAULT_WIKI_FILTERS };
-    if (projectId) {
-      writePersistedWikiFilters(projectId, nextWikiFilters);
-    }
-    return {
-      ...prev,
-      searchQuery: "",
-      wikiFilters: nextWikiFilters,
-    };
-  });
-}
-
-export function selectDocsReportTarget(
-  projectId: string | null | undefined,
-  target: DocsReportsActiveTarget,
-): void {
-  updateProjectState(projectId, (prev) => ({
-    ...prev,
-    reportsTarget: target,
-    reportsSelectionNonce: prev.reportsSelectionNonce + 1,
-  }));
-}
-
-export function syncDocsReportTargetFromCol3(
-  projectId: string | null | undefined,
-  target: DocsReportsActiveTarget,
-): void {
-  updateProjectState(projectId, (prev) =>
-    areTargetsEqual(prev.reportsTarget, target)
-      ? prev
-      : { ...prev, reportsTarget: target },
-  );
+  resetDocsFilters(projectId);
 }
 
 export function selectDocsWikiPath(
@@ -544,4 +479,90 @@ export function resetDocsCol2StoreForTest(): void {
   subscriberCountsByProject.clear();
   docsCol2MountedCount = 0;
   docsCol2MountedListeners.clear();
+}
+
+// =====================================================================
+// @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx.
+// Remove in Phase 2 once task reports are fully moved out of docs-col2-store.
+// =====================================================================
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function setDocsReportStatusFilter(
+  projectId: string | null | undefined,
+  reportStatusFilter: CompatReportsStatusFilterKey,
+): void {
+  updateProjectState(projectId, (prev) =>
+    prev.reportStatusFilter === reportStatusFilter
+      ? prev
+      : { ...prev, reportStatusFilter },
+  );
+}
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function setDocsReportSourceFilter(
+  projectId: string | null | undefined,
+  reportSourceFilter: CompatReportsSourceFilterKey,
+): void {
+  updateProjectState(projectId, (prev) =>
+    prev.reportSourceFilter === reportSourceFilter
+      ? prev
+      : { ...prev, reportSourceFilter },
+  );
+}
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function setDocsReportTypeFilter(
+  projectId: string | null | undefined,
+  reportTypeFilter: CompatReportsTypeFilterKey,
+): void {
+  updateProjectState(projectId, (prev) =>
+    prev.reportTypeFilter === reportTypeFilter
+      ? prev
+      : { ...prev, reportTypeFilter },
+  );
+}
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function setDocsReportSortBy(
+  projectId: string | null | undefined,
+  reportSortBy: CompatReportsSortKey,
+): void {
+  updateProjectState(projectId, (prev) =>
+    prev.reportSortBy === reportSortBy ? prev : { ...prev, reportSortBy },
+  );
+}
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function resetDocsReportFilters(
+  projectId: string | null | undefined,
+): void {
+  updateProjectState(projectId, (prev) => {
+    if (
+      prev.reportStatusFilter === "all" &&
+      prev.reportSourceFilter === "all" &&
+      prev.reportTypeFilter === "all" &&
+      prev.reportSortBy === "updated_desc"
+    ) {
+      return prev;
+    }
+    return {
+      ...prev,
+      reportStatusFilter: "all",
+      reportSourceFilter: "all",
+      reportTypeFilter: "all",
+      reportSortBy: "updated_desc",
+    };
+  });
+}
+
+/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
+export function syncDocsReportTargetFromCol3(
+  projectId: string | null | undefined,
+  target: DocsReportsActiveTarget,
+): void {
+  updateProjectState(projectId, (prev) =>
+    areTargetsEqual(prev.reportsTarget, target)
+      ? prev
+      : { ...prev, reportsTarget: target },
+  );
 }
