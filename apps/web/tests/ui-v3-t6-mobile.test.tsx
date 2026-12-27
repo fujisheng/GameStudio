@@ -269,13 +269,13 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
+      "任务看板",
       "文档",
-      "团队与能力",
+      "团队与治理",
       "内置浏览器",
       "执行轨迹与队列",
       "连接器",
       "通知中心",
-      "全部项目与工作室",
       "设置与模型矩阵",
     ]);
 
@@ -288,7 +288,37 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps MobileTabBar 5 equal items with unique inbox numeric badge and opens MobileStudioPagesList overlay from More", async () => {
+  it("hides inspector/collapse icon on mobile list-only views (W3 fix) unless dock stack is open", () => {
+    const { rerender } = render(
+      <MobileProjectHeader
+        projectId={PROJECT_STAR.id}
+        projectName={PROJECT_STAR.name}
+        viewLabel="Wiki"
+        mode="board"
+        onModeChange={vi.fn()}
+        onOpenDrawer={vi.fn()}
+        dockStackDepth={0}
+        onToggleInspector={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("mobile-open-inspector-button")).toBeNull();
+
+    rerender(
+      <MobileProjectHeader
+        projectId={PROJECT_STAR.id}
+        projectName={PROJECT_STAR.name}
+        viewLabel="Wiki"
+        mode="board"
+        onModeChange={vi.fn()}
+        onOpenDrawer={vi.fn()}
+        dockStackDepth={1}
+        onToggleInspector={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+  });
+
+  it("keeps MobileTabBar 5 equal items with unique inbox numeric badge and opens 任务看板 from More", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
     const onSelectMoreItem = vi.fn();
@@ -315,17 +345,10 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("5");
 
     await user.click(within(bar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
-    expect(onSelectMoreItem).toHaveBeenCalledWith("studio_pages");
-
-    const list = await screen.findByTestId("mobile-studio-pages-list");
-    expect(within(list).getByTestId("mobile-studio-page-users")).toBeInTheDocument();
-    expect(within(list).getByTestId("mobile-studio-page-member_templates")).toBeInTheDocument();
-
-    // Hardware back unwinds the overlay cleanly
-    expect(consumeTopBackOverlay()).toBe(true);
+    await user.click(await screen.findByTestId("mobile-more-item-board"));
+    expect(onSelectMoreItem).toHaveBeenCalledWith("board");
     await waitFor(() => {
-      expect(screen.queryByTestId("mobile-studio-pages-list")).toBeNull();
+      expect(screen.queryByTestId("mobile-more-popover")).toBeNull();
     });
   });
 

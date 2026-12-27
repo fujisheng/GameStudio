@@ -19,6 +19,10 @@ import type {
   WorkflowTemplate,
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import {
+  resetAllProjectsSubViewForTests,
+  resetInboxCategoryFilterForTests,
+} from "../src/components/v3/shell/Col2DomainHost";
 import type { SettingsSection } from "../src/lib/settings-catalog";
 import {
   getStudioSelectOptionValues,
@@ -2386,6 +2390,8 @@ function installFetchMock(state: MockBackendState) {
 describe("@gamestudio/web PWA & Workbench", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetAllProjectsSubViewForTests();
+    resetInboxCategoryFilterForTests();
     Element.prototype.scrollIntoView = vi.fn();
     MockWebSocket.instances = [];
     vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
@@ -2497,8 +2503,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
     }
 
     await user.click(screen.getByTestId("settings-back-to-workspace"));
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
-    const globalToolsBar = await screen.findByTestId("col2-studio-panel");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
+    const globalToolsBar = await screen.findByTestId("col2-global-team-panel");
     expect(within(globalToolsBar).getByText("全局调度")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("方案讨论室")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("工作流编排")).toBeInTheDocument();
@@ -2787,7 +2795,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     render(<App />);
     await toggleProModeViaSettings(user);
     await user.click(screen.getByTestId("settings-back-to-workspace"));
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
     await user.click(await screen.findByTestId("col2-studio-tool-nodes"));
 
     // Create pairing token via modal
@@ -3197,7 +3207,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     // Skill requiredTools input via NodesAndGovernanceView -> 通用能力库 (ProjectCapabilitiesView)
     await toggleProModeViaSettings(user);
     await user.click(screen.getByTestId("settings-back-to-workspace"));
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
     await user.click(await screen.findByTestId("col2-studio-tool-nodes"));
     await user.click(await screen.findByTestId("nodes-more-menu-trigger"));
     await user.click(await screen.findByRole("menuitem", { name: "通用能力库" }));
@@ -3413,7 +3425,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
     await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
     expect(await screen.findByText("减速幅度")).toBeInTheDocument();
     expect(screen.getByText("冻结 1.5s")).toBeInTheDocument();
@@ -5783,10 +5797,12 @@ describe("@gamestudio/web PWA & Workbench", () => {
         expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       });
 
-      // Return to Global Overview via Bottom-Sheet switcher
+      // Return to Global Overview via Bottom-Sheet switcher (preserves activeDomain; open Board via More popover)
       await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-project-pill"));
       const sheet2 = await screen.findByTestId("mobile-project-sheet");
       await user.click(within(sheet2).getByTestId("mobile-project-sheet-all-projects"));
+      await user.click(screen.getByTestId("mobile-tab-more"));
+      await user.click(await screen.findByTestId("mobile-more-item-board"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       expect(screen.getByTestId("mobile-tab-bar")).toBeInTheDocument();
     } finally {

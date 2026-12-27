@@ -569,6 +569,13 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     expect(sheet).toHaveAttribute("data-presentation", "sheet");
     expect(sheet).toHaveAttribute("data-sheet-variant", "bottom");
 
+    // 全部项目 sits at the VERY TOP of the list
+    const listEl = within(sheet).getByTestId("mobile-project-sheet-list");
+    expect(listEl.querySelector("button")).toHaveAttribute(
+      "data-testid",
+      "mobile-project-sheet-all-projects",
+    );
+
     expect(within(sheet).getByTestId(`mobile-project-sheet-item-${PROJECT_STAR.id}`)).toHaveTextContent("2 运行中");
     expect(within(sheet).getByTestId(`mobile-project-sheet-check-${PROJECT_STAR.id}`)).toBeInTheDocument();
     expect(within(sheet).getByTestId(`mobile-project-sheet-needs-${PROJECT_MIST.id}`)).toHaveTextContent("3");
@@ -637,15 +644,15 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     const buttons = within(bar).getAllByRole("button");
     expect(buttons.map((b) => b.textContent?.replace(/99\+|\d+/g, "").trim())).toEqual([
       "收件箱",
-      "工作",
       "会话",
+      "任务",
       "预览",
       "更多",
     ]);
 
     expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("99+");
     expect(within(bar).getByTestId("mobile-tab-inbox")).toHaveAttribute("aria-current", "page");
-    expect(within(bar).queryByTestId("mobile-tab-board-badge")).toBeNull();
+    expect(within(bar).queryByTestId("mobile-tab-tasks-badge")).toBeNull();
     expect(within(bar).queryByTestId("mobile-tab-comm-badge")).toBeNull();
     expect(within(bar).queryByTestId("mobile-tab-preview-badge")).toBeNull();
     expect(within(bar).queryByTestId("mobile-tab-more-badge")).toBeNull();
@@ -660,13 +667,13 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
+      "任务看板",
       "文档",
-      "团队与能力",
+      "团队与治理",
       "内置浏览器",
       "执行轨迹与队列",
       "连接器",
       "通知中心",
-      "全部项目与工作室",
       "设置与模型矩阵",
     ]);
 
@@ -712,16 +719,16 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
       expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     });
 
-    // Bottom 4-Tab switching
+    // Bottom 5-Tab switching
     const tabBar = screen.getByTestId("mobile-tab-bar");
     await user.click(within(tabBar).getByTestId("mobile-tab-inbox"));
     expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
-    await user.click(within(tabBar).getByTestId("mobile-tab-board"));
-    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
-
     await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
     expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
+
+    await user.click(within(tabBar).getByTestId("mobile-tab-tasks"));
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
     expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
@@ -740,9 +747,13 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
 
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     pop = await screen.findByTestId("mobile-more-popover");
-    await user.click(within(pop).getByTestId("mobile-more-item-studio_pages"));
-    expect(await screen.findByTestId("mobile-studio-pages-list")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("mobile-studio-page-global_board"));
+    await user.click(within(pop).getByTestId("mobile-more-item-board"));
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+
+    // Switch top-level pill to 全部项目 while on Board -> renders GlobalOverviewView
+    await user.click(screen.getByTestId("mobile-project-pill"));
+    const allSheet = await screen.findByTestId("mobile-project-sheet");
+    await user.click(within(allSheet).getByTestId("mobile-project-sheet-all-projects"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));

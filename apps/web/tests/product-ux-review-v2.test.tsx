@@ -530,6 +530,8 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
 
     await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     await user.click(await screen.findByTestId("palette-item-triage"));
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
     expect((await screen.findAllByText("确认 UI 配色方案")).length).toBeGreaterThan(0);
     await user.click(screen.getByTestId("inbox-open-context-dispatch:dec-1"));
 
@@ -1071,9 +1073,10 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
+    expect(within(morePopover).getByTestId("mobile-more-item-board")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-docs")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-studio_pages")).toBeInTheDocument();
+    expect(within(morePopover).queryByTestId("mobile-more-item-studio_pages")).toBeNull();
     expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
   });
 

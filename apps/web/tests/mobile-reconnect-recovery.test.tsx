@@ -504,10 +504,9 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
 
-      // Switch to mobile Inbox tab via Bottom-Sheet -> All Projects -> 收件箱 tab to observe pending decision card directly
+      // Switch to mobile Inbox tab via Bottom-Sheet -> All Projects -> 收件箱 tab (scope preserves activeDomain)
       await user.click(screen.getByTestId("mobile-project-pill"));
       await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
-      expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       await user.click(await screen.findByTestId("mobile-tab-inbox"));
       expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 

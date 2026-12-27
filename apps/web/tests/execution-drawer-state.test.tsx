@@ -669,8 +669,10 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
       await screen.findByTestId("execution-inspector-drawer"),
     ).toBeInTheDocument();
 
-    // Navigate to NeedsYouQueue via All Projects -> filter tab needs_you
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // Navigate to NeedsYouQueue via top-left All Projects scope switcher + Board -> filter tab needs_you
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("global-filter-tab-needs_you"));
     expect(await screen.findByTestId("execution-inspector-drawer")).toBeInTheDocument();
 

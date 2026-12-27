@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { StudioIcon } from "./icons";
-import { AddMemberModal } from "./team/AddMemberModal";
 import { api } from "../lib/api";
 import {
   consumeTopBackOverlay,
@@ -65,10 +64,8 @@ import {
   getClientWebBuildId,
   isQaUpdateToastSuppressed,
 } from "../lib/web-build";
-import { AccountSecurityModal } from "./AccountSecurityModal";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
 import { NativeUpdateToast } from "./NativeUpdateToast";
-import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
@@ -115,7 +112,17 @@ import {
   Col2RestoreFallbackMarker,
   Col2RestoreSlotProvider,
   Col2RestoreTrigger,
+  resolveRailDomain,
+  setAllProjectsBoardSubView,
+  setAllProjectsCommSubView,
+  setAllProjectsTeamSubView,
+  useAllProjectsSubView,
+  type GlobalTeamSubView,
 } from "./v3/shell/Col2DomainHost";
+import {
+  getProjectBadgeToneClass,
+  getProjectInitial,
+} from "./v3/shell/ProjectSwitcherPopover";
 import { WorkspaceOutlet } from "./v3/shell/WorkspaceOutlet";
 
 const LazyCreateGroupModal = lazy(() =>
@@ -136,6 +143,21 @@ const importStudioSettingsView = () =>
     default: m.StudioSettingsView,
   }));
 
+const ProjectDispatcherChatView = lazyWithRetry(() =>
+  import("./ProjectDispatcherChatView").then((m) => ({
+    default: m.ProjectDispatcherChatView,
+  })),
+);
+const AddMemberModal = lazyWithRetry(() =>
+  import("./team/AddMemberModal").then((m) => ({
+    default: m.AddMemberModal,
+  })),
+);
+const AccountSecurityModal = lazyWithRetry(() =>
+  import("./AccountSecurityModal").then((m) => ({
+    default: m.AccountSecurityModal,
+  })),
+);
 const BoardView = lazyWithRetry(importBoardView);
 const ProjectBoardHome = lazyWithRetry(() =>
   import("./v3/board/ProjectBoardHome").then((m) => ({
@@ -220,8 +242,34 @@ const OnboardingWizard = lazyWithRetry(() =>
   })),
 );
 
+const ENGINE_LABELS_GLOBAL: Record<string, string> = {
+  unity: "Unity",
+  godot: "Godot",
+  unreal: "Unreal",
+  web: "Web",
+  custom: "工具",
+};
+
+const GLOBAL_TEAM_MOBILE_TOOLS: ReadonlyArray<{
+  id: GlobalTeamSubView;
+  label: string;
+  requiresUserManage?: boolean;
+}> = [
+  { id: "member_templates", label: "角色模板" },
+  { id: "capabilities", label: "通用能力库" },
+  { id: "nodes", label: "节点与治理" },
+  { id: "users", label: "用户与权限", requiresUserManage: true },
+  { id: "workflows", label: "工作流" },
+  { id: "studio", label: "创作工作室" },
+  { id: "overview", label: "项目总览" },
+  { id: "global_chat", label: "全局调度" },
+  { id: "discussions", label: "讨论室" },
+];
+
 export function AppShell() {
   const v3 = useOptionalWorkspaceV3();
+  const allProjectsSubView = useAllProjectsSubView();
+  const [globalTasksFilter, setGlobalTasksFilter] = useState<"all" | "running" | "needs_you">("all");
   const [localCommandPaletteOpen, setLocalCommandPaletteOpen] = useState(false);
   const commandPaletteOpen = v3 ? v3.commandPaletteOpen : localCommandPaletteOpen;
   const setCommandPaletteOpen = useCallback(
@@ -572,6 +620,7 @@ export function AppShell() {
     canGoBackNavigation,
     activeTab,
     projectViewMode,
+    isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
   });
   backStateRef.current = {
     mobileQuotaPopoverOpen,
@@ -592,6 +641,7 @@ export function AppShell() {
     canGoBackNavigation,
     activeTab,
     projectViewMode,
+    isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
   };
 
   const shortcutStateRef = useRef({
@@ -820,7 +870,9 @@ export function AppShell() {
         const cur = backStateRef.current;
         const sc = shortcutStateRef.current;
         const inGlobalNav =
-          cur.activeTab === "global_board" || cur.activeTab === "global_chat";
+          cur.isAllProjectsScope ||
+          cur.activeTab === "global_board" ||
+          cur.activeTab === "global_chat";
         if (
           inGlobalNav ||
           cur.executionDrawerOpen ||
@@ -987,6 +1039,493 @@ export function AppShell() {
     }
   };
 
+  const prevDrillTargetRef = useRef(anyNavigationBackTarget);
+  useEffect(() => {
+    const prev = prevDrillTargetRef.current;
+    prevDrillTargetRef.current = anyNavigationBackTarget;
+    if (
+      v3?.isAllProjectsScope &&
+      anyNavigationBackTarget &&
+      anyNavigationBackTarget !== prev &&
+      anyNavigationBackTarget.trigger === "drill" &&
+      activeTab === "chat" &&
+      selectedProjectId &&
+      selectedProjectId !== "all"
+    ) {
+      v3.selectSingleProjectScope("");
+    }
+  }, [activeTab, anyNavigationBackTarget, selectedProjectId, v3]);
+
+  const isAllProjectsMode = Boolean(v3?.isAllProjectsScope) && activeTab !== "settings";
+  const prevActiveTabRef = useRef(activeTab);
+  useEffect(() => {
+    const prevTab = prevActiveTabRef.current;
+    prevActiveTabRef.current = activeTab;
+    if (
+      v3?.isAllProjectsScope &&
+      prevTab === "settings" &&
+      activeTab === "chat" &&
+      projectViewMode === "team" &&
+      v3.teamSubView === "project_settings"
+    ) {
+      v3.selectSingleProjectScope("");
+      return;
+    }
+    if (!isAllProjectsMode || prevTab === activeTab) return;
+    if (
+      activeTab === "capabilities" ||
+      activeTab === "member_templates" ||
+      activeTab === "nodes" ||
+      activeTab === "users"
+    ) {
+      setAllProjectsTeamSubView(activeTab);
+    } else if (activeTab === "workflows" || activeTab === "studio") {
+      setAllProjectsBoardSubView(activeTab);
+    } else if (activeTab === "global_board" || activeTab === "global_home") {
+      setAllProjectsBoardSubView("overview");
+    } else if (activeTab === "global_chat" || activeTab === "discussions") {
+      setAllProjectsCommSubView(activeTab);
+    }
+  }, [activeTab, isAllProjectsMode, projectViewMode, v3]);
+  const effectiveAllProjectsDomain = resolveRailDomain(
+    v3?.activeDomain ?? "tasks",
+    activeTab,
+  );
+
+  const renderGlobalTeamTargetView = (tool: GlobalTeamSubView) => {
+    switch (tool) {
+      case "capabilities":
+        return <CapabilitiesView />;
+      case "nodes":
+        return <NodesAndGovernanceView />;
+      case "users":
+        return can("user_manage") ? <UsersRbacView /> : <MemberTemplatesView />;
+      case "workflows":
+        return <WorkflowsView />;
+      case "studio":
+        return <GameCreatorStudioView />;
+      case "overview":
+        return <GlobalOverviewView />;
+      case "global_chat":
+        return <StudioGlobalDispatcherChatView />;
+      case "discussions":
+        return <DiscussionsView />;
+      case "member_templates":
+      default:
+        return orgFeatureFlags?.org_member_templates_v1 !== false ? (
+          <MemberTemplatesView />
+        ) : (
+          <CapabilitiesView />
+        );
+    }
+  };
+
+  const renderAllProjectsTasksView = () => {
+    const attentionById = v3?.projectAttentionById ?? {};
+    const pulseById = new Map(
+      (dispatchOverview.projects ?? []).map((p) => [p.projectId, p]),
+    );
+    const groups = projects
+      .map((proj) => {
+        const dagTasks = dagByProject[proj.id]?.tasks ?? [];
+        const activeTasks = dagTasks.filter(
+          (t) => t.status === "in_progress" || t.status === "blocked" || t.status === "in_review",
+        );
+        const pendingNeedsYou = (v3?.needsYouItems ?? []).filter(
+          (item) => item.projectId === proj.id,
+        );
+        const attn = attentionById[proj.id];
+        const pulse = pulseById.get(proj.id);
+        const runningCount = Math.max(
+          attn?.runningCount ?? 0,
+          pulse?.runningCount ?? pulse?.activeWorkersCount ?? 0,
+          dagTasks.filter((t) => t.status === "in_progress").length,
+        );
+        const needsCount = Math.max(
+          attn?.needsYouCount ?? 0,
+          pendingNeedsYou.length,
+          pulse?.pendingDecisionCount ?? 0,
+        );
+        return {
+          proj,
+          activeTasks,
+          pendingNeedsYou,
+          runningCount,
+          needsCount,
+        };
+      })
+      .filter((entry) => {
+        if (globalTasksFilter === "running") return entry.runningCount > 0;
+        if (globalTasksFilter === "needs_you") return entry.needsCount > 0;
+        return true;
+      });
+
+    return (
+      <div
+        data-testid="all-projects-tasks-view"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+      >
+        <header
+          data-testid="global-tasks-header"
+          data-v2-page-header="true"
+          data-v3-title-row="true"
+          className="gs-v2-page-header hidden lg:flex h-[48px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Col2RestoreTrigger slotMode="inline" />
+            <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              跨项目任务
+            </h1>
+            <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+              {projects.length} 个项目
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <IconActionButton
+              icon="refresh"
+              label="刷新跨项目任务"
+              loading={Boolean(v3?.overviewLoading)}
+              onClick={() => void v3?.refreshOverview?.()}
+            />
+            <RightDockUtilityCluster showDivider />
+          </div>
+        </header>
+
+        <div className="flex h-[40px] shrink-0 items-center gap-1 gs-hairline-b px-4 lg:px-6">
+          {(
+            [
+              { id: "all", label: "全部项目" },
+              { id: "running", label: "推进中" },
+              { id: "needs_you", label: "待拍板" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`global-tasks-filter-${opt.id}`}
+              data-active={globalTasksFilter === opt.id ? "true" : "false"}
+              onClick={() => setGlobalTasksFilter(opt.id)}
+              className={`inline-flex h-[26px] items-center rounded-[6px] border-0 px-2.5 text-[12px] transition-colors ${
+                globalTasksFilter === opt.id
+                  ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] font-semibold text-[var(--foreground)]"
+                  : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-4 lg:px-6 lg:py-5">
+          {projects.length === 0 ? (
+            <div className="mx-auto flex max-w-[420px] flex-col items-center gap-3 py-16 text-center">
+              <StudioIcon name="clipboard-check" size="md" tone="muted" />
+              <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                暂无项目任务
+              </div>
+              <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
+                创建第一个项目后即可跨项目追踪任务与待拍板事项。
+              </p>
+              <button
+                type="button"
+                data-variant="primary"
+                onClick={() => openCreateProjectModal("idea")}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建项目</span>
+              </button>
+            </div>
+          ) : groups.length === 0 ? (
+            <div className="py-12 text-center text-[12px] text-[var(--muted-foreground)]">
+              当前筛选下没有匹配的项目任务
+            </div>
+          ) : (
+            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3">
+              {groups.map(({ proj, activeTasks, pendingNeedsYou, runningCount, needsCount }) => (
+                <section
+                  key={proj.id}
+                  data-testid={`global-tasks-group-${proj.id}`}
+                  className="gs-squircle rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 gs-hairline-b">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`gs-v2-proj-badge !h-[24px] !w-[24px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                      >
+                        {getProjectInitial(proj)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
+                          {proj.name}
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)] tabular-nums">
+                          <span>{ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType}</span>
+                          <span>·</span>
+                          <span>{runningCount} 推进中</span>
+                          <span>·</span>
+                          <span>{needsCount} 待拍板</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid={`global-tasks-enter-${proj.id}`}
+                        onClick={() => {
+                          v3?.selectSingleProjectScope(proj.id);
+                          if (v3?.enterProjectTasks) {
+                            v3.enterProjectTasks(proj.id, { navigationMode: "peer" });
+                          } else {
+                            openProjectView(proj.id, "board", { navigationMode: "peer" });
+                          }
+                        }}
+                        className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
+                      >
+                        进入任务
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`global-tasks-board-${proj.id}`}
+                        onClick={() => {
+                          v3?.selectSingleProjectScope(proj.id);
+                          if (v3?.enterProjectBoard) {
+                            v3.enterProjectBoard(proj.id, { navigationMode: "peer" });
+                          } else {
+                            openProjectView(proj.id, "overview", { navigationMode: "peer" });
+                          }
+                        }}
+                        className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                      >
+                        看板
+                      </button>
+                    </div>
+                  </div>
+                  {activeTasks.length === 0 && pendingNeedsYou.length === 0 ? (
+                    <div className="pt-2.5 text-[12px] text-[var(--muted-foreground)]">
+                      当前无推进中或待拍板事项，可进入项目查看完整任务清单。
+                    </div>
+                  ) : (
+                    <div className="mt-2 flex flex-col gap-1">
+                      {pendingNeedsYou.slice(0, 3).map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex min-w-0 items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-[12px] text-[var(--foreground)]"
+                        >
+                          <span className="min-w-0 truncate">{item.title}</span>
+                          <span className="shrink-0 text-[11px] text-[var(--warning)]">
+                            待拍板
+                          </span>
+                        </div>
+                      ))}
+                      {activeTasks.slice(0, 4).map((task) => (
+                        <div
+                          key={task.id}
+                          className="flex min-w-0 items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-[12px] text-[var(--muted-foreground)]"
+                        >
+                          <span className="min-w-0 truncate text-[var(--foreground)]">
+                            {task.title}
+                          </span>
+                          <span className="shrink-0 text-[11px]">
+                            {task.status === "blocked"
+                              ? "阻塞"
+                              : task.status === "in_review"
+                                ? "待验收"
+                                : "进行中"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderAllProjectsDocsView = () => (
+    <div
+      data-testid="all-projects-docs-view"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+    >
+      <header
+        data-testid="global-docs-header"
+        data-v2-page-header="true"
+        data-v3-title-row="true"
+        className="gs-v2-page-header hidden lg:flex h-[48px]"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Col2RestoreTrigger slotMode="inline" />
+          <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            跨项目文档
+          </h1>
+        </div>
+        <RightDockUtilityCluster showDivider />
+      </header>
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
+          <div className="space-y-1">
+            <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
+              请选择具体项目查阅其核心三账本与项目 Wiki
+            </h2>
+            <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
+              每个项目的约束账本、结构地图、进度摘要与设计文档独立归档，点击任意项目即可切入阅读。
+            </p>
+          </div>
+          {projects.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-14 text-center">
+              <StudioIcon name="book-open" size="md" tone="muted" />
+              <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                暂无项目文档
+              </div>
+              <button
+                type="button"
+                data-variant="primary"
+                onClick={() => openCreateProjectModal("idea")}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建项目</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {projects.map((proj) => {
+                const docCount = knowledgeCountByProject?.[proj.id] ?? 0;
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    data-testid={`global-docs-card-${proj.id}`}
+                    onClick={() => {
+                      v3?.selectSingleProjectScope(proj.id);
+                      openProjectView(proj.id, "knowledge", { navigationMode: "peer" });
+                    }}
+                    className="gs-squircle flex flex-col gap-2 rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                      >
+                        {getProjectInitial(proj)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
+                          {proj.name}
+                        </div>
+                        <div className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
+                          {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} · {docCount} 篇文档
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderAllProjectsPreviewView = () => (
+    <div
+      data-testid="all-projects-preview-view"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+    >
+      <header
+        data-testid="global-preview-header"
+        data-v2-page-header="true"
+        data-v3-title-row="true"
+        className="gs-v2-page-header hidden lg:flex h-[48px]"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Col2RestoreTrigger slotMode="inline" />
+          <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            跨项目游戏预览
+          </h1>
+        </div>
+        <RightDockUtilityCluster showDivider />
+      </header>
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
+          <div className="space-y-1">
+            <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
+              选择项目进入实时游戏预览
+            </h2>
+            <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
+              点击任意项目将切换到该项目并在主画布启动 Web 或 Unity Live 预览（不自动弹出右侧栏）。
+            </p>
+          </div>
+          {projects.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-14 text-center">
+              <StudioIcon name="gamepad" size="md" tone="muted" />
+              <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                暂无可预览项目
+              </div>
+              <button
+                type="button"
+                data-variant="primary"
+                onClick={() => openCreateProjectModal("idea")}
+                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建项目</span>
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {projects.map((proj) => (
+                <div
+                  key={proj.id}
+                  data-testid={`global-preview-card-${proj.id}`}
+                  className="gs-squircle flex flex-col justify-between gap-3 rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                    >
+                      {getProjectInitial(proj)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
+                        {proj.name}
+                      </div>
+                      <div className="text-[11px] text-[var(--muted-foreground)]">
+                        {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} ·{" "}
+                        {proj.status === "paused" ? "已暂停" : "就绪"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      data-testid={`global-preview-enter-${proj.id}`}
+                      onClick={() => {
+                        v3?.selectSingleProjectScope(proj.id);
+                        openProjectView(proj.id, "preview", { navigationMode: "peer" });
+                      }}
+                      className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <StudioIcon name="play" size="xs" />
+                      <span>进入预览</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   const renderMainView = () => {
     if (isMobileViewport && mobileStudioPagesOpen) {
       return (
@@ -1056,6 +1595,119 @@ export function AppShell() {
           onLogout={() => void logout()}
         />
       );
+    }
+    if (isAllProjectsMode) {
+      switch (effectiveAllProjectsDomain) {
+        case "inbox":
+          return isMobileViewport ? <MobileNeedsYouPage /> : <QuickTriageView />;
+        case "comm":
+          return (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {isMobileViewport ? (
+                <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
+                  {(
+                    [
+                      { id: "global_chat", label: "全局调度" },
+                      { id: "discussions", label: "方案讨论室" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setAllProjectsCommSubView(item.id)}
+                      className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
+                        allProjectsSubView.comm === item.id
+                          ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                          : "bg-transparent text-[var(--muted-foreground)]"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {allProjectsSubView.comm === "discussions" ? (
+                  <DiscussionsView />
+                ) : (
+                  <StudioGlobalDispatcherChatView />
+                )}
+              </div>
+            </div>
+          );
+        case "tasks":
+          return renderAllProjectsTasksView();
+        case "board":
+          return (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {isMobileViewport ? (
+                <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
+                  {(
+                    [
+                      { id: "overview", label: "全部项目总览" },
+                      { id: "workflows", label: "工作流编排" },
+                      { id: "studio", label: "创作工作室" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setAllProjectsBoardSubView(item.id)}
+                      className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
+                        allProjectsSubView.board === item.id
+                          ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                          : "bg-transparent text-[var(--muted-foreground)]"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {allProjectsSubView.board === "workflows" ? (
+                  <WorkflowsView />
+                ) : allProjectsSubView.board === "studio" ? (
+                  <GameCreatorStudioView />
+                ) : (
+                  <GlobalOverviewView />
+                )}
+              </div>
+            </div>
+          );
+        case "docs":
+          return renderAllProjectsDocsView();
+        case "team":
+          return (
+            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              {isMobileViewport ? (
+                <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
+                  {GLOBAL_TEAM_MOBILE_TOOLS.filter(
+                    (tool) => !tool.requiresUserManage || can("user_manage"),
+                  ).map((tool) => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => setAllProjectsTeamSubView(tool.id)}
+                      className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
+                        allProjectsSubView.team === tool.id
+                          ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                          : "bg-transparent text-[var(--muted-foreground)]"
+                      }`}
+                    >
+                      {tool.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                {renderGlobalTeamTargetView(allProjectsSubView.team)}
+              </div>
+            </div>
+          );
+        case "preview":
+          return renderAllProjectsPreviewView();
+      }
     }
     switch (activeTab) {
       case "chat":
@@ -1268,6 +1920,7 @@ export function AppShell() {
   })();
 
   const isEdgeToEdgeMain =
+    isAllProjectsMode ||
     (isMobileViewport && (mobileMeOpen || mobileStudioPagesOpen)) ||
     activeTab === "global_home" ||
     activeTab === "global_board" ||
@@ -1394,6 +2047,7 @@ export function AppShell() {
 
   const showMobileProjectHeader = Boolean(
     isMobileViewport &&
+      !isAllProjectsMode &&
       !mobileMeOpen &&
       !mobileStudioPagesOpen &&
       activeTab === "chat" &&
@@ -1442,6 +2096,7 @@ export function AppShell() {
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
   const hideOutletHeader = (() => {
+    if (isAllProjectsMode) return true;
     if (inWorkerLiveSession) return true;
     if (activeTab === "global_board" || activeTab === "global_home") {
       return !isMobileViewport;
@@ -1691,7 +2346,7 @@ export function AppShell() {
               activeTab,
               projectViewMode,
               settingsSection,
-              projectName: effectiveProject?.name ?? null,
+              projectName: isAllProjectsMode ? "全部项目" : (effectiveProject?.name ?? null),
               connectionChannel,
               wsStatus,
               triageCount,
@@ -1959,9 +2614,9 @@ export function AppShell() {
               }
             >
               <div
-                key={activeTab}
+                key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 data-testid="main-view-stage"
-                data-view-key={activeTab}
+                data-view-key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 className={
                   isEdgeToEdgeMain
                     ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
@@ -2141,9 +2796,9 @@ export function AppShell() {
               }
             >
               <div
-                key={activeTab}
+                key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 data-testid="main-view-stage"
-                data-view-key={activeTab}
+                data-view-key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 className={
                   isEdgeToEdgeMain
                     ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
@@ -2301,15 +2956,19 @@ export function AppShell() {
         </Suspense>
       ) : null}
       {addMemberModalProjectId && (
-        <AddMemberModal
-          open={Boolean(addMemberModalProjectId)}
-          projectId={addMemberModalProjectId}
-          projectName={projects.find((p) => p.id === addMemberModalProjectId)?.name}
-          existingMembers={projectOrgSummaryByProject[addMemberModalProjectId]?.members ?? []}
-          onClose={() => setAddMemberModalProjectId(null)}
-        />
+        <Suspense fallback={null}>
+          <AddMemberModal
+            open={Boolean(addMemberModalProjectId)}
+            projectId={addMemberModalProjectId}
+            projectName={projects.find((p) => p.id === addMemberModalProjectId)?.name}
+            existingMembers={projectOrgSummaryByProject[addMemberModalProjectId]?.members ?? []}
+            onClose={() => setAddMemberModalProjectId(null)}
+          />
+        </Suspense>
       )}
-      <AccountSecurityModal />
+      <Suspense fallback={null}>
+        <AccountSecurityModal />
+      </Suspense>
       <Suspense fallback={null}>
         <LaunchWorkflowModal />
       </Suspense>

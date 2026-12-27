@@ -47,6 +47,8 @@ export interface MobileProjectSwitcherSheetProps {
   overviewByProjectId?: Map<string, DispatchProjectOverviewItem>;
   dagByProject?: Record<string, ProjectDagState>;
   canManageProjects?: boolean;
+  isAllProjectsScope?: boolean;
+  onSelectAllProjectsScope?: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenAllProjects: () => void;
   onCreateProject?: () => void;
@@ -54,9 +56,10 @@ export interface MobileProjectSwitcherSheetProps {
 
 /**
  * Multica UI v2 移动端 Bottom-Sheet 项目切换面板（390×844）：
+ * - 顶部固定「全部项目」单一点选作用域开关（与单项目切换并列，严格保留当前域）；
  * - 内联实时搜索（移动端/触屏不强弹软键盘）；
  * - 置顶优先项目列表，展示徽标、运行态元信息、待拍板计数 pill 与当前选中 ✓；
- * - 底部固定「全部项目总览」与「新建项目」，支持下滑手势、遮罩点击、Esc 与返回键关闭。
+ * - 底部提供「新建项目」，支持下滑手势、遮罩点击、Esc 与返回键关闭。
  */
 export function MobileProjectSwitcherSheet({
   open,
@@ -67,11 +70,14 @@ export function MobileProjectSwitcherSheet({
   overviewByProjectId,
   dagByProject,
   canManageProjects = false,
+  isAllProjectsScope,
+  onSelectAllProjectsScope,
   onSelectProject,
   onOpenAllProjects,
   onCreateProject,
 }: MobileProjectSwitcherSheetProps) {
   const v3 = useOptionalWorkspaceV3();
+  const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
   const presence = useAnimatedPresence(open, MOTION_DURATIONS.panel);
   const [searchQuery, setSearchQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -121,6 +127,24 @@ export function MobileProjectSwitcherSheet({
       return haystack.includes(q);
     });
   }, [effectivePinnedIds, projects, searchQuery]);
+
+  const showAllProjectsRow = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return "全部项目 all projects".includes(q);
+  }, [searchQuery]);
+
+  const handleSelectAllProjects = () => {
+    void triggerHapticFeedback("selection");
+    if (onSelectAllProjectsScope) {
+      onSelectAllProjectsScope();
+    } else if (v3?.selectAllProjectsScope) {
+      v3.selectAllProjectsScope();
+    } else {
+      onOpenAllProjects();
+    }
+    onClose();
+  };
 
   if (!presence.mounted) {
     return null;
@@ -195,11 +219,20 @@ export function MobileProjectSwitcherSheet({
             value={searchQuery}
             onChange={(ev) => setSearchQuery(ev.target.value)}
             onKeyDown={(ev) => {
-              if (ev.key === "Enter" && filteredProjects.length > 0) {
-                ev.preventDefault();
-                void triggerHapticFeedback("selection");
-                onSelectProject(filteredProjects[0]!.id);
-                onClose();
+              if (ev.key === "Enter") {
+                if (filteredProjects.length > 0) {
+                  ev.preventDefault();
+                  void triggerHapticFeedback("selection");
+                  if (v3?.selectSingleProjectScope) {
+                    v3.selectSingleProjectScope(filteredProjects[0]!.id);
+                  } else {
+                    onSelectProject(filteredProjects[0]!.id);
+                  }
+                  onClose();
+                } else if (showAllProjectsRow) {
+                  ev.preventDefault();
+                  handleSelectAllProjects();
+                }
               }
             }}
           />
@@ -221,13 +254,52 @@ export function MobileProjectSwitcherSheet({
           role="group"
           aria-label="项目列表"
         >
-          {filteredProjects.length === 0 ? (
+          {showAllProjectsRow ? (
+            <>
+              <button
+                type="button"
+                data-testid="mobile-project-sheet-all-projects"
+                data-active={effectiveAllScope ? "true" : "false"}
+                onClick={handleSelectAllProjects}
+                className="gs-mob-bsheet-row"
+              >
+                <span
+                  aria-hidden="true"
+                  className="gs-mob-proj-badge gs-mob-proj-badge-lg gs-mob-badge-brand"
+                >
+                  <StudioIcon name="layers" size="xs" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                    全部项目
+                  </span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                    <span>{projects.length} 个项目</span>
+                    <span aria-hidden="true">·</span>
+                    <span>跨项目全局视角</span>
+                  </span>
+                </span>
+                {effectiveAllScope ? (
+                  <span
+                    data-testid="mobile-project-sheet-check-all"
+                    className="inline-flex shrink-0 text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="check" size="sm" />
+                  </span>
+                ) : null}
+              </button>
+              {filteredProjects.length > 0 ? (
+                <div className="gs-mob-bsheet-sep" aria-hidden="true" />
+              ) : null}
+            </>
+          ) : null}
+          {filteredProjects.length === 0 && !showAllProjectsRow ? (
             <div className="px-3 py-6 text-center text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               未找到匹配项目
             </div>
           ) : (
             filteredProjects.map((proj) => {
-              const isSelected = proj.id === activeProjectId;
+              const isSelected = !effectiveAllScope && proj.id === activeProjectId;
               const overview = overviewByProjectId?.get(proj.id);
               const attn = v3?.projectAttentionById?.[proj.id];
               const projectDags = dagByProject?.[proj.id]?.tasks ?? [];
@@ -258,7 +330,11 @@ export function MobileProjectSwitcherSheet({
                   data-status-signal={needsCount > 0 ? "waiting_for_user" : isRunning ? "running" : "idle"}
                   onClick={() => {
                     void triggerHapticFeedback("selection");
-                    onSelectProject(proj.id);
+                    if (v3?.selectSingleProjectScope) {
+                      v3.selectSingleProjectScope(proj.id);
+                    } else {
+                      onSelectProject(proj.id);
+                    }
                     onClose();
                   }}
                   className="gs-mob-bsheet-row"
@@ -306,47 +382,30 @@ export function MobileProjectSwitcherSheet({
           )}
         </div>
 
-        <div className="gs-mob-bsheet-sep" aria-hidden="true" />
-
-        <div className="flex flex-col gap-0.5">
-          <button
-            type="button"
-            data-testid="mobile-project-sheet-all-projects"
-            onClick={() => {
-              void triggerHapticFeedback("selection");
-              onOpenAllProjects();
-              onClose();
-            }}
-            className="gs-mob-bsheet-action"
-          >
-            <StudioIcon
-              name="grid-overview"
-              size="sm"
-              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-            />
-            <span>全部项目总览</span>
-          </button>
-
-          {canManageProjects && onCreateProject ? (
-            <button
-              type="button"
-              data-testid="mobile-project-sheet-create-project"
-              onClick={() => {
-                void triggerHapticFeedback("light");
-                onClose();
-                onCreateProject();
-              }}
-              className="gs-mob-bsheet-action"
-            >
-              <StudioIcon
-                name="plus"
-                size="sm"
-                className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-              />
-              <span>新建项目</span>
-            </button>
-          ) : null}
-        </div>
+        {canManageProjects && onCreateProject ? (
+          <>
+            <div className="gs-mob-bsheet-sep" aria-hidden="true" />
+            <div className="flex flex-col gap-0.5">
+              <button
+                type="button"
+                data-testid="mobile-project-sheet-create-project"
+                onClick={() => {
+                  void triggerHapticFeedback("light");
+                  onClose();
+                  onCreateProject();
+                }}
+                className="gs-mob-bsheet-action"
+              >
+                <StudioIcon
+                  name="plus"
+                  size="sm"
+                  className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                />
+                <span>新建项目</span>
+              </button>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );

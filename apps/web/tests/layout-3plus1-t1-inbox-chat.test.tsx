@@ -12,6 +12,7 @@ import type { OrgThreadV3 } from "../src/lib/api-v3/threads";
 import {
   resetInboxCol2StoreForTests,
 } from "../src/lib/v3/inbox-col2-store";
+import { resetInboxCategoryFilterForTests } from "../src/components/v3/shell/Col2DomainHost";
 import {
   INBOX_UNDO_WINDOW_MS,
   resetSnoozedInboxIdsForTests,
@@ -244,6 +245,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     window.localStorage.clear();
     resetSnoozedInboxIdsForTests();
     resetInboxCol2StoreForTests();
+    resetInboxCategoryFilterForTests();
     resetNotificationsStoreForTests();
     mockStudioRef.current = makeStudio();
     mockV3Ref.current = null;
@@ -331,6 +333,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     } as never);
 
     mockV3Ref.current = {
+      isAllProjectsScope: false,
       needsYouItems: needsYou,
       needsYouCount: needsYou.length,
       refreshOverview: vi.fn(async () => undefined),
@@ -345,7 +348,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       return <span data-testid="probe-badge">{count}</span>;
     }
 
-    render(
+    const { rerender } = render(
       <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
         <BadgeProbe />
         <InboxCol2Panel projectId={PROJECT_A.id} project={PROJECT_A} onCollapse={vi.fn()} />
@@ -362,12 +365,32 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(within(col2).getByTestId("col2-inbox-group-updates")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-inbox-group-waiting")).toBeInTheDocument();
 
-    // Scope switch to current project hides PROJECT_B item
-    fireEvent.click(within(col2).getByTestId("col2-inbox-scope-toggle"));
-    fireEvent.click(await screen.findByTestId("col2-inbox-scope-current"));
+    // Duplicate scope toggle is removed; scope is driven strictly by v3.isAllProjectsScope
+    expect(within(col2).queryByTestId("col2-inbox-scope-toggle")).toBeNull();
     expect(within(col2).queryByTestId("col2-inbox-item-org_proposal:prop-gs")).toBeNull();
-    fireEvent.click(within(col2).getByTestId("col2-inbox-scope-toggle"));
-    fireEvent.click(await screen.findByTestId("col2-inbox-scope-all"));
+
+    // Switch top-level scope to All Projects -> both projects visible
+    mockV3Ref.current = {
+      ...mockV3Ref.current,
+      isAllProjectsScope: true,
+    };
+    rerender(
+      <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
+        <BadgeProbe />
+        <InboxCol2Panel projectId={PROJECT_A.id} project={PROJECT_A} onCollapse={vi.fn()} />
+        <TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />
+      </RightDockActionsContext.Provider>,
+    );
+    expect(await within(col2).findByTestId("col2-inbox-item-org_proposal:prop-gs")).toBeInTheDocument();
+
+    // Single category dropdown filters cleanly (deliveries -> hides needs-me, all -> restores)
+    fireEvent.click(within(col2).getByTestId("col2-inbox-category-toggle"));
+    fireEvent.click(await screen.findByTestId("col2-inbox-category-deliveries"));
+    expect(within(col2).queryByTestId("col2-inbox-group-needs-me")).toBeNull();
+    expect(within(col2).getByTestId("col2-inbox-group-updates")).toBeInTheDocument();
+    fireEvent.click(within(col2).getByTestId("col2-inbox-category-toggle"));
+    fireEvent.click(await screen.findByTestId("col2-inbox-category-all"));
+    expect(within(col2).getByTestId("col2-inbox-group-needs-me")).toBeInTheDocument();
 
     // Selecting an item in Col 2 opens Col 3 detail view with clear Chinese verbs and NEVER touches Col 4
     fireEvent.click(within(col2).getByTestId("col2-inbox-item-gate:gt-particle"));

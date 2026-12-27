@@ -958,7 +958,9 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
@@ -1061,8 +1063,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(mobileBackBtn);
     await screen.findByTestId("dispatch-chat-input");
 
-    // Enter Board -> More -> Docs (pure Wiki) -> hardware back unwinds cleanly to global_home
-    await user.click(await screen.findByTestId("mobile-tab-board"));
+    // Enter Tasks -> More -> Docs (pure Wiki) -> hardware back unwinds cleanly to global_home
+    await user.click(await screen.findByTestId("mobile-tab-tasks"));
     await screen.findByTestId(/project-overview-home|project-task-kanban-board/);
 
     await user.click(screen.getByTestId("mobile-tab-more"));
