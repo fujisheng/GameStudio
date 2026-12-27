@@ -742,7 +742,11 @@ describe("6. Wiki View & Settings Center Integration", () => {
       );
     });
 
-    // Click direct audio item in unified Col 2 Docs panel
+    // Expand default-collapsed design bucket, then click direct audio item in unified Col 2 Docs panel
+    const designToggle = await screen.findByTestId("col2-docs-group-design-toggle");
+    if (designToggle.getAttribute("aria-expanded") !== "true") {
+      await user.click(designToggle);
+    }
     await user.click(await screen.findByText("bgm.wav"));
     await waitFor(() => {
       const audio = view.querySelector("audio");

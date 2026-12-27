@@ -17,16 +17,17 @@ description: GameStudio UI 设计规范 v8.0（7 域 3+1 空间架构 + 左上�
    - **Col 3 主画布（`col3-canvas` / `.gs-main-canvas`）**：`flex-1`，舒适下限 **`520px`**（绝对兜底 `340px`）；`1440×900` 默认 **`1128px / 78.3%`**、`3+1` 全开 **`728px`**（Col 4 `400px`）；全站统一显式 **`h-[48px]`** `PageHeader`（禁用 `h-12`）。
    - **Col 4 按需 RightDock（`col4-dock`）**：**冷启动默认关闭**，按需打开 **`400px`**（`320..680px`，Win 无框下限 `340px`，`≤1280px` 默认 `360px`），统一 `48px` 外壳头（`[↗][↺][⋯][×]`），保留全部 **20 类内置 Pane**（`project_overview` 为 **`运行中控台`**）。
 2. **Col 1 精确清点（Zone A 2 + Zone B 7 + Zone C）与角标唯一性**：
-   - **Zone A**：**左上项目切换器**（置顶 **`全部项目`** 单一作用域开关，切换后严格保留当前所在域，角标对齐单项目角标列；**禁底部 `v1-nav-all-projects`**）+ 全局搜索（`⌘K`）。
-   - **Zone B（严格 7 核心项目域）**：`收件箱`（**全站唯一数字角标 `v1-nav-inbox-badge`**，仅计 `轮到你`）· `会话`（`6px` `--brand` 点）· **`任务`** · **`看板`** · `文档` · `团队与治理`（`6px` `--warning` 提案点）· `游戏预览`（`6px` `--success` 点，严格 `C1` 零双高亮）。
-   - **Zone C（`mt-auto`）**：内置浏览器 · 执行轨迹与队列 · 通知中心（**仅 `6px` `--brand` 圆点，禁数字角标**）· 设置与模型矩阵（Col 1 驻留）· 展开/收起图标轨 · Owner 头像菜单。
-3. **v8.0 关键 IA 升级与 6 处假嵌套侧栏清零**：
+   - **Zone A**：**左上项目切换器**（置顶 **`全部项目`** 单一作用域开关，切换后严格保留当前所在域，角标对齐单项目角标列；**禁底部 `v1-nav-all-projects`**）+ **顶部折叠/展开文字轨开关（`rail-expand-toggle`，`⌘⇧\` / `Ctrl+Shift+\`）** + 全局搜索（`⌘K`）。
+   - **Zone B（严格 7 核心项目域）**：`收件箱`（**全站唯一数字角标 `v1-nav-inbox-badge`**，仅计未读，含 `待我拍板` / `已完成交付` / `异常提醒`）· `会话`（`6px` `--brand` 点）· **`任务`** · **`看板`** · `文档` · `团队与治理`（`6px` `--warning` 提案点）· `游戏预览`（`6px` `--success` 点，严格 `C1` 零双高亮）。
+   - **Zone C（`mt-auto`）**：**仅保留单个干净的用户头像触发器（`account-menu-trigger`）**，打开 Codex 风格账户菜单浮层（内含设置 `⌘,` / `Ctrl+,`、额度脉搏、明暗主题切换、账户与安全、维护与退出登录）；**已移除旧底部内置浏览器/执行轨迹/通知铃铛/独立设置按钮与旧底部折叠钮**。
+3. **v8.0 关键 IA 升级、6 处假嵌套侧栏清零与试用精修 R1 契约**：
    - 保持报告 / Wiki / 能力 / 讨论 / 会话 / 设置零内层假侧栏。
-   - **去重 `收件箱`**：单项目/全局严格由左上项目切换器驱动，**零内部重复项目筛选**；桌面 Col 2 展开时 Col 3 顶栏仅保留不重复的排序/上下文控制。
-   - **Orca 风格 `会话` 树**：0 群聊隐藏空头，机器人节点下嵌套主聊天 + 运行中/已完成子 Worker（桌面 `28px` 头像右下 `12px`/`9px` 运行环）；4 场景统一 `<UnifiedChatHeader/Stream/Composer />`（**单 `[+]` 触发钮** 收敛附件/@/命令/模式，零多余外露按钮，`0px` 误差）+ 右缘 **`16px` 绝对定位刻度大纲**（`ChatTurnMinimapOutline`，悬停左弹零布局抖动、零 `backdrop-filter`）。
-   - **独立 `任务`（IssueStudio 主从详情）**：Col 2 `全部任务` 支持父子任务/子工单嵌套与统一 `·` 分隔；Col 3 隐藏 `← 返回看板`，Row 1 单一实心主流程钮，Row 2 四轻页签（`总纲 | 技术方案 | 执行过程 | 交付报告`），内联 `32px` stepper + 右缘 `16px` 标题刻度大纲（`TaskDocMinimapOutline`）。
-   - **独立全宽 4 列 `看板`**：自动收起 Col 2，4 列贴底零死区；**彻底移除 `kanban-column-needs_you` 与 `ProjectNeedsYouStrip`**，仅当项目待确认 `>0` 时于页眉渲染无框 `● 待确认 N ↗` 直达收件箱；卡片微分隔符统一为 `·`。
-   - **纯化 `文档`（5+1 长期资产桶）**：聚合核心三账本/策划/程序/美术（`DESIGN.md` 归美术）/QA + 归档（`[🛡️]` 治理），**零任务报告**；单下拉筛选收敛，**全站禁外露多芯片筛选墙**。
+   - **Inbox Zero `收件箱`**：**彻底移除「推进中 / working」分组与空分类头**；单项目/全局严格由左上项目切换器驱动，**零内部重复项目筛选**；标为已读 / 全部已读立即移出（`2.5s` 可撤销 Toast）并实时同步左轨角标，筛选下拉提供 **`已读历史`**；Col 3 原地完整渲染「已完成交付」交付报告（`InboxInlineReportPane`）与「待我拍板」完整决策上下文（`InboxInlineDecisionPane`）。
+   - **Orca 风格 `会话` 树（R1 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类分组头**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环（横向隔离零重叠）；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一 `<UnifiedChatHeader/Stream/Composer />`（**单 `[+]` 触发钮**，`0px` 误差）+ 右缘 **`16px` 绝对定位刻度大纲**（`ChatTurnMinimapOutline`，零布局抖动、零 `backdrop-filter`）。
+   - **独立 `任务`（IssueStudio 主从详情）**：Col 2 `全部任务` **隐藏所有 0 条空分类**，空项目/空筛选展示极简 `col2-work-empty`；支持父子任务/子工单嵌套与统一 `·` 分隔；Col 3 隐藏 `← 返回看板`，Row 1 单一实心主流程钮，Row 2 四轻页签（`总纲 | 技术方案 | 执行过程 | 交付报告`），内联 `32px` stepper + 右缘 `16px` 标题刻度大纲（`TaskDocMinimapOutline`）。
+   - **独立全宽 4 列 `看板`（R1 精修）**：自动收起 Col 2，贴底零死区；**彻底移除 `kanban-column-needs_you`、`ProjectNeedsYouStrip` 以及已完成列整列折叠条（`kanban-done-collapse-toggle` / `kanban-done-folded-summary`）**；**0 条已完成时整列隐藏（3 等分列）**，有已完成时按近期倒序直接展示前 5 项 + 无框 `展开查看更多 / 收起`；`列表` 为全出血 Linear 分组表、`甘特` 为无缝全出血时间轴、`依赖` 为全出血可读拓扑图；卡片微分隔符统一为 `·`。
+   - **纯化 `文档`（R1 精修）**：聚合核心三账本/策划/程序/美术（`DESIGN.md` 归美术）/QA + 历史归档（`[🛡️]` 治理），**零任务报告**；**单搜索筛选 + 排序图标收纳页头**（移除冗余类别下拉行），**全部分组（含 `核心三账本`）默认折叠**（仅自动展开当前激活文档所属分组，并隐藏 0 文档空桶），**全站禁外露多芯片筛选墙**。
+   - **极简 `游戏预览` Col 2（R1 精修）**：**仅保留 `验收截图`（`col2-preview-group-screenshots`）与 `构建报告`（`col2-preview-group-reports`）** 及极简空态，所有预览源/视口/刷新/截图控制仅在 Col 3 舞台顶栏提供。
    - **`团队与治理` / 设置**：项目内就地配置与能力库下拉收敛；保留 `orgMode` 与 `DeleteProjectConfirmDialog`。
 4. **固定页眉工具簇 `[🌐][▶][+][◫]` 与 `C1–C8` 超链接契约**：
    - Col 3 页眉最右固定 `[🌐 browser]` · `[▶ preview]` · **`[+ header-tool-launcher]`（左键直开工具菜单）** · `[◫ dock-toggle]`；保留 `C1–C8`。
@@ -41,4 +42,4 @@ description: GameStudio UI 设计规范 v8.0（7 域 3+1 空间架构 + 左上�
 - 仅消费 `multica-tokens.css` 与 `themes.ts`（34 套主题）；10 级整数字号阶梯（**零半像素字号、零 `<11px` 字号、零 `backdrop-filter`、零 `BANNED_HEXES`**）；24 款几何预设头像；禁旧文案。
 - **Style Unification v4 永久三铁律**：① 零左竖条 / 弯角标签栏；② 零杂散带框按钮；③ 去胶囊化单行极简信息密度。
 - **保留历史不变量**：`1fe9316` CSS 防黑屏不变量（`scrollDelta=0` / `heightDelta=0`）与 `4417594` v3.1 模型池 + 能力矩阵不变量。
-- **验收门禁**：`node scripts/verify-ui-v3-visual.mjs --static-gates`（**7 项静态规则全量零命中**）+ `--self-test --port 3987` & `npm run verify:ui-real`：含 Style v4 + **5 项 `3+1` 门禁**（`col1:rail-width`、`col2:unified-no-nested-sidebar`、`col3:canvas-ratio`、`dock:left-click-tool-launcher`、`win:dynamic-138px-inset`）+ **4 项 v8 DOM 门禁**（**`composer:single-plus-trigger`**、**`outline:overlay-zero-layout-shift`**、**`mobile:no-desktop-dock-cluster`**、**`filters:no-exposed-chip-wall`**）。
+- **验收门禁**：`node scripts/verify-ui-v3-visual.mjs --static-gates`（**7 项静态规则全量零命中**）+ `--self-test --port 3992` & `npm run verify:ui-real`：含 Style v4 + **5 项 `3+1` 门禁**（`col1:rail-width`、`col2:unified-no-nested-sidebar`、`col3:canvas-ratio`、`dock:left-click-tool-launcher`、`win:dynamic-138px-inset`）+ **4 项 v8 DOM 门禁**（**`composer:single-plus-trigger`**、**`outline:overlay-zero-layout-shift`**、**`mobile:no-desktop-dock-cluster`**、**`filters:no-exposed-chip-wall`**）+ **6 项 R1 精修 DOM 门禁**（**`rail:minimal-top-collapse-single-avatar`**、**`board:done-no-fold-bar-and-hide-empty`**、**`docs:single-filter-and-default-collapsed`**、**`preview:col2-artifacts-only`**、**`inbox:zero-working-and-empty-groups`**、**`chat:40px-avatar-bot-badge-right-expand`**）。

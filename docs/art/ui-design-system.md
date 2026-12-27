@@ -88,26 +88,21 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 ## 2. Col 1 精确清点、6 处假嵌套侧栏清零与 8 大核心域规范
 
-### 2.1 Col 1 精确图标清点（Zone A 2 + Zone B 7 + Zone C）
+### 2.1 Col 1 精确图标清点（Zone A 3 + Zone B 7 + Zone C 1 · R1 极简精修）
 
 | 分区 | 项 / 域 | `StudioIcon` 键名（Lucide） | 快捷键（Mac / Win） | 点击行为与徽标规则 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zone A (2)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（切换严格保持当前域，数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
+| **Zone A (3)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（切换严格保持当前域，数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
+| **Zone A** | 展开/收起图标轨（`rail-expand-toggle`） | `panel-left-open` / `panel-left-close` | `⌘⇧\` / `Ctrl+Shift+\` | 置于顶部切换器旁/下方，在 `52px` 纯图标轨与 `180px` 紧凑文字轨间切换；`1280×800` 下零垂直溢出。 |
 | **Zone A** | 全局搜索与命令 | `search` (`Search`) | `⌘K` / `Ctrl+K` | 打开 `CommandPalette`（无常驻激活底、无圆点）。 |
-| **Zone B (严格 7)** | 1. 收件箱 | `inbox` (`Inbox`) | `⌘1` / `Ctrl+1` | **全站唯一数字角标 `v1-nav-inbox-badge`**（仅计 `轮到你 / needs_me`，0 时隐藏）；去重统一汇报，零内部项目筛选。 |
-| **Zone B** | 2. 会话 | `message` (`MessageSquare`) | `⌘2` / `Ctrl+2` | Orca 机器人树（0 群聊隐藏空头、机器人嵌套主聊天+子 Worker）；未读仅亮 `6px` `--brand` 圆点。 |
-| **Zone B** | 3. 任务 | `check-square` / `list-todo` | `⌘3` / `Ctrl+3` | 独立 IssueStudio 主从「任务」面板（父子任务展开、4 轻页签、内联 stepper、右缘大纲）。 |
-| **Zone B** | 4. 看板 | `kanban` (`SquareKanban`) | `⌘4` / `Ctrl+4` | 独立全宽 4 列「看板」（自动收起 Col 2、无 `kanban-column-needs_you`、无 `ProjectNeedsYouStrip`、页眉 `● 待确认 N ↗`）。 |
-| **Zone B** | 5. 文档 | `book-open` (`BookOpen`) | `⌘5` / `Ctrl+5` | 纯化长期资产（5+1 桶，**零任务报告**，`DESIGN.md` 归美术，`[🛡️]` 治理）。 |
+| **Zone B (严格 7)** | 1. 收件箱 | `inbox` (`Inbox`) | `⌘1` / `Ctrl+1` | **全站唯一数字角标 `v1-nav-inbox-badge`**（实时同步未读数，含 `待我拍板` / `已完成交付` / `异常提醒`，0 时隐藏）；零 `推进中`、零空分类、零内部项目筛选。 |
+| **Zone B** | 2. 会话 | `message` (`MessageSquare`) | `⌘2` / `Ctrl+2` | Orca 机器人树（移除成员分类分组头，`40×40px` 头像+左下机器人角标+右下运行环，展开箭头位于最右悬停显现）；未读仅亮 `6px` `--brand` 圆点。 |
+| **Zone B** | 3. 任务 | `check-square` / `list-todo` | `⌘3` / `Ctrl+3` | 独立 IssueStudio 主从「任务」面板（隐藏 0 条空分类，支持父子任务展开、4 轻页签、内联 stepper、右缘大纲）。 |
+| **Zone B** | 4. 看板 | `kanban` (`SquareKanban`) | `⌘4` / `Ctrl+4` | 独立全宽「看板」（自动收起 Col 2、无 `kanban-column-needs_you`、无 `ProjectNeedsYouStrip`、无已完成折叠条、0 条已完成隐藏整列 3 等分、>0 默认前 5 项 + 展开更多）。 |
+| **Zone B** | 5. 文档 | `book-open` (`BookOpen`) | `⌘5` / `Ctrl+5` | 纯化长期资产（单搜索框 + 顶栏排序图标、全部分组含 `核心三账本` 默认折叠仅展开激活项分组、隐藏 0 文档桶、**零任务报告**）。 |
 | **Zone B** | 6. 团队与治理 | `users` (`Users`) | `⌘6` / `Ctrl+6` | 组织/能力/项目内就地配置与跨项目治理（下拉筛选收敛）；待审提案仅亮 `6px` `--warning` 圆点。 |
-| **Zone B** | 7. 游戏预览 | `gamepad` (`Gamepad2`) | `⌘7` / `Ctrl+7` | **严格只切 Col 2 + Col 3（`C1` 零双高亮）**；推流中仅亮 `6px` `--success` 圆点。 |
-| **Zone C (`mt-auto`)** | 内置浏览器 | `globe` (`Globe`) | `⌘⇧B` / `Ctrl+Shift+B` | 切换 Col 4 `browser` Pane（待接管 `--warning` 点 / 在线 `--success` 点）。 |
-| **Zone C** | 执行轨迹与队列 | `activity` (`Activity`) | `⌘⇧T` / `Ctrl+Shift+T` | 切换 Col 4 `trace` / `global_queue` Pane（运行中 `--status-in-progress` 点 / 失败 `--destructive` 点）。 |
-| **Zone C** | 工作室中心 | `grid-overview` (`LayoutGrid`) | `⌘0` / `Ctrl+0` | 切全部项目总览 + 全部 9 项工作室工具（含救回的 `通用能力库`）。 |
-| **Zone C** | 通知中心 | `bell` (`Bell`) | `⌘⇧N` / `Ctrl+Shift+N` | 弹 `NotificationCenter` 瞬时事件流；未读**仅亮 `6px` `--brand` 圆点，严禁数字角标**。 |
-| **Zone C** | 设置与模型矩阵 | `settings` (`Settings`) | `⌘,` / `Ctrl+,` | 切 4 组 12 分类设置与 v3.1 能力矩阵；**Col 1 全程驻留不消失**。 |
-| **Zone C** | 展开/收起图标轨 | `panel-left-open` / `panel-left-close` | `⌘⇧\` / `Ctrl+Shift+\` | 在 `52px` 纯图标轨与 `180px` 紧凑文字轨间切换。 |
-| **Zone C** | Owner 头像菜单 | `28×28` 正圆 `h01..h12` | — | 弹出 `account-menu-popover`（内含 `SubscriptionQuotaEntry` 额度脉搏、明暗主题快速切换与 34 主题入口、账户安全、重建重启与退出登录）。 |
+| **Zone B** | 7. 游戏预览 | `gamepad` (`Gamepad2`) | `⌘7` / `Ctrl+7` | **严格只切 Col 2 + Col 3（`C1` 零双高亮）**；Col 2 仅保留 `验收截图` 与 `构建报告`（运行时/视口控制归口 Col 3 顶栏）；推流中仅亮 `6px` `--success` 圆点。 |
+| **Zone C (1, `mt-auto`)** | Owner 头像菜单（`account-menu-trigger`） | `28×28` 正圆 `h01..h12` | — | **底部唯一控件**：弹出 Codex 风格 `account-menu-popover`（内含 **设置 `⌘,` / `Ctrl+,`**、`SubscriptionQuotaEntry` 额度脉搏、明暗主题快速切换、账户安全、重建重启与退出登录）。**已移除旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 及底部折叠钮**（内置浏览器与执行轨迹由 Col 3 页眉工具簇 `[🌐][▶][+][◫]` 承接）。 |
 
 > Zone A / B / C 间使用居中的 `24px` 宽 `0.5px` `--sidebar-border` 横细线分隔；绝无双数字角标与未激活强彩图标。
 
@@ -127,12 +122,12 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 所有 8 大域共用 `ContextualMasterListShell`：**Slot 1 `44px` 标题头**（域标题 + 纯文字计数 + `2–3` 枚 `28×28` L1 无框图标）→ **Slot 2 `32px` `/` 单行内凹搜索** → **Slot 3 `28px` 无框纯文字筛选/排序行**（`.gs-hairline-b`）→ **Slot 4 分组滚动列表**（激活项**仅** `--surface-selected` 整面柔底 + 字重 `600`，零左竖条）。
 
-1. **收件箱（`inbox`）**：将 7 类 `NeedsYouSource` 归并为 4 段 **`轮到你 (needs_me)` / `推进中 (working)` / `新交付 (updates)` / `稍后 (waiting)`**；顶部 `全部项目 | 仅当前项目` 筛选，行内快捷操作附 `2.5s` 可撤销 Toast。与 `NeedsYouQueuePane`（伴随队列）、`NotificationCenter`（瞬时系统事件流）和 `SupervisorBriefCard`（对话内一页简报）正交分工，消除四重重叠。
-2. **会话（`message`）**：Col 2 统一平铺 **`项目主管 · 群聊频道 · 成员 1v1（复活 MemberSessionList 多会话树，替代降级 历史 ▾ 小下拉）· 运行中 Worker 实时会话`**；`DirectorDigestCard` 与 `SupervisorBriefCard` 合并数据源；主管页下方仅保留 1 行 **`36px`** 可折叠进度条（严禁巨型顶卡）。全站主管 / 群聊 / 成员 1v1 / Worker 4 场景复用 **`<UnifiedChatHeader />`（`48px` 桌面 / `44px` 移动）+ `<UnifiedMessageStream />`（`max-w-[760px]`）+ `<UnifiedChatComposer />`（`760×92px`, `radius=12px`, `barH=32px`, `28×28` 圆发送钮）**，几何误差 **`=== 0px`**。
-3. **工作（`kanban`）**：Col 2 显示任务分组列表 + 聚焦筛选 + 运行中 Worker + `expandLinkedTickets` 开关。Col 3 `48px` `board-page-header` 承载 5 视图（`概览 / 看板 / 列表 / 甘特 / 依赖`，容器 `< 960px` 收起进度文本并退化为纯 `28×28` 图标、`< 860px` 紧凑内边距，确保与 `[🌐][▶][+][◫]` **`0px` 重叠**）。`WorkItemCard` 采用**无框等宽 `P0/P1/P2/P3` 优先级 + 4 行执行人防截断布局** + 零布局抖动悬停图标动作。点击任务行在 Col 3 进入 IssueStudio 任务详情（`48px` 面包屑 + `36px` 5 子 Tab：`详情 / 方案 / 报告 / 代码变更 / 执行轨迹`，行内琥珀虚下划线 + `💬 N`）。
-4. **统一文档（`book-open`）**：Col 2 单一整合 **`核心三账本`（带 `[Lock]` 保护禁删）+ `任务报告` + `创意方案`（`ExplorePlan` 从任务报告归位）+ `项目 Wiki`（支持 `PUT/DELETE /api/projects/:id/knowledge/file` 就地编辑与受保护删除）+ `过程产物归档`（右上 `[shield-check]` `wiki-governance-toggle`）**。Col 3 保持 IssueStudio 极简阅读器：纯文本筛选/排序行、柔底激活行、琥珀虚下划线 + `💬 N` 批注、报告双行标题（`line-clamp-2`）、改动文件默认折叠 5 项 + `展开其余 N 个文件`（无左竖条激活文件行）、无左轨道 QA 摘要、移动端零多余中点（`·`）；`WikiFilterPopover` 在 `900px` 视口无裁剪；正文相对 `.md` 引用默认在 Col 4 打开 `knowledge_doc`。
+1. **收件箱（`inbox` · Inbox Zero R1 精修）**：**彻底移除「推进中 / working」与「稍后 / waiting」旧分组**，仅呈现非空的 **`待我拍板 / 确认`**、**`已完成交付`**、**`异常与失败提醒`**（**零空分类头**），作用域由左上项目切换器统一驱动；标为已读/全部标为已读立即移出并实时扣减左轨角标（`2.5s` 可撤销 Toast），筛选下拉提供 **`已读历史`**。Col 3 通过懒加载 `InboxInlineReportPane` 与 `InboxInlineDecisionPane` **原地完整渲染交付报告与决策上下文**（右侧粘性栏首屏直达门禁/改动文件/方案单选卡与回复提交）。
+2. **会话（`message` · Orca 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。
+3. **任务与看板（`tasks` / `board` · R1 精修）**：`全部任务` Col 2 **隐藏所有 0 条空分类**（含 0 项未关联报告/草案），空状态呈现极简 `col2-work-empty`。全宽 `看板` **彻底移除已完成列整列折叠条**（`kanban-done-collapse-toggle` / `kanban-done-folded-summary`）；0 条已完成时隐藏整列（3 等分列），有已完成时按近期倒序直接展示前 5 项 + 无框 `展开查看更多 / 收起`；`列表` 为全出血 Linear 分组表，`甘特` 为无缝全出血时间轴（控制栏并入左上冻结尾格），`依赖` 为全出血可读拓扑图（区分依赖链与无前置可并行支线）。
+4. **统一文档（`book-open` · R1 精修）**：Col 2 聚合 **`核心三账本`（带 `[Lock]` 保护）+ 长期资产桶（`standards`/`architecture`/`art`/`design`）+ `历史与已替代文档`**，**零任务报告**；**移除冗余 Slot 3 类别下拉筛选**，仅保留单搜索框（键入自动展开匹配分组）与顶栏排序图标（`col2-docs-sort-toggle`）；**全部分组（含 `核心三账本`）默认折叠**（仅自动展开当前激活文档所属分组），隐藏 0 文档空桶。
 5. **团队与能力（`users`）**：Col 2 清晰分组 **`团队协作`**（成员名录 / 组织架构图［`OrgGraphPanel` 0 胶囊 / 0 带框钮］/ 待审提案）/ **`能力与扩展`**（`ProjectCapabilitiesView` 原位钻取）/ **`项目配置`（项目内就地配置：自动化 / 成本与预算护栏 / 外部渠道 / 项目设置与目录体检［`orgMode`、`ProjectStructureStandardizationPanel`、`DeleteProjectConfirmDialog`］——严禁将用户踢出至全局设置）**。
-6. **游戏预览（`gamepad`）**：Col 1 `gamepad` 为全尺寸试玩舞台唯一主入口（`C1` 零双高亮）；Col 2 承载 `Web / Unity / Custom` 预览源、视口预设与 Blind QA 截图；Header `[▶]` 固定语义为 Col 4 伴随预览。
+6. **游戏预览（`gamepad` · R1 精修）**：Col 1 `gamepad` 为全尺寸试玩舞台唯一主入口（`C1` 零双高亮）；**Col 2 精简为仅承载 `验收截图`（`col2-preview-group-screenshots`）与 `构建报告`（`col2-preview-group-reports`）及极简空态**，全部预览源/视口/刷新/截图控制仅归口于 Col 3 舞台顶栏；Header `[▶]` 固定语义为 Col 4 伴随预览。
 7. **工作室中心（`grid-overview`）**：Col 2 列出 `全部项目`（`GlobalOverviewView` + 脉冲卡，点击同步 Project Switcher）+ **全部 9 项工作室工具**——`跨项目协作`（全部项目总览 / 全局调度 / 创作工作室 / 方案讨论室）与 `平台与治理`（工作流编排 / **救回原失踪的 `通用能力库` (`capabilities`)** / 角色模板库 / 节点与治理 / 用户与权限）。
 8. **设置（`settings`）**：**Col 1 全程驻留**；Col 2 承载同步检索与 4 组 12 分类（`偏好`: 通用/外观与字体/账户与安全；`智能体`: CLI 与模型/调度与自动化/额度与订阅；`连接·低频`: 网络与中转/更新与分发/插件与扩展；`工作室`: 成员模板/工作室成员/外部渠道与桥接）。完整保留 **`4417594` v3.1 模型池 + 能力矩阵**（`ModelPickerModal`、`DispatchTagSandboxBar`、未选模型全站隐藏）；全局设置仅保留跨项目默认值并附项目配置深链。
 
@@ -253,4 +248,11 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   2. **`outline:overlay-zero-layout-shift`**：右缘 `ChatTurnMinimapOutline` / `TaskDocMinimapOutline` 必须为 `position: absolute|fixed`、宽 `<=24px`、悬停浮层 `0px` 布局位移且零 `backdrop-filter`。
   3. **`mobile:no-desktop-dock-cluster`**：`390×844` 移动端严禁泄漏桌面 `right-dock-utility-cluster` / `header-tool-*` 工具簇。
   4. **`filters:no-exposed-chip-wall`**：严禁复现 `board-filter-bar` 或 `>=5` 枚并排外露小芯片筛选墙，统一收敛为无框下拉触发器。
-- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3987`。
+- **新增 6 项试用精修 R1 自动化 DOM 门禁（`R1_POLISH_DOM_GATE_IDS`，含 `r1-good-desktop` / `r1-bad-desktop` 夹具）**：
+  1. **`rail:minimal-top-collapse-single-avatar`**：Zone A 含 `rail-expand-toggle`，Zone C 仅含唯一 `account-menu-trigger`，且旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 均不可见。
+  2. **`board:done-no-fold-bar-and-hide-empty`**：零 `kanban-done-collapse-toggle` / `kanban-done-folded-summary` / `data-done-folded="true"`，且已完成列若可见必含 `>=1` 张卡片。
+  3. **`docs:single-filter-and-default-collapsed`**：零旧类别下拉筛选，单搜索输入框可见，分组切换钮（含 `col2-docs-group-ledgers-toggle`）暴露 `aria-expanded`，搜索为空时展开分组 `<= 1`。
+  4. **`preview:col2-artifacts-only`**：零旧源/视口/筛选/排序控件，分组严格仅限 `col2-preview-group-screenshots` 与 `col2-preview-group-reports`（空态为 `col2-preview-empty`）。
+  5. **`inbox:zero-working-and-empty-groups`**：零 `working` / `waiting` 旧分组，零空分类头或空 section。
+  6. **`chat:40px-avatar-bot-badge-right-expand`**：零成员分组标题，头像精确 `40×40px`（`±1.5px`），机器人头像左下带 `[data-avatar-identity-badge="bot"]`，展开箭头位于头像右侧且桌面静息态 `opacity <= 0.05`。
+- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。

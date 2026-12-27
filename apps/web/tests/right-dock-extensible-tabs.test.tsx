@@ -1842,7 +1842,11 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await screen.findByTestId("kb-doc-viewer");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Switching Wiki doc rows stays center-only (duplicate H1 inside body stripped per P2-03)
+    // Expand default-collapsed architecture bucket; switching Wiki doc rows stays center-only (duplicate H1 inside body stripped per P2-03)
+    const archToggle = await screen.findByTestId("col2-docs-group-architecture-toggle");
+    if (archToggle.getAttribute("aria-expanded") !== "true") {
+      await user.click(archToggle);
+    }
     await user.click(screen.getByText("HUD 架构规范"));
     await waitFor(() => {
       expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("扁平层级与语义令牌约束。");

@@ -705,7 +705,39 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
         recentTechChoices: [],
         architectureHighlights: [],
       },
-      reports: [],
+      reports: [
+        {
+          taskId: "rep-unlinked-1",
+          projectId: "proj-1",
+          title: "独立测试交付报告",
+          roleLabel: "程序",
+          status: "done",
+          source: "synthesized",
+          agentId: "antigravity",
+          modelId: null,
+          modelTier: null,
+          attemptNo: 1,
+          branchName: null,
+          mergeCommitSha: null,
+          durationMs: 1200,
+          executiveSummary: "已完成独立交付。",
+          decisions: [],
+          technicalChoices: [],
+          architecture: { overview: "", modules: [], dataFlow: "", boundaries: [] },
+          implementation: { approach: "", steps: [], changedFiles: [] },
+          outcome: { achieved: "", metrics: [], verification: "", risksOrFollowups: [] },
+          gateReport: null,
+          processArtifacts: [],
+          wikiDocsUpdated: [],
+          completeness: { score: 3, total: 5, missingSections: [] },
+          reportMdPath: ".gamestudio/task-reports/rep-unlinked-1.md",
+          markdownContent: "# 独立测试交付报告",
+          createdAt: now,
+          updatedAt: now,
+          finishedAt: now,
+          workItemId: null,
+        },
+      ],
       unlinkedProcessArtifacts: [],
     };
     const doctorRes: CapabilityDoctorReport = {
@@ -965,13 +997,13 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const rollupMain = await screen.findByTestId("work-rollup-view");
     expect(within(rollupMain).queryByText(/自动合成 2/)).toBeNull();
 
-    // (d) Project Wiki: count lives in Col 2 Docs panel ("文档" / "2") and header omits "现行 2 / 共 2"
+    // (d) Project Wiki: count lives in Col 2 Docs panel ("文档" / "5" = 3 core ledgers + 2 wiki docs) and header omits "现行 2 / 共 2"
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
     const docsCol2 = within(sidebar).getByTestId("col2-docs-panel");
     await waitFor(() => {
       expect(docsCol2).toHaveTextContent("文档");
-      expect(docsCol2).toHaveTextContent("2");
+      expect(docsCol2).toHaveTextContent("5");
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 

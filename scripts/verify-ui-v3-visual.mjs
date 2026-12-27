@@ -88,6 +88,15 @@ const V8_CONDITIONAL_GATE_IDS = Object.freeze([
   "outline:overlay-zero-layout-shift",
 ]);
 
+export const R1_POLISH_DOM_GATE_IDS = Object.freeze([
+  "rail:minimal-top-collapse-single-avatar",
+  "board:done-no-fold-bar-and-hide-empty",
+  "docs:single-filter-and-default-collapsed",
+  "preview:col2-artifacts-only",
+  "inbox:zero-working-and-empty-groups",
+  "chat:40px-avatar-bot-badge-right-expand",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -192,7 +201,7 @@ export const GEOMETRY_SPEC = Object.freeze({
       id: "geometry:legacy-chrome-absent",
       scopeSelector: '[data-testid="desktop-sidebar"], [data-testid="app-shell-card"], [data-testid="col1-rail"], [data-testid="gs-shell"], [data-3plus1-shell="true"]',
       selector:
-        '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"], [data-testid="v1-nav-all-projects"], [data-testid="kanban-column-needs_you"], [data-testid="project-needs-you-strip"]',
+        '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"], [data-testid="v1-nav-all-projects"], [data-testid="kanban-column-needs_you"], [data-testid="project-needs-you-strip"], [data-testid="rail-tool-browser"], [data-testid="rail-tool-trace"], [data-testid="v1-footer-notifications-btn"], [data-testid="v1-footer-settings-btn"], [data-testid="kanban-done-collapse-toggle"], [data-testid="kanban-done-folded-summary"], [data-testid="col2-inbox-group-working"], [data-testid="inbox-section-working"]',
       kind: "absent",
     },
     {
@@ -401,9 +410,10 @@ export const SCREEN_RECIPES = {
     ready: '[data-testid="v1-nav-inbox"]',
     steps: [
       { click: '[data-testid="v1-nav-inbox"]' },
-      { waitFor: '[data-testid="turn-based-inbox-view"]' },
-      { click: '[data-testid="inbox-scope-current"]' },
-      { waitFor: '[data-testid="inbox-section-needs-me"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="col2-inbox-panel"]' },
+      { click: '[data-testid="project-switcher-trigger"]' },
+      { waitFor: '[data-testid="project-switcher-popover"]' },
+      { key: "Escape" },
       { sleep: 250 },
     ],
     settleMs: 500,
@@ -414,9 +424,7 @@ export const SCREEN_RECIPES = {
     ready: '[data-testid="v1-nav-inbox"]',
     steps: [
       { click: '[data-testid="v1-nav-inbox"]' },
-      { waitFor: '[data-testid="turn-based-inbox-view"]' },
-      { click: '[data-testid="inbox-scope-all"]' },
-      { waitFor: '[data-testid="inbox-section-updates"]' },
+      { waitFor: '[data-testid="turn-based-inbox-view"], [data-testid="col2-inbox-panel"]' },
       { sleep: 350 },
     ],
     settleMs: 600,
@@ -447,6 +455,15 @@ export const SCREEN_RECIPES = {
     },
     ready: '[data-testid="project-knowledge-base-view"]',
     steps: [
+      {
+        eval: `(() => {
+          const item = document.querySelector('[data-testid="col2-docs-wiki-item"][data-path*="ecs-performance-budget"]');
+          if (!item) {
+            const toggle = document.querySelector('[data-testid="col2-docs-group-architecture-toggle"]');
+            if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
+          }
+        })()`,
+      },
       { waitFor: '[data-testid="col2-docs-wiki-item"][data-path*="ecs-performance-budget"], [data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]', timeoutMs: 8000 },
       { click: '[data-testid="col2-docs-wiki-item"][data-path*="ecs-performance-budget"], [data-testid="kb-doc-item"][data-path*="ecs-performance-budget"]' },
       { sleep: 450 },
@@ -2620,6 +2637,14 @@ async function pageAudit(cfg) {
       mobileDesktopDockLeak: [],
       exposedChipWalls: [],
     },
+    r1: {
+      rail: null,
+      board: null,
+      docs: null,
+      preview: null,
+      inbox: null,
+      chat: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3292,6 +3317,255 @@ async function pageAudit(cfg) {
     }
   }
   out.v8.exposedChipWalls = chipWalls;
+
+  // ---- Trial Polish R1 DOM audits (6 conditional gates) ----
+  const r1ZoneA = col1El ? firstVisible('[data-testid="primary-rail-zone-a"]').el : null;
+  const r1ZoneC = col1El ? firstVisible('[data-testid="primary-rail-zone-c"]').el : null;
+  if (col1El && (r1ZoneA || r1ZoneC)) {
+    const toggleInZoneA = Boolean(r1ZoneA && Array.from(r1ZoneA.querySelectorAll('[data-testid="rail-expand-toggle"]')).some(visible));
+    const toggleInZoneC = Boolean(r1ZoneC && Array.from(r1ZoneC.querySelectorAll('[data-testid="rail-expand-toggle"]')).some(visible));
+    const zoneCButtons = r1ZoneC
+      ? Array.from(r1ZoneC.querySelectorAll("button")).filter(visible)
+      : [];
+    const zoneCButtonIds = zoneCButtons.map((b) => b.getAttribute("data-testid") || describe(b));
+    const removedBottom = Array.from(
+      col1El.querySelectorAll(
+        '[data-testid="rail-tool-browser"], [data-testid="rail-tool-trace"], [data-testid="v1-footer-notifications-btn"], [data-testid="v1-footer-settings-btn"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    out.r1.rail = {
+      present: true,
+      toggleInZoneA,
+      toggleInZoneC,
+      zoneCButtonIds,
+      removedBottom,
+    };
+  } else {
+    out.r1.rail = { present: false };
+  }
+
+  const r1BoardEl = firstVisible('[data-testid="project-task-kanban-board"], [data-testid="board-kanban-view"]').el;
+  if (r1BoardEl) {
+    const foldBars = Array.from(
+      r1BoardEl.querySelectorAll(
+        '[data-testid="kanban-done-collapse-toggle"], [data-testid="kanban-done-folded-summary"], [data-done-folded="true"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const completedCol = firstVisible('[data-testid="kanban-column-completed"]').el;
+    const completedVisible = Boolean(completedCol && r1BoardEl.contains(completedCol));
+    const completedCardCount = completedVisible
+      ? Array.from(
+          completedCol.querySelectorAll(
+            '[data-testid^="kanban-card-"], [data-testid^="kanban-job-card-"], [data-testid^="kanban-dag-card-"]',
+          ),
+        ).filter(visible).length
+      : 0;
+    out.r1.board = {
+      present: true,
+      foldBars,
+      completedVisible,
+      completedCardCount,
+    };
+  } else {
+    out.r1.board = { present: false };
+  }
+
+  const r1DocsEl = firstVisible('[data-testid="col2-docs-panel"]').el;
+  if (r1DocsEl) {
+    const legacyFilters = Array.from(
+      r1DocsEl.querySelectorAll(
+        '[data-testid="col2-docs-filter-toggle"], [data-testid="wiki-filters-toggle"], [data-testid="col2-docs-bucket-filter"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const searchInput = Array.from(r1DocsEl.querySelectorAll("input")).find(visible) || null;
+    const searchValue = searchInput ? String(searchInput.value || "").trim() : "";
+    const toggles = Array.from(
+      r1DocsEl.querySelectorAll(
+        '[data-testid^="col2-docs-group-"][data-testid$="-toggle"], [data-testid="col2-docs-wiki-historical-toggle"]',
+      ),
+    ).filter(visible);
+    const ledgersGroup = r1DocsEl.querySelector('[data-testid="col2-docs-group-ledgers"]');
+    const ledgersVisible = Boolean(ledgersGroup && visible(ledgersGroup));
+    const ledgersToggle = r1DocsEl.querySelector('[data-testid="col2-docs-group-ledgers-toggle"]');
+    const missingAriaExpanded = toggles
+      .filter((t) => {
+        const ae = t.getAttribute("aria-expanded");
+        return ae !== "true" && ae !== "false";
+      })
+      .map(describe);
+    const expandedCount = toggles.filter((t) => t.getAttribute("aria-expanded") === "true").length;
+    out.r1.docs = {
+      present: true,
+      legacyFilters,
+      hasSearchInput: Boolean(searchInput),
+      searchValue,
+      toggleCount: toggles.length,
+      ledgersVisible,
+      hasLedgersToggle: !ledgersVisible || Boolean(ledgersToggle && visible(ledgersToggle)),
+      missingAriaExpanded,
+      expandedCount,
+    };
+  } else {
+    out.r1.docs = { present: false };
+  }
+
+  const r1PreviewEl = firstVisible('[data-testid="col2-preview-panel"]').el;
+  if (r1PreviewEl) {
+    const legacyControls = Array.from(
+      r1PreviewEl.querySelectorAll(
+        '[data-testid^="col2-preview-source"], [data-testid^="col2-preview-viewport"], [data-testid^="col2-preview-preset"], [data-testid^="col2-preview-action"], [data-testid="col2-preview-filter-toggle"], [data-testid="col2-preview-sort-toggle"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const allowedPreviewGroups = new Set([
+      "col2-preview-group-screenshots",
+      "col2-preview-group-reports",
+    ]);
+    const groups = Array.from(r1PreviewEl.querySelectorAll('[data-testid^="col2-preview-group-"]')).filter(visible);
+    const invalidGroups = groups
+      .map((g) => g.getAttribute("data-testid") || "")
+      .filter((tid) => !allowedPreviewGroups.has(tid));
+    const emptyVisible = Boolean(
+      Array.from(r1PreviewEl.querySelectorAll('[data-testid="col2-preview-empty"]')).some(visible),
+    );
+    out.r1.preview = {
+      present: true,
+      legacyControls,
+      groupCount: groups.length,
+      invalidGroups,
+      emptyVisible,
+    };
+  } else {
+    out.r1.preview = { present: false };
+  }
+
+  const r1InboxCol2El = firstVisible('[data-testid="col2-inbox-panel"]').el;
+  const r1InboxCol3El = firstVisible('[data-testid="turn-based-inbox-view"]').el;
+  if (r1InboxCol2El || r1InboxCol3El) {
+    const scopes = [r1InboxCol2El, r1InboxCol3El].filter(Boolean);
+    const forbidden = [];
+    const emptyGroups = [];
+    for (const sc of scopes) {
+      for (const el of Array.from(
+        sc.querySelectorAll(
+          '[data-testid="col2-inbox-group-working"], [data-testid="inbox-section-working"], [data-testid="col2-inbox-group-waiting"], [data-testid="inbox-section-waiting"]',
+        ),
+      )) {
+        if (visible(el)) forbidden.push(describe(el));
+      }
+      for (const grp of Array.from(sc.querySelectorAll('[data-testid^="col2-inbox-group-"]'))) {
+        if (!visible(grp)) continue;
+        const count = Array.from(
+          grp.querySelectorAll('[data-testid^="col2-inbox-row-"], [data-testid^="col2-inbox-item-"]'),
+        ).filter(visible).length;
+        if (count === 0) emptyGroups.push(describe(grp));
+      }
+      for (const sec of Array.from(sc.querySelectorAll('[data-testid^="inbox-section-"]'))) {
+        if (!visible(sec)) continue;
+        const count = Array.from(
+          sec.querySelectorAll('[data-testid^="inbox-item-"], [data-testid^="inbox-read-item-"]'),
+        ).filter(visible).length;
+        if (count === 0) emptyGroups.push(describe(sec));
+      }
+    }
+    out.r1.inbox = {
+      present: true,
+      forbidden,
+      emptyGroups,
+    };
+  } else {
+    out.r1.inbox = { present: false };
+  }
+
+  const r1ChatDesktopEl = firstVisible('[data-testid="col2-chat-panel"]').el;
+  const r1ChatMobileEl = firstVisible('[data-testid="mobile-comm-page"]').el;
+  const r1ChatScope = r1ChatDesktopEl || r1ChatMobileEl;
+  const r1MemberRows = r1ChatScope
+    ? Array.from(
+        r1ChatScope.querySelectorAll(
+          '[data-testid^="comm-member-row-"], [data-testid^="v1-nav-bot-"], [data-testid="v1-nav-supervisor"], [data-testid="mobile-comm-supervisor-row"]',
+        ),
+      ).filter(visible)
+    : [];
+  if (r1ChatScope && r1MemberRows.length > 0) {
+    const memberHeadings = [];
+    for (const sec of Array.from(
+      r1ChatScope.querySelectorAll(
+        '[data-testid="col2-chat-group-bots"], [data-testid="col2-chat-group-humans"], [data-testid="mobile-comm-group-bots"], [data-testid="mobile-comm-group-humans"]',
+      ),
+    )) {
+      if (!visible(sec)) continue;
+      for (const hd of Array.from(sec.querySelectorAll("h1, h2, h3, h4, h5, h6, .gs-v5-master-group-head"))) {
+        if (!visible(hd)) continue;
+        const txt = (hd.textContent || "").trim();
+        if (/^(机器人|协作成员)(\s*\d+)?$/.test(txt)) memberHeadings.push(`${txt} @ ${describe(hd)}`);
+      }
+    }
+    const badAvatarSizes = [];
+    const badBotBadges = [];
+    const badExpandPositions = [];
+    const visibleRestingExpand = [];
+    const isDesktopChat = Boolean(r1ChatDesktopEl);
+    for (const row of r1MemberRows) {
+      const av = Array.from(row.querySelectorAll("[data-avatar-kind]")).find(visible);
+      if (av) {
+        const ar = av.getBoundingClientRect();
+        if (Math.abs(ar.width - 40) > 1.5 || Math.abs(ar.height - 40) > 1.5) {
+          badAvatarSizes.push(`${ar.width.toFixed(1)}x${ar.height.toFixed(1)} @ ${describe(row)}`);
+        }
+        if (av.getAttribute("data-avatar-kind") === "bot") {
+          const avWrap = av.parentElement || row;
+          const badge = Array.from(avWrap.querySelectorAll('[data-avatar-identity-badge="bot"]')).find(visible);
+          if (!badge) {
+            badBotBadges.push(`missing @ ${describe(row)}`);
+          } else {
+            const br = badge.getBoundingClientRect();
+            const cx = ar.left + ar.width / 2;
+            const cy = ar.top + ar.height / 2;
+            if (!(br.left < cx && br.bottom >= cy)) {
+              badBotBadges.push(`misplaced(bl=${br.left.toFixed(1)},bb=${br.bottom.toFixed(1)},cx=${cx.toFixed(1)},cy=${cy.toFixed(1)}) @ ${describe(row)}`);
+            }
+          }
+        }
+        const expandBtns = Array.from(
+          row.querySelectorAll('[data-testid^="comm-member-expand-"], [data-testid="col2-chat-supervisor-expand"]'),
+        ).filter((b) => {
+          const cs = getComputedStyle(b);
+          return cs.display !== "none" && cs.visibility !== "hidden" && b.getBoundingClientRect().width > 0;
+        });
+        for (const eb of expandBtns) {
+          const er = eb.getBoundingClientRect();
+          if (er.left <= ar.right - 0.5) {
+            badExpandPositions.push(`left(${er.left.toFixed(1)}<=${ar.right.toFixed(1)}) @ ${describe(eb)}`);
+          }
+          if (isDesktopChat && eb.classList.contains("gs-comm-row-expand") && !row.matches(":hover")) {
+            const op = parseFloat(getComputedStyle(eb).opacity);
+            if (Number.isFinite(op) && op > 0.05) {
+              visibleRestingExpand.push(`opacity=${op.toFixed(2)} @ ${describe(eb)}`);
+            }
+          }
+        }
+      }
+    }
+    out.r1.chat = {
+      present: true,
+      memberRowCount: r1MemberRows.length,
+      memberHeadings,
+      badAvatarSizes,
+      badBotBadges,
+      badExpandPositions,
+      visibleRestingExpand,
+    };
+  } else {
+    out.r1.chat = { present: false };
+  }
 
   // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
@@ -4082,6 +4356,113 @@ export function evaluateAudit(
     walls.length === 0 ? "0 exposed chip walls" : walls.slice(0, 4).join(" | "),
   );
 
+  // ---- Trial Polish R1 conditional DOM gates ----
+  const r1 = audit.r1 ?? {};
+
+  if (!r1.rail?.present) {
+    push("rail:minimal-top-collapse-single-avatar", "SKIP", "Col 1 R1 zones not present");
+  } else {
+    const rr = r1.rail;
+    const issues = [];
+    if (!rr.toggleInZoneA) issues.push("missing rail-expand-toggle in zone A");
+    if (rr.toggleInZoneC) issues.push("rail-expand-toggle still in zone C");
+    const ids = rr.zoneCButtonIds ?? [];
+    if (ids.length !== 1 || ids[0] !== "account-menu-trigger") {
+      issues.push(`zoneC=[${ids.join(",")}] (expect [account-menu-trigger])`);
+    }
+    if ((rr.removedBottom ?? []).length > 0) {
+      issues.push(`removed=[${rr.removedBottom.slice(0, 4).join(", ")}]`);
+    }
+    push(
+      "rail:minimal-top-collapse-single-avatar",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "top toggle in Zone A, single account-menu-trigger in Zone C" : issues.join(" | "),
+    );
+  }
+
+  if (!r1.board?.present) {
+    push("board:done-no-fold-bar-and-hide-empty", "SKIP", "kanban board not visible");
+  } else {
+    const rb = r1.board;
+    const issues = [];
+    if ((rb.foldBars ?? []).length > 0) issues.push(`foldBars=[${rb.foldBars.slice(0, 4).join(", ")}]`);
+    if (rb.completedVisible && (rb.completedCardCount ?? 0) === 0) {
+      issues.push("kanban-column-completed visible with 0 cards");
+    }
+    push(
+      "board:done-no-fold-bar-and-hide-empty",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? `0 fold bars, completedVisible=${Boolean(rb.completedVisible)} cards=${rb.completedCardCount ?? 0}`
+        : issues.join(" | "),
+    );
+  }
+
+  if (!r1.docs?.present) {
+    push("docs:single-filter-and-default-collapsed", "SKIP", "col2-docs-panel not visible");
+  } else {
+    const rd = r1.docs;
+    const issues = [];
+    if ((rd.legacyFilters ?? []).length > 0) issues.push(`legacyFilters=[${rd.legacyFilters.slice(0, 4).join(", ")}]`);
+    if (!rd.hasSearchInput) issues.push("missing search input");
+    if (!rd.hasLedgersToggle) issues.push("missing col2-docs-group-ledgers-toggle");
+    if ((rd.missingAriaExpanded ?? []).length > 0) issues.push(`missing aria-expanded=[${rd.missingAriaExpanded.slice(0, 3).join(", ")}]`);
+    if (!rd.searchValue && (rd.expandedCount ?? 0) > 1) {
+      issues.push(`expandedCount=${rd.expandedCount} (expect <= 1 when search empty)`);
+    }
+    push(
+      "docs:single-filter-and-default-collapsed",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `single search input, expanded=${rd.expandedCount ?? 0}/${rd.toggleCount ?? 0}` : issues.join(" | "),
+    );
+  }
+
+  if (!r1.preview?.present) {
+    push("preview:col2-artifacts-only", "SKIP", "col2-preview-panel not visible");
+  } else {
+    const rp = r1.preview;
+    const issues = [];
+    if ((rp.legacyControls ?? []).length > 0) issues.push(`legacyControls=[${rp.legacyControls.slice(0, 4).join(", ")}]`);
+    if ((rp.invalidGroups ?? []).length > 0) issues.push(`invalidGroups=[${rp.invalidGroups.join(", ")}]`);
+    if ((rp.groupCount ?? 0) === 0 && !rp.emptyVisible) issues.push("neither artifact groups nor empty state visible");
+    push(
+      "preview:col2-artifacts-only",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `groups=${rp.groupCount ?? 0}, empty=${Boolean(rp.emptyVisible)}` : issues.join(" | "),
+    );
+  }
+
+  if (!r1.inbox?.present) {
+    push("inbox:zero-working-and-empty-groups", "SKIP", "inbox not visible");
+  } else {
+    const ri = r1.inbox;
+    const issues = [];
+    if ((ri.forbidden ?? []).length > 0) issues.push(`forbidden=[${ri.forbidden.slice(0, 4).join(", ")}]`);
+    if ((ri.emptyGroups ?? []).length > 0) issues.push(`emptyGroups=[${ri.emptyGroups.slice(0, 4).join(", ")}]`);
+    push(
+      "inbox:zero-working-and-empty-groups",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "0 working/waiting groups, 0 empty groups" : issues.join(" | "),
+    );
+  }
+
+  if (!r1.chat?.present) {
+    push("chat:40px-avatar-bot-badge-right-expand", "SKIP", "chat member list not visible");
+  } else {
+    const rc = r1.chat;
+    const issues = [];
+    if ((rc.memberHeadings ?? []).length > 0) issues.push(`headings=[${rc.memberHeadings.slice(0, 3).join(", ")}]`);
+    if ((rc.badAvatarSizes ?? []).length > 0) issues.push(`avatarSizes=[${rc.badAvatarSizes.slice(0, 3).join(", ")}]`);
+    if ((rc.badBotBadges ?? []).length > 0) issues.push(`botBadges=[${rc.badBotBadges.slice(0, 3).join(", ")}]`);
+    if ((rc.badExpandPositions ?? []).length > 0) issues.push(`expandPos=[${rc.badExpandPositions.slice(0, 3).join(", ")}]`);
+    if ((rc.visibleRestingExpand ?? []).length > 0) issues.push(`restingExpand=[${rc.visibleRestingExpand.slice(0, 3).join(", ")}]`);
+    push(
+      "chat:40px-avatar-bot-badge-right-expand",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `${rc.memberRowCount} member rows verified (40px, bot badge BL, right hover expand)` : issues.join(" | "),
+    );
+  }
+
   return checks;
 }
 
@@ -4584,6 +4965,123 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r1-")) {
+    const isBadR1 = variant === "r1-bad-desktop";
+    const r1Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-col2-sec{padding:6px;border-radius:8px;background:var(--surface);display:flex;flex-direction:column;gap:4px}
+.gs-col2-sec input{width:100%;height:26px;border:1px solid var(--input-border);border-radius:6px;background:var(--muted-fill);color:var(--foreground);padding:0 8px;font-size:12px}
+.gs-mini-btn{height:24px;border:0;border-radius:6px;background:transparent;color:var(--foreground);font-size:12px;text-align:left;padding:0 6px;display:inline-flex;align-items:center;gap:4px}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-board{flex:1;padding:12px;display:flex;gap:12px}
+.gs-col-card{width:240px;border-radius:12px;padding:10px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
+.gs-chat-row{position:relative;display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;background:var(--surface)}
+.gs-av-wrap{position:relative;display:inline-flex;flex:none}
+.gs-av{width:${isBadR1 ? "28px" : "40px"};height:${isBadR1 ? "28px" : "40px"};border-radius:8px;background:var(--muted-fill);display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.gs-bot-badge{position:absolute;left:-5px;bottom:-4px;width:16px;height:16px;border-radius:9999px;background:var(--surface-raised);display:inline-flex;align-items:center;justify-content:center}
+.gs-comm-row-expand{width:22px;height:22px;border:0;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center;opacity:${isBadR1 ? "1" : "0"}}
+`;
+    const rIcon = (label, active, badge, tid) =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const r1Script = `<script>
+(function(){
+  var btn = document.querySelector('[data-testid="header-tool-launcher"]');
+  var layer = document.getElementById('tool-menu-layer');
+  if (btn && layer) {
+    var open = false;
+    btn.addEventListener('click', function(){
+      open = !open;
+      layer.innerHTML = open ? '<div role="menu" data-testid="tool-launcher-menu" style="position:fixed;top:52px;right:12px;background:var(--surface-raised);padding:6px;border-radius:10px"><button type="button" role="menuitem">运行中控台</button></div>' : '';
+    });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && open) { open = false; layer.innerHTML = ''; } });
+  }
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r1 self-test ${variant}</title><style>${r1Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger")}
+      ${isBadR1 ? "" : rIcon("展开文字轨", false, "", "rail-expand-toggle")}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", true, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", false, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      ${isBadR1 ? `${rIcon("内置浏览器", false, "", "rail-tool-browser")}${rIcon("设置", false, "", "v1-footer-settings-btn")}${rIcon("展开文字轨", false, "", "rail-expand-toggle")}` : ""}
+      ${rIcon("账户菜单", false, "", "account-menu-trigger")}
+    </div>
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div class="gs-col2-sec" data-testid="col2-docs-panel">
+      <input type="text" aria-label="搜索文档" value="" placeholder="搜索文档">
+      ${isBadR1 ? `<button type="button" class="gs-mini-btn" data-testid="col2-docs-filter-toggle">全部现行</button>` : ""}
+      <div data-testid="col2-docs-group-ledgers"><button type="button" class="gs-mini-btn" data-testid="col2-docs-group-ledgers-toggle" aria-expanded="${isBadR1 ? "true" : "false"}">核心三账本</button></div>
+      <div data-testid="col2-docs-group-design"><button type="button" class="gs-mini-btn" data-testid="col2-docs-group-design-toggle" aria-expanded="true">策划文档</button></div>
+    </div>
+    <div class="gs-col2-sec" data-testid="col2-preview-panel">
+      ${isBadR1 ? `<button type="button" class="gs-mini-btn" data-testid="col2-preview-source-web">Web</button><div data-testid="col2-preview-group-controls">控制</div>` : `<div data-testid="col2-preview-group-screenshots">验收截图</div><div data-testid="col2-preview-group-reports">构建报告</div>`}
+    </div>
+    <div class="gs-col2-sec" data-testid="col2-inbox-panel">
+      <div data-testid="col2-inbox-group-needs-me"><div data-testid="col2-inbox-row-d1">待确认</div></div>
+      ${isBadR1 ? `<div data-testid="col2-inbox-group-working"><div data-testid="col2-inbox-row-w1">推进中</div></div><div data-testid="col2-inbox-group-alerts"></div>` : ""}
+    </div>
+    <div class="gs-col2-sec" data-testid="col2-chat-panel">
+      <section data-testid="col2-chat-group-bots">
+        ${isBadR1 ? `<h4>机器人 1</h4>` : ""}
+        <div class="gs-chat-row" data-testid="comm-member-row-m1">
+          ${isBadR1 ? `<button type="button" class="gs-comm-row-expand" data-testid="comm-member-expand-m1" aria-label="展开"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor"/></svg></button>` : ""}
+          <span class="gs-av-wrap">
+            <span class="gs-av" data-avatar-kind="bot">B</span>
+            ${isBadR1 ? "" : `<span class="gs-bot-badge" data-avatar-identity-badge="bot"></span>`}
+          </span>
+          <span style="flex:1;min-width:0">程序</span>
+          ${isBadR1 ? "" : `<button type="button" class="gs-comm-row-expand" data-testid="comm-member-expand-m1" aria-label="展开"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor"/></svg></button>`}
+        </div>
+      </section>
+    </div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
+      <span>R1 Self Test</span>
+      <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+    <div class="gs-board" data-testid="project-task-kanban-board">
+      <div class="gs-col-card" data-testid="kanban-column-executing"><div data-testid="kanban-job-card-run-1">运行中</div></div>
+      <div class="gs-col-card" data-testid="kanban-column-completed">
+        ${isBadR1 ? `<button type="button" class="gs-mini-btn" data-testid="kanban-done-collapse-toggle">折叠</button>` : `<div data-testid="kanban-job-card-done-1">已完成</div>`}
+      </div>
+    </div>
+  </main>
+</div>
+<div id="tool-menu-layer"></div>
+${r1Script}
+</body></html>`;
+  }
   if (variant.startsWith("v8-")) {
     const isBadDesktop = variant === "v8-bad-desktop";
     const isBadMobile = variant === "v8-bad-mobile";
@@ -4651,8 +5149,11 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 <body>
 <div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
-    ${rIcon("切换项目", false)}
-    ${rIcon("全局搜索", false)}
+    <div style="display:flex;flex-direction:column;align-items:center;gap:4px" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false)}
+      ${rIcon("展开文字轨", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="rail-expand-toggle"')}
+      ${rIcon("全局搜索", false)}
+    </div>
     <div class="gs-rail-div"></div>
     ${rIcon("收件箱", false, "2")}
     ${rIcon("会话", true)}
@@ -4663,6 +5164,9 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     ${rIcon("游戏预览", false)}
     <div class="gs-rail-spacer"></div>
     ${isBadDesktop ? `<div data-testid="v1-nav-all-projects">旧底部全部项目</div>` : ""}
+    <div style="display:flex;flex-direction:column;align-items:center;gap:4px" data-testid="primary-rail-zone-c">
+      ${rIcon("账户菜单", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="account-menu-trigger"')}
+    </div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">会话列表</aside>
   <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
@@ -4822,8 +5326,11 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 <body>
 <div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="${isOpen ? "true" : "false"}">
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="${isExpanded180 ? "true" : "false"}" data-col1-mode="${isExpanded180 ? "expanded" : "rail"}">
-    ${railIcon("切换项目", false)}
-    ${railIcon("全局搜索", false)}
+    <div style="display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};gap:4px" data-testid="primary-rail-zone-a">
+      ${railIcon("切换项目", false)}
+      ${railIcon("展开文字轨", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="rail-expand-toggle"')}
+      ${railIcon("全局搜索", false)}
+    </div>
     <div class="gs-rail-div"></div>
     ${railIcon("收件箱", false, "3")}
     ${railIcon("会话", false)}
@@ -4835,12 +5342,9 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     ${extraOverflowItems}
     <div class="gs-rail-spacer"></div>
     <div class="gs-rail-div"></div>
-    ${railIcon("内置浏览器", false)}
-    ${railIcon("执行轨迹", false)}
-    ${railIcon("工作室中心", false)}
-    ${railIcon("通知中心", false)}
-    ${railIcon("设置", false)}
-    ${railIcon("展开文字轨", false)}
+    <div style="display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};gap:4px" data-testid="primary-rail-zone-c">
+      ${railIcon("账户菜单", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="account-menu-trigger"')}
+    </div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
     <div class="gs-col2-head"><span>工作项 18</span><button type="button" class="gs-icon-btn" aria-label="收起列表栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button></div>
@@ -5012,7 +5516,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -5069,10 +5573,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -5103,7 +5607,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -5214,7 +5718,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -5238,6 +5742,34 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "mobile",
         expect: "detect",
         expectedFailures: ["mobile:no-desktop-dock-cluster"],
+      },
+      {
+        id: "selftest-r1-good-desktop",
+        variant: "r1-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "geometry:legacy-chrome-absent",
+          ...R1_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r1-bad-desktop",
+        variant: "r1-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [
+          "geometry:legacy-chrome-absent",
+          ...R1_POLISH_DOM_GATE_IDS,
+        ],
       },
     ];
     for (const c of cases) {
