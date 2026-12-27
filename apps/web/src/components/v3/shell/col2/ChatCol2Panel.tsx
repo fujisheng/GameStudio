@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import {
   isBotMemberKind,
@@ -16,7 +17,6 @@ import {
 import { api, type WorkerJob } from "../../../../lib/api";
 import {
   createMemberSession,
-  formatCommTime,
   listThreads,
   notifyCommThreadsChanged,
   subscribeCommThreadsChanged,
@@ -24,13 +24,23 @@ import {
 } from "../../../../lib/api-v3/threads";
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
 import { useOptionalStudio } from "../../../../lib/store";
+import {
+  buildChatSidebarModel,
+  formatRelativeCommTime,
+  resolveBotNodeExpanded,
+  type ChatBotTreeNode,
+  type ChatFilterMode,
+  type ChatSortMode,
+} from "../../../../lib/v3/chat-bot-tree";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import type { CommMemberPrefs } from "../../../../lib/v3/workspace-state";
 import { MemberAvatar } from "../../../MemberAvatar";
 import { StudioIcon } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
+import { IconActionButton } from "../../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
+import { useMemberContextMenu } from "../../comm/MemberContextMenu";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -38,19 +48,6 @@ import {
 } from "../ContextualMasterListShell";
 import type { ChatCol2PanelProps } from "./types";
 import "../../../../styles/v3/comm.css";
-
-function sanitizeSupervisorPreview(raw?: string | null): string {
-  if (!raw) return "总控调度会话";
-  const cleaned = raw
-    .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
-    .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
-    .replace(/\bitem:\d+\b/gi, " ")
-    .replace(/[#*`>_~]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!cleaned) return "总控调度会话";
-  return cleaned;
-}
 
 const LazyAvatarPickerModal = lazy(() =>
   import("../../avatar/AvatarPickerModal").then((mod) => ({
@@ -72,45 +69,378 @@ const LazyConfirmDialog = lazy(() =>
     default: mod.ConfirmDialog,
   })),
 );
+const LazyAddMemberModal = lazy(() =>
+  import("../../../team/AddMemberModal").then((mod) => ({
+    default: mod.AddMemberModal,
+  })),
+);
 
-type ChatFilter = "all" | "groups" | "members" | "workers";
-type ChatSort = "recent" | "name";
+interface BotRowShellProps {
+  node: ChatBotTreeNode;
+  isExpanded: boolean;
+  isMainChatActive: boolean;
+  isBotRowHighlighted: boolean;
+  selectedThreadId?: string;
+  focusedWorkerJobId: string | null;
+  projectNeedsYouCount: number;
+  contextTriggerProps?: Record<string, unknown>;
+  moreButtonProps?: Record<string, unknown>;
+  menuNode?: ReactNode;
+  onSelectBotMain: () => void;
+  onSelectSession: (threadId: string) => void;
+  onSelectWorker: (workerId: string) => void;
+  onToggleExpand: () => void;
+}
 
-const ACTIVE_WORKER_STATUSES = new Set([
-  "queued",
-  "starting",
-  "running",
-  "needs_input",
-  "ready_to_merge",
-  "merging",
-  "merge_blocked",
-]);
+function BotRowShell({
+  node,
+  isExpanded,
+  isMainChatActive,
+  isBotRowHighlighted,
+  selectedThreadId,
+  focusedWorkerJobId,
+  projectNeedsYouCount,
+  contextTriggerProps,
+  moreButtonProps,
+  menuNode,
+  onSelectBotMain,
+  onSelectSession,
+  onSelectWorker,
+  onToggleExpand,
+}: BotRowShellProps) {
+  const timeText = formatRelativeCommTime(node.latestActivityAt);
+  const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
+  const showUnreadDot = !node.muted && node.unreadCount > 0;
+  const hasChildren = true;
 
-const LIVE_PHASE_SHORT_LABELS: Record<string, string> = {
-  planning: "规划中",
-  thinking: "思考中",
-  running_tool: "调用工具",
-  tool_running: "调用工具",
-  editing: "编辑中",
-  testing: "验证中",
-  verifying: "校验中",
-  starting: "启动中",
-};
+  return (
+    <div className="space-y-0.5">
+      <div
+        data-testid={node.isSupervisor ? "v1-nav-supervisor" : `comm-member-row-${node.botKey}`}
+        data-bot-key={node.botKey}
+        data-active={isMainChatActive ? "true" : "false"}
+        data-pinned={node.pinned ? "true" : undefined}
+        data-muted={node.muted ? "true" : undefined}
+        data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
+        role="button"
+        tabIndex={0}
+        {...(contextTriggerProps ?? {})}
+        onClick={onSelectBotMain}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelectBotMain();
+          }
+        }}
+        className={`gs-comm-member-row group relative flex h-[48px] w-full cursor-pointer items-center gap-2 rounded-[8px] px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+          isBotRowHighlighted
+            ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+            : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+        }`}
+      >
+        <button
+          type="button"
+          data-testid={
+            node.isSupervisor ? "col2-chat-supervisor-expand" : `comm-member-expand-${node.botKey}`
+          }
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            onToggleExpand();
+          }}
+          className={`inline-flex h-5 w-4 shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground)] transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] ${
+            hasChildren || isExpanded
+              ? "opacity-75 group-hover:opacity-100"
+              : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100"
+          }`}
+        >
+          <StudioIcon
+            name={isExpanded ? "chevron-down" : "chevron-right"}
+            size="xs"
+            aria-hidden
+          />
+        </button>
 
-interface RunningWorkerItem {
-  id: string;
-  title: string;
-  roleLabel: string;
-  status: string;
-  liveSummary: string;
+        <span className="relative inline-flex shrink-0">
+          {node.member ? (
+            <MemberAvatar
+              kind={node.member.kind}
+              avatar={node.member.avatar}
+              displayName={node.member.displayName}
+              size="md"
+            />
+          ) : (
+            <MemberAvatar
+              kind="bot"
+              avatarId="b01"
+              displayName={node.displayName}
+              size="md"
+            />
+          )}
+          {node.hasRunningActivity ? (
+            <span
+              data-testid={`bot-running-ring-${node.botKey}`}
+              aria-label="运行中"
+              className="absolute -right-[3px] -bottom-[3px] inline-flex h-[14px] w-[14px] items-center justify-center rounded-full bg-[var(--sidebar,var(--gs-sidebar))] text-[var(--brand,var(--gs-accent))]"
+            >
+              <StudioIcon name="loader" size={11} spin strokeWidth={2} />
+            </span>
+          ) : null}
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <span
+              className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                isMainChatActive ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {node.displayName}
+            </span>
+            {node.pinned ? (
+              <StudioIcon
+                name="pin"
+                size="xs"
+                className="shrink-0 text-[var(--brand,var(--gs-accent))]"
+              />
+            ) : null}
+            {node.muted ? (
+              <span
+                className="shrink-0 text-[11px] text-[var(--muted-foreground)]"
+                title="已静音"
+              >
+                静音
+              </span>
+            ) : null}
+            {showPendingDot ? (
+              <StatusDot
+                tone="warning"
+                size={6}
+                testId="col2-chat-supervisor-pending-dot"
+              />
+            ) : null}
+          </div>
+          <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+            {node.latestSummary}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-col items-end justify-center gap-1 self-stretch py-1.5">
+          <div className="relative flex h-[20px] min-w-[34px] items-center justify-end">
+            {timeText ? (
+              <span
+                className={`font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] ${
+                  moreButtonProps
+                    ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
+                    : ""
+                }`}
+              >
+                {timeText}
+              </span>
+            ) : null}
+            {moreButtonProps && node.member ? (
+              <button
+                type="button"
+                data-testid={`comm-member-more-${node.member.memberId}`}
+                aria-label={`${node.displayName} 更多操作`}
+                {...moreButtonProps}
+                className="gs-comm-member-more absolute right-0 top-1/2 inline-flex h-[24px] w-[24px] -translate-y-1/2 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              >
+                <StudioIcon name="more-horizontal" size="xs" />
+              </button>
+            ) : null}
+          </div>
+          {showUnreadDot ? (
+            <StatusDot
+              tone="accent"
+              size={6}
+              testId={`comm-member-unread-dot-${node.botKey}`}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      {isExpanded ? (
+        <div
+          data-testid={
+            node.isSupervisor
+              ? "col2-chat-supervisor-children"
+              : `comm-member-sessions-${node.botKey}`
+          }
+          className="ml-[22px] space-y-0.5 pl-1.5 pt-0.5 pb-1"
+        >
+          <button
+            type="button"
+            data-testid={`col2-chat-bot-main-${node.botKey}`}
+            data-active={isMainChatActive && !selectedThreadId ? "true" : "false"}
+            onClick={onSelectBotMain}
+            className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+              isMainChatActive && !selectedThreadId
+                ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            }`}
+          >
+            <StudioIcon name="home" size={13} className="shrink-0 opacity-75" />
+            <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">主聊天</span>
+            {node.isSupervisor && node.homeThread?.updatedAt ? (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {formatRelativeCommTime(node.homeThread.updatedAt)}
+              </span>
+            ) : null}
+          </button>
+
+          {node.sessions.map((session) => {
+            const isSessionActive =
+              isMainChatActive && Boolean(selectedThreadId) && selectedThreadId === session.id;
+            const sessionTime = formatRelativeCommTime(session.updatedAt);
+            const hasSessionUnread = !node.muted && (session.unreadCount ?? 0) > 0;
+            const isSessionRunning =
+              session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
+            return (
+              <button
+                key={session.id}
+                type="button"
+                data-testid={`comm-session-row-${session.id}`}
+                data-active={isSessionActive ? "true" : "false"}
+                onClick={() => onSelectSession(session.id)}
+                className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+                  isSessionActive
+                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <StudioIcon name="message" size={13} className="shrink-0 opacity-75" />
+                <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
+                  {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
+                </span>
+                {hasSessionUnread ? (
+                  <StatusDot
+                    tone="accent"
+                    size={6}
+                    testId={`comm-session-unread-dot-${session.id}`}
+                  />
+                ) : isSessionRunning ? (
+                  <span
+                    aria-label="运行中"
+                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="loader" size={12} spin strokeWidth={1.8} />
+                  </span>
+                ) : sessionTime ? (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {sessionTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+
+          {node.workers.map((worker) => {
+            const isWorkerActive = focusedWorkerJobId === worker.id;
+            const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+            return (
+              <button
+                key={worker.id}
+                type="button"
+                data-testid={`col2-chat-worker-${worker.id}`}
+                data-parent-bot-id={node.botKey}
+                data-worker-running={worker.isRunning ? "true" : "false"}
+                data-active={isWorkerActive ? "true" : "false"}
+                onClick={() => onSelectWorker(worker.id)}
+                className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+                  isWorkerActive
+                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <StudioIcon name="cpu" size={13} className="shrink-0 opacity-75" />
+                <span
+                  className="min-w-0 flex-1 truncate text-[12px] leading-[17px]"
+                  title={worker.liveSummary ? `${worker.title} · ${worker.liveSummary}` : worker.title}
+                >
+                  {worker.title}
+                </span>
+                {worker.isRunning ? (
+                  <span
+                    data-testid={`col2-chat-worker-spinner-${worker.id}`}
+                    aria-label="运行中"
+                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="loader" size={12} spin strokeWidth={1.8} />
+                  </span>
+                ) : workerTime ? (
+                  <span
+                    data-testid={`col2-chat-worker-time-${worker.id}`}
+                    className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]"
+                  >
+                    {workerTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {menuNode}
+    </div>
+  );
+}
+
+interface BotTreeNodeWithMenuProps extends Omit<BotRowShellProps, "contextTriggerProps" | "moreButtonProps" | "menuNode"> {
+  member: ProjectOrgMember;
+  prefs: CommMemberPrefs;
+  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
+  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onNewSession: (member: ProjectOrgMember) => void;
+  onTogglePin: (memberId: string, nextPinned: boolean) => void;
+  onToggleMute: (memberId: string, nextMuted: boolean) => void;
+  onRemoveMember?: (member: ProjectOrgMember) => void;
+}
+
+function BotTreeNodeWithMenu({
+  member,
+  prefs,
+  onOpenProfile,
+  onOpenAvatarPicker,
+  onNewSession,
+  onTogglePin,
+  onToggleMute,
+  onRemoveMember,
+  ...rest
+}: BotTreeNodeWithMenuProps) {
+  const menuTrigger = useMemberContextMenu({
+    member,
+    prefs,
+    onOpenProfile: (tab) => onOpenProfile(member, tab),
+    onOpenAvatarPicker: () => onOpenAvatarPicker(member),
+    onNewSession: () => onNewSession(member),
+    onSendMessage: rest.onSelectBotMain,
+    onTogglePin: () => onTogglePin(member.memberId, !prefs.pinned),
+    onToggleMute: () => onToggleMute(member.memberId, !prefs.muted),
+    onRemove:
+      member.orgRole !== "director" && onRemoveMember
+        ? () => onRemoveMember(member)
+        : undefined,
+  });
+
+  return (
+    <BotRowShell
+      {...rest}
+      contextTriggerProps={menuTrigger.contextTriggerProps as unknown as Record<string, unknown>}
+      moreButtonProps={menuTrigger.moreButtonProps as unknown as Record<string, unknown>}
+      menuNode={menuTrigger.menu}
+    />
+  );
 }
 
 /**
- * Wave 2 T1: Chat Col 2 panel (4 clean groups):
- * 1. 总控 (pinned 项目主管)
- * 2. 项目群聊 (#...)
- * 3. 成员 1v1 (revived MemberSessionList multi-session tree with pin/mute/context menu, dot-only unread)
- * 4. 运行中 Worker 实时会话 (direct 1-click entry)
+ * Orca-style Chat Col 2 panel:
+ * - No empty Groups heading (renders `群聊` only when groups.length > 0).
+ * - Unified `机器人` tree nesting `主聊天`, extra DM/item sessions, and child Worker sessions under their parent bot.
+ * - Orphaned / unattributed Workers always fall back under the Supervisor Bot (zero lost workers).
+ * - Human collaborators section renders only when present.
  */
 export function ChatCol2Panel({
   projectId,
@@ -122,11 +452,12 @@ export function ChatCol2Panel({
   const rightDock = useOptionalRightDockActions();
 
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<ChatFilter>("all");
+  const [filter, setFilter] = useState<ChatFilterMode>("all");
   const [activeOnly, setActiveOnly] = useState(false);
-  const [sortMode, setSortMode] = useState<ChatSort>("recent");
+  const [sortMode, setSortMode] = useState<ChatSortMode>("recent");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [workersGroupManualOpen, setWorkersGroupManualOpen] = useState<boolean | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [threads, setThreads] = useState<OrgThreadV3[]>([]);
   const [dispatchJobs, setDispatchJobs] = useState<WorkerJob[]>([]);
@@ -138,6 +469,7 @@ export function ChatCol2Panel({
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
 
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const membersVersion = projectId
     ? studio?.orgMembersVersionByProject?.[projectId] ?? 0
@@ -213,158 +545,48 @@ export function ChatCol2Panel({
     [members],
   );
 
-  const directorMember = useMemo(
-    () =>
-      enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
-      enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
-      null,
-    [enabledMembers],
-  );
-  const directorName = directorMember?.displayName?.trim() || "";
-  const supervisorLabel =
-    directorName && directorName !== "主管" ? `主管 · ${directorName}` : "项目主管";
-
-  const supervisorThread = useMemo(
-    () => threads.find((t) => t.kind === "home") ?? null,
-    [threads],
-  );
-
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
-  const q = query.trim().toLowerCase();
-
-  const basePeerMembers = useMemo(() => {
-    const isSelf = (m: ProjectOrgMember) =>
-      (currentMemberId && m.memberId === currentMemberId) ||
-      (currentUserId && m.userId === currentUserId);
-    return enabledMembers.filter(
-      (m) => !isSelf(m) && (!directorMember || m.memberId !== directorMember.memberId),
-    );
-  }, [currentMemberId, currentUserId, directorMember, enabledMembers]);
-
-  const threadsByMemberId = useMemo(() => {
-    const map: Record<string, OrgThreadV3[]> = {};
-    for (const member of basePeerMembers) {
-      map[member.memberId] = threads
-        .filter(
-          (t) =>
-            (t.kind === "dm" || t.kind === "item") &&
-            t.archivedAt == null &&
-            ((t.participants ?? []).includes(member.memberId) ||
-              t.ownerMemberId === member.memberId),
-        )
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    }
-    return map;
-  }, [basePeerMembers, threads]);
-
-  const sortedPeerMembers = useMemo(() => {
-    const filtered = basePeerMembers.filter((member) => {
-      const memSessions = threadsByMemberId[member.memberId] ?? [];
-      if (activeOnly) {
-        const hasUnread = memSessions.some((s) => (s.unreadCount ?? 0) > 0);
-        const hasRunning = memSessions.some(
-          (s) => s.activeTurnStatus === "running" || s.activeTurnStatus === "queued",
-        );
-        if (!hasUnread && !hasRunning) return false;
-      }
-      if (!q) return true;
-      if (`${member.displayName} ${member.title ?? ""}`.toLowerCase().includes(q)) {
-        return true;
-      }
-      return memSessions.some((s) =>
-        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
-      );
-    });
-
-    return [...filtered].sort((a, b) => {
-      const pa = commMemberPrefs[a.memberId]?.pinned ? 0 : 1;
-      const pb = commMemberPrefs[b.memberId]?.pinned ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      if (sortMode === "recent") {
-        const ta = threadsByMemberId[a.memberId]?.[0]?.updatedAt ?? 0;
-        const tb = threadsByMemberId[b.memberId]?.[0]?.updatedAt ?? 0;
-        if (tb !== ta) return tb - ta;
-      }
-      return a.displayName.localeCompare(b.displayName, "zh-CN");
-    });
-  }, [activeOnly, basePeerMembers, commMemberPrefs, q, sortMode, threadsByMemberId]);
-
-  const effectiveMemberPrefs = useMemo(() => {
-    if (!q) return commMemberPrefs;
-    const expanded: Record<string, CommMemberPrefs> = { ...commMemberPrefs };
-    for (const member of sortedPeerMembers) {
-      const hasSessionMatch = (threadsByMemberId[member.memberId] ?? []).some((s) =>
-        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
-      );
-      if (hasSessionMatch) {
-        expanded[member.memberId] = { ...(expanded[member.memberId] ?? {}), expanded: true };
-      }
-    }
-    return expanded;
-  }, [commMemberPrefs, q, sortedPeerMembers, threadsByMemberId]);
-
-  const groupThreads = useMemo(() => {
-    const filtered = threads.filter((t) => {
-      if (t.kind !== "channel" || t.archivedAt != null) return false;
-      if (activeOnly && (t.unreadCount ?? 0) <= 0) return false;
-      if (!q) return true;
-      return `${t.title || ""} ${t.lastMessagePreview || ""}`.toLowerCase().includes(q);
-    });
-    return [...filtered].sort((a, b) => {
-      if (sortMode === "name") {
-        return (a.title || "").localeCompare(b.title || "", "zh-CN");
-      }
-      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-    });
-  }, [activeOnly, q, sortMode, threads]);
-
   const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
+  const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
 
-  const runningWorkers = useMemo<RunningWorkerItem[]>(() => {
-    if (!projectId) return [];
-    const items: RunningWorkerItem[] = [];
-    const seen = new Set<string>();
+  const sidebarModel = useMemo(
+    () =>
+      buildChatSidebarModel({
+        members,
+        threads,
+        jobs: dispatchJobs,
+        dagTasks,
+        liveActivityByJobId: liveActivityMap,
+        query,
+        filter,
+        activeOnly,
+        sortMode,
+        memberPrefs: commMemberPrefs,
+        currentMemberId,
+        currentUserId,
+      }),
+    [
+      activeOnly,
+      commMemberPrefs,
+      currentMemberId,
+      currentUserId,
+      dagTasks,
+      dispatchJobs,
+      filter,
+      liveActivityMap,
+      members,
+      query,
+      sortMode,
+      threads,
+    ],
+  );
 
-    for (const job of dispatchJobs) {
-      if (!ACTIVE_WORKER_STATUSES.has(job.status)) continue;
-      if (seen.has(job.id)) continue;
-      seen.add(job.id);
-      const live = liveActivityMap[job.id]?.activity ?? job.liveActivity ?? null;
-      const liveSummary =
-        live?.currentToolTitle?.trim() ||
-        liveActivityMap[job.id]?.latestSnippet?.trim() ||
-        (live?.phase ? LIVE_PHASE_SHORT_LABELS[live.phase] ?? live.phase : "") ||
-        (job.status === "queued" ? "排队中" : "实时会话");
-      const title = job.taskTitle || job.id;
-      if (q && !`${title} ${job.roleLabel ?? ""} ${liveSummary}`.toLowerCase().includes(q)) {
-        continue;
-      }
-      items.push({
-        id: job.id,
-        title,
-        roleLabel: job.roleLabel ?? "",
-        status: job.status,
-        liveSummary,
-      });
+  useEffect(() => {
+    if (filter === "groups" && sidebarModel.totalGroupCount === 0) {
+      setFilter("all");
     }
-
-    const tasks = studio?.dagByProject?.[projectId]?.tasks ?? [];
-    for (const task of tasks) {
-      if (task.status !== "in_progress" || seen.has(task.id)) continue;
-      if (q && !task.title.toLowerCase().includes(q)) continue;
-      seen.add(task.id);
-      items.push({
-        id: task.id,
-        title: task.title,
-        roleLabel: "",
-        status: "running",
-        liveSummary: "实时会话",
-      });
-    }
-
-    return items;
-  }, [dispatchJobs, liveActivityMap, projectId, q, studio?.dagByProject]);
+  }, [filter, sidebarModel.totalGroupCount]);
 
   const projectNeedsYouCount = useMemo(() => {
     if (!projectId) return 0;
@@ -514,14 +736,22 @@ export function ChatCol2Panel({
     });
   };
 
+  const handleCreateGroupClick = () => {
+    if (onOpenCreateGroup) {
+      onOpenCreateGroup();
+    } else {
+      setLocalCreateGroupOpen(true);
+    }
+  };
+
   const filterLabel =
     filter === "all"
       ? "全部会话"
       : filter === "groups"
-        ? "项目群聊"
-        : filter === "members"
-          ? "成员 1v1"
-          : "运行中 Worker";
+        ? "群聊"
+        : filter === "bots"
+          ? "机器人与成员"
+          : "含子 Worker";
 
   const filterMenuItems: MenuItem[] = [
     {
@@ -534,29 +764,33 @@ export function ChatCol2Panel({
         setFilterMenuOpen(false);
       },
     },
+    ...(sidebarModel.totalGroupCount > 0
+      ? [
+          {
+            id: "groups",
+            label: "群聊",
+            checked: filter === "groups",
+            testId: "col2-chat-filter-groups",
+            onSelect: () => {
+              setFilter("groups");
+              setFilterMenuOpen(false);
+            },
+          },
+        ]
+      : []),
     {
-      id: "groups",
-      label: "项目群聊",
-      checked: filter === "groups",
-      testId: "col2-chat-filter-groups",
-      onSelect: () => {
-        setFilter("groups");
-        setFilterMenuOpen(false);
-      },
-    },
-    {
-      id: "members",
-      label: "成员 1v1",
-      checked: filter === "members",
+      id: "bots",
+      label: "机器人与成员",
+      checked: filter === "bots",
       testId: "col2-chat-filter-members",
       onSelect: () => {
-        setFilter("members");
+        setFilter("bots");
         setFilterMenuOpen(false);
       },
     },
     {
       id: "workers",
-      label: "运行中 Worker",
+      label: "含子 Worker",
       checked: filter === "workers",
       testId: "col2-chat-filter-workers",
       onSelect: () => {
@@ -577,13 +811,49 @@ export function ChatCol2Panel({
     },
   ];
 
-  const handleCreateGroupClick = () => {
-    if (onOpenCreateGroup) {
-      onOpenCreateGroup();
-    } else {
-      setLocalCreateGroupOpen(true);
+  const addMenuItems: MenuItem[] = [
+    {
+      id: "add-member",
+      label: "添加成员",
+      icon: "user-plus",
+      testId: "col2-chat-add-member",
+      onSelect: () => {
+        setAddMenuOpen(false);
+        setAddMemberOpen(true);
+      },
+    },
+    {
+      id: "create-group",
+      label: "新建群聊",
+      icon: "message-square-plus",
+      testId: "v1-sessions-create-group",
+      onSelect: () => {
+        setAddMenuOpen(false);
+        handleCreateGroupClick();
+      },
+    },
+  ];
+
+  const effectiveHumanPrefs = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return commMemberPrefs;
+    const expanded: Record<string, CommMemberPrefs> = { ...commMemberPrefs };
+    for (const member of sidebarModel.humanMembers) {
+      const hasSessionMatch = (sidebarModel.threadsByMemberId[member.memberId] ?? []).some((s) =>
+        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
+      );
+      if (hasSessionMatch) {
+        expanded[member.memberId] = { ...(expanded[member.memberId] ?? {}), expanded: true };
+      }
     }
-  };
+    return expanded;
+  }, [commMemberPrefs, query, sidebarModel.humanMembers, sidebarModel.threadsByMemberId]);
+
+  const noSearchMatches =
+    Boolean(query.trim() || activeOnly) &&
+    !sidebarModel.showGroupsSection &&
+    !sidebarModel.showBotsSection &&
+    !sidebarModel.showHumansSection;
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -591,18 +861,32 @@ export function ChatCol2Panel({
         testId="col2-chat-panel"
         title="会话"
         onCollapse={onCollapse}
-        searchPlaceholder="搜索会话或成员…"
+        searchPlaceholder="搜索机器人、群聊或 Worker…"
         searchValue={query}
         onSearchChange={setQuery}
-        headerActions={[
-          {
-            id: "create-group",
-            icon: "message-square-plus",
-            label: "新建群聊",
-            testId: "v1-sessions-create-group",
-            onClick: handleCreateGroupClick,
-          },
-        ]}
+        headerActionsExtra={
+          <>
+            <IconActionButton
+              ref={addMenuTriggerRef}
+              icon="plus"
+              label="新建"
+              testId="col2-chat-add-menu-trigger"
+              active={addMenuOpen}
+              tooltipPlacement="bottom"
+              onClick={() => setAddMenuOpen((v) => !v)}
+            />
+            <Menu
+              open={addMenuOpen}
+              items={addMenuItems}
+              anchorRef={addMenuTriggerRef}
+              ignoreOutsideRefs={[addMenuTriggerRef]}
+              align="end"
+              ariaLabel="新建会话或成员"
+              testId="col2-chat-add-menu"
+              onClose={() => setAddMenuOpen(false)}
+            />
+          </>
+        }
         filterSlot={
           <>
             <FilterTrigger
@@ -637,116 +921,167 @@ export function ChatCol2Panel({
           </button>
         }
       >
-        {filter === "all" && !activeOnly ? (
-          <MasterListGroup label="总控" testId="col2-chat-group-supervisor">
-            <MasterListRow
-              testId="v1-nav-supervisor"
-              active={inComm && commSelection.kind === "supervisor"}
-              leading={
-                directorMember ? (
-                  <MemberAvatar
-                    kind={directorMember.kind}
-                    avatar={directorMember.avatar}
-                    displayName={directorMember.displayName}
-                    size="md"
-                  />
-                ) : (
-                  <MemberAvatar
-                    kind="bot"
-                    avatarId="b01"
-                    displayName="主管"
-                    size="md"
-                  />
-                )
-              }
-              title={supervisorLabel}
-              meta={sanitizeSupervisorPreview(
-                supervisorThread?.lastMessagePreview,
-              )}
-              trailing={
-                projectNeedsYouCount > 0 ? (
-                  <StatusDot
-                    tone="warning"
-                    size={6}
-                    testId="col2-chat-supervisor-pending-dot"
-                  />
-                ) : supervisorThread?.updatedAt ? (
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
-                    {formatCommTime(supervisorThread.updatedAt)}
-                  </span>
-                ) : null
-              }
-              onClick={openSupervisor}
-            />
-          </MasterListGroup>
-        ) : null}
-
-        {filter === "all" || filter === "groups" ? (
+        {sidebarModel.showGroupsSection ? (
           <MasterListGroup
-            label="项目群聊"
-            count={groupThreads.length}
+            label="群聊"
+            count={sidebarModel.groups.length}
             testId="col2-chat-group-channels"
           >
-            {groupThreads.length === 0 ? (
-              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-                暂无群聊频道
-              </div>
-            ) : (
-              groupThreads.map((group) => (
-                <MasterListRow
-                  key={group.id}
-                  testId={`v1-nav-group-${group.id}`}
-                  active={
-                    inComm &&
-                    commSelection.kind === "group" &&
-                    commSelection.threadId === group.id
-                  }
-                  leading={
-                    <span className="inline-flex h-[16px] w-[16px] items-center justify-center font-mono text-[13px] text-[var(--muted-foreground)]">
-                      #
+            {sidebarModel.groups.map((group) => (
+              <MasterListRow
+                key={group.id}
+                testId={`v1-nav-group-${group.id}`}
+                active={
+                  inComm &&
+                  commSelection.kind === "group" &&
+                  commSelection.threadId === group.id
+                }
+                leading={
+                  <span className="inline-flex h-[16px] w-[16px] items-center justify-center font-mono text-[13px] text-[var(--muted-foreground)]">
+                    #
+                  </span>
+                }
+                title={group.title || "未命名群聊"}
+                meta={group.lastMessagePreview?.trim() || undefined}
+                trailing={
+                  (group.unreadCount ?? 0) > 0 ? (
+                    <StatusDot
+                      tone="accent"
+                      size={6}
+                      testId={`col2-chat-group-unread-dot-${group.id}`}
+                    />
+                  ) : group.updatedAt ? (
+                    <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+                      {formatRelativeCommTime(group.updatedAt)}
                     </span>
-                  }
-                  title={group.title || "未命名群聊"}
-                  meta={group.lastMessagePreview?.trim() || undefined}
-                  trailing={
-                    (group.unreadCount ?? 0) > 0 ? (
-                      <StatusDot
-                        tone="accent"
-                        size={6}
-                        testId={`col2-chat-group-unread-dot-${group.id}`}
-                      />
-                    ) : group.updatedAt ? (
-                      <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
-                        {formatCommTime(group.updatedAt)}
-                      </span>
-                    ) : null
-                  }
-                  onClick={() => openGroup(group.id)}
-                />
-              ))
-            )}
+                  ) : null
+                }
+                onClick={() => openGroup(group.id)}
+              />
+            ))}
           </MasterListGroup>
         ) : null}
 
-        {filter === "all" || filter === "members" ? (
+        {sidebarModel.showBotsSection ? (
           <MasterListGroup
-            label="成员 1v1"
-            count={sortedPeerMembers.length}
-            testId="col2-chat-group-members"
+            label="机器人"
+            count={sidebarModel.botNodes.length}
+            testId="col2-chat-group-bots"
+          >
+            {sidebarModel.botNodes.map((node) => {
+              const isMainChatActive = node.isSupervisor
+                ? inComm && commSelection.kind === "supervisor"
+                : inComm &&
+                  commSelection.kind === "member" &&
+                  commSelection.memberId === node.botKey;
+              const matchedSelectedThreadId =
+                !node.isSupervisor &&
+                isMainChatActive &&
+                commSelection.kind === "member" &&
+                commSelection.threadId &&
+                node.sessions.some((s) => s.id === commSelection.threadId)
+                  ? commSelection.threadId
+                  : undefined;
+              const hasActiveChildWorker =
+                Boolean(focusedWorkerJobId) &&
+                node.workers.some((w) => w.id === focusedWorkerJobId);
+              const prefs = commMemberPrefs[node.botKey] ?? {};
+              const isExpanded = resolveBotNodeExpanded({
+                explicitExpanded: prefs.expanded,
+                isActiveBot: isMainChatActive || hasActiveChildWorker,
+                hasRunningWorker: node.runningWorkerCount > 0,
+                forceExpandForSearch: node.forceExpandForSearch,
+                filterWorkersOnly: filter === "workers",
+              });
+              const isBotRowHighlighted = isMainChatActive && !isExpanded;
+              const handleSelectMain = () => {
+                if (node.isSupervisor) {
+                  openSupervisor();
+                } else {
+                  openMember(node.botKey);
+                }
+              };
+              const handleSelectSession = (threadId: string) => {
+                openMember(node.botKey, threadId);
+              };
+              const handleToggle = () => {
+                updateCommMemberPref(node.botKey, { expanded: !isExpanded });
+              };
+
+              if (node.member) {
+                return (
+                  <BotTreeNodeWithMenu
+                    key={node.botKey}
+                    node={node}
+                    member={node.member}
+                    prefs={prefs}
+                    isExpanded={isExpanded}
+                    isMainChatActive={isMainChatActive}
+                    isBotRowHighlighted={isBotRowHighlighted}
+                    selectedThreadId={matchedSelectedThreadId}
+                    focusedWorkerJobId={focusedWorkerJobId}
+                    projectNeedsYouCount={projectNeedsYouCount}
+                    onSelectBotMain={handleSelectMain}
+                    onSelectSession={handleSelectSession}
+                    onSelectWorker={handleOpenWorker}
+                    onToggleExpand={handleToggle}
+                    onOpenProfile={handleOpenMemberProfile}
+                    onOpenAvatarPicker={(member) => {
+                      setAvatarError(null);
+                      setAvatarTarget(member);
+                    }}
+                    onNewSession={(member) => void handleCreateMemberSession(member)}
+                    onTogglePin={(memberId, nextPinned) =>
+                      updateCommMemberPref(memberId, { pinned: nextPinned })
+                    }
+                    onToggleMute={(memberId, nextMuted) =>
+                      updateCommMemberPref(memberId, { muted: nextMuted })
+                    }
+                    onRemoveMember={(member) => setRemoveTarget(member)}
+                  />
+                );
+              }
+
+              return (
+                <BotRowShell
+                  key={node.botKey}
+                  node={node}
+                  isExpanded={isExpanded}
+                  isMainChatActive={isMainChatActive}
+                  isBotRowHighlighted={isBotRowHighlighted}
+                  selectedThreadId={matchedSelectedThreadId}
+                  focusedWorkerJobId={focusedWorkerJobId}
+                  projectNeedsYouCount={projectNeedsYouCount}
+                  onSelectBotMain={handleSelectMain}
+                  onSelectSession={handleSelectSession}
+                  onSelectWorker={handleOpenWorker}
+                  onToggleExpand={handleToggle}
+                />
+              );
+            })}
+          </MasterListGroup>
+        ) : null}
+
+        {sidebarModel.showHumansSection ? (
+          <MasterListGroup
+            label="协作成员"
+            count={sidebarModel.humanMembers.length}
+            testId="col2-chat-group-humans"
           >
             <Suspense fallback={null}>
               <LazyMemberSessionList
-                members={sortedPeerMembers}
-                threadsByMemberId={threadsByMemberId}
+                members={sidebarModel.humanMembers}
+                threadsByMemberId={sidebarModel.threadsByMemberId}
                 selectedMemberId={
                   inComm && commSelection.kind === "member" ? commSelection.memberId : null
                 }
                 selectedThreadId={
                   inComm && commSelection.kind === "member"
-                    ? (commSelection.threadId ?? threadsByMemberId[commSelection.memberId]?.[0]?.id)
+                    ? (commSelection.threadId ??
+                      sidebarModel.threadsByMemberId[commSelection.memberId]?.[0]?.id)
                     : undefined
                 }
-                memberPrefs={effectiveMemberPrefs}
+                memberPrefs={effectiveHumanPrefs}
                 unreadDisplay="dot"
                 onSelectMember={openMember}
                 onNewSession={(member) => void handleCreateMemberSession(member)}
@@ -770,45 +1105,31 @@ export function ChatCol2Panel({
           </MasterListGroup>
         ) : null}
 
-        {filter === "all" || filter === "workers" ? (
-          <MasterListGroup
-            label="运行中 Worker 实时会话"
-            count={runningWorkers.length}
-            dotTone="neutral"
-            open={workersGroupManualOpen ?? (runningWorkers.length > 0 || filter === "workers")}
-            onToggle={(next) => setWorkersGroupManualOpen(next)}
-            testId="col2-chat-group-workers"
+        {noSearchMatches ? (
+          <div
+            data-testid="col2-chat-search-empty"
+            className="px-2.5 py-3 text-[12px] text-[var(--muted-foreground)]"
           >
-            {runningWorkers.length === 0 ? (
-              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-                暂无运行中 Worker
-              </div>
-            ) : (
-              runningWorkers.map((worker) => (
-                <MasterListRow
-                  key={worker.id}
-                  testId={`col2-chat-worker-${worker.id}`}
-                  active={focusedWorkerJobId === worker.id}
-                  leading={
-                    <StatusDot
-                      tone={worker.status === "running" ? "success" : "neutral"}
-                      size={6}
-                      pulse={worker.status === "running"}
-                    />
-                  }
-                  title={worker.title}
-                  meta={
-                    worker.roleLabel
-                      ? `${worker.roleLabel} · ${worker.liveSummary}`
-                      : worker.liveSummary
-                  }
-                  onClick={() => handleOpenWorker(worker.id)}
-                />
-              ))
-            )}
-          </MasterListGroup>
+            未找到匹配的会话
+          </div>
         ) : null}
       </ContextualMasterListShell>
+
+      {addMemberOpen && projectId ? (
+        <Suspense fallback={null}>
+          <LazyAddMemberModal
+            open={addMemberOpen}
+            projectId={projectId}
+            projectName={studio?.projects?.find((p) => p.id === projectId)?.name}
+            existingMembers={enabledMembers}
+            onClose={() => setAddMemberOpen(false)}
+            onAdded={() => {
+              studio?.bumpOrgMembersVersion?.(projectId);
+              void loadData();
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       {localCreateGroupOpen && projectId ? (
         <Suspense fallback={null}>

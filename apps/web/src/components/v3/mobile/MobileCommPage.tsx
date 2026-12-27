@@ -1,34 +1,47 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   isBotMemberKind,
   type AvatarToneId,
   type ProjectOrgMember,
   type V3AvatarPresetId,
 } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
+import { api, type WorkerJob } from "../../../lib/api";
 import {
   createMemberSession,
-  formatCommTime,
   notifyCommThreadsChanged,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import {
+  buildChatSidebarModel,
+  formatRelativeCommTime,
+  resolveBotNodeExpanded,
+  type ChatBotTreeNode,
+} from "../../../lib/v3/chat-bot-tree";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { CommMemberPrefs, CommSelection } from "../../../lib/v3/workspace-state";
 import { AddMemberModal } from "../../team/AddMemberModal";
+import { MemberAvatar } from "../../MemberAvatar";
 import { StudioIcon } from "../../icons";
-import { CountBadge } from "../../ui/Badge";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
-import { SegmentedControl } from "../../ui/SegmentedControl";
+import { Menu, type MenuItem } from "../../ui/Menu";
+import { StatusDot } from "../../ui/StatusDot";
+import { useMemberContextMenu } from "../comm/MemberContextMenu";
 import { MemberSessionList } from "../comm/MemberSessionList";
 
 const LazySupervisorReportView = lazy(() =>
   import("../comm/SupervisorReportView").then((m) => ({ default: m.SupervisorReportView })),
-);
-const LazyGroupEmptyState = lazy(() =>
-  import("../comm/GroupEmptyState").then((m) => ({ default: m.GroupEmptyState })),
 );
 const LazyGroupChatView = lazy(() =>
   import("../comm/GroupChatView").then((m) => ({ default: m.GroupChatView })),
@@ -54,19 +67,357 @@ export interface MobileCommPageProps {
   onDetailChange?: (inDetail: boolean) => void;
 }
 
-function readQaCommTab(): MobileCommSubTab | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const val = new URLSearchParams(window.location.search).get("qaMobileCommTab");
-    if (val === "supervisor" || val === "groups" || val === "members") return val;
-    return null;
-  } catch {
-    return null;
-  }
+interface MobileBotRowShellProps {
+  node: ChatBotTreeNode;
+  isExpanded: boolean;
+  isMainChatActive: boolean;
+  isBotRowHighlighted: boolean;
+  selectedThreadId?: string;
+  focusedWorkerJobId: string | null;
+  projectNeedsYouCount: number;
+  contextTriggerProps?: Record<string, unknown>;
+  moreButtonProps?: Record<string, unknown>;
+  menuNode?: ReactNode;
+  onSelectBotMain: () => void;
+  onSelectSession: (threadId: string) => void;
+  onSelectWorker: (workerId: string) => void;
+  onToggleExpand: () => void;
+}
+
+function MobileBotRowShell({
+  node,
+  isExpanded,
+  isMainChatActive,
+  isBotRowHighlighted,
+  selectedThreadId,
+  focusedWorkerJobId,
+  projectNeedsYouCount,
+  contextTriggerProps,
+  moreButtonProps,
+  menuNode,
+  onSelectBotMain,
+  onSelectSession,
+  onSelectWorker,
+  onToggleExpand,
+}: MobileBotRowShellProps) {
+  const timeText = formatRelativeCommTime(node.latestActivityAt);
+  const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
+  const showUnreadDot = !node.muted && node.unreadCount > 0;
+
+  return (
+    <div className="space-y-0.5">
+      <div
+        data-testid={
+          node.isSupervisor ? "mobile-comm-supervisor-row" : `comm-member-row-${node.botKey}`
+        }
+        data-bot-key={node.botKey}
+        data-active={isMainChatActive ? "true" : "false"}
+        data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
+        role="button"
+        tabIndex={0}
+        {...(contextTriggerProps ?? {})}
+        onClick={onSelectBotMain}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelectBotMain();
+          }
+        }}
+        className={`flex min-h-[54px] w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+          isBotRowHighlighted
+            ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+            : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+        }`}
+      >
+        <button
+          type="button"
+          data-testid={
+            node.isSupervisor
+              ? "mobile-comm-supervisor-expand"
+              : `comm-member-expand-${node.botKey}`
+          }
+          aria-expanded={isExpanded}
+          aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            onToggleExpand();
+          }}
+          className="inline-flex h-8 w-6 shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+        >
+          <StudioIcon
+            name={isExpanded ? "chevron-down" : "chevron-right"}
+            size="xs"
+            aria-hidden
+          />
+        </button>
+
+        <span className="relative inline-flex shrink-0">
+          {node.member ? (
+            <MemberAvatar
+              kind={node.member.kind}
+              avatar={node.member.avatar}
+              displayName={node.member.displayName}
+              size="md"
+            />
+          ) : (
+            <MemberAvatar
+              kind="bot"
+              avatarId="b01"
+              displayName={node.displayName}
+              size="md"
+            />
+          )}
+          {node.hasRunningActivity ? (
+            <span
+              data-testid={`mobile-bot-running-ring-${node.botKey}`}
+              aria-label="运行中"
+              className="absolute -right-[3px] -bottom-[3px] inline-flex h-[14px] w-[14px] items-center justify-center rounded-full bg-[var(--page-canvas,var(--gs-bg))] text-[var(--brand,var(--gs-accent))]"
+            >
+              <StudioIcon name="loader" size={11} spin strokeWidth={2} />
+            </span>
+          ) : null}
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                isMainChatActive ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {node.displayName}
+            </span>
+            {node.pinned ? (
+              <StudioIcon
+                name="pin"
+                size="xs"
+                className="shrink-0 text-[var(--brand,var(--gs-accent))]"
+              />
+            ) : null}
+            {node.muted ? (
+              <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                静音
+              </span>
+            ) : null}
+            {showPendingDot ? (
+              <StatusDot
+                tone="warning"
+                size={6}
+                testId="mobile-comm-supervisor-pending-dot"
+              />
+            ) : null}
+          </div>
+          <div className="mt-0.5 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+            {node.latestSummary}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-col items-end gap-1">
+            {timeText ? (
+              <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
+                {timeText}
+              </span>
+            ) : null}
+            {showUnreadDot ? (
+              <StatusDot
+                tone="accent"
+                size={6}
+                testId={`comm-member-unread-dot-${node.botKey}`}
+              />
+            ) : null}
+          </div>
+          {moreButtonProps && node.member ? (
+            <button
+              type="button"
+              data-testid={`comm-member-more-${node.member.memberId}`}
+              aria-label={`${node.displayName} 更多操作`}
+              {...moreButtonProps}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <StudioIcon name="more-horizontal" size="sm" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {isExpanded ? (
+        <div
+          data-testid={
+            node.isSupervisor
+              ? "mobile-comm-supervisor-children"
+              : `comm-member-sessions-${node.botKey}`
+          }
+          className="ml-[28px] space-y-0.5 pl-1.5 pt-0.5 pb-1.5"
+        >
+          <button
+            type="button"
+            data-testid={`mobile-comm-bot-main-${node.botKey}`}
+            data-active={isMainChatActive && !selectedThreadId ? "true" : "false"}
+            onClick={onSelectBotMain}
+            className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
+              isMainChatActive && !selectedThreadId
+                ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            }`}
+          >
+            <StudioIcon name="home" size={14} className="shrink-0 opacity-75" />
+            <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">主聊天</span>
+            {node.isSupervisor && node.homeThread?.updatedAt ? (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {formatRelativeCommTime(node.homeThread.updatedAt)}
+              </span>
+            ) : null}
+          </button>
+
+          {node.sessions.map((session) => {
+            const isSessionActive =
+              isMainChatActive && Boolean(selectedThreadId) && selectedThreadId === session.id;
+            const sessionTime = formatRelativeCommTime(session.updatedAt);
+            const hasSessionUnread = !node.muted && (session.unreadCount ?? 0) > 0;
+            const isSessionRunning =
+              session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
+            return (
+              <button
+                key={session.id}
+                type="button"
+                data-testid={`comm-session-row-${session.id}`}
+                data-active={isSessionActive ? "true" : "false"}
+                onClick={() => onSelectSession(session.id)}
+                className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
+                  isSessionActive
+                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <StudioIcon name="message" size={14} className="shrink-0 opacity-75" />
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                  {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
+                </span>
+                {hasSessionUnread ? (
+                  <StatusDot
+                    tone="accent"
+                    size={6}
+                    testId={`comm-session-unread-dot-${session.id}`}
+                  />
+                ) : isSessionRunning ? (
+                  <span
+                    aria-label="运行中"
+                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="loader" size={13} spin strokeWidth={1.8} />
+                  </span>
+                ) : sessionTime ? (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {sessionTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+
+          {node.workers.map((worker) => {
+            const isWorkerActive = focusedWorkerJobId === worker.id;
+            const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+            return (
+              <button
+                key={worker.id}
+                type="button"
+                data-testid={`mobile-comm-worker-${worker.id}`}
+                data-parent-bot-id={node.botKey}
+                data-worker-running={worker.isRunning ? "true" : "false"}
+                data-active={isWorkerActive ? "true" : "false"}
+                onClick={() => onSelectWorker(worker.id)}
+                className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
+                  isWorkerActive
+                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <StudioIcon name="cpu" size={14} className="shrink-0 opacity-75" />
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                  {worker.title}
+                </span>
+                {worker.isRunning ? (
+                  <span
+                    data-testid={`mobile-comm-worker-spinner-${worker.id}`}
+                    aria-label="运行中"
+                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="loader" size={13} spin strokeWidth={1.8} />
+                  </span>
+                ) : workerTime ? (
+                  <span
+                    data-testid={`mobile-comm-worker-time-${worker.id}`}
+                    className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]"
+                  >
+                    {workerTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {menuNode}
+    </div>
+  );
+}
+
+interface MobileBotTreeNodeWithMenuProps
+  extends Omit<MobileBotRowShellProps, "contextTriggerProps" | "moreButtonProps" | "menuNode"> {
+  member: ProjectOrgMember;
+  prefs: CommMemberPrefs;
+  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
+  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onNewSession: (member: ProjectOrgMember) => void;
+  onTogglePin: (memberId: string, nextPinned: boolean) => void;
+  onToggleMute: (memberId: string, nextMuted: boolean) => void;
+  onRemoveMember?: (member: ProjectOrgMember) => void;
+}
+
+function MobileBotTreeNodeWithMenu({
+  member,
+  prefs,
+  onOpenProfile,
+  onOpenAvatarPicker,
+  onNewSession,
+  onTogglePin,
+  onToggleMute,
+  onRemoveMember,
+  ...rest
+}: MobileBotTreeNodeWithMenuProps) {
+  const menuTrigger = useMemberContextMenu({
+    member,
+    prefs,
+    onOpenProfile: (tab) => onOpenProfile(member, tab),
+    onOpenAvatarPicker: () => onOpenAvatarPicker(member),
+    onNewSession: () => onNewSession(member),
+    onSendMessage: rest.onSelectBotMain,
+    onTogglePin: () => onTogglePin(member.memberId, !prefs.pinned),
+    onToggleMute: () => onToggleMute(member.memberId, !prefs.muted),
+    onRemove:
+      member.orgRole !== "director" && onRemoveMember
+        ? () => onRemoveMember(member)
+        : undefined,
+  });
+
+  return (
+    <MobileBotRowShell
+      {...rest}
+      contextTriggerProps={menuTrigger.contextTriggerProps as unknown as Record<string, unknown>}
+      moreButtonProps={menuTrigger.moreButtonProps as unknown as Record<string, unknown>}
+      menuNode={menuTrigger.menu}
+    />
+  );
 }
 
 /**
- * UI v3 移动端沟通主页：主管汇报 / 群聊（默认空态+新建+活跃）/ 成员多会话（长按 ActionSheet / 资料 / 头像）。
+ * Orca-style mobile communication list synchronized with ChatCol2Panel:
+ * - No empty Groups tab or placeholder (renders `群聊` only when groups.length > 0).
+ * - Unified `机器人` tree nesting `主聊天`, DM/item sessions, and child Worker sessions under their parent bot.
+ * - Preserves single-back UnifiedChatHeader detail wiring for Group, Member, and Supervisor conversations.
  */
 export function MobileCommPage({
   projectId,
@@ -85,13 +436,17 @@ export function MobileCommPage({
 
   const [localSelection, setLocalSelection] = useState<CommSelection>({ kind: "supervisor" });
   const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
-  const [subTab, setSubTab] = useState<MobileCommSubTab>(() => readQaCommTab() ?? "supervisor");
+  const [query, setQuery] = useState("");
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [dispatchJobs, setDispatchJobs] = useState<WorkerJob[]>([]);
   const [inDetail, setInDetail] = useState(false);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [avatarTarget, setAvatarTarget] = useState<ProjectOrgMember | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
+
+  const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const commSelection = v3?.commSelection ?? localSelection;
   const setCommSelection = (next: CommSelection) => {
@@ -111,6 +466,27 @@ export function MobileCommPage({
     }
   };
 
+  const dispatchVersion = projectId
+    ? studio?.dispatchVersionByProject?.[projectId] ?? 0
+    : 0;
+
+  const loadJobs = useCallback(async () => {
+    if (!projectId || typeof api.getProjectDispatch !== "function") {
+      setDispatchJobs([]);
+      return;
+    }
+    try {
+      const res = await api.getProjectDispatch(projectId, { messageLimit: 1 });
+      setDispatchJobs(Array.isArray(res?.jobs) ? res.jobs : []);
+    } catch {
+      setDispatchJobs([]);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs, dispatchVersion]);
+
   const commSelectionKey =
     commSelection.kind === "group"
       ? `group:${commSelection.threadId ?? ""}`
@@ -120,14 +496,9 @@ export function MobileCommPage({
   const lastExternalSelectionKeyRef = useRef<string>(commSelectionKey);
 
   useEffect(() => {
-    const qaTab = readQaCommTab();
-    if (qaTab) {
-      setSubTab(qaTab);
-      return;
-    }
-    const selectionChanged =
-      lastExternalSelectionKeyRef.current !== commSelectionKey;
+    const selectionChanged = lastExternalSelectionKeyRef.current !== commSelectionKey;
     lastExternalSelectionKeyRef.current = commSelectionKey;
+    if (!selectionChanged) return;
 
     if (
       commSelection.kind === "group" &&
@@ -141,71 +512,62 @@ export function MobileCommPage({
           t.archivedAt == null,
       );
       if (exists) {
-        if (subTab !== "groups") {
-          setSubTab("groups");
-        }
-        if (selectionChanged) {
-          setInDetail(true);
-        }
+        setInDetail(true);
       }
     } else if (commSelection.kind === "member" && commSelection.memberId) {
       const exists = members.some(
         (m) => m.memberId === commSelection.memberId && m.enabled,
       );
       if (exists) {
-        if (subTab !== "members") {
-          setSubTab("members");
-        }
-        if (selectionChanged) {
-          setInDetail(true);
-        }
+        setInDetail(true);
       }
     }
-  }, [commSelection, commSelectionKey, members, subTab, threads]);
+  }, [commSelection, commSelectionKey, members, threads]);
 
   useBackOverlay(inDetail, () => setInDetail(false), "mobile-comm-detail");
 
   const enabledMembers = useMemo(() => members.filter((m) => m.enabled), [members]);
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
+  const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
+  const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
+  const focusedWorkerJobId = studio?.focusedWorkerSessionJobId ?? null;
 
-  const listMembers = useMemo(() => {
-    const isSelf = (m: ProjectOrgMember) =>
-      (currentMemberId && m.memberId === currentMemberId) ||
-      (currentUserId && m.userId === currentUserId);
-    const filtered = enabledMembers.filter(
-      (m) => !isSelf(m) && (!directorMember || m.memberId !== directorMember.memberId),
-    );
-    const base =
-      filtered.length > 0 ? filtered : enabledMembers.filter((m) => !isSelf(m));
-    return [...base].sort((a, b) => {
-      const pa = commMemberPrefs[a.memberId]?.pinned ? 0 : 1;
-      const pb = commMemberPrefs[b.memberId]?.pinned ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return a.displayName.localeCompare(b.displayName, "zh-CN");
-    });
-  }, [commMemberPrefs, currentMemberId, currentUserId, directorMember, enabledMembers]);
-
-  const groupThreads = useMemo(
-    () => threads.filter((t) => t.kind === "channel" && t.archivedAt == null),
-    [threads],
+  const sidebarModel = useMemo(
+    () =>
+      buildChatSidebarModel({
+        members,
+        threads,
+        jobs: dispatchJobs,
+        dagTasks,
+        liveActivityByJobId: liveActivityMap,
+        query,
+        filter: "all",
+        activeOnly: false,
+        sortMode: "recent",
+        memberPrefs: commMemberPrefs,
+        currentMemberId,
+        currentUserId,
+      }),
+    [
+      commMemberPrefs,
+      currentMemberId,
+      currentUserId,
+      dagTasks,
+      dispatchJobs,
+      liveActivityMap,
+      members,
+      query,
+      threads,
+    ],
   );
 
-  const threadsByMemberId = useMemo(() => {
-    const map: Record<string, OrgThreadV3[]> = {};
-    for (const member of listMembers) {
-      map[member.memberId] = threads
-        .filter(
-          (t) =>
-            (t.kind === "dm" || t.kind === "item") &&
-            t.archivedAt == null &&
-            ((t.participants ?? []).includes(member.memberId) ||
-              t.ownerMemberId === member.memberId),
-        )
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    }
-    return map;
-  }, [listMembers, threads]);
+  const effectiveDirector = directorMember ?? sidebarModel.directorMember;
+
+  const projectNeedsYouCount = useMemo(() => {
+    if (!projectId) return 0;
+    return (v3?.needsYouItems ?? []).filter((item) => item.projectId === projectId).length;
+  }, [projectId, v3?.needsYouItems]);
 
   const handleOpenMemberProfile = (
     member: ProjectOrgMember,
@@ -229,14 +591,21 @@ export function MobileCommPage({
       onThreadsChange((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
       updateCommMemberPref(member.memberId, { expanded: true });
       setCommSelection({ kind: "member", memberId: member.memberId, threadId: created.id });
-      setSubTab("members");
       setInDetail(true);
       notifyCommThreadsChanged(projectId);
     } catch {
       setCommSelection({ kind: "member", memberId: member.memberId });
-      setSubTab("members");
       setInDetail(true);
     }
+  };
+
+  const handleOpenWorker = (workerId: string) => {
+    studio?.openWorkerLiveSession?.(workerId, {
+      projectId,
+      returnView: "comm",
+      replace: Boolean(focusedWorkerJobId),
+      target: "center",
+    });
   };
 
   const handleApplyAvatar = async (next: {
@@ -301,7 +670,12 @@ export function MobileCommPage({
 
   const activeGroup =
     commSelection.kind === "group"
-      ? groupThreads.find((t) => t.id === commSelection.threadId) ?? null
+      ? threads.find(
+          (t) =>
+            t.id === commSelection.threadId &&
+            t.kind === "channel" &&
+            t.archivedAt == null,
+        ) ?? null
       : null;
 
   const activeMember =
@@ -309,7 +683,9 @@ export function MobileCommPage({
       ? enabledMembers.find((m) => m.memberId === commSelection.memberId) ?? null
       : null;
 
-  const isShowingDetail = Boolean(inDetail && (activeGroup || activeMember));
+  const isShowingDetail = Boolean(
+    inDetail && (activeGroup || activeMember || commSelection.kind === "supervisor"),
+  );
 
   useEffect(() => {
     onDetailChange?.(isShowingDetail);
@@ -334,7 +710,7 @@ export function MobileCommPage({
     };
   }, []);
 
-  // Detail screen for active Group or 1v1 Member conversation
+  // Detail screen for active Group, 1v1 Member, or Supervisor conversation (single UnifiedChatHeader back bar)
   if (inDetail && activeGroup) {
     return (
       <div
@@ -367,7 +743,7 @@ export function MobileCommPage({
   }
 
   if (inDetail && activeMember) {
-    const memberSessions = threadsByMemberId[activeMember.memberId] ?? [];
+    const memberSessions = sidebarModel.threadsByMemberId[activeMember.memberId] ?? [];
     return (
       <div
         data-testid="mobile-comm-page"
@@ -404,188 +780,318 @@ export function MobileCommPage({
     );
   }
 
+  if (inDetail && commSelection.kind === "supervisor") {
+    return (
+      <div
+        data-testid="mobile-comm-page"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+      >
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
+            <LazySupervisorReportView
+              projectId={projectId}
+              directorMember={effectiveDirector}
+              chatSlot={supervisorChatSlot}
+              onBack={() => setInDetail(false)}
+              backLabel="返回会话"
+            />
+          </Suspense>
+        </div>
+      </div>
+    );
+  }
+
+  const addMenuItems: MenuItem[] = [
+    {
+      id: "add-member",
+      label: "添加成员",
+      icon: "user-plus",
+      testId: "mobile-comm-add-member-btn",
+      onSelect: () => {
+        setAddMenuOpen(false);
+        setAddMemberOpen(true);
+      },
+    },
+    {
+      id: "create-group",
+      label: "新建群聊",
+      icon: "message-square-plus",
+      testId: "mobile-comm-create-group-btn",
+      onSelect: () => {
+        setAddMenuOpen(false);
+        onOpenCreateGroup();
+      },
+    },
+  ];
+
+  const effectiveHumanPrefs = (() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return commMemberPrefs;
+    const expanded: Record<string, CommMemberPrefs> = { ...commMemberPrefs };
+    for (const member of sidebarModel.humanMembers) {
+      const hasSessionMatch = (sidebarModel.threadsByMemberId[member.memberId] ?? []).some((s) =>
+        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
+      );
+      if (hasSessionMatch) {
+        expanded[member.memberId] = { ...(expanded[member.memberId] ?? {}), expanded: true };
+      }
+    }
+    return expanded;
+  })();
+
+  const noSearchMatches =
+    Boolean(query.trim()) &&
+    !sidebarModel.showGroupsSection &&
+    !sidebarModel.showBotsSection &&
+    !sidebarModel.showHumansSection;
+
   return (
     <div
       data-testid="mobile-comm-page"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      {/* Single 40px control band: 主管 / 群聊 / 成员 + contextual [+] */}
+      {/* Compact 40px control band: recessed search + single [+] create menu */}
       <div
         data-testid="mobile-comm-control-bar"
-        className="gs-mob-control-bar shrink-0"
+        className="gs-mob-control-bar shrink-0 gap-2"
       >
-        <div className="min-w-0 flex-1">
-          <SegmentedControl<MobileCommSubTab>
-            options={[
-              { value: "supervisor", label: "主管", testId: "mobile-comm-tab-supervisor" },
-              {
-                value: "groups",
-                label: groupThreads.length > 0 ? `群聊 ${groupThreads.length}` : "群聊",
-                testId: "mobile-comm-tab-groups",
-              },
-              {
-                value: "members",
-                label: listMembers.length > 0 ? `成员 ${listMembers.length}` : "成员",
-                testId: "mobile-comm-tab-members",
-              },
-            ]}
-            value={subTab}
-            onChange={(next) => {
-              setSubTab(next);
-              if (next === "supervisor") {
-                setCommSelection({ kind: "supervisor" });
-              }
-            }}
-            ariaLabel="沟通分类"
-            size="sm"
-            testId="mobile-comm-subtabs"
+        <div className="gs-v5-master-search relative flex h-[30px] min-w-0 flex-1 items-center rounded-[8px] px-2.5">
+          <StudioIcon
+            name="search"
+            size="xs"
+            className="mr-1.5 shrink-0 text-[var(--muted-foreground)]"
           />
-        </div>
-        {subTab === "supervisor" ? (
-          <div className="flex shrink-0 items-center gap-0.5">
+          <input
+            type="text"
+            data-testid="mobile-comm-search-input"
+            aria-label="搜索机器人、群聊或 Worker"
+            placeholder="搜索机器人、群聊或 Worker…"
+            value={query}
+            onChange={(ev) => setQuery(ev.target.value)}
+            className="min-w-0 flex-1 border-0 bg-transparent text-[13px] leading-[18px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
+          />
+          {query ? (
             <button
               type="button"
-              data-testid="supervisor-open-overview-dock"
-              aria-label="简报详情"
-              title="简报详情"
-              onClick={() =>
-                rightDock?.openRightDockPane({
-                  kind: "project_overview",
-                  title: "简报详情",
-                  payload: { projectId },
-                })
-              }
-              className="gs-mob-icon-btn"
+              data-testid="mobile-comm-search-clear"
+              aria-label="清空搜索"
+              onClick={() => setQuery("")}
+              className="ml-1 inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
-              <StudioIcon name="cpu" size="sm" strokeWidth={1.6} />
+              <StudioIcon name="close" size="xs" />
             </button>
-            {directorMember ? (
-              <button
-                type="button"
-                data-testid="supervisor-open-director-profile"
-                aria-label="成员资料"
-                title="成员资料"
-                onClick={() =>
-                  rightDock?.openRightDockPane({
-                    kind: "member_profile",
-                    title: `${directorMember.displayName} · 档案与设置`,
-                    payload: {
-                      projectId,
-                      memberId: directorMember.memberId,
-                      initialTab: "profile",
-                    },
-                  })
-                }
-                className="gs-mob-icon-btn"
-              >
-                <StudioIcon name="user" size="sm" strokeWidth={1.6} />
-              </button>
-            ) : null}
-          </div>
-        ) : subTab === "groups" && groupThreads.length > 0 ? (
-          <button
-            type="button"
-            data-testid="mobile-comm-create-group-btn"
-            aria-label="新建群聊"
-            title="新建群聊"
-            onClick={onOpenCreateGroup}
-            className="gs-mob-icon-btn"
-          >
-            <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
-          </button>
-        ) : subTab === "members" ? (
-          <button
-            type="button"
-            data-testid="mobile-comm-add-member-btn"
-            aria-label="添加成员"
-            title="添加成员"
-            onClick={() => setAddMemberOpen(true)}
-            className="gs-mob-icon-btn"
-          >
-            <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
-          </button>
-        ) : null}
+          ) : null}
+        </div>
+        <button
+          ref={addMenuTriggerRef}
+          type="button"
+          data-testid="mobile-comm-add-menu-trigger"
+          aria-label="新建"
+          aria-expanded={addMenuOpen}
+          title="新建"
+          onClick={() => setAddMenuOpen((v) => !v)}
+          className="gs-mob-icon-btn shrink-0"
+        >
+          <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
+        </button>
+        <Menu
+          open={addMenuOpen}
+          items={addMenuItems}
+          anchorRef={addMenuTriggerRef}
+          ignoreOutsideRefs={[addMenuTriggerRef]}
+          align="end"
+          ariaLabel="新建会话或成员"
+          testId="mobile-comm-add-menu"
+          onClose={() => setAddMenuOpen(false)}
+        />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {subTab === "supervisor" ? (
-          <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
-            <LazySupervisorReportView
-              projectId={projectId}
-              directorMember={directorMember}
-              chatSlot={supervisorChatSlot}
-              compactMobile
-            />
-          </Suspense>
-        ) : subTab === "groups" ? (
-          groupThreads.length === 0 ? (
-            <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
-              <LazyGroupEmptyState onCreateGroup={onOpenCreateGroup} />
-            </Suspense>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
-              <div className="overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
-                {groupThreads.map((group) => (
-                  <button
-                    key={group.id}
-                    type="button"
-                    data-testid={`comm-group-row-${group.id}`}
-                    onClick={() => {
-                      setCommSelection({ kind: "group", threadId: group.id });
-                      setInDetail(true);
-                    }}
-                    className="flex min-h-[58px] w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-elevated))] text-[14px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                    >
-                      #
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                          {group.title || "未命名群聊"}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                          {formatCommTime(group.updatedAt)}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {group.lastMessagePreview?.trim() ||
-                            group.description?.trim() ||
-                            "暂无消息"}
-                        </span>
-                        {(group.unreadCount ?? 0) > 0 ? (
-                          <CountBadge
-                            count={group.unreadCount ?? 0}
-                            tone="accent"
-                            size="sm"
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 py-2.5">
+        {sidebarModel.showGroupsSection ? (
+          <section data-testid="mobile-comm-group-channels" className="space-y-1">
+            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
+              <span>群聊</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {sidebarModel.groups.length}
+              </span>
             </div>
-          )
-        ) : (
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2.5">
-            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              长按成员或点击 ⋯ 可查看资料、更换头像、新建会话或调整权限
+            <div className="space-y-0.5">
+              {sidebarModel.groups.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  data-testid={`comm-group-row-${group.id}`}
+                  onClick={() => {
+                    setCommSelection({ kind: "group", threadId: group.id });
+                    setInDetail(true);
+                  }}
+                  className="flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[13px] font-semibold text-[var(--muted-foreground)]"
+                  >
+                    #
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[13px] font-semibold text-[var(--foreground)]">
+                        {group.title || "未命名群聊"}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                        {formatRelativeCommTime(group.updatedAt)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between gap-2">
+                      <span className="truncate text-[12px] text-[var(--muted-foreground)]">
+                        {group.lastMessagePreview?.trim() ||
+                          group.description?.trim() ||
+                          "暂无消息"}
+                      </span>
+                      {(group.unreadCount ?? 0) > 0 ? (
+                        <StatusDot
+                          tone="accent"
+                          size={6}
+                          testId={`mobile-comm-group-unread-dot-${group.id}`}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
+        {sidebarModel.showBotsSection ? (
+          <section data-testid="mobile-comm-group-bots" className="space-y-1">
+            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
+              <span>机器人</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {sidebarModel.botNodes.length}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {sidebarModel.botNodes.map((node) => {
+                const isMainChatActive = node.isSupervisor
+                  ? commSelection.kind === "supervisor"
+                  : commSelection.kind === "member" &&
+                    commSelection.memberId === node.botKey;
+                const matchedSelectedThreadId =
+                  !node.isSupervisor &&
+                  isMainChatActive &&
+                  commSelection.kind === "member" &&
+                  commSelection.threadId &&
+                  node.sessions.some((s) => s.id === commSelection.threadId)
+                    ? commSelection.threadId
+                    : undefined;
+                const hasActiveChildWorker =
+                  Boolean(focusedWorkerJobId) &&
+                  node.workers.some((w) => w.id === focusedWorkerJobId);
+                const prefs = commMemberPrefs[node.botKey] ?? {};
+                const isExpanded = resolveBotNodeExpanded({
+                  explicitExpanded: prefs.expanded,
+                  isActiveBot: isMainChatActive || hasActiveChildWorker,
+                  hasRunningWorker: node.runningWorkerCount > 0,
+                  forceExpandForSearch: node.forceExpandForSearch,
+                  filterWorkersOnly: false,
+                });
+                const isBotRowHighlighted = isMainChatActive && !isExpanded;
+                const handleSelectMain = () => {
+                  if (node.isSupervisor) {
+                    setCommSelection({ kind: "supervisor" });
+                    setInDetail(true);
+                  } else {
+                    setCommSelection({ kind: "member", memberId: node.botKey });
+                    setInDetail(true);
+                  }
+                };
+                const handleSelectSession = (threadId: string) => {
+                  setCommSelection({
+                    kind: "member",
+                    memberId: node.botKey,
+                    threadId,
+                  });
+                  setInDetail(true);
+                };
+                const handleToggle = () => {
+                  updateCommMemberPref(node.botKey, { expanded: !isExpanded });
+                };
+
+                if (node.member) {
+                  return (
+                    <MobileBotTreeNodeWithMenu
+                      key={node.botKey}
+                      node={node}
+                      member={node.member}
+                      prefs={prefs}
+                      isExpanded={isExpanded}
+                      isMainChatActive={isMainChatActive}
+                      isBotRowHighlighted={isBotRowHighlighted}
+                      selectedThreadId={matchedSelectedThreadId}
+                      focusedWorkerJobId={focusedWorkerJobId}
+                      projectNeedsYouCount={projectNeedsYouCount}
+                      onSelectBotMain={handleSelectMain}
+                      onSelectSession={handleSelectSession}
+                      onSelectWorker={handleOpenWorker}
+                      onToggleExpand={handleToggle}
+                      onOpenProfile={handleOpenMemberProfile}
+                      onOpenAvatarPicker={(member) => {
+                        setAvatarError(null);
+                        setAvatarTarget(member);
+                      }}
+                      onNewSession={(member) => void handleCreateMemberSession(member)}
+                      onTogglePin={(memberId, nextPinned) =>
+                        updateCommMemberPref(memberId, { pinned: nextPinned })
+                      }
+                      onToggleMute={(memberId, nextMuted) =>
+                        updateCommMemberPref(memberId, { muted: nextMuted })
+                      }
+                      onRemoveMember={(member) => setRemoveTarget(member)}
+                    />
+                  );
+                }
+
+                return (
+                  <MobileBotRowShell
+                    key={node.botKey}
+                    node={node}
+                    isExpanded={isExpanded}
+                    isMainChatActive={isMainChatActive}
+                    isBotRowHighlighted={isBotRowHighlighted}
+                    selectedThreadId={matchedSelectedThreadId}
+                    focusedWorkerJobId={focusedWorkerJobId}
+                    projectNeedsYouCount={projectNeedsYouCount}
+                    onSelectBotMain={handleSelectMain}
+                    onSelectSession={handleSelectSession}
+                    onSelectWorker={handleOpenWorker}
+                    onToggleExpand={handleToggle}
+                  />
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
+
+        {sidebarModel.showHumansSection ? (
+          <section data-testid="mobile-comm-group-humans" className="space-y-1">
+            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
+              <span>协作成员</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {sidebarModel.humanMembers.length}
+              </span>
             </div>
             <MemberSessionList
-              members={listMembers}
-              threadsByMemberId={threadsByMemberId}
+              members={sidebarModel.humanMembers}
+              threadsByMemberId={sidebarModel.threadsByMemberId}
               selectedMemberId={
                 commSelection.kind === "member" ? commSelection.memberId : null
               }
               selectedThreadId={
                 commSelection.kind === "member" ? commSelection.threadId : undefined
               }
-              memberPrefs={commMemberPrefs}
+              memberPrefs={effectiveHumanPrefs}
+              unreadDisplay="dot"
               onSelectMember={(memberId, threadId) => {
                 setCommSelection({ kind: "member", memberId, threadId });
                 setInDetail(true);
@@ -607,8 +1113,17 @@ export function MobileCommPage({
               }
               onRemoveMember={(member) => setRemoveTarget(member)}
             />
+          </section>
+        ) : null}
+
+        {noSearchMatches ? (
+          <div
+            data-testid="mobile-comm-search-empty"
+            className="px-3 py-4 text-[12px] text-[var(--muted-foreground)]"
+          >
+            未找到匹配的会话
           </div>
-        )}
+        ) : null}
       </div>
 
       {addMemberOpen ? (
