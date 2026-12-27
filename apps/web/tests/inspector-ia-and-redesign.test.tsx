@@ -853,8 +853,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     // Other project's private skill must not bleed in
     expect(within(sidebar).queryByTestId("col2-cap-item-godot-gdscript-lint")).toBeNull();
 
-    // Clicking Global「工作室中心」opens Col 2 Studio tools containing「角色模板库」
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // Clicking top-left All Projects scope switcher + Team opens Col 2 团队与治理 containing「角色模板库」
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-team"));
     const globalCapBtn = await screen.findByTestId("col2-studio-tool-member_templates");
     expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
@@ -863,7 +865,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       (await screen.findByTestId("project-capabilities-view"));
     expect(globalCapView).toBeInTheDocument();
 
-    // Clicking preview in V1Sidebar with sidebarProject selected opens StarRunner preview in center (Strict 3-col)
+    // Clicking preview while in All Projects shows project picker; entering a project opens its center preview (Strict 3-col)
+    await user.click(screen.getByTestId("v1-nav-preview"));
+    expect(await screen.findByTestId("all-projects-preview-view")).toBeInTheDocument();
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
     await user.click(screen.getByTestId("v1-nav-preview"));
     const previewView = await screen.findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();

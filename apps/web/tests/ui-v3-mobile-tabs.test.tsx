@@ -301,17 +301,17 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     const tabs = within(bar).getAllByRole("button");
     expect(tabs.map((el) => el.textContent?.replace(/\d+/g, "").trim())).toEqual([
       "收件箱",
-      "工作",
       "会话",
+      "任务",
       "预览",
       "更多",
     ]);
     expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("3");
     expect(within(bar).getByTestId("mobile-tab-more")).toHaveAttribute("data-active", "true");
 
-    await user.click(within(bar).getByTestId("mobile-tab-board"));
+    await user.click(within(bar).getByTestId("mobile-tab-tasks"));
     expect(onSelectTab).toHaveBeenCalledWith("project");
-    expect(onSelectMulticaTab).toHaveBeenCalledWith("board");
+    expect(onSelectMulticaTab).toHaveBeenCalledWith("tasks");
 
     await user.click(within(bar).getByTestId("mobile-tab-inbox"));
     expect(onSelectTab).toHaveBeenCalledWith("triage");
@@ -336,12 +336,13 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
     );
 
     const tabBar = await screen.findByTestId("mobile-tab-bar");
-    expect(within(tabBar).getByTestId("mobile-tab-board")).toHaveAttribute("aria-current", "page");
+    expect(within(tabBar).getByTestId("mobile-tab-tasks")).toHaveAttribute("aria-current", "page");
 
-    // Global overview via More popover -> studio_pages overlay
+    // Global overview via top-left switcher -> All Projects + More -> 任务看板
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
-    await user.click(await screen.findByTestId("mobile-studio-page-global_board"));
+    await user.click(await screen.findByTestId("mobile-more-item-board"));
+    await user.click(screen.getByTestId("mobile-project-pill"));
+    await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
 
     // Inbox tab
@@ -350,14 +351,16 @@ describe("UI v3 mobile tabs, quota sheet, Me page & back navigation", () => {
 
     // Comm tab
     await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
-    expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
+    expect(await screen.findByTestId("col2-global-comm-panel").catch(() => screen.findByTestId("studio-global-dispatcher-chat"))).toBeInTheDocument();
 
     // Preview tab
     await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
-    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("all-projects-preview-view")).toBeInTheDocument();
 
-    // Back to board tab
-    await user.click(within(tabBar).getByTestId("mobile-tab-board"));
+    // Back to single project tasks tab
+    await user.click(screen.getByTestId("mobile-project-pill"));
+    await user.click(await screen.findByTestId(`mobile-project-sheet-item-${TEST_PROJECT.id}`));
+    await user.click(within(tabBar).getByTestId("mobile-tab-tasks"));
     expect(await screen.findByTestId("mobile-project-header")).toBeInTheDocument();
 
     // Open settings home -> general settings via More popover

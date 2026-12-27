@@ -5,6 +5,7 @@ import { StudioIcon, type StudioIconName } from "../../icons";
 import "../../../styles/mobile-v2.css";
 
 export type MobileMoreItemId =
+  | "board"
   | "docs"
   | "reports"
   | "wiki"
@@ -34,10 +35,11 @@ interface MobileMoreMenuGroupSpec {
 const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
   {
     id: "project",
-    label: "当前项目",
+    label: "视图与项目",
     items: [
-      { id: "docs", label: "文档", icon: "book-open", requiresProject: true },
-      { id: "team", label: "团队与能力", icon: "users", requiresProject: true },
+      { id: "board", label: "任务看板", icon: "kanban" },
+      { id: "docs", label: "文档", icon: "book-open" },
+      { id: "team", label: "团队与治理", icon: "users" },
     ],
   },
   {
@@ -52,9 +54,8 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
   },
   {
     id: "global",
-    label: "全局与账户",
+    label: "账户与设置",
     items: [
-      { id: "studio_pages", label: "全部项目与工作室", icon: "grid-overview" },
       { id: "settings", label: "设置与模型矩阵", icon: "settings" },
     ],
   },
@@ -70,10 +71,11 @@ export interface MobileMorePopoverProps {
 }
 
 /**
- * Unified UI v3 / 3+1 移动端「更多」3 分组锚定浮层菜单（8 行精简版，宽 224px）：
- * ① 当前项目（文档 / 团队与能力）
+ * Unified UI v3 / v8 移动端「更多」3 分组锚定浮层菜单（8 行精简版，宽 224px）：
+ * ① 视图与项目（任务看板 / 文档 / 团队与治理）
  * ② 工具（内置浏览器［无 desktopOnly 限制］ / 执行轨迹与队列 / 连接器 / 通知中心［仅 6px 未读圆点］）
- * ③ 全局与账户（全部项目与工作室 / 设置与模型矩阵）
+ * ③ 账户与设置（设置与模型矩阵）
+ * 作用域统一由顶部项目切换器切换「全部项目」。
  */
 export function MobileMorePopover({
   open,

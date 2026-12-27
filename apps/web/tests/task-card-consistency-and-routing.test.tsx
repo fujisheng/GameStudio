@@ -976,8 +976,9 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       expect(screen.queryByTestId("capsule-job-chip-tkt-release")).toBeNull();
 
       // Surface 3: StudioGlobalDispatcherChatView
-      await user.click(screen.getByTestId("v1-nav-all-projects"));
-      await user.click(await screen.findByTestId("col2-studio-tool-global_chat"));
+      await user.click(screen.getByTestId("project-switcher-trigger"));
+      await user.click(await screen.findByTestId("project-switcher-all-projects"));
+      await user.click(screen.getByTestId("rail-nav-comm"));
       const globalChat = await screen.findByTestId(
         "studio-global-dispatcher-chat",
       );
@@ -1006,7 +1007,9 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
 
       // Surface 6: ExecutionInspectorDrawer global queue
-      await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(screen.getByTestId("project-switcher-trigger"));
+      await user.click(await screen.findByTestId("project-switcher-all-projects"));
+      await user.click(screen.getByTestId("project-view-tab-board"));
       await screen.findByTestId("global-overview-view");
       await user.click(await screen.findByTestId("global-open-queue-btn"));
       const queueDrawer = await screen.findByTestId("execution-inspector-drawer");
@@ -1038,7 +1041,9 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
 
       // Surface 4: GlobalOverviewView replaces legacy StudioGlobalBoardView on global_board in UI v3
-      await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(screen.getByTestId("project-switcher-trigger"));
+      await user.click(await screen.findByTestId("project-switcher-all-projects"));
+      await user.click(screen.getByTestId("project-view-tab-board"));
       const overview = await screen.findByTestId("global-overview-view");
       expect(within(overview).getByTestId("global-filter-tab-all")).toBeInTheDocument();
       } finally {

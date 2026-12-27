@@ -7,6 +7,10 @@ import type { Project, SubscriptionUsageSummary, User } from "@gamestudio/protoc
 import { App } from "../src/App";
 import { SubscriptionQuotaEntry } from "../src/components/SubscriptionQuotaEntry";
 import { ToastProvider } from "../src/components/ui/Toast";
+import {
+  resetAllProjectsSubViewForTests,
+  resetInboxCategoryFilterForTests,
+} from "../src/components/v3/shell/Col2DomainHost";
 import { api } from "../src/lib/api";
 import { formatSidebarFooterQuotaLabel } from "../src/lib/subscription-usage-ui";
 
@@ -384,6 +388,8 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
 
   beforeEach(() => {
     window.localStorage.clear();
+    resetAllProjectsSubViewForTests();
+    resetInboxCategoryFilterForTests();
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -406,7 +412,9 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     installTrackCMockFetch();
     renderApp();
 
-    fireEvent.click(await screen.findByTestId("v1-nav-all-projects"));
+    fireEvent.click(await screen.findByTestId("project-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
+    fireEvent.click(await screen.findByTestId("project-view-tab-board"));
     const overview = await screen.findByTestId("global-overview-view");
 
     // 48px desktop PageHeader
@@ -423,9 +431,10 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(kpis).toHaveAttribute("data-kpi-count", "4");
     expect(kpis.querySelectorAll(".gs-v3-global-kpi-card")).toHaveLength(4);
 
-    // Buried 工作室工具 dropdown removed from GlobalOverviewView header; all 9 tools live in Col 2 工作室中心
+    // Buried 工作室工具 dropdown removed from GlobalOverviewView header; all 9 tools live in Col 2 团队与治理 (All Projects)
     expect(within(overview).queryByTestId("global-studio-tools-trigger")).toBeNull();
-    const studioCol2 = await screen.findByTestId("col2-studio-panel");
+    fireEvent.click(screen.getByTestId("project-view-tab-team"));
+    const studioCol2 = await screen.findByTestId("col2-global-team-panel");
     expect(within(studioCol2).getByTestId("col2-studio-group-collab")).toBeInTheDocument();
     expect(within(studioCol2).getByTestId("col2-studio-group-platform")).toBeInTheDocument();
     expect(within(studioCol2).getByTestId("col2-studio-tool-overview")).toBeInTheDocument();
@@ -437,12 +446,17 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(within(studioCol2).getByTestId("col2-studio-tool-member_templates")).toBeInTheDocument();
     expect(within(studioCol2).getByTestId("col2-studio-tool-nodes")).toBeInTheDocument();
     expect(within(studioCol2).getByTestId("col2-studio-tool-users")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("project-view-tab-board"));
+    await screen.findByTestId("global-overview-view");
 
     // Zero cold-start RightDock popup
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Clicking 「进入沟通」 on card B enters comm without bubbling to board
-    const cardB = await within(overview).findByTestId(`project-pulse-card-${PROJECT_B.id}`);
+    const overviewAfterReturn = await screen.findByTestId("global-overview-view");
+    const cardB = await within(overviewAfterReturn).findByTestId(
+      `project-pulse-card-${PROJECT_B.id}`,
+    );
     fireEvent.click(within(cardB).getByRole("button", { name: "进入沟通" }));
     await waitFor(() => {
       const trigger = screen.getByTestId("project-switcher-trigger");
@@ -460,7 +474,9 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     fireEvent.click(screen.getByTestId("rail-expand-toggle"));
 
     // Return to global overview, click pulse card body -> sync-switches switcher and enters board
-    fireEvent.click(screen.getByTestId("v1-nav-all-projects"));
+    fireEvent.click(screen.getByTestId("project-switcher-trigger"));
+    fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
+    fireEvent.click(screen.getByTestId("project-view-tab-board"));
     const cardA = await screen.findByTestId(`project-pulse-card-${PROJECT_A.id}`);
     fireEvent.click(cardA);
     await waitFor(() => {

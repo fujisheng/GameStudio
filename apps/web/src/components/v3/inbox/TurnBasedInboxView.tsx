@@ -13,6 +13,7 @@ import {
   useSnoozedInboxIds,
   type InboxContextTarget,
   type InboxRunningJobLike,
+  type InboxScope,
   type TurnBasedInboxItem,
 } from "../../../lib/v3/inbox-sections";
 import {
@@ -21,7 +22,6 @@ import {
   restoreSnoozedInboxItem,
   scheduleInboxUndoAction,
   setInboxError,
-  setInboxScope,
   setInboxSortMode,
   setSelectedInboxItemId,
   syncInboxRemoteData,
@@ -42,8 +42,25 @@ import { StudioHelpTip } from "../../ui/StudioHelpTip";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { InlineMenu } from "../pages/PageHeader";
 import { InboxCardsView } from "../pages/InboxCardsView";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
+import {
+  Col2RestoreTrigger,
+  setInboxCategoryFilter,
+  useInboxCategoryFilter,
+  type InboxCategoryFilter,
+} from "../shell/Col2DomainHost";
 import "../../../styles/v3/inbox.css";
+
+const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{
+  id: InboxCategoryFilter;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "all", label: "全部汇报与待办", shortLabel: "全部类别" },
+  { id: "decisions", label: "待我拍板 / 确认", shortLabel: "待拍板" },
+  { id: "deliveries", label: "任务完成与新交付", shortLabel: "新交付" },
+  { id: "blockers", label: "关键阻塞与异常", shortLabel: "阻塞异常" },
+  { id: "resolved", label: "已处理", shortLabel: "已处理" },
+];
 
 export interface TurnBasedInboxViewProps {
   fromInboxAlias?: boolean;
@@ -180,6 +197,7 @@ export function TurnBasedInboxView({
   const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
   const inboxStore = useInboxCol2Store();
+  const categoryFilter = useInboxCategoryFilter();
 
   const projects = studio?.projects ?? [];
   const selectedProjectId = studio?.selectedProjectId ?? "all";
@@ -271,7 +289,16 @@ export function TurnBasedInboxView({
     void loadInboxData();
   }, [loadInboxData, orgInboxVersion, globalBoardVersion]);
 
-  const { personalInbox, runningJobs, recentReports, scope, sortMode, searchQuery, sourceFilter, selectedItemId, resolvedIds, recentResolved, pendingUndo, loading, error } = inboxStore;
+  const { personalInbox, runningJobs, recentReports, sortMode, searchQuery, sourceFilter, selectedItemId, resolvedIds, recentResolved, pendingUndo, loading, error } = inboxStore;
+
+  const effectiveScope: InboxScope =
+    v3?.isAllProjectsScope !== undefined
+      ? v3.isAllProjectsScope
+        ? "all"
+        : "current_project"
+      : selectedProjectId === "all" || !currentProjectId
+        ? "all"
+        : "current_project";
 
   const localNeedsYouItems = useMemo<NeedsYouItem[]>(() => {
     const safeDispatch = dispatchOverview ?? {
@@ -515,43 +542,68 @@ export function TurnBasedInboxView({
   );
 
   const scopedSections = useMemo(
-    () => filterTurnBasedInboxByScope(allSections, scope, currentProjectId),
-    [allSections, currentProjectId, scope],
+    () => filterTurnBasedInboxByScope(allSections, effectiveScope, currentProjectId),
+    [allSections, currentProjectId, effectiveScope],
   );
 
   const queryLower = searchQuery.trim().toLowerCase();
-  const filteredScopedSections = useMemo(
-    () => ({
-      needs_me: scopedSections.needs_me.filter((item) =>
-        matchesSearchAndSource(item, queryLower, sourceFilter),
-      ),
+  const filteredScopedSections = useMemo(() => {
+    const needsMeBase = scopedSections.needs_me.filter((item) =>
+      matchesSearchAndSource(item, queryLower, sourceFilter),
+    );
+    const waitingBase = scopedSections.waiting.filter((item) =>
+      matchesSearchAndSource(item, queryLower, sourceFilter),
+    );
+    return {
+      needs_me:
+        categoryFilter === "blockers"
+          ? needsMeBase.filter(
+              (item) => item.sourceKind === "blocker" || item.sourceKind === "gate",
+            )
+          : needsMeBase,
       working: scopedSections.working.filter((item) =>
         matchesSearchAndSource(item, queryLower, sourceFilter),
       ),
       updates: scopedSections.updates.filter((item) =>
         matchesSearchAndSource(item, queryLower, sourceFilter),
       ),
-      waiting: scopedSections.waiting.filter((item) =>
-        matchesSearchAndSource(item, queryLower, sourceFilter),
-      ),
-    }),
-    [queryLower, scopedSections, sourceFilter],
-  );
+      waiting:
+        categoryFilter === "blockers"
+          ? waitingBase.filter((item) => !item.isSnoozed)
+          : waitingBase,
+    };
+  }, [categoryFilter, queryLower, scopedSections, sourceFilter]);
+
+  const scopedRecentResolved = useMemo(() => {
+    if (effectiveScope === "current_project" && currentProject?.name) {
+      return recentResolved.filter((entry) => entry.projectName === currentProject.name);
+    }
+    return recentResolved;
+  }, [currentProject?.name, effectiveScope, recentResolved]);
+
+  const showNeedsMe =
+    categoryFilter === "all" || categoryFilter === "decisions" || categoryFilter === "blockers";
+  const showWorking = categoryFilter === "all";
+  const showUpdates = categoryFilter === "all" || categoryFilter === "deliveries";
+  const showWaiting = categoryFilter === "all" || categoryFilter === "blockers";
+  const showRecent =
+    categoryFilter === "resolved" || (categoryFilter === "all" && scopedRecentResolved.length > 0);
 
   const scopedCounts = useMemo(
     () => countTurnBasedInbox(filteredScopedSections),
     [filteredScopedSections],
   );
   const totalScoped =
-    scopedCounts.needsMe +
-    scopedCounts.working +
-    scopedCounts.updates +
-    scopedCounts.waiting;
+    (showNeedsMe ? scopedCounts.needsMe : 0) +
+    (showWorking ? scopedCounts.working : 0) +
+    (showUpdates ? scopedCounts.updates : 0) +
+    (showWaiting ? scopedCounts.waiting : 0) +
+    (categoryFilter === "resolved" ? scopedRecentResolved.length : 0);
 
   const richProjectFilter =
-    scope === "current_project" ? (currentProjectId ?? "all") : "all";
+    effectiveScope === "current_project" ? (currentProjectId ?? "all") : "all";
   const hasRichGateOrBlockerCards = useMemo(() => {
-    if (!studio) return false;
+    if (!studio || !showNeedsMe) return false;
     const snoozedSet = new Set(snoozedIds);
     const matchesScope = (pid: string | null | undefined) =>
       richProjectFilter === "all" || pid === richProjectFilter;
@@ -562,7 +614,7 @@ export function TurnBasedInboxView({
       (b) => matchesScope(b.projectId) && !snoozedSet.has(`blocker:${b.id}`),
     );
     return hasGate || hasBlocker;
-  }, [inbox?.blockers, inbox?.gates, richProjectFilter, snoozedIds, studio]);
+  }, [inbox?.blockers, inbox?.gates, richProjectFilter, showNeedsMe, snoozedIds, studio]);
 
   const visibleNeedsMeItems = useMemo(
     () =>
@@ -667,7 +719,7 @@ export function TurnBasedInboxView({
     if (typeof api.markAllOrgDeliveriesRead !== "function") return;
     try {
       await api.markAllOrgDeliveriesRead(
-        scope === "current_project" ? (currentProjectId ?? undefined) : undefined,
+        effectiveScope === "current_project" ? (currentProjectId ?? undefined) : undefined,
       );
       await Promise.allSettled([loadInboxData(), v3?.refreshOrgInbox?.()]);
     } catch (err) {
@@ -685,11 +737,13 @@ export function TurnBasedInboxView({
   };
 
   const scopeLabel =
-    scope === "all"
+    effectiveScope === "all"
       ? "全部项目"
       : currentProject
-        ? `仅${currentProject.name}`
-        : "仅当前项目";
+        ? currentProject.name
+        : "当前项目";
+  const activeCategoryShortLabel =
+    INBOX_CATEGORY_OPTIONS.find((opt) => opt.id === categoryFilter)?.shortLabel ?? "全部类别";
 
   const renderUndoToast = () =>
     pendingUndo ? (
@@ -842,6 +896,51 @@ export function TurnBasedInboxView({
                   </dd>
                 </div>
               </dl>
+              <div
+                data-testid="inbox-detail-references"
+                className="mt-3.5 flex flex-wrap items-center gap-1.5 pt-3 gs-hairline-t"
+              >
+                <span className="mr-1 text-[11px] text-[var(--muted-foreground)]">
+                  关联引用
+                </span>
+                <button
+                  type="button"
+                  data-testid="inbox-detail-ref-context"
+                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
+                  className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                >
+                  <StudioIcon name="external-link" size="xs" />
+                  <span>
+                    {selectedItem.contextTarget.kind === "task_report"
+                      ? "打开完整报告"
+                      : selectedItem.contextTarget.kind === "worker_session"
+                        ? "打开执行会话"
+                        : "打开关联上下文"}
+                  </span>
+                </button>
+                {selectedItem.diffTarget ? (
+                  <button
+                    type="button"
+                    data-testid="inbox-detail-ref-diff"
+                    onClick={() => handleOpenContext(selectedItem.diffTarget!)}
+                    className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  >
+                    <StudioIcon name="file-diff" size="xs" />
+                    <span>代码 Diff</span>
+                  </button>
+                ) : null}
+                {selectedItem.previewTarget ? (
+                  <button
+                    type="button"
+                    data-testid="inbox-detail-ref-preview"
+                    onClick={() => handleOpenContext(selectedItem.previewTarget!)}
+                    className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  >
+                    <StudioIcon name="gamepad" size="xs" />
+                    <span>伴随预览</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {isNeedsMe ? (
@@ -1005,6 +1104,12 @@ export function TurnBasedInboxView({
         <div className="gs-v2-inbox-header-left">
           <Col2RestoreTrigger slotMode="inline" />
           <h1>收件箱</h1>
+          <span
+            data-testid="inbox-scope-label"
+            className="hidden shrink-0 text-[12px] text-[var(--muted-foreground)] sm:inline"
+          >
+            · {scopeLabel}
+          </span>
           {fromInboxAlias ? (
             <span
               data-testid="inbox-alias-note"
@@ -1019,24 +1124,18 @@ export function TurnBasedInboxView({
             trigger={(tp) => (
               <FilterTrigger
                 {...tp}
-                label={`${scopeLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`}
-                active={false}
+                label={`${activeCategoryShortLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`}
+                active={categoryFilter !== "all"}
                 testId="inbox-filter-trigger"
               />
             )}
             items={[
-              {
-                id: "scope-all",
-                label: scope === "all" ? "✓ 全部项目" : "全部项目",
-                testId: "inbox-scope-all",
-                onSelect: () => setInboxScope("all"),
-              },
-              {
-                id: "scope-current",
-                label: scope === "current_project" ? "✓ 仅当前项目" : "仅当前项目",
-                testId: "inbox-scope-current",
-                onSelect: () => setInboxScope("current_project"),
-              },
+              ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
+                id: `cat-${opt.id}`,
+                label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
+                testId: `inbox-category-${opt.id}`,
+                onSelect: () => setInboxCategoryFilter(opt.id),
+              })),
               {
                 id: "sort-newest",
                 label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
@@ -1090,24 +1189,28 @@ export function TurnBasedInboxView({
             >
               <StudioIcon name="check-circle" size="md" tone="muted" />
               <div className="text-[14px] font-semibold text-[var(--foreground)]">
-                {scope === "current_project" && !currentProjectId
+                {effectiveScope === "current_project" && !currentProjectId
                   ? "请先选择项目"
-                  : scope === "current_project" && currentProject
+                  : effectiveScope === "current_project" && currentProject
                     ? `${currentProject.name} 暂无待办`
-                    : "待办已全部处理"}
+                    : categoryFilter === "resolved"
+                      ? "暂无已处理事项"
+                      : "待办已全部处理"}
               </div>
               <p className="m-0 max-w-[360px] text-[12px] leading-[18px] text-[var(--muted-foreground)]">
-                {scope === "current_project" && !currentProjectId
-                  ? "在左侧切换项目，或切换至「全部项目」查看跨项目待办"
-                  : scope === "current_project" && allSections.needs_me.length > 0
+                {effectiveScope === "current_project" && !currentProjectId
+                  ? "在左上角切换项目，或选择「全部项目」查看跨项目待办"
+                  : effectiveScope === "current_project" && allSections.needs_me.length > 0
                     ? `其余项目仍有 ${allSections.needs_me.length} 项待拍板`
-                    : "当前范围内没有待办或运行中事项"}
+                    : "当前范围内没有符合筛选条件的汇报或待办"}
               </p>
-              {scope === "current_project" && allSections.needs_me.length > 0 ? (
+              {effectiveScope === "current_project" &&
+              allSections.needs_me.length > 0 &&
+              v3?.selectAllProjectsScope ? (
                 <button
                   type="button"
                   data-testid="inbox-empty-view-all-btn"
-                  onClick={() => setInboxScope("all")}
+                  onClick={() => v3.selectAllProjectsScope()}
                   className="gs-v2-ib-btn gs-v2-ib-btn-pri mt-1 h-[30px] px-3.5 text-[12px]"
                 >
                   查看全部项目
@@ -1117,11 +1220,12 @@ export function TurnBasedInboxView({
           ) : (
             <>
           {/* Section 1: 轮到你 */}
+          {showNeedsMe ? (
           <section data-testid="inbox-section-needs-me" aria-label="轮到你">
             <div className="gs-v2-ib-sec-head">
               <span className="gs-v2-ib-sec-title">
                 <span className="gs-v2-ib-dot gs-v2-ib-dot-warn" aria-hidden="true" />
-                <span>轮到你</span>
+                <span>{categoryFilter === "blockers" ? "关键阻塞与门禁" : "轮到你"}</span>
                 <span className="tabular-nums" data-testid="inbox-count-needs-me">
                   {scopedCounts.needsMe}
                 </span>
@@ -1352,8 +1456,10 @@ export function TurnBasedInboxView({
               })
             )}
           </section>
+          ) : null}
 
           {/* Section 2: 推进中 */}
+          {showWorking ? (
           <section data-testid="inbox-section-working" aria-label="推进中">
             <div className="gs-v2-ib-sec-head">
               <span className="gs-v2-ib-sec-title">
@@ -1400,8 +1506,10 @@ export function TurnBasedInboxView({
               )}
             </div>
           </section>
+          ) : null}
 
           {/* Section 3: 新交付 */}
+          {showUpdates ? (
           <section data-testid="inbox-section-updates" aria-label="新交付">
             <div className="gs-v2-ib-sec-head">
               <span className="gs-v2-ib-sec-title">
@@ -1476,13 +1584,15 @@ export function TurnBasedInboxView({
               )}
             </div>
           </section>
+          ) : null}
 
           {/* Section 4: 稍后 */}
+          {showWaiting ? (
           <section data-testid="inbox-section-waiting" aria-label="稍后">
             <div className="gs-v2-ib-sec-head">
               <span className="gs-v2-ib-sec-title">
                 <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
-                <span>稍后</span>
+                <span>{categoryFilter === "blockers" ? "阻塞等待" : "稍后"}</span>
                 <span className="tabular-nums" data-testid="inbox-count-waiting">
                   {scopedCounts.waiting}
                 </span>
@@ -1536,31 +1646,36 @@ export function TurnBasedInboxView({
               )}
             </div>
           </section>
+          ) : null}
             </>
           )}
 
-          {recentResolved.length > 0 ? (
-            <section data-testid="triage-recent-resolved" aria-label="最近已处理">
+          {showRecent ? (
+            <section data-testid="triage-recent-resolved" aria-label="已处理">
               <div className="gs-v2-ib-sec-head">
                 <span className="gs-v2-ib-sec-title">
                   <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
-                  <span>最近已处理</span>
-                  <span className="tabular-nums">{recentResolved.length}</span>
+                  <span>已处理</span>
+                  <span className="tabular-nums">{scopedRecentResolved.length}</span>
                 </span>
               </div>
               <div className="gs-v2-ib-list-box">
-                {recentResolved.map((entry) => (
-                  <div key={entry.id} className="gs-v2-ib-row">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {entry.title}
-                      </div>
-                      <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {entry.projectName} · {entry.label}
+                {scopedRecentResolved.length === 0 ? (
+                  <div className="gs-v2-ib-empty">暂无已处理事项</div>
+                ) : (
+                  scopedRecentResolved.map((entry) => (
+                    <div key={entry.id} className="gs-v2-ib-row">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {entry.title}
+                        </div>
+                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {entry.projectName} · {entry.label}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </section>
           ) : null}

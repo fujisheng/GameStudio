@@ -46,6 +46,7 @@ import {
   ProjectSwitcherPopover,
   getProjectBadgeToneClass,
 } from "./ProjectSwitcherPopover";
+import { resolveRailDomain, useAllProjectsSubView } from "./Col2DomainHost";
 
 export function getProjectMonogram(project: Pick<Project, "name" | "slug">): string {
   const name = project.name.trim() || project.slug.trim() || "G";
@@ -124,9 +125,9 @@ interface CoreDomainItemSpec {
 
 /**
  * 3+1 Col 1 Primary Icon Rail (52px default rail ↔ 180px compact text rail).
- * - Zone A: Project Switcher squircle emblem (6px amber dot for other-project pending) + ⌘K search.
- * - Zone B: Strictly 6 core project domains (inbox [sole numeric badge], comm, work, docs, team, preview [C1]).
- * - Zone C (mt-auto): browser, trace/queue, studio center, notifications (6px dot ONLY), settings (Col 1 pinned),
+ * - Zone A: Unified Scope Switcher squircle emblem (All Projects / Single Project) + ⌘K search.
+ * - Zone B: Locked 7 core domains (inbox [sole numeric badge], comm, tasks, board, docs, team, preview [C1]).
+ * - Zone C (mt-auto): browser, trace/queue, notifications (6px dot ONLY), settings (Col 1 pinned),
  *   expand/collapse text rail toggle, Owner avatar popover (quota, theme toggle, security, restart/reload/logout).
  * - Zero left accent bars: active state uses soft neutral --sidebar-accent squircle only.
  */
@@ -170,6 +171,7 @@ export function PrimaryIconRail({
 }: PrimaryIconRailProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const allProjectsSubView = useAllProjectsSubView();
   const notificationsStore = useNotificationsStore();
   const utilityBadges = usePluginUtilityBadges();
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -268,6 +270,9 @@ export function PrimaryIconRail({
 
   const activeDomain: ActiveDomainV5 =
     v3?.activeDomain ?? deriveActiveDomain(activeTab, projectViewMode);
+  const isAllScope = Boolean(v3?.isAllProjectsScope) || activeDomain === "studio";
+  const effectiveRailDomain = resolveRailDomain(activeDomain, activeTab);
+  const showOtherProjectPending = !isAllScope && hasOtherProjectPending;
 
   const col1Mode = studio?.col1Mode ?? "rail";
   const isExpanded = col1Mode === "expanded";
@@ -332,6 +337,68 @@ export function PrimaryIconRail({
   const handleSelectDomain = useCallback(
     (domain: ActiveDomainV5) => {
       if (!studio) return;
+      if (isAllScope) {
+        if (!v3?.isAllProjectsScope) {
+          v3?.selectAllProjectsScope?.();
+        }
+        if (domain === "inbox") {
+          studio.setActiveTab("triage", { navigationMode: "peer" });
+          return;
+        }
+        if (domain === "settings") {
+          studio.openSettings(studio.settingsSection || "general");
+          return;
+        }
+        if (domain === "comm") {
+          const commTab =
+            allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
+          studio.setActiveTab(commTab, { navigationMode: "peer" });
+          return;
+        }
+        if (domain === "tasks") {
+          if (v3?.enterProjectTasks && sidebarProjectId) {
+            v3.enterProjectTasks(sidebarProjectId, { navigationMode: "peer" });
+          } else {
+            v3?.setActiveDomain("tasks", { projectId: sidebarProjectId ?? undefined });
+          }
+          return;
+        }
+        if (domain === "board") {
+          const boardTab =
+            allProjectsSubView.board === "workflows"
+              ? "workflows"
+              : allProjectsSubView.board === "studio"
+                ? "studio"
+                : "global_board";
+          studio.setActiveTab(boardTab, { navigationMode: "peer" });
+          studio.setCol2Open?.(true);
+          return;
+        }
+        if (domain === "team") {
+          const teamTab =
+            allProjectsSubView.team === "capabilities" ||
+            allProjectsSubView.team === "nodes" ||
+            allProjectsSubView.team === "users" ||
+            allProjectsSubView.team === "member_templates"
+              ? allProjectsSubView.team
+              : "member_templates";
+          studio.setActiveTab(teamTab, { navigationMode: "peer" });
+          return;
+        }
+        v3?.setActiveDomain(domain, { projectId: sidebarProjectId ?? undefined });
+        return;
+      }
+      if (domain === "tasks" && v3?.enterProjectTasks && sidebarProjectId) {
+        v3.enterProjectTasks(sidebarProjectId, { navigationMode: "peer" });
+        return;
+      }
+      if (domain === "board" && v3?.enterProjectBoard && sidebarProjectId) {
+        v3.enterProjectBoard(sidebarProjectId, {
+          navigationMode: "peer",
+          autoCollapseCol2: true,
+        });
+        return;
+      }
       if (v3?.setActiveDomain) {
         v3.setActiveDomain(domain, { projectId: sidebarProjectId ?? undefined });
         return;
@@ -340,8 +407,10 @@ export function PrimaryIconRail({
         studio.setActiveTab("triage", { navigationMode: "peer" });
       } else if (domain === "comm" && sidebarProjectId) {
         studio.openProjectView(sidebarProjectId, "comm", { navigationMode: "peer" });
-      } else if (domain === "work" && sidebarProjectId) {
+      } else if ((domain === "work" || domain === "tasks") && sidebarProjectId) {
         studio.markProjectSubviewSeen?.(sidebarProjectId, "reports");
+        studio.openProjectView(sidebarProjectId, "board", { navigationMode: "peer" });
+      } else if (domain === "board" && sidebarProjectId) {
         studio.openProjectView(sidebarProjectId, "overview", { navigationMode: "peer" });
       } else if (domain === "docs" && sidebarProjectId) {
         studio.openProjectView(sidebarProjectId, "knowledge", { navigationMode: "peer" });
@@ -356,19 +425,60 @@ export function PrimaryIconRail({
         studio.openSettings(studio.settingsSection || "general");
       }
     },
-    [sidebarProjectId, studio, v3],
+    [allProjectsSubView.board, allProjectsSubView.comm, allProjectsSubView.team, isAllScope, sidebarProjectId, studio, v3],
   );
+
+  const handleSelectAllProjectsScope = useCallback(() => {
+    setSwitcherOpen(false);
+    v3?.selectAllProjectsScope?.();
+    if (effectiveRailDomain === "board") {
+      const boardTab =
+        allProjectsSubView.board === "workflows"
+          ? "workflows"
+          : allProjectsSubView.board === "studio"
+            ? "studio"
+            : "global_board";
+      studio?.setActiveTab(boardTab, { navigationMode: "peer" });
+      studio?.setCol2Open?.(true);
+    } else if (effectiveRailDomain === "comm") {
+      const commTab =
+        allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
+      studio?.setActiveTab(commTab, { navigationMode: "peer" });
+    } else if (effectiveRailDomain === "team") {
+      const teamTab =
+        allProjectsSubView.team === "capabilities" ||
+        allProjectsSubView.team === "nodes" ||
+        allProjectsSubView.team === "users" ||
+        allProjectsSubView.team === "member_templates"
+          ? allProjectsSubView.team
+          : "member_templates";
+      studio?.setActiveTab(teamTab, { navigationMode: "peer" });
+    }
+  }, [allProjectsSubView.board, allProjectsSubView.comm, allProjectsSubView.team, effectiveRailDomain, studio, v3]);
 
   const handleSelectProject = useCallback(
     (projectId: string) => {
       setSwitcherOpen(false);
-      if (v3?.switchProjectPreservingView) {
+      if (activeDomain === "studio") {
+        v3?.selectSingleProjectScope?.(projectId);
+        if (effectiveRailDomain === "comm") {
+          v3?.enterProjectComm?.(projectId, { navigationMode: "peer" });
+        } else if (effectiveRailDomain === "team") {
+          studio?.openProjectView(projectId, "team", { navigationMode: "peer" });
+        } else {
+          v3?.enterProjectBoard?.(projectId, { navigationMode: "peer" });
+        }
+        return;
+      }
+      if (v3?.selectSingleProjectScope) {
+        v3.selectSingleProjectScope(projectId);
+      } else if (v3?.switchProjectPreservingView) {
         v3.switchProjectPreservingView(projectId);
       } else {
         studio?.openProjectView(projectId, "overview", { navigationMode: "peer" });
       }
     },
-    [studio, v3],
+    [activeDomain, effectiveRailDomain, studio, v3],
   );
 
   const handleOpenProjectSettingsInProject = useCallback(
@@ -406,7 +516,7 @@ export function PrimaryIconRail({
       studio.closeRightDock();
       return;
     }
-    if (activeDomain === "studio") {
+    if (isAllScope) {
       studio.openRightDockPane({
         kind: "global_queue",
         payload: {},
@@ -475,21 +585,29 @@ export function PrimaryIconRail({
       unread: commUnread,
     },
     {
-      domain: "work",
-      label: "工作",
-      tooltip: "工作",
+      domain: "tasks",
+      label: "任务",
+      tooltip: "任务",
       shortcutKey: "3",
-      icon: "kanban",
-      testId: "project-view-tab-board",
+      icon: "clipboard-check",
+      testId: "rail-nav-tasks",
       dotTone: workUnread ? "brand" : null,
       dotTestId: "project-view-unread-overview",
       unread: workUnread,
     },
     {
+      domain: "board",
+      label: "看板",
+      tooltip: "看板",
+      shortcutKey: "4",
+      icon: "kanban",
+      testId: "project-view-tab-board",
+    },
+    {
       domain: "docs",
       label: "文档",
       tooltip: "文档",
-      shortcutKey: "4",
+      shortcutKey: "5",
       icon: "book-open",
       testId: "rail-nav-docs",
       dotTone: docsUnread ? "brand" : null,
@@ -499,8 +617,8 @@ export function PrimaryIconRail({
     {
       domain: "team",
       label: "团队",
-      tooltip: "团队与能力",
-      shortcutKey: "5",
+      tooltip: "团队与治理",
+      shortcutKey: "6",
       icon: "users",
       testId: "project-view-tab-team",
       dotTone: pendingProposalsCount > 0 ? "warning" : teamUnread ? "brand" : null,
@@ -511,7 +629,7 @@ export function PrimaryIconRail({
       domain: "preview",
       label: "预览",
       tooltip: "游戏预览",
-      shortcutKey: "6",
+      shortcutKey: "7",
       icon: "gamepad",
       testId: "v1-nav-preview",
       dotTone: previewLive ? "success" : null,
@@ -852,21 +970,32 @@ export function PrimaryIconRail({
       >
         <div className={isExpanded ? "w-full relative" : "relative"}>
           {renderRailTooltip(
-            sidebarProject ? `切换项目（${sidebarProject.name}）` : "选择或新建项目",
+            isAllScope
+              ? "全部项目（点击切换作用域）"
+              : sidebarProject
+                ? `切换项目（${sidebarProject.name}）`
+                : "选择或新建项目",
             formatModKey("P"),
             <button
               ref={switcherTriggerRef}
               type="button"
               data-testid="project-switcher-trigger"
+              data-scope={isAllScope ? "all" : "project"}
               aria-haspopup="menu"
               aria-expanded={switcherOpen}
               aria-label={
-                sidebarProject ? `切换项目：${sidebarProject.name}` : "选择或新建项目"
+                isAllScope
+                  ? "切换项目：全部项目"
+                  : sidebarProject
+                    ? `切换项目：${sidebarProject.name}`
+                    : "选择或新建项目"
               }
               title={
-                sidebarProject
-                  ? `切换项目：${sidebarProject.name} (${formatModKey("P")})`
-                  : `选择或新建项目 (${formatModKey("P")})`
+                isAllScope
+                  ? `切换项目：全部项目 (${formatModKey("P")})`
+                  : sidebarProject
+                    ? `切换项目：${sidebarProject.name} (${formatModKey("P")})`
+                    : `选择或新建项目 (${formatModKey("P")})`
               }
               onClick={() => setSwitcherOpen((prev) => !prev)}
               className={`gs-v5-rail-btn ${
@@ -875,19 +1004,29 @@ export function PrimaryIconRail({
                   : "h-[34px] w-[34px] justify-center"
               }`}
             >
-              <span
-                aria-hidden="true"
-                data-initial={sidebarProject ? getProjectMonogram(sidebarProject) : "GS"}
-                className={`gs-v2-proj-badge shrink-0 !h-[26px] !w-[26px] !text-[11px] !rounded-[7px] ${
-                  sidebarProject
-                    ? getProjectBadgeToneClass(sidebarProject.id)
-                    : "gs-v2-proj-badge-brand"
-                }`}
-              />
+              {isAllScope ? (
+                <span
+                  aria-hidden="true"
+                  data-scope="all"
+                  className="gs-v2-proj-badge gs-v2-proj-badge-brand shrink-0 !h-[26px] !w-[26px] !rounded-[7px]"
+                >
+                  <StudioIcon name="layers" size="sm" />
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  data-initial={sidebarProject ? getProjectMonogram(sidebarProject) : "GS"}
+                  className={`gs-v2-proj-badge shrink-0 !h-[26px] !w-[26px] !text-[11px] !rounded-[7px] ${
+                    sidebarProject
+                      ? getProjectBadgeToneClass(sidebarProject.id)
+                      : "gs-v2-proj-badge-brand"
+                  }`}
+                />
+              )}
               {isExpanded ? (
                 <>
                   <span className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold text-[var(--foreground)]">
-                    {sidebarProject?.name ?? "暂无项目"}
+                    {isAllScope ? "全部项目" : (sidebarProject?.name ?? "暂无项目")}
                   </span>
                   <StudioIcon
                     name="chevrons-up-down"
@@ -896,7 +1035,7 @@ export function PrimaryIconRail({
                   />
                 </>
               ) : null}
-              {hasOtherProjectPending ? (
+              {showOtherProjectPending ? (
                 <span
                   data-testid="project-switcher-other-pending-dot"
                   data-dot-tone="warning"
@@ -940,7 +1079,7 @@ export function PrimaryIconRail({
 
       <div className={`gs-v5-rail-sep ${isExpanded ? "mx-3 w-auto" : "mx-auto"}`} aria-hidden="true" />
 
-      {/* Zone B: Strictly 6 Core Project Domains */}
+      {/* Zone B: Locked 7 Core Project Domains */}
       <nav
         data-testid="primary-rail-zone-b"
         aria-label="核心项目域"
@@ -949,10 +1088,7 @@ export function PrimaryIconRail({
         }`}
       >
         {coreDomains.map((item) => {
-          const active =
-            activeDomain === item.domain ||
-            (item.domain === "work" &&
-              (activeDomain === "tasks" || activeDomain === "board"));
+          const active = effectiveRailDomain === item.domain;
           const shortcut = formatModKey(item.shortcutKey);
           const showBadge =
             item.domain === "inbox" && (item.badgeCount ?? 0) > 0;
@@ -1116,38 +1252,6 @@ export function PrimaryIconRail({
         )}
 
         {renderRailTooltip(
-          "工作室中心",
-          formatModKey("0"),
-          <button
-            type="button"
-            data-testid="v1-nav-all-projects"
-            data-rail-domain="studio"
-            data-active={activeDomain === "studio" ? "true" : "false"}
-            aria-current={activeDomain === "studio" ? "page" : undefined}
-            aria-label={`工作室中心 (${formatModKey("0")})`}
-            title={`工作室中心 (${formatModKey("0")})`}
-            onClick={() => handleSelectDomain("studio")}
-            className={`gs-v5-rail-btn ${
-              isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[30px]"
-                : "h-[32px] w-[32px] justify-center"
-            }`}
-          >
-            <StudioIcon
-              name="grid-overview"
-              size="md"
-              strokeWidth={activeDomain === "studio" ? 1.85 : 1.65}
-              className="shrink-0"
-            />
-            {isExpanded ? (
-              <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                工作室中心
-              </span>
-            ) : null}
-          </button>,
-        )}
-
-        {renderRailTooltip(
           "通知中心",
           formatNotificationsShortcut(),
           <button
@@ -1304,8 +1408,10 @@ export function PrimaryIconRail({
         pinnedProjectIds={v3?.pinnedProjectIds ?? []}
         attentionById={attentionById}
         runningCountById={runningCountById}
+        isAllProjectsScope={isAllScope}
+        onSelectAllProjectsScope={handleSelectAllProjectsScope}
         onSelectProject={handleSelectProject}
-        onOpenAllProjects={() => handleSelectDomain("studio")}
+        onOpenAllProjects={handleSelectAllProjectsScope}
         onOpenProjectSettings={handleOpenProjectSettingsInProject}
         onCreateProject={() => openCreateProjectModal("idea")}
         onClose={() => setSwitcherOpen(false)}

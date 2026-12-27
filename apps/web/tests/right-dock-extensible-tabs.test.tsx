@@ -1579,7 +1579,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
 
       // 6. Switch center view & project -> tabs persist in memory!
       const tabCountBefore = within(drawer).getAllByRole("tab").length;
-      await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(screen.getByTestId("project-switcher-trigger"));
+      await user.click(await screen.findByTestId("project-switcher-all-projects"));
+      await user.click(screen.getByTestId("project-view-tab-board"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       expect(within(screen.getByTestId("execution-inspector-drawer")).getAllByRole("tab")).toHaveLength(
         tabCountBefore,

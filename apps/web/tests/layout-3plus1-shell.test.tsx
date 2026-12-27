@@ -14,6 +14,10 @@ import { App } from "../src/App";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { STUDIO_ICON_REGISTRY } from "../src/components/icons";
 import { getProjectMonogram } from "../src/components/v3/shell/PrimaryIconRail";
+import {
+  resetAllProjectsSubViewForTests,
+  resetInboxCategoryFilterForTests,
+} from "../src/components/v3/shell/Col2DomainHost";
 import { ContextualMasterListShell } from "../src/components/v3/shell/ContextualMasterListShell";
 import {
   ensureBuiltinRightDockPanesRegistered,
@@ -341,6 +345,7 @@ function installFetch(options?: { pendingOnProjectB?: boolean }) {
       roles: [],
       members: [],
       templates: [],
+      archetypes: [],
       runs: [],
       discussions: [],
       users: [],
@@ -667,6 +672,8 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
 
   beforeEach(() => {
     window.localStorage.clear();
+    resetAllProjectsSubViewForTests();
+    resetInboxCategoryFilterForTests();
     delete document.documentElement.dataset.desktopShell;
     delete document.documentElement.dataset.desktopPlatform;
     delete (window as unknown as Record<string, unknown>).gsDesktop;
@@ -689,7 +696,7 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     vi.restoreAllMocks();
   });
 
-  it("renders 6-domain rail with sole numeric badge, pins Col 1 in settings, enforces C1 preview, switches all 8 Col 2 slots, and toggles Col 2/Col 1 via shortcuts", async () => {
+  it("renders 7-domain rail with sole numeric badge, top-left All Projects scope switcher preserving activeDomain, pins Col 1 in settings, enforces C1 preview, and toggles Col 2/Col 1 via shortcuts", async () => {
     window.localStorage.setItem("gamestudio_selected_project_id", PROJECT_A.id);
     installFetch({ pendingOnProjectB: true });
     const user = userEvent.setup();
@@ -701,7 +708,19 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
 
     const rail = await screen.findByTestId("primary-icon-rail");
     const zoneB = within(rail).getByTestId("primary-rail-zone-b");
-    expect(zoneB.querySelectorAll("button[data-rail-domain]")).toHaveLength(6);
+    const zoneBButtons = Array.from(zoneB.querySelectorAll("button[data-rail-domain]"));
+    expect(zoneBButtons).toHaveLength(7);
+    expect(zoneBButtons.map((b) => b.getAttribute("data-rail-domain"))).toEqual([
+      "inbox",
+      "comm",
+      "tasks",
+      "board",
+      "docs",
+      "team",
+      "preview",
+    ]);
+    // Zone C has NO duplicate studio center / all-projects button
+    expect(within(rail).queryByTestId("v1-nav-all-projects")).toBeNull();
 
     // Sole numeric badge on Inbox; bell dot stays off when only needsYou items exist (no real notifications)
     await waitFor(() => {
@@ -711,7 +730,7 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     expect(within(rail).getByTestId("v1-footer-notifications-btn").textContent?.trim()).toBe("");
     expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
 
-    // Switch through all 8 Col 2 domain slots
+    // Switch through all 7 single-project domains
     expect(await screen.findByTestId("col2-work-panel")).toBeInTheDocument();
 
     await user.click(within(rail).getByTestId("v1-nav-inbox"));
@@ -719,6 +738,9 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
 
     await user.click(within(rail).getByTestId("rail-nav-comm"));
     expect(await screen.findByTestId("col2-chat-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("rail-nav-tasks"));
+    expect(await screen.findByTestId("col2-work-panel")).toBeInTheDocument();
 
     await user.click(within(rail).getByTestId("rail-nav-docs"));
     expect(await screen.findByTestId("col2-docs-panel")).toBeInTheDocument();
@@ -731,11 +753,47 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     expect(await screen.findByTestId("col2-preview-panel")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Studio Center exposes rescued 通用能力库
-    await user.click(within(rail).getByTestId("v1-nav-all-projects"));
-    const studioPanel = await screen.findByTestId("col2-studio-panel");
+    // Top-left switcher: All Projects option at the VERY TOP preserves activeDomain (stay on inbox)
+    await user.click(within(rail).getByTestId("v1-nav-inbox"));
+    expect(await screen.findByTestId("col2-inbox-panel")).toBeInTheDocument();
+    await user.click(within(rail).getByTestId("project-switcher-trigger"));
+    const pop = await screen.findByTestId("project-switcher-popover");
+    const firstMenuItem = pop.querySelector('.gs-v2-switcher-list [role="menuitem"]');
+    expect(firstMenuItem).toHaveAttribute("data-testid", "project-switcher-all-projects");
+    await user.click(within(pop).getByTestId("project-switcher-all-projects"));
+    expect(await screen.findByTestId("col2-inbox-panel")).toBeInTheDocument();
+    expect(within(rail).getByTestId("project-switcher-trigger")).toHaveAttribute(
+      "data-scope",
+      "all",
+    );
+
+    // All Projects responds across board (GlobalOverview + workflows/studio), tasks, docs, preview, comm, and team (all 9 tools incl. 通用能力库)
+    await user.click(within(rail).getByTestId("project-view-tab-board"));
+    expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+    const globalBoardCol2 = await screen.findByTestId("col2-global-board-panel");
+    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-workflows")).toBeInTheDocument();
+    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-studio")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("rail-nav-tasks"));
+    expect(await screen.findByTestId("all-projects-tasks-view")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("rail-nav-docs"));
+    expect(await screen.findByTestId("all-projects-docs-view")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("v1-nav-preview"));
+    expect(await screen.findByTestId("all-projects-preview-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    await user.click(within(rail).getByTestId("rail-nav-comm"));
+    expect(await screen.findByTestId("col2-global-comm-panel")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("project-view-tab-team"));
+    const studioPanel = await screen.findByTestId("col2-global-team-panel");
     expect(within(studioPanel).getByTestId("col2-studio-tool-capabilities")).toHaveTextContent(
       "通用能力库",
+    );
+    expect(studioPanel.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(
+      9,
     );
 
     // Settings keeps Col 1 pinned

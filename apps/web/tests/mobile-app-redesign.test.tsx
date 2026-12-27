@@ -680,7 +680,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     expect(mobileHeader).toHaveAttribute("data-multica-v2", "true");
     expect(within(mobileHeader).queryByTestId("workspace-mode-switcher")).toBeNull();
     const pill = within(mobileHeader).getByTestId("mobile-project-pill");
-    expect(pill).toHaveTextContent("FrostTD");
+    expect(pill).toHaveTextContent("全部项目");
 
     // 4. Open Bottom-Sheet project switcher -> click FrostTD -> closes sheet & loads overview
     await user.click(pill);
@@ -692,16 +692,18 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
       expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     });
 
-    // Switching via bottom board tab keeps Multica v2 header intact
-    await user.click(within(mobileTabBar).getByTestId("mobile-tab-board"));
+    // Switching via bottom tasks tab keeps Multica v2 header intact
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-tasks"));
     const projectHeader = await screen.findByTestId("mobile-project-header");
     expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
     expect(screen.queryByTestId("workspace-mode-switcher")).toBeNull();
 
-    // 5. Return to Global Overview via Bottom-Sheet and open Settings via More popover (verify desktop ProMode stays hidden on mobile)
+    // 5. Return to Global Overview via Bottom-Sheet (preserves activeDomain; navigate to Board via More) and open Settings via More popover (verify desktop ProMode stays hidden on mobile)
     await user.click(within(projectHeader).getByTestId("mobile-project-pill"));
     const reopenedSheet = await screen.findByTestId("mobile-project-sheet");
     await user.click(within(reopenedSheet).getByTestId("mobile-project-sheet-all-projects"));
+    await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));
+    await user.click(await screen.findByTestId("mobile-more-item-board"));
     await screen.findByTestId("global-overview-view");
 
     await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));

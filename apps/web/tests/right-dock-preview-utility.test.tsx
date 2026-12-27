@@ -302,8 +302,10 @@ describe("Item 68: RightDockUtilityRail universal preview & auto-follow project 
     expect(within(reopened).queryByTestId("project-preview-iframe")).toBeNull();
     expect(within(reopened).getByTestId("preview-start-btn")).toBeInTheDocument();
 
-    // 4. Switch to global_board -> empty select-project prompt shown cleanly
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // 4. Switch to All Projects scope + Board -> empty select-project prompt shown cleanly
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     expect(await within(reopened).findByTestId("game-preview-select-project-empty")).toBeInTheDocument();
     expect(within(reopened).getByText("请选择项目进行预览")).toBeInTheDocument();
 
