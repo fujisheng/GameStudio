@@ -51,6 +51,7 @@ function getOrCreateEntry(projectId: string): ScopedProjectCacheEntry {
 }
 
 const inFlightByKey = new Map<string, Promise<void>>();
+const seqByProject = new Map<string, number>();
 
 async function fetchProjectSlice(
   projectId: string,
@@ -78,9 +79,14 @@ async function fetchProjectSlice(
 
   if (!fetchWi && !fetchDp && !fetchMem) return;
 
-  const inflightKey = `${projectId}:${fetchWi ? 1 : 0}:${fetchDp ? 1 : 0}:${fetchMem ? 1 : 0}:${opts.force ? "f" : "n"}`;
-  const existingPromise = inFlightByKey.get(inflightKey);
-  if (existingPromise) return existingPromise;
+  const inflightKey = `${projectId}:${fetchWi ? 1 : 0}:${fetchDp ? 1 : 0}:${fetchMem ? 1 : 0}:${opts.wiVer}:${opts.dpVer}:${opts.memVer}:${opts.force ? "f" : "n"}`;
+  if (!opts.force) {
+    const existingPromise = inFlightByKey.get(inflightKey);
+    if (existingPromise) return existingPromise;
+  }
+
+  const reqSeq = (seqByProject.get(projectId) ?? 0) + 1;
+  seqByProject.set(projectId, reqSeq);
 
   const promise = (async () => {
     let changed = false;
@@ -91,6 +97,7 @@ async function fetchProjectSlice(
         api
           .listWorkItems(projectId)
           .then((res) => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             const rawItems = Array.isArray(res?.items) ? res.items : [];
             cur.workItems = rawItems.map((it) =>
@@ -102,6 +109,7 @@ async function fetchProjectSlice(
             changed = true;
           })
           .catch(() => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             cur.workItemsVersion = opts.wiVer;
             cur.loadedWorkItems = true;
@@ -114,6 +122,7 @@ async function fetchProjectSlice(
         api
           .getProjectDispatch(projectId, { messageLimit: 1 })
           .then((res) => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             cur.dispatchState = res ?? null;
             const rawJobs = Array.isArray(res?.jobs) ? res.jobs : [];
@@ -126,6 +135,7 @@ async function fetchProjectSlice(
             changed = true;
           })
           .catch(() => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             cur.dispatchVersion = opts.dpVer;
             cur.loadedDispatch = true;
@@ -138,6 +148,7 @@ async function fetchProjectSlice(
         api
           .listProjectOrgMembers(projectId)
           .then((res) => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             cur.members = Array.isArray(res?.members) ? res.members : [];
             cur.membersVersion = opts.memVer;
@@ -146,6 +157,7 @@ async function fetchProjectSlice(
             changed = true;
           })
           .catch(() => {
+            if ((seqByProject.get(projectId) ?? 0) > reqSeq) return;
             const cur = getOrCreateEntry(projectId);
             cur.membersVersion = opts.memVer;
             cur.loadedMembers = true;
@@ -158,7 +170,9 @@ async function fetchProjectSlice(
       emitCacheChange();
     }
   })().finally(() => {
-    inFlightByKey.delete(inflightKey);
+    if (inFlightByKey.get(inflightKey) === promise) {
+      inFlightByKey.delete(inflightKey);
+    }
   });
 
   inFlightByKey.set(inflightKey, promise);
@@ -172,12 +186,18 @@ export function invalidateScopedWorkItemsCache(projectId?: string): void {
       entry.loadedWorkItems = false;
       entry.loadedDispatch = false;
       entry.loadedMembers = false;
+      entry.workItemsVersion = -1;
+      entry.dispatchVersion = -1;
+      entry.membersVersion = -1;
     }
   } else {
     for (const entry of projectCache.values()) {
       entry.loadedWorkItems = false;
       entry.loadedDispatch = false;
       entry.loadedMembers = false;
+      entry.workItemsVersion = -1;
+      entry.dispatchVersion = -1;
+      entry.membersVersion = -1;
     }
   }
   emitCacheChange();
@@ -186,6 +206,7 @@ export function invalidateScopedWorkItemsCache(projectId?: string): void {
 export function resetScopedWorkItemsCacheForTests(): void {
   projectCache.clear();
   inFlightByKey.clear();
+  seqByProject.clear();
   cacheRevision = 0;
 }
 

@@ -23,7 +23,8 @@ export type GlobalCommInlineTarget =
   | { kind: "discussions" }
   | { kind: "project_supervisor"; projectId: string }
   | { kind: "project_member"; projectId: string; memberId: string; threadId?: string }
-  | { kind: "project_group"; projectId: string; threadId: string };
+  | { kind: "project_group"; projectId: string; threadId: string }
+  | { kind: "project_worker"; projectId: string; jobId: string };
 
 export interface GlobalTaskTarget {
   projectId: string;
@@ -106,7 +107,11 @@ export function setGlobalCommTarget(commTarget: GlobalCommInlineTarget): void {
       (prev.kind === "project_group" &&
         commTarget.kind === "project_group" &&
         prev.projectId === commTarget.projectId &&
-        prev.threadId === commTarget.threadId))
+        prev.threadId === commTarget.threadId) ||
+      (prev.kind === "project_worker" &&
+        commTarget.kind === "project_worker" &&
+        prev.projectId === commTarget.projectId &&
+        prev.jobId === commTarget.jobId))
   ) {
     return;
   }

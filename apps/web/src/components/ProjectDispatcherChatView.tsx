@@ -115,6 +115,7 @@ import {
   readCachedProjectDispatch,
   writeCachedProjectDispatch,
 } from "../lib/workspace-snapshot";
+import { readCommDraft, writeCommDraft } from "../lib/api-v3/threads";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
 import {
@@ -191,6 +192,7 @@ const ProjectTeamPanel = lazyWithRetry(() =>
 );
 
 export interface ProjectDispatcherChatViewProps {
+  projectId?: string;
   sendRequestTimeoutMs?: number;
   planningTimeoutMs?: number;
 }
@@ -242,6 +244,7 @@ function escapeCssAttributeValue(value: string): string {
 }
 
 export function ProjectDispatcherChatView({
+  projectId: propProjectId,
   sendRequestTimeoutMs = DEFAULT_SEND_REQUEST_TIMEOUT_MS,
   planningTimeoutMs = DEFAULT_PLANNING_TIMEOUT_MS,
 }: ProjectDispatcherChatViewProps = {}) {
@@ -257,12 +260,14 @@ export function ProjectDispatcherChatView({
     orgMembersVersionByProject,
     sendShortcut,
     dispatchVersionByProject,
+    bumpProjectDispatchVersion,
     dagByProject,
     projectViewMode,
     setProjectViewMode,
     openRightDockPane,
     openExecutionDrawer,
     focusedWorkerSessionJobId,
+    focusedWorkerSessionProjectId,
     openWorkerLiveSession,
     liveWorkerActivityByTicketId,
     setActiveCapabilityRun,
@@ -291,10 +296,16 @@ export function ProjectDispatcherChatView({
     wsStatus,
   } = useStudio();
 
-  const activeProject =
-    selectedProjectId !== "all"
+  const activeProject = propProjectId
+    ? projects.find((p) => p.id === propProjectId) ?? null
+    : selectedProjectId !== "all"
       ? projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
       : projects[0] ?? null;
+  const effectiveProjectViewMode = propProjectId ? "chat" : projectViewMode;
+  const isFocusedWorkerInActiveProject =
+    Boolean(focusedWorkerSessionJobId) &&
+    (!focusedWorkerSessionProjectId ||
+      focusedWorkerSessionProjectId === activeProject?.id);
 
   const [state, setState] = useState<ProjectDispatchState | null>(null);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
@@ -317,6 +328,7 @@ export function ProjectDispatcherChatView({
         api.listWorkItems(pid),
         api.listProjectOrgMembers(pid),
       ]);
+      if (activeProjectIdRef.current !== pid) return;
       setWorkItems(wiRes.items ?? []);
       setProjectMembers(memRes.members ?? []);
     } catch {
@@ -359,14 +371,37 @@ export function ProjectDispatcherChatView({
     {},
   );
   const activeDraftKey = activeProject?.id ?? "__none__";
-  const draftText = draftByProject[activeDraftKey] ?? "";
+  const draftText =
+    activeDraftKey in draftByProject
+      ? draftByProject[activeDraftKey]
+      : activeDraftKey !== "__none__"
+        ? readCommDraft(activeDraftKey, "supervisor")
+        : "";
+  useEffect(() => {
+    if (activeDraftKey === "__none__") return;
+    const stored = readCommDraft(activeDraftKey, "supervisor");
+    setDraftByProject((prev) =>
+      prev[activeDraftKey] === stored ? prev : { ...prev, [activeDraftKey]: stored },
+    );
+  }, [activeDraftKey]);
+  const draftByProjectRef = useRef<Record<string, string>>(draftByProject);
+  draftByProjectRef.current = draftByProject;
   const setDraftText = useCallback(
     (next: string | ((prev: string) => string)) => {
       const key = activeProjectIdRef.current ?? "__none__";
+      const prevMap = draftByProjectRef.current;
+      const cur =
+        key in prevMap
+          ? prevMap[key]
+          : key !== "__none__"
+            ? readCommDraft(key, "supervisor")
+            : "";
+      const resolved = typeof next === "function" ? next(cur) : next;
+      if (key !== "__none__") {
+        writeCommDraft(key, "supervisor", resolved);
+      }
       setDraftByProject((prev) => {
-        const cur = prev[key] ?? "";
-        const resolved = typeof next === "function" ? next(cur) : next;
-        if (resolved === cur) return prev;
+        if (prev[key] === resolved && key in prev) return prev;
         return { ...prev, [key]: resolved };
       });
     },
@@ -460,7 +495,7 @@ export function ProjectDispatcherChatView({
     Record<string, { scrollTop: number; wasNearBottom: boolean }>
   >({});
   const pendingRestoreScrollTopRef = useRef<number | null>(null);
-  const prevViewModeRef = useRef(projectViewMode);
+  const prevViewModeRef = useRef(effectiveProjectViewMode);
   const prevScrollProjectIdRef = useRef<string | null>(null);
   const pendingPrependScrollRef = useRef<{
     prevScrollHeight: number;
@@ -556,13 +591,14 @@ export function ProjectDispatcherChatView({
   }, [projectId]);
 
   useLayoutEffect(() => {
-    const isChatSurface = projectViewMode === "chat" || projectViewMode === "comm";
+    const isChatSurface =
+      effectiveProjectViewMode === "chat" || effectiveProjectViewMode === "comm";
     const wasChatSurface =
       prevViewModeRef.current === "chat" || prevViewModeRef.current === "comm";
     const switchedProject = prevScrollProjectIdRef.current !== projectId;
     const returnedFromSubview = !switchedProject && !wasChatSurface && isChatSurface;
     prevScrollProjectIdRef.current = projectId;
-    prevViewModeRef.current = projectViewMode;
+    prevViewModeRef.current = effectiveProjectViewMode;
 
     if (isChatSurface) {
       if (returnedFromSubview && projectId) {
@@ -580,7 +616,7 @@ export function ProjectDispatcherChatView({
       isNearBottomRef.current = true;
       setShowScrollToBottom(Boolean(paginationRef.current?.hasMoreNewer));
     }
-  }, [projectId, projectViewMode]);
+  }, [projectId, effectiveProjectViewMode]);
 
   const loadDispatch = useCallback(
     async (opts?: { resetWindow?: boolean }) => {
@@ -872,20 +908,20 @@ export function ProjectDispatcherChatView({
       ["queued", "starting", "running", "needs_input"].includes(j.status),
     );
   const isDispatchPollingSubview =
-    Boolean(focusedWorkerSessionJobId) ||
-    projectViewMode === "chat" ||
-    projectViewMode === "board" ||
-    projectViewMode === "reports";
+    isFocusedWorkerInActiveProject ||
+    effectiveProjectViewMode === "chat" ||
+    effectiveProjectViewMode === "board" ||
+    effectiveProjectViewMode === "reports";
   const wsConnected = wsStatus === "connected";
   const refreshIntervalMs = wsConnected
     ? hasActiveWork
       ? 12_000
-      : projectViewMode === "board"
+      : effectiveProjectViewMode === "board"
         ? 15_000
         : 30_000
     : hasActiveWork
       ? 3000
-      : projectViewMode === "board"
+      : effectiveProjectViewMode === "board"
         ? 5000
         : 8000;
 
@@ -1008,7 +1044,7 @@ export function ProjectDispatcherChatView({
   }, []);
 
   useLayoutEffect(() => {
-    if (projectViewMode !== "chat" && projectViewMode !== "comm") {
+    if (effectiveProjectViewMode !== "chat" && effectiveProjectViewMode !== "comm") {
       return;
     }
     const container = scrollContainerRef.current;
@@ -1052,7 +1088,7 @@ export function ProjectDispatcherChatView({
     }
   }, [
     projectId,
-    projectViewMode,
+    effectiveProjectViewMode,
     loading,
     state,
     pinScrollContainerToBottom,
@@ -1062,7 +1098,7 @@ export function ProjectDispatcherChatView({
 
   useEffect(() => {
     if (
-      (projectViewMode !== "chat" && projectViewMode !== "comm") ||
+      (effectiveProjectViewMode !== "chat" && effectiveProjectViewMode !== "comm") ||
       !projectId ||
       !isNearBottomRef.current ||
       paginationRef.current?.hasMoreNewer
@@ -1076,7 +1112,7 @@ export function ProjectDispatcherChatView({
     pinScrollContainerToBottom();
   }, [
     projectId,
-    projectViewMode,
+    effectiveProjectViewMode,
     pendingTurnByProject,
     pinScrollContainerToBottom,
   ]);
@@ -1207,12 +1243,15 @@ export function ProjectDispatcherChatView({
           return prev;
         }
         const exists = prev.messages.some((m) => m.id === sent.userMessage.id);
-        return {
+        const updated: ProjectDispatchState = {
           ...prev,
           thread: sent.thread,
           messages: exists ? prev.messages : [...prev.messages, sent.userMessage],
         };
+        writeCachedProjectDispatch(projectId, updated);
+        return updated;
       });
+      bumpProjectDispatchVersion?.(projectId);
       await loadDispatch({ resetWindow: wasDetached });
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : "发送消息失败";
@@ -2376,7 +2415,7 @@ export function ProjectDispatcherChatView({
       data-testid="project-dispatcher-chat-view"
       className="flex flex-1 min-h-0 flex-col w-full"
     >
-      {focusedWorkerSessionJobId ? (
+      {isFocusedWorkerInActiveProject && focusedWorkerSessionJobId ? (
         <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
           <ProjectWorkerLiveSessionView
             projectId={activeProject.id}
@@ -2388,7 +2427,7 @@ export function ProjectDispatcherChatView({
             onRetryJob={handleRetryJob}
           />
         </Suspense>
-      ) : projectViewMode === "board" ? (
+      ) : effectiveProjectViewMode === "board" ? (
         <div
           key={`${activeProject.id}:board`}
           ref={featherBoardScrollRef}
@@ -2431,6 +2470,7 @@ export function ProjectDispatcherChatView({
                 "report",
                 jobId,
                 matched?.dispatchMessageId ?? null,
+                activeProject.id,
               );
             }}
             isJobCompletionUnread={(job) =>
@@ -2460,7 +2500,7 @@ export function ProjectDispatcherChatView({
           />
           </Suspense>
         </div>
-      ) : projectViewMode === "reports" ? (
+      ) : effectiveProjectViewMode === "reports" ? (
         <div
           key={`${activeProject.id}:reports`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
@@ -2472,7 +2512,7 @@ export function ProjectDispatcherChatView({
             />
           </Suspense>
         </div>
-      ) : projectViewMode === "knowledge" ? (
+      ) : effectiveProjectViewMode === "knowledge" ? (
         <div
           key={`${activeProject.id}:knowledge`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
@@ -2484,7 +2524,7 @@ export function ProjectDispatcherChatView({
             />
           </Suspense>
         </div>
-      ) : projectViewMode === "skills" ? (
+      ) : effectiveProjectViewMode === "skills" ? (
         <div
           key={`${activeProject.id}:skills`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
@@ -2497,7 +2537,7 @@ export function ProjectDispatcherChatView({
             />
           </Suspense>
         </div>
-      ) : projectViewMode === "team" ? (
+      ) : effectiveProjectViewMode === "team" ? (
         <div
           key={`${activeProject.id}:team`}
           className="gs-view-enter flex-1 min-w-0 min-h-0 overflow-y-auto gs-scroll-pane"
@@ -2506,7 +2546,7 @@ export function ProjectDispatcherChatView({
             <ProjectTeamPanel projectId={activeProject.id} />
           </Suspense>
         </div>
-      ) : projectViewMode === "preview" ? (
+      ) : effectiveProjectViewMode === "preview" ? (
         <div
           key={`${activeProject.id}:preview`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
@@ -2523,6 +2563,7 @@ export function ProjectDispatcherChatView({
                 "report",
                 jobId,
                 matched?.dispatchMessageId ?? null,
+                activeProject.id,
               );
             }}
             onBackToChat={() => setProjectViewMode("chat")}
@@ -3295,6 +3336,7 @@ export function ProjectDispatcherChatView({
                                     "trace",
                                     targetReportJobId,
                                     outcomeCapsuleId,
+                                    activeProject.id,
                                   )
                                 }
                                 className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium gs-text-muted hover:text-[var(--gs-text)] transition"
@@ -3312,6 +3354,7 @@ export function ProjectDispatcherChatView({
                                     "report",
                                     targetReportJobId,
                                     outcomeCapsuleId,
+                                    activeProject.id,
                                   )
                                 }
                                 className={`${
@@ -3854,7 +3897,12 @@ export function ProjectDispatcherChatView({
                     onRetry={() => void handleRetryTurn()}
                     onRestoreDraft={handleRestoreFailedDraft}
                     onInspectTask={(jobId, dispatchMessageId) =>
-                      openExecutionDrawer("report", jobId, dispatchMessageId ?? null)
+                      openExecutionDrawer(
+                        "report",
+                        jobId,
+                        dispatchMessageId ?? null,
+                        activeProject.id,
+                      )
                     }
                     onOpenWorker={(jobId) =>
                       openWorkerLiveSession(jobId, {
@@ -3863,7 +3911,12 @@ export function ProjectDispatcherChatView({
                       })
                     }
                     onOpenTrace={() =>
-                      openExecutionDrawer("trace", null, latestActiveCapsuleId)
+                      openExecutionDrawer(
+                        "trace",
+                        null,
+                        latestActiveCapsuleId,
+                        activeProject.id,
+                      )
                     }
                     onSteerWorker={async (jobId, message) => {
                       await api.steerDispatchWorker(
@@ -4419,7 +4472,7 @@ export function ProjectDispatcherChatView({
                                 payload: { result },
                               });
                             } else {
-                              openExecutionDrawer("report", null, null);
+                              openExecutionDrawer("report", null, null, activeProject.id);
                             }
                             setDraftText("");
                             setCuiPaletteOpen(false);

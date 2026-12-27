@@ -735,6 +735,11 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     ? (activeProjectFilter !== "all" ? activeProjectFilter : (projects[0]?.id ?? ""))
     : safeProjectId;
 
+  const visibleGroupedCount = visibleGroups.reduce(
+    (sum, group) => sum + grouped[group.key].length,
+    0,
+  );
+
   return (
     <ContextualMasterListShell
       testId={isAllScope ? "col2-global-tasks-panel" : "col2-work-panel"}
@@ -742,7 +747,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
       count={
         statusFilter === "unlinked_reports"
           ? filteredUnlinkedReports.length
-          : filteredWorkItems.length
+          : visibleGroupedCount
       }
       onCollapse={onCollapse}
       searchPlaceholder={

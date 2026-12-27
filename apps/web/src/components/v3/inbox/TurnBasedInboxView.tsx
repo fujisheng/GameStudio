@@ -714,17 +714,35 @@ export function TurnBasedInboxView({
     if (showReadHistory) {
       return readHistoryItems.find((entry) => entry.id === selectedItemId) ?? null;
     }
-    const pool = [
-      ...scopedSections.needs_me,
-      ...scopedSections.updates,
-      ...scopedSections.alerts,
-      ...allSections.needs_me,
-      ...allSections.updates,
-      ...allSections.alerts,
-      ...readHistoryItems,
-    ];
+    const pool =
+      effectiveScope === "current_project"
+        ? [
+            ...scopedSections.needs_me,
+            ...scopedSections.updates,
+            ...scopedSections.alerts,
+            ...readHistoryItems.filter(
+              (entry) => !currentProjectId || entry.projectId === currentProjectId,
+            ),
+          ]
+        : [
+            ...scopedSections.needs_me,
+            ...scopedSections.updates,
+            ...scopedSections.alerts,
+            ...allSections.needs_me,
+            ...allSections.updates,
+            ...allSections.alerts,
+            ...readHistoryItems,
+          ];
     return pool.find((entry) => entry.id === selectedItemId) ?? null;
-  }, [allSections, readHistoryItems, scopedSections, selectedItemId, showReadHistory]);
+  }, [
+    allSections,
+    currentProjectId,
+    effectiveScope,
+    readHistoryItems,
+    scopedSections,
+    selectedItemId,
+    showReadHistory,
+  ]);
 
   // Clear stale selection if the item disappeared outside our own advance handler
   useEffect(() => {

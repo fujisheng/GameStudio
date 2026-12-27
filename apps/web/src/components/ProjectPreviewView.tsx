@@ -19,6 +19,7 @@ import {
   type PreviewBuildReportItem,
 } from "../lib/v3/preview-col2-store";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { setGlobalPreviewProjectId } from "../lib/v3/workspace-scope";
 import { api, type ProjectDispatchState } from "../lib/api";
 import { Button } from "./ui/Button";
 import { FilterTrigger } from "./ui/FilterTrigger";
@@ -841,6 +842,9 @@ export function ProjectPreviewView({
       if (onSwitchToFullWidth) {
         onSwitchToFullWidth();
         return;
+      }
+      if (v3?.isAllProjectsScope) {
+        setGlobalPreviewProjectId(project.id);
       }
       studio?.openProjectView?.(project.id, "preview", {
         navigationMode: "peer",

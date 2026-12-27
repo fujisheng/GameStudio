@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
@@ -32,22 +32,33 @@ export function AllProjectsPreviewStage({
   const v3 = useOptionalWorkspaceV3();
   const [dispatchState, setDispatchState] = useState<ProjectDispatchState | null>(null);
   const [loading, setLoading] = useState(false);
+  const reqSeqRef = useRef(0);
+  const activeProjectIdRef = useRef(project.id);
+  activeProjectIdRef.current = project.id;
 
   const dispatchVersion = studio?.dispatchVersionByProject?.[project.id] ?? 0;
 
   const loadDispatch = useCallback(async () => {
+    const pid = project.id;
+    const seq = ++reqSeqRef.current;
     if (typeof api.getProjectDispatch !== "function") {
-      setDispatchState(null);
+      if (activeProjectIdRef.current === pid && reqSeqRef.current === seq) {
+        setDispatchState(null);
+      }
       return;
     }
     setLoading(true);
     try {
-      const res = await api.getProjectDispatch(project.id);
+      const res = await api.getProjectDispatch(pid);
+      if (reqSeqRef.current !== seq || activeProjectIdRef.current !== pid) return;
       setDispatchState(res ?? null);
     } catch {
+      if (reqSeqRef.current !== seq || activeProjectIdRef.current !== pid) return;
       setDispatchState(null);
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq && activeProjectIdRef.current === pid) {
+        setLoading(false);
+      }
     }
   }, [project.id]);
 
@@ -55,6 +66,9 @@ export function AllProjectsPreviewStage({
     setDispatchState(null);
     void loadDispatch();
   }, [dispatchVersion, loadDispatch]);
+
+  const safeDispatchState =
+    dispatchState?.thread?.projectId === project.id ? dispatchState : null;
 
   return (
     <div
@@ -84,14 +98,14 @@ export function AllProjectsPreviewStage({
           <ProjectPreviewView
             key={project.id}
             project={project}
-            dispatchState={dispatchState}
+            dispatchState={safeDispatchState}
             loading={loading}
             onRefresh={() => void loadDispatch()}
             onOpenReport={(jobId) => {
-              const matched = dispatchState?.jobs?.find((item) => item.id === jobId);
+              const matched = safeDispatchState?.jobs?.find((item) => item.id === jobId);
               studio?.openRightDockPane?.({
                 kind: "task_report",
-                singletonKey: jobId ? `report:${jobId}` : undefined,
+                singletonKey: jobId ? `report:${project.id}:${jobId}` : undefined,
                 title: matched?.taskTitle || "交付报告",
                 payload: { projectId: project.id, taskId: jobId ?? "" },
               });

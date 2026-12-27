@@ -29,7 +29,10 @@ import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import { useScopedWorkItems } from "../../../lib/v3/use-scoped-work-items";
+import {
+  invalidateScopedWorkItemsCache,
+  useScopedWorkItems,
+} from "../../../lib/v3/use-scoped-work-items";
 import {
   setAllProjectsBoardSubView,
   setGlobalBoardProjectFilter,
@@ -449,9 +452,18 @@ export function ProjectBoardHome({
     }
   }, [effectiveBoardView, inlineState.boardProjectFilter, isAllScope, isExplicitBoardDomain, projects]);
 
+  const workItemsVersionSum = useMemo(
+    () =>
+      projects.reduce(
+        (sum, p) => sum + (studio?.workItemsVersionByProject?.[p.id] ?? 0),
+        0,
+      ),
+    [projects, studio?.workItemsVersionByProject],
+  );
+
   useEffect(() => {
     void loadGlobalTimelines();
-  }, [loadGlobalTimelines]);
+  }, [loadGlobalTimelines, workItemsVersionSum]);
 
   useEffect(() => {
     if (isAllScope) return;
@@ -536,9 +548,11 @@ export function ProjectBoardHome({
   const handleWorkItemCreated = useCallback(() => {
     if (!projectId) return;
     clearProjectOverviewCache(projectId);
+    invalidateScopedWorkItemsCache(projectId);
     studio?.bumpWorkItemsVersion?.(projectId);
     void loadData();
-  }, [loadData, projectId, studio]);
+    void v3?.refreshOverview?.();
+  }, [loadData, projectId, studio, v3]);
 
   const handleDeleteJob = useCallback(
     async (jobId: string, options: BoardDeleteOptions) => {
@@ -1034,8 +1048,11 @@ export function ProjectBoardHome({
       fn: () => Promise<unknown>,
     ) => {
       await fn();
+      clearProjectOverviewCache(item.projectId);
+      invalidateScopedWorkItemsCache(item.projectId);
       studio.bumpWorkItemsVersion?.(item.projectId);
       await scopedData.refreshProject(item.projectId);
+      void v3?.refreshOverview?.();
       if (effectiveBoardView === "gantt" || effectiveBoardView === "dependency") {
         void loadGlobalTimelines();
       }
@@ -1051,8 +1068,10 @@ export function ProjectBoardHome({
             onClose={() => setCreateModalOpen(false)}
             onCreated={() => {
               clearProjectOverviewCache(createTargetProjectId);
+              invalidateScopedWorkItemsCache(createTargetProjectId);
               studio.bumpWorkItemsVersion?.(createTargetProjectId);
               void scopedData.refreshProject(createTargetProjectId);
+              void v3?.refreshOverview?.();
             }}
           />
         </Suspense>
@@ -2305,6 +2324,7 @@ export function ProjectBoardHome({
               onOpenCreateWorkItem={() => setCreateModalOpen(true)}
               onRefreshWorkItems={() => {
                 clearProjectOverviewCache(project.id);
+                invalidateScopedWorkItemsCache(project.id);
                 return loadData();
               }}
               onOpenWorkItem={(itemId) => handleOpenWorkItem(itemId)}
@@ -2322,6 +2342,7 @@ export function ProjectBoardHome({
               lastUpdatedAt={lastUpdatedAt}
               onRefreshNow={() => {
                 clearProjectOverviewCache(project.id);
+                invalidateScopedWorkItemsCache(project.id);
                 void loadData();
               }}
               onSelectJob={(jobId) => {

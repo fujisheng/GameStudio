@@ -46,13 +46,22 @@ export function SupervisorReportView({
 
   const bridgedStudio = useMemo<StudioContextValue | null>(() => {
     if (!studio) return null;
-    if (studio.projectViewMode !== "comm" && studio.selectedProjectId === projectId) {
+    const foreignWorkerFocus =
+      Boolean(studio.focusedWorkerSessionJobId) &&
+      Boolean(studio.focusedWorkerSessionProjectId) &&
+      studio.focusedWorkerSessionProjectId !== projectId;
+    if (
+      studio.projectViewMode === "chat" &&
+      studio.selectedProjectId === projectId &&
+      !foreignWorkerFocus
+    ) {
       return studio;
     }
     return {
       ...studio,
       selectedProjectId: projectId,
       projectViewMode: "chat",
+      ...(foreignWorkerFocus ? { focusedWorkerSessionJobId: null } : {}),
     };
   }, [projectId, studio]);
 
@@ -65,10 +74,10 @@ export function SupervisorReportView({
   const chatContent = chatSlot ?? (
     bridgedStudio ? (
       <StudioContext.Provider value={bridgedStudio}>
-        <ProjectDispatcherChatView />
+        <ProjectDispatcherChatView projectId={projectId} />
       </StudioContext.Provider>
     ) : (
-      <ProjectDispatcherChatView />
+      <ProjectDispatcherChatView projectId={projectId} />
     )
   );
 
@@ -79,6 +88,7 @@ export function SupervisorReportView({
     >
       {compactMobile ? (
         <SupervisorBriefCard
+          key={projectId}
           projectId={projectId}
           directorMember={directorMember}
           initialDigest={initialDigest}
@@ -143,6 +153,7 @@ export function SupervisorReportView({
           }
           belowHeader={
             <SupervisorBriefCard
+              key={projectId}
               projectId={projectId}
               directorMember={directorMember}
               initialDigest={initialDigest}

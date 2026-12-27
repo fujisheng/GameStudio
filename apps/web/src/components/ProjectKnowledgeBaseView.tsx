@@ -60,7 +60,10 @@ import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
-import { setGlobalDocTarget } from "../lib/v3/workspace-scope";
+import {
+  setGlobalDocTarget,
+  useAllProjectsInlineState,
+} from "../lib/v3/workspace-scope";
 import {
   bumpDocsDataVersion,
   resetDocsFilters,
@@ -277,7 +280,6 @@ export function ProjectKnowledgeBaseView({
   projectName: _projectName,
 }: ProjectKnowledgeBaseViewProps) {
   const {
-    selectedProjectId,
     selectedKnowledgePath,
     knowledgeMobilePane,
     setKnowledgeMobilePane,
@@ -361,20 +363,25 @@ export function ProjectKnowledgeBaseView({
   const [listError, setListError] = useState<string | null>(null);
 
   const docsState = useDocsCol2State(projectId);
+  const inlineState = useAllProjectsInlineState();
   const docsCol2Mounted = useIsDocsCol2Mounted();
   const isLgDesktop = useIsLgDesktop();
   const filters = docsState.wikiFilters;
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
-  const scopedSelectedKnowledgePath =
-    v3?.isAllProjectsScope && selectedProjectId !== projectId
-      ? null
-      : selectedKnowledgePath;
+  const scopedSelectedKnowledgePath = v3?.isAllProjectsScope
+    ? null
+    : selectedKnowledgePath;
+  const globalDocTargetPath =
+    v3?.isAllProjectsScope && inlineState.docTarget?.projectId === projectId
+      ? inlineState.docTarget.path
+      : null;
 
   const [expandedBuckets, setExpandedBuckets] = useState<
     Partial<Record<PurifiedDocBucket, boolean>>
   >(() => {
     const initialPath =
+      globalDocTargetPath ??
       docsState.wikiActivePath ??
       scopedSelectedKnowledgePath ??
       readPersistedWikiActivePath(projectId);
@@ -419,6 +426,7 @@ export function ProjectKnowledgeBaseView({
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [activePath, setActivePath] = useState<string | null>(
     () =>
+      globalDocTargetPath ??
       docsState.wikiActivePath ??
       scopedSelectedKnowledgePath ??
       readPersistedWikiActivePath(projectId),
@@ -427,10 +435,12 @@ export function ProjectKnowledgeBaseView({
   // 仅当用户主动修改筛选条件时触发自动对齐预览，绝不在点选文档/刷新/外链跳转时重置筛选或回退选中项
   const pendingFilterAutoPickRef = useRef(false);
   const lastHandledStorePathRef = useRef<string | null>(scopedSelectedKnowledgePath);
+  const lastHandledGlobalDocPathRef = useRef<string | null>(globalDocTargetPath);
   const prevProjectIdRef = useRef(projectId);
 
   const [fileContent, setFileContent] = useState<string | null>(() => {
     const initialPath =
+      globalDocTargetPath ??
       docsState.wikiActivePath ??
       scopedSelectedKnowledgePath ??
       readPersistedWikiActivePath(projectId);
@@ -662,9 +672,6 @@ export function ProjectKnowledgeBaseView({
     pendingFilterAutoPickRef.current = false;
     setActivePath(scopedSelectedKnowledgePath);
     writePersistedWikiActivePath(projectId, scopedSelectedKnowledgePath);
-    if (v3?.isAllProjectsScope) {
-      setGlobalDocTarget({ projectId, path: scopedSelectedKnowledgePath });
-    }
     setCreateOpen(false);
     if (
       nonceChanged ||
@@ -672,7 +679,7 @@ export function ProjectKnowledgeBaseView({
     ) {
       setMobilePane("reader");
     }
-  }, [scopedSelectedKnowledgePath, safeKnowledgeNavNonce, projectId, setMobilePane, v3?.isAllProjectsScope]);
+  }, [scopedSelectedKnowledgePath, safeKnowledgeNavNonce, projectId, setMobilePane]);
 
   // Reload listing & annotation counts when Col 2 / Reports triggers a data change
   useEffect(() => {
@@ -880,8 +887,12 @@ export function ProjectKnowledgeBaseView({
     (docPath: string) => {
       pendingFilterAutoPickRef.current = false;
       lastHandledStorePathRef.current = docPath;
+      lastHandledGlobalDocPathRef.current = docPath;
       setActivePath(docPath);
       writePersistedWikiActivePath(projectId, docPath);
+      if (v3?.isAllProjectsScope) {
+        setGlobalDocTarget({ projectId, path: docPath });
+      }
       setCreateOpen(false);
       setEditingDoc(false);
       setEditDraft("");
@@ -896,8 +907,38 @@ export function ProjectKnowledgeBaseView({
         setMobilePane("reader");
       }
     },
-    [clearSelection, closeContextMenu, enterMobileSubPane, projectId, setMobilePane],
+    [
+      clearSelection,
+      closeContextMenu,
+      enterMobileSubPane,
+      projectId,
+      setMobilePane,
+      v3?.isAllProjectsScope,
+    ],
   );
+
+  useEffect(() => {
+    if (!v3?.isAllProjectsScope || !globalDocTargetPath) return;
+    if (lastHandledGlobalDocPathRef.current === globalDocTargetPath) return;
+    lastHandledGlobalDocPathRef.current = globalDocTargetPath;
+    pendingFilterAutoPickRef.current = false;
+    setActivePath(globalDocTargetPath);
+    writePersistedWikiActivePath(projectId, globalDocTargetPath);
+    setCreateOpen(false);
+    setEditingDoc(false);
+    setEditDraft("");
+    setEditError(null);
+    setEditPreviewOpen(false);
+    setDrawerFocusAnnotationId(null);
+    clearSelection();
+    closeContextMenu();
+  }, [
+    clearSelection,
+    closeContextMenu,
+    globalDocTargetPath,
+    projectId,
+    v3?.isAllProjectsScope,
+  ]);
 
   const editDirtyRef = useRef(false);
   const handleSelectDoc = useCallback(
@@ -920,7 +961,12 @@ export function ProjectKnowledgeBaseView({
       return;
     }
     const activeExistsInProject =
-      activePath !== null && items.some((item) => item.path === activePath);
+      activePath !== null &&
+      items.some(
+        (item) =>
+          item.path === activePath ||
+          item.path.toLowerCase() === activePath.toLowerCase(),
+      );
 
     if (pendingFilterAutoPickRef.current) {
       pendingFilterAutoPickRef.current = false;
@@ -955,6 +1001,9 @@ export function ProjectKnowledgeBaseView({
 
   const activeItem =
     items.find((item) => item.path === activePath) ??
+    (activePath
+      ? items.find((item) => item.path.toLowerCase() === activePath.toLowerCase())
+      : undefined) ??
     pickPreferredWikiDoc(filteredItems) ??
     null;
 
@@ -1530,6 +1579,11 @@ export function ProjectKnowledgeBaseView({
   );
 
   const stageWikiQuote = (quote: ChatQuote) => {
+    if (v3?.isAllProjectsScope && v3.enterProjectComm) {
+      stageQuoteToProjectChat?.(projectId, quote, { navigateToChat: false });
+      v3.enterProjectComm(projectId, { navigationMode: "peer" });
+      return;
+    }
     stageQuoteToProjectChat?.(projectId, quote, { navigateToChat: true });
   };
 

@@ -130,6 +130,7 @@ import {
   writePersistedSelectedProjectId,
   writeWorkspaceSnapshot,
 } from "./workspace-snapshot";
+import { getAllProjectsInlineState } from "./v3/workspace-scope";
 import {
   activateRelayChannel,
   getActiveConnectionChannel,
@@ -485,6 +486,7 @@ export interface StudioContextValue {
   unreadOrgMentions: number;
   bumpWorkItemsVersion: (projectId: string) => void;
   bumpOrgMembersVersion: (projectId: string) => void;
+  bumpOrgMessagesVersion: (projectId: string) => void;
   refreshOrgFeatureFlags: () => Promise<void>;
   wsStatus: WsConnectionStatus;
   theme: StudioTheme;
@@ -863,6 +865,7 @@ export interface StudioContextValue {
   clearDiscussionDeltas: (discussionId: string) => void;
   liveWorkerActivityByTicketId: Record<string, LiveWorkerActivitySnapshot>;
   focusedWorkerSessionJobId: string | null;
+  focusedWorkerSessionProjectId?: string | null;
   workerSessionReturnView: ProjectViewMode | null;
   activeWorkerSessionHeader: ActiveWorkerSessionHeaderContext | null;
   setActiveWorkerSessionHeader: (
@@ -957,6 +960,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
   const bumpOrgMembersVersion = useCallback((projectId: string) => {
     setOrgMembersVersionByProject((prev) => ({
+      ...prev,
+      [projectId]: (prev[projectId] ?? 0) + 1,
+    }));
+  }, []);
+  const bumpOrgMessagesVersion = useCallback((projectId: string) => {
+    setOrgMessagesVersionByProject((prev) => ({
       ...prev,
       [projectId]: (prev[projectId] ?? 0) + 1,
     }));
@@ -1435,10 +1444,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     useState<string | null>(null);
   const focusedWorkerSessionJobIdRef = useRef<string | null>(null);
   focusedWorkerSessionJobIdRef.current = focusedWorkerSessionJobId;
-  const setFocusedWorkerSessionJobId = useCallback((jobId: string | null) => {
-    focusedWorkerSessionJobIdRef.current = jobId;
-    setFocusedWorkerSessionJobIdState(jobId);
-  }, []);
+  const [focusedWorkerSessionProjectId, setFocusedWorkerSessionProjectIdState] =
+    useState<string | null>(null);
+  const focusedWorkerSessionProjectIdRef = useRef<string | null>(null);
+  focusedWorkerSessionProjectIdRef.current = focusedWorkerSessionProjectId;
+  const setFocusedWorkerSessionJobId = useCallback(
+    (jobId: string | null, projectId?: string | null) => {
+      focusedWorkerSessionJobIdRef.current = jobId;
+      setFocusedWorkerSessionJobIdState(jobId);
+      if (jobId === null) {
+        focusedWorkerSessionProjectIdRef.current = null;
+        setFocusedWorkerSessionProjectIdState(null);
+      } else if (projectId !== undefined) {
+        focusedWorkerSessionProjectIdRef.current = projectId;
+        setFocusedWorkerSessionProjectIdState(projectId);
+      }
+    },
+    [],
+  );
   const [workerSessionReturnView, setWorkerSessionReturnViewState] =
     useState<ProjectViewMode | null>(null);
   const workerSessionReturnViewRef = useRef<ProjectViewMode | null>(null);
@@ -2043,7 +2066,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (target.projectId) {
         applySelectedProjectIdOnly(target.projectId);
       }
-      setFocusedWorkerSessionJobId(target.focusedWorkerSessionJobId ?? null);
+      setFocusedWorkerSessionJobId(
+        target.focusedWorkerSessionJobId ?? null,
+        target.focusedWorkerSessionJobId ? (target.projectId ?? null) : null,
+      );
       setWorkerSessionReturnView(target.workerSessionReturnView ?? null);
       if (!target.focusedWorkerSessionJobId) {
         setActiveWorkerSessionHeader(null);
@@ -3589,8 +3615,35 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       curProjectId !== "all"
         ? curProjectId
         : projectsRef.current[0]?.id ?? null;
+    const targetProjectIds = new Set<string>();
     if (effectivePid) {
-      bumpDispatchVersion(effectivePid);
+      targetProjectIds.add(effectivePid);
+    }
+    const inline = getAllProjectsInlineState();
+    if (
+      inline.commTarget.kind === "project_supervisor" ||
+      inline.commTarget.kind === "project_member" ||
+      inline.commTarget.kind === "project_group" ||
+      inline.commTarget.kind === "project_worker"
+    ) {
+      if (inline.commTarget.projectId) {
+        targetProjectIds.add(inline.commTarget.projectId);
+      }
+    }
+    if (inline.taskTarget?.projectId) {
+      targetProjectIds.add(inline.taskTarget.projectId);
+    }
+    if (inline.docTarget?.projectId) {
+      targetProjectIds.add(inline.docTarget.projectId);
+    }
+    if (inline.previewProjectId) {
+      targetProjectIds.add(inline.previewProjectId);
+    }
+    for (const pid of targetProjectIds) {
+      bumpDispatchVersion(pid);
+      bumpWorkItemsVersion(pid);
+      bumpOrgMessagesVersion(pid);
+      bumpOrgMembersVersion(pid);
     }
     const chatTid = selectedChatTaskIdRef.current;
     const inspTid = activeInspectorTaskIdRef.current;
@@ -3604,7 +3657,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (discId) {
       bumpDiscussionVersion(discId);
     }
-  }, [bumpDispatchVersion, bumpDiscussionVersion, bumpTaskVersion]);
+  }, [
+    bumpDispatchVersion,
+    bumpDiscussionVersion,
+    bumpOrgMembersVersion,
+    bumpOrgMessagesVersion,
+    bumpTaskVersion,
+    bumpWorkItemsVersion,
+  ]);
 
   const executeRefreshAllOnce = useCallback(
     async (overrideUser?: User | null) => {
@@ -6211,7 +6271,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         applySelectedProjectIdOnly(options.projectId);
       }
       setWorkerSessionReturnView(nextReturn);
-      setFocusedWorkerSessionJobId(jobId);
+      setFocusedWorkerSessionJobId(jobId, targetProj);
       setActiveTabState("chat");
     },
     [
@@ -6792,6 +6852,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       unreadOrgMentions,
       bumpWorkItemsVersion,
       bumpOrgMembersVersion,
+      bumpOrgMessagesVersion,
       refreshOrgFeatureFlags,
       wsStatus,
       theme,
@@ -7058,6 +7119,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearDiscussionDeltas,
       liveWorkerActivityByTicketId,
       focusedWorkerSessionJobId,
+      focusedWorkerSessionProjectId,
       workerSessionReturnView,
       activeWorkerSessionHeader,
       setActiveWorkerSessionHeader,
@@ -7080,6 +7142,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       unreadOrgMentions,
       bumpWorkItemsVersion,
       bumpOrgMembersVersion,
+      bumpOrgMessagesVersion,
       refreshOrgFeatureFlags,
       wsStatus,
       theme,
@@ -7328,6 +7391,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearDiscussionDeltas,
       liveWorkerActivityByTicketId,
       focusedWorkerSessionJobId,
+      focusedWorkerSessionProjectId,
       workerSessionReturnView,
       activeWorkerSessionHeader,
       openWorkerLiveSession,
