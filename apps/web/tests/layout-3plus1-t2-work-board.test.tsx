@@ -13,12 +13,16 @@ import {
 } from "@gamestudio/protocol";
 
 const mockV3State: {
+  activeDomain: "work" | "tasks" | "board";
   boardView: "overview" | "kanban" | "list" | "gantt" | "dependency";
   selectedWorkItemId: string | null;
+  selectedWorkDetailSubTab: "overview" | "plan" | "execution" | "report";
   listeners: Set<() => void>;
 } = {
+  activeDomain: "tasks",
   boardView: "kanban",
   selectedWorkItemId: null,
+  selectedWorkDetailSubTab: "overview",
   listeners: new Set(),
 };
 
@@ -36,12 +40,54 @@ const mockSetSelectedWorkItemId = vi.fn((next: string | null) => {
   emitV3();
 });
 
+const mockSetSelectedWorkDetailSubTab = vi.fn((next: "overview" | "plan" | "execution" | "report") => {
+  mockV3State.selectedWorkDetailSubTab = next;
+  emitV3();
+});
+
+const mockSetActiveDomain = vi.fn((domain: string) => {
+  if (domain === "work" || domain === "tasks" || domain === "board") {
+    mockV3State.activeDomain = domain;
+    emitV3();
+  }
+});
+
+const mockEnterProjectTasks = vi.fn(
+  (_projectId: string, options?: { itemId?: string | null; subTab?: string | null }) => {
+    mockV3State.activeDomain = "tasks";
+    if (options?.itemId !== undefined) mockV3State.selectedWorkItemId = options.itemId;
+    if (
+      options?.subTab === "overview" ||
+      options?.subTab === "plan" ||
+      options?.subTab === "execution" ||
+      options?.subTab === "report"
+    ) {
+      mockV3State.selectedWorkDetailSubTab = options.subTab;
+    }
+    emitV3();
+  },
+);
+
+const mockEnterProjectBoard = vi.fn(() => {
+  mockV3State.activeDomain = "board";
+  mockV3State.selectedWorkItemId = null;
+  emitV3();
+});
+
 const mockEnterProjectComm = vi.fn();
 
 vi.mock("../src/lib/v3/workspace-context", async () => {
   const React = await import("react");
   return {
     useOptionalWorkspaceV3: () => {
+      const activeDomain = React.useSyncExternalStore(
+        (cb) => {
+          mockV3State.listeners.add(cb);
+          return () => mockV3State.listeners.delete(cb);
+        },
+        () => mockV3State.activeDomain,
+        () => mockV3State.activeDomain,
+      );
       const boardView = React.useSyncExternalStore(
         (cb) => {
           mockV3State.listeners.add(cb);
@@ -58,17 +104,31 @@ vi.mock("../src/lib/v3/workspace-context", async () => {
         () => mockV3State.selectedWorkItemId,
         () => mockV3State.selectedWorkItemId,
       );
+      const selectedWorkDetailSubTab = React.useSyncExternalStore(
+        (cb) => {
+          mockV3State.listeners.add(cb);
+          return () => mockV3State.listeners.delete(cb);
+        },
+        () => mockV3State.selectedWorkDetailSubTab,
+        () => mockV3State.selectedWorkDetailSubTab,
+      );
       return {
-        activeDomain: "work",
+        activeDomain,
+        setActiveDomain: mockSetActiveDomain,
         boardView,
         setBoardView: mockSetBoardView,
         selectedWorkItemId,
         setSelectedWorkItemId: mockSetSelectedWorkItemId,
+        selectedWorkDetailSubTab,
+        setSelectedWorkDetailSubTab: mockSetSelectedWorkDetailSubTab,
         enterProjectComm: mockEnterProjectComm,
-        enterProjectBoard: vi.fn(),
+        enterProjectTasks: mockEnterProjectTasks,
+        enterProjectBoard: mockEnterProjectBoard,
         openGlobalOverview: vi.fn(),
         globalFilter: "all",
         needsYouCount: 0,
+        projectNeedsYouItems: [],
+        projectAttentionById: {},
         pinnedProjectIds: [],
       };
     },
@@ -427,10 +487,16 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     resetBoardUiState();
     resetWorkCol2Store();
     window.localStorage.clear();
+    mockV3State.activeDomain = "tasks";
     mockV3State.boardView = "kanban";
     mockV3State.selectedWorkItemId = null;
+    mockV3State.selectedWorkDetailSubTab = "overview";
+    mockSetActiveDomain.mockClear();
     mockSetBoardView.mockClear();
     mockSetSelectedWorkItemId.mockClear();
+    mockSetSelectedWorkDetailSubTab.mockClear();
+    mockEnterProjectTasks.mockClear();
+    mockEnterProjectBoard.mockClear();
     mockEnterProjectComm.mockClear();
     openRightDockPane.mockClear();
     openRightDock.mockClear();
@@ -597,6 +663,9 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       expect(screen.getByTestId("col2-work-item-wi-1215")).toBeInTheDocument();
     });
 
+    // Title is "全部任务" (IssueStudio master list)
+    expect(screen.getByTestId("col2-work-panel").textContent).toContain("全部任务");
+
     // Header actions: create + collapse (duplicate Col 2 filter popover removed per #14)
     expect(screen.getByTestId("col2-work-create-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("col2-work-filter-popover-btn")).toBeNull();
@@ -618,13 +687,26 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     await user.click(completedToggle);
     expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
 
-    // Row anatomy: P1 monospace, WI-1215, Kiro, 5/8
+    // Row anatomy: P1 monospace, WI-1215, Kiro, compact ticket + checklist progress
     const row = screen.getByTestId("col2-work-item-wi-1215");
     expect(row.textContent).toContain("P1");
     expect(row.textContent).toContain("WI-1215");
     expect(row.textContent).not.toContain("#1215");
     expect(row.textContent).toContain("Kiro");
-    expect(within(row).getByTestId("col2-work-item-subcount-wi-1215")).toHaveTextContent("5/8");
+    expect(within(row).getByTestId("col2-work-item-subcount-wi-1215")).toHaveTextContent(
+      "0/1 子单 · 5/8",
+    );
+
+    // Expand linked execution sub-ticket and click to jump straight to execution sub-tab
+    const expandBtn = screen.getByTestId("col2-work-expand-wi-1215");
+    expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(expandBtn);
+    expect(expandBtn).toHaveAttribute("aria-expanded", "true");
+    const subTicket = await screen.findByTestId("col2-work-subticket-job-1215");
+    await user.click(subTicket);
+    expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith("wi-1215");
+    expect(getWorkDetailSubTab(getWorkCol2State(PROJECT.id), "wi-1215")).toBe("execution");
+    expect(openRightDockPane).not.toHaveBeenCalled();
 
     // Clicking a row updates selectedWorkItemId and NEVER touches Col 4 RightDock (C3)
     await user.click(row);
@@ -647,8 +729,67 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(getWorkCol2State(PROJECT.id).sortBy).toBe("priority");
   });
 
-  it("mounts WorkItemDetailCanvas with 48px header, 5-step stepper, 4 closed-loop sub-tabs, amber annotation toggle, review verbs, C4 diff links, and Back to Board", async () => {
+  it("nests child WorkItems under parent row with compact progress and auto-expands on child selection", async () => {
     const user = userEvent.setup();
+    const childDone = makeItem({
+      id: "wi-child-1",
+      number: 1231,
+      parentItemId: "wi-1215",
+      title: "子单：阻尼系数单元测试",
+      status: "done",
+      progressPct: 100,
+    });
+    const childActive = makeItem({
+      id: "wi-child-2",
+      number: 1232,
+      parentItemId: "wi-1215",
+      title: "子单：低帧率补帧验证",
+      status: "in_progress",
+      progressPct: 40,
+    });
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({
+      items: [...ITEMS, childDone, childActive],
+    } as never);
+    mockV3State.selectedWorkItemId = "wi-child-2";
+
+    renderWithProviders(
+      <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
+    );
+
+    const parentRow = await screen.findByTestId("col2-work-item-wi-1215");
+    expect(within(parentRow).getByTestId("col2-work-item-subcount-wi-1215")).toHaveTextContent(
+      "1/2 子单 · 5/8",
+    );
+    // Child auto-expands parent and is omitted from top-level executing rows
+    const childrenWrap = await screen.findByTestId("col2-work-children-wi-1215");
+    expect(within(childrenWrap).getByTestId("col2-work-subitem-wi-child-1")).toBeInTheDocument();
+    expect(within(childrenWrap).getByTestId("col2-work-subitem-wi-child-2")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    expect(screen.queryByTestId("col2-work-item-wi-child-2")).toBeNull();
+
+    // Selecting collapse arrow toggles children cleanly without changing selected item
+    mockSetSelectedWorkItemId.mockClear();
+    await user.click(screen.getByTestId("col2-work-expand-wi-1215"));
+    expect(screen.queryByTestId("col2-work-children-wi-1215")).toBeNull();
+    expect(mockSetSelectedWorkItemId).not.toHaveBeenCalled();
+  });
+
+  it("mounts IssueStudio WorkItemDetailCanvas in tasks mode with single primary workflow CTA, short tabs, inline stepper, minimap outline, and NO back-to-board button", async () => {
+    const user = userEvent.setup();
+    const mdItem = {
+      ...ITEMS[0]!,
+      descriptionMd: "## 背景目标\n\n目标说明。\n\n## 核心约束\n\n约束说明。\n\n## 验证方案\n\n验证说明。",
+    };
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({
+      items: [mdItem, ...ITEMS.slice(1)],
+    } as never);
+    vi.spyOn(api, "getWorkItemDetail").mockResolvedValue({
+      ...DETAIL_1215,
+      item: mdItem,
+    } as never);
+    mockV3State.activeDomain = "tasks";
     mockV3State.selectedWorkItemId = "wi-1215";
     renderWithProviders(<ProjectBoardHome />);
 
@@ -661,33 +802,65 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(header.textContent).toContain("WI-1215");
     expect(header.textContent).not.toContain("#1215");
     expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
+    expect(within(header).queryByTestId("work-detail-back-to-board")).toBeNull();
+    expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveTextContent(
+      "提交验收",
+    );
+    expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
     expect(within(header).getByTestId("work-detail-bookmark-btn")).toBeInTheDocument();
-    // #15 P1: copy-link moved into ⋯ menu
-    expect(within(header).queryByTestId("work-detail-copy-link-btn")).toBeNull();
-    expect(within(header).getByTestId("work-detail-review-btn")).toHaveTextContent("审阅");
+    expect(within(header).getByTestId("work-detail-share-btn")).toBeInTheDocument();
     expect(within(header).getByTestId("work-detail-more-btn")).toBeInTheDocument();
     expect(within(header).getByTestId("right-dock-utility-cluster")).toBeInTheDocument();
     await user.click(within(header).getByTestId("work-detail-more-btn"));
     expect(await screen.findByTestId("work-detail-menu-copy-link")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-menu-review")).toBeInTheDocument();
+    expect(screen.getByTestId("work-detail-menu-open-board")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // Row 2: 5-step TaskLifecycleStepper
-    expect(screen.getByTestId("task-lifecycle-stepper")).toBeInTheDocument();
-
-    // Row 3: 4 closed-loop sub-tabs with soft neutral fill (zero left accent borders)
+    // Row 2: 4 short IssueStudio sub-tabs (总纲 / 技术方案 / 执行过程 / 交付报告)
     const subtabs = screen.getByTestId("work-detail-subtabs");
     for (const [key, label] of [
-      ["overview", "概览与需求"],
+      ["overview", "总纲"],
       ["plan", "技术方案"],
       ["execution", "执行过程"],
-      ["report", "交付报告与成果"],
+      ["report", "交付报告"],
     ] as const) {
       expect(within(subtabs).getByTestId(`work-detail-tab-${key}`)).toHaveTextContent(label);
     }
 
+    // Inline TaskLifecycleStepper lives inside 总纲 (no 3rd sticky header bar)
+    const overviewPane = await screen.findByTestId("work-detail-pane-overview");
+    expect(within(overviewPane).getByTestId("task-lifecycle-stepper")).toHaveAttribute(
+      "data-variant",
+      "inline",
+    );
+
+    // TaskDocMinimapOutline renders for >= 3 headings and opens directory popover on focus
+    const minimap = await screen.findByTestId("task-doc-minimap-outline");
+    expect(minimap).toBeInTheDocument();
+    fireEvent.focus(minimap.querySelector("button")!);
+    const outlinePanel = await screen.findByTestId("task-doc-minimap-panel");
+    expect(outlinePanel.textContent).toContain("背景目标");
+    expect(outlinePanel.textContent).toContain("核心约束");
+    expect(outlinePanel.textContent).toContain("验证方案");
+    fireEvent.keyDown(outlinePanel, { key: "Escape" });
+
     // Annotation count toggle
     await waitFor(() => {
       expect(within(subtabs).getByTestId("work-detail-annotations-toggle")).toHaveTextContent("1");
+    });
+
+    // Primary workflow button advances executing -> reviewing
+    await user.click(within(header).getByTestId("work-detail-primary-action-btn"));
+    await waitFor(() => {
+      expect(api.transitionWorkItem).toHaveBeenCalledWith(
+        PROJECT.id,
+        "wi-1215",
+        expect.objectContaining({ toStatus: "in_progress", lifecycleStage: "reviewing" }),
+      );
     });
 
     // Switch through Plan, Execution (C4 diff), Report
@@ -729,17 +902,20 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     expect(sendBtn).not.toBeDisabled();
     expect(sendBtn.className).toContain("gs-work-detail-send-active");
 
-    // Review button opens bar (without removed 标为待拍板 button) and demotes itself so at most 1 solid primary CTA is visible
-    expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "primary");
-    await user.click(screen.getByTestId("work-detail-review-btn"));
-    expect(screen.getByTestId("work-detail-review-btn")).toHaveAttribute("data-variant", "secondary");
-    expect(screen.getByTestId("work-detail-review-approve")).toHaveAttribute("data-variant", "primary");
-    expect(screen.queryByTestId("work-detail-review-needs-you")).toBeNull();
+    // Review bar via ⋯ menu demotes top primary action so <= 1 solid primary CTA is visible
+    await user.click(within(header).getByTestId("work-detail-more-btn"));
+    await user.click(await screen.findByTestId("work-detail-menu-review"));
+    expect(screen.getByTestId("work-detail-primary-action-btn")).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(screen.getByTestId("work-detail-review-approve")).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
     expect(
       screen.getByTestId("work-item-detail-canvas").querySelectorAll('[data-variant="primary"]').length,
     ).toBeLessThanOrEqual(1);
-    expect(screen.getByTestId("work-detail-review-approve")).toHaveTextContent("批准通过");
-    expect(screen.getByTestId("work-detail-review-revise")).toHaveTextContent("请求修订");
     await user.click(screen.getByTestId("work-detail-review-approve"));
     await waitFor(() => {
       expect(api.transitionWorkItem).toHaveBeenCalledWith(
@@ -749,25 +925,90 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       );
     });
 
-    // Back to board returns to iconized 4-view board header
-    await user.click(screen.getByTestId("work-detail-back-to-board"));
-    expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith(null);
+    // "在看板中查看" from ⋯ menu switches cleanly to independent Board mode
+    await user.click(within(header).getByTestId("work-detail-more-btn"));
+    await user.click(await screen.findByTestId("work-detail-menu-open-board"));
+    expect(mockEnterProjectBoard).toHaveBeenCalledWith(PROJECT.id, { navigationMode: "peer" });
     await waitFor(() => {
       expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
     });
   });
 
-  it("renders iconized 4-view switcher in ProjectBoardHome and 4-row WorkItemCard with P0..P3 & hover 24x24 actions", async () => {
+  it("auto-selects first active task in tasks mode (never renders kanban) and shows restrained empty state when project has no tasks", async () => {
+    mockV3State.activeDomain = "tasks";
+    mockV3State.selectedWorkItemId = null;
+    renderWithProviders(<ProjectBoardHome />);
+
+    await waitFor(() => {
+      expect(mockSetSelectedWorkItemId).toHaveBeenCalledWith("wi-1215");
+    });
+    expect(screen.queryByTestId("board-page-header")).toBeNull();
+    expect(screen.queryByTestId("project-task-kanban-board")).toBeNull();
+
+    cleanup();
+    resetWorkCol2Store();
+    clearProjectOverviewCache();
+    mockV3State.selectedWorkItemId = null;
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [] } as never);
+    renderWithProviders(<ProjectBoardHome />);
+    expect(await screen.findByTestId("v3-tasks-empty-shell")).toBeInTheDocument();
+    expect(screen.queryByTestId("board-page-header")).toBeNull();
+    expect(screen.queryByTestId("project-task-kanban-board")).toBeNull();
+  });
+
+  it("renders independent full-width Board without ProjectNeedsYouStrip, routes待确认 N link to Inbox, and card clicks enter Tasks", async () => {
     const user = userEvent.setup();
+    mockV3State.activeDomain = "board";
+    mockV3State.selectedWorkItemId = null;
     renderWithProviders(<ProjectBoardHome />);
 
     const header = await screen.findByTestId("board-page-header");
+    expect(screen.queryByTestId("project-needs-you-strip")).toBeNull();
+    const needsYouLink = within(header).getByTestId("board-header-needs-you-link");
+    expect(needsYouLink).toHaveTextContent("待确认 1");
+    await user.click(needsYouLink);
+    expect(mockSetActiveDomain).toHaveBeenCalledWith("inbox", { projectId: PROJECT.id });
+
     const switcher = within(header).getByTestId("desktop-board-view-switcher");
     expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
     for (const view of ["kanban", "list", "gantt", "dependency"]) {
       const btn = within(switcher).getByTestId(`board-view-switcher-${view}`);
       expect(btn.querySelector("svg")).not.toBeNull();
     }
+
+    // Main click on card routes directly into Tasks master-detail
+    const card2 = await screen.findByTestId("kanban-work-item-card-wi-1220");
+    await user.click(card2);
+    expect(mockEnterProjectTasks).toHaveBeenCalledWith(PROJECT.id, {
+      navigationMode: "drill",
+      itemId: "wi-1220",
+      subTab: null,
+    });
+
+    // Cmd/Ctrl+Click on card opens RightDock peek instead of switching domains
+    mockEnterProjectTasks.mockClear();
+    mockV3State.activeDomain = "board";
+    mockV3State.selectedWorkItemId = null;
+    emitV3();
+    const cardAgain = await screen.findByTestId("kanban-work-item-card-wi-1220");
+    fireEvent.click(cardAgain, { metaKey: true });
+    expect(openRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "work_item",
+        payload: { projectId: PROJECT.id, itemId: "wi-1220" },
+      }),
+    );
+    expect(mockEnterProjectTasks).not.toHaveBeenCalled();
+
+    // When 0 pending items exist, board-header-needs-you-link is NOT rendered
+    cleanup();
+    vi.spyOn(api, "listWorkItems").mockResolvedValue({
+      items: ITEMS.filter((it) => it.status !== "needs_you"),
+    } as never);
+    mockV3State.activeDomain = "board";
+    renderWithProviders(<ProjectBoardHome />);
+    await screen.findByTestId("board-page-header");
+    expect(screen.queryByTestId("board-header-needs-you-link")).toBeNull();
 
     cleanup();
     const onQuickDispatch = vi.fn();
@@ -799,6 +1040,8 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
       "lib/v3/work-col2-store.ts",
       "styles/work-detail-v5.css",
       "components/v3/shell/col2/WorkCol2Panel.tsx",
+      "components/v3/board/TaskDocMinimapOutline.tsx",
+      "components/v3/board/TaskLifecycleStepper.tsx",
       "components/v3/board/WorkItemDetailCanvas.tsx",
       "components/v3/board/ProjectBoardHome.tsx",
       "components/board/WorkItemCard.tsx",

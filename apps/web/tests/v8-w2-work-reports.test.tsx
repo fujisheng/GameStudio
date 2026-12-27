@@ -494,8 +494,12 @@ describe("v8 Track W2 — Pure 4-col Kanban, Strip, Milestone, Col2, Detail & St
       </StudioContext.Provider>,
     );
 
-    // Stepper & auto-pinned Deliverable Summary Card in overview tab
-    expect(await screen.findByTestId("task-lifecycle-stepper")).toBeInTheDocument();
+    // Stepper & auto-pinned Deliverable Summary Card in overview tab (inline variant)
+    const stepper = await screen.findByTestId("task-lifecycle-stepper");
+    expect(stepper).toHaveAttribute("data-variant", "inline");
+    expect(screen.getByTestId("work-detail-tab-overview")).toHaveTextContent("总纲");
+    expect(screen.getByTestId("work-detail-tab-report")).toHaveTextContent("交付报告");
+    expect(screen.getByTestId("work-detail-primary-action-btn")).toHaveTextContent("重新打开");
     const summaryCard = await screen.findByTestId("work-detail-deliverable-summary-card");
     expect(summaryCard).toHaveTextContent("已完成战斗结算公式与回放校验");
     await waitFor(() => {

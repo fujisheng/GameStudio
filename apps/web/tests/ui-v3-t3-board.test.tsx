@@ -37,13 +37,18 @@ vi.mock("../src/lib/v3/workspace-context", async () => {
         () => mockBoardState.boardView,
       );
       return {
+        activeDomain: "board",
+        setActiveDomain: vi.fn(),
         boardView,
         setBoardView: mockSetBoardView,
         enterProjectComm: vi.fn(),
+        enterProjectTasks: vi.fn(),
         enterProjectBoard: vi.fn(),
         openGlobalOverview: vi.fn(),
         globalFilter: "all",
         needsYouCount: 0,
+        projectNeedsYouItems: [],
+        projectAttentionById: {},
         pinnedProjectIds: [],
       };
     },

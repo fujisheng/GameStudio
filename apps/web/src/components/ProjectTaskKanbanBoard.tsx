@@ -2711,7 +2711,7 @@ export function ProjectTaskKanbanBoard({
           </div>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="flex min-h-0 flex-1 flex-col space-y-3">
           {/* 移动端专属水平状态筛选条（独立模式保留；嵌入 ProjectBoardHome 时由顶栏筛选浮层承担以维持 <=2 层顶栏） */}
           {!hostedInPageHeader && (
             <QuietTabs
@@ -2798,7 +2798,7 @@ export function ProjectTaskKanbanBoard({
                   );
                 }}
                 className={`gs-v2-board-column gs-squircle space-y-2 ${
-                  hiddenOnMobile ? "hidden md:block" : ""
+                  hiddenOnMobile ? "hidden md:flex" : ""
                 } ${
                   isCompactEmptyCol
                     ? "min-h-0"

@@ -85,12 +85,19 @@ const LazyTaskReportTypedEditor = lazyWithRetry(() =>
   })),
 );
 
+const LazyTaskDocMinimapOutline = lazyWithRetry(() =>
+  import("./TaskDocMinimapOutline").then((m) => ({
+    default: m.TaskDocMinimapOutline,
+  })),
+);
+
 export interface WorkItemDetailCanvasProps {
   project: Project;
   itemId: string;
   workItems: ReadonlyArray<WorkItem>;
   jobs: ReadonlyArray<WorkerJob>;
   projectMembers: ReadonlyArray<ProjectOrgMember>;
+  hideBackToBoard?: boolean;
   onBackToBoard: () => void;
   onRefreshBoard: () => Promise<void> | void;
 }
@@ -100,15 +107,16 @@ const SUB_TABS: ReadonlyArray<{
   label: string;
   icon: StudioIconName;
 }> = [
-  { key: "overview", label: "概览与需求", icon: "file-text" },
+  { key: "overview", label: "总纲", icon: "file-text" },
   { key: "plan", label: "技术方案", icon: "lightbulb" },
   { key: "execution", label: "执行过程", icon: "activity" },
-  { key: "report", label: "交付报告与成果", icon: "clipboard-check" },
+  { key: "report", label: "交付报告", icon: "clipboard-check" },
 ];
 
 const STATUS_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "planned", label: "待办" },
   { value: "in_progress", label: "进行中" },
+  { value: "reviewing", label: "验收中" },
   { value: "waiting", label: "等待外部" },
   { value: "needs_you", label: "待我拍板" },
   { value: "blocked", label: "阻塞" },
@@ -216,7 +224,7 @@ function IsoDateField({
   const iso = toDateInput(value);
   const inputRef = useRef<HTMLInputElement | null>(null);
   return (
-    <div className="relative flex h-[28px] min-w-0 flex-1 items-center rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--surface,var(--gs-surface))] px-1.5 text-[11px] tabular-nums">
+    <div className="relative flex h-[28px] min-w-0 flex-1 items-center rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[11px] tabular-nums">
       <button
         type="button"
         onClick={() => {
@@ -296,10 +304,10 @@ function normalizeWorkItemDescription(
 }
 
 /**
- * 5-step Task Lifecycle Detail Canvas mounted in Col 3 when `selectedWorkItemId` is set.
- * Row 1 (48px): Back + StatusDot + #id / title + [Bookmark][审阅][⋯] + RightDockUtilityCluster.
- * Row 2 (44px): TaskLifecycleStepper (5-step horizontal progress backbone).
- * Row 3 (36px): 4 closed-loop entity sub-tabs (概览与需求 / 技术方案 / 执行过程 / 交付报告与成果).
+ * IssueStudio-style Task Detail Canvas mounted in Col 3:
+ * Row 1 (48px): [optional Back] + StatusDot + WI-N / title + single primary CTA + [Bookmark][Share][⋯] + RightDockUtilityCluster.
+ * Row 2 (36px): 4 short entity sub-tabs (总纲 / 技术方案 / 执行过程 / 交付报告) + annotation toggle.
+ * Body: wide reading container (max-w-840px) with inline stepper inside 总纲 and right-edge tick minimap outline.
  */
 export function WorkItemDetailCanvas({
   project,
@@ -307,6 +315,7 @@ export function WorkItemDetailCanvas({
   workItems,
   jobs,
   projectMembers,
+  hideBackToBoard = false,
   onBackToBoard,
   onRefreshBoard,
 }: WorkItemDetailCanvasProps) {
@@ -357,6 +366,7 @@ export function WorkItemDetailCanvas({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [reviewPanelOpen, setReviewPanelOpen] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
+  const [copiedLink, setCopiedLink] = useState(false);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
   const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(null);
 
@@ -367,6 +377,9 @@ export function WorkItemDetailCanvas({
   const [pendingStatus, setPendingStatus] = useState<WorkItemStatus | null>(null);
 
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const docScrollRef = useRef<HTMLDivElement | null>(null);
+  const docContentRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const planContentRef = useRef<HTMLDivElement | null>(null);
   const reportContentRef = useRef<HTMLDivElement | null>(null);
   const needsYouCardRef = useRef<HTMLElement | null>(null);
@@ -1267,6 +1280,15 @@ export function WorkItemDetailCanvas({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleCopyLink = () => {
     const url =
       typeof window !== "undefined"
@@ -1275,14 +1297,41 @@ export function WorkItemDetailCanvas({
           ? formatWorkItemKey(currentItem)
           : itemId;
     void navigator.clipboard?.writeText(url).catch(() => undefined);
+    setCopiedLink(true);
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedLink(false);
+    }, 1800);
   };
 
-  // #15 P1: move low-frequency copy link into the `⋯` menu
+  // #15 P1: move low-frequency actions into the `⋯` menu
   const moreMenuItems: MenuItem[] = [
+    {
+      id: "review",
+      label: reviewPanelOpen ? "收起审阅栏" : "审阅意见 / 请求修订",
+      icon: "edit",
+      disabled: busy || !detail?.item,
+      testId: "work-detail-menu-review",
+      onSelect: () => setReviewPanelOpen((v) => !v),
+    },
+    ...(v3?.enterProjectBoard
+      ? [
+          {
+            id: "open-board",
+            label: "在看板中查看",
+            icon: "kanban" as const,
+            testId: "work-detail-menu-open-board",
+            onSelect: () =>
+              v3.enterProjectBoard?.(project.id, { navigationMode: "peer" }),
+          },
+        ]
+      : []),
     {
       id: "dispatch",
       label: "派发 CLI 执行",
       icon: "play",
+      dividerBefore: true,
       disabled: busy || !detail?.item,
       testId: "work-detail-menu-dispatch",
       onSelect: () => void handleDispatchTicket(),
@@ -1498,11 +1547,52 @@ export function WorkItemDetailCanvas({
   const hasPendingReasonBar = activeSubTab === "overview" && Boolean(pendingStatus);
   const hasEmptyPrimaryCta =
     (!loading && !currentItem) || (activeSubTab === "report" && !activeReportTaskId);
+  const hasReportConvertCta =
+    activeSubTab === "report" && openAnnotationCount > 0 && !annotationsOpen;
   const hasInlinePrimaryCta =
     (reviewPanelOpen && Boolean(detail?.item)) ||
     hasNeedsYouCard ||
     hasPendingReasonBar ||
-    hasEmptyPrimaryCta;
+    hasEmptyPrimaryCta ||
+    hasReportConvertCta;
+
+  const primaryWorkflowAction = useMemo(() => {
+    const stage = derivedLifecycle?.stage;
+    if (stage === "completed") {
+      return {
+        label: "重新打开",
+        onClick: () => void handleTransition("in_progress", undefined, "executing"),
+      };
+    }
+    if (stage === "reviewing") {
+      return {
+        label: "批准通过",
+        onClick: () => void handleReviewDecision("done", "审阅批准通过", "completed"),
+      };
+    }
+    if (stage === "executing") {
+      return {
+        label: "提交验收",
+        onClick: () => void handleTransition("in_progress", undefined, "reviewing"),
+      };
+    }
+    return {
+      label: "开始执行",
+      onClick: () => void handleTransition("in_progress", undefined, "executing"),
+    };
+  }, [derivedLifecycle?.stage, detail?.item, reviewComment]);
+
+  const docOutlineContentKey = [
+    itemId,
+    activeSubTab,
+    Boolean(detail),
+    Boolean(structuredReport),
+    Boolean(explorePlan),
+    reconciledDiffFiles.length,
+    normalizedDescriptionMd.length,
+    detail?.checklists.length ?? 0,
+    detail?.events.length ?? 0,
+  ].join(":");
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
   const assigneeDisplay = currentItem?.assigneeMemberId
@@ -1533,16 +1623,20 @@ export function WorkItemDetailCanvas({
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-          <button
-            type="button"
-            data-testid="work-detail-back-to-board"
-            onClick={onBackToBoard}
-            className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-          >
-            <StudioIcon name="arrow-left" size="xs" strokeWidth={1.6} aria-hidden />
-            <span>返回看板</span>
-          </button>
-          <span aria-hidden="true" className="gs-header-utility-divider" />
+          {!hideBackToBoard ? (
+            <>
+              <button
+                type="button"
+                data-testid="work-detail-back-to-board"
+                onClick={onBackToBoard}
+                className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <StudioIcon name="arrow-left" size="xs" strokeWidth={1.6} aria-hidden />
+                <span>返回看板</span>
+              </button>
+              <span aria-hidden="true" className="gs-header-utility-divider" />
+            </>
+          ) : null}
           <StatusDot
             tone={statusTone}
             size={7}
@@ -1560,6 +1654,20 @@ export function WorkItemDetailCanvas({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <Button
+            variant={hasInlinePrimaryCta ? "secondary" : "primary"}
+            size="md"
+            testId="work-detail-primary-action-btn"
+            disabled={busy || !detail?.item}
+            className={
+              hasInlinePrimaryCta
+                ? "!border-0 !shadow-none bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                : undefined
+            }
+            onClick={primaryWorkflowAction.onClick}
+          >
+            {primaryWorkflowAction.label}
+          </Button>
           <IconActionButton
             icon="bookmark"
             label={isBookmarked ? "取消收藏" : "收藏工作项"}
@@ -1568,21 +1676,14 @@ export function WorkItemDetailCanvas({
             active={isBookmarked}
             onClick={() => toggleWorkItemBookmark(project.id, itemId)}
           />
-          <Button
-            variant={hasInlinePrimaryCta ? "secondary" : "primary"}
-            size="md"
-            testId="work-detail-review-btn"
-            aria-expanded={reviewPanelOpen}
-            disabled={!detail?.item}
-            className={
-              hasInlinePrimaryCta
-                ? "!border-0 !shadow-none bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                : undefined
-            }
-            onClick={() => setReviewPanelOpen((v) => !v)}
-          >
-            审阅
-          </Button>
+          <IconActionButton
+            icon={copiedLink ? "check" : "link"}
+            label={copiedLink ? "已复制链接" : "复制分享链接"}
+            tooltip={copiedLink ? "已复制链接" : "复制分享链接"}
+            testId="work-detail-share-btn"
+            active={copiedLink}
+            onClick={handleCopyLink}
+          />
           <IconActionButton
             ref={moreBtnRef}
             icon="more-horizontal"
@@ -1609,23 +1710,7 @@ export function WorkItemDetailCanvas({
         </div>
       </header>
 
-      {/* Row 2: 44px 5-step TaskLifecycleStepper */}
-      {currentItem && derivedLifecycle ? (
-        <TaskLifecycleStepper
-          lifecycle={derivedLifecycle}
-          blockedReason={currentItem.blockedReason}
-          waitingNote={currentItem.waitingNote}
-          onSelectStageSubTab={selectSubTab}
-          onFocusNeedsYou={() => {
-            selectSubTab("overview");
-            window.setTimeout(() => {
-              needsYouCardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-            }, 30);
-          }}
-        />
-      ) : null}
-
-      {/* Row 3: 36px 4 Closed-Loop Entity Sub-Tabs */}
+      {/* Row 2: 36px 4 Short Entity Sub-Tabs */}
       <div
         data-testid="work-detail-subtabs"
         className="gs-work-detail-subbar"
@@ -1754,8 +1839,15 @@ export function WorkItemDetailCanvas({
           data-testid="work-detail-pane-report"
           className="flex min-h-0 min-w-0 flex-1 overflow-hidden"
         >
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5">
-            <div className="gs-work-annotation-scope mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-4">
+          <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div
+              ref={docScrollRef}
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-8"
+            >
+              <div
+                ref={docContentRef}
+                className="gs-work-annotation-scope gs-work-doc-content mx-auto flex w-full max-w-[840px] min-w-0 flex-col gap-4"
+              >
               {availableReports.length > 0 && activeReportTaskId ? (
                 <>
                   {/* Multi-report switcher */}
@@ -1980,7 +2072,16 @@ export function WorkItemDetailCanvas({
                   }}
                 />
               )}
+              </div>
             </div>
+            <Suspense fallback={null}>
+              <LazyTaskDocMinimapOutline
+                scrollContainerRef={docScrollRef}
+                contentContainerRef={docContentRef}
+                contentKey={docOutlineContentKey}
+                enabled={!editingReport}
+              />
+            </Suspense>
           </div>
 
           {annotationsOpen && activeReportTaskId ? (
@@ -2008,8 +2109,15 @@ export function WorkItemDetailCanvas({
           ) : null}
         </div>
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5">
-          <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-5">
+        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <div
+            ref={docScrollRef}
+            className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-5 sm:px-8"
+          >
+            <div
+              ref={docContentRef}
+              className="gs-work-doc-content mx-auto flex w-full max-w-[840px] min-w-0 flex-col gap-5"
+            >
             {loading && !currentItem ? (
               <div className="py-10 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 正在加载工作项详情…
@@ -2019,10 +2127,33 @@ export function WorkItemDetailCanvas({
                 icon="alert-circle"
                 title="未找到该工作项"
                 description="该工作项可能已被归档或删除。"
-                primaryAction={{ label: "返回看板", onClick: onBackToBoard }}
+                primaryAction={
+                  hideBackToBoard
+                    ? undefined
+                    : { label: "返回看板", onClick: onBackToBoard }
+                }
               />
             ) : activeSubTab === "overview" ? (
               <div data-testid="work-detail-pane-overview" className="flex flex-col gap-5">
+                {derivedLifecycle ? (
+                  <TaskLifecycleStepper
+                    variant="inline"
+                    lifecycle={derivedLifecycle}
+                    blockedReason={currentItem.blockedReason}
+                    waitingNote={currentItem.waitingNote}
+                    onSelectStageSubTab={selectSubTab}
+                    onFocusNeedsYou={() => {
+                      selectSubTab("overview");
+                      window.setTimeout(() => {
+                        needsYouCardRef.current?.scrollIntoView?.({
+                          behavior: "smooth",
+                          block: "nearest",
+                        });
+                      }, 30);
+                    }}
+                  />
+                ) : null}
+
                 {/* Needs-You inline decision block */}
                 {derivedLifecycle?.needsYou && currentItem.needsYouPayload ? (
                   <section
@@ -2152,14 +2283,26 @@ export function WorkItemDetailCanvas({
                       ) : (
                         <span />
                       )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        testId="work-detail-view-full-report-btn"
-                        onClick={() => selectSubTab("report")}
-                      >
-                        查看完整交付报告 →
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {derivedLifecycle?.stage === "reviewing" ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            testId="work-detail-summary-revise-btn"
+                            onClick={() => setReviewPanelOpen(true)}
+                          >
+                            请求修订
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          testId="work-detail-view-full-report-btn"
+                          onClick={() => selectSubTab("report")}
+                        >
+                          查看交付报告 →
+                        </Button>
+                      </div>
                     </div>
                   </section>
                 ) : null}
@@ -2172,8 +2315,21 @@ export function WorkItemDetailCanvas({
                     </div>
                     <StudioSelect
                       ariaLabel="工作项状态"
-                      value={currentItem.status}
-                      onChange={(v) => void handleTransition(v as WorkItemStatus)}
+                      value={
+                        currentItem.status === "in_progress" &&
+                        derivedLifecycle?.stage === "reviewing"
+                          ? "reviewing"
+                          : currentItem.status
+                      }
+                      onChange={(v) => {
+                        if (v === "reviewing") {
+                          void handleTransition("in_progress", undefined, "reviewing");
+                        } else if (v === "in_progress") {
+                          void handleTransition("in_progress", undefined, "executing");
+                        } else {
+                          void handleTransition(v as WorkItemStatus);
+                        }
+                      }}
                       options={[...STATUS_OPTIONS]}
                       size="sm"
                       disabled={busy || !detail?.item}
@@ -3275,7 +3431,16 @@ export function WorkItemDetailCanvas({
                 ) : null}
               </div>
             )}
+            </div>
           </div>
+          <Suspense fallback={null}>
+            <LazyTaskDocMinimapOutline
+              scrollContainerRef={docScrollRef}
+              contentContainerRef={docContentRef}
+              contentKey={docOutlineContentKey}
+              enabled={true}
+            />
+          </Suspense>
         </div>
       )}
     </div>

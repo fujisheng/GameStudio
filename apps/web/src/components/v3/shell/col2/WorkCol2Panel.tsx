@@ -19,14 +19,16 @@ import {
   setWorkCol2SelectedItemId,
   setWorkCol2SortBy,
   setWorkCol2StatusFilter,
+  setWorkDetailSubTab,
   useWorkCol2State,
   type WorkCol2SortKey,
   type WorkCol2StatusFilter,
+  type WorkDetailSubTab,
 } from "../../../../lib/v3/work-col2-store";
 import { StudioIcon } from "../../../icons";
 import { deriveWorkItemLifecycle } from "../../board/BoardKanbanView";
 import { Menu, type MenuItem } from "../../../ui/Menu";
-import { StatusDot } from "../../../ui/StatusDot";
+import { StatusDot, type StatusDotTone } from "../../../ui/StatusDot";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -109,11 +111,13 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const [doneGroupOpen, setDoneGroupOpen] = useState(false);
   const [unlinkedOpen, setUnlinkedOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
+  const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({});
   const [unlinkedReports, setUnlinkedReports] = useState<TaskReportRecord[]>([]);
   const [draftPlans, setDraftPlans] = useState<ExplorePlan[]>([]);
 
   const statusBtnRef = useRef<HTMLButtonElement | null>(null);
   const sortBtnRef = useRef<HTMLButtonElement | null>(null);
+  const lastAutoExpandedRef = useRef<string>("");
 
   const workItemsVersion = studio?.workItemsVersionByProject?.[safeProjectId] ?? 0;
   const dispatchVersion = studio?.dispatchVersionByProject?.[safeProjectId] ?? 0;
@@ -334,6 +338,82 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     studio?.currentMemberId,
   ]);
 
+  const activeItemById = useMemo(() => {
+    const map = new Map<string, WorkItem>();
+    for (const item of activeWorkItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [activeWorkItems]);
+
+  const { resolvedParentById, childrenByParentId } = useMemo(() => {
+    const parentMap = new Map<string, string>();
+    const childrenMap = new Map<string, WorkItem[]>();
+
+    for (const item of activeWorkItems) {
+      let candidateParentId: string | null = null;
+      if (
+        item.parentItemId &&
+        item.parentItemId !== item.id &&
+        activeItemById.has(item.parentItemId)
+      ) {
+        candidateParentId = item.parentItemId;
+      } else if (
+        !item.parentItemId &&
+        item.milestoneId &&
+        item.milestoneId !== item.id &&
+        activeItemById.get(item.milestoneId)?.isMilestone
+      ) {
+        candidateParentId = item.milestoneId;
+      }
+      if (!candidateParentId) continue;
+      // Guard against 2-node cycles
+      const parentItem = activeItemById.get(candidateParentId);
+      if (parentItem?.parentItemId === item.id) continue;
+      parentMap.set(item.id, candidateParentId);
+      const list = childrenMap.get(candidateParentId) ?? [];
+      list.push(item);
+      childrenMap.set(candidateParentId, list);
+    }
+
+    return { resolvedParentById: parentMap, childrenByParentId: childrenMap };
+  }, [activeItemById, activeWorkItems]);
+
+  const mergedTicketsByItemId = useMemo(() => {
+    const map = new Map<
+      string,
+      Array<{ id: string; title: string; status: string; roleLabel: string }>
+    >();
+    for (const item of activeWorkItems) {
+      const byTicketId = new Map<
+        string,
+        { id: string; title: string; status: string; roleLabel: string }
+      >();
+      for (const job of linkedJobsByItemId.get(item.id) ?? []) {
+        byTicketId.set(job.id, {
+          id: job.id,
+          title: job.taskTitle,
+          status: job.status,
+          roleLabel: job.roleLabel || "执行工单",
+        });
+      }
+      for (const ticket of item.linkedTickets ?? []) {
+        if (!byTicketId.has(ticket.id)) {
+          byTicketId.set(ticket.id, {
+            id: ticket.id,
+            title: ticket.title,
+            status: ticket.status,
+            roleLabel: ticket.roleLabel || "执行工单",
+          });
+        }
+      }
+      if (byTicketId.size > 0) {
+        map.set(item.id, Array.from(byTicketId.values()));
+      }
+    }
+    return map;
+  }, [activeWorkItems, linkedJobsByItemId]);
+
   const grouped = useMemo(() => {
     const buckets: Record<WorkLifecycleGroupKey, WorkItem[]> = {
       executing: [],
@@ -341,7 +421,11 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
       backlog: [],
       completed: [],
     };
+    const filteredIdSet = new Set(filteredWorkItems.map((i) => i.id));
     for (const item of filteredWorkItems) {
+      const resolvedParent = resolvedParentById.get(item.id);
+      // Omit child from top level only when its parent is also visible in filteredWorkItems
+      if (resolvedParent && filteredIdSet.has(resolvedParent)) continue;
       const derived = deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id));
       if (derived.stage === "executing") buckets.executing.push(item);
       else if (derived.stage === "reviewing") buckets.reviewing.push(item);
@@ -349,7 +433,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
       else buckets.backlog.push(item);
     }
     return buckets;
-  }, [filteredWorkItems, linkedJobsByItemId]);
+  }, [filteredWorkItems, linkedJobsByItemId, resolvedParentById]);
 
   const filteredUnlinkedReports = useMemo(() => {
     const q = filterState.searchQuery.trim().toLowerCase();
@@ -369,6 +453,20 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
 
   const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
   const selectedStandaloneReportId = v3?.selectedStandaloneReportId ?? null;
+
+  // Auto-expand parent row once when a child WorkItem becomes selected (respects manual collapse afterward)
+  useEffect(() => {
+    if (!selectedWorkItemId) {
+      lastAutoExpandedRef.current = "";
+      return;
+    }
+    const parentId = resolvedParentById.get(selectedWorkItemId);
+    if (!parentId) return;
+    const autoKey = `${selectedWorkItemId}->${parentId}`;
+    if (lastAutoExpandedRef.current === autoKey) return;
+    lastAutoExpandedRef.current = autoKey;
+    setExpandedParentIds((prev) => (prev[parentId] ? prev : { ...prev, [parentId]: true }));
+  }, [resolvedParentById, selectedWorkItemId]);
 
   const statusMenuItems: MenuItem[] = (
     [
@@ -405,11 +503,23 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     },
   }));
 
-  const handleSelectWorkItem = (itemId: string, openInDock = false) => {
+  const handleSelectWorkItem = (
+    itemId: string,
+    openInDock = false,
+    subTab?: WorkDetailSubTab,
+  ) => {
     if (openInDock) {
       rightDockActions?.openRightDockPane({
         kind: "work_item",
         payload: { projectId: safeProjectId, itemId },
+      });
+      return;
+    }
+    if (v3?.activeDomain === "board" && v3?.enterProjectTasks && safeProjectId) {
+      v3.enterProjectTasks(safeProjectId, {
+        navigationMode: "peer",
+        itemId,
+        subTab: subTab ?? null,
       });
       return;
     }
@@ -419,6 +529,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     v3?.setSelectedWorkItemId(itemId);
     if (safeProjectId) {
       setWorkCol2SelectedItemId(safeProjectId, itemId);
+      if (subTab) {
+        setWorkDetailSubTab(safeProjectId, itemId, subTab);
+        v3?.setSelectedWorkDetailSubTab?.(subTab);
+      }
     }
     const inBoardSurface =
       studio?.activeTab === "chat" &&
@@ -428,6 +542,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         navigationMode: "peer",
       });
     }
+  };
+
+  const toggleParentExpanded = (parentId: string) => {
+    setExpandedParentIds((prev) => ({ ...prev, [parentId]: !prev[parentId] }));
   };
 
   const visibleGroups = GROUP_META.filter((group) => {
@@ -448,7 +566,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   return (
     <ContextualMasterListShell
       testId="col2-work-panel"
-      title="工作"
+      title="全部任务"
       count={
         statusFilter === "unlinked_reports"
           ? filteredUnlinkedReports.length
@@ -542,75 +660,227 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
               const assigneeShort = resolveAssigneeShortName(item);
               const linkedJobs = linkedJobsByItemId.get(item.id) ?? [];
               const derived = deriveWorkItemLifecycle(item, linkedJobs);
-              const linkedTotal = linkedJobs.length;
-              const linkedDone = linkedJobs.filter((j) => j.status === "done").length;
-              const subTotal =
-                (item.checklistTotal ?? 0) > 0
-                  ? (item.checklistTotal ?? 0)
-                  : linkedTotal > 0
-                    ? linkedTotal
-                    : (item.childCount ?? 0);
-              const subDone =
-                (item.checklistTotal ?? 0) > 0
-                  ? (item.checklistDone ?? 0)
-                  : linkedTotal > 0
-                    ? linkedDone
-                    : 0;
+              const childItems = childrenByParentId.get(item.id) ?? [];
+              const mergedTickets = mergedTicketsByItemId.get(item.id) ?? [];
+              const hasExpandable = childItems.length > 0 || mergedTickets.length > 0;
+              const isExpanded = Boolean(expandedParentIds[item.id]);
+
+              const childTotal = Math.max(childItems.length, item.childCount ?? 0);
+              const childDone = childItems.filter(
+                (c) => c.status === "done" || c.status === "canceled",
+              ).length;
+              const ticketTotal = mergedTickets.length;
+              const ticketDone = mergedTickets.filter(
+                (t) => t.status === "done" || t.status === "merged",
+              ).length;
+              const checklistTotal = item.checklistTotal ?? 0;
+              const checklistDone = item.checklistDone ?? 0;
+              const subProgressLabel =
+                childTotal > 0 && checklistTotal > 0
+                  ? `${childDone}/${childTotal} 子单 · ${checklistDone}/${checklistTotal}`
+                  : childTotal > 0 && ticketTotal > 0
+                    ? `${childDone}/${childTotal} 子单 · ${ticketDone}/${ticketTotal}`
+                    : childTotal > 0
+                      ? `${childDone}/${childTotal} 子单`
+                      : ticketTotal > 0 && checklistTotal > 0
+                        ? `${ticketDone}/${ticketTotal} 子单 · ${checklistDone}/${checklistTotal}`
+                        : checklistTotal > 0
+                          ? `${checklistDone}/${checklistTotal}`
+                          : ticketTotal > 0
+                            ? `${ticketDone}/${ticketTotal} 子单`
+                            : null;
               const reportCount = item.reportCount ?? 0;
 
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`col2-work-item-${item.id}`}
-                  data-active={isActive ? "true" : "false"}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={(e) => handleSelectWorkItem(item.id, e.metaKey || e.ctrlKey)}
-                  className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
-                >
-                  <span className="flex items-start justify-between gap-1.5">
-                    <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] break-words">
-                      {item.title}
-                    </span>
-                    {reportCount > 0 ? (
-                      <StudioIcon
-                        name="clipboard-check"
-                        size="xs"
-                        className="mt-0.5 shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                        aria-label={`${reportCount} 份交付报告`}
-                      />
-                    ) : null}
-                  </span>
-                  <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                      <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
-                        {prio.label}
-                      </span>
-                      <span className="shrink-0 font-mono tabular-nums">
-                        {formatWorkItemKey(item)}
-                      </span>
-                      {derived.needsYou ? (
-                        <StatusDot tone="warning" size={5} />
-                      ) : derived.exception === "blocked" || derived.exception === "failed" ? (
-                        <StatusDot tone="danger" size={5} />
-                      ) : null}
-                      <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {assigneeShort}
-                      </span>
-                    </span>
-                    {subTotal > 0 ? (
-                      <span
-                        data-testid={`col2-work-item-subcount-${item.id}`}
-                        className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                <div key={item.id} className="flex flex-col gap-0.5">
+                  <div className="flex min-w-0 items-start gap-0.5">
+                    {hasExpandable ? (
+                      <button
+                        type="button"
+                        data-testid={`col2-work-expand-${item.id}`}
+                        aria-expanded={isExpanded}
+                        aria-label={isExpanded ? "收起子任务" : "展开子任务"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleParentExpanded(item.id);
+                        }}
+                        className="mt-2 inline-flex h-[20px] w-[16px] shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent p-0 text-[var(--faint-foreground,var(--gs-text-subtle))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                       >
-                        <StudioIcon name="git-branch" size="xs" aria-hidden />
-                        <span>
-                          {subDone}/{subTotal}
+                        <StudioIcon
+                          name={isExpanded ? "chevron-down" : "chevron-right"}
+                          size="xs"
+                          aria-hidden
+                        />
+                      </button>
+                    ) : (
+                      <span aria-hidden="true" className="w-[16px] shrink-0" />
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`col2-work-item-${item.id}`}
+                      data-active={isActive ? "true" : "false"}
+                      aria-current={isActive ? "page" : undefined}
+                      onClick={(e) => handleSelectWorkItem(item.id, e.metaKey || e.ctrlKey)}
+                      className="gs-v5-master-row flex min-w-0 flex-1 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
+                    >
+                      <span className="flex items-start justify-between gap-1.5">
+                        <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] break-words">
+                          {item.title}
                         </span>
+                        {reportCount > 0 ? (
+                          <StudioIcon
+                            name="clipboard-check"
+                            size="xs"
+                            className="mt-0.5 shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                            aria-label={`${reportCount} 份交付报告`}
+                          />
+                        ) : null}
                       </span>
-                    ) : null}
-                  </span>
-                </button>
+                      <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
+                            {prio.label}
+                          </span>
+                          <span className="shrink-0 font-mono tabular-nums">
+                            {formatWorkItemKey(item)}
+                          </span>
+                          {derived.needsYou ? (
+                            <StatusDot tone="warning" size={5} />
+                          ) : derived.exception === "blocked" || derived.exception === "failed" ? (
+                            <StatusDot tone="danger" size={5} />
+                          ) : null}
+                          <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            {assigneeShort}
+                          </span>
+                        </span>
+                        {subProgressLabel ? (
+                          <span
+                            data-testid={`col2-work-item-subcount-${item.id}`}
+                            className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                          >
+                            <StudioIcon name="git-branch" size="xs" aria-hidden />
+                            <span>{subProgressLabel}</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    </button>
+                  </div>
+
+                  {hasExpandable && isExpanded ? (
+                    <div
+                      data-testid={`col2-work-children-${item.id}`}
+                      className="flex flex-col gap-0.5 pl-5"
+                    >
+                      {childItems.map((child) => {
+                        const childActive = selectedWorkItemId === child.id;
+                        const childDerived = deriveWorkItemLifecycle(
+                          child,
+                          linkedJobsByItemId.get(child.id),
+                        );
+                        const childTone: StatusDotTone = childDerived.needsYou
+                          ? "warning"
+                          : childDerived.exception === "blocked" ||
+                              childDerived.exception === "failed"
+                            ? "danger"
+                            : childDerived.stage === "completed"
+                              ? "success"
+                              : childDerived.stage === "executing"
+                                ? "accent"
+                                : childDerived.stage === "reviewing"
+                                  ? "info"
+                                  : "neutral";
+                        const childMetaProgress =
+                          (child.checklistTotal ?? 0) > 0
+                            ? `${child.checklistDone ?? 0}/${child.checklistTotal}`
+                            : `${child.progressPct}%`;
+                        return (
+                          <button
+                            key={child.id}
+                            type="button"
+                            data-testid={`col2-work-subitem-${child.id}`}
+                            data-active={childActive ? "true" : "false"}
+                            aria-current={childActive ? "page" : undefined}
+                            onClick={(e) => handleSelectWorkItem(child.id, e.metaKey || e.ctrlKey)}
+                            className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <StatusDot
+                                tone={childTone}
+                                size={6}
+                                pulse={
+                                  childDerived.stage === "executing" &&
+                                  childDerived.exception === "none"
+                                }
+                              />
+                              <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
+                                {child.title}
+                              </span>
+                            </span>
+                            <span className="flex min-w-0 items-center justify-between gap-1.5 pl-3 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                <span className="shrink-0 font-mono tabular-nums">
+                                  {formatWorkItemKey(child)}
+                                </span>
+                                <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                  {resolveAssigneeShortName(child)}
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-mono tabular-nums">
+                                {childMetaProgress}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+
+                      {mergedTickets.map((ticket) => {
+                        const isRunning =
+                          ticket.status === "running" || ticket.status === "starting";
+                        const isFailed =
+                          ticket.status === "failed" || ticket.status === "stopped";
+                        const ticketTone: StatusDotTone = isRunning
+                          ? "accent"
+                          : ticket.status === "done" || ticket.status === "merged"
+                            ? "success"
+                            : isFailed
+                              ? "danger"
+                              : "neutral";
+                        return (
+                          <button
+                            key={ticket.id}
+                            type="button"
+                            data-testid={`col2-work-subticket-${ticket.id}`}
+                            data-active="false"
+                            onClick={(e) => {
+                              if (e.metaKey || e.ctrlKey) {
+                                rightDockActions?.openRightDockPane({
+                                  kind: "worker_session",
+                                  payload: { projectId: safeProjectId, jobId: ticket.id },
+                                });
+                                return;
+                              }
+                              handleSelectWorkItem(item.id, false, "execution");
+                            }}
+                            className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <StatusDot tone={ticketTone} size={6} pulse={isRunning} />
+                              <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
+                                {ticket.title}
+                              </span>
+                            </span>
+                            <span className="flex min-w-0 items-center justify-between gap-1.5 pl-3 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                              <span className="min-w-0 truncate">{ticket.roleLabel}</span>
+                              <span className="shrink-0 font-mono tabular-nums">
+                                {ticket.status}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               );
             })
           );

@@ -8,6 +8,7 @@ export interface TaskLifecycleStepperProps {
   lifecycle: DerivedTaskLifecycle;
   blockedReason?: string | null;
   waitingNote?: string | null;
+  variant?: "bar" | "inline";
   onSelectStageSubTab: (subTab: WorkDetailSubTab) => void;
   onFocusNeedsYou?: () => void;
 }
@@ -32,6 +33,7 @@ export function TaskLifecycleStepper({
   lifecycle,
   blockedReason,
   waitingNote,
+  variant = "bar",
   onSelectStageSubTab,
   onFocusNeedsYou,
 }: TaskLifecycleStepperProps) {
@@ -49,6 +51,7 @@ export function TaskLifecycleStepper({
   return (
     <div
       data-testid="task-lifecycle-stepper"
+      data-variant={variant}
       className="gs-lifecycle-stepper gs-v3-no-scrollbar"
     >
       <nav aria-label="任务生命周期进度" className="flex min-w-0 items-center gap-1">
