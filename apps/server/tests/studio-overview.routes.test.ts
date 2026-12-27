@@ -993,5 +993,60 @@ describe("GET /api/studio/overview", () => {
     const b3 = StudioOverviewResponseSchema.parse(r3.json());
     expect(b3.projects.find((c) => c.pulse.id === star.id)?.needsYouCount).toBe(2);
     expect(b3.totals.needsYou).toBe(2);
+    expect(b3.needsYouBreakdown).toEqual({
+      workItems: 2,
+      dispatchDecisions: 0,
+      memberProposals: 0,
+      total: 2,
+    });
+    expect(b3.pendingDispatchDecisions).toHaveLength(0);
+
+    server.db
+      .prepare(
+        `INSERT INTO dispatch_messages (id, project_id, role, kind, content_md, status, created_at)
+         VALUES ('dm-star-unlinked', ?, 'dispatcher', 'decision_card', '独立待拍板卡片', 'pending_decision', ?)`,
+      )
+      .run(star.id, now + 20);
+
+    const r4 = await server.app.inject({
+      method: "GET",
+      url: "/api/studio/overview",
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(r4.statusCode).toBe(200);
+    const b4 = StudioOverviewResponseSchema.parse(r4.json());
+    expect(b4.totals.needsYou).toBe(3);
+    expect(b4.needsYouBreakdown).toEqual({
+      workItems: 2,
+      dispatchDecisions: 1,
+      memberProposals: 0,
+      total: 3,
+    });
+    expect(b4.pendingDispatchDecisions).toHaveLength(1);
+    expect(b4.pendingDispatchDecisions?.[0]?.messageId).toBe("dm-star-unlinked");
+    expect(b4.pendingDispatchDecisions?.[0]?.projectId).toBe(star.id);
+
+    // Project-scoped GET /api/projects/:projectId/decisions (with & without includeLegacyInbox=false)
+    const projDecRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${star.id}/decisions`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(projDecRes.statusCode).toBe(200);
+    const projDec = projDecRes.json();
+    expect(projDec.counts.workItems).toBe(2);
+    expect(projDec.counts.dispatchDecisions).toBe(1);
+    expect(
+      projDec.dispatchDecisions.map((d: { messageId: string }) => d.messageId),
+    ).toEqual(["dm-star-unlinked"]);
+    expect(projDec.legacyInbox).toBeDefined();
+
+    const noLegacyRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${star.id}/decisions?includeLegacyInbox=false`,
+      headers: { authorization: `Bearer ${adminToken}` },
+    });
+    expect(noLegacyRes.statusCode).toBe(200);
+    expect(noLegacyRes.json().legacyInbox).toBeUndefined();
   });
 });

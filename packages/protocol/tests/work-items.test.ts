@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  deriveTaskLifecycleStage,
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
   mapWorkItemToKanbanColumn,
@@ -196,5 +197,109 @@ describe("work-items protocol pure helpers", () => {
         now,
       ),
     ).toContain("unscheduled");
+  });
+
+  it("derives 5-stage lifecycle, exception states, canceled/cancelled spelling, and orthogonal needsYou", () => {
+    expect(deriveTaskLifecycleStage({ status: "planned" })).toEqual({
+      stage: "backlog",
+      exception: "none",
+      needsYou: false,
+      needsYouReason: null,
+      completedStepIndex: 0,
+    });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "planned",
+        explorePlans: [{ status: "ready" }],
+      }),
+    ).toMatchObject({ stage: "planning", completedStepIndex: 1 });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        linkedTickets: [{ status: "running", ticketStatus: "running" }],
+      }),
+    ).toMatchObject({ stage: "executing", exception: "none", completedStepIndex: 2 });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        linkedTickets: [{ status: "running", ticketStatus: "merge_blocked" }],
+      }),
+    ).toMatchObject({
+      stage: "reviewing",
+      needsYou: true,
+      needsYouReason: "合并待人工审批",
+      completedStepIndex: 3,
+    });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        linkedTickets: [{ status: "running", ticketStatus: "waiting_human" }],
+      }),
+    ).toMatchObject({
+      stage: "executing",
+      needsYou: true,
+      needsYouReason: "Worker 请求人工确认",
+    });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        linkedTickets: [{ status: "done", ticketStatus: "merged", hasReport: true }],
+      }),
+    ).toMatchObject({ stage: "reviewing", completedStepIndex: 3 });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        lifecycleStage: "reviewing",
+        linkedTickets: [{ status: "running", ticketStatus: "running" }],
+      }),
+    ).toMatchObject({ stage: "reviewing" });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        linkedTickets: [{ status: "failed", ticketStatus: "failed" }],
+      }),
+    ).toMatchObject({ stage: "executing", exception: "failed" });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "blocked",
+        actualStartAt: 123,
+      }),
+    ).toMatchObject({ stage: "executing", exception: "blocked" });
+    expect(
+      deriveTaskLifecycleStage({
+        status: "needs_you",
+        needsYouPayload: { question: "选方案 A 还是 B？" },
+      }),
+    ).toMatchObject({
+      stage: "backlog",
+      needsYou: true,
+      needsYouReason: "选方案 A 还是 B？",
+    });
+    expect(deriveTaskLifecycleStage({ legacyTaskStatus: "cancelled" })).toMatchObject({
+      stage: "completed",
+      exception: "canceled",
+      needsYou: false,
+      completedStepIndex: 4,
+    });
+    expect(deriveTaskLifecycleStage({ status: "canceled" })).toMatchObject({
+      stage: "completed",
+      exception: "canceled",
+      needsYou: false,
+    });
+    expect(deriveTaskLifecycleStage({ status: "done" })).toMatchObject({
+      stage: "completed",
+      exception: "none",
+      needsYou: false,
+      completedStepIndex: 4,
+    });
+    expect(
+      rollupWorkItemProgress({
+        status: "in_progress",
+        progressMode: "auto_tickets",
+        progressPct: 0,
+        lifecycleStage: "reviewing",
+        linkedTickets: [{ status: "merged" }],
+      }),
+    ).toBe(95);
   });
 });

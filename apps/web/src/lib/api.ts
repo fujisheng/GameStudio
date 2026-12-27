@@ -127,6 +127,9 @@ import type {
   ProjectOrgMember,
   ProjectOrgSettings,
   TemplateFieldDiff,
+  TaskExceptionState,
+  TaskLifecycleStage,
+  DerivedTaskLifecycle,
   TransitionWorkItemInput,
   UpdateBotProfileInput,
   UpdateMemberTemplateInput,
@@ -142,9 +145,17 @@ import type {
   WorkItemEvent,
   WorkItemLink,
   WorkItemLinkKind,
+  WorkItemLinkedExplorePlanSummary,
+  WorkItemLinkedReportSummary,
   WorkItemPriority,
   WorkItemStatus,
+  WorkItemTraceSummary,
   WorkItemType,
+  ProjectDecisionMemberProposal,
+  ProjectDecisionsResponse,
+  ProjectProgressSummary,
+  StudioOverviewNeedsYouBreakdown,
+  StudioOverviewPendingDispatchDecision,
   LockScope,
   LockWaitQueueItem,
   MandateFidelityMetadata,
@@ -228,7 +239,6 @@ import type {
   StandardizationRollbackResult,
   SkillScope,
   SkillStatus,
-  STUDIO_GLOBAL_SCOPE_ID,
   StudioGlobalBoardProjectPulse,
   StudioGlobalBoardQuery,
   StudioGlobalBoardResponse,
@@ -1331,6 +1341,11 @@ export interface TaskReportRecord {
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
+  workItemId?: string | null;
+  workItemIds?: string[];
+  workItemNumber?: number | null;
+  workItemTitle?: string | null;
+  explorePlanId?: string | null;
 }
 
 export interface ProjectRollupDecisionItem {
@@ -1482,14 +1497,29 @@ export interface DispatchOverview {
   doneTodayCount?: number;
 }
 
-export { STUDIO_GLOBAL_SCOPE_ID };
+export {
+  STUDIO_GLOBAL_SCOPE_ID,
+  computeProjectProgressSummary,
+  deriveTaskLifecycleStage,
+} from "@gamestudio/protocol";
 export type {
+  DerivedTaskLifecycle,
+  ProjectDecisionMemberProposal,
+  ProjectDecisionsResponse,
+  ProjectProgressSummary,
   StudioGlobalBoardProjectPulse,
   StudioGlobalBoardQuery,
   StudioGlobalBoardResponse,
   StudioGlobalBoardTaskItem,
   StudioGlobalTaskReportBrief,
   StudioGlobalThreadStatus,
+  StudioOverviewNeedsYouBreakdown,
+  StudioOverviewPendingDispatchDecision,
+  TaskExceptionState,
+  TaskLifecycleStage,
+  WorkItemLinkedExplorePlanSummary,
+  WorkItemLinkedReportSummary,
+  WorkItemTraceSummary,
 };
 
 export interface StudioGlobalThread {
@@ -3865,6 +3895,8 @@ export const api = {
       capsuleMessageId?: string;
       scope?: "latest" | "all";
       includeInbox?: boolean;
+      ticketId?: string;
+      workItemId?: string;
     } = {},
   ) {
     const params = new URLSearchParams();
@@ -3877,9 +3909,29 @@ export const api = {
     if (options.includeInbox !== undefined) {
       params.set("includeInbox", options.includeInbox ? "1" : "0");
     }
+    if (options.ticketId) {
+      params.set("ticketId", options.ticketId);
+    }
+    if (options.workItemId) {
+      params.set("workItemId", options.workItemId);
+    }
     const qs = params.toString();
     return requestJson<ProjectExecutionTrace>(
       `/api/projects/${encodeURIComponent(projectId)}/dispatch/trace${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  listProjectDecisions(
+    projectId: string,
+    options?: { includeLegacyInbox?: boolean },
+  ) {
+    const params = new URLSearchParams();
+    if (options?.includeLegacyInbox === false) {
+      params.set("includeLegacyInbox", "false");
+    }
+    const qs = params.toString();
+    return requestJson<ProjectDecisionsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/decisions${qs ? `?${qs}` : ""}`,
     );
   },
 
@@ -4372,6 +4424,10 @@ export const api = {
     }
     if (query?.role) qs.set("role", query.role);
     if (query?.q) qs.set("q", query.q);
+    if (query?.workItemId) qs.set("workItemId", query.workItemId);
+    if (query?.unlinkedOnly !== undefined) {
+      qs.set("unlinkedOnly", query.unlinkedOnly ? "true" : "false");
+    }
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return requestJson<ProjectTaskReportsResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/task-reports${suffix}`,
@@ -5455,6 +5511,7 @@ export const api = {
     projectId: string,
     params?: {
       status?: WorkItemStatus | "all";
+      lifecycleStage?: TaskLifecycleStage | "all";
       assigneeMemberId?: string;
       ownerMemberId?: string;
       unclaimedOnly?: boolean;
@@ -5468,6 +5525,7 @@ export const api = {
   ) {
     const qs = new URLSearchParams();
     if (params?.status) qs.set("status", params.status);
+    if (params?.lifecycleStage) qs.set("lifecycleStage", params.lifecycleStage);
     if (params?.assigneeMemberId) qs.set("assigneeMemberId", params.assigneeMemberId);
     if (params?.ownerMemberId) qs.set("ownerMemberId", params.ownerMemberId);
     if (params?.unclaimedOnly) qs.set("unclaimedOnly", "true");
@@ -5483,9 +5541,14 @@ export const api = {
     );
   },
 
-  getWorkItemDetail(projectId: string, itemId: string) {
+  getWorkItemDetail(
+    projectId: string,
+    itemId: string,
+    options?: { includeDiff?: boolean },
+  ) {
+    const qs = options?.includeDiff ? "?includeDiff=true" : "";
     return requestJson<WorkItemDetail>(
-      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}`,
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}${qs}`,
     );
   },
 

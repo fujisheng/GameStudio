@@ -484,7 +484,7 @@ describe("Wiki Admission Governance & Structured Task Report System", () => {
     };
     expect(listBody.summary.totalTasks).toBe(2);
     expect(listBody.summary.completedTasks).toBe(2);
-    expect(listBody.summary.coveragePercent).toBe(100);
+    expect(listBody.summary.coveragePercent).toBe(50);
     expect(listBody.summary.structuredReportsCount).toBe(1);
     expect(listBody.summary.synthesizedReportsCount).toBe(1);
     expect(listBody.summary.recentDecisions.length).toBeGreaterThanOrEqual(1);
@@ -1157,5 +1157,147 @@ describe("Wiki Admission Governance & Structured Task Report System", () => {
     expect(switchedBody.report.reportType).toBe("ui_ux_craft");
     expect(switchedBody.report.outcome.achieved).toBe("美术资产一次过审入库");
     expect(switchedBody.report.typedData.uiUx?.interactionChanges[0]?.area).toBe("特效预览弹窗");
+  });
+
+  it("6. links task reports to work items automatically, supports workItemId/unlinkedOnly filters, and promotes ExplorePlan with doc_type gdd", async () => {
+    const workspace = createTempDir("gs-wiki-v8-link-");
+    const { server, cookie } = await setupServer();
+
+    const projRes = await server.app.inject({
+      method: "POST",
+      url: "/api/dispatch/projects",
+      headers: { cookie },
+      payload: {
+        name: "ReportLinkGame",
+        idea: "验证报告与工作项自动建链",
+        localPath: workspace,
+        autoStart: false,
+      },
+    });
+    expect(projRes.statusCode).toBe(201);
+    const project = projRes.json().project as { id: string };
+
+    const wiRes = await server.app.inject({
+      method: "POST",
+      url: `/api/projects/${project.id}/work-items`,
+      headers: { cookie },
+      payload: { title: "战斗反馈调优", progressMode: "auto_tickets" },
+    });
+    expect(wiRes.statusCode).toBe(201);
+    const wi = wiRes.json().item as { id: string; number: number; title: string };
+    const now = Date.now();
+
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, item_id, title, mandate, role_label, status, workspace_mode,
+           provider_id, created_at, updated_at
+         ) VALUES
+           ('tkt-linked-rep', ?, ?, '连击报告工单', '输出报告', '开发', 'merged', 'isolated_worktree', 'antigravity', ?, ?),
+           ('tkt-orphan-rep', ?, NULL, '孤立报告工单', '输出报告', '开发', 'merged', 'isolated_worktree', 'antigravity', ?, ?)`,
+      )
+      .run(project.id, wi.id, now, now, project.id, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO orca_worker_jobs (
+           id, project_id, orca_environment, task_title, role_label, agent_id,
+           worktree_mode, spec_md, depends_on_job_ids_json, attempt_no, status,
+           item_id, created_at, updated_at, finished_at
+         ) VALUES
+           ('tkt-linked-rep', ?, 'local', '连击报告工单', '开发', 'antigravity', 'isolated_worktree', '输出报告', '[]', 1, 'done', ?, ?, ?, ?),
+           ('tkt-orphan-rep', ?, 'local', '孤立报告工单', '开发', 'antigravity', 'isolated_worktree', '输出报告', '[]', 1, 'done', NULL, ?, ?, ?)`,
+      )
+      .run(project.id, wi.id, now, now, now, project.id, now, now, now);
+
+    // Upsert structured report for linked ticket -> auto-inserts work_item_links(kind='task_report')
+    const putLinked = await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/tkt-linked-rep`,
+      headers: { cookie },
+      payload: { executiveSummary: "已绑定工作项报告" },
+    });
+    expect(putLinked.statusCode).toBe(200);
+    const linkedReport = putLinked.json().report;
+    expect(linkedReport.workItemId).toBe(wi.id);
+    expect(linkedReport.workItemIds).toEqual([wi.id]);
+    expect(linkedReport.workItemNumber).toBe(wi.number);
+    expect(linkedReport.workItemTitle).toBe("战斗反馈调优");
+
+    const linkRow = server.db
+      .prepare(
+        `SELECT kind, ref FROM work_item_links WHERE item_id = ? AND kind = 'task_report' AND ref = 'tkt-linked-rep'`,
+      )
+      .get(wi.id) as { kind: string; ref: string } | undefined;
+    expect(linkRow).toEqual({ kind: "task_report", ref: "tkt-linked-rep" });
+
+    // Query with ?workItemId and ?unlinkedOnly=true/false
+    const byWiRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/task-reports?workItemId=${wi.id}`,
+      headers: { cookie },
+    });
+    expect(byWiRes.json().reports.map((r: { taskId: string }) => r.taskId)).toEqual(["tkt-linked-rep"]);
+
+    const unlinkedRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/task-reports?unlinkedOnly=true`,
+      headers: { cookie },
+    });
+    expect(unlinkedRes.json().reports.map((r: { taskId: string }) => r.taskId)).toEqual(["tkt-orphan-rep"]);
+
+    const allRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/task-reports?unlinkedOnly=false`,
+      headers: { cookie },
+    });
+    expect(allRes.json().reports).toHaveLength(2);
+    expect(allRes.json().summary.coveragePercent).toBe(50);
+
+    // Promote explore plan to Wiki -> must emit valid doc_type: gdd
+    const planId = "plan-v8-gdd";
+    server.db
+      .prepare(
+        `INSERT INTO explore_plans (
+           id, project_id, status, lane, title, summary, plan_json, expanded_ticket_ids_json, created_at, updated_at
+         ) VALUES (?, ?, 'ready', 'L3_tech_explore', '连击机制草案', '核心循环构想', ?, '[]', ?, ?)`,
+      )
+      .run(
+        planId,
+        project.id,
+        JSON.stringify({
+          id: planId,
+          projectId: project.id,
+          status: "ready",
+          lane: "L3_tech_explore",
+          title: "连击机制草案",
+          summary: "核心循环构想",
+          proposalMd: "详细说明",
+          goals: [],
+          nonGoals: [],
+          lockedDecisions: [],
+          defaultAssumptions: [],
+          openQuestions: [],
+          acceptanceCriteria: [],
+          visualAnchorRefs: [],
+          tasks: [],
+          revisions: [],
+          expandedTicketIds: [],
+          createdAt: now,
+          updatedAt: now,
+        }),
+        now,
+        now,
+      );
+    const savePlanRes = await server.app.inject({
+      method: "POST",
+      url: `/api/projects/${project.id}/explore/plans/${planId}/save`,
+      headers: { cookie },
+      payload: { promoteToWiki: true },
+    });
+    expect(savePlanRes.statusCode).toBe(200);
+    const artifactRelPath = savePlanRes.json().artifactPath as string;
+    const savedMd = fs.readFileSync(path.join(workspace, artifactRelPath), "utf8");
+    expect(savedMd).toContain("doc_type: gdd");
+    expect(savedMd).not.toContain("doc_type: design");
   });
 });

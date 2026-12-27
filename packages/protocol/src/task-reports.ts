@@ -527,6 +527,18 @@ export const UpsertTaskReportSchema = TaskReportPayloadSchema.extend({
 });
 export type UpsertTaskReportInput = z.infer<typeof UpsertTaskReportSchema>;
 
+/** 安全解析查询参数中的布尔标志（支持 boolean / 1 / 0 / "true" / "false"） */
+export const CoercedBooleanFlagSchema = z.preprocess((val) => {
+  if (typeof val === "boolean") return val;
+  if (typeof val === "number") return val === 1;
+  if (typeof val === "string") {
+    const clean = val.trim().toLowerCase();
+    if (clean === "1" || clean === "true") return true;
+    if (clean === "0" || clean === "false" || clean === "") return false;
+  }
+  return val;
+}, z.boolean());
+
 /** GET /api/projects/:projectId/task-reports 查询参数 */
 export const ListTaskReportsQuerySchema = z.object({
   status: z.enum(["all", "done", "active", "attention"]).optional(),
@@ -534,6 +546,8 @@ export const ListTaskReportsQuerySchema = z.object({
   reportType: z.union([TaskReportTypeSchema, z.literal("all")]).optional(),
   role: z.string().trim().max(80).optional(),
   q: z.string().trim().max(200).optional(),
+  workItemId: z.string().trim().min(1).optional(),
+  unlinkedOnly: CoercedBooleanFlagSchema.optional(),
 });
 export type ListTaskReportsQuery = z.infer<typeof ListTaskReportsQuerySchema>;
 
@@ -2172,17 +2186,6 @@ export const TaskReportFileDiffResponseSchema = z.object({
 export type TaskReportFileDiffResponse = z.infer<
   typeof TaskReportFileDiffResponseSchema
 >;
-
-const CoercedBooleanFlagSchema = z.preprocess((val) => {
-  if (typeof val === "boolean") return val;
-  if (typeof val === "number") return val === 1;
-  if (typeof val === "string") {
-    const clean = val.trim().toLowerCase();
-    if (clean === "1" || clean === "true") return true;
-    if (clean === "0" || clean === "false" || clean === "") return false;
-  }
-  return val;
-}, z.boolean());
 
 export const GetTaskReportFileDiffQuerySchema = z.object({
   path: z.string().trim().min(1).max(600),

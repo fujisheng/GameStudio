@@ -30,6 +30,7 @@ import {
   OrgBridgeSendInputSchema,
   OrgProjectPermissionsMapSchema,
   PostOrgMessageInputSchema,
+  TaskLifecycleStageSchema,
   TransitionWorkItemInputSchema,
   UpdateBotProfileInputSchema,
   UpdateExternalChannelBindingInputSchema,
@@ -782,6 +783,10 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
           q.status && q.status !== "all"
             ? validateInput(WorkItemStatusSchema, q.status, "INVALID_STATUS_FILTER")
             : "all",
+        lifecycleStage:
+          q.lifecycleStage && q.lifecycleStage !== "all"
+            ? validateInput(TaskLifecycleStageSchema, q.lifecycleStage, "INVALID_STAGE_FILTER")
+            : "all",
         assigneeMemberId: q.assigneeMemberId,
         ownerMemberId: q.ownerMemberId,
         unclaimedOnly: q.unclaimedOnly === "true",
@@ -818,7 +823,19 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
-      return ctx.workItemService.getWorkItemDetail(projectId, itemId);
+      const q = (req.query ?? {}) as { includeDiff?: string };
+      const includeDiff = q.includeDiff === "true" || q.includeDiff === "1";
+      return ctx.workItemService.getWorkItemDetail(
+        projectId,
+        itemId,
+        includeDiff
+          ? {
+              includeDiff: true,
+              getDiffFiles: (tid) =>
+                ctx.dispatcherService.getProjectTaskReportDiffFiles(projectId, tid),
+            }
+          : undefined,
+      );
     },
   );
 
@@ -1227,6 +1244,10 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       status:
         q.status && q.status !== "all"
           ? validateInput(WorkItemStatusSchema, q.status, "INVALID_STATUS_FILTER")
+          : "all",
+      lifecycleStage:
+        q.lifecycleStage && q.lifecycleStage !== "all"
+          ? validateInput(TaskLifecycleStageSchema, q.lifecycleStage, "INVALID_STAGE_FILTER")
           : "all",
       assigneeMemberId: q.assigneeMemberId,
       ownerMemberId: q.ownerMemberId,

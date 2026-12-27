@@ -414,6 +414,8 @@ export function buildProjectExecutionTrace(params: {
   inboxMessages?: TraceInboxMessage[];
   capsuleMessageId?: string;
   scope?: "latest" | "all";
+  ticketId?: string;
+  workItemId?: string;
 }): ProjectExecutionTrace {
   const {
     db,
@@ -425,6 +427,8 @@ export function buildProjectExecutionTrace(params: {
     inboxMessages = [],
     capsuleMessageId,
     scope,
+    ticketId,
+    workItemId,
   } = params;
 
   const coordResolved = resolveCoordinatorRuntime(thread, settings);
@@ -479,15 +483,62 @@ export function buildProjectExecutionTrace(params: {
     };
   });
 
-  const selectedBatchId = capsuleMessageId
-    ? capsuleMessageId
-    : scope === "all"
-      ? null
-      : (batches[0]?.id ?? null);
+  let entityFilterJobIds: Set<string> | null = null;
+  if (ticketId?.trim() || workItemId?.trim()) {
+    entityFilterJobIds = new Set<string>();
+    if (ticketId?.trim()) {
+      entityFilterJobIds.add(ticketId.trim());
+    }
+    if (workItemId?.trim()) {
+      const targetItemId = workItemId.trim();
+      try {
+        const tRows = db
+          .prepare(
+            "SELECT id FROM scheduling_tickets WHERE project_id = ? AND item_id = ?",
+          )
+          .all(projectId, targetItemId) as Array<{ id: string }>;
+        for (const r of tRows) entityFilterJobIds.add(r.id);
+      } catch {
+        // ignore stripped schemas
+      }
+      try {
+        const jRows = db
+          .prepare(
+            "SELECT id FROM orca_worker_jobs WHERE project_id = ? AND item_id = ?",
+          )
+          .all(projectId, targetItemId) as Array<{ id: string }>;
+        for (const r of jRows) entityFilterJobIds.add(r.id);
+      } catch {
+        // ignore stripped schemas
+      }
+      try {
+        const lRows = db
+          .prepare(
+            `SELECT l.ref FROM work_item_links l
+             JOIN work_items w ON w.id = l.item_id
+             WHERE w.project_id = ? AND l.item_id = ? AND l.kind = 'ticket'`,
+          )
+          .all(projectId, targetItemId) as Array<{ ref: string }>;
+        for (const r of lRows) entityFilterJobIds.add(r.ref);
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+  }
 
-  const scopedJobs = selectedBatchId
-    ? jobs.filter((j) => j.dispatchMessageId === selectedBatchId)
-    : jobs;
+  const selectedBatchId = entityFilterJobIds
+    ? null
+    : capsuleMessageId
+      ? capsuleMessageId
+      : scope === "all"
+        ? null
+        : (batches[0]?.id ?? null);
+
+  const scopedJobs = entityFilterJobIds
+    ? jobs.filter((j) => entityFilterJobIds!.has(j.id))
+    : selectedBatchId
+      ? jobs.filter((j) => j.dispatchMessageId === selectedBatchId)
+      : jobs;
   const scopedJobIds = new Set(scopedJobs.map((j) => j.id));
 
   const nodes: ExecutionTraceNode[] = [
@@ -629,7 +680,19 @@ export function buildProjectExecutionTrace(params: {
 
   // 查询持久化执行轨迹事件
   let persistedRows: ExecutionEventRow[] = [];
-  if (selectedBatchId) {
+  if (entityFilterJobIds) {
+    if (entityFilterJobIds.size > 0) {
+      const ids = Array.from(entityFilterJobIds);
+      const jobPlaceholders = ids.map(() => "?").join(",");
+      persistedRows = db
+        .prepare(
+          `SELECT * FROM dispatch_execution_events
+           WHERE project_id = ? AND job_id IN (${jobPlaceholders})
+           ORDER BY created_at ASC`,
+        )
+        .all(projectId, ...ids) as ExecutionEventRow[];
+    }
+  } else if (selectedBatchId) {
     if (scopedJobs.length > 0) {
       const jobPlaceholders = scopedJobs.map(() => "?").join(",");
       persistedRows = db
@@ -698,7 +761,7 @@ export function buildProjectExecutionTrace(params: {
         origIdx: origSeq++,
       });
     }
-  } else {
+  } else if (!entityFilterJobIds) {
     // 历史兼容合成（老数据无 dispatch_execution_events 行时）
     const scopedMessages = selectMessagesForBatch(
       messages,
@@ -934,6 +997,9 @@ export function buildProjectExecutionTrace(params: {
     const matchedAnyJob = inbox.dispatchId
       ? allJobsByDispatchId.get(inbox.dispatchId)
       : undefined;
+    if (entityFilterJobIds && (!matchedAnyJob || !entityFilterJobIds.has(matchedAnyJob.id))) {
+      continue;
+    }
     if (matchedAnyJob && !scopedJobIds.has(matchedAnyJob.id)) {
       continue;
     }

@@ -21,6 +21,9 @@ export interface NeedsYouItem {
   source: NeedsYouSource;
   rawEntityId?: string;
   threadId?: string | null;
+  dispatchMessageId?: string | null;
+  workItemId?: string | null;
+  taskId?: string | null;
   priority?: string | null;
   projectId: string | null;
   projectName: string;
@@ -125,6 +128,7 @@ export interface BlockerEntryLike {
   id: string;
   projectId?: string | null;
   projectName?: string | null;
+  taskId?: string | null;
   taskTitle?: string | null;
   reason?: string | null;
   createdAt?: number;
@@ -159,7 +163,7 @@ export interface NeedsYouHandlers {
     gateId: string,
     decision: "approved" | "changes_requested" | "rejected",
   ) => Promise<void> | void;
-  openBlocker?: (projectId: string | null, blockerId: string) => void;
+  openBlocker?: (projectId: string | null, blockerId: string, taskId?: string | null) => void;
 }
 
 export interface BuildNeedsYouQueueInput {
@@ -373,6 +377,8 @@ export function buildNeedsYouQueue(
       id,
       source: "work_item",
       rawEntityId: rawId,
+      workItemId: rawId,
+      dispatchMessageId: linked || null,
       priority: item.priority ?? null,
       projectId: item.projectId,
       projectName: item.projectName?.trim() || item.projectId,
@@ -410,6 +416,7 @@ export function buildNeedsYouQueue(
       id,
       source: "dispatch_decision",
       rawEntityId: rawMsgId,
+      dispatchMessageId: rawMsgId,
       projectId: isGlobal ? null : dm.projectId,
       projectName: isGlobal ? "工作室通用" : dm.projectName?.trim() || dm.projectId,
       itemKey: null,
@@ -565,6 +572,7 @@ export function buildNeedsYouQueue(
       id,
       source: "blocker",
       rawEntityId: rawId,
+      taskId: blk.taskId ?? null,
       projectId: blk.projectId ?? null,
       projectName: blk.projectName?.trim() || blk.projectId || "工作室",
       itemKey: "阻塞",
@@ -575,7 +583,9 @@ export function buildNeedsYouQueue(
       createdAt: blk.createdAt ?? 0,
       respond: () =>
         handlers.openBlocker
-          ? handlers.openBlocker(blk.projectId ?? null, rawId)
+          ? blk.taskId !== undefined
+            ? handlers.openBlocker(blk.projectId ?? null, rawId, blk.taskId)
+            : handlers.openBlocker(blk.projectId ?? null, rawId)
           : noop(),
     });
   }
@@ -586,4 +596,86 @@ export function buildNeedsYouQueue(
     }
     return a.id.localeCompare(b.id);
   });
+}
+
+/** Project-level decision sources surfaced in ProjectNeedsYouStrip (excludes global studio items & notifications). */
+export const PROJECT_WORK_DECISION_SOURCES: ReadonlySet<NeedsYouSource> = new Set([
+  "work_item",
+  "dispatch_decision",
+  "org_proposal",
+  "gate",
+  "blocker",
+]);
+
+export interface FilterNeedsYouItemsOptions {
+  snoozedIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  pendingHiddenIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  sources?: ReadonlySet<NeedsYouSource>;
+  includeGlobal?: boolean;
+}
+
+function toStringSet(
+  input?: ReadonlySet<string> | ReadonlyArray<string>,
+): ReadonlySet<string> | null {
+  if (!input) return null;
+  if (Array.isArray(input)) {
+    return input.length > 0 ? new Set(input) : null;
+  }
+  return input as ReadonlySet<string>;
+}
+
+/** Deduplicates NeedsYouItems by id and linked dispatchMessageId (preferring work_item over dispatch_decision). */
+export function dedupeNeedsYouItems(
+  items: ReadonlyArray<NeedsYouItem>,
+): NeedsYouItem[] {
+  const linkedDispatchIds = new Set<string>();
+  for (const item of items) {
+    if (item.source === "work_item" && item.dispatchMessageId) {
+      linkedDispatchIds.add(stripRepeatedIdPrefix("dispatch", item.dispatchMessageId));
+    }
+  }
+  const seen = new Set<string>();
+  const out: NeedsYouItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    if (item.source === "dispatch_decision") {
+      const dmId = stripRepeatedIdPrefix("dispatch", item.rawEntityId ?? item.id);
+      if (linkedDispatchIds.has(dmId)) continue;
+    }
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+/** Filters out snoozed and optimistically pending-hidden items, plus optional source scoping. */
+export function filterVisibleNeedsYouItems(
+  items: ReadonlyArray<NeedsYouItem>,
+  options: FilterNeedsYouItemsOptions = {},
+): NeedsYouItem[] {
+  const snoozed = toStringSet(options.snoozedIds);
+  const hidden = toStringSet(options.pendingHiddenIds);
+  const deduped = dedupeNeedsYouItems(items);
+  return deduped.filter((item) => {
+    if (snoozed?.has(item.id)) return false;
+    if (hidden?.has(item.id)) return false;
+    if (options.sources && !options.sources.has(item.source)) return false;
+    if (options.includeGlobal === false && !item.projectId) return false;
+    return true;
+  });
+}
+
+/** Shared project-scoped decision filter for ProjectNeedsYouStrip and NeedsYouQueuePane. */
+export function filterProjectNeedsYouItems(
+  items: ReadonlyArray<NeedsYouItem>,
+  projectId: string | null | undefined,
+  options: Omit<FilterNeedsYouItemsOptions, "includeGlobal"> = {},
+): NeedsYouItem[] {
+  if (!projectId || projectId === "all") return [];
+  const scoped = filterVisibleNeedsYouItems(items, {
+    ...options,
+    sources: options.sources ?? PROJECT_WORK_DECISION_SOURCES,
+    includeGlobal: false,
+  });
+  return scoped.filter((item) => item.projectId === projectId);
 }

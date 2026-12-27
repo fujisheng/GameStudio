@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildNeedsYouQueue, buildProjectAttentionMap } from "../src/lib/v3/needs-you";
+import {
+  buildNeedsYouQueue,
+  buildProjectAttentionMap,
+  dedupeNeedsYouItems,
+  filterProjectNeedsYouItems,
+  filterVisibleNeedsYouItems,
+} from "../src/lib/v3/needs-you";
 
 describe("UI v3 buildNeedsYouQueue", () => {
   it("merges all sources, deduplicates linked items, sorts by createdAt desc, and wires respond()", async () => {
@@ -299,5 +305,77 @@ describe("UI v3 buildNeedsYouQueue", () => {
       isRunning: true,
       signal: "running",
     });
+  });
+
+  it("exports shared dedupe, snooze/pending-hidden filtering, project scoping, and passes taskId to openBlocker", () => {
+    const onOpenBlocker = vi.fn();
+    const items = buildNeedsYouQueue({
+      workItems: [
+        {
+          id: "wi-1",
+          projectId: "p1",
+          projectName: "P1",
+          number: 1,
+          title: "WI1",
+          needsYouPayload: { dispatchMessageId: "dm-1" },
+          createdAt: 100,
+        },
+      ],
+      dispatchInbox: [
+        { messageId: "dm-2", projectId: "p2", projectName: "P2", title: "P2 Dec", createdAt: 200 },
+      ],
+      evolution: [
+        { id: "evo-1", projectId: "p1", title: "Evo", createdAt: 300 },
+      ],
+      blockers: [
+        {
+          id: "blk-99",
+          taskId: "dag-task-99",
+          projectId: "p1",
+          projectName: "P1",
+          taskTitle: "DAG 阻塞",
+          reason: "等待资源",
+          createdAt: 50,
+        },
+      ],
+      handlers: { openBlocker: onOpenBlocker },
+    });
+
+    items.find((i) => i.id === "blocker:blk-99")!.respond("open");
+    expect(onOpenBlocker).toHaveBeenCalledWith("p1", "blk-99", "dag-task-99");
+
+    // Manual duplicate dispatch card removed by dedupeNeedsYouItems
+    const withDup = [
+      ...items,
+      {
+        id: "dispatch:dm-1",
+        source: "dispatch_decision" as const,
+        rawEntityId: "dm-1",
+        dispatchMessageId: "dm-1",
+        projectId: "p1",
+        projectName: "P1",
+        title: "Dup",
+        summary: "",
+        options: [],
+        createdAt: 100,
+        respond: () => undefined,
+      },
+    ];
+    expect(dedupeNeedsYouItems(withDup).some((i) => i.id === "dispatch:dm-1")).toBe(false);
+
+    // Snoozed and pendingHidden excluded
+    expect(
+      filterVisibleNeedsYouItems(items, {
+        snoozedIds: ["work_item:wi-1"],
+        pendingHiddenIds: ["evolution:evo-1"],
+      }).map((i) => i.id),
+    ).toEqual(["dispatch:dm-2", "blocker:blk-99"]);
+
+    // Project scoping excludes other projects & evolution
+    expect(
+      filterProjectNeedsYouItems(items, "p1", {
+        snoozedIds: ["blocker:blk-99"],
+      }).map((i) => i.id),
+    ).toEqual(["work_item:wi-1"]);
   });
 });

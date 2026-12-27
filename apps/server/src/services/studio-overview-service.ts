@@ -13,7 +13,9 @@ import {
   type StudioOverviewHealth,
   type StudioOverviewKeyItem,
   type StudioOverviewMilestone,
+  type StudioOverviewNeedsYouBreakdown,
   type StudioOverviewNeedsYouWorkItem,
+  type StudioOverviewPendingDispatchDecision,
   type StudioOverviewProjectCard,
   type StudioOverviewQuery,
   type StudioOverviewResponse,
@@ -114,6 +116,8 @@ interface CachedOverviewSnapshot {
   totals: StudioOverviewTotals;
   allProjects: StudioOverviewProjectCard[];
   needsYouWorkItems: StudioOverviewNeedsYouWorkItem[];
+  needsYouBreakdown: StudioOverviewNeedsYouBreakdown;
+  pendingDispatchDecisions: StudioOverviewPendingDispatchDecision[];
   runningProjectIds: Set<string>;
 }
 
@@ -345,6 +349,8 @@ export class StudioOverviewService {
       totals: snapshot.totals,
       projects,
       needsYouWorkItems: snapshot.needsYouWorkItems,
+      needsYouBreakdown: snapshot.needsYouBreakdown,
+      pendingDispatchDecisions: snapshot.pendingDispatchDecisions,
     });
   }
 
@@ -434,6 +440,13 @@ export class StudioOverviewService {
         },
         allProjects: [],
         needsYouWorkItems: [],
+        needsYouBreakdown: {
+          workItems: 0,
+          dispatchDecisions: 0,
+          memberProposals: 0,
+          total: 0,
+        },
+        pendingDispatchDecisions: [],
         runningProjectIds: new Set(),
       };
     }
@@ -501,24 +514,105 @@ export class StudioOverviewService {
       }
     }
 
-    // 2. Pending decision cards (batched)
+    // 2. Pending decision cards (batched, deduped by dispatchMessageId AND fallback ticket.item_id)
+    const needsYouItemIdsByProject = new Map<string, Set<string>>();
+    for (const row of workItemRows) {
+      if (row.status === "needs_you") {
+        const s = needsYouItemIdsByProject.get(row.project_id) ?? new Set<string>();
+        s.add(row.id);
+        needsYouItemIdsByProject.set(row.project_id, s);
+      }
+    }
+
     const pendingDecisionRows = this.ctx.db
       .prepare(
-        `SELECT id, project_id
+        `SELECT id, project_id, content_md, payload_json, created_at
          FROM dispatch_messages
          WHERE kind = 'decision_card' AND status = 'pending_decision'
-           AND project_id IN (${placeholders})`,
+           AND project_id IN (${placeholders})
+         ORDER BY created_at DESC`,
       )
-      .all(...visibleProjectIds) as Array<{ id: string; project_id: string }>;
+      .all(...visibleProjectIds) as Array<{
+      id: string;
+      project_id: string;
+      content_md: string;
+      payload_json: string;
+      created_at: number;
+    }>;
+
+    // Resolve ticket -> item_id mapping for decision cards that carry workerJobId / ticketId
+    const decisionTicketIds = new Set<string>();
+    const parsedDecisionMeta = pendingDecisionRows.map((row) => {
+      const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+      const workerJobId =
+        nonEmptyString(payload.workerJobId) ?? nonEmptyString(payload.ticketId);
+      if (workerJobId) decisionTicketIds.add(workerJobId);
+      return { row, payload, workerJobId };
+    });
+
+    const itemIdByTicketId = new Map<string, string>();
+    if (decisionTicketIds.size > 0) {
+      const tIds = Array.from(decisionTicketIds);
+      const tPh = tIds.map(() => "?").join(", ");
+      const tRows = this.ctx.db
+        .prepare(
+          `SELECT id, item_id FROM scheduling_tickets
+           WHERE project_id IN (${placeholders}) AND id IN (${tPh}) AND item_id IS NOT NULL`,
+        )
+        .all(...visibleProjectIds, ...tIds) as Array<{ id: string; item_id: string }>;
+      for (const tr of tRows) itemIdByTicketId.set(tr.id, tr.item_id);
+
+      const lRows = this.ctx.db
+        .prepare(
+          `SELECT l.item_id, l.ref FROM work_item_links l
+           JOIN work_items w ON w.id = l.item_id
+           WHERE w.project_id IN (${placeholders}) AND l.kind = 'ticket' AND l.ref IN (${tPh})`,
+        )
+        .all(...visibleProjectIds, ...tIds) as Array<{ item_id: string; ref: string }>;
+      for (const lr of lRows) {
+        if (!itemIdByTicketId.has(lr.ref)) itemIdByTicketId.set(lr.ref, lr.item_id);
+      }
+    }
 
     const unlinkedDecisionCountByProject = new Map<string, number>();
-    for (const row of pendingDecisionRows) {
+    const pendingDispatchDecisions: StudioOverviewPendingDispatchDecision[] = [];
+    for (const { row, payload, workerJobId } of parsedDecisionMeta) {
       const linked = linkedDecisionIdsByProject.get(row.project_id);
+      const resolvedWorkItemId = workerJobId ? itemIdByTicketId.get(workerJobId) ?? null : null;
+      const needsYouSet = needsYouItemIdsByProject.get(row.project_id);
       if (linked?.has(row.id)) continue;
+      if (resolvedWorkItemId && needsYouSet?.has(resolvedWorkItemId)) continue;
       unlinkedDecisionCountByProject.set(
         row.project_id,
         (unlinkedDecisionCountByProject.get(row.project_id) ?? 0) + 1,
       );
+      const project = projectById.get(row.project_id);
+      if (project) {
+        const options: WorkItemNeedsYouOption[] = [];
+        if (Array.isArray(payload.options)) {
+          for (const candidate of payload.options) {
+            const parsed = WorkItemNeedsYouOptionSchema.safeParse(candidate);
+            if (parsed.success) options.push(parsed.data);
+          }
+        }
+        pendingDispatchDecisions.push({
+          messageId: row.id,
+          projectId: row.project_id,
+          projectName: project.name,
+          projectSlug: project.slug,
+          title: nonEmptyString(payload.title) ?? "待拍板决策",
+          question:
+            nonEmptyString(payload.question) ??
+            nonEmptyString(row.content_md) ??
+            "",
+          options,
+          workerJobId: workerJobId ?? null,
+          workItemId: resolvedWorkItemId,
+          ...(payload.mergeQueueDecision === true ? { mergeQueueDecision: true } : {}),
+          ...(payload.dependencyDecision === true ? { dependencyDecision: true } : {}),
+          createdAt: row.created_at,
+        });
+      }
     }
 
     // 2.5 Pending org member proposals for projects the user can manage (aligned with /api/org/inbox)
@@ -710,6 +804,8 @@ export class StudioOverviewService {
 
     let totalRunningAgents = 0;
     let totalNeedsYou = 0;
+    let totalUnlinkedDecisions = 0;
+    let totalPendingProposals = 0;
     let totalSpendSum = 0;
     let hasAnySpend = false;
     let summedProjectBudgets = 0;
@@ -860,6 +956,8 @@ export class StudioOverviewService {
       runningCountByProject.set(project.id, combinedRunningCount);
       totalRunningAgents += runningJobsCount + runningTurnsCount;
       totalNeedsYou += needsYouCount;
+      totalUnlinkedDecisions += unlinkedDecisions;
+      totalPendingProposals += pendingProposals;
 
       cards.push({
         pulse: {
@@ -940,6 +1038,13 @@ export class StudioOverviewService {
       },
       allProjects: cards,
       needsYouWorkItems,
+      needsYouBreakdown: {
+        workItems: needsYouWorkItems.length,
+        dispatchDecisions: totalUnlinkedDecisions,
+        memberProposals: totalPendingProposals,
+        total: totalNeedsYou,
+      },
+      pendingDispatchDecisions,
       runningProjectIds,
     };
   }

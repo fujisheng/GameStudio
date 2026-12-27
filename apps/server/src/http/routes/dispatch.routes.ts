@@ -35,6 +35,7 @@ import {
   ModelFallbackPolicySchema,
   ModelPoolConfigSchema,
   OutputLanguageSchema,
+  ProjectDecisionsResponseSchema,
   ProjectEngineTypeSchema,
   ProjectHookRuleSchema,
   ProjectHooksConfigSchema,
@@ -55,8 +56,13 @@ import {
   UpdateSubscriptionQuotaConfigSchema,
   UpdateTicketDependenciesRequestSchema,
   UpsertTaskReportSchema,
+  WorkItemNeedsYouOptionSchema,
+  WorkItemPrioritySchema,
+  type WorkItemNeedsYouOption,
 } from "@gamestudio/protocol";
-import { ServiceError } from "../../services/json-helpers.js";
+import { parseJson, ServiceError } from "../../services/json-helpers.js";
+import { buildProjectExecutionTrace } from "../../services/execution-trace-service.js";
+import { reconcileStaleDecisionCards } from "../../scheduling/decision-card-lifecycle.js";
 import {
   isGamestudioRuntimeRelPath,
   isLedgerRelPath,
@@ -304,6 +310,8 @@ const UpdateThreadSettingsSchema = z.object({
 const GetExecutionTraceQuerySchema = z.object({
   capsuleMessageId: z.string().trim().min(1).optional(),
   scope: z.enum(["latest", "all"]).optional(),
+  ticketId: z.string().trim().min(1).optional(),
+  workItemId: z.string().trim().min(1).optional(),
 });
 
 const GetDispatchStateQuerySchema = z.object({
@@ -870,9 +878,246 @@ export async function registerDispatchRoutes(
         GetExecutionTraceQuerySchema,
         req.query ?? {},
       );
+      if (query.ticketId || query.workItemId) {
+        const state = ctx.dispatcherService.getThreadState(projectId);
+        const settings = ctx.dispatcherService.getSettings();
+        return buildProjectExecutionTrace({
+          db: ctx.db,
+          projectId,
+          thread: state.thread,
+          settings,
+          messages: state.messages,
+          jobs: state.jobs,
+          inboxMessages: [],
+          capsuleMessageId: query.capsuleMessageId,
+          scope: query.scope,
+          ticketId: query.ticketId,
+          workItemId: query.workItemId,
+        });
+      }
       return ctx.dispatcherService.getProjectExecutionTrace(projectId, {
         capsuleMessageId: query.capsuleMessageId,
         scope: query.scope,
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/decisions",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { includeLegacyInbox?: string };
+      const includeLegacyInbox = q.includeLegacyInbox !== "false" && q.includeLegacyInbox !== "0";
+
+      reconcileStaleDecisionCards(ctx.db, projectId);
+      const project = ctx.projectService.requireProjectById(projectId);
+      const nowMs = Date.now();
+
+      // 1. Work item needs_you decisions
+      const wiItems = ctx.workItemService.listWorkItems(projectId, {
+        status: "needs_you",
+        includeArchived: false,
+      });
+      const linkedDispatchIds = new Set<string>();
+      const needsYouItemIds = new Set<string>();
+      const workItemDecisions = wiItems.map((wi) => {
+        needsYouItemIds.add(wi.id);
+        const dmId = wi.needsYouPayload?.dispatchMessageId?.trim();
+        if (dmId) linkedDispatchIds.add(dmId);
+        return {
+          id: wi.id,
+          projectId: project.id,
+          projectName: project.name,
+          projectSlug: project.slug,
+          number: wi.number,
+          key: `WI-${wi.number}`,
+          title: wi.title,
+          priority: wi.priority,
+          status: "needs_you" as const,
+          source: "work_item" as const,
+          question: wi.needsYouPayload?.question?.trim() || wi.title,
+          summary:
+            wi.needsYouPayload?.comment?.trim() ||
+            wi.descriptionMd.trim().slice(0, 200) ||
+            "",
+          options: wi.needsYouPayload?.options ?? [],
+          ...(wi.needsYouPayload?.multiSelect !== undefined
+            ? { multiSelect: wi.needsYouPayload.multiSelect }
+            : {}),
+          needsYouMemberId: wi.needsYouMemberId ?? null,
+          dispatchMessageId: wi.needsYouPayload?.dispatchMessageId ?? null,
+          assignee: wi.assignee
+            ? {
+                memberId: wi.assignee.id,
+                displayName: wi.assignee.displayName,
+                kind: wi.assignee.kind,
+                avatar: wi.assignee.avatar ?? {},
+              }
+            : null,
+          dueAt: wi.dueAt,
+          createdAt: wi.createdAt,
+          updatedAt: wi.updatedAt,
+        };
+      });
+
+      // 2. Dispatch decision cards (deduped by dispatchMessageId AND fallback ticket.item_id)
+      const pendingRows = ctx.db
+        .prepare(
+          `SELECT id, content_md, payload_json, created_at
+           FROM dispatch_messages
+           WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision'
+           ORDER BY created_at DESC`,
+        )
+        .all(projectId) as Array<{
+        id: string;
+        content_md: string;
+        payload_json: string;
+        created_at: number;
+      }>;
+
+      const parsedRows = pendingRows.map((row) => {
+        const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+        const workerJobId =
+          typeof payload.workerJobId === "string" && payload.workerJobId.trim()
+            ? payload.workerJobId.trim()
+            : typeof payload.ticketId === "string" && payload.ticketId.trim()
+              ? payload.ticketId.trim()
+              : null;
+        return { row, payload, workerJobId };
+      });
+
+      const itemIdByTicket = new Map<string, string>();
+      const ticketIds = parsedRows
+        .map((r) => r.workerJobId)
+        .filter((id): id is string => Boolean(id));
+      if (ticketIds.length > 0) {
+        const tPh = ticketIds.map(() => "?").join(", ");
+        const tRows = ctx.db
+          .prepare(
+            `SELECT id, item_id FROM scheduling_tickets
+             WHERE project_id = ? AND id IN (${tPh}) AND item_id IS NOT NULL`,
+          )
+          .all(projectId, ...ticketIds) as Array<{ id: string; item_id: string }>;
+        for (const tr of tRows) itemIdByTicket.set(tr.id, tr.item_id);
+        const lRows = ctx.db
+          .prepare(
+            `SELECT l.item_id, l.ref FROM work_item_links l
+             JOIN work_items w ON w.id = l.item_id
+             WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref IN (${tPh})`,
+          )
+          .all(projectId, ...ticketIds) as Array<{ item_id: string; ref: string }>;
+        for (const lr of lRows) {
+          if (!itemIdByTicket.has(lr.ref)) itemIdByTicket.set(lr.ref, lr.item_id);
+        }
+      }
+
+      const dispatchDecisions = parsedRows
+        .filter(({ row, workerJobId }) => {
+          if (linkedDispatchIds.has(row.id)) return false;
+          const resolvedItemId = workerJobId ? itemIdByTicket.get(workerJobId) ?? null : null;
+          if (resolvedItemId && needsYouItemIds.has(resolvedItemId)) return false;
+          return true;
+        })
+        .map(({ row, payload, workerJobId }) => {
+          const options: WorkItemNeedsYouOption[] = [];
+          if (Array.isArray(payload.options)) {
+            for (const cand of payload.options) {
+              const parsed = WorkItemNeedsYouOptionSchema.safeParse(cand);
+              if (parsed.success) options.push(parsed.data);
+            }
+          }
+          const title =
+            typeof payload.title === "string" && payload.title.trim()
+              ? payload.title.trim()
+              : "待拍板决策";
+          const question =
+            typeof payload.question === "string" && payload.question.trim()
+              ? payload.question.trim()
+              : row.content_md?.trim() || "";
+          return {
+            messageId: row.id,
+            projectId: project.id,
+            projectName: project.name,
+            projectSlug: project.slug,
+            title,
+            question,
+            options,
+            workerJobId,
+            workItemId: workerJobId ? itemIdByTicket.get(workerJobId) ?? null : null,
+            ...(payload.mergeQueueDecision === true ? { mergeQueueDecision: true } : {}),
+            ...(payload.dependencyDecision === true ? { dependencyDecision: true } : {}),
+            createdAt: row.created_at,
+          };
+        });
+
+      // 3. Pending org member proposals (scoped by manage_org)
+      const memberProposals = ctx.memberOrgAclService.hasOrgPermission(
+        req.authUser!,
+        "manage_org",
+        projectId,
+      )
+        ? ctx.orgGraphService
+            .listPendingProposalsForProjects([projectId])
+            .map((p) => ({
+              id: p.id,
+              projectId: p.projectId,
+              displayName: p.displayName,
+              purposeMd: p.purposeMd ?? "",
+              createdAt: p.createdAt,
+            }))
+        : [];
+
+      // 4. Optional legacy inbox gates & blockers
+      const legacyGates = includeLegacyInbox
+        ? ctx.gateService.listGlobalPendingGates(projectId).map((g) => ({
+            id: g.id,
+            projectId: g.projectId,
+            taskId: g.taskId,
+            taskTitle: g.taskTitle ?? null,
+            title: g.title,
+            summaryMd: g.summaryMd ?? "",
+            createdAt: g.createdAt,
+          }))
+        : [];
+      const legacyBlockers = includeLegacyInbox
+        ? ctx.blockerService.listGlobalOpenBlockers(projectId).map((b) => ({
+            id: b.id,
+            projectId: b.projectId,
+            taskId: b.taskId,
+            taskTitle: b.taskTitle ?? null,
+            title: b.title,
+            detailMd: b.detailMd ?? "",
+            createdAt: b.createdAt,
+          }))
+        : [];
+
+      const counts = {
+        workItems: workItemDecisions.length,
+        dispatchDecisions: dispatchDecisions.length,
+        memberProposals: memberProposals.length,
+        legacyGates: legacyGates.length,
+        legacyBlockers: legacyBlockers.length,
+        total:
+          workItemDecisions.length +
+          dispatchDecisions.length +
+          memberProposals.length +
+          legacyGates.length +
+          legacyBlockers.length,
+      };
+
+      return ProjectDecisionsResponseSchema.parse({
+        projectId,
+        generatedAt: nowMs,
+        workItemDecisions,
+        dispatchDecisions,
+        memberProposals,
+        ...(includeLegacyInbox
+          ? { legacyInbox: { gates: legacyGates, blockers: legacyBlockers } }
+          : {}),
+        counts,
       });
     },
   );

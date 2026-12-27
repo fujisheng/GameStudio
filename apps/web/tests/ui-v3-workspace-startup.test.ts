@@ -9,6 +9,7 @@ import {
   commSelectionStorageKey,
   deriveWorkspaceMode,
   normalizeLegacyProjectViewMode,
+  parseStartupDeepLink,
   readBoardLastSubview,
   readBoardView,
   readCommPrefs,
@@ -147,6 +148,7 @@ describe("UI v3 workspace startup resolution", () => {
 
   it("7. maps legacy gamestudio_project_view=chat to comm and global_home to global_board", () => {
     expect(normalizeLegacyProjectViewMode("chat")).toBe("comm");
+    expect(normalizeLegacyProjectViewMode("reports")).toBe("board");
     expect(normalizeLegacyProjectViewMode("board")).toBe("board");
     expect(normalizeLegacyProjectViewMode("unknown")).toBe("overview");
 
@@ -248,7 +250,7 @@ describe("UI v3 workspace startup resolution", () => {
     writeGlobalFilter("attention");
     expect(readGlobalFilter()).toBe("attention");
 
-    expect(readBoardView("p-1")).toBe("overview");
+    expect(readBoardView("p-1")).toBe("kanban");
     writeBoardView("p-1", "gantt");
     expect(readBoardView("p-1")).toBe("gantt");
 
@@ -265,5 +267,28 @@ describe("UI v3 workspace startup resolution", () => {
     expect(readCommPrefs("p-1")).toEqual({});
     writeCommPrefs("p-1", { m1: { expanded: true, pinned: true, muted: false } });
     expect(readCommPrefs("p-1")).toEqual({ m1: { expanded: true, pinned: true, muted: false } });
+  });
+
+  it("parses startup deep links (?project=&item=&tab=&report=&plan=)", () => {
+    expect(parseStartupDeepLink("")).toBeNull();
+    expect(parseStartupDeepLink("?foo=bar")).toBeNull();
+    expect(
+      parseStartupDeepLink("?project=p-star&item=wi-12&tab=report"),
+    ).toEqual({
+      projectId: "p-star",
+      itemId: "wi-12",
+      tab: "report",
+      reportId: null,
+      planId: null,
+    });
+    expect(
+      parseStartupDeepLink("?project=p-star&report=tkt-9&tab=invalid"),
+    ).toEqual({
+      projectId: "p-star",
+      itemId: null,
+      tab: null,
+      reportId: "tkt-9",
+      planId: null,
+    });
   });
 });

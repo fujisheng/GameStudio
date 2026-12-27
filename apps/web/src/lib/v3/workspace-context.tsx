@@ -18,16 +18,23 @@ import { StudioContext, type ProjectViewMode, type StudioTab } from "../store";
 import {
   buildNeedsYouQueue,
   buildProjectAttentionMap,
+  filterProjectNeedsYouItems,
+  filterVisibleNeedsYouItems,
   type NeedsYouItem,
   type OrgInboxLike,
   type ProjectAttentionSummary,
 } from "./needs-you";
+import {
+  setWorkCol2SelectedItemId,
+  setWorkDetailSubTab,
+} from "./work-col2-store";
 import {
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "./inbox-sections";
 import {
   deriveWorkspaceMode,
+  normalizeWorkDetailSubTabForLegacy,
   readBoardLastSubview,
   readBoardView,
   readCommPrefs,
@@ -46,7 +53,9 @@ import {
   type CommMemberPrefs,
   type CommSelection,
   type GlobalOverviewFilter,
+  type StandaloneWorkView,
   type StartupPreference,
+  type WorkDetailTargetSubTab,
   type WorkspaceMode,
 } from "./workspace-state";
 
@@ -108,7 +117,7 @@ export function deriveActiveDomain(
   if (activeTab === "board") return "work";
   // activeTab === "chat" (project workspace)
   if (projectViewMode === "comm" || projectViewMode === "chat") return "comm";
-  if (projectViewMode === "reports" || projectViewMode === "knowledge") return "docs";
+  if (projectViewMode === "knowledge") return "docs";
   if (projectViewMode === "team" || projectViewMode === "skills") return "team";
   if (projectViewMode === "preview") return "preview";
   return "work";
@@ -142,7 +151,19 @@ export interface WorkspaceV3ContextValue {
   setActiveDomain: (domain: ActiveDomainV5, options?: { projectId?: string }) => void;
   selectedWorkItemId: string | null;
   setSelectedWorkItemId: (id: string | null) => void;
+  selectedWorkDetailSubTab: WorkDetailTargetSubTab;
+  setSelectedWorkDetailSubTab: (tab: WorkDetailTargetSubTab) => void;
+  selectedStandaloneReportId: string | null;
+  setSelectedStandaloneReportId: (taskId: string | null) => void;
+  standaloneWorkView: StandaloneWorkView;
+  setStandaloneWorkView: (view: StandaloneWorkView) => void;
+  openStandaloneReport: (projectId: string, taskId: string) => void;
+  openWorkRollup: (projectId: string) => void;
+  openStandaloneCreativePlan: (projectId: string, planId: string) => void;
+  clearWorkDetailAndStandalone: () => void;
+  /** @deprecated Docs domain is unified under knowledge; retained for W3 migration safety. */
   docsSegment: DocsSegmentV5;
+  /** @deprecated Docs domain is unified under knowledge; retained for W3 migration safety. */
   setDocsSegment: (segment: DocsSegmentV5) => void;
   teamSubView: TeamSubViewV5;
   setTeamSubView: (subView: TeamSubViewV5) => void;
@@ -172,6 +193,8 @@ export interface WorkspaceV3ContextValue {
   orgInbox: OrgInboxLike | null;
   refreshOrgInbox: () => Promise<void>;
   needsYouItems: NeedsYouItem[];
+  visibleNeedsYouItems: NeedsYouItem[];
+  projectNeedsYouItems: NeedsYouItem[];
   needsYouCount: number;
   projectAttentionById: Record<string, ProjectAttentionSummary>;
   commandPaletteOpen: boolean;
@@ -182,7 +205,14 @@ export interface WorkspaceV3ContextValue {
   switchProjectPreservingView: (projectId: string) => void;
   enterProjectBoard: (
     projectId: string,
-    options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
+    options?: {
+      navigationMode?: "peer" | "drill";
+      view?: BoardView;
+      itemId?: string | null;
+      subTab?: WorkDetailTargetSubTab | null;
+      standaloneReportId?: string | null;
+      standaloneWorkView?: StandaloneWorkView;
+    },
   ) => void;
   enterProjectComm: (
     projectId: string,
@@ -243,7 +273,14 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     Record<string, TeamSectionTab>
   >({});
   const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(null);
-  const [docsSegment, setDocsSegment] = useState<DocsSegmentV5>("all");
+  const [selectedWorkDetailSubTab, setSelectedWorkDetailSubTab] =
+    useState<WorkDetailTargetSubTab>("overview");
+  const [selectedStandaloneReportId, setSelectedStandaloneReportId] = useState<
+    string | null
+  >(null);
+  const [standaloneWorkView, setStandaloneWorkView] =
+    useState<StandaloneWorkView>(null);
+  const [docsSegment, setDocsSegment] = useState<DocsSegmentV5>("wiki");
   const [teamSubViewState, setTeamSubViewState] = useState<TeamSubViewV5>("members");
   const [commSelByProject, setCommSelByProject] = useState<
     Record<string, CommSelection>
@@ -297,7 +334,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   }, []);
 
   const boardView = useMemo<BoardView>(() => {
-    if (!currentProjectId) return "overview";
+    if (!currentProjectId) return "kanban";
     return boardViewByProject[currentProjectId] ?? readBoardView(currentProjectId);
   }, [boardViewByProject, currentProjectId]);
 
@@ -451,23 +488,163 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     void refreshOrgInbox();
   }, [authStatus, orgInboxVersion, refreshOrgInbox]);
 
+  const prevContextProjectIdRef = useRef<string>(currentProjectId);
+  useEffect(() => {
+    const prev = prevContextProjectIdRef.current;
+    prevContextProjectIdRef.current = currentProjectId;
+    if (prev && prev !== currentProjectId) {
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView(null);
+    }
+  }, [currentProjectId]);
+
+  const pendingWorkRouteTarget = studio?.pendingWorkRouteTarget ?? null;
+  const clearPendingWorkRouteTarget = studio?.clearPendingWorkRouteTarget;
+  const lastAppliedWorkRouteNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!pendingWorkRouteTarget) return;
+    if (pendingWorkRouteTarget.nonce === lastAppliedWorkRouteNonceRef.current) return;
+    lastAppliedWorkRouteNonceRef.current = pendingWorkRouteTarget.nonce;
+
+    const pid = pendingWorkRouteTarget.projectId;
+    if (pendingWorkRouteTarget.workItemId) {
+      setSelectedWorkItemId(pendingWorkRouteTarget.workItemId);
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView(null);
+      if (pendingWorkRouteTarget.subTab) {
+        setSelectedWorkDetailSubTab(pendingWorkRouteTarget.subTab);
+        if (pid) {
+          setWorkDetailSubTab(
+            pid,
+            pendingWorkRouteTarget.workItemId,
+            normalizeWorkDetailSubTabForLegacy(pendingWorkRouteTarget.subTab),
+          );
+        }
+      }
+      if (pid) setWorkCol2SelectedItemId(pid, pendingWorkRouteTarget.workItemId);
+    } else if (pendingWorkRouteTarget.standaloneReportId) {
+      setSelectedWorkItemId(null);
+      setStandaloneWorkView(null);
+      setSelectedStandaloneReportId(pendingWorkRouteTarget.standaloneReportId);
+      if (pid) setWorkCol2SelectedItemId(pid, null);
+    } else if (pendingWorkRouteTarget.standaloneWorkView) {
+      setSelectedWorkItemId(null);
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView(pendingWorkRouteTarget.standaloneWorkView);
+      if (pid) setWorkCol2SelectedItemId(pid, null);
+    }
+    clearPendingWorkRouteTarget?.(pendingWorkRouteTarget.nonce);
+  }, [clearPendingWorkRouteTarget, pendingWorkRouteTarget]);
+
+  const clearWorkDetailAndStandalone = useCallback(() => {
+    setSelectedWorkItemId(null);
+    setSelectedStandaloneReportId(null);
+    setStandaloneWorkView(null);
+    if (currentProjectId) {
+      setWorkCol2SelectedItemId(currentProjectId, null);
+    }
+  }, [currentProjectId]);
+
+  const openStandaloneReport = useCallback(
+    (projectId: string, taskId: string) => {
+      if (!projectId || !taskId) return;
+      setSelectedWorkItemId(null);
+      setStandaloneWorkView(null);
+      setSelectedStandaloneReportId(taskId);
+      setWorkCol2SelectedItemId(projectId, null);
+      studio?.setSelectedTaskReportId?.(taskId);
+      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+    },
+    [studio],
+  );
+
+  const openWorkRollup = useCallback(
+    (projectId: string) => {
+      if (!projectId) return;
+      setSelectedWorkItemId(null);
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView("rollup");
+      setWorkCol2SelectedItemId(projectId, null);
+      studio?.setSelectedTaskReportId?.(null);
+      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+    },
+    [studio],
+  );
+
+  const openStandaloneCreativePlan = useCallback(
+    (projectId: string, planId: string) => {
+      if (!projectId || !planId) return;
+      setSelectedWorkItemId(null);
+      setSelectedStandaloneReportId(null);
+      setStandaloneWorkView("creative_plan");
+      setWorkCol2SelectedItemId(projectId, null);
+      studio?.setSelectedCreativePlanId?.(planId);
+      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+    },
+    [studio],
+  );
+
   const enterProjectBoard = useCallback(
     (
       projectId: string,
-      options?: { navigationMode?: "peer" | "drill"; view?: BoardView; itemId?: string | null },
+      options?: {
+        navigationMode?: "peer" | "drill";
+        view?: BoardView;
+        itemId?: string | null;
+        subTab?: WorkDetailTargetSubTab | null;
+        standaloneReportId?: string | null;
+        standaloneWorkView?: StandaloneWorkView;
+      },
     ) => {
       if (!studio) return;
       if (options?.view) {
         writeBoardView(projectId, options.view);
         setBoardViewByProject((prev) => ({ ...prev, [projectId]: options.view! }));
       }
+      if (options?.itemId !== undefined) {
+        setSelectedWorkItemId(options.itemId);
+        setWorkCol2SelectedItemId(projectId, options.itemId);
+        if (options.itemId) {
+          setSelectedStandaloneReportId(null);
+          setStandaloneWorkView(null);
+          if (options.subTab) {
+            setSelectedWorkDetailSubTab(options.subTab);
+            setWorkDetailSubTab(
+              projectId,
+              options.itemId,
+              normalizeWorkDetailSubTabForLegacy(options.subTab),
+            );
+          }
+        }
+      }
+      if (options?.standaloneReportId !== undefined) {
+        setSelectedStandaloneReportId(options.standaloneReportId);
+        if (options.standaloneReportId) {
+          setSelectedWorkItemId(null);
+          setStandaloneWorkView(null);
+          setWorkCol2SelectedItemId(projectId, null);
+          studio.setSelectedTaskReportId?.(options.standaloneReportId);
+        }
+      }
+      if (options?.standaloneWorkView !== undefined) {
+        setStandaloneWorkView(options.standaloneWorkView);
+        if (options.standaloneWorkView) {
+          setSelectedWorkItemId(null);
+          setSelectedStandaloneReportId(null);
+          setWorkCol2SelectedItemId(projectId, null);
+        }
+      }
+      const nextViewMode: ProjectViewMode =
+        options?.itemId || options?.standaloneReportId || options?.standaloneWorkView
+          ? "board"
+          : "overview";
       if (studio.openProjectView) {
-        studio.openProjectView(projectId, "overview", {
+        studio.openProjectView(projectId, nextViewMode, {
           navigationMode: options?.navigationMode ?? "drill",
         });
       } else {
         studio.setSelectedProjectId?.(projectId);
-        studio.setProjectViewMode?.("overview");
+        studio.setProjectViewMode?.(nextViewMode);
         studio.setActiveTab?.("chat");
       }
     },
@@ -596,6 +773,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       })),
       blockers: (inbox.blockers ?? []).map((b) => ({
         id: b.id,
+        taskId: b.taskId ?? null,
         projectId: b.projectId ?? null,
         projectName: b.projectName ?? null,
         taskTitle: b.taskTitle,
@@ -646,31 +824,35 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
             studio?.refreshRuntimeAndDispatch?.(),
           ]);
         },
-        openBlocker: (projectId, blockerId) => {
+        openBlocker: (projectId, blockerId, taskId) => {
+          const resolvedPid = projectId ?? currentProjectId;
+          const matchedBlocker = (inbox.blockers ?? []).find((b) => b.id === blockerId);
+          const resolvedTaskId = taskId ?? matchedBlocker?.taskId ?? null;
           if (studio?.openRightDockPane) {
-            if (blockerId) {
+            if (resolvedTaskId) {
               studio.openRightDockPane({
-                kind: "work_item",
+                kind: "dag_task",
                 payload: {
-                  projectId: projectId ?? currentProjectId,
-                  itemId: blockerId,
+                  projectId: resolvedPid,
+                  taskId: resolvedTaskId,
                 },
                 fromRightDock: studio.rightDockOpen,
               });
             } else {
               studio.openRightDockPane({
                 kind: "project_overview",
-                payload: { projectId: projectId ?? currentProjectId },
+                payload: { projectId: resolvedPid },
                 fromRightDock: studio.rightDockOpen,
               });
             }
-          } else if (blockerId) {
-            studio?.openTaskInspector?.(blockerId);
+          } else if (resolvedTaskId) {
+            studio?.openTaskInspector?.(resolvedTaskId);
           }
         },
       },
     });
   }, [
+    currentProjectId,
     dispatchOverview.pendingDecisions,
     dispatchOverview.pendingEvolutions,
     enterProjectBoard,
@@ -698,6 +880,24 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       0,
     );
   }, [needsYouItems, suppressedInboxIdSet]);
+
+  const visibleNeedsYouItems = useMemo(
+    () =>
+      filterVisibleNeedsYouItems(needsYouItems, {
+        snoozedIds,
+        pendingHiddenIds,
+      }),
+    [needsYouItems, pendingHiddenIds, snoozedIds],
+  );
+
+  const projectNeedsYouItems = useMemo(
+    () =>
+      filterProjectNeedsYouItems(needsYouItems, currentProjectId, {
+        snoozedIds,
+        pendingHiddenIds,
+      }),
+    [currentProjectId, needsYouItems, pendingHiddenIds, snoozedIds],
+  );
 
   const needsYouCount = useMemo(() => {
     const queueCount = needsYouItems.length;
@@ -796,9 +996,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           return;
         case "docs":
           if (targetProjectId) {
-            const nextView: ProjectViewMode =
-              docsSegment === "wiki" ? "knowledge" : "reports";
-            studio.openProjectView?.(targetProjectId, nextView, {
+            studio.openProjectView?.(targetProjectId, "knowledge", {
               navigationMode: "peer",
             });
           } else {
@@ -832,7 +1030,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           return;
       }
     },
-    [currentProjectId, docsSegment, enterProjectBoard, enterProjectComm, openGlobalOverview, studio, teamSubViewState],
+    [currentProjectId, enterProjectBoard, enterProjectComm, openGlobalOverview, studio, teamSubViewState],
   );
 
   const value = useMemo<WorkspaceV3ContextValue>(
@@ -841,6 +1039,16 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setActiveDomain,
       selectedWorkItemId,
       setSelectedWorkItemId,
+      selectedWorkDetailSubTab,
+      setSelectedWorkDetailSubTab,
+      selectedStandaloneReportId,
+      setSelectedStandaloneReportId,
+      standaloneWorkView,
+      setStandaloneWorkView,
+      openStandaloneReport,
+      openWorkRollup,
+      openStandaloneCreativePlan,
+      clearWorkDetailAndStandalone,
       docsSegment,
       setDocsSegment,
       teamSubView,
@@ -871,6 +1079,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       orgInbox,
       refreshOrgInbox,
       needsYouItems,
+      visibleNeedsYouItems,
+      projectNeedsYouItems,
       needsYouCount,
       projectAttentionById,
       commandPaletteOpen,
@@ -887,6 +1097,13 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       activeDomain,
       setActiveDomain,
       selectedWorkItemId,
+      selectedWorkDetailSubTab,
+      selectedStandaloneReportId,
+      standaloneWorkView,
+      openStandaloneReport,
+      openWorkRollup,
+      openStandaloneCreativePlan,
+      clearWorkDetailAndStandalone,
       docsSegment,
       teamSubView,
       setTeamSubView,
@@ -907,6 +1124,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       globalFilter,
       needsYouCount,
       needsYouItems,
+      visibleNeedsYouItems,
+      projectNeedsYouItems,
       projectAttentionById,
       openGlobalOverview,
       orgInbox,

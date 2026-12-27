@@ -268,10 +268,25 @@ import {
 } from "./mobile-navigation";
 import {
   normalizeLegacyProjectViewMode,
+  normalizeWorkDetailSubTabForLegacy,
+  parseStartupDeepLink,
   readArchivedProjectIds,
   readStartupPreference,
   resolveStartupLocation,
+  type StandaloneWorkView,
+  type WorkDetailTargetSubTab,
 } from "./v3/workspace-state";
+import { setWorkCol2SelectedItemId, setWorkDetailSubTab } from "./v3/work-col2-store";
+
+export interface PendingWorkRouteTarget {
+  nonce: number;
+  projectId: string;
+  workItemId?: string | null;
+  subTab?: WorkDetailTargetSubTab | null;
+  standaloneReportId?: string | null;
+  standaloneWorkView?: StandaloneWorkView;
+  creativePlanId?: string | null;
+}
 
 export {
   clampCol2Width,
@@ -778,6 +793,7 @@ export interface StudioContextValue {
     options?: {
       mode?: "drawer" | "fullpage";
       navigationMode?: NavigationTrigger;
+      workItemId?: string | null;
     },
   ) => void;
   reportsMobilePane: MobileSubPane;
@@ -786,8 +802,14 @@ export interface StudioContextValue {
   openTaskReport: (
     taskId: string | null,
     projectId?: string,
-    options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
+    options?: {
+      navigationMode?: NavigationTrigger;
+      target?: "center" | "right_dock";
+      workItemId?: string | null;
+    },
   ) => void;
+  pendingWorkRouteTarget: PendingWorkRouteTarget | null;
+  clearPendingWorkRouteTarget: (nonce?: number) => void;
   selectedCapabilityId: string | null;
   setSelectedCapabilityId: (id: string | null) => void;
   capabilitiesMobilePane: MobileSubPane;
@@ -1518,6 +1540,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setReportsMobilePaneState(pane);
   }, []);
   const [reportsNavNonce, setReportsNavNonce] = useState(0);
+  const [pendingWorkRouteTarget, setPendingWorkRouteTarget] =
+    useState<PendingWorkRouteTarget | null>(null);
+  const workRouteNonceRef = useRef(0);
+  const smartRouteLookupSeqRef = useRef(0);
+  const emitWorkRouteTarget = useCallback(
+    (target: Omit<PendingWorkRouteTarget, "nonce">) => {
+      workRouteNonceRef.current += 1;
+      setPendingWorkRouteTarget({ ...target, nonce: workRouteNonceRef.current });
+    },
+    [],
+  );
+  const clearPendingWorkRouteTarget = useCallback((nonce?: number) => {
+    setPendingWorkRouteTarget((prev) => {
+      if (!prev) return prev;
+      if (nonce !== undefined && prev.nonce !== nonce) return prev;
+      return null;
+    });
+  }, []);
 
   const [selectedCapabilityId, setSelectedCapabilityIdState] = useState<
     string | null
@@ -2338,7 +2378,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     (
       taskId: string | null,
       projectId?: string,
-      options?: { navigationMode?: NavigationTrigger; target?: "center" | "right_dock" },
+      options?: {
+        navigationMode?: NavigationTrigger;
+        target?: "center" | "right_dock";
+        workItemId?: string | null;
+      },
     ) => {
       const targetPid = projectId ?? selectedProjectIdRef.current;
       if (options?.target === "right_dock" && taskId) {
@@ -2356,11 +2400,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
+      const resolvedPid =
+        targetPid && targetPid !== "all"
+          ? targetPid
+          : (projectsRef.current[0]?.id ?? "");
       recordNavigationBeforeJump(
         {
           activeTab: "chat",
           projectId: targetPid,
-          projectViewMode: "reports",
+          projectViewMode: "board",
           selectedTaskReportId: taskId,
           reportsMobilePane: "reader",
         },
@@ -2372,19 +2420,81 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (projectId) {
         applySelectedProjectIdOnly(projectId);
       }
-      if (targetPid && targetPid !== "all") {
-        markOutcomeKeySeenRef.current(targetPid);
+      if (resolvedPid) {
+        markOutcomeKeySeenRef.current(resolvedPid);
       }
       setSelectedCreativePlanId(null);
       setSelectedTaskReportId(taskId);
       setReportsMobilePane("reader");
       setReportsNavNonce((n) => n + 1);
-      setProjectViewMode("reports");
+      setProjectViewMode("board");
       setActiveTabState("chat");
+
+      const lookupSeq = ++smartRouteLookupSeqRef.current;
+      if (!taskId) {
+        if (resolvedPid) {
+          setWorkCol2SelectedItemId(resolvedPid, null);
+          emitWorkRouteTarget({
+            projectId: resolvedPid,
+            workItemId: null,
+            subTab: null,
+            standaloneReportId: null,
+            standaloneWorkView: "rollup",
+            creativePlanId: null,
+          });
+        }
+        return;
+      }
+      if (options?.workItemId && resolvedPid) {
+        setWorkCol2SelectedItemId(resolvedPid, options.workItemId);
+        setWorkDetailSubTab(resolvedPid, options.workItemId, "report");
+        emitWorkRouteTarget({
+          projectId: resolvedPid,
+          workItemId: options.workItemId,
+          subTab: "report",
+          standaloneReportId: null,
+          standaloneWorkView: null,
+          creativePlanId: null,
+        });
+        return;
+      }
+      if (resolvedPid) {
+        setWorkCol2SelectedItemId(resolvedPid, null);
+        emitWorkRouteTarget({
+          projectId: resolvedPid,
+          workItemId: null,
+          subTab: null,
+          standaloneReportId: taskId,
+          standaloneWorkView: null,
+          creativePlanId: null,
+        });
+        if (typeof api.getProjectTaskReport === "function") {
+          void api
+            .getProjectTaskReport(resolvedPid, taskId)
+            .then((res) => {
+              if (smartRouteLookupSeqRef.current !== lookupSeq) return;
+              const linkedWorkItemId = res?.report?.workItemId ?? null;
+              if (linkedWorkItemId) {
+                setWorkCol2SelectedItemId(resolvedPid, linkedWorkItemId);
+                setWorkDetailSubTab(resolvedPid, linkedWorkItemId, "report");
+                emitWorkRouteTarget({
+                  projectId: resolvedPid,
+                  workItemId: linkedWorkItemId,
+                  subTab: "report",
+                  standaloneReportId: null,
+                  standaloneWorkView: null,
+                  creativePlanId: null,
+                });
+              }
+            })
+            .catch(() => undefined);
+        }
+      }
     },
     [
       applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
+      emitWorkRouteTarget,
       openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
@@ -2401,6 +2511,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       options?: {
         mode?: "drawer" | "fullpage";
         navigationMode?: NavigationTrigger;
+        workItemId?: string | null;
       },
     ) => {
       const cleanPlanId = planId.trim();
@@ -2408,11 +2519,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const mode = options?.mode ?? "drawer";
       const targetPid = projectId ?? selectedProjectIdRef.current;
       if (mode === "fullpage") {
+        const resolvedPid =
+          targetPid && targetPid !== "all"
+            ? targetPid
+            : (projectsRef.current[0]?.id ?? "");
         recordNavigationBeforeJump(
           {
             activeTab: "chat",
             projectId: targetPid && targetPid !== "all" ? targetPid : undefined,
-            projectViewMode: "reports",
+            projectViewMode: "board",
             selectedTaskReportId: null,
             reportsMobilePane: "reader",
           },
@@ -2429,8 +2544,57 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setCreativeReportsNavNonce((n) => n + 1);
         setReportsMobilePane("reader");
         setReportsNavNonce((n) => n + 1);
-        setProjectViewMode("reports");
+        setProjectViewMode("board");
         setActiveTabState("chat");
+
+        const lookupSeq = ++smartRouteLookupSeqRef.current;
+        if (options?.workItemId && resolvedPid) {
+          setWorkCol2SelectedItemId(resolvedPid, options.workItemId);
+          setWorkDetailSubTab(resolvedPid, options.workItemId, "plan");
+          emitWorkRouteTarget({
+            projectId: resolvedPid,
+            workItemId: options.workItemId,
+            subTab: "plan",
+            standaloneReportId: null,
+            standaloneWorkView: null,
+            creativePlanId: cleanPlanId,
+          });
+          return;
+        }
+        if (resolvedPid) {
+          setWorkCol2SelectedItemId(resolvedPid, null);
+          emitWorkRouteTarget({
+            projectId: resolvedPid,
+            workItemId: null,
+            subTab: null,
+            standaloneReportId: null,
+            standaloneWorkView: "creative_plan",
+            creativePlanId: cleanPlanId,
+          });
+          if (typeof api.listWorkItems === "function") {
+            void api
+              .listWorkItems(resolvedPid)
+              .then((res) => {
+                if (smartRouteLookupSeqRef.current !== lookupSeq) return;
+                const matched = (res?.items ?? []).find((item) =>
+                  item.explorePlanIds?.includes(cleanPlanId),
+                );
+                if (matched) {
+                  setWorkCol2SelectedItemId(resolvedPid, matched.id);
+                  setWorkDetailSubTab(resolvedPid, matched.id, "plan");
+                  emitWorkRouteTarget({
+                    projectId: resolvedPid,
+                    workItemId: matched.id,
+                    subTab: "plan",
+                    standaloneReportId: null,
+                    standaloneWorkView: null,
+                    creativePlanId: cleanPlanId,
+                  });
+                }
+              })
+              .catch(() => undefined);
+          }
+        }
         return;
       }
 
@@ -2452,6 +2616,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [
       applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
+      emitWorkRouteTarget,
       openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
@@ -3640,30 +3805,84 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (projectsRes.status === "fulfilled" && !startupResolvedRef.current) {
           startupResolvedRef.current = true;
           if (!userNavigatedRef.current) {
-            const startupLoc = resolveStartupLocation({
-              pref: readStartupPreference(),
-              lastProjectId:
-                selectedProjectIdRef.current !== "all"
-                  ? selectedProjectIdRef.current
-                  : readPersistedSelectedProjectId(),
-              projects: nextProjects,
-              archivedProjectIds: readArchivedProjectIds(),
-              savedTab:
-                typeof window !== "undefined"
-                  ? window.localStorage.getItem("gamestudio_active_tab")
-                  : null,
-              savedProjectView:
-                typeof window !== "undefined"
-                  ? window.localStorage.getItem("gamestudio_project_view")
-                  : null,
-              isMobile: isMobileLandingContext(),
-            });
-            nextSelectedProjectId = startupLoc.projectId;
-            selectedProjectIdRef.current = startupLoc.projectId;
-            setSelectedProjectIdState(startupLoc.projectId);
-            writePersistedSelectedProjectId(startupLoc.projectId);
-            setActiveTabState(startupLoc.activeTab);
-            setProjectViewModeState(startupLoc.viewMode);
+            const deepLink = parseStartupDeepLink();
+            const deepLinkProject = deepLink?.projectId
+              ? nextProjects.find(
+                  (p) =>
+                    p.id === deepLink.projectId || p.slug === deepLink.projectId,
+                )
+              : undefined;
+            if (deepLinkProject && deepLink) {
+              nextSelectedProjectId = deepLinkProject.id;
+              selectedProjectIdRef.current = deepLinkProject.id;
+              setSelectedProjectIdState(deepLinkProject.id);
+              writePersistedSelectedProjectId(deepLinkProject.id);
+              setActiveTabState("chat");
+              setProjectViewModeState("board");
+              if (deepLink.itemId) {
+                setWorkCol2SelectedItemId(deepLinkProject.id, deepLink.itemId);
+                if (deepLink.tab) {
+                  setWorkDetailSubTab(
+                    deepLinkProject.id,
+                    deepLink.itemId,
+                    normalizeWorkDetailSubTabForLegacy(deepLink.tab),
+                  );
+                }
+                emitWorkRouteTarget({
+                  projectId: deepLinkProject.id,
+                  workItemId: deepLink.itemId,
+                  subTab: deepLink.tab ?? "overview",
+                  standaloneReportId: null,
+                  standaloneWorkView: null,
+                  creativePlanId: null,
+                });
+              } else if (deepLink.reportId) {
+                setSelectedTaskReportId(deepLink.reportId);
+                emitWorkRouteTarget({
+                  projectId: deepLinkProject.id,
+                  workItemId: null,
+                  subTab: null,
+                  standaloneReportId: deepLink.reportId,
+                  standaloneWorkView: null,
+                  creativePlanId: null,
+                });
+              } else if (deepLink.planId) {
+                setSelectedCreativePlanId(deepLink.planId);
+                emitWorkRouteTarget({
+                  projectId: deepLinkProject.id,
+                  workItemId: null,
+                  subTab: null,
+                  standaloneReportId: null,
+                  standaloneWorkView: "creative_plan",
+                  creativePlanId: deepLink.planId,
+                });
+              }
+            } else {
+              const startupLoc = resolveStartupLocation({
+                pref: readStartupPreference(),
+                lastProjectId:
+                  selectedProjectIdRef.current !== "all"
+                    ? selectedProjectIdRef.current
+                    : readPersistedSelectedProjectId(),
+                projects: nextProjects,
+                archivedProjectIds: readArchivedProjectIds(),
+                savedTab:
+                  typeof window !== "undefined"
+                    ? window.localStorage.getItem("gamestudio_active_tab")
+                    : null,
+                savedProjectView:
+                  typeof window !== "undefined"
+                    ? window.localStorage.getItem("gamestudio_project_view")
+                    : null,
+                isMobile: isMobileLandingContext(),
+              });
+              nextSelectedProjectId = startupLoc.projectId;
+              selectedProjectIdRef.current = startupLoc.projectId;
+              setSelectedProjectIdState(startupLoc.projectId);
+              writePersistedSelectedProjectId(startupLoc.projectId);
+              setActiveTabState(startupLoc.activeTab);
+              setProjectViewModeState(startupLoc.viewMode);
+            }
           }
         } else if (projectsRes.status === "fulfilled") {
           const prevSelected = selectedProjectIdRef.current;
@@ -6799,6 +7018,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setReportsMobilePane,
       reportsNavNonce,
       openTaskReport,
+      pendingWorkRouteTarget,
+      clearPendingWorkRouteTarget,
       selectedCapabilityId,
       setSelectedCapabilityId,
       capabilitiesMobilePane,
@@ -7067,6 +7288,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setReportsMobilePane,
       reportsNavNonce,
       openTaskReport,
+      pendingWorkRouteTarget,
+      clearPendingWorkRouteTarget,
       selectedCapabilityId,
       setSelectedCapabilityId,
       capabilitiesMobilePane,

@@ -654,4 +654,25 @@ describe("Wiki admission & structured task report protocol schemas", () => {
     expect(artPrompt).toContain("关键决策");
     expect(artPrompt).toContain("效果");
   });
+
+  it("parses workItemId and unlinkedOnly boolean strings safely on ListTaskReportsQuerySchema", () => {
+    expect(
+      ListTaskReportsQuerySchema.parse({ workItemId: "wi-42", unlinkedOnly: "true" }),
+    ).toEqual({ workItemId: "wi-42", unlinkedOnly: true });
+    expect(
+      ListTaskReportsQuerySchema.parse({ unlinkedOnly: "false" }).unlinkedOnly,
+    ).toBe(false);
+    expect(
+      ListTaskReportsQuerySchema.parse({ unlinkedOnly: "1" }).unlinkedOnly,
+    ).toBe(true);
+    expect(
+      ListTaskReportsQuerySchema.parse({ unlinkedOnly: "0" }).unlinkedOnly,
+    ).toBe(false);
+    expect(
+      ListTaskReportsQuerySchema.parse({ unlinkedOnly: true }).unlinkedOnly,
+    ).toBe(true);
+    expect(
+      ListTaskReportsQuerySchema.parse({ unlinkedOnly: false }).unlinkedOnly,
+    ).toBe(false);
+  });
 });

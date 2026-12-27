@@ -290,7 +290,7 @@ function renderPlanMarkdown(plan: ExplorePlan, promoteToWiki = false): string {
           "---",
           "status: canonical",
           "version: 1.0",
-          "doc_type: design",
+          "doc_type: gdd",
           "wiki: true",
           `updated_at: ${new Date(plan.updatedAt).toISOString().slice(0, 10)}`,
           "---",

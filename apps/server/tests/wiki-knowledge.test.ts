@@ -295,4 +295,35 @@ describe("Wiki Protocol Schemas, Scanner Protection & Filtered API", () => {
       "sandbox; default-src 'none'",
     );
   });
+
+  it("4. scans root DESIGN.md and classifies root and docs/art DESIGN.md as art/design_system while keeping GDD/GAME_DESIGN as design/gdd", () => {
+    const workspace = createTempDir("gs-wiki-design-md-");
+    fs.mkdirSync(path.join(workspace, "docs", "art"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, "DESIGN.md"), "# 视觉设计合约\n", "utf8");
+    fs.writeFileSync(path.join(workspace, "GAME_DESIGN.md"), "# 游戏核心设计\n", "utf8");
+    fs.writeFileSync(path.join(workspace, "GDD.md"), "# GDD 策划案\n", "utf8");
+    fs.writeFileSync(path.join(workspace, "docs", "art", "DESIGN.md"), "# 美术风格规范\n", "utf8");
+
+    const listing = scanProjectKnowledge("p-design", workspace, []);
+    const byPath = new Map(listing.items.map((i) => [i.path, i]));
+
+    expect(byPath.get("DESIGN.md")).toMatchObject({
+      category: "art",
+      docType: "design_system",
+      admissionStatus: "admitted",
+    });
+    expect(byPath.get("docs/art/DESIGN.md")).toMatchObject({
+      category: "art",
+      docType: "design_system",
+      admissionStatus: "admitted",
+    });
+    expect(byPath.get("GAME_DESIGN.md")).toMatchObject({
+      category: "design",
+      docType: "gdd",
+    });
+    expect(byPath.get("GDD.md")).toMatchObject({
+      category: "design",
+      docType: "gdd",
+    });
+  });
 });

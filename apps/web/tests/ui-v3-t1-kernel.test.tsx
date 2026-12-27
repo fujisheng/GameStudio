@@ -59,6 +59,11 @@ import {
   type RightDockState,
 } from "../src/lib/right-dock";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
+import {
+  WorkspaceV3Provider,
+  deriveActiveDomain,
+  useWorkspaceV3,
+} from "../src/lib/v3/workspace-context";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 const NOW = 1_766_600_000_000;
@@ -1113,5 +1118,78 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(within(palette).queryByTestId("palette-item-board")).toBeNull();
     expect(within(palette).queryByTestId("palette-item-chats")).toBeNull();
     expect(within(palette).queryByTestId("palette-item-dashboard")).toBeNull();
+  });
+});
+
+describe("v8 Wave 0 W4a · WorkspaceV3 routing & openBlocker fix", () => {
+  it("routes reports to work domain, docs always to knowledge, consumes enterProjectBoard itemId+subTab, and opens dag_task for blockers", async () => {
+    expect(deriveActiveDomain("chat", "reports")).toBe("work");
+    expect(deriveActiveDomain("chat", "knowledge")).toBe("docs");
+
+    const openProjectView = vi.fn();
+    const openRightDockPane = vi.fn(() => "rd-blk");
+    const mockStudio = makePartialStudio({
+      openProjectView,
+      openRightDockPane,
+      inbox: {
+        blockers: [
+          {
+            id: "blk-1",
+            projectId: PROJECT_1.id,
+            taskId: "dag-task-1",
+            taskTitle: "DAG 阻塞",
+            detailMd: "等待依赖",
+            createdAt: NOW,
+          },
+        ],
+        gates: [],
+      } as unknown as StudioContextValue["inbox"],
+    });
+
+    let captured!: ReturnType<typeof useWorkspaceV3>;
+    function Probe() {
+      captured = useWorkspaceV3();
+      return null;
+    }
+
+    render(
+      <StudioContext.Provider value={mockStudio}>
+        <WorkspaceV3Provider>
+          <Probe />
+        </WorkspaceV3Provider>
+      </StudioContext.Provider>,
+    );
+
+    act(() => {
+      captured.setActiveDomain("docs");
+    });
+    expect(openProjectView).toHaveBeenCalledWith(PROJECT_1.id, "knowledge", {
+      navigationMode: "peer",
+    });
+
+    act(() => {
+      captured.enterProjectBoard(PROJECT_1.id, {
+        itemId: "wi-9",
+        subTab: "report",
+        view: "kanban",
+      });
+    });
+    expect(captured.selectedWorkItemId).toBe("wi-9");
+    expect(captured.selectedWorkDetailSubTab).toBe("report");
+    expect(openProjectView).toHaveBeenCalledWith(PROJECT_1.id, "board", {
+      navigationMode: "drill",
+    });
+
+    const blockerItem = captured.needsYouItems.find((i) => i.id === "blocker:blk-1");
+    expect(blockerItem).toBeDefined();
+    act(() => {
+      blockerItem!.respond("open");
+    });
+    expect(openRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "dag_task",
+        payload: { projectId: PROJECT_1.id, taskId: "dag-task-1" },
+      }),
+    );
   });
 });

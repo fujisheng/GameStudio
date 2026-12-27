@@ -1,4 +1,9 @@
-import type { WorkItemStatus } from "./work-items.js";
+import {
+  deriveTaskLifecycleStage,
+  type DeriveTaskLifecycleTicketLike,
+  type TaskLifecycleStage,
+  type WorkItemStatus,
+} from "./work-items.js";
 
 export interface MilestoneProgressWorkItemLike {
   id: string;
@@ -30,6 +35,99 @@ export interface PhaseProgressSummary {
   done: number;
   progressPct: number;
   milestoneId: string | null;
+}
+
+export interface ProjectProgressSummaryWorkItemLike
+  extends MilestoneProgressWorkItemLike {
+  lifecycleStage?: TaskLifecycleStage | null;
+  actualStartAt?: number | null;
+  hasPlan?: boolean;
+  explorePlanIds?: ReadonlyArray<string>;
+  reportCount?: number;
+  linkedTickets?: ReadonlyArray<DeriveTaskLifecycleTicketLike>;
+}
+
+export interface ProjectProgressSummary {
+  totalCount: number;
+  doneCount: number;
+  reviewingCount: number;
+  inProgressCount: number;
+  backlogCount: number;
+  exceptionCount: number;
+  needsYouCount: number;
+  completionPct: number;
+  weightedProgressPct: number;
+}
+
+/**
+ * Unified project-level progress summary strictly over active (non-archived, non-canceled) items.
+ * Keeps `doneCount / totalCount` (completionPct) explicitly separated from `weightedProgressPct`.
+ */
+export function computeProjectProgressSummary(
+  items: ReadonlyArray<ProjectProgressSummaryWorkItemLike>,
+): ProjectProgressSummary {
+  const active = items.filter((it) => {
+    if (it.archivedAt != null) return false;
+    const normalized = String(it.status ?? "").trim().toLowerCase();
+    return normalized !== "canceled" && normalized !== "cancelled";
+  });
+
+  let doneCount = 0;
+  let reviewingCount = 0;
+  let inProgressCount = 0;
+  let backlogCount = 0;
+  let exceptionCount = 0;
+  let needsYouCount = 0;
+  let pctSum = 0;
+
+  for (const it of active) {
+    const derived = deriveTaskLifecycleStage({
+      status: it.status,
+      lifecycleStage: it.lifecycleStage,
+      actualStartAt: it.actualStartAt,
+      archivedAt: it.archivedAt,
+      linkedTickets: it.linkedTickets,
+      hasPlan: it.hasPlan,
+      explorePlanIds: it.explorePlanIds,
+      reportCount: it.reportCount,
+    });
+
+    if (derived.stage === "completed") {
+      doneCount += 1;
+      pctSum += 100;
+    } else {
+      pctSum += clampProgressPct(it.progressPct);
+      if (derived.stage === "reviewing") {
+        reviewingCount += 1;
+      } else if (derived.stage === "executing") {
+        inProgressCount += 1;
+      } else {
+        backlogCount += 1;
+      }
+    }
+
+    if (derived.exception === "blocked" || derived.exception === "failed") {
+      exceptionCount += 1;
+    }
+    if (derived.needsYou) {
+      needsYouCount += 1;
+    }
+  }
+
+  const totalCount = active.length;
+  return {
+    totalCount,
+    doneCount,
+    reviewingCount,
+    inProgressCount,
+    backlogCount,
+    exceptionCount,
+    needsYouCount,
+    completionPct:
+      totalCount > 0 ? clampProgressPct((doneCount / totalCount) * 100) : 0,
+    weightedProgressPct:
+      totalCount > 0 ? clampProgressPct(pctSum / totalCount) : 0,
+  };
 }
 
 export function clampProgressPct(value: number | null | undefined): number {
