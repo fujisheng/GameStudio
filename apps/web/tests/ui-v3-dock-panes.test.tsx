@@ -198,10 +198,10 @@ describe("UI v3 P6-A right-dock host & panes", () => {
     expect(within(empty).getByTestId("right-dock-empty-open-browser")).toBeTruthy();
     expect(within(empty).getByTestId("right-dock-empty-open-preview")).toBeTruthy();
     expect(within(empty).getByTestId("right-dock-empty-open-connectors")).toBeTruthy();
-    expect(within(empty).getByTestId("right-dock-empty-open-trace")).toBeTruthy();
-    expect(within(empty).getByTestId("right-dock-empty-open-queue")).toBeTruthy();
-    expect(within(empty).getByTestId("right-dock-empty-open-overview")).toBeTruthy();
-    expect(within(empty).getByTestId("right-dock-empty-open-needs-you")).toBeTruthy();
+    expect(within(empty).queryByTestId("right-dock-empty-open-trace")).toBeNull();
+    expect(within(empty).queryByTestId("right-dock-empty-open-queue")).toBeNull();
+    expect(within(empty).queryByTestId("right-dock-empty-open-overview")).toBeNull();
+    expect(within(empty).queryByTestId("right-dock-empty-open-needs-you")).toBeNull();
 
     fireEvent.click(screen.getByTestId("right-dock-empty-open-connectors"));
     await screen.findByTestId("right-dock-connectors-pane");

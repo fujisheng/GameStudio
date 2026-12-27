@@ -491,9 +491,10 @@ describe("Right-Dock Game Preview Hyperlink Viewer", () => {
 
     // Wait for inline RightDockUtilityCluster inside ProjectDispatcherChatView (shell-fallback unmounts)
     await screen.findByTestId("project-dispatcher-chat-view");
-    // Clicking header [▶] opens game_preview in right dock while keeping center chat visible
-    await user.click(await screen.findByTestId("header-tool-preview"));
+    // Opening auxiliary panel via single [◫] toggle then clicking 36px tool rail preview keeps center chat visible
+    await user.click(await screen.findByTestId("header-tool-dock-toggle"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await user.click(await within(drawer).findByTestId("right-dock-tool-rail-preview"));
     expect(await within(drawer).findByTestId("right-dock-game-preview-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
     expect(railPreview).toHaveAttribute("data-active", "false");

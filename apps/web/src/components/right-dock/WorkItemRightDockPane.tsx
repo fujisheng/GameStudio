@@ -537,7 +537,7 @@ export function WorkItemDetailBody({
                 <button
                   type="button"
                   data-testid={`entity-chain-link-${node.kind}`}
-                  title={`在右侧栏打开${node.shortTag}：${node.label}`}
+                  title={`在辅助面板打开${node.shortTag}：${node.label}`}
                   onClick={() => {
                     if (node.kind === "dag_task") {
                       onOpenDagTask?.(node.id);

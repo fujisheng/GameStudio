@@ -1497,13 +1497,13 @@ export function ProjectPreviewView({
           {(canSwitchToFullWidth || canSwitchToSideDock) && (
             <IconActionButton
               icon={variant === "dock" ? "arrow-left" : "external-link"}
-              label={variant === "dock" ? "居中舞台展开" : "停靠右侧栏"}
+              label={variant === "dock" ? "居中舞台展开" : "停靠辅助面板"}
               testId="preview-layout-mode-toggle"
               data-layout-target={variant === "dock" ? "page" : "dock"}
               tooltip={
                 variant === "dock"
                   ? "在主画布展开预览"
-                  : "在右侧栏打开预览"
+                  : "在辅助面板打开预览"
               }
               onClick={handleSwitchLayoutMode}
               className="hidden lg:inline-flex"

@@ -477,8 +477,8 @@ export function InboxInlineDecisionPane({
             <IconActionButton
               icon="external-link"
               size="md"
-              label="在右侧栏对照打开"
-              tooltip="在右侧栏对照打开"
+              label="在辅助面板对照打开"
+              tooltip="在辅助面板对照打开"
               testId="inbox-detail-open-dock-btn"
               onClick={() => onOpenContext(item.contextTarget)}
             />
@@ -1101,7 +1101,7 @@ export function InboxInlineDecisionPane({
                   <StudioIcon name="external-link" size="xs" />
                   <span>
                     {item.contextTarget.kind === "work_item"
-                      ? "在右栏查看工单"
+                      ? "在辅助面板查看工单"
                       : item.contextTarget.kind === "worker_session"
                         ? "打开执行会话"
                         : item.contextTarget.kind === "org_thread"

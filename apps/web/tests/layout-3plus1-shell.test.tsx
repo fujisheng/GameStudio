@@ -577,7 +577,7 @@ describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
 });
 
 describe("RightDockUtilityCluster [+] Tool-Menu Fix & 运行中控台 Rename", () => {
-  it("always opens the tool launcher menu on plain left-click of [+] with 0 or >0 tabs", async () => {
+  it("renders ONLY 1 collapsed [◫] toggle when closed, hides when expanded, and removes legacy 3 buttons", async () => {
     const user = userEvent.setup();
     const openRightDock = vi.fn();
     const closeRightDock = vi.fn();
@@ -596,18 +596,19 @@ describe("RightDockUtilityCluster [+] Tool-Menu Fix & 运行中控台 Rename", (
       </StudioContext.Provider>,
     );
 
-    expect(screen.getByTestId("header-tool-browser")).toBeInTheDocument();
-    expect(screen.getByTestId("header-tool-preview")).toBeInTheDocument();
-    expect(screen.getByTestId("header-tool-add-pane")).toBeInTheDocument();
+    expect(screen.queryByTestId("header-tool-browser")).toBeNull();
+    expect(screen.queryByTestId("header-tool-preview")).toBeNull();
+    expect(screen.queryByTestId("header-tool-add-pane")).toBeNull();
     expect(screen.getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("header-tool-dock-toggle")).toHaveAttribute(
+      "aria-label",
+      "打开辅助面板",
+    );
 
-    // 0 tabs -> plain left click opens menu containing 运行中控台
-    await user.click(screen.getByTestId("header-tool-add-pane"));
-    let pop = await screen.findByTestId("right-dock-utility-popover");
-    expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
+    await user.click(screen.getByTestId("header-tool-dock-toggle"));
+    expect(openRightDock).toHaveBeenCalledTimes(1);
 
-    // Close menu and rerender with >0 tabs + dock open
-    await user.click(screen.getByTestId("header-tool-add-pane"));
+    // >0 tabs + dock open -> Col 3 hides toggle to prevent duplicate
     rerender(
       <StudioContext.Provider
         value={makePartialStudio({
@@ -636,20 +637,11 @@ describe("RightDockUtilityCluster [+] Tool-Menu Fix & 运行中控台 Rename", (
       </StudioContext.Provider>,
     );
 
-    // >0 tabs -> plain left click on [+] STILL opens tool menu (no Alt+click trap!)
-    await user.click(screen.getByTestId("header-tool-add-pane"));
-    pop = await screen.findByTestId("right-dock-utility-popover");
-    expect(within(pop).getByTestId("utility-menu-connectors")).toBeInTheDocument();
-    expect(within(pop).getByTestId("utility-menu-trace")).toBeInTheDocument();
-    expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
-    expect(closeRightDock).not.toHaveBeenCalled();
-
-    // Independent [◫] button toggles dock closed
-    await user.click(screen.getByTestId("header-tool-dock-toggle"));
-    expect(closeRightDock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("header-tool-dock-toggle")).toBeNull();
+    expect(screen.queryByTestId("right-dock-utility-cluster")).toBeNull();
   });
 
-  it("renames project_overview to 运行中控台 in builtin registry and RightDockEmptyState", () => {
+  it("renames project_overview to 运行中控台 in builtin registry and prunes it from RightDockEmptyState", () => {
     ensureBuiltinRightDockPanesRegistered();
     const def = defaultRightDockPaneRegistry.get("project_overview");
     expect(def?.defaultTitle).toBe("运行中控台");
@@ -662,7 +654,11 @@ describe("RightDockUtilityCluster [+] Tool-Menu Fix & 运行中控台 Rename", (
         onOpenPane={vi.fn()}
       />,
     );
-    expect(screen.getByTestId("right-dock-empty-open-overview")).toHaveTextContent("运行中控台");
+    expect(screen.getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
+    expect(screen.getByTestId("right-dock-empty-open-preview")).toBeInTheDocument();
+    expect(screen.getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
+    expect(screen.queryByTestId("right-dock-empty-open-overview")).toBeNull();
+    expect(screen.queryByTestId("right-dock-empty-open-trace")).toBeNull();
   });
 });
 

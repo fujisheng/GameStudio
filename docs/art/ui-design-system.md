@@ -18,8 +18,8 @@ supersedes: 7.0
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Col 1** | 纯图标域导航轨（`col1-rail` / `[data-3plus1-col="1"]`） | **`52px`** | 双档开关：**`52px`** ↔ **`180px`**（紧凑文字轨，`⌘⇧\` / `Ctrl+Shift+\`）；永不完全隐藏（最低 `52px`）；**确定性自动折叠：`col4Open && vw <= 1680` 时 `180 → 52px`** | `--app-shell` + `.gs-hairline-r` (`--sidebar-border`) | Zone A（2 项，含置顶「全部项目」切换器）+ Zone B（**严格 7 核心项目域**）+ Zone C（系统工具）；**进入设置时全程驻留**；`1280×800` 下 **7 项零垂直滚动**。 |
 | **Col 2** | 统一上下文主列表（`col2-list` / `[data-3plus1-col="2"]`） | **`260px`** | 可拖拽 **`220..320px`**（`PanelResizeHandle`）；一键折叠至 **`0px`**（`[◧]` 或 `⌘B` / `Ctrl+B`，Col 3 左端亮 `[◧]` 唤回钮） | `--sidebar` + `.gs-hairline-r` (`--sidebar-border`) | 通用 **4 槽式** `ContextualMasterListShell`（`44px` 标题头 + `32px` `/` 内凹搜索 + `28px` 无框筛排栏 + 分组滚动列表）；彻底消除全部 6 处假嵌套内层侧栏。 |
-| **Col 3** | 主工作 / 详情画布（`col3-canvas` / `.gs-main-canvas`） | **`flex-1`** | 舒适下限 **`520px`**（`≥ 1024px`）；绝对兜底下限 `340px` | `--page-canvas`（Col 4 开启时右接 `.gs-hairline-r`） | 承载全站显式 **`h-[48px]`** `PageHeader`（禁 `h-12`），最右端常驻 **`[🌐][▶][+][◫]`** 4 枚无框工具簇；默认态 `1128px / 78.3%`。 |
-| **Col 4** | 按需右侧停靠栏（`col4-dock` / `RightDockHost`） | **冷启动关闭 `0px`**；打开 **`400px`** | **`320..680px`**（Windows 无框安全内收态下限 **`340px`**；`≤ 1280px` 默认 `360px`） | `--page-canvas`（`border-left` `0.5px` `--border`） | 并排占流停靠（non-overlay flex），统一 `48px` 单层外壳头（`[↗] [↺] [⋯] [×]`）；完整保留 **20 类内置 Pane**（含 `knowledge_doc`，并将 `project_overview` 更名为 **`运行中控台`**）与 7 枚伴随快切图标。 |
+| **Col 3** | 主工作 / 详情画布（`col3-canvas` / `.gs-main-canvas`） | **`flex-1`** | 舒适下限 **`520px`**（`≥ 1024px`）；绝对兜底下限 `340px` | `--page-canvas`（Col 4 开启时右接 `.gs-hairline-r`） | 承载全站显式 **`h-[48px]`** `PageHeader`（禁 `h-12`）；**收起态右上仅 1 枚 `[◫]`**（`header-tool-dock-toggle`，展开态隐藏）；默认态 `1128px / 78.3%`。 |
+| **Col 4** | 按需辅助面板（`col4-dock` / `RightDockHost` · 方案 A） | **冷启动关闭 `0px`**；打开 **`400px`** | **`320..680px`**（Windows 无框安全内收态下限 **`340px`**；`≤ 1280px` 默认 `360px`） | `--page-canvas`（`border-left` `0.5px` `--border`） | 并排占流停靠（收起保留挂起实例零重载）；顶部 `48px` 多标签栏（`[↗] [↺] [⋯] [◫]`，零 `+` 菜单）+ 下方 `flex-1` 内容区 + 最右附着 **`36px` 纯独立工具轨**（仅 `内置浏览器` / `游戏预览` / `连接器` 3 项 A 类工具）；保留全部 **20 类内置 Pane** 注册与 `C1–C8` 自动展开（`project_overview` 为 **`运行中控台`**）。 |
 
 ### 1.1 `Col 1` 几何、平台顶距与 `180 → 52px` 确定性自动折叠
 
@@ -136,13 +136,14 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
    - **创意工作室（`GameCreatorStudioView`）**：采用 Multica Quiet Editorial 排版重构，文案全站统一为 **`创意工作室`**（替代旧称「创作工作室」），**唯一入口位于桌面 `ProjectSwitcherPopover` 与移动 `MobileProjectSwitcherSheet` 底部（紧挨「新建项目」）**，打开时保留单项目/全部项目作用域且自动隐藏 Col 2 与唤回钮。
 8. **设置（`settings`）**：**Col 1 全程驻留**；Col 2 承载同步检索与 4 组 12 分类（`偏好`: 通用/外观与字体/账户与安全；`智能体`: CLI 与模型/调度与自动化/额度与订阅；`连接·低频`: 网络与中转/更新与分发/插件与扩展；`工作室`: 成员模板/工作室成员/外部渠道与桥接）。完整保留 **`4417594` v3.1 模型池 + 能力矩阵**（`ModelPickerModal`、`DispatchTagSandboxBar`、未选模型全站隐藏）；全局设置仅保留跨项目默认值并附项目配置深链。
 
-### 2.4 固定 Col 3 页眉工具簇 `[🌐][▶][+][◫]` 与严格超链接契约（`C1–C8`）
+### 2.4 收起态极简单钮 `[◫]`、展开态方案 A（`36px` 独立工具轨）与 `C1–C8` 契约
 
-- 全站主画布与 6 老工具页统一显式 **`h-[48px]`** `PageHeader`（禁 `h-12`），最右常驻 4 枚 L1 无框图标簇：
-  - **`[🌐]`**（`header-tool-browser`）：开关/聚焦 Col 4 `browser`。
-  - **`[▶]`**（`header-tool-preview`）：开关/聚焦 Col 4 `game_preview`（伴随预览）。
-  - **`[+]`**（`header-tool-launcher`）：**无论右侧栏有 `0` 个还是多个 Tab，普通左键点击永远直接弹出工具启动器菜单**（根治旧 `[⊞]` Alt+点击 / 右键暗门陷阱），菜单直达：`连接器`、`协作轨迹`、**`运行中控台`**（由原 `project_overview`「执行概览」更名消除重名混淆）、`全局队列`、`待我拍板队列`、`插件面板`。
-  - **`[◫]`**（`header-tool-dock-toggle`）：展开/收起 Col 4 RightDock。
+- 全站主画布与 6 老工具页统一显式 **`h-[48px]`** `PageHeader`（禁 `h-12`）：
+  - **收起态（`col4Open=false`）**：Col 3 页眉最右**仅保留 1 枚 L1 无框切换图标 `[◫]`**（`header-tool-dock-toggle`，`aria-label="打开辅助面板"`，平台感知快捷键 `⌘.` / `Ctrl+.`）；后台存在挂起标签时右上显示 **`5px` 中性圆点**（`header-tool-dock-suspended-dot`，零数字徽章），点击瞬时原样恢复不重载。**彻底移除旧 `[🌐]`、`[▶]`、`[+]` 三枚常驻按钮。**
+  - **展开态（`col4Open=true`）**：Col 3 隐藏该切换钮；Col 4 顶部 **`48px` 多标签栏**横跨整栏（左侧可滚动多标签且激活标签常显 `×`，右侧 `[↗ 提升至主区]`、`[↺ 刷新]`、`[⋯]`、`[◫ 收起辅助面板]`，零重复 `+` 工具菜单）；顶栏下方为 `flex-1` 内容区 + 最右边缘附着 **`36px` 纯独立工具轨**（`right-dock-tool-rail`，`0.5px` 左分隔线，随抽屉显隐）。
+  - **20 类 Pane A/B 分离**：仅 **A 类可无上下文独立打开工具**（**`内置浏览器` / `游戏预览` / `连接器`**，及启用的第三方 `rightDockUtility` 插件）可进入 `36px` 工具轨与零标签空态启动卡；**17 类 B 类上下文查看器**（明确含 `trace` / `project_overview` / `global_queue` / `needs_you_queue` / 工单 / 报告 / Wiki / Diff 等）**严禁出现在工具轨或空态卡**，但保留 100% 注册与点击左侧实体自动展开能力。
+  - **去方向文案**：全站辅助面板相关 `aria-label`、`title`、tooltip、空态、命令面板均禁用「展开右侧」「展开右侧栏」「收起右侧栏」「右侧栏」「右侧查看器」等方向词，统一为「打开辅助面板 / 收起辅助面板 / 辅助面板 / 快捷工具」。
+- **Windows `138px` 无框安全区**：`data-col4-open="true"` 时 `48px` 顶栏右侧预留 `138px` 安全区，`36px` 竖轨位于顶栏**下方**天然零碰撞；移动端 `390×844` 零桌面切换钮与竖轨泄漏。
 - **`C1–C8` 三栏超链接契约**：`C1` Col 1 严格只切 Col 2/3 无双高亮；`C2` 切项目派发 `reconcile_project_scope`（清理旧 `project` 域 Tab、`game_preview` 同步 `projectId`、`global`/`utility` 保留）；`C3` Col 2 选择/筛选不扰 Col 4；`C4` 实体交叉引用/文件/相对 `.md`/外链一律开 Col 4（`knowledge_doc`、`createTab()` 新开标签）；`C5` `Right → Right` 链式压栈、仅 `↗ 在主区打开` 提升单实体至 Col 3 并仅关该单 Tab；`C6` reducer 强制 `resolveCanonicalSingletonKey`；`C7` 统一 `Esc` LIFO 退栈；`C8` 移动端 `< 1024px` 1:1 映射 `MobileHyperlinkSheet` LIFO 栈（`2/2 → 1/1 → closed`）。
 
 ## 3. L1–L4 控件语法、58 处图标优先替换方向与 6 条反神秘肉护栏
@@ -245,9 +246,9 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 ## 7. 7 项静态 + Style v4 + `3+1` + v8.0 自动化视觉门禁
 
-- **现行 7 项静态门禁（`apps/web/src/`，保持零改动、全量 `0` 命中）**：零半像素字号、零 `<11px` 字号、零 `backdrop-filter`、零 `BANNED_HEXES` 样式字面量、`style:no-left-accent-border-tw`、`style:no-left-accent-border-css`（仅 `.gs-checkbox:checked::after` 豁免）、`style:no-left-inset-bar`。
+- **现行 8 项静态门禁（`apps/web/src/`，全量 `0` 命中）**：零半像素字号、零 `<11px` 字号、零 `backdrop-filter`、零 `BANNED_HEXES` 样式字面量、`style:no-left-accent-border-tw`、`style:no-left-accent-border-css`（仅 `.gs-checkbox:checked::after` 豁免）、`style:no-left-inset-bar`、**`copy:no-directional-dock-label`**。
 - **现行 Style v4 / 壳体 / 会话 DOM 门禁**：`style:no-left-accent-bar`、`button:no-stray-boxed-controls`、`header:button-heights`、`header:button-center-y-spread`、`button:no-long-boxed-l4`、`a11y:icon-button-aria-label`、4 场景 `UnifiedChatHeader/Composer` `0px` 误差、`dock:cold-start-closed`、`badge:unique-numeric-inbox`、`0 console errors / pageerror / HTTP 5xx / horizontal scroll`。
-- **5 项 `3+1` 自动化视觉门禁**：`col1:rail-width`、`col2:unified-no-nested-sidebar`、`col3:canvas-ratio`、`dock:left-click-tool-launcher`、`win:dynamic-138px-inset`。
+- **5 项 `3+1` 自动化视觉门禁**：`col1:rail-width`、`col2:unified-no-nested-sidebar`、`col3:canvas-ratio`、**`dock:scheme-a-single-toggle-and-rail`**、`win:dynamic-138px-inset`。
 - **新增 4 项 v8.0 自动化 DOM 门禁（`scripts/verify-ui-v3-visual.mjs`，含 `--self-test` 好/坏夹具）**：
   1. **`composer:single-plus-trigger`**：统一聊天输入框内严格仅有 **1 枚 `[+]` 触发钮**，零外露模式切换/附件/@/命令旧控件。
   2. **`outline:overlay-zero-layout-shift`**：右缘 `ChatTurnMinimapOutline` / `TaskDocMinimapOutline` 必须为 `position: absolute|fixed`、宽 `<=24px`、悬停浮层 `0px` 布局位移且零 `backdrop-filter`。

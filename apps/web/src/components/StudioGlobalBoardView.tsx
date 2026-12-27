@@ -289,7 +289,7 @@ export function StudioGlobalBoardView() {
             <StudioHelpTip
               testId="global-board-overview-help"
               title="跨项目调度看板"
-              content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情。"
+              content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在辅助面板查看详情。"
             />
           )
         }

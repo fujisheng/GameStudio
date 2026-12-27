@@ -722,8 +722,8 @@ export function ProjectWorkerLiveSessionView({
           <IconActionButton
             icon="arrow-up-right"
             size="md"
-            label="停靠右侧栏"
-            tooltip="停靠右侧栏"
+            label="停靠辅助面板"
+            tooltip="停靠辅助面板"
             testId="worker-canvas-dock-right"
             onClick={handleDockRight}
           />

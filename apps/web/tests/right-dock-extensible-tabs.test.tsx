@@ -1459,12 +1459,12 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       expect(screen.getByTestId("right-dock-empty")).toBeInTheDocument();
     });
     const emptyDock = screen.getByTestId("right-dock-empty");
-    expect(within(emptyDock).getByTestId("right-dock-empty-open-needs-you")).toBeInTheDocument();
     expect(within(emptyDock).getByTestId("right-dock-empty-open-browser")).toBeInTheDocument();
     expect(within(emptyDock).getByTestId("right-dock-empty-open-preview")).toBeInTheDocument();
-    expect(within(emptyDock).getByTestId("right-dock-empty-open-overview")).toBeInTheDocument();
-    expect(within(emptyDock).getByTestId("right-dock-empty-open-trace")).toBeInTheDocument();
     expect(within(emptyDock).getByTestId("right-dock-empty-open-connectors")).toBeInTheDocument();
+    expect(within(emptyDock).queryByTestId("right-dock-empty-open-needs-you")).toBeNull();
+    expect(within(emptyDock).queryByTestId("right-dock-empty-open-overview")).toBeNull();
+    expect(within(emptyDock).queryByTestId("right-dock-empty-open-trace")).toBeNull();
 
     // Preview CTA opens game_preview in right dock while keeping center chat visible
     const previewCta = await screen.findByTestId("outcome-open-preview-msg-outcome-1");
@@ -1728,9 +1728,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       "已连接",
     );
 
-    // Open project overview -> open worker 1 & worker 2 as separate right-dock tabs while center stays intact
-    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
-    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
+    // Open project overview via context trigger -> open worker 1 as right-dock tab while center stays intact
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
     await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));
@@ -1800,8 +1799,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     render(<App />);
 
     await screen.findByTestId("project-dispatcher-chat-view");
-    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
-    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
     await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));
@@ -1892,8 +1890,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(await screen.findByTestId("capability-detail-pane")).toBeInTheDocument();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    await user.click(await screen.findByTestId("header-tool-preview"));
+    await user.click(await screen.findByTestId("header-tool-dock-toggle"));
     const previewDrawer = await screen.findByTestId("execution-inspector-drawer");
+    await user.click(await within(previewDrawer).findByTestId("right-dock-tool-rail-preview"));
     expect(
       await within(previewDrawer).findByTestId("right-dock-game-preview-pane"),
     ).toBeInTheDocument();

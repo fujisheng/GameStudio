@@ -123,7 +123,7 @@ export function StaleServerRecoveryDialog({
           </div>
           <div className="flex items-center gap-2 text-[var(--foreground,var(--gs-text))]">
             <StudioIcon name="check" size="xs" tone="success" />
-            <span>右侧栏已打开标签页状态已保留</span>
+            <span>辅助面板已打开标签页状态已保留</span>
           </div>
           <div className="flex items-center gap-2 text-[var(--foreground,var(--gs-text))]">
             <StudioIcon name="check" size="xs" tone="success" />

@@ -173,7 +173,7 @@ export function GlobalQueueRightDockPane({
                     role="button"
                     tabIndex={0}
                     data-testid={`drawer-global-task-${task.id}`}
-                    title="点击在右侧栏打开任务报告"
+                    title="点击在辅助面板打开任务报告"
                     onClick={openReport}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {

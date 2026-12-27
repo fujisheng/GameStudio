@@ -1369,7 +1369,7 @@ export function WorkItemDetailCanvas({
     },
     {
       id: "open-dock",
-      label: "在右侧栏打开详情",
+      label: "在辅助面板打开详情",
       icon: "panel-right-open",
       testId: "work-detail-menu-open-dock",
       onSelect: () => openWorkItemInCol4(itemId),
@@ -2022,7 +2022,7 @@ export function WorkItemDetailCanvas({
                           testId="work-detail-open-report-dock"
                           onClick={() => openReportInCol4(activeReportTaskId)}
                         >
-                          在右栏对照
+                          在辅助面板对照
                         </Button>
                       </div>
                     </div>
@@ -3313,7 +3313,7 @@ export function WorkItemDetailCanvas({
                             openDiffInCol4(targetPath, diffTaskId);
                           }}
                         >
-                          在右栏对照变更
+                          在辅助面板对照变更
                         </Button>
                       </div>
                     </div>
@@ -3363,7 +3363,7 @@ export function WorkItemDetailCanvas({
                           leadingIcon="panel-right-open"
                           onClick={() => openTraceInCol4(activeTicketId)}
                         >
-                          在右栏查看完整轨迹
+                          在辅助面板查看完整轨迹
                         </Button>
                       ) : null}
                     </div>

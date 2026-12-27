@@ -40,7 +40,7 @@ const SEARCH_KIND_ICONS: Record<SearchHitKind, StudioIconName> = {
 const ACTION_LOCAL_GROUPS = new Set([
   "全局视图",
   "工作室工具",
-  "右侧查看器",
+  "辅助面板",
   "管理",
   "快捷操作",
 ]);
@@ -292,7 +292,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         id: "global-needs-you",
         group: "全局视图",
         label: "跨项目待拍板",
-        hint: v3?.needsYouCount ? `${v3.needsYouCount} 项待处理` : "打开右栏队列",
+        hint: v3?.needsYouCount ? `${v3.needsYouCount} 项待处理` : "打开辅助面板队列",
         icon: "inbox",
         onSelect: () => {
           studio.openRightDockPane({
@@ -472,7 +472,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       },
       {
         id: "dock-browser",
-        group: "右侧查看器",
+        group: "辅助面板",
         label: "内置浏览器",
         hint: formatBrowserShortcut(),
         icon: "globe",
@@ -483,9 +483,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       },
       {
         id: "dock-preview",
-        group: "右侧查看器",
+        group: "辅助面板",
         label: "游戏预览",
-        hint: "在右侧栏打开",
+        hint: "在辅助面板打开",
         icon: "play",
         onSelect: () => {
           studio.openRightDockPane({
@@ -497,21 +497,11 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       },
       {
         id: "dock-connectors",
-        group: "右侧查看器",
+        group: "辅助面板",
         label: "连接器",
         icon: "link",
         onSelect: () => {
           studio.openRightDockPane({ kind: "connectors", payload: {} });
-          onClose();
-        },
-      },
-      {
-        id: "dock-trace",
-        group: "右侧查看器",
-        label: "执行轨迹与队列",
-        icon: "network",
-        onSelect: () => {
-          studio.openRightDockPane({ kind: "trace", payload: { projectId: activeProjectId } });
           onClose();
         },
       },
@@ -1087,7 +1077,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <span className="hidden sm:inline">
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↑↓</kbd> 选择 ·{" "}
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">↵</kbd> 打开 ·{" "}
-            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">{formatModKey("Enter")}</kbd> 右侧栏打开 ·{" "}
+            <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">{formatModKey("Enter")}</kbd> 在辅助面板打开 ·{" "}
             <kbd className="rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 py-px font-mono text-[11px] text-[var(--foreground,var(--gs-text-secondary))]">Esc</kbd> 关闭
           </span>
           <span className="sm:hidden truncate">

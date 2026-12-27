@@ -974,9 +974,10 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const docsCol2Initial = await within(sidebar).findByTestId("col2-docs-panel");
     expect(docsCol2Initial).toBeInTheDocument();
 
-    // (b) Right Execution Inspector (project overview): no complementary "近 4/6 条已完成" and no duplicate "执行中"
-    await user.click(await screen.findByTestId("header-tool-add-pane"));
-    await user.click(await screen.findByTestId("utility-menu-overview"));
+    // (b) Right Execution Inspector (project overview via supervisor context trigger): no complementary "近 4/6 条已完成" and no duplicate "执行中"
+    await user.click(within(sidebar).getByTestId("rail-nav-comm"));
+    await user.click(await screen.findByTestId("v1-nav-supervisor"));
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const activeWorkerCard = await within(drawer).findByTestId("drawer-worker-card-job-active-1");
     expect(within(drawer).queryByTestId("drawer-toggle-all-history")).toBeNull();
