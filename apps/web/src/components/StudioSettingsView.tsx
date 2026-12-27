@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { StudioIcon } from "./icons";
 import { AvatarPicker } from "./AvatarPicker";
 import { UserAvatar } from "./UserAvatar";
+import { resolveCurrentUserIdentity } from "../lib/user-identity";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
 const OrgExternalChannelsPanel = lazy(() =>
@@ -254,6 +255,19 @@ export function StudioSettingsView({
   const section = normalizeSettingsSection(settingsSection);
   const setSection = setSettingsSection;
   const workspaceV3 = useOptionalWorkspaceV3();
+  const currentUserIdentity = useMemo(() => resolveCurrentUserIdentity(user), [user]);
+  const [profileDisplayNameDraft, setProfileDisplayNameDraft] = useState(
+    () => user?.displayName ?? "",
+  );
+  const [profileRoleTitleDraft, setProfileRoleTitleDraft] = useState(
+    () => user?.roleTitle ?? "",
+  );
+  const [profileSaving, setProfileSaving] = useState(false);
+
+  useEffect(() => {
+    setProfileDisplayNameDraft(user?.displayName ?? "");
+    setProfileRoleTitleDraft(user?.roleTitle ?? "");
+  }, [user?.id, user?.displayName, user?.roleTitle]);
   const [localStartupPref, setLocalStartupPref] = useState<StartupPreference>(() =>
     readStartupPreference(),
   );
@@ -5116,7 +5130,7 @@ export function StudioSettingsView({
                   <SettingsSection
                     id="settings-account-section"
                     testId="settings-account-card"
-                    title="当前账户"
+                    title="当前账户与资料"
                     highlighted={
                       highlightedAnchor === "settings-account-section"
                     }
@@ -5130,24 +5144,30 @@ export function StudioSettingsView({
                         />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-sm font-semibold truncate">
-                              {user?.displayName ?? "创作者"}
+                            <span
+                              data-testid="settings-account-display-name"
+                              className="text-sm font-semibold truncate"
+                            >
+                              {currentUserIdentity.displayName}
                             </span>
                             <span aria-hidden="true" className="text-[11px] gs-text-subtle">
                               ·
                             </span>
-                            <span className="text-[11px] gs-text-muted shrink-0">
-                              {roleLabel}
+                            <span
+                              data-testid="settings-account-role-title"
+                              className="text-[11px] gs-text-muted shrink-0"
+                            >
+                              {currentUserIdentity.roleTitle}
                             </span>
                           </div>
                           <div className="text-[11px] gs-text-muted font-mono mt-0.5">
-                            @{user?.username ?? "admin"}
+                            @{user?.username ?? "admin"} · {roleLabel}
                           </div>
                         </div>
                       </div>
 
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="md"
                         leadingIcon="key"
                         testId="settings-open-account-modal-button"
@@ -5156,6 +5176,92 @@ export function StudioSettingsView({
                         修改口令
                       </Button>
                     </div>
+
+                    {user && (
+                      <form
+                        data-testid="settings-user-profile-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const nextName = profileDisplayNameDraft.trim();
+                          if (!nextName) {
+                            setNotice(null);
+                            setError("显示名称不能为空");
+                            return;
+                          }
+                          const nextRoleTitle = profileRoleTitleDraft.trim();
+                          setProfileSaving(true);
+                          setError(null);
+                          setNotice(null);
+                          void api
+                            .updateMe({
+                              displayName: nextName,
+                              roleTitle: nextRoleTitle || null,
+                            })
+                            .then((res) => {
+                              setUser?.(res.user);
+                              setNotice("个人资料已更新");
+                            })
+                            .catch((err) => {
+                              setError(
+                                err instanceof Error ? err.message : "保存个人资料失败",
+                              );
+                            })
+                            .finally(() => {
+                              setProfileSaving(false);
+                            });
+                        }}
+                        className="gs-hairline-t space-y-3 px-4 py-3.5 text-xs"
+                      >
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <label className="space-y-1">
+                            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                              显示名称
+                            </span>
+                            <input
+                              type="text"
+                              required
+                              maxLength={80}
+                              data-testid="settings-profile-display-name-input"
+                              value={profileDisplayNameDraft}
+                              disabled={profileSaving}
+                              onChange={(e) => setProfileDisplayNameDraft(e.target.value)}
+                              placeholder="例如：叶导演"
+                              className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[12px]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                              职位 / 头衔
+                            </span>
+                            <input
+                              type="text"
+                              maxLength={80}
+                              data-testid="settings-profile-role-title-input"
+                              value={profileRoleTitleDraft}
+                              disabled={profileSaving}
+                              onChange={(e) => setProfileRoleTitleDraft(e.target.value)}
+                              placeholder="默认：制作人（可自由修改）"
+                              className="gs-input h-8 w-full rounded-[7px] px-2.5 text-[12px]"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] gs-text-muted">
+                            修改后立即同步至会话发言、侧栏账户菜单与全站身份展示
+                          </span>
+                          <Button
+                            type="submit"
+                            variant="primary"
+                            size="md"
+                            loading={profileSaving}
+                            disabled={profileSaving}
+                            testId="settings-profile-save-btn"
+                          >
+                            {profileSaving ? "保存中…" : "保存资料"}
+                          </Button>
+                        </div>
+                      </form>
+                    )}
 
                     {user?.mustChangePassword && (
                       <div className="gs-callout-warning flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">

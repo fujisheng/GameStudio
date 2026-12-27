@@ -26,6 +26,7 @@ const LoginBodySchema = z.object({
 const UpdateMeBodySchema = z.object({
   username: z.string().min(1).optional(),
   displayName: z.string().min(1).optional(),
+  roleTitle: z.string().trim().max(80).nullable().optional(),
   avatarId: UserAvatarPresetIdSchema.nullable().optional(),
   avatarTone: AvatarToneIdSchema.nullable().optional(),
 });
@@ -131,11 +132,17 @@ export async function registerAuthRoutes(
       "INVALID_PROFILE_INPUT",
     );
     const updated = ctx.authService.updateOwnProfile(req.authUser!.id, body);
-    if (body.avatarId !== undefined || body.avatarTone !== undefined) {
+    if (
+      body.displayName !== undefined ||
+      body.avatarId !== undefined ||
+      body.avatarTone !== undefined ||
+      body.roleTitle !== undefined
+    ) {
       ctx.memberIdentityService.ensureHumanMemberForUser({
         id: updated.id,
         username: updated.username,
         displayName: updated.displayName,
+        forceSyncDisplayName: body.displayName !== undefined,
         role: updated.role,
         isActive: updated.isActive,
         avatarId: updated.avatarId,

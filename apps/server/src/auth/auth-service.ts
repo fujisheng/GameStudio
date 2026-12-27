@@ -74,6 +74,7 @@ export interface AuthUser extends User {
   avatarId: UserAvatarPresetId;
   avatarTone: AvatarToneId | null;
   avatarUrl: string | null;
+  roleTitle: string | null;
   updatedAt: number;
 }
 
@@ -119,6 +120,7 @@ interface UserRow {
   avatar_file?: string | null;
   avatar_mime?: string | null;
   avatar_updated_at?: number | null;
+  role_title?: string | null;
   updated_at?: number | null;
   created_at: number;
 }
@@ -187,6 +189,7 @@ export class AuthService {
   private upgradedRbacColumnsCached = false;
   private avatarColumnsCached = false;
   private avatarToneColumnCached = false;
+  private roleTitleColumnCached = false;
   private stmtGetUserById: Database.Statement | null = null;
   private stmtGetProjectAccessByUserId: Database.Statement | null = null;
 
@@ -219,6 +222,20 @@ export class AuthService {
     const hasCol = rows.some((r) => r.name === "avatar_tone");
     if (hasCol) {
       this.avatarToneColumnCached = true;
+    }
+    return hasCol;
+  }
+
+  private hasRoleTitleColumn(): boolean {
+    if (this.roleTitleColumnCached) {
+      return true;
+    }
+    const rows = this.db
+      .prepare("PRAGMA table_info(users)")
+      .all() as Array<{ name: string }>;
+    const hasCol = rows.some((r) => r.name === "role_title");
+    if (hasCol) {
+      this.roleTitleColumnCached = true;
     }
     return hasCol;
   }
@@ -362,6 +379,10 @@ export class AuthService {
       avatarUrl: avatarFile
         ? `/api/users/${encodeURIComponent(row.id)}/avatar?v=${avatarVersion}`
         : null,
+      roleTitle:
+        typeof row.role_title === "string" && row.role_title.trim()
+          ? row.role_title.trim()
+          : null,
       updatedAt: row.updated_at ?? row.created_at,
       createdAt: row.created_at,
     };
@@ -600,12 +621,13 @@ export class AuthService {
     return rows.map((row) => this.mapUserRow(row, accessMap.get(row.id) ?? []));
   }
 
-  /** 当前登录用户修改自己的用户名、显示名称、预设头像或底色基调 */
+  /** 当前登录用户修改自己的用户名、显示名称、职位头衔、预设头像或底色基调 */
   updateOwnProfile(
     userId: string,
     patch: {
       username?: string;
       displayName?: string;
+      roleTitle?: string | null;
       avatarId?: string | null;
       avatarTone?: string | null;
     },
@@ -697,6 +719,13 @@ export class AuthService {
     if (shouldUpdateAvatarTimestamp && this.hasAvatarColumns()) {
       sets.push("avatar_updated_at = ?");
       params.push(now);
+    }
+
+    if (patch.roleTitle !== undefined && this.hasRoleTitleColumn()) {
+      const normalizedRoleTitle =
+        typeof patch.roleTitle === "string" ? patch.roleTitle.trim().slice(0, 80) : "";
+      sets.push("role_title = ?");
+      params.push(normalizedRoleTitle || null);
     }
 
     params.push(userId);

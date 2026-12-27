@@ -332,9 +332,9 @@ export function OrgGraphPanel({
                 />
               )}
               <IconActionButton
-                icon="history"
-                label="查看档案与回合"
-                tooltip="档案与回合"
+                icon="settings"
+                label="成员设置"
+                tooltip="成员设置"
                 size="md"
                 testId={`org-graph-profile-${node.memberId}`}
                 onClick={() =>
@@ -343,7 +343,7 @@ export function OrgGraphPanel({
                     payload: {
                       projectId,
                       memberId: node.memberId,
-                      initialTab: "turns",
+                      initialTab: "profile",
                     },
                   })
                 }

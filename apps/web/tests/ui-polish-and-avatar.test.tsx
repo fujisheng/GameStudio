@@ -202,20 +202,18 @@ describe("Owner UI polish & avatar system", () => {
     }
   });
 
-  it("2. UserAvatar renders 12 v3 geometric presets (20 total protocol IDs), defaults to h01, displays custom image, and falls back on error", () => {
-    expect(V3_HUMAN_AVATAR_PRESETS.map((p) => p.id)).toEqual([
-      ...V3_HUMAN_AVATAR_PRESET_IDS,
-    ]);
-    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(12);
-    expect(USER_AVATAR_PRESET_IDS).toHaveLength(20);
+  it("2. UserAvatar renders 36 unified Style A presets (56 total protocol IDs), defaults to studio-a-producer-1-otter-headset, displays custom image, and falls back on error", () => {
+    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(36);
+    expect(USER_AVATAR_PRESET_IDS).toHaveLength(56);
+    expect(V3_HUMAN_AVATAR_PRESET_IDS).toHaveLength(12);
 
     const { rerender } = render(
       <UserAvatar displayName="测试" testId="test-avatar" />,
     );
     const el = screen.getByTestId("test-avatar");
     expect(el).toHaveAttribute("data-avatar-kind", "preset");
-    expect(el).toHaveAttribute("data-avatar-preset", "h01");
-    expect(el.querySelector("svg")).not.toBeNull();
+    expect(el).toHaveAttribute("data-avatar-preset", "studio-a-producer-1-otter-headset");
+    expect(el.querySelector("img")).not.toBeNull();
 
     rerender(
       <UserAvatar
@@ -230,11 +228,11 @@ describe("Owner UI polish & avatar system", () => {
     expect(img).not.toBeNull();
     expect(img!.getAttribute("src")).toContain("/api/users/u1/avatar?v=99");
 
-    // Simulate broken custom image -> falls back to mapped h04 SVG
+    // Simulate broken custom image -> falls back to mapped Style A WebP portrait
     fireEvent.error(img!);
     expect(el).toHaveAttribute("data-avatar-kind", "preset");
-    expect(el).toHaveAttribute("data-avatar-preset", "h04");
-    expect(el.querySelector("svg")).not.toBeNull();
+    expect(el).toHaveAttribute("data-avatar-preset", "studio-a-art2d-1-fox-brush");
+    expect(el.querySelector("img")).not.toBeNull();
   });
 
   it("3. AvatarPicker auto-saves presets immediately, uploads custom PNG, and resets to default", async () => {
@@ -270,14 +268,16 @@ describe("Owner UI polish & avatar system", () => {
 
     await user.click(screen.getByTestId("avatar-open-modal-button"));
     const avatarModal = await screen.findByTestId("avatar-picker-modal");
-    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-h06"));
+    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-studio-a-art3d-1-koala-cube"));
     await user.click(within(avatarModal).getByTestId("avatar-modal-apply-button"));
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith({ avatarId: "h06", avatarTone: "iron" });
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ avatarId: "studio-a-art3d-1-koala-cube" }),
+      );
     });
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute(
       "data-avatar-preset",
-      "h06",
+      "studio-a-art3d-1-koala-cube",
     );
 
     const fileInput = screen.getByTestId("avatar-upload-input") as HTMLInputElement;
@@ -299,7 +299,7 @@ describe("Owner UI polish & avatar system", () => {
     });
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute(
       "data-avatar-preset",
-      "h01",
+      "studio-a-producer-1-otter-headset",
     );
   });
 
@@ -326,7 +326,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(trigger.querySelector('[data-studio-icon="chevrons-up-down"]')).toBeNull();
     expect(within(trigger).getByTestId("sidebar-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "h01",
+      "studio-a-producer-1-otter-headset",
     );
 
     // Open account menu -> navigate to Settings -> 账户与安全
@@ -337,7 +337,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(await screen.findByTestId("settings-avatar-card")).toBeInTheDocument();
     await user.click(screen.getByTestId("avatar-open-modal-button"));
     const avatarModal = await screen.findByTestId("avatar-picker-modal");
-    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-h04"));
+    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-studio-a-art2d-1-fox-brush"));
     await user.click(within(avatarModal).getByTestId("avatar-modal-apply-button"));
 
     await waitFor(() => {
@@ -345,12 +345,12 @@ describe("Owner UI polish & avatar system", () => {
     });
     expect(screen.getByTestId("settings-account-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "h04",
+      "studio-a-art2d-1-fox-brush",
     );
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     expect(await screen.findByTestId("sidebar-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "h04",
+      "studio-a-art2d-1-fox-brush",
     );
   });
 
@@ -408,7 +408,7 @@ describe("Owner UI polish & avatar system", () => {
     expect(trigger.querySelector('[data-studio-icon="chevrons-up-down"]')).toBeNull();
     expect(within(trigger).getByTestId("mobile-drawer-user-avatar")).toHaveAttribute(
       "data-avatar-preset",
-      "h03",
+      "studio-a-engineer-3-penguin-laptop",
     );
   });
 });

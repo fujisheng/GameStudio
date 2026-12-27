@@ -422,7 +422,7 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
     expect(screen.queryAllByTestId(/^tpl-editor-tone-/)).toHaveLength(0);
     await user.click(screen.getByTestId("tpl-editor-open-avatar-modal"));
     expect(await screen.findByTestId("avatar-picker-modal")).toBeInTheDocument();
-    expect(screen.getAllByTestId(/^avatar-modal-preset-b\d+$/)).toHaveLength(12);
-    expect(screen.getAllByTestId(/^avatar-tone-(?!palette$)/)).toHaveLength(6);
+    expect(screen.getAllByTestId(/^avatar-modal-preset-studio-a-/)).toHaveLength(36);
+    expect(screen.getAllByTestId(/^avatar-role-filter-/)).toHaveLength(10);
   });
 });

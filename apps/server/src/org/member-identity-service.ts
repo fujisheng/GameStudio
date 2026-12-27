@@ -18,6 +18,7 @@ export interface UserIdentityInput {
   id: string;
   username: string;
   displayName: string;
+  forceSyncDisplayName?: boolean;
   role?: string;
   isActive?: boolean;
   avatarId?: string | null;
@@ -137,7 +138,7 @@ export class MemberIdentityService {
       const needsDisplayName =
         Boolean(user.displayName?.trim()) &&
         existing.display_name !== user.displayName.trim() &&
-        existing.display_name !== "制作人(我)";
+        (Boolean(user.forceSyncDisplayName) || existing.display_name !== "制作人(我)");
       const needsActive = existing.is_active !== isActiveNum;
       const shouldSyncAvatar =
         user.avatarId !== undefined || user.avatarTone !== undefined;

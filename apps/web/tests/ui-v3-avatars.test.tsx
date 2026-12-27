@@ -11,9 +11,12 @@ import {
   type User,
 } from "@gamestudio/protocol";
 import {
+  STUDIO_AVATAR_PRESETS,
+  STUDIO_AVATAR_ROLES,
   V3_AVATAR_PRESETS,
   V3_BOT_AVATAR_PRESETS,
   V3_HUMAN_AVATAR_PRESETS,
+  getV3AvatarPreset,
 } from "../src/lib/v3/avatar-presets";
 import { PresetAvatar } from "../src/components/v3/avatar/PresetAvatar";
 import { AvatarPickerModal } from "../src/components/v3/avatar/AvatarPickerModal";
@@ -66,7 +69,7 @@ function makeUser(overrides: Partial<User> = {}): User {
   };
 }
 
-describe("UI v3 24 geometric preset avatars", () => {
+describe("UI v3 / R6 36 unified Style A occupational avatars", () => {
   beforeEach(() => {
     injectAvatarToneCssVars();
   });
@@ -77,126 +80,84 @@ describe("UI v3 24 geometric preset avatars", () => {
     clearAvatarToneCssVars();
   });
 
-  it("defines 24 unique presets (12 bot + 12 human) and keeps source files free of hardcoded hex colors", () => {
-    expect(V3_AVATAR_PRESETS).toHaveLength(24);
-    expect(V3_BOT_AVATAR_PRESETS).toHaveLength(12);
-    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(12);
+  it("defines 36 unique Style A presets (9 roles x 4) unified for humans/bots with zero hardcoded hexes", () => {
+    expect(STUDIO_AVATAR_PRESETS).toHaveLength(36);
+    expect(V3_AVATAR_PRESETS).toHaveLength(36);
+    expect(V3_BOT_AVATAR_PRESETS).toHaveLength(36);
+    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(36);
+    expect(STUDIO_AVATAR_ROLES).toHaveLength(9);
 
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.id)).size).toBe(24);
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.name)).size).toBe(24);
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.glyph.id)).size).toBe(24);
+    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.id)).size).toBe(36);
+    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.name)).size).toBe(36);
+    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.file)).size).toBe(36);
 
     for (const preset of V3_AVATAR_PRESETS) {
       expect(AVATAR_TONE_IDS).toContain(preset.defaultTone);
-      expect(preset.glyph.shapes.length).toBeGreaterThan(0);
+      expect(preset.file).toMatch(/\.webp$/);
     }
 
     for (const rel of [
       "src/lib/v3/avatar-presets.ts",
       "src/components/v3/avatar/AvatarPickerModal.tsx",
+      "src/components/v3/avatar/PresetAvatar.tsx",
     ]) {
       const content = fs.readFileSync(path.join(WEB_ROOT, rel), "utf8");
       expect(content, `${rel} must not contain hardcoded hex colors`).not.toMatch(
         /#[0-9a-fA-F]{3,8}\b/,
       );
-      expect(content, `${rel} must reference --gs-avatar- variables`).toContain(
-        "--gs-avatar-",
-      );
     }
-    const presetAvatarSrc = fs.readFileSync(
-      path.join(WEB_ROOT, "src/components/v3/avatar/PresetAvatar.tsx"),
-      "utf8",
-    );
-    expect(
-      presetAvatarSrc,
-      "src/components/v3/avatar/PresetAvatar.tsx must not contain hardcoded hex colors",
-    ).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
-    expect(presetAvatarSrc).toContain("getAvatarToneCssVars");
   });
 
-  it("renders all 12 bot presets and all 12 human presets as circles with zero text glyphs", () => {
-    for (const preset of V3_BOT_AVATAR_PRESETS) {
-      const { unmount } = render(
-        <PresetAvatar presetId={preset.id} size={36} testId={`avatar-${preset.id}`} />,
-      );
-      const el = screen.getByTestId(`avatar-${preset.id}`);
-      expect(el.className, `${preset.id} rounded-full`).toContain("rounded-full");
-      expect(el.className, `${preset.id} no rounded-[25%]`).not.toContain("rounded-[25%]");
-      expect(el).toHaveAttribute("data-avatar-shape", "circle");
-      const svg = el.querySelector("svg");
-      expect(svg, preset.id).not.toBeNull();
-      const frame = svg!.querySelector('[data-avatar-frame="bot"]');
-      expect(frame, `${preset.id} bot frame circle`).not.toBeNull();
-      expect(frame!.tagName.toLowerCase()).toBe("circle");
-      expect(frame!.getAttribute("r")).toBe("19.5");
-      expect(svg!.querySelector("rect[data-avatar-frame]")).toBeNull();
-      expect(svg!.querySelector('[data-avatar-frame="human"]')).toBeNull();
-      expect(svg!.querySelector("text")).toBeNull();
-      expect(svg!.textContent).toBe("");
-      expect(frame!.getAttribute("fill")).toContain("var(--gs-avatar-");
-      unmount();
-    }
-
-    for (const preset of V3_HUMAN_AVATAR_PRESETS) {
+  it("renders all 36 Style A presets as circular WebP images with zero rect frames", () => {
+    for (const preset of STUDIO_AVATAR_PRESETS) {
       const { unmount } = render(
         <PresetAvatar presetId={preset.id} size={36} testId={`avatar-${preset.id}`} />,
       );
       const el = screen.getByTestId(`avatar-${preset.id}`);
       expect(el.className, `${preset.id} rounded-full`).toContain("rounded-full");
       expect(el).toHaveAttribute("data-avatar-shape", "circle");
-      const svg = el.querySelector("svg");
-      expect(svg, preset.id).not.toBeNull();
-      const frame = svg!.querySelector('[data-avatar-frame="human"]');
-      expect(frame, `${preset.id} human frame circle`).not.toBeNull();
-      expect(frame!.tagName.toLowerCase()).toBe("circle");
-      expect(svg!.querySelector('[data-avatar-frame="bot"]')).toBeNull();
-      expect(svg!.querySelector("text")).toBeNull();
-      expect(svg!.textContent).toBe("");
-      expect(frame!.getAttribute("fill")).toContain("var(--gs-avatar-");
+      expect(el).toHaveAttribute("data-avatar-preset", preset.id);
+      const img = el.querySelector("img");
+      expect(img, `${preset.id} img`).not.toBeNull();
+      expect(img!.getAttribute("src")).toContain(`/avatars/studio-a/${preset.file}`);
+      expect(img!.className).toContain("rounded-full");
+      expect(img!.className).toContain("object-cover");
+      expect(el.querySelector("rect[data-avatar-frame]")).toBeNull();
       unmount();
     }
   });
 
-  it("supports tone override, lossless legacy ID mapping, and custom image fallback on error", () => {
+  it("maps legacy IDs deterministically to Style A presets and falls back gracefully on image errors", () => {
     const { rerender } = render(
       <PresetAvatar presetId="b02" tone="sage" size={40} testId="override-avatar" />,
     );
     const el = screen.getByTestId("override-avatar");
     expect(el).toHaveAttribute("data-avatar-tone", "sage");
-    expect(
-      el.querySelector('[data-avatar-frame="bot"]')?.getAttribute("fill"),
-    ).toContain("var(--gs-avatar-sage-bg");
+    expect(el).toHaveAttribute("data-avatar-preset", getV3AvatarPreset("b02", "bot").id);
 
-    // Check legacy human preset-1..8 and bot-1..8 mappings
     for (let i = 1; i <= 8; i += 1) {
-      const padded = String(i).padStart(2, "0");
+      const expectedH = getV3AvatarPreset(`preset-${i}`, "human");
       rerender(
-        <PresetAvatar presetId={`preset-${i}`} size={36} testId="override-avatar" />,
+        <PresetAvatar presetId={`preset-${i}`} kind="human" size={36} testId="override-avatar" />,
       );
       expect(screen.getByTestId("override-avatar")).toHaveAttribute(
         "data-avatar-preset",
-        `h${padded}`,
+        expectedH.id,
       );
-      expect(
-        screen.getByTestId("override-avatar").querySelector('[data-avatar-frame="human"]'),
-      ).not.toBeNull();
+      expect(screen.getByTestId("override-avatar").querySelector("img")).not.toBeNull();
 
+      const expectedB = getV3AvatarPreset(`bot-${i}`, "bot");
       rerender(
-        <PresetAvatar presetId={`bot-${i}`} size={36} testId="override-avatar" />,
+        <PresetAvatar presetId={`bot-${i}`} kind="bot" size={36} testId="override-avatar" />,
       );
       expect(screen.getByTestId("override-avatar")).toHaveAttribute(
         "data-avatar-preset",
-        `b${padded}`,
+        expectedB.id,
       );
-      const botFrame = screen
-        .getByTestId("override-avatar")
-        .querySelector('[data-avatar-frame="bot"]');
-      expect(botFrame).not.toBeNull();
-      expect(botFrame?.tagName.toLowerCase()).toBe("circle");
-      expect(botFrame?.getAttribute("r")).toBe("19.5");
+      expect(screen.getByTestId("override-avatar").querySelector("img")).not.toBeNull();
     }
 
-    // Custom image takes priority, falls back to geometric SVG on error
+    // Custom image takes priority, falls back to Style A preset WebP on error
     rerender(
       <PresetAvatar
         presetId="h03"
@@ -211,11 +172,16 @@ describe("UI v3 24 geometric preset avatars", () => {
 
     fireEvent.error(img!);
     expect(screen.getByTestId("override-avatar")).toHaveAttribute("data-avatar-kind", "human");
-    expect(screen.getByTestId("override-avatar")).toHaveAttribute("data-avatar-preset", "h03");
-    expect(screen.getByTestId("override-avatar").querySelector("svg")).not.toBeNull();
+    expect(screen.getByTestId("override-avatar")).toHaveAttribute(
+      "data-avatar-preset",
+      getV3AvatarPreset("h03", "human").id,
+    );
+    const fallbackPresetImg = screen.getByTestId("override-avatar").querySelector("img");
+    expect(fallbackPresetImg).not.toBeNull();
+    expect(fallbackPresetImg!.getAttribute("src")).toContain("/avatars/studio-a/");
   });
 
-  it("delegates UserAvatar and MemberAvatar rendering to PresetAvatar with tone & customUrl support", () => {
+  it("delegates UserAvatar and MemberAvatar rendering to PresetAvatar with circular Style A portraits", () => {
     render(
       <>
         <UserAvatar
@@ -249,28 +215,27 @@ describe("UI v3 24 geometric preset avatars", () => {
     );
 
     const ua = screen.getByTestId("ua-test");
-    expect(ua).toHaveAttribute("data-avatar-preset", "h04");
+    expect(ua).toHaveAttribute("data-avatar-preset", getV3AvatarPreset("h04", "human").id);
     expect(ua).toHaveAttribute("data-avatar-tone", "sage");
     expect(ua).toHaveAttribute("data-avatar-shape", "circle");
     expect(ua.className).toContain("rounded-full");
-    expect(ua.querySelector('[data-avatar-frame="human"]')).not.toBeNull();
+    expect(ua.querySelector("img")).not.toBeNull();
 
     const maBot = screen.getByTestId("ma-bot-test");
     expect(maBot).toHaveAttribute("data-avatar-kind", "bot");
-    expect(maBot).toHaveAttribute("data-avatar-preset", "b08");
+    expect(maBot).toHaveAttribute("data-avatar-preset", getV3AvatarPreset("b08", "bot").id);
     expect(maBot).toHaveAttribute("data-avatar-tone", "dusk");
     expect(maBot).toHaveAttribute("data-avatar-shape", "circle");
     expect(maBot.className).toContain("rounded-full");
-    expect(maBot.querySelector('[data-avatar-frame="bot"]')).not.toBeNull();
-    expect(maBot.querySelector('[data-avatar-frame="bot"]')?.tagName.toLowerCase()).toBe("circle");
+    expect(maBot.querySelector("img")).not.toBeNull();
     expect(maBot.querySelector(".bg-\\[var\\(--gs-status-running\\)\\]")).not.toBeNull();
 
     const maHuman = screen.getByTestId("ma-human-test");
     expect(maHuman).toHaveAttribute("data-avatar-kind", "human");
-    expect(maHuman).toHaveAttribute("data-avatar-preset", "h03");
+    expect(maHuman).toHaveAttribute("data-avatar-preset", getV3AvatarPreset("h03", "human").id);
     expect(maHuman).toHaveAttribute("data-avatar-shape", "circle");
     expect(maHuman.className).toContain("rounded-full");
-    expect(maHuman.querySelector('[data-avatar-frame="human"]')).not.toBeNull();
+    expect(maHuman.querySelector("img")).not.toBeNull();
 
     const maCustom = screen.getByTestId("ma-custom-test");
     expect(maCustom).toHaveAttribute("data-avatar-shape", "circle");
@@ -278,7 +243,7 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(maCustom.querySelector("img")).not.toBeNull();
   });
 
-  it("matches core-comm-avatar-picker-modal.svg structure and handles selection, >2MB upload error, MIME error, reset, and Escape", async () => {
+  it("renders unified AvatarPickerModal with 36 presets, 9 role filters, upload validation, reset, and Escape", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const onUpload = vi.fn();
@@ -299,33 +264,27 @@ describe("UI v3 24 geometric preset avatars", () => {
     );
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toBeInTheDocument();
-    expect(within(dialog).getByText("选择头像预设")).toBeInTheDocument();
+    expect(within(dialog).getByText("选择头像")).toBeInTheDocument();
     expect(within(dialog).getByText("当前预览")).toBeInTheDocument();
     expect(within(dialog).getByTestId("avatar-modal-preview")).toHaveStyle({
       width: "88px",
       height: "88px",
     });
-    expect(within(dialog).getByText("脉冲（Bot · 正圆）")).toBeInTheDocument();
     expect(within(dialog).getByText("应用对象：周程序")).toBeInTheDocument();
-    expect(within(dialog).getByText("底色基调（低饱和中性）")).toBeInTheDocument();
-    expect(within(dialog).getByText("Bot 预设（12 款 · 正圆形）")).toBeInTheDocument();
-    expect(within(dialog).getByText("人类成员预设（12 款 · 正圆形）")).toBeInTheDocument();
-    expect(within(dialog).getByTestId("avatar-grid-bot").querySelectorAll("button")).toHaveLength(12);
-    expect(within(dialog).getByTestId("avatar-grid-human").querySelectorAll("button")).toHaveLength(12);
-    expect(within(dialog).getByTestId("avatar-tone-palette").querySelectorAll("button")).toHaveLength(6);
-    expect(within(dialog).getByText("Bot 与人类头像统一采用正圆形")).toBeInTheDocument();
-    expect(within(dialog).getByText(/已选中：脉冲（冷岩灰 · Bot）/)).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("avatar-grid-bot")).toBeNull();
+    expect(within(dialog).queryByTestId("avatar-grid-human")).toBeNull();
+    expect(within(dialog).getByTestId("avatar-grid-unified").querySelectorAll("button")).toHaveLength(36);
+    expect(within(dialog).getByTestId("avatar-role-filter").querySelectorAll("button")).toHaveLength(10);
 
-    // Select preset b09 + tone dusk -> preview updates -> Apply invokes onChange
-    await user.click(screen.getByTestId("avatar-modal-preset-b09"));
-    await user.click(screen.getByTestId("avatar-tone-dusk"));
-    expect(screen.getByTestId("avatar-modal-preview")).toHaveAttribute("data-avatar-preset", "b09");
-    expect(screen.getByTestId("avatar-modal-preview")).toHaveAttribute("data-avatar-tone", "dusk");
-    expect(within(dialog).getByText(/已选中：护盾（暮烟紫 · Bot）/)).toBeInTheDocument();
-
+    await user.click(screen.getByTestId("avatar-modal-preset-studio-a-qa-2-turtle-shield"));
+    expect(screen.getByTestId("avatar-modal-preview")).toHaveAttribute(
+      "data-avatar-preset",
+      "studio-a-qa-2-turtle-shield",
+    );
     await user.click(screen.getByTestId("avatar-modal-apply-button"));
-    expect(onChange).toHaveBeenCalledWith({ presetId: "b09", tone: "dusk" });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ presetId: "studio-a-qa-2-turtle-shield" }),
+    );
 
     // Oversized upload (>2MB) shows alert and does NOT call onUpload
     const fileInput = screen.getByTestId("avatar-modal-upload-input") as HTMLInputElement;
@@ -348,12 +307,14 @@ describe("UI v3 24 geometric preset avatars", () => {
     fireEvent.change(fileInput, { target: { files: [okPng] } });
     expect(onUpload).toHaveBeenCalledWith(okPng);
 
-    // Reset button resets preview to default bot preset (b01) and calls onReset
+    // Reset button resets preview to default bot preset and calls onReset
     await user.click(screen.getByTestId("avatar-modal-reset-button"));
-    expect(screen.getByTestId("avatar-modal-preview")).toHaveAttribute("data-avatar-preset", "b01");
+    expect(screen.getByTestId("avatar-modal-preview")).toHaveAttribute(
+      "data-avatar-preset",
+      "studio-a-engineer-1-robocat-code",
+    );
     expect(onReset).toHaveBeenCalledTimes(1);
 
-    // Cancel and Escape invoke onClose
     await user.click(screen.getByTestId("avatar-modal-cancel-button"));
     expect(onClose).toHaveBeenCalledTimes(1);
 
@@ -361,33 +322,7 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("hides disabled opposite-kind avatar grid when restrictToSubjectKind=true", () => {
-    const { rerender } = render(
-      <AvatarPickerModal
-        open={true}
-        subjectKind="human"
-        restrictToSubjectKind={true}
-        value={{ presetId: "h01", tone: "slate" }}
-        onChange={vi.fn()}
-      />,
-    );
-    expect(screen.queryByTestId("avatar-grid-bot")).toBeNull();
-    expect(screen.getByTestId("avatar-grid-human").querySelectorAll("button")).toHaveLength(12);
-
-    rerender(
-      <AvatarPickerModal
-        open={true}
-        subjectKind="bot"
-        restrictToSubjectKind={true}
-        value={{ presetId: "b01", tone: "slate" }}
-        onChange={vi.fn()}
-      />,
-    );
-    expect(screen.queryByTestId("avatar-grid-human")).toBeNull();
-    expect(screen.getByTestId("avatar-grid-bot").querySelectorAll("button")).toHaveLength(12);
-  });
-
-  it("wires compact AvatarPicker wrapper to AvatarPickerModal with restricted human presets", async () => {
+  it("wires compact AvatarPicker wrapper to unified AvatarPickerModal with all 36 presets", async () => {
     const user = userEvent.setup();
     let current = makeUser({ avatarId: "h01", avatarTone: "slate" });
     const updateSpy = vi.spyOn(api, "updateMe").mockImplementation(async (patch) => {
@@ -405,25 +340,23 @@ describe("UI v3 24 geometric preset avatars", () => {
     }
     render(<Wrapper />);
 
-    // Compact preview omits inline tone palette & 12-preset grid
-    expect(screen.queryByTestId("avatar-picker-tone-palette")).toBeNull();
-    expect(screen.queryByTestId("avatar-preset-grid")).toBeNull();
-
-    // Open modal (restricted to human presets), pick h07 + dusk, apply
     await user.click(screen.getByTestId("avatar-open-modal-button"));
     const modal = await screen.findByTestId("avatar-picker-modal");
     expect(within(modal).queryByTestId("avatar-grid-bot")).toBeNull();
-    expect(within(modal).getByTestId("avatar-grid-human")).toBeInTheDocument();
-    await user.click(within(modal).getByTestId("avatar-modal-preset-h07"));
-    await user.click(within(modal).getByTestId("avatar-tone-dusk"));
+    expect(within(modal).getByTestId("avatar-grid-unified").querySelectorAll("button")).toHaveLength(36);
+    await user.click(within(modal).getByTestId("avatar-modal-preset-studio-a-vfx-3-axolotl-prism"));
     await user.click(within(modal).getByTestId("avatar-modal-apply-button"));
 
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith({ avatarId: "h07", avatarTone: "dusk" });
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ avatarId: "studio-a-vfx-3-axolotl-prism" }),
+      );
     });
     expect(screen.queryByTestId("avatar-picker-modal")).toBeNull();
-    expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute("data-avatar-preset", "h07");
-    expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute("data-avatar-tone", "dusk");
+    expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute(
+      "data-avatar-preset",
+      "studio-a-vfx-3-axolotl-prism",
+    );
   });
 
   it("renders ChatMemberAvatar at 40px as a pure circle with snug circular corner badge coordinates", () => {
@@ -446,7 +379,8 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(avatar.className).toContain("!w-[40px]");
     expect(avatar.className).toContain("rounded-full");
     expect(avatar).toHaveAttribute("data-avatar-shape", "circle");
-    expect(avatar.querySelector('circle[data-avatar-frame="bot"]')).not.toBeNull();
+    expect(avatar.querySelector("img")).not.toBeNull();
+    expect(avatar.querySelector("rect[data-avatar-frame]")).toBeNull();
 
     const botBadge = screen.getByTestId("chat-bot-badge");
     expect(botBadge.className).toContain("rounded-full");

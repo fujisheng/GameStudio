@@ -1,7 +1,7 @@
 import { Suspense, lazy, useRef, useState, type ChangeEvent } from "react";
 import {
   ALLOWED_USER_AVATAR_MIME_TYPES,
-  DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
+  DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID,
   USER_AVATAR_MAX_BYTES,
   isValidUserAvatarPresetId,
   type AvatarToneId,
@@ -12,11 +12,7 @@ import {
 import { UserAvatar } from "./UserAvatar";
 import { Button } from "./ui/Button";
 import { ApiError, api } from "../lib/api";
-import {
-  getAvatarToneMeta,
-  getV3AvatarPreset,
-  resolveAvatarTone,
-} from "../lib/v3/avatar-presets";
+import { getV3AvatarPreset, resolveAvatarTone } from "../lib/v3/avatar-presets";
 
 const LazyAvatarPickerModal = lazy(() =>
   import("./v3/avatar/AvatarPickerModal").then((mod) => ({
@@ -48,11 +44,10 @@ export function AvatarPicker({
 
   const activePreset = getV3AvatarPreset(user.avatarId, "human");
   const effectiveTone = resolveAvatarTone(activePreset, user.avatarTone);
-  const activeToneMeta = getAvatarToneMeta(effectiveTone);
   const hasCustomAvatar = Boolean(user.avatarUrl);
   const isDefaultState =
     !hasCustomAvatar &&
-    activePreset.id === DEFAULT_V3_HUMAN_AVATAR_PRESET_ID &&
+    activePreset.id === DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID &&
     !user.avatarTone;
 
   const reportError = (msg: string) => {
@@ -74,7 +69,7 @@ export function AvatarPicker({
   ) => {
     if (busy) return;
     if (!isValidUserAvatarPresetId(presetId)) {
-      reportError("仅可为人类账号选择人类预设头像");
+      reportError("无效的头像预设");
       return;
     }
     const safePresetId: UserAvatarPresetId = presetId;
@@ -165,28 +160,21 @@ export function AvatarPicker({
     <div data-testid="avatar-picker" className="space-y-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <button
-            type="button"
-            disabled={busy}
-            aria-label="更换预设头像"
-            title="点击选择预设与底色"
-            onClick={() => setModalOpen(true)}
-            className="shrink-0 rounded-full border-0 bg-transparent p-0 outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-60"
-          >
+          <div className="shrink-0">
             <UserAvatar
               user={user}
               size={compact ? "lg" : "xl"}
               testId="avatar-picker-preview"
             />
-          </button>
+          </div>
           <div className="min-w-0 space-y-0.5">
             <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
               {hasCustomAvatar
                 ? "自定义头像"
-                : `预设 · ${activePreset.name}（${activeToneMeta.shortLabel}）`}
+                : `${activePreset.name} · ${activePreset.roleLabel}`}
             </div>
             <div className="text-[11px] gs-text-muted">
-              点击头像或「全部预设」切换 12 款预设与 6 种底色，支持 PNG / JPEG / WEBP（≤2MB）
+              36 款风格 A 统一职业头像（人类与机器人共用），支持 PNG / JPEG / WEBP（≤2MB）
             </div>
           </div>
         </div>
@@ -208,7 +196,7 @@ export function AvatarPicker({
             testId="avatar-open-modal-button"
             onClick={() => setModalOpen(true)}
           >
-            全部预设
+            选择头像
           </Button>
           <Button
             variant="ghost"
@@ -259,20 +247,22 @@ export function AvatarPicker({
             open={modalOpen}
             subjectKind="human"
             subjectName={user.displayName || user.username}
+            title="选择头像"
             value={{
-              presetId: activePreset.id,
-              tone: effectiveTone,
+              presetId: user.avatarId,
+              tone: user.avatarTone,
               imageUrl: user.avatarUrl,
             }}
-            restrictToSubjectKind
             busy={busy}
             error={errorMsg}
-            status={statusMsg}
-            onChange={(next) =>
-              void applyPresetAndTone(next.presetId, next.tone, true)
-            }
-            onUpload={uploadCustomFile}
-            onReset={() => void handleReset()}
+            onChange={({ presetId, tone }) => void applyPresetAndTone(presetId, tone, true)}
+            onUpload={async (file) => {
+              await uploadCustomFile(file);
+            }}
+            onReset={async () => {
+              await handleReset();
+              setModalOpen(false);
+            }}
             onClose={() => setModalOpen(false)}
           />
         </Suspense>

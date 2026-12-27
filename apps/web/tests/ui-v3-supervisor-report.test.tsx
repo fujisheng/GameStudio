@@ -242,19 +242,18 @@ describe("SupervisorReportView, SupervisorBriefCard & MemberProfileRightDockPane
     };
 
     render(<MemberProfileRightDockPane {...ctx} />);
-    fireEvent.click(await screen.findByTestId("profile-avatar-toggle-btn"));
+    expect(screen.queryByTestId("profile-avatar-toggle-btn")).toBeNull();
+    fireEvent.click(await screen.findByTestId("profile-avatar-settings-btn"));
     expect(await screen.findByTestId("avatar-picker-modal")).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("avatar-modal-preset-b05"));
-    fireEvent.click(screen.getByTestId("avatar-tone-dusk"));
+    fireEvent.click(screen.getByTestId("avatar-modal-preset-studio-a-designer-2-redpanda-blueprint"));
     fireEvent.click(screen.getByTestId("avatar-modal-apply-button"));
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith("p-star", "m-dir", {
         avatar: expect.objectContaining({
-          presetId: "b05",
-          avatarId: "b05",
-          tone: "dusk",
+          presetId: "studio-a-designer-2-redpanda-blueprint",
+          avatarId: "studio-a-designer-2-redpanda-blueprint",
           icon: "bot",
         }),
       });

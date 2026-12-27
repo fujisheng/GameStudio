@@ -2225,6 +2225,7 @@ export const api = {
   updateMe(patch: {
     username?: string;
     displayName?: string;
+    roleTitle?: string | null;
     avatarId?: UserAvatarPresetId | null;
     avatarTone?: AvatarToneId | null;
   }) {

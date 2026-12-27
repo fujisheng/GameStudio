@@ -17,6 +17,7 @@ import type {
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
 import { StudioContext, type ProjectViewMode, type StudioTab } from "../store";
+import { resolveCurrentUserIdentity, type CurrentUserIdentity } from "../user-identity";
 import {
   buildNeedsYouQueue,
   buildProjectAttentionMap,
@@ -267,6 +268,7 @@ export interface WorkspaceV3ContextValue {
     options?: { navigationMode?: "peer" | "drill"; selection?: CommSelection },
   ) => void;
   openGlobalOverview: (filter?: GlobalOverviewFilter) => void;
+  currentUserIdentity: CurrentUserIdentity;
 }
 
 const WorkspaceV3Context = createContext<WorkspaceV3ContextValue | null>(null);
@@ -1522,8 +1524,15 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const studioUser = studio?.user;
+  const currentUserIdentity = useMemo(
+    () => resolveCurrentUserIdentity(studioUser),
+    [studioUser],
+  );
+
   const value = useMemo<WorkspaceV3ContextValue>(
     () => ({
+      currentUserIdentity,
       activeDomain,
       setActiveDomain,
       selectedWorkItemId,
@@ -1588,6 +1597,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       openGlobalOverview,
     }),
     [
+      currentUserIdentity,
       activeDomain,
       setActiveDomain,
       selectedWorkItemId,

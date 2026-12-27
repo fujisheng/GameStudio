@@ -66,7 +66,7 @@ async function login(httpBase: string, username: string, password: string) {
 
 describe("Avatar v3 protocol contract", () => {
   it("exposes legacy + v3 preset IDs, 6 tone IDs, and validates schemas", () => {
-    expect(USER_AVATAR_PRESET_IDS).toHaveLength(20);
+    expect(USER_AVATAR_PRESET_IDS).toHaveLength(56);
     for (let i = 1; i <= 8; i += 1) {
       expect(USER_AVATAR_PRESET_IDS).toContain(`preset-${i}`);
     }
@@ -74,7 +74,7 @@ describe("Avatar v3 protocol contract", () => {
       expect(USER_AVATAR_PRESET_IDS).toContain(`h${String(i).padStart(2, "0")}`);
     }
 
-    expect(BOT_AVATAR_PRESET_IDS).toHaveLength(20);
+    expect(BOT_AVATAR_PRESET_IDS).toHaveLength(56);
     for (let i = 1; i <= 8; i += 1) {
       expect(BOT_AVATAR_PRESET_IDS).toContain(`bot-${i}`);
     }
@@ -228,6 +228,25 @@ describe("Avatar v3 server migration 044, /api/auth/me tone, and org member vali
       body: JSON.stringify({ avatarId: "b01" }),
     });
     expect(botOnUser.status).toBe(400);
+
+    // Migration 048: roleTitle + unified studio-a-* avatarId persistence on /api/auth/me
+    const studioPatchRes = await fetch(`${httpBase}/api/auth/me`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: init.cookie },
+      body: JSON.stringify({
+        displayName: "叶导演",
+        roleTitle: "主策划",
+        avatarId: "studio-a-engineer-1-robocat-code",
+      }),
+    });
+    expect(studioPatchRes.status).toBe(200);
+    const studioPatchJson = (await studioPatchRes.json()) as { user: any };
+    expect(studioPatchJson.user.displayName).toBe("叶导演");
+    expect(studioPatchJson.user.roleTitle).toBe("主策划");
+    expect(studioPatchJson.user.avatarId).toBe("studio-a-engineer-1-robocat-code");
+
+    const userCols = server.db.prepare("PRAGMA table_info(users)").all() as Array<{ name: string }>;
+    expect(userCols.some((col) => col.name === "role_title")).toBe(true);
 
     // DELETE /api/auth/me/avatar resets avatarId and avatarTone
     const resetRes = await fetch(`${httpBase}/api/auth/me/avatar`, {

@@ -615,6 +615,26 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                               data-testid={`member-card-menu-${m.memberId}`}
                               className="gs-v2-board-menu gs-squircle absolute bottom-8 right-0 z-30 min-w-[132px] space-y-0.5"
                             >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                data-testid={`member-card-settings-${m.memberId}`}
+                                onClick={() => {
+                                  setOpenMemberMenuId(null);
+                                  rightDockActions?.openRightDockPane({
+                                    kind: "member_profile",
+                                    payload: {
+                                      projectId,
+                                      memberId: m.memberId,
+                                      initialTab: "profile",
+                                    },
+                                  });
+                                }}
+                                className="flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-[12px] font-medium text-[var(--foreground,var(--gs-text))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                              >
+                                <StudioIcon name="settings" size="xs" />
+                                <span>设置</span>
+                              </button>
                               {isBot && (
                                 <button
                                   type="button"
