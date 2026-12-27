@@ -158,11 +158,11 @@ describe("ui-v3 board views", () => {
       />,
     );
 
-    expect(screen.getByTestId("kanban-column-planned")).toBeTruthy();
-    expect(screen.getByTestId("kanban-column-in_progress")).toBeTruthy();
-    expect(screen.getByTestId("kanban-column-needs_you")).toBeTruthy();
-    expect(screen.getByTestId("kanban-column-waiting_blocked")).toBeTruthy();
-    expect(screen.getByTestId("kanban-column-done")).toBeTruthy();
+    expect(screen.getByTestId("kanban-column-backlog")).toBeTruthy();
+    expect(screen.getByTestId("kanban-column-executing")).toBeTruthy();
+    expect(screen.getByTestId("kanban-column-reviewing")).toBeTruthy();
+    expect(screen.getByTestId("kanban-column-completed")).toBeTruthy();
+    expect(screen.queryByTestId("kanban-column-needs_you")).toBeNull();
   });
 
   it("renders ProjectBoardListView with 7 ordered columns, responsive @container rules, and unified done check icon", () => {

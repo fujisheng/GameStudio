@@ -554,10 +554,11 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     expect(rollup).toHaveTextContent("Web Audio 合成器");
     expect(rollup).toHaveTextContent("有条件放行");
 
-    // 通过 Col 2 单入口 ReportsFilterPopover 筛选出美术视听报告
+    // 通过 Col 2 单入口 ReportsFilterPopover 筛选出美术视听报告 (#35 StudioSelect)
     await user.click(screen.getByTestId("col2-docs-advanced-filter-btn"));
     const pop = await screen.findByTestId("reports-filter-popover");
-    await user.click(within(pop).getByTestId("reports-filter-type-art_asset"));
+    await user.click(within(pop).getByTestId("reports-filter-type-select"));
+    await user.click(await screen.findByRole("option", { name: /美术与视听/ }));
 
     await waitFor(() => {
       const items = screen.getAllByTestId("col2-docs-report-item");
@@ -566,7 +567,8 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
     });
 
     // 重置回全部类型
-    await user.click(within(pop).getByTestId("reports-filter-type-all"));
+    await user.click(within(pop).getByTestId("reports-filter-type-select"));
+    await user.click(await screen.findByRole("option", { name: /全部类型/ }));
     await user.keyboard("{Escape}");
     await waitFor(() => {
       expect(screen.getAllByTestId("col2-docs-report-item")).toHaveLength(9);

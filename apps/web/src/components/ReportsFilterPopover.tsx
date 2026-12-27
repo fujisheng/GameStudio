@@ -10,7 +10,7 @@ import { createPortal } from "react-dom";
 import type { TaskReportSource, TaskReportType } from "../lib/api";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { TASK_REPORT_TYPE_SPECS } from "../lib/task-report-presentation";
-import { StudioIcon } from "./icons";
+import { StudioSelect } from "./ui/StudioSelect";
 
 export type ReportsStatusFilterKey = "all" | "done" | "active" | "attention";
 export type ReportsSourceFilterKey = "all" | TaskReportSource;
@@ -116,10 +116,11 @@ export function ReportsFilterPopover({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (ev: MouseEvent) => {
-      const target = ev.target as Node | null;
+      const target = ev.target as Element | null;
       if (!target) return;
       if (popoverRef.current?.contains(target)) return;
       if (anchorRef.current?.contains(target)) return;
+      if (target.closest?.('[role="listbox"]')) return;
       close();
     };
     const onKeyDown = (ev: KeyboardEvent) => {
@@ -224,81 +225,47 @@ export function ReportsFilterPopover({
 
       <div className="gs-hairline-t" />
 
-      {/* 报告分型（8 类） */}
-      <div className="flex flex-col gap-1">
-        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))] pb-0.5">
+      {/* 报告分型（#35：转为 StudioSelect） */}
+      <div className="flex flex-col gap-1.5">
+        <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
           报告分型（8 类）
         </div>
-        <button
-          type="button"
-          data-testid="reports-filter-type-all"
-          data-active={reportTypeFilter === "all" ? "true" : "false"}
-          onClick={() => onReportTypeChange("all")}
-          className="gs-v3-popover-option w-full px-2 text-[12px]"
-        >
-          <span className="inline-flex items-center gap-1.5 min-w-0">
-            <span className="inline-flex w-3.5 items-center justify-center shrink-0">
-              {reportTypeFilter === "all" ? (
-                <StudioIcon name="check" size="xs" />
-              ) : null}
-            </span>
-            <span className="truncate">全部类型</span>
-          </span>
-          <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            {totalCount}
-          </span>
-        </button>
-        {TASK_REPORT_TYPE_SPECS.map((spec) => {
-          const active = reportTypeFilter === spec.id;
-          const count = reportTypeCounts[spec.id] ?? 0;
-          return (
-            <button
-              key={spec.id}
-              type="button"
-              data-testid={`reports-filter-type-${spec.id}`}
-              data-active={active ? "true" : "false"}
-              onClick={() => onReportTypeChange(spec.id)}
-              className="gs-v3-popover-option w-full px-2 text-[12px]"
-            >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <span className="inline-flex w-3.5 items-center justify-center shrink-0">
-                  {active ? <StudioIcon name="check" size="xs" /> : null}
-                </span>
-                <span className="truncate">{spec.label}</span>
-              </span>
-              <span className="text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                {count}
-              </span>
-            </button>
-          );
-        })}
+        <StudioSelect
+          testId="reports-filter-type-select"
+          ariaLabel="按报告分型筛选"
+          value={reportTypeFilter}
+          onChange={(v) => onReportTypeChange(v as ReportsTypeFilterKey)}
+          size="sm"
+          className="w-full"
+          options={[
+            { value: "all", label: `全部类型 (${totalCount})` },
+            ...TASK_REPORT_TYPE_SPECS.map((spec) => ({
+              value: spec.id,
+              label: `${spec.label} (${reportTypeCounts[spec.id] ?? 0})`,
+            })),
+          ]}
+        />
       </div>
 
       <div className="gs-hairline-t" />
 
-      {/* 排序方式 */}
+      {/* 排序方式（#35：转为 StudioSelect） */}
       <div className="flex flex-col gap-1.5">
         <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
           排序方式
         </div>
-        <div className="flex flex-col gap-0.5">
-          {SORT_OPTIONS.map((opt) => {
-            const active = sortBy === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                data-testid={`reports-sort-${opt.key}`}
-                data-active={active ? "true" : "false"}
-                onClick={() => onSortChange(opt.key)}
-                className="gs-v3-popover-option w-full px-2 text-[12px]"
-              >
-                <span>{opt.label}</span>
-                {active && <StudioIcon name="check" size="xs" className="shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
+        <StudioSelect
+          testId="reports-sort-select"
+          ariaLabel="任务报告排序方式"
+          value={sortBy}
+          onChange={(v) => onSortChange(v as ReportsSortKey)}
+          size="sm"
+          className="w-full"
+          options={SORT_OPTIONS.map((opt) => ({
+            value: opt.key,
+            label: opt.label,
+          }))}
+        />
       </div>
 
       {/* 汇总与重置 */}

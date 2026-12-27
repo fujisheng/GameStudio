@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type {
-  OrgMemberSummary,
-  ProjectOrgMember,
-  WorkItem,
-  WorkItemStatus,
+import {
+  deriveTaskLifecycleStage,
+  type OrgMemberSummary,
+  type ProjectOrgMember,
+  type WorkItem,
+  type WorkItemStatus,
 } from "@gamestudio/protocol";
 import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
@@ -21,6 +22,8 @@ interface ProjectBoardListViewProps {
   currentMemberId?: string | null;
   searchQuery?: string;
   onOpen: (itemId: string) => void;
+  onOpenInDock?: (itemId: string) => void;
+  onOpenReport?: (itemId: string) => void;
   onClaim: (item: WorkItem) => void;
   onStatusChange: (item: WorkItem, nextStatus: WorkItemStatus) => void;
 }
@@ -57,6 +60,8 @@ export function ProjectBoardListView({
   currentMemberId,
   searchQuery,
   onOpen,
+  onOpenInDock,
+  onOpenReport,
   onClaim,
   onStatusChange,
 }: ProjectBoardListViewProps) {
@@ -223,7 +228,13 @@ export function ProjectBoardListView({
                     ) : null}
                     <button
                       type="button"
-                      onClick={() => onOpen(item.id)}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey) {
+                          (onOpenInDock ?? onOpen)(item.id);
+                          return;
+                        }
+                        onOpen(item.id);
+                      }}
                       className={`min-w-0 flex-1 truncate text-left text-[13px] font-medium leading-[18px] hover:text-[var(--brand,var(--gs-accent-text))] ${
                         isClosed
                           ? "text-[var(--muted-foreground,var(--gs-text-muted))] line-through"
@@ -232,6 +243,65 @@ export function ProjectBoardListView({
                     >
                       <HighlightedText text={item.title} query={searchQuery} />
                     </button>
+                    {(() => {
+                      const derived = deriveTaskLifecycleStage({
+                        status: item.status,
+                        lifecycleStage: item.lifecycleStage,
+                        actualStartAt: item.actualStartAt,
+                        archivedAt: item.archivedAt,
+                        needsYouPayload: item.needsYouPayload,
+                        linkedTickets: item.linkedTickets,
+                        hasPlan: item.hasPlan,
+                        explorePlanIds: item.explorePlanIds,
+                        reportCount: item.reportCount,
+                      });
+                      return (
+                        <>
+                          {derived.needsYou ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                              <StatusDot tone="warning" size={6} />
+                              <span>待拍板</span>
+                            </span>
+                          ) : derived.exception === "blocked" ? (
+                            <span className="shrink-0 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                              阻塞
+                            </span>
+                          ) : derived.exception === "failed" ? (
+                            <span className="shrink-0 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                              失败
+                            </span>
+                          ) : derived.stage === "reviewing" ? (
+                            <span className="shrink-0 text-[11px] text-[var(--info,var(--gs-accent-text))]">
+                              验收中
+                            </span>
+                          ) : derived.stage === "planning" ? (
+                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              方案中
+                            </span>
+                          ) : null}
+                          {(item.reportCount ?? 0) > 0 ? (
+                            <button
+                              type="button"
+                              data-testid={`board-list-report-btn-${item.id}`}
+                              aria-label="查看交付报告"
+                              title={`${item.reportCount} 份交付报告`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (onOpenReport) {
+                                  onOpenReport(item.id);
+                                } else {
+                                  onOpen(item.id);
+                                }
+                              }}
+                              className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border-0 bg-transparent px-1 text-[11px] font-mono tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                            >
+                              <StudioIcon name="clipboard-check" size="xs" aria-hidden />
+                              <span>{item.reportCount}</span>
+                            </button>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     {showPhase ? (
                       <span className="gs-bl-phase-tag max-w-[136px] shrink-0 truncate whitespace-nowrap text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         ◇ {item.phaseName}

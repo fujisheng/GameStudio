@@ -27,8 +27,9 @@ import type { TargetReportAnnotationsController } from "../lib/use-target-report
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { StudioIcon } from "./icons";
 import { IconActionButton } from "./ui/IconActionButton";
-import { QuietTabs } from "./ui/QuietTabs";
+import { Menu, type MenuItem } from "./ui/Menu";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { StudioSelect } from "./ui/StudioSelect";
 import "../styles/v3/reports-wiki-v2.css";
 
 export interface ReportAnnotationsPanelProps {
@@ -121,6 +122,8 @@ export function ReportAnnotationsPanel({
   const [editingText, setEditingText] = useState("");
   const [editingKind, setEditingKind] = useState<ReportAnnotationKind>("issue");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [cardMenuId, setCardMenuId] = useState<string | null>(null);
+  const cardMenuBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
 
   // 批注勾选与总控转任务状态
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -522,13 +525,13 @@ export function ReportAnnotationsPanel({
 
                 {isEditing ? (
                   <div className="flex flex-col gap-2">
-                    <QuietTabs<ReportAnnotationKind>
-                      variant="subtle"
-                      height="compact"
+                    <StudioSelect
+                      size="sm"
+                      testId="annotation-edit-kind-select"
                       ariaLabel="批注类型"
                       value={editingKind}
-                      onChange={setEditingKind}
-                      items={ANNOTATION_KIND_ORDER.map((k) => ({
+                      onChange={(next) => setEditingKind(next as ReportAnnotationKind)}
+                      options={ANNOTATION_KIND_ORDER.map((k) => ({
                         value: k,
                         label: ANNOTATION_KIND_META[k].label,
                       }))}
@@ -563,49 +566,85 @@ export function ReportAnnotationsPanel({
                   </p>
                 )}
 
-                {!isEditing && (
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[var(--gs-hairline)]">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(ann.id);
-                          setEditingText(ann.commentMd);
-                          setEditingKind(ann.kind);
-                        }}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
-                      >
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleToggleStatus(ann)}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
-                      >
-                        {ann.status === "resolved" ? "重新打开" : "标为已解决"}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="删除批注"
-                        onClick={() => void handleDelete(ann.id)}
-                        className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-danger)]"
-                      >
-                        删除
-                      </button>
+                {!isEditing && (() => {
+                  const menuItems: MenuItem[] = [
+                    {
+                      id: "edit",
+                      label: "编辑批注",
+                      icon: "edit",
+                      testId: `annotation-card-menu-edit-${ann.id}`,
+                      onSelect: () => {
+                        setEditingId(ann.id);
+                        setEditingText(ann.commentMd);
+                        setEditingKind(ann.kind);
+                      },
+                    },
+                    {
+                      id: "delete",
+                      label: "删除批注",
+                      icon: "trash",
+                      tone: "danger",
+                      dividerBefore: true,
+                      testId: `annotation-card-menu-delete-${ann.id}`,
+                      onSelect: () => {
+                        void handleDelete(ann.id);
+                      },
+                    },
+                  ];
+                  const menuOpen = cardMenuId === ann.id;
+                  const anchorRef = {
+                    get current() {
+                      return cardMenuBtnRefs.current.get(ann.id) ?? null;
+                    },
+                  };
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-[var(--gs-hairline)]">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleStatus(ann)}
+                          className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                        >
+                          {ann.status === "resolved" ? "重新打开" : "标为已解决"}
+                        </button>
+                        <IconActionButton
+                          ref={(node) => {
+                            cardMenuBtnRefs.current.set(ann.id, node);
+                          }}
+                          size="sm"
+                          icon="more-horizontal"
+                          label="批注更多操作"
+                          testId={`annotation-card-more-${ann.id}`}
+                          active={menuOpen}
+                          onClick={() =>
+                            setCardMenuId((cur) => (cur === ann.id ? null : ann.id))
+                          }
+                        />
+                        <Menu
+                          open={menuOpen}
+                          anchorRef={anchorRef}
+                          ignoreOutsideRefs={[anchorRef]}
+                          align="start"
+                          testId={`annotation-card-menu-${ann.id}`}
+                          ariaLabel="批注操作菜单"
+                          items={menuItems}
+                          onClose={() => setCardMenuId(null)}
+                        />
+                      </div>
+                      {ann.status === "open" && (
+                        <button
+                          type="button"
+                          disabled={converting}
+                          onClick={() => void handleConvertIds([ann.id])}
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border-0 px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45"
+                        >
+                          <StudioIcon name="send" size="xs" />
+                          <span>单条转任务</span>
+                        </button>
+                      )}
                     </div>
-                    {ann.status === "open" && (
-                      <button
-                        type="button"
-                        disabled={converting}
-                        onClick={() => void handleConvertIds([ann.id])}
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border-0 px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45"
-                      >
-                        <StudioIcon name="send" size="xs" />
-                        <span>单条转任务</span>
-                      </button>
-                    )}
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })}
@@ -631,17 +670,18 @@ export function ReportAnnotationsPanel({
 
         {openAnnotations.length > 0 && (
           <>
-            <QuietTabs<ReportAnnotationSplitStrategy>
-              variant="subtle"
-              height="compact"
+            <StudioSelect
+              size="sm"
+              testId="annotation-split-strategy-select"
               ariaLabel="总控拆分策略"
               className="w-full"
               value={splitStrategy}
-              onChange={setSplitStrategy}
-              items={SPLIT_STRATEGY_OPTIONS.map((opt) => ({
+              onChange={(next) =>
+                setSplitStrategy(next as ReportAnnotationSplitStrategy)
+              }
+              options={SPLIT_STRATEGY_OPTIONS.map((opt) => ({
                 value: opt.key,
                 label: opt.label,
-                testId: `annotation-split-${opt.key}`,
               }))}
             />
             <p className="text-[11px] gs-text-muted leading-relaxed">
@@ -838,32 +878,26 @@ export function ReportAnnotationsPanel({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          {(
-            [
-              { key: "all", label: `全部 ${annotations.length}` },
-              { key: "open", label: `待处理 ${openAnnotations.length}` },
-              {
-                key: "converted",
-                label: `已转总控 ${annotations.filter((a) => a.status === "converted").length}`,
-              },
-              {
-                key: "resolved",
-                label: `已解决 ${annotations.filter((a) => a.status === "resolved").length}`,
-              },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              data-active={statusFilter === tab.key ? "true" : "false"}
-              onClick={() => setStatusFilter(tab.key)}
-              className="gs-v3-popover-option min-h-0 h-[24px] px-2 text-[11px]"
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <StudioSelect
+          size="sm"
+          testId="annotations-status-filter"
+          ariaLabel="筛选批注状态"
+          className="w-full"
+          value={statusFilter}
+          onChange={(next) => setStatusFilter(next as StatusFilter)}
+          options={[
+            { value: "all", label: `全部 (${annotations.length})` },
+            { value: "open", label: `待处理 (${openAnnotations.length})` },
+            {
+              value: "converted",
+              label: `已转总控 (${annotations.filter((a) => a.status === "converted").length})`,
+            },
+            {
+              value: "resolved",
+              label: `已解决 (${annotations.filter((a) => a.status === "resolved").length})`,
+            },
+          ]}
+        />
       </div>
 
       {/* 主体内容（侧边抽屉独立滚动，紧凑模式顺流排布） */}

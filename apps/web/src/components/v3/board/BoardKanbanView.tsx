@@ -1,11 +1,144 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Task, WorkItem, WorkItemStatus } from "@gamestudio/protocol";
+import {
+  deriveTaskLifecycleStage,
+  type DerivedTaskLifecycle,
+  type Task,
+  type TaskLifecycleStage,
+  type WorkItem,
+  type WorkItemStatus,
+} from "@gamestudio/protocol";
 import type { WorkerJob } from "../../../lib/api";
 import { StudioIcon } from "../../icons";
 import { QuietTabs } from "../../ui/QuietTabs";
 import type { StatusDotTone } from "../../ui/StatusDot";
 import { WorkItemCard } from "../../board/WorkItemCard";
 
+export type KanbanLifecycleColumnKey =
+  | "backlog"
+  | "executing"
+  | "reviewing"
+  | "completed";
+
+export interface KanbanLifecycleColumnDef {
+  key: KanbanLifecycleColumnKey;
+  title: string;
+  tone: StatusDotTone;
+  targetWorkItemStatus: WorkItemStatus;
+  targetLifecycleStage: TaskLifecycleStage;
+  allowCreate: boolean;
+}
+
+export const KANBAN_LIFECYCLE_COLUMNS: ReadonlyArray<KanbanLifecycleColumnDef> = [
+  {
+    key: "backlog",
+    title: "待办",
+    tone: "neutral",
+    targetWorkItemStatus: "planned",
+    targetLifecycleStage: "backlog",
+    allowCreate: true,
+  },
+  {
+    key: "executing",
+    title: "进行中",
+    tone: "accent",
+    targetWorkItemStatus: "in_progress",
+    targetLifecycleStage: "executing",
+    allowCreate: true,
+  },
+  {
+    key: "reviewing",
+    title: "验收中",
+    tone: "info",
+    targetWorkItemStatus: "in_progress",
+    targetLifecycleStage: "reviewing",
+    allowCreate: false,
+  },
+  {
+    key: "completed",
+    title: "已完成",
+    tone: "success",
+    targetWorkItemStatus: "done",
+    targetLifecycleStage: "completed",
+    allowCreate: false,
+  },
+];
+
+export function mapLifecycleStageToColumn(
+  stage: TaskLifecycleStage,
+): KanbanLifecycleColumnKey {
+  if (stage === "backlog" || stage === "planning") return "backlog";
+  if (stage === "executing") return "executing";
+  if (stage === "reviewing") return "reviewing";
+  return "completed";
+}
+
+export function deriveWorkItemLifecycle(
+  item: WorkItem,
+  linkedJobs?: ReadonlyArray<Pick<WorkerJob, "status" | "ticketStatus" | "blockedReason">>,
+): DerivedTaskLifecycle {
+  const linkedTickets =
+    item.linkedTickets && item.linkedTickets.length > 0
+      ? item.linkedTickets
+      : linkedJobs?.map((j) => ({
+          status: j.status,
+          ticketStatus: j.ticketStatus ?? null,
+          dependencyBlocked: j.blockedReason ?? null,
+        }));
+  return deriveTaskLifecycleStage({
+    status: item.status,
+    lifecycleStage: item.lifecycleStage,
+    actualStartAt: item.actualStartAt,
+    archivedAt: item.archivedAt,
+    needsYouPayload: item.needsYouPayload,
+    linkedTickets,
+    hasPlan: item.hasPlan,
+    explorePlanIds: item.explorePlanIds,
+    reportCount: item.reportCount,
+  });
+}
+
+export function mapWorkItemToLifecycleColumn(
+  item: WorkItem,
+  linkedJobs?: ReadonlyArray<Pick<WorkerJob, "status" | "ticketStatus" | "blockedReason">>,
+): KanbanLifecycleColumnKey {
+  return mapLifecycleStageToColumn(deriveWorkItemLifecycle(item, linkedJobs).stage);
+}
+
+export function mapJobToLifecycleColumn(
+  job: Pick<WorkerJob, "status" | "ticketStatus" | "blockedReason">,
+): KanbanLifecycleColumnKey {
+  const derived = deriveTaskLifecycleStage({
+    standaloneTicketStatus: job.ticketStatus ?? null,
+    standaloneJobStatus: job.status,
+    dependencyBlocked: job.blockedReason ?? null,
+  });
+  return mapLifecycleStageToColumn(derived.stage);
+}
+
+export function mapDagTaskToLifecycleColumn(status: string): KanbanLifecycleColumnKey {
+  const derived = deriveTaskLifecycleStage({ legacyTaskStatus: status });
+  return mapLifecycleStageToColumn(derived.stage);
+}
+
+export function sortLifecycleColumnWorkItems(
+  items: ReadonlyArray<WorkItem>,
+  linkedJobsByWorkItemId?: Map<string, WorkerJob[]>,
+): WorkItem[] {
+  return items
+    .map((item, idx) => {
+      const derived = deriveWorkItemLifecycle(item, linkedJobsByWorkItemId?.get(item.id));
+      const rank = derived.needsYou
+        ? 0
+        : derived.exception === "blocked" || derived.exception === "failed"
+          ? 1
+          : 2;
+      return { item, idx, rank };
+    })
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+    .map((entry) => entry.item);
+}
+
+// Backward-compatible legacy 5-column exports (kept for untouched v3/board/index.ts), with dead mappings fixed.
 export type KanbanFiveColumnKey =
   | "planned"
   | "in_progress"
@@ -37,20 +170,41 @@ export function mapWorkItemToFiveColumn(status: WorkItemStatus): KanbanFiveColum
 }
 
 export function mapJobToFiveColumn(status: string): KanbanFiveColumnKey {
-  if (status === "queued" || status === "pending") return "planned";
-  if (status === "starting" || status === "running") return "in_progress";
-  if (status === "needs_input") return "needs_you";
-  if (status === "failed" || status === "blocked" || status === "interrupted" || status === "aborted") {
+  const s = status.trim().toLowerCase();
+  if (s === "waiting_deps" || s === "queued" || s === "pending") return "planned";
+  if (s === "starting" || s === "running" || s === "ready_to_merge" || s === "merging") {
+    return "in_progress";
+  }
+  if (s === "needs_input" || s === "waiting_human" || s === "merge_blocked") {
+    return "needs_you";
+  }
+  if (
+    s === "failed" ||
+    s === "blocked" ||
+    s === "stopped" ||
+    s === "interrupted" ||
+    s === "aborted"
+  ) {
     return "waiting_blocked";
   }
   return "done";
 }
 
 export function mapDagTaskToFiveColumn(status: string): KanbanFiveColumnKey {
-  if (status === "todo" || status === "planned" || status === "ready") return "planned";
-  if (status === "in_progress" || status === "running") return "in_progress";
-  if (status === "needs_review" || status === "waiting_approval") return "needs_you";
-  if (status === "blocked" || status === "failed") return "waiting_blocked";
+  const s = status.trim().toLowerCase();
+  if (s === "backlog" || s === "queued" || s === "todo" || s === "planned" || s === "ready") {
+    return "planned";
+  }
+  if (s === "in_progress" || s === "running") return "in_progress";
+  if (
+    s === "in_review" ||
+    s === "changes_requested" ||
+    s === "needs_review" ||
+    s === "waiting_approval"
+  ) {
+    return "needs_you";
+  }
+  if (s === "blocked" || s === "failed") return "waiting_blocked";
   return "done";
 }
 
@@ -63,6 +217,9 @@ export interface BoardKanbanViewProps {
   searchQuery?: string;
   expandLinkedTickets?: boolean;
   onOpenWorkItem: (itemId: string) => void;
+  onOpenWorkItemInDock?: (itemId: string) => void;
+  onOpenWorkItemReport?: (itemId: string) => void;
+  onFocusNeedsYou?: (itemId: string) => void;
   onOpenJob: (jobId: string) => void;
   onOpenDagTask: (taskId: string) => void;
   onQuickDispatchWorkItem?: (item: WorkItem) => void;
@@ -71,7 +228,12 @@ export interface BoardKanbanViewProps {
   onCompleteWorkItem?: (item: WorkItem) => void;
   onArchiveWorkItem?: (item: WorkItem) => void;
   onMoveWorkItemStatus?: (item: WorkItem, nextStatus: WorkItemStatus) => void;
-  onRequestCreateInColumn?: (col: KanbanFiveColumnKey) => void;
+  onMoveWorkItemStage?: (
+    item: WorkItem,
+    nextStatus: WorkItemStatus,
+    nextStage: TaskLifecycleStage,
+  ) => void;
+  onRequestCreateInColumn?: (col: KanbanLifecycleColumnKey) => void;
   isJobCompletionUnread?: (job: WorkerJob) => boolean;
 }
 
@@ -87,6 +249,9 @@ export function BoardKanbanView({
   searchQuery,
   expandLinkedTickets = false,
   onOpenWorkItem,
+  onOpenWorkItemInDock,
+  onOpenWorkItemReport,
+  onFocusNeedsYou,
   onOpenJob,
   onOpenDagTask,
   onQuickDispatchWorkItem,
@@ -95,13 +260,14 @@ export function BoardKanbanView({
   onCompleteWorkItem,
   onArchiveWorkItem,
   onMoveWorkItemStatus,
+  onMoveWorkItemStage,
   onRequestCreateInColumn,
   isJobCompletionUnread,
 }: BoardKanbanViewProps) {
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
-  const [dragOverCol, setDragOverCol] = useState<KanbanFiveColumnKey | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<KanbanLifecycleColumnKey | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
-  const [mobileLane, setMobileLane] = useState<"all" | KanbanFiveColumnKey>("all");
+  const [mobileLane, setMobileLane] = useState<"all" | KanbanLifecycleColumnKey>("all");
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const scrollTrackRef = useRef<HTMLDivElement | null>(null);
   const [scrollEdges, setScrollEdges] = useState<{ left: boolean; right: boolean }>({
@@ -140,37 +306,55 @@ export function BoardKanbanView({
 
   const columns = useMemo(() => {
     const buckets: Record<
-      KanbanFiveColumnKey,
+      KanbanLifecycleColumnKey,
       { workItems: WorkItem[]; jobs: WorkerJob[]; dagTasks: Task[] }
     > = {
-      planned: { workItems: [], jobs: [], dagTasks: [] },
-      in_progress: { workItems: [], jobs: [], dagTasks: [] },
-      needs_you: { workItems: [], jobs: [], dagTasks: [] },
-      waiting_blocked: { workItems: [], jobs: [], dagTasks: [] },
-      done: { workItems: [], jobs: [], dagTasks: [] },
+      backlog: { workItems: [], jobs: [], dagTasks: [] },
+      executing: { workItems: [], jobs: [], dagTasks: [] },
+      reviewing: { workItems: [], jobs: [], dagTasks: [] },
+      completed: { workItems: [], jobs: [], dagTasks: [] },
     };
 
     for (const wi of workItems) {
-      buckets[mapWorkItemToFiveColumn(wi.status)].workItems.push(wi);
+      if (wi.archivedAt != null) continue;
+      buckets[mapWorkItemToLifecycleColumn(wi, linkedJobsByWorkItemId?.get(wi.id))].workItems.push(wi);
     }
     for (const job of jobs) {
       if (!expandLinkedTickets && linkedIds.has(job.id)) continue;
-      buckets[mapJobToFiveColumn(job.status)].jobs.push(job);
+      buckets[mapJobToLifecycleColumn(job)].jobs.push(job);
     }
     for (const task of dagTasks) {
-      buckets[mapDagTaskToFiveColumn(task.status)].dagTasks.push(task);
+      buckets[mapDagTaskToLifecycleColumn(task.status)].dagTasks.push(task);
     }
+    buckets.backlog.workItems = sortLifecycleColumnWorkItems(
+      buckets.backlog.workItems,
+      linkedJobsByWorkItemId,
+    );
+    buckets.executing.workItems = sortLifecycleColumnWorkItems(
+      buckets.executing.workItems,
+      linkedJobsByWorkItemId,
+    );
+    buckets.reviewing.workItems = sortLifecycleColumnWorkItems(
+      buckets.reviewing.workItems,
+      linkedJobsByWorkItemId,
+    );
     return buckets;
-  }, [dagTasks, expandLinkedTickets, jobs, linkedIds, workItems]);
+  }, [dagTasks, expandLinkedTickets, jobs, linkedIds, linkedJobsByWorkItemId, workItems]);
 
-  const handleDrop = (col: KanbanFiveColumnDef) => {
+  const handleDrop = (col: KanbanLifecycleColumnDef) => {
     setDragOverCol(null);
-    if (!draggingItemId || !onMoveWorkItemStatus) return;
+    if (!draggingItemId || (!onMoveWorkItemStage && !onMoveWorkItemStatus)) return;
     const item = workItems.find((w) => w.id === draggingItemId);
     setDraggingItemId(null);
     if (!item) return;
-    if (mapWorkItemToFiveColumn(item.status) === col.key) return;
-    onMoveWorkItemStatus(item, col.targetWorkItemStatus);
+    if (mapWorkItemToLifecycleColumn(item, linkedJobsByWorkItemId?.get(item.id)) === col.key) {
+      return;
+    }
+    if (onMoveWorkItemStage) {
+      onMoveWorkItemStage(item, col.targetWorkItemStatus, col.targetLifecycleStage);
+    } else if (onMoveWorkItemStatus) {
+      onMoveWorkItemStatus(item, col.targetWorkItemStatus);
+    }
   };
 
   return (
@@ -186,7 +370,7 @@ export function BoardKanbanView({
         onChange={setMobileLane}
         items={[
           { value: "all", label: "全部列" },
-          ...KANBAN_FIVE_COLUMNS.map((col) => ({
+          ...KANBAN_LIFECYCLE_COLUMNS.map((col) => ({
             value: col.key,
             label: col.title,
             count:
@@ -206,14 +390,15 @@ export function BoardKanbanView({
       <div
         ref={scrollTrackRef}
         onScroll={syncScrollEdges}
+        data-kanban-cols="4"
         className="gs-v2-board-scroll min-h-0 flex-1"
       >
-        {KANBAN_FIVE_COLUMNS.map((col) => {
+        {KANBAN_LIFECYCLE_COLUMNS.map((col) => {
           if (mobileLane !== "all" && mobileLane !== col.key) return null;
           const bucket = columns[col.key];
           const totalCount =
             bucket.workItems.length + bucket.jobs.length + bucket.dagTasks.length;
-          const isDone = col.key === "done";
+          const isDone = col.key === "completed";
           const shouldFoldDone = isDone && !doneExpanded && totalCount > DONE_COLLAPSE_COUNT;
           const visibleWorkItems = shouldFoldDone
             ? bucket.workItems.slice(0, DONE_COLLAPSE_COUNT)
@@ -264,13 +449,11 @@ export function BoardKanbanView({
                     <span
                       aria-hidden="true"
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        col.key === "in_progress"
+                        col.key === "executing"
                           ? "bg-[var(--status-in-progress,var(--gs-warning))]"
-                          : col.key === "needs_you"
-                            ? "bg-[var(--warning,var(--gs-warning))]"
-                            : col.key === "waiting_blocked"
-                              ? "bg-[var(--destructive,var(--gs-danger))]"
-                              : "bg-[var(--faint-foreground,var(--gs-text-subtle))]"
+                          : col.key === "reviewing"
+                            ? "bg-[var(--info,var(--gs-accent))]"
+                            : "bg-[var(--faint-foreground,var(--gs-text-subtle))]"
                       }`}
                     />
                   )}
@@ -281,7 +464,7 @@ export function BoardKanbanView({
                     {totalCount}
                   </span>
                 </div>
-                {onRequestCreateInColumn && !isDone ? (
+                {onRequestCreateInColumn && col.allowCreate ? (
                   <button
                     type="button"
                     aria-label={`在${col.title}新建工作项`}
@@ -313,13 +496,17 @@ export function BoardKanbanView({
                     currentMemberId={currentMemberId}
                     searchQuery={searchQuery}
                     onOpen={onOpenWorkItem}
+                    onOpenInDock={onOpenWorkItemInDock}
+                    onOpenReport={onOpenWorkItemReport}
+                    onFocusNeedsYou={onFocusNeedsYou}
                     onClaim={onClaimWorkItem}
                     onComplete={onCompleteWorkItem}
                     onArchive={onArchiveWorkItem}
+                    onStageChange={onMoveWorkItemStage}
                     onOpenJob={(job) => onOpenJob(job.id)}
                     onQuickDispatch={onQuickDispatchWorkItem}
                     onOpenDiscussion={onOpenWorkItemDiscussion}
-                    draggable={Boolean(onMoveWorkItemStatus)}
+                    draggable={Boolean(onMoveWorkItemStage || onMoveWorkItemStatus)}
                     onDragStart={(_, item) => setDraggingItemId(item.id)}
                   />
                 ))}

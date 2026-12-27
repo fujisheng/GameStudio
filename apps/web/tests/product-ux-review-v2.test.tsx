@@ -1066,7 +1066,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(within(sheet).getByTestId("mobile-project-sheet-create-project")).toBeInTheDocument();
 
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-p-mob"));
-    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
@@ -1103,23 +1103,19 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(screen.queryByTestId("kanban-last-updated")).toBeNull();
     expect(screen.getByTestId("kanban-refresh-button")).toBeInTheDocument();
 
-    expect(screen.getByTestId("kanban-column-planned")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-backlog")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-in_progress")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-executing")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-needs_you")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-reviewing")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-waiting_blocked")).toHaveAttribute(
-      "data-empty-compact",
-      "true",
-    );
-    expect(screen.getByTestId("kanban-column-done")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-completed")).toHaveAttribute(
       "data-expanded-lane",
       "true",
     );

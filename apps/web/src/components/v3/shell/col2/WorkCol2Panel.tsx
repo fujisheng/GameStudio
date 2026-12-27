@@ -1,12 +1,8 @@
-import { useMemo, useRef, useState } from "react";
-import {
-  evaluateDagTaskStaleness,
-  evaluateWorkerJobStaleness,
-  type WorkItem,
-} from "@gamestudio/protocol";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ExplorePlan, WorkItem } from "@gamestudio/protocol";
+import { api, type TaskReportRecord } from "../../../../lib/api";
 import {
   buildMemberDisplayMap,
-  buildMemberSelectOptions,
   resolveMemberDisplay,
 } from "../../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
@@ -14,18 +10,7 @@ import { useOptionalStudio } from "../../../../lib/store";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import {
-  clearAllBoardFilters,
-  countActiveBoardFilters,
   requestBoardCreateWorkItem,
-  setBoardDependencyOptions,
-  setBoardExpandLinkedTickets,
-  setBoardGanttOptions,
-  setBoardLifecycleFilter,
-  setBoardMemberFilter,
-  setBoardMilestoneOnly,
-  setBoardPhaseFilter,
-  setBoardPriorityFilter,
-  setBoardQuickFilterExact,
   setBoardSearchQuery,
   useBoardFilterState,
   useProjectOverviewData,
@@ -33,12 +18,13 @@ import {
 import {
   setWorkCol2SelectedItemId,
   setWorkCol2SortBy,
+  setWorkCol2StatusFilter,
   useWorkCol2State,
   type WorkCol2SortKey,
+  type WorkCol2StatusFilter,
 } from "../../../../lib/v3/work-col2-store";
 import { StudioIcon } from "../../../icons";
-import { BoardFilterPopover, type BoardFilterCounts } from "../../board/BoardFilterPopover";
-import { IconActionButton } from "../../../ui/IconActionButton";
+import { deriveWorkItemLifecycle } from "../../board/BoardKanbanView";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 import {
@@ -48,22 +34,18 @@ import {
 import type { WorkCol2PanelProps } from "./types";
 import "../../../../styles/work-detail-v5.css";
 
-type WorkStatusGroupKey = "in_progress" | "needs_you" | "planned" | "blocked" | "done";
-type QuickFocusKey = "all" | "needs_you" | "running" | "due_soon" | "unassigned" | "stale";
+type WorkLifecycleGroupKey = "executing" | "reviewing" | "backlog" | "completed";
 
-const WEEK_MS = 7 * 86_400_000;
-
-const STATUS_GROUP_META: ReadonlyArray<{
-  key: WorkStatusGroupKey;
+const GROUP_META: ReadonlyArray<{
+  key: WorkLifecycleGroupKey;
   label: string;
   dotTone: "accent" | "info" | "warning" | "neutral" | "danger" | "success";
   defaultOpen: boolean;
 }> = [
-  { key: "planned", label: "待办", dotTone: "neutral", defaultOpen: true },
-  { key: "in_progress", label: "进行中", dotTone: "info", defaultOpen: true },
-  { key: "needs_you", label: "待我拍板", dotTone: "warning", defaultOpen: true },
-  { key: "blocked", label: "阻塞/等待", dotTone: "danger", defaultOpen: true },
-  { key: "done", label: "已完成", dotTone: "success", defaultOpen: false },
+  { key: "executing", label: "进行中", dotTone: "accent", defaultOpen: true },
+  { key: "reviewing", label: "验收中", dotTone: "info", defaultOpen: true },
+  { key: "backlog", label: "待办", dotTone: "neutral", defaultOpen: true },
+  { key: "completed", label: "已完成", dotTone: "success", defaultOpen: false },
 ];
 
 const SORT_LABELS: Record<WorkCol2SortKey, string> = {
@@ -78,16 +60,6 @@ const PRIORITY_RANK: Record<string, number> = {
   p2: 2,
   p3: 3,
 };
-
-function mapWorkItemStatus(status: string): WorkStatusGroupKey {
-  if (status === "in_progress") return "in_progress";
-  if (status === "needs_you" || status === "review" || status === "waiting_review") {
-    return "needs_you";
-  }
-  if (status === "blocked" || status === "waiting") return "blocked";
-  if (status === "done" || status === "completed" || status === "canceled") return "done";
-  return "planned";
-}
 
 function getPriorityMeta(priority?: string | null): { label: string; className: string } {
   const raw = (priority ?? "p2").toLowerCase();
@@ -116,8 +88,12 @@ function getPriorityMeta(priority?: string | null): { label: string; className: 
 }
 
 /**
- * Wave 2 T2: Col 2 Work Panel (IssueStudio-style 4-slot master list).
- * Clicking a work item row selects `selectedWorkItemId` for Col 3 without disturbing Col 4 RightDock (C3).
+ * v8 Col 2 Work Panel (strict 4-slot master list, #1 P0 single-dropdown cleanup):
+ * - Slot 1 (44px): title + count + [+] + [◧] (duplicate filter icon removed)
+ * - Slot 2 (32px): unique search box (WI-N / #N / title / assignee)
+ * - Slot 3 (28px): 1 status dropdown (8 options) + 1 sort dropdown
+ * - Slot 4: 4 lifecycle groups (进行中 / 验收中 / 待办 / 折叠已完成) +
+ *   bottom collapsible 未关联任务报告 (with [汇总]) & 方案草案 (ExplorePlan).
  */
 export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const studio = useOptionalStudio();
@@ -128,24 +104,84 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const filterState = useBoardFilterState(safeProjectId);
   const workCol2State = useWorkCol2State(safeProjectId);
 
-  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
-  const [assigneeMenuOpen, setAssigneeMenuOpen] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [doneGroupOpen, setDoneGroupOpen] = useState(false);
+  const [unlinkedOpen, setUnlinkedOpen] = useState(false);
+  const [plansOpen, setPlansOpen] = useState(false);
+  const [unlinkedReports, setUnlinkedReports] = useState<TaskReportRecord[]>([]);
+  const [draftPlans, setDraftPlans] = useState<ExplorePlan[]>([]);
 
-  const filterBtnRef = useRef<HTMLButtonElement | null>(null);
-  const assigneeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const statusBtnRef = useRef<HTMLButtonElement | null>(null);
   const sortBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const workItemsVersion = studio?.workItemsVersionByProject?.[safeProjectId] ?? 0;
+  const dispatchVersion = studio?.dispatchVersionByProject?.[safeProjectId] ?? 0;
+
+  // Fetch unlinked task reports & unexpanded ExplorePlan drafts (0 lost assets)
+  useEffect(() => {
+    if (!safeProjectId) {
+      setUnlinkedReports([]);
+      setDraftPlans([]);
+      return;
+    }
+    let cancelled = false;
+    const tasks: Promise<void>[] = [];
+    if (typeof api.listProjectTaskReports === "function") {
+      tasks.push(
+        api
+          .listProjectTaskReports(safeProjectId, { unlinkedOnly: true })
+          .then((res) => {
+            if (cancelled) return;
+            const rows = Array.isArray(res?.reports) ? res.reports : [];
+            setUnlinkedReports(rows.filter((r) => !r.workItemId));
+          })
+          .catch(() => {
+            if (!cancelled) setUnlinkedReports([]);
+          }),
+      );
+    }
+    if (typeof api.getProjectHarnessState === "function") {
+      tasks.push(
+        api
+          .getProjectHarnessState(safeProjectId)
+          .then((res) => {
+            if (cancelled) return;
+            const plans = Array.isArray(res?.plans) ? res.plans : [];
+            setDraftPlans(
+              plans.filter(
+                (p) =>
+                  p.status === "exploring" || p.status === "ready" || p.status === "saved",
+              ),
+            );
+          })
+          .catch(() => {
+            if (!cancelled) setDraftPlans([]);
+          }),
+      );
+    }
+    void Promise.allSettled(tasks);
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatchVersion, safeProjectId, workItemsVersion]);
 
   const activeWorkItems = useMemo(
     () => (overview.workItems ?? []).filter((item) => item.archivedAt == null),
     [overview.workItems],
   );
   const jobs = overview.dispatchState?.jobs ?? [];
-  const dagTasks = useMemo(
-    () => (safeProjectId && studio ? (studio.dagByProject?.[safeProjectId]?.tasks ?? []) : []),
-    [safeProjectId, studio],
-  );
+
+  const linkedJobsByItemId = useMemo(() => {
+    const map = new Map<string, typeof jobs>();
+    for (const job of jobs) {
+      if (!job.itemId) continue;
+      const arr = map.get(job.itemId) ?? [];
+      arr.push(job);
+      map.set(job.itemId, arr);
+    }
+    return map;
+  }, [jobs]);
 
   const memberMap = useMemo(
     () =>
@@ -164,62 +200,6 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     [activeWorkItems, overview.members, studio?.currentMemberId, studio?.members, studio?.user],
   );
 
-  const memberFilterOptions = useMemo(
-    () => [
-      { value: "all", label: "全部负责人" },
-      { value: "mine", label: "我的任务" },
-      { value: "unclaimed", label: "未认领" },
-      ...buildMemberSelectOptions({
-        members: overview.members ?? [],
-        extraMembers: activeWorkItems.flatMap((wi) => [wi.owner, wi.assignee]),
-        selectedMemberId:
-          filterState.memberFilter !== "all" &&
-          filterState.memberFilter !== "mine" &&
-          filterState.memberFilter !== "unclaimed"
-            ? filterState.memberFilter
-            : null,
-        currentMemberId: studio?.currentMemberId ?? null,
-        currentUserId: studio?.user?.id ?? null,
-        currentUser: studio?.user ?? null,
-      }),
-    ],
-    [
-      activeWorkItems,
-      filterState.memberFilter,
-      overview.members,
-      studio?.currentMemberId,
-      studio?.user,
-    ],
-  );
-
-  const phaseOptions = useMemo(() => {
-    const names = new Set<string>();
-    for (const wi of activeWorkItems) {
-      names.add(wi.phaseName?.trim() || "未分阶段");
-    }
-    return Array.from(names).sort((a, b) => a.localeCompare(b, "zh-CN"));
-  }, [activeWorkItems]);
-
-  const linkedTicketStatsByItemId = useMemo(() => {
-    const map = new Map<string, { done: number; total: number }>();
-    for (const job of jobs) {
-      if (!job.itemId) continue;
-      const cur = map.get(job.itemId) ?? { done: 0, total: 0 };
-      cur.total += 1;
-      if (job.status === "done") cur.done += 1;
-      map.set(job.itemId, cur);
-    }
-    return map;
-  }, [jobs]);
-
-  const runningJobs = useMemo(
-    () =>
-      jobs.filter(
-        (j) => j.status === "running" || j.status === "starting" || j.status === "needs_input",
-      ),
-    [jobs],
-  );
-
   const resolveAssigneeShortName = (item: WorkItem): string => {
     if (!item.assignee && !item.assigneeMemberId) return "未指派";
     if (item.assigneeMemberId) {
@@ -233,21 +213,59 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     return item.assignee?.displayName?.trim() || "未指派";
   };
 
-  const nowMs = Date.now();
   const sortBy = workCol2State.sortBy;
+  const statusFilter = workCol2State.statusFilter;
+
+  const statusFilterLabels: Record<WorkCol2StatusFilter, string> = {
+    active: "全部进行中",
+    all: "全部任务",
+    backlog: "待办与方案",
+    executing: "进行中",
+    reviewing: "验收中",
+    exception: "阻塞与异常",
+    completed: "已完成",
+    unlinked_reports: `未关联任务报告 (${unlinkedReports.length})`,
+  };
 
   const filteredWorkItems = useMemo(() => {
+    if (statusFilter === "unlinked_reports") return [] as WorkItem[];
     const q = filterState.searchQuery.trim().toLowerCase();
     const curMemberId = studio?.currentMemberId ?? null;
     const filtered = activeWorkItems.filter((item) => {
+      const derived = deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id));
       if (q) {
         const assigneeText = resolveAssigneeShortName(item);
         const hay = `${item.title} #${item.number ?? ""} WI-${item.number ?? ""} ${assigneeText} ${item.phaseName ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
+      if (statusFilter === "active" && derived.stage === "completed") {
+        return false;
+      } else if (
+        statusFilter === "backlog" &&
+        derived.stage !== "backlog" &&
+        derived.stage !== "planning"
+      ) {
+        return false;
+      } else if (statusFilter === "executing" && derived.stage !== "executing") {
+        return false;
+      } else if (statusFilter === "reviewing" && derived.stage !== "reviewing") {
+        return false;
+      } else if (
+        statusFilter === "exception" &&
+        derived.exception !== "blocked" &&
+        derived.exception !== "failed" &&
+        !derived.needsYou &&
+        !item.healthFlags?.includes("overdue")
+      ) {
+        return false;
+      } else if (statusFilter === "completed" && derived.stage !== "completed") {
+        return false;
+      }
+
+      // Sync shared Col 3 BoardFilterPopover criteria
       if (
         filterState.lifecycleFilter === "active" &&
-        (item.status === "done" || item.status === "canceled")
+        derived.stage === "completed"
       ) {
         return false;
       }
@@ -255,6 +273,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         filterState.lifecycleFilter === "stale" &&
         !item.healthFlags?.includes("overdue")
       ) {
+        return false;
+      }
+      if (filterState.stageFilter !== "all" && derived.stage !== filterState.stageFilter) {
         return false;
       }
       if (filterState.priorityFilter !== "all" && item.priority !== filterState.priorityFilter) {
@@ -267,29 +288,6 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         return false;
       }
       if (filterState.milestoneOnly && !item.isMilestone) {
-        return false;
-      }
-      if (filterState.quickFilter === "needs_you" && item.status !== "needs_you") {
-        return false;
-      }
-      if (filterState.quickFilter === "running" && item.status !== "in_progress") {
-        return false;
-      }
-      if (
-        filterState.quickFilter === "due_soon" &&
-        (item.status === "done" ||
-          item.status === "canceled" ||
-          item.dueAt == null ||
-          item.dueAt > nowMs + WEEK_MS)
-      ) {
-        return false;
-      }
-      if (
-        filterState.quickFilter === "unassigned" &&
-        (item.status === "done" ||
-          item.status === "canceled" ||
-          item.assigneeMemberId != null)
-      ) {
         return false;
       }
       if (filterState.memberFilter === "mine" && curMemberId) {
@@ -327,114 +325,73 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     filterState.milestoneOnly,
     filterState.phaseFilter,
     filterState.priorityFilter,
-    filterState.quickFilter,
     filterState.searchQuery,
+    filterState.stageFilter,
+    linkedJobsByItemId,
     memberMap,
-    nowMs,
     sortBy,
+    statusFilter,
     studio?.currentMemberId,
   ]);
 
-  const filterCounts = useMemo<BoardFilterCounts>(() => {
-    const jobStatusById = new Map(jobs.map((j) => [j.id, j.status]));
-    let staleJobs = 0;
-    let staleDags = 0;
-    for (const job of jobs) {
-      if (evaluateWorkerJobStaleness(job, { nowMs, jobStatusById }).isStale) staleJobs += 1;
-    }
-    for (const task of dagTasks) {
-      if (evaluateDagTaskStaleness(task, { nowMs }).isStale) staleDags += 1;
-    }
-    const staleItems = activeWorkItems.filter((w) => w.healthFlags?.includes("overdue")).length;
-    const doneItems = activeWorkItems.filter(
-      (w) => w.status === "done" || w.status === "canceled",
-    ).length;
-    return {
-      total: activeWorkItems.length,
-      matched: filteredWorkItems.length,
-      active: Math.max(0, activeWorkItems.length - doneItems),
-      stale: staleItems + staleJobs + staleDags,
-      needsYou: overview.quickFilterCounts.needs_you,
-      dueSoon: overview.quickFilterCounts.due_soon,
-      running: overview.quickFilterCounts.running,
-      unassigned: overview.quickFilterCounts.unassigned,
-    };
-  }, [
-    activeWorkItems,
-    dagTasks,
-    filteredWorkItems.length,
-    jobs,
-    nowMs,
-    overview.quickFilterCounts.due_soon,
-    overview.quickFilterCounts.needs_you,
-    overview.quickFilterCounts.running,
-    overview.quickFilterCounts.unassigned,
-  ]);
-
-  const staleItemsCount = useMemo(
-    () => activeWorkItems.filter((w) => w.healthFlags?.includes("overdue")).length,
-    [activeWorkItems],
-  );
-
   const grouped = useMemo(() => {
-    const buckets: Record<WorkStatusGroupKey, WorkItem[]> = {
-      in_progress: [],
-      needs_you: [],
-      planned: [],
-      blocked: [],
-      done: [],
+    const buckets: Record<WorkLifecycleGroupKey, WorkItem[]> = {
+      executing: [],
+      reviewing: [],
+      backlog: [],
+      completed: [],
     };
     for (const item of filteredWorkItems) {
-      buckets[mapWorkItemStatus(item.status)].push(item);
+      const derived = deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id));
+      if (derived.stage === "executing") buckets.executing.push(item);
+      else if (derived.stage === "reviewing") buckets.reviewing.push(item);
+      else if (derived.stage === "completed") buckets.completed.push(item);
+      else buckets.backlog.push(item);
     }
     return buckets;
-  }, [filteredWorkItems]);
+  }, [filteredWorkItems, linkedJobsByItemId]);
 
-  const boardView = v3?.boardView ?? "overview";
+  const filteredUnlinkedReports = useMemo(() => {
+    const q = filterState.searchQuery.trim().toLowerCase();
+    if (!q) return unlinkedReports;
+    return unlinkedReports.filter((r) =>
+      `${r.title} ${r.taskId} ${r.roleLabel ?? ""}`.toLowerCase().includes(q),
+    );
+  }, [filterState.searchQuery, unlinkedReports]);
+
+  const filteredDraftPlans = useMemo(() => {
+    const q = filterState.searchQuery.trim().toLowerCase();
+    if (!q) return draftPlans;
+    return draftPlans.filter((p) =>
+      `${p.title} ${p.summary ?? ""}`.toLowerCase().includes(q),
+    );
+  }, [draftPlans, filterState.searchQuery]);
+
   const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
-  const activeFilterCount = countActiveBoardFilters(filterState, boardView);
+  const selectedStandaloneReportId = v3?.selectedStandaloneReportId ?? null;
 
-  const activeFocusKey: QuickFocusKey =
-    filterState.lifecycleFilter === "stale"
-      ? "stale"
-      : filterState.quickFilter !== "none"
-        ? filterState.quickFilter
-        : "all";
-
-  const applyFocusFilter = (key: QuickFocusKey) => {
-    if (!safeProjectId) return;
-    if (key === "all") {
-      setBoardQuickFilterExact(safeProjectId, "none");
-      setBoardLifecycleFilter(safeProjectId, "all");
-    } else if (key === "stale") {
-      setBoardQuickFilterExact(safeProjectId, "none");
-      setBoardLifecycleFilter(safeProjectId, "stale");
-    } else {
-      setBoardLifecycleFilter(safeProjectId, "all");
-      setBoardQuickFilterExact(safeProjectId, key);
-    }
-  };
-
-  const focusOptions: ReadonlyArray<{ key: QuickFocusKey; label: string; count?: number }> = [
-    { key: "all", label: "全部" },
-    { key: "needs_you", label: "待我拍板", count: overview.quickFilterCounts.needs_you },
-    { key: "running", label: "运行中", count: overview.quickFilterCounts.running },
-    { key: "due_soon", label: "本周截止", count: overview.quickFilterCounts.due_soon },
-    { key: "unassigned", label: "未指派", count: overview.quickFilterCounts.unassigned },
-    { key: "stale", label: "已过期", count: staleItemsCount },
-  ];
-
-  const assigneeLabel =
-    memberFilterOptions.find((opt) => opt.value === filterState.memberFilter)?.label ??
-    "全部负责人";
-
-  const assigneeMenuItems: MenuItem[] = memberFilterOptions.map((opt) => ({
-    id: opt.value,
-    label: opt.label,
-    checked: filterState.memberFilter === opt.value,
-    testId: `col2-work-assignee-opt-${opt.value}`,
+  const statusMenuItems: MenuItem[] = (
+    [
+      "active",
+      "all",
+      "backlog",
+      "executing",
+      "reviewing",
+      "exception",
+      "completed",
+      "unlinked_reports",
+    ] as const
+  ).map((key) => ({
+    id: key,
+    label: statusFilterLabels[key],
+    checked: statusFilter === key,
+    dividerBefore: key === "unlinked_reports",
+    testId: `col2-work-status-opt-${key}`,
     onSelect: () => {
-      if (safeProjectId) setBoardMemberFilter(safeProjectId, opt.value);
+      if (!safeProjectId) return;
+      setWorkCol2StatusFilter(safeProjectId, key);
+      if (key === "completed" || key === "all") setDoneGroupOpen(true);
+      if (key === "unlinked_reports") setUnlinkedOpen(true);
     },
   }));
 
@@ -448,8 +405,17 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     },
   }));
 
-  const handleSelectWorkItem = (itemId: string) => {
-    // Strict C3: only updates Col 3 selection, NEVER touches Col 4 RightDock!
+  const handleSelectWorkItem = (itemId: string, openInDock = false) => {
+    if (openInDock) {
+      rightDockActions?.openRightDockPane({
+        kind: "work_item",
+        payload: { projectId: safeProjectId, itemId },
+      });
+      return;
+    }
+    // Strict C3: main click opens Col 3 detail without disturbing Col 4 RightDock
+    v3?.setSelectedStandaloneReportId?.(null);
+    v3?.setStandaloneWorkView?.(null);
     v3?.setSelectedWorkItemId(itemId);
     if (safeProjectId) {
       setWorkCol2SelectedItemId(safeProjectId, itemId);
@@ -458,416 +424,361 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
       studio?.activeTab === "chat" &&
       (studio.projectViewMode === "overview" || studio.projectViewMode === "board");
     if (safeProjectId && !inBoardSurface) {
-      studio?.openProjectView?.(safeProjectId, "overview", {
+      studio?.openProjectView?.(safeProjectId, "board", {
         navigationMode: "peer",
       });
     }
   };
 
+  const visibleGroups = GROUP_META.filter((group) => {
+    if (statusFilter === "unlinked_reports") return false;
+    if (statusFilter === "active") return group.key !== "completed";
+    if (statusFilter === "backlog") return group.key === "backlog";
+    if (statusFilter === "executing") return group.key === "executing";
+    if (statusFilter === "reviewing") return group.key === "reviewing";
+    if (statusFilter === "completed") return group.key === "completed";
+    return true;
+  });
+
+  const showUnlinkedSection =
+    statusFilter === "unlinked_reports" || filteredUnlinkedReports.length > 0;
+  const showDraftPlansSection =
+    statusFilter !== "unlinked_reports" && filteredDraftPlans.length > 0;
+
   return (
-    <>
-      <ContextualMasterListShell
-        testId="col2-work-panel"
-        title="工作项"
-        count={filteredWorkItems.length}
-        onCollapse={onCollapse}
-        searchPlaceholder="搜索标题、编号或执行人…"
-        searchValue={filterState.searchQuery}
-        onSearchChange={(next) => {
-          if (safeProjectId) setBoardSearchQuery(safeProjectId, next);
-        }}
-        headerActions={[
-          {
-            id: "create-work-item",
-            icon: "plus",
-            label: "新建工作项",
-            testId: "col2-work-create-btn",
-            disabled: !safeProjectId,
-            onClick: () => {
-              if (safeProjectId) requestBoardCreateWorkItem(safeProjectId);
-            },
+    <ContextualMasterListShell
+      testId="col2-work-panel"
+      title="工作"
+      count={
+        statusFilter === "unlinked_reports"
+          ? filteredUnlinkedReports.length
+          : filteredWorkItems.length
+      }
+      onCollapse={onCollapse}
+      searchPlaceholder="搜索标题、WI-编号或执行人…"
+      searchValue={filterState.searchQuery}
+      onSearchChange={(next) => {
+        if (safeProjectId) setBoardSearchQuery(safeProjectId, next);
+      }}
+      headerActions={[
+        {
+          id: "create-work-item",
+          icon: "plus",
+          label: "新建工作项",
+          testId: "col2-work-create-btn",
+          disabled: !safeProjectId,
+          onClick: () => {
+            if (safeProjectId) requestBoardCreateWorkItem(safeProjectId);
           },
-        ]}
-        headerActionsExtra={
-          <IconActionButton
-            ref={filterBtnRef}
-            icon="list-filter"
-            label="筛选工作项"
-            tooltip="筛选工作项"
-            testId="col2-work-filter-popover-btn"
-            active={filterPopoverOpen || activeFilterCount > 0}
-            dotTone={activeFilterCount > 0 ? "brand" : null}
-            aria-haspopup="dialog"
-            aria-expanded={filterPopoverOpen}
-            disabled={!safeProjectId}
-            onClick={() => setFilterPopoverOpen((v) => !v)}
-          />
-        }
-        filterSlot={
-          <>
-            <button
-              ref={assigneeBtnRef}
-              type="button"
-              data-testid="col2-work-assignee-filter"
-              aria-haspopup="menu"
-              aria-expanded={assigneeMenuOpen}
-              onClick={() => setAssigneeMenuOpen((v) => !v)}
-              className="inline-flex h-[24px] min-w-0 max-w-[132px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              <span className="truncate">{assigneeLabel}</span>
-              <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" aria-hidden />
-            </button>
-            <Menu
-              open={assigneeMenuOpen}
-              items={assigneeMenuItems}
-              onClose={() => setAssigneeMenuOpen(false)}
-              anchorRef={assigneeBtnRef}
-              ignoreOutsideRefs={[assigneeBtnRef]}
-              align="start"
-              minWidth={168}
-              ariaLabel="按负责人筛选"
-              testId="col2-work-assignee-menu"
-            />
-          </>
-        }
-        sortSlot={
-          <>
-            <button
-              ref={sortBtnRef}
-              type="button"
-              data-testid="col2-work-sort-toggle"
-              aria-haspopup="menu"
-              aria-expanded={sortMenuOpen}
-              onClick={() => setSortMenuOpen((v) => !v)}
-              className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              <span>{SORT_LABELS[sortBy]}</span>
-              <StudioIcon name="arrow-down" size="xs" aria-hidden />
-            </button>
-            <Menu
-              open={sortMenuOpen}
-              items={sortMenuItems}
-              onClose={() => setSortMenuOpen(false)}
-              anchorRef={sortBtnRef}
-              ignoreOutsideRefs={[sortBtnRef]}
-              align="end"
-              minWidth={140}
-              ariaLabel="排序工作项"
-              testId="col2-work-sort-menu"
-            />
-          </>
-        }
-        subStripClassName="py-1"
-        subStripSlot={
-          <div className="flex flex-col gap-1.5">
-            {/* Compact milestone progress strip + expandLinkedTickets chevron toggle */}
-            <div data-testid="col2-work-milestone-strip" className="flex flex-col gap-1">
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className="truncate text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {overview.milestone.title}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <span
-                    title={`里程碑下已完成 ${overview.milestone.doneCount}/${overview.milestone.totalCount} 项，各子项加权均进度 ${overview.milestone.progressPct}%（页头计数含全部工作项）`}
-                    className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                  >
-                    {overview.milestone.doneCount}/{overview.milestone.totalCount} 完成 · 均进度{" "}
-                    {overview.milestone.progressPct}%
-                  </span>
-                  <IconActionButton
-                    icon={filterState.expandLinkedTickets ? "chevron-down" : "chevron-right"}
-                    size="sm"
-                    label={filterState.expandLinkedTickets ? "收起底层执行工单" : "展开底层执行工单"}
-                    tooltip={
-                      filterState.expandLinkedTickets
-                        ? "已展开底层执行工单（点击收起）"
-                        : "展开底层执行工单"
-                    }
-                    tooltipPlacement="bottom"
-                    testId="col2-work-expand-tickets-toggle"
-                    active={filterState.expandLinkedTickets}
-                    dotTone={filterState.expandLinkedTickets ? "brand" : null}
-                    disabled={!safeProjectId}
-                    onClick={() => {
-                      if (safeProjectId) {
-                        setBoardExpandLinkedTickets(
-                          safeProjectId,
-                          !filterState.expandLinkedTickets,
-                        );
-                      }
-                    }}
-                  />
-                </div>
-              </div>
-              <div
-                className="gs-work-col2-milestone-track"
-                role="progressbar"
-                aria-label="当前里程碑进度"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={overview.milestone.progressPct}
-              >
-                <div
-                  className="gs-work-col2-milestone-fill"
-                  style={{ width: `${Math.max(0, Math.min(100, overview.milestone.progressPct))}%` }}
-                />
-              </div>
-            </div>
-
-            {/* 6 quick focus filters (compact, zero pill wall, hide 0 counts) */}
-            <div
-              data-testid="col2-work-focus-filters"
-              role="group"
-              aria-label="工作项快捷聚焦"
-              className="flex flex-wrap items-center gap-0.5"
-            >
-              {focusOptions.map((opt) => {
-                const isActive = activeFocusKey === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    data-testid={`col2-work-focus-${opt.key}`}
-                    data-active={isActive ? "true" : "false"}
-                    aria-pressed={isActive}
-                    onClick={() => applyFocusFilter(opt.key)}
-                    className="gs-work-col2-focus-btn"
-                  >
-                    <span>{opt.label}</span>
-                    {typeof opt.count === "number" && opt.count > 0 ? (
-                      <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                        {opt.count}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        }
-      >
-        {/* Running workers quick-jump */}
-        {runningJobs.length > 0 ? (
-          <MasterListGroup
-            label="运行中 Worker"
-            count={runningJobs.length}
-            dotTone="accent"
-            defaultOpen={true}
-            testId="col2-work-running-workers"
+        },
+      ]}
+      filterSlot={
+        <>
+          <button
+            ref={statusBtnRef}
+            type="button"
+            data-testid="col2-work-status-filter"
+            aria-haspopup="menu"
+            aria-expanded={statusMenuOpen}
+            onClick={() => setStatusMenuOpen((v) => !v)}
+            className="inline-flex h-[24px] min-w-0 max-w-[144px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
-            {runningJobs.map((job) => (
-              <div
-                key={job.id}
-                data-testid={`col2-work-running-worker-${job.id}`}
-                className="flex items-center gap-1 rounded-[8px] px-1.5 py-1 transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-              >
+            <span className="truncate">{statusFilterLabels[statusFilter]}</span>
+            <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" aria-hidden />
+          </button>
+          <Menu
+            open={statusMenuOpen}
+            items={statusMenuItems}
+            onClose={() => setStatusMenuOpen(false)}
+            anchorRef={statusBtnRef}
+            ignoreOutsideRefs={[statusBtnRef]}
+            align="start"
+            minWidth={184}
+            ariaLabel="按任务阶段筛选"
+            testId="col2-work-status-menu"
+          />
+        </>
+      }
+      sortSlot={
+        <>
+          <button
+            ref={sortBtnRef}
+            type="button"
+            data-testid="col2-work-sort-toggle"
+            aria-haspopup="menu"
+            aria-expanded={sortMenuOpen}
+            onClick={() => setSortMenuOpen((v) => !v)}
+            className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <span>{SORT_LABELS[sortBy]}</span>
+            <StudioIcon name="arrow-down" size="xs" aria-hidden />
+          </button>
+          <Menu
+            open={sortMenuOpen}
+            items={sortMenuItems}
+            onClose={() => setSortMenuOpen(false)}
+            anchorRef={sortBtnRef}
+            ignoreOutsideRefs={[sortBtnRef]}
+            align="end"
+            minWidth={140}
+            ariaLabel="排序工作项"
+            testId="col2-work-sort-menu"
+          />
+        </>
+      }
+    >
+      {/* 4 lifecycle status groups */}
+      {visibleGroups.map((group) => {
+        const items = grouped[group.key];
+        const renderItems = () =>
+          items.length === 0 ? (
+            <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+              暂无条目
+            </div>
+          ) : (
+            items.map((item) => {
+              const isActive = selectedWorkItemId === item.id;
+              const prio = getPriorityMeta(item.priority);
+              const assigneeShort = resolveAssigneeShortName(item);
+              const linkedJobs = linkedJobsByItemId.get(item.id) ?? [];
+              const derived = deriveWorkItemLifecycle(item, linkedJobs);
+              const linkedTotal = linkedJobs.length;
+              const linkedDone = linkedJobs.filter((j) => j.status === "done").length;
+              const subTotal =
+                (item.checklistTotal ?? 0) > 0
+                  ? (item.checklistTotal ?? 0)
+                  : linkedTotal > 0
+                    ? linkedTotal
+                    : (item.childCount ?? 0);
+              const subDone =
+                (item.checklistTotal ?? 0) > 0
+                  ? (item.checklistDone ?? 0)
+                  : linkedTotal > 0
+                    ? linkedDone
+                    : 0;
+              const reportCount = item.reportCount ?? 0;
+
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => {
-                    if (!safeProjectId) return;
-                    studio?.openWorkerLiveSession?.(job.id, {
-                      projectId: safeProjectId,
-                      returnView: "overview",
-                    });
-                  }}
-                  className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent px-1 py-0.5 text-left"
+                  data-testid={`col2-work-item-${item.id}`}
+                  data-active={isActive ? "true" : "false"}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={(e) => handleSelectWorkItem(item.id, e.metaKey || e.ctrlKey)}
+                  className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
                 >
-                  <StatusDot tone="accent" size={6} pulse />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))]">
-                      {job.taskTitle}
-                    </span>
-                    <span className="block truncate text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                      {job.roleLabel || "执行工单"}
-                    </span>
-                  </span>
-                </button>
-                <IconActionButton
-                  icon="panel-right-open"
-                  size="sm"
-                  label="在右侧栏查看会话"
-                  tooltip="在右侧栏查看会话"
-                  testId={`col2-work-worker-dock-${job.id}`}
-                  onClick={() => {
-                    if (!safeProjectId) return;
-                    rightDockActions?.openRightDockPane({
-                      kind: "worker_session",
-                      payload: { projectId: safeProjectId, jobId: job.id },
-                    });
-                  }}
-                />
-              </div>
-            ))}
-          </MasterListGroup>
-        ) : null}
-
-        {/* 5 status groups (已完成 collapsed by default, unified check-circle icon) */}
-        {STATUS_GROUP_META.map((group) => {
-          const items = grouped[group.key];
-          const renderItems = () =>
-            items.length === 0 ? (
-              <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                暂无条目
-              </div>
-            ) : (
-              items.map((item) => {
-                const isActive = selectedWorkItemId === item.id;
-                const prio = getPriorityMeta(item.priority);
-                const assigneeShort = resolveAssigneeShortName(item);
-                const linkedStats = linkedTicketStatsByItemId.get(item.id);
-                const subTotal =
-                  (item.checklistTotal ?? 0) > 0
-                    ? (item.checklistTotal ?? 0)
-                    : (linkedStats?.total ?? 0) > 0
-                      ? (linkedStats?.total ?? 0)
-                      : (item.childCount ?? 0);
-                const subDone =
-                  (item.checklistTotal ?? 0) > 0
-                    ? (item.checklistDone ?? 0)
-                    : (linkedStats?.total ?? 0) > 0
-                      ? (linkedStats?.done ?? 0)
-                      : 0;
-
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`col2-work-item-${item.id}`}
-                    data-active={isActive ? "true" : "false"}
-                    aria-current={isActive ? "page" : undefined}
-                    onClick={() => handleSelectWorkItem(item.id)}
-                    className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
-                  >
-                    <span className="line-clamp-2 block text-[13px] leading-[18px] break-words">
+                  <span className="flex items-start justify-between gap-1.5">
+                    <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] break-words">
                       {item.title}
                     </span>
-                    <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                      <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                        <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
-                          {prio.label}
-                        </span>
-                        <span className="shrink-0 font-mono tabular-nums">
-                          {formatWorkItemKey(item)}
-                        </span>
-                        {item.isMilestone ? (
-                          <span
-                            title="里程碑"
-                            className="shrink-0 text-[11px] leading-[15px] text-[var(--brand,var(--gs-accent-text))]"
-                          >
-                            ◆
-                          </span>
-                        ) : null}
-                        <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {assigneeShort}
+                    {reportCount > 0 ? (
+                      <StudioIcon
+                        name="clipboard-check"
+                        size="xs"
+                        className="mt-0.5 shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                        aria-label={`${reportCount} 份交付报告`}
+                      />
+                    ) : null}
+                  </span>
+                  <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
+                        {prio.label}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums">
+                        {formatWorkItemKey(item)}
+                      </span>
+                      {derived.needsYou ? (
+                        <StatusDot tone="warning" size={5} />
+                      ) : derived.exception === "blocked" || derived.exception === "failed" ? (
+                        <StatusDot tone="danger" size={5} />
+                      ) : null}
+                      <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {assigneeShort}
+                      </span>
+                    </span>
+                    {subTotal > 0 ? (
+                      <span
+                        data-testid={`col2-work-item-subcount-${item.id}`}
+                        className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                      >
+                        <StudioIcon name="git-branch" size="xs" aria-hidden />
+                        <span>
+                          {subDone}/{subTotal}
                         </span>
                       </span>
-                      {subTotal > 0 ? (
-                        <span
-                          data-testid={`col2-work-item-subcount-${item.id}`}
-                          className="inline-flex shrink-0 items-center gap-0.5 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]"
-                        >
-                          <StudioIcon name="git-branch" size="xs" aria-hidden />
-                          <span>
-                            {subDone}/{subTotal}
-                          </span>
-                        </span>
-                      ) : null}
-                    </span>
-                  </button>
-                );
-              })
-            );
-
-          if (group.key === "done") {
-            return (
-              <section key={group.key} data-testid="col2-work-group-done" className="flex flex-col gap-0.5">
-                <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
-                  <button
-                    type="button"
-                    aria-expanded={doneGroupOpen}
-                    onClick={() => setDoneGroupOpen((v) => !v)}
-                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-                  >
-                    <StudioIcon
-                      name={doneGroupOpen ? "chevron-down" : "chevron-right"}
-                      size="xs"
-                      className="shrink-0 text-[var(--faint-foreground)]"
-                    />
-                    <StudioIcon
-                      name="check-circle"
-                      size="xs"
-                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                      aria-hidden
-                    />
-                    <span className="truncate">{group.label}</span>
-                    <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
-                      {items.length}
-                    </span>
-                  </button>
-                </div>
-                {doneGroupOpen ? <div className="flex flex-col gap-0.5">{renderItems()}</div> : null}
-              </section>
-            );
-          }
-
-          return (
-            <MasterListGroup
-              key={group.key}
-              label={group.label}
-              count={items.length}
-              dotTone={group.dotTone}
-              defaultOpen={group.defaultOpen}
-              testId={`col2-work-group-${group.key}`}
-            >
-              {renderItems()}
-            </MasterListGroup>
+                    ) : null}
+                  </span>
+                </button>
+              );
+            })
           );
-        })}
-      </ContextualMasterListShell>
 
-      <BoardFilterPopover
-        open={filterPopoverOpen}
-        anchorRef={filterBtnRef}
-        onClose={() => setFilterPopoverOpen(false)}
-        boardView={boardView}
-        showWorkItemViews={true}
-        filterState={filterState}
-        counts={filterCounts}
-        memberOptions={memberFilterOptions}
-        phaseOptions={phaseOptions}
-        onSelectQuickFilter={(next) => {
-          if (safeProjectId) setBoardQuickFilterExact(safeProjectId, next);
-        }}
-        onSelectLifecycleFilter={(next) => {
-          if (safeProjectId) setBoardLifecycleFilter(safeProjectId, next);
-        }}
-        onSelectPriorityFilter={(next) => {
-          if (safeProjectId) setBoardPriorityFilter(safeProjectId, next);
-        }}
-        onSelectMemberFilter={(next) => {
-          if (safeProjectId) setBoardMemberFilter(safeProjectId, next);
-        }}
-        onSelectPhaseFilter={(next) => {
-          if (safeProjectId) setBoardPhaseFilter(safeProjectId, next);
-        }}
-        onToggleMilestoneOnly={(next) => {
-          if (safeProjectId) setBoardMilestoneOnly(safeProjectId, next);
-        }}
-        onToggleExpandLinkedTickets={(next) => {
-          if (safeProjectId) setBoardExpandLinkedTickets(safeProjectId, next);
-        }}
-        onUpdateGanttOptions={(patch) => {
-          if (safeProjectId) setBoardGanttOptions(safeProjectId, patch);
-        }}
-        onUpdateDependencyOptions={(patch) => {
-          if (safeProjectId) setBoardDependencyOptions(safeProjectId, patch);
-        }}
-        onClearAll={() => {
-          if (safeProjectId) clearAllBoardFilters(safeProjectId);
-        }}
-      />
-    </>
+        if (group.key === "completed") {
+          return (
+            <section
+              key={group.key}
+              data-testid="col2-work-group-completed"
+              className="flex flex-col gap-0.5"
+            >
+              <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
+                <button
+                  type="button"
+                  aria-expanded={doneGroupOpen}
+                  onClick={() => setDoneGroupOpen((v) => !v)}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
+                >
+                  <StudioIcon
+                    name={doneGroupOpen ? "chevron-down" : "chevron-right"}
+                    size="xs"
+                    className="shrink-0 text-[var(--faint-foreground)]"
+                  />
+                  <StudioIcon
+                    name="check-circle"
+                    size="xs"
+                    className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                    aria-hidden
+                  />
+                  <span className="truncate">{group.label}</span>
+                  <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
+                    {items.length}
+                  </span>
+                </button>
+              </div>
+              {doneGroupOpen ? <div className="flex flex-col gap-0.5">{renderItems()}</div> : null}
+            </section>
+          );
+        }
+
+        return (
+          <MasterListGroup
+            key={group.key}
+            label={group.label}
+            count={items.length}
+            dotTone={group.dotTone}
+            defaultOpen={group.defaultOpen}
+            testId={`col2-work-group-${group.key}`}
+          >
+            {renderItems()}
+          </MasterListGroup>
+        );
+      })}
+
+      {/* Bottom collapsible sections: 0 lost reports & D4 draft ExplorePlans */}
+      {(showUnlinkedSection || showDraftPlansSection) ? (
+        <div className="gs-hairline-t mt-2 flex flex-col gap-1 pt-2">
+          {showUnlinkedSection ? (
+            <section data-testid="col2-work-unlinked-reports" className="flex flex-col gap-0.5">
+              <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
+                <button
+                  type="button"
+                  aria-expanded={unlinkedOpen || statusFilter === "unlinked_reports"}
+                  onClick={() => setUnlinkedOpen((v) => !v)}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                >
+                  <StudioIcon
+                    name={
+                      unlinkedOpen || statusFilter === "unlinked_reports"
+                        ? "chevron-down"
+                        : "chevron-right"
+                    }
+                    size="xs"
+                    className="shrink-0 text-[var(--faint-foreground)]"
+                  />
+                  <span className="truncate">未关联任务报告</span>
+                  <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
+                    {filteredUnlinkedReports.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="col2-work-rollup-btn"
+                  onClick={() => {
+                    if (safeProjectId) v3?.openWorkRollup?.(safeProjectId);
+                  }}
+                  className="shrink-0 rounded-[5px] border-0 bg-transparent px-1.5 py-0.5 text-[11px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                >
+                  汇总
+                </button>
+              </div>
+              {unlinkedOpen || statusFilter === "unlinked_reports" ? (
+                <div className="flex flex-col gap-0.5">
+                  {filteredUnlinkedReports.length === 0 ? (
+                    <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground)]">
+                      暂无未关联任务报告
+                    </div>
+                  ) : (
+                    filteredUnlinkedReports.map((rep) => {
+                      const active = selectedStandaloneReportId === rep.taskId;
+                      return (
+                        <button
+                          key={rep.taskId}
+                          type="button"
+                          data-testid={`col2-work-unlinked-report-${rep.taskId}`}
+                          data-active={active ? "true" : "false"}
+                          onClick={() => v3?.openStandaloneReport?.(safeProjectId, rep.taskId)}
+                          className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                        >
+                          <span className="truncate text-[12px] leading-[17px]">
+                            {rep.title}
+                          </span>
+                          <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                            {rep.roleLabel || "交付报告"}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {showDraftPlansSection ? (
+            <section data-testid="col2-work-explore-plans" className="flex flex-col gap-0.5">
+              <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
+                <button
+                  type="button"
+                  aria-expanded={plansOpen}
+                  onClick={() => setPlansOpen((v) => !v)}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                >
+                  <StudioIcon
+                    name={plansOpen ? "chevron-down" : "chevron-right"}
+                    size="xs"
+                    className="shrink-0 text-[var(--faint-foreground)]"
+                  />
+                  <span className="truncate">方案草案</span>
+                  <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
+                    {filteredDraftPlans.length}
+                  </span>
+                </button>
+              </div>
+              {plansOpen ? (
+                <div className="flex flex-col gap-0.5">
+                  {filteredDraftPlans.map((plan) => (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      data-testid={`col2-work-explore-plan-${plan.id}`}
+                      onClick={() => v3?.openStandaloneCreativePlan?.(safeProjectId, plan.id)}
+                      className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                    >
+                      <span className="truncate text-[12px] leading-[17px]">
+                        {plan.title}
+                      </span>
+                      <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                        ExplorePlan · {plan.status}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      ) : null}
+    </ContextualMasterListShell>
   );
 }

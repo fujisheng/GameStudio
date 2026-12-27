@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { WorkItem, WorkItemDependency } from "@gamestudio/protocol";
+import {
+  deriveTaskLifecycleStage,
+  type WorkItem,
+  type WorkItemDependency,
+} from "@gamestudio/protocol";
 import {
   DependencyCycleError,
   computeCriticalPath,
@@ -89,7 +93,18 @@ export function BoardDependencyView({
     if (!blockedOnly) return active;
     const blockedIds = new Set<string>();
     for (const it of active) {
-      if (it.status === "blocked" || it.status === "needs_you" || it.status === "waiting") {
+      const derived = deriveTaskLifecycleStage({
+        status: it.status,
+        lifecycleStage: it.lifecycleStage,
+        actualStartAt: it.actualStartAt,
+        archivedAt: it.archivedAt,
+        needsYouPayload: it.needsYouPayload,
+        linkedTickets: it.linkedTickets,
+        hasPlan: it.hasPlan,
+        explorePlanIds: it.explorePlanIds,
+        reportCount: it.reportCount,
+      });
+      if (derived.exception === "blocked" || derived.exception === "failed" || derived.needsYou) {
         blockedIds.add(it.id);
       }
     }

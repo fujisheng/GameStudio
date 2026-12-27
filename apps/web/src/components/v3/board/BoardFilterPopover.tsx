@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type { GanttZoomLevel, WorkItemPriority } from "@gamestudio/protocol";
+import type { TaskLifecycleStage, WorkItemPriority } from "@gamestudio/protocol";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
 import type { BoardView } from "../../../lib/v3/workspace-state";
@@ -42,8 +42,9 @@ export interface BoardFilterPopoverProps {
   counts: BoardFilterCounts;
   memberOptions: ReadonlyArray<{ value: string; label: string }>;
   phaseOptions: ReadonlyArray<string>;
-  onSelectQuickFilter: (next: BoardSidebarQuickFilter) => void;
+  onSelectQuickFilter?: (next: BoardSidebarQuickFilter) => void;
   onSelectLifecycleFilter: (next: BoardLifecycleFilter) => void;
+  onSelectStageFilter?: (next: "all" | TaskLifecycleStage) => void;
   onSelectPriorityFilter: (next: "all" | WorkItemPriority) => void;
   onSelectMemberFilter: (next: string) => void;
   onSelectPhaseFilter: (next: string) => void;
@@ -66,34 +67,33 @@ export interface BoardFilterPopoverProps {
 const POPOVER_WIDTH = 312;
 const VIEWPORT_MARGIN = 8;
 
-const PRIORITY_OPTIONS: ReadonlyArray<{
-  value: "all" | WorkItemPriority;
-  label: string;
-  toneClass: string;
-}> = [
-  { value: "all", label: "全部", toneClass: "text-[var(--foreground,var(--gs-text-strong))]" },
-  { value: "p0", label: "P0", toneClass: "text-[var(--destructive,var(--gs-danger))]" },
-  { value: "p1", label: "P1", toneClass: "text-[var(--priority-high,var(--gs-warning))]" },
-  { value: "p2", label: "P2", toneClass: "text-[var(--muted-foreground,var(--gs-text-muted))]" },
-  { value: "p3", label: "P3", toneClass: "text-[var(--faint-foreground,var(--gs-text-subtle))]" },
+const PRIORITY_SELECT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "all", label: "全部优先级" },
+  { value: "p0", label: "P0 · 紧急" },
+  { value: "p1", label: "P1 · 高" },
+  { value: "p2", label: "P2 · 中" },
+  { value: "p3", label: "P3 · 低" },
 ];
 
-const GANTT_ZOOM_OPTIONS: ReadonlyArray<{ value: GanttZoomLevel; label: string }> = [
-  { value: "day", label: "日" },
-  { value: "week", label: "周" },
-  { value: "month", label: "月" },
+const STAGE_SELECT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "all", label: "全部阶段" },
+  { value: "backlog", label: "需求待办" },
+  { value: "planning", label: "方案设计" },
+  { value: "executing", label: "执行中" },
+  { value: "reviewing", label: "验收中" },
+  { value: "completed", label: "已完成" },
 ];
 
-const GANTT_GROUP_OPTIONS: ReadonlyArray<{ value: BoardGanttGroupMode; label: string }> = [
+const GANTT_GROUP_SELECT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "none", label: "不分组" },
   { value: "phase", label: "按阶段" },
   { value: "member", label: "按成员" },
 ];
 
 /**
- * UI v3 任务看板单筛选浮层（宽 312px）：
- * 零重边框胶囊墙，集中收纳快捷聚焦、生命周期状态、优先级、负责人、阶段、
- * 仅里程碑、展开底层工单，以及甘特/依赖专属视图选项。
+ * UI v8 任务看板单筛选浮层（宽 312px）：
+ * 移除重复的快捷聚焦芯片墙与甘特时间刻度按钮墙；集中收纳状态、生命周期阶段、
+ * 优先级、负责人、里程碑/阶段、仅里程碑、展开底层工单及视图选项。
  */
 export function BoardFilterPopover({
   open,
@@ -105,8 +105,8 @@ export function BoardFilterPopover({
   counts,
   memberOptions,
   phaseOptions,
-  onSelectQuickFilter,
   onSelectLifecycleFilter,
+  onSelectStageFilter,
   onSelectPriorityFilter,
   onSelectMemberFilter,
   onSelectPhaseFilter,
@@ -187,18 +187,6 @@ export function BoardFilterPopover({
 
   if (!open || typeof document === "undefined") return null;
 
-  const quickItems: ReadonlyArray<{
-    key: "all" | Exclude<BoardSidebarQuickFilter, "none">;
-    label: string;
-    count?: number;
-  }> = [
-    { key: "all", label: "全部" },
-    { key: "needs_you", label: "待我拍板", count: counts.needsYou },
-    { key: "running", label: "运行中", count: counts.running },
-    { key: "due_soon", label: "本周截止", count: counts.dueSoon },
-    { key: "unassigned", label: "未指派", count: counts.unassigned },
-  ];
-
   const lifecycleItems: ReadonlyArray<{
     key: BoardLifecycleFilter;
     label: string;
@@ -226,46 +214,8 @@ export function BoardFilterPopover({
       className="gs-v3-board-filter-popover gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(72vh,540px)] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
     >
       <div className="space-y-3">
-        {/* 快捷聚焦（5 态） */}
+        {/* 任务状态（生命周期 3 态） */}
         <section className="space-y-1.5">
-          <div className="text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            快捷聚焦
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {quickItems.map((item) => {
-              const isAll = item.key === "all";
-              const isActive = isAll
-                ? filterState.quickFilter === "none"
-                : filterState.quickFilter === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  data-testid={`board-quick-filter-${item.key}`}
-                  data-active={isActive ? "true" : "false"}
-                  aria-pressed={isActive}
-                  onClick={() => onSelectQuickFilter(item.key === "all" ? "none" : item.key)}
-                  className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium leading-4 transition-colors ${
-                    isActive
-                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                  }`}
-                >
-                  {isActive ? <StudioIcon name="check" size="xs" aria-hidden /> : null}
-                  <span>{item.label}</span>
-                  {typeof item.count === "number" ? (
-                    <span className="text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                      {item.count}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* 任务状态（生命周期） */}
-        <section className="gs-hairline-t space-y-1.5 pt-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
               任务状态
@@ -311,45 +261,43 @@ export function BoardFilterPopover({
           </div>
         </section>
 
-        {/* 优先级（无框等宽） */}
-        {showWorkItemViews ? (
-          <section className="gs-hairline-t space-y-1.5 pt-2.5">
-            <div className="text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              优先级
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {PRIORITY_OPTIONS.map((opt) => {
-                const isActive = filterState.priorityFilter === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    data-testid={`board-priority-option-${opt.value}`}
-                    data-active={isActive ? "true" : "false"}
-                    aria-pressed={isActive}
-                    onClick={() => onSelectPriorityFilter(opt.value)}
-                    className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-2 text-[12px] leading-4 transition-colors ${
-                      opt.value === "all" ? "font-medium" : "font-mono font-semibold"
-                    } ${
-                      isActive
-                        ? `bg-[var(--surface-selected,var(--gs-accent-soft))] ${opt.toneClass}`
-                        : `bg-transparent ${opt.toneClass} opacity-80 hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:opacity-100`
-                    }`}
-                  >
-                    {isActive && opt.value === "all" ? (
-                      <StudioIcon name="check" size="xs" aria-hidden />
-                    ) : null}
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        ) : null}
-
-        {/* 负责人 & 里程碑/阶段 */}
+        {/* 生命周期阶段 / 优先级 / 负责人 / 里程碑阶段 */}
         {showWorkItemViews ? (
           <section className="gs-hairline-t space-y-2 pt-2.5">
+            {onSelectStageFilter ? (
+              <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2">
+                <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  生命周期阶段
+                </span>
+                <div className="min-w-0">
+                  <StudioSelect
+                    testId="board-stage-filter"
+                    ariaLabel="按生命周期阶段筛选"
+                    value={filterState.stageFilter}
+                    onChange={(v) => onSelectStageFilter(v as "all" | TaskLifecycleStage)}
+                    options={[...STAGE_SELECT_OPTIONS]}
+                    size="sm"
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            ) : null}
+            <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2">
+              <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                优先级
+              </span>
+              <div className="min-w-0">
+                <StudioSelect
+                  testId="board-priority-filter"
+                  ariaLabel="按优先级筛选"
+                  value={filterState.priorityFilter}
+                  onChange={(v) => onSelectPriorityFilter(v as "all" | WorkItemPriority)}
+                  options={[...PRIORITY_SELECT_OPTIONS]}
+                  size="sm"
+                  className="w-full"
+                />
+              </div>
+            </div>
             <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2">
               <span className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 负责人
@@ -450,59 +398,22 @@ export function BoardFilterPopover({
 
               {boardView === "gantt" ? (
                 <div className="space-y-1.5 pt-1">
-                  <div className="flex items-center justify-between gap-2 px-1.5">
-                    <span className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      时间刻度
-                    </span>
-                    <div className="inline-flex items-center gap-0.5">
-                      {GANTT_ZOOM_OPTIONS.map((opt) => {
-                        const active = filterState.ganttZoom === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            data-testid={`gantt-filter-zoom-${opt.value}`}
-                            data-active={active ? "true" : "false"}
-                            aria-pressed={active}
-                            onClick={() => onUpdateGanttOptions({ ganttZoom: opt.value })}
-                            className={`h-6 rounded-[6px] px-2 text-[12px] font-medium leading-4 transition-colors ${
-                              active
-                                ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 px-1.5">
+                  <div className="grid grid-cols-[92px_minmax(0,1fr)] items-center gap-2 px-1.5">
                     <span className="text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                       分组方式
                     </span>
-                    <div className="inline-flex items-center gap-0.5">
-                      {GANTT_GROUP_OPTIONS.map((opt) => {
-                        const active = filterState.ganttGroupBy === opt.value;
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            data-testid={`gantt-filter-group-${opt.value}`}
-                            data-active={active ? "true" : "false"}
-                            aria-pressed={active}
-                            onClick={() => onUpdateGanttOptions({ ganttGroupBy: opt.value })}
-                            className={`h-6 rounded-[6px] px-2 text-[12px] font-medium leading-4 transition-colors ${
-                              active
-                                ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        );
-                      })}
+                    <div className="min-w-0">
+                      <StudioSelect
+                        testId="gantt-filter-group-select"
+                        ariaLabel="甘特图分组方式"
+                        value={filterState.ganttGroupBy}
+                        onChange={(v) =>
+                          onUpdateGanttOptions({ ganttGroupBy: v as BoardGanttGroupMode })
+                        }
+                        options={[...GANTT_GROUP_SELECT_OPTIONS]}
+                        size="sm"
+                        className="w-full"
+                      />
                     </div>
                   </div>
 
@@ -546,6 +457,7 @@ export function BoardFilterPopover({
             className={`h-6 rounded-[6px] px-2 text-[11px] font-medium leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] ${
               filterState.quickFilter === "none" &&
               filterState.lifecycleFilter === "all" &&
+              filterState.stageFilter === "all" &&
               filterState.priorityFilter === "all" &&
               filterState.memberFilter === "all" &&
               filterState.phaseFilter === "all" &&

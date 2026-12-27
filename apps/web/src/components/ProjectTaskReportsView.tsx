@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -50,10 +51,12 @@ import {
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
 import { useOptionalRightDockActions } from "../lib/right-dock";
-import {
-  ExplorePlanPanel,
-  type ExplorePlanExpandedTicketSummary,
-} from "./ExplorePlanPanel";
+import type { ExplorePlanExpandedTicketSummary } from "./ExplorePlanPanel";
+import { lazyWithRetry } from "../lib/lazy-with-retry";
+
+const LazyExplorePlanPanel = lazyWithRetry(() =>
+  import("./ExplorePlanPanel").then((m) => ({ default: m.ExplorePlanPanel })),
+);
 import {
   QuoteContextMenu,
   copyTextSafely,
@@ -89,7 +92,11 @@ import {
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { TaskReportTypedBody } from "./TaskReportTypedBody";
-import { TaskReportTypedEditor } from "./TaskReportTypedEditor";
+const LazyTaskReportTypedEditor = lazyWithRetry(() =>
+  import("./TaskReportTypedEditor").then((m) => ({
+    default: m.TaskReportTypedEditor,
+  })),
+);
 import { ReportsFilterPopover, type ReportsSortKey } from "./ReportsFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
@@ -2054,26 +2061,6 @@ export function ProjectTaskReportsView({
                 }}
               />
               <IconActionButton
-                testId="reports-header-edit-btn"
-                icon="edit"
-                label={editing ? "取消编辑" : "编辑报告"}
-                active={editing}
-                onClick={() => {
-                  if (editing) {
-                    setEditing(false);
-                    setSaveError(null);
-                  } else {
-                    handleStartEdit();
-                  }
-                }}
-              />
-              <IconActionButton
-                testId="reports-header-download-btn"
-                icon="download"
-                label="导出 Markdown"
-                onClick={handleExportMarkdown}
-              />
-              <IconActionButton
                 testId="task-report-annotations-toggle"
                 icon="annotate"
                 label={
@@ -3524,14 +3511,22 @@ export function ProjectTaskReportsView({
 
               {/* 编辑模式表单 vs 类型化只读版式 */}
               {editing ? (
-                <TaskReportTypedEditor
-                  key={activeReport.taskId}
-                  report={activeReport}
-                  saving={saving}
-                  saveError={saveError}
-                  onCancel={() => setEditing(false)}
-                  onSave={handleSaveTypedReport}
-                />
+                <Suspense
+                  fallback={
+                    <div className="py-6 text-center text-[12px] gs-text-muted">
+                      正在加载编辑器…
+                    </div>
+                  }
+                >
+                  <LazyTaskReportTypedEditor
+                    key={activeReport.taskId}
+                    report={activeReport}
+                    saving={saving}
+                    saveError={saveError}
+                    onCancel={() => setEditing(false)}
+                    onSave={handleSaveTypedReport}
+                  />
+                </Suspense>
               ) : (
                 <>
                   <TaskReportTypedBody
@@ -3669,8 +3664,15 @@ export function ProjectTaskReportsView({
           const linkedTickets = expandedTicketsByPlanId[activePlan.id] ?? [];
           return (
             <div data-testid="creative-report-fullpage-view" className="w-full min-w-0 gs-view-enter">
-              <ExplorePlanPanel
-                plan={activePlan}
+              <Suspense
+                fallback={
+                  <div className="py-8 text-center text-[12px] gs-text-muted">
+                    正在加载创意方案…
+                  </div>
+                }
+              >
+                <LazyExplorePlanPanel
+                  plan={activePlan}
                 projectId={projectId}
                 layout="fullpage"
                 busy={creativePlanBusy}
@@ -3782,7 +3784,8 @@ export function ProjectTaskReportsView({
                     setCreativePlanBusy(false);
                   }
                 }}
-              />
+                />
+              </Suspense>
             </div>
           );
         })()}

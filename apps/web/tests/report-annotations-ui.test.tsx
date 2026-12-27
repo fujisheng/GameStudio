@@ -694,7 +694,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     const checkbox1 = within(panel).getByLabelText("勾选批注 ann-1");
     await user.click(checkbox1);
 
-    await user.click(within(panel).getByTestId("annotation-split-multiple"));
+    await user.click(within(panel).getByTestId("annotation-split-strategy-select"));
+    await user.click(await screen.findByRole("option", { name: "拆分多个任务" }));
     await user.type(
       within(panel).getByTestId("annotation-convert-note-input"),
       "仅转第 2 条到调研工单。",
@@ -1052,7 +1053,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     const panel = within(leftDrawer).getByTestId("report-annotations-panel");
     expect(within(panel).queryByTestId("report-annotation-input")).toBeNull();
     expect(panel).toHaveTextContent("前 3 关出现卡手的概率需要仿真验证。");
-    await user.click(within(panel).getByTestId("annotation-split-single"));
+    await user.click(within(panel).getByTestId("annotation-split-strategy-select"));
+    await user.click(await screen.findByRole("option", { name: "合为 1 个任务" }));
     await user.click(within(panel).getByTestId("annotation-convert-submit-btn"));
 
     await waitFor(() => {

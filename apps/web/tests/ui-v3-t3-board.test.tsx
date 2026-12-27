@@ -407,7 +407,7 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
 
   it("renders single-row 48px PageHeader with QuietTabs, quiet progress, expandable search, FilterTrigger, ⋯ menu, short 新建 CTA, RightDockUtilityCluster, and ZERO second-row subbar", async () => {
     const user = userEvent.setup();
-    renderBoardHome();
+    renderBoardHome({ col2Open: false });
 
     await waitFor(() => {
       expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
@@ -417,17 +417,17 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     expect(header.className).toContain("gs-v2-page-header");
     expect(header.getAttribute("data-v2-page-header")).toBe("true");
 
-    // QuietTabs underline 5 views
+    // QuietTabs underline 4 views (default kanban)
     const switcher = within(header).getByTestId("desktop-board-view-switcher");
     expect(switcher.getAttribute("data-variant")).toBe("underline");
-    for (const key of ["overview", "kanban", "list", "gantt", "dependency"]) {
+    expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
+    for (const key of ["kanban", "list", "gantt", "dependency"]) {
       expect(within(switcher).getByTestId(`board-view-switcher-${key}`)).toBeTruthy();
     }
 
-    // Quiet progress text (5 work items + 1 unlinked running job = 6 total, 1 done)
+    // Quiet progress text (5 work items, 1 done)
     const progress = within(header).getByTestId("board-header-progress");
-    expect(progress.textContent).toContain("1/6");
-    expect(progress.textContent).toContain("17%");
+    expect(progress.textContent).toContain("1/5");
     const activeWorkersToggle = within(header).getByTestId("kanban-active-workers-toggle");
     await user.click(activeWorkersToggle);
     expect(await screen.findByTestId("kanban-active-workers-panel")).toBeTruthy();
@@ -587,22 +587,22 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     await user.click(filterTrigger);
     const popover = await screen.findByTestId("board-filter-popover");
 
-    // Quick filters (5 states)
-    for (const key of ["all", "needs_you", "running", "due_soon", "unassigned"]) {
-      expect(within(popover).getByTestId(`board-quick-filter-${key}`)).toBeTruthy();
-    }
+    // Stage dropdown (replacing duplicated focus wall per #37)
+    expect(within(popover).getByTestId("board-stage-filter")).toBeTruthy();
     // Lifecycle states (3 states)
     for (const key of ["all", "active", "stale"]) {
       expect(within(popover).getByTestId(`kanban-filter-${key}`)).toBeTruthy();
     }
 
-    // Priority filter P0
-    await user.click(within(popover).getByTestId("board-priority-option-p0"));
+    // Priority filter P0 (StudioSelect)
+    await user.click(within(popover).getByTestId("board-priority-filter"));
+    await user.click(await screen.findByRole("option", { name: "P0 · 紧急" }));
     expect(screen.getByTestId("kanban-work-item-card-wi-p0")).toBeTruthy();
     expect(screen.queryByTestId("kanban-work-item-card-wi-p1")).toBeNull();
 
     // Milestone-only filter
-    await user.click(within(popover).getByTestId("board-priority-option-all"));
+    await user.click(within(popover).getByTestId("board-priority-filter"));
+    await user.click(await screen.findByRole("option", { name: "全部优先级" }));
     await user.click(within(popover).getByTestId("board-filter-milestone-only"));
     expect(screen.getByTestId("kanban-work-item-card-wi-ms")).toBeTruthy();
     expect(screen.queryByTestId("kanban-work-item-card-wi-p0")).toBeNull();
@@ -613,13 +613,13 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     expect(screen.getByTestId("kanban-work-item-card-wi-p1")).toBeTruthy();
     expect(filterTrigger.getAttribute("data-active")).toBe("false");
 
-    // View-specific options appear in gantt & dependency views (re-open popover after outside tab click)
+    // View-specific options appear in gantt & dependency views (zoom deduplicated per #37)
     await user.click(screen.getByTestId("board-view-switcher-gantt"));
     await waitFor(() => expect(screen.getByTestId("board-gantt-view")).toBeTruthy());
     await user.click(screen.getByTestId("board-header-filter-trigger"));
     const ganttPopover = await screen.findByTestId("board-filter-popover");
-    expect(within(ganttPopover).getByTestId("gantt-filter-zoom-day")).toBeTruthy();
-    expect(within(ganttPopover).getByTestId("gantt-filter-group-phase")).toBeTruthy();
+    expect(within(ganttPopover).queryByTestId("gantt-filter-zoom-day")).toBeNull();
+    expect(within(ganttPopover).getByTestId("gantt-filter-group-select")).toBeTruthy();
 
     await user.click(screen.getByTestId("board-view-switcher-dependency"));
     await waitFor(() => expect(screen.getByTestId("board-dependency-view")).toBeTruthy());

@@ -4201,10 +4201,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(headerProgress).toHaveTextContent("2/7");
     expect(headerProgress).toHaveTextContent("29%");
 
-    const colQueued = within(kanban).getByTestId("kanban-column-planned");
-    const colRunning = within(kanban).getByTestId("kanban-column-in_progress");
-    const colNeedsYou = within(kanban).getByTestId("kanban-column-needs_you");
-    const colDone = within(kanban).getByTestId("kanban-column-done");
+    const colQueued = within(kanban).getByTestId("kanban-column-backlog");
+    const colRunning = within(kanban).getByTestId("kanban-column-executing");
+    const colDone = within(kanban).getByTestId("kanban-column-completed");
 
     expect(
       within(colQueued).getByTestId("kanban-job-card-job-queue"),
@@ -4216,10 +4215,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
       within(colRunning).getByTestId("kanban-dag-card-t-client"),
     ).toBeInTheDocument();
     expect(
-      within(colNeedsYou).getByTestId("kanban-job-card-job-attn"),
+      within(colRunning).getByTestId("kanban-job-card-job-attn"),
     ).toBeInTheDocument();
+    const colReviewing = within(kanban).getByTestId("kanban-column-reviewing");
     expect(
-      within(colNeedsYou).getByTestId("kanban-dag-card-t-ui"),
+      within(colReviewing).getByTestId("kanban-dag-card-t-ui"),
     ).toBeInTheDocument();
     expect(
       within(colDone).getByTestId("kanban-job-card-job-done"),
@@ -4571,10 +4571,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("project-view-tab-board"));
     await user.click(await screen.findByTestId("board-view-switcher-kanban"));
     const kanban = await screen.findByTestId("project-task-kanban-board");
-    const attentionCol = within(kanban).getByTestId("kanban-column-waiting_blocked");
+    const attentionCol = within(kanban).getByTestId("kanban-column-executing");
+    const backlogCol = within(kanban).getByTestId("kanban-column-backlog");
     expect(within(attentionCol).getByTestId("kanban-job-card-job-fail-1")).toBeInTheDocument();
-    expect(within(attentionCol).getByTestId("kanban-job-card-job-blocked-2")).toBeInTheDocument();
-    expect(within(attentionCol).getByText("前置任务未通过，等待恢复后自动续跑")).toBeInTheDocument();
+    expect(within(backlogCol).getByTestId("kanban-job-card-job-blocked-2")).toBeInTheDocument();
+    expect(within(backlogCol).getByText("前置任务未通过，等待恢复后自动续跑")).toBeInTheDocument();
 
     // Open drawer report view -> inspect gate report card + 3 recovery buttons
     await user.click(within(attentionCol).getByTestId("kanban-job-card-job-fail-1"));
@@ -5764,7 +5765,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
-      expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+      expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
       const projectHeader = await screen.findByTestId("mobile-project-header");
       expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
 
