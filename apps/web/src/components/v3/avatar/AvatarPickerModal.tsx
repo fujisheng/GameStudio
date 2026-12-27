@@ -326,27 +326,29 @@ export function AvatarPickerModal({
                   title={`${preset.name} · ${preset.roleLabel}`}
                   disabled={busy}
                   onClick={() => handleSelectPreset(preset)}
-                  className={`flex h-[74px] w-full flex-col items-center justify-center gap-1 overflow-hidden rounded-[8px] border-0 px-1 transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`flex h-[74px] w-full flex-col items-stretch justify-center gap-1 overflow-hidden rounded-[8px] border-0 px-1 transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                     isSelected
                       ? "bg-[var(--surface-selected,var(--gs-surface-hover))] ring-1 ring-inset ring-[var(--brand,var(--gs-accent))]"
                       : "bg-[var(--muted-fill,var(--gs-surface-elevated))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   }`}
                 >
-                  <PresetAvatar
-                    presetId={preset.id}
-                    kind={subjectKind}
-                    size={42}
-                    active={isSelected}
-                    alt={preset.name}
-                  />
-                  <span
-                    className={`max-w-full truncate text-[11px] leading-none ${
-                      isSelected
-                        ? "font-semibold text-[var(--foreground,var(--gs-text))]"
-                        : "font-normal text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                    }`}
-                  >
-                    {preset.name}
+                  <span className="flex w-full flex-col items-center justify-center gap-1 overflow-hidden">
+                    <PresetAvatar
+                      presetId={preset.id}
+                      kind={subjectKind}
+                      size={42}
+                      active={isSelected}
+                      alt={preset.name}
+                    />
+                    <span
+                      className={`max-w-full truncate text-[11px] leading-none ${
+                        isSelected
+                          ? "font-semibold text-[var(--foreground,var(--gs-text))]"
+                          : "font-normal text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                      }`}
+                    >
+                      {preset.name}
+                    </span>
                   </span>
                 </button>
               );

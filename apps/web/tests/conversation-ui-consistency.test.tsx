@@ -805,9 +805,13 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
     expect(
       assistantMsg.querySelector(".gs-card"),
     ).toBeNull();
-    expect(
-      assistantMsg.querySelector('svg[data-studio-icon="bot"]'),
-    ).toBeTruthy();
+    const assistantAvatar = assistantMsg.querySelector(
+      '[data-chat-stream-avatar="true"]',
+    );
+    expect(assistantAvatar).toBeTruthy();
+    expect(assistantAvatar).toHaveClass("gs-chat-stream-avatar");
+    expect(assistantAvatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(assistantAvatar?.querySelector("img")).not.toBeNull();
 
     // 系统守卫/错误使用平铺淡底提醒卡（移除 gs-editorial-card 左竖条）
     const systemMsg = screen.getByTestId("global-msg-g-sys-1");
