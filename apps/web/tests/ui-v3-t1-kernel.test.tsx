@@ -1309,8 +1309,15 @@ describe("v8 Wave 2A · Wave 2B thin state contract (tasks/board split & all-pro
     expect(openProjectView).toHaveBeenCalledWith(PROJECT_1.id, "board", {
       navigationMode: "drill",
     });
+    // R2: enterProjectTasks stays inline in All Projects scope until explicit switcher exit
+    expect(captured.isAllProjectsScope).toBe(true);
 
     // 6. selectAllProjectsScope preserves comm and team domains too
+    act(() => {
+      captured.selectSingleProjectScope(PROJECT_1.id);
+    });
+    sync();
+    expect(captured.isAllProjectsScope).toBe(false);
     act(() => {
       captured.setActiveDomain("comm", { projectId: PROJECT_1.id });
     });

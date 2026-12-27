@@ -97,6 +97,12 @@ export const R1_POLISH_DOM_GATE_IDS = Object.freeze([
   "chat:40px-avatar-bot-badge-right-expand",
 ]);
 
+export const R2_POLISH_DOM_GATE_IDS = Object.freeze([
+  "avatar:all-circular-frame",
+  "popover:account-menu-above-trigger",
+  "scope:all-projects-inline-stay-global",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -2645,6 +2651,11 @@ async function pageAudit(cfg) {
       inbox: null,
       chat: null,
     },
+    r2: {
+      avatars: null,
+      accountPopover: null,
+      allProjectsScope: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3567,6 +3578,112 @@ async function pageAudit(cfg) {
     out.r1.chat = { present: false };
   }
 
+  // ---- Trial Polish R2 DOM audits (3 conditional gates) ----
+  const r2AvatarEls = Array.from(document.querySelectorAll("[data-avatar-kind]")).filter(visible);
+  if (r2AvatarEls.length > 0) {
+    const badShapes = [];
+    const badRadii = [];
+    const badFrames = [];
+    for (const av of r2AvatarEls) {
+      const shape = av.getAttribute("data-avatar-shape") || "";
+      if (shape !== "circle") {
+        badShapes.push(`${shape || "missing"} @ ${describe(av)}`);
+      }
+      const ar = av.getBoundingClientRect();
+      const minSide = Math.min(ar.width, ar.height);
+      if (minSide > 0) {
+        const rawRad = getComputedStyle(av).borderTopLeftRadius || "0";
+        const radPx = rawRad.includes("%")
+          ? (parseFloat(rawRad) / 100) * minSide
+          : parseFloat(rawRad);
+        if (!Number.isFinite(radPx) || radPx < minSide * 0.45) {
+          badRadii.push(`${rawRad}(min=${minSide.toFixed(1)}) @ ${describe(av)}`);
+        }
+      }
+      if (av.querySelectorAll("rect[data-avatar-frame]").length > 0) {
+        badFrames.push(describe(av));
+      }
+    }
+    out.r2.avatars = {
+      present: true,
+      count: r2AvatarEls.length,
+      badShapes,
+      badRadii,
+      badFrames,
+    };
+  } else {
+    out.r2.avatars = { present: false };
+  }
+
+  const r2TriggerEl = firstVisible('[data-testid="account-menu-trigger"]').el;
+  const r2PopoverEl = firstVisible('[data-testid="account-menu-popover"]').el;
+  if (r2TriggerEl && r2PopoverEl) {
+    const tr = r2TriggerEl.getBoundingClientRect();
+    const pr = r2PopoverEl.getBoundingClientRect();
+    const placement = r2PopoverEl.getAttribute("data-popover-placement") || "";
+    const gapPx = tr.top - pr.bottom;
+    const expectedLeft = Math.max(8, Math.min(tr.left, window.innerWidth - pr.width - 8));
+    const leftDeltaPx = Math.abs(pr.left - expectedLeft);
+    const inViewport =
+      pr.left >= -1 &&
+      pr.top >= -1 &&
+      pr.right <= window.innerWidth + 1 &&
+      pr.bottom <= window.innerHeight + 1;
+    out.r2.accountPopover = {
+      present: true,
+      placement,
+      gapPx,
+      leftDeltaPx,
+      inViewport,
+    };
+  } else {
+    out.r2.accountPopover = { present: false };
+  }
+
+  const r2SwitcherEl = firstVisible('[data-testid="project-switcher-trigger"]').el;
+  const r2GlobalSurfaceEl = firstVisible(
+    '[data-testid="col2-global-comm-panel"], [data-testid="col2-global-tasks-panel"], [data-testid="col2-global-docs-panel"], [data-testid="col2-global-preview-panel"], [data-testid="all-projects-comm-view"], [data-testid="all-projects-preview-stage"], [data-testid="all-projects-preview-view"], [data-testid="global-board-mode-switcher"]',
+  ).el;
+  if (r2SwitcherEl && r2GlobalSurfaceEl) {
+    const scopeBefore = r2SwitcherEl.getAttribute("data-scope") || "";
+    let scopeAfter = scopeBefore;
+    const r2ProbeBtn = firstVisible("[data-r2-inline-trigger]").el;
+    if (r2ProbeBtn) {
+      r2ProbeBtn.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        }),
+      );
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      scopeAfter = r2SwitcherEl.getAttribute("data-scope") || "";
+    }
+    const leakedSinglePanels = Array.from(
+      document.querySelectorAll(
+        '[data-testid="col2-chat-panel"], [data-testid="col2-work-panel"], [data-testid="col2-docs-panel"], [data-testid="col2-preview-panel"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const legacyScopeControls = Array.from(
+      document.querySelectorAll(
+        '[data-testid="v1-nav-all-projects"], [data-testid="inbox-scope-project"], [data-testid="inbox-scope-all"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    out.r2.allProjectsScope = {
+      present: true,
+      scopeBefore,
+      scopeAfter,
+      leakedSinglePanels,
+      legacyScopeControls,
+    };
+  } else {
+    out.r2.allProjectsScope = { present: false };
+  }
+
   // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
@@ -4463,6 +4580,68 @@ export function evaluateAudit(
     );
   }
 
+  // ---- Trial Polish R2 conditional DOM gates ----
+  const r2 = audit.r2 ?? {};
+
+  if (!r2.avatars?.present) {
+    push("avatar:all-circular-frame", "SKIP", "no [data-avatar-kind] avatars visible");
+  } else {
+    const ra = r2.avatars;
+    const issues = [];
+    if ((ra.badShapes ?? []).length > 0) issues.push(`shapes=[${ra.badShapes.slice(0, 3).join(", ")}]`);
+    if ((ra.badRadii ?? []).length > 0) issues.push(`radii=[${ra.badRadii.slice(0, 3).join(", ")}]`);
+    if ((ra.badFrames ?? []).length > 0) issues.push(`rectFrames=[${ra.badFrames.slice(0, 3).join(", ")}]`);
+    push(
+      "avatar:all-circular-frame",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `${ra.count} avatars circular (rounded-full, 0 rect frames)` : issues.join(" | "),
+    );
+  }
+
+  if (!r2.accountPopover?.present) {
+    push("popover:account-menu-above-trigger", "SKIP", "account-menu-popover not open");
+  } else {
+    const rp = r2.accountPopover;
+    const issues = [];
+    if (rp.placement !== "top-start") issues.push(`placement=${rp.placement || "missing"} (expect top-start)`);
+    if (!(typeof rp.gapPx === "number" && rp.gapPx >= -1 && rp.gapPx <= 24)) {
+      issues.push(`gapPx=${typeof rp.gapPx === "number" ? rp.gapPx.toFixed(1) : "n/a"} (expect -1..24)`);
+    }
+    if (!(typeof rp.leftDeltaPx === "number" && rp.leftDeltaPx <= 16)) {
+      issues.push(`leftDeltaPx=${typeof rp.leftDeltaPx === "number" ? rp.leftDeltaPx.toFixed(1) : "n/a"} (expect <=16)`);
+    }
+    if (!rp.inViewport) issues.push("popover clipped outside viewport");
+    push(
+      "popover:account-menu-above-trigger",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? `top-start gap=${rp.gapPx.toFixed(1)}px leftDelta=${rp.leftDeltaPx.toFixed(1)}px inViewport=true`
+        : issues.join(" | "),
+    );
+  }
+
+  if (!r2.allProjectsScope?.present) {
+    push("scope:all-projects-inline-stay-global", "SKIP", "global all-projects surface not visible");
+  } else {
+    const rs = r2.allProjectsScope;
+    const issues = [];
+    if (rs.scopeBefore !== "all") issues.push(`scopeBefore=${rs.scopeBefore || "missing"} (expect all)`);
+    if (rs.scopeAfter !== "all") issues.push(`scopeAfter=${rs.scopeAfter || "missing"} (expect all)`);
+    if ((rs.leakedSinglePanels ?? []).length > 0) {
+      issues.push(`leakedSinglePanels=[${rs.leakedSinglePanels.slice(0, 3).join(", ")}]`);
+    }
+    if ((rs.legacyScopeControls ?? []).length > 0) {
+      issues.push(`legacyScopeControls=[${rs.legacyScopeControls.slice(0, 3).join(", ")}]`);
+    }
+    push(
+      "scope:all-projects-inline-stay-global",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? "data-scope stayed 'all' inline with 0 leaked single-project panels"
+        : issues.join(" | "),
+    );
+  }
+
   return checks;
 }
 
@@ -4965,6 +5144,109 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r2-")) {
+    const isBadR2 = variant === "r2-bad-desktop";
+    const r2Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-row-btn{width:100%;border:0;border-radius:8px;background:transparent;color:var(--foreground);font-family:inherit;font-size:13px;line-height:1.4;padding:8px;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
+.gs-av{width:40px;height:40px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:${isBadR2 ? "8px" : "9999px"};background:var(--muted-fill)}
+.gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill)}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-popover{position:fixed;left:${isBadR2 ? "60px" : "8px"};bottom:${isBadR2 ? "12px" : "56px"};width:256px;height:180px;border-radius:12px;background:var(--surface-raised);padding:8px;z-index:75;font-size:12px;color:var(--foreground)}
+.gs-leaked{display:none;padding:6px;border-radius:8px;background:var(--surface)}
+`;
+    const rIcon = (label, active, badge, tid, extra = "") =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""}${extra} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const r2Script = `<script>
+(function(){
+  var launcher = document.querySelector('[data-testid="header-tool-launcher"]');
+  var layer = document.getElementById('tool-menu-layer');
+  if (launcher && layer) {
+    var open = false;
+    launcher.addEventListener('click', function(){
+      open = !open;
+      layer.innerHTML = open ? '<div role="menu" data-testid="tool-launcher-menu" style="position:fixed;top:52px;right:12px;background:var(--surface-raised);padding:6px;border-radius:10px"><button type="button" role="menuitem">运行中控台</button></div>' : '';
+    });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && open) { open = false; layer.innerHTML = ''; } });
+  }
+  var rowBtn = document.querySelector('[data-r2-inline-trigger]');
+  var sw = document.querySelector('[data-testid="project-switcher-trigger"]');
+  var stage = document.querySelector('[data-testid="all-projects-comm-view"]');
+  var leaked = document.querySelector('[data-testid="col2-chat-panel"]');
+  if (rowBtn && sw && stage) {
+    rowBtn.addEventListener('click', function(){
+      if (${isBadR2 ? "true" : "false"}) {
+        sw.setAttribute('data-scope', 'project');
+        if (leaked) leaked.style.display = 'block';
+      } else {
+        stage.textContent = '全局态原地已打开 · 项目主管';
+      }
+    });
+  }
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r2 self-test ${variant}</title><style>${r2Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
+      ${rIcon("展开文字轨", false, "", "rail-expand-toggle")}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", true, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", false, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      <div class="gs-popover" data-testid="account-menu-popover"${isBadR2 ? "" : ' data-popover-placement="top-start"'} role="menu" aria-label="账户与设置菜单">账户与设置菜单</div>
+      <button type="button" class="gs-rail-btn" data-testid="account-menu-trigger" aria-label="账户与设置">
+        <span class="gs-av-sm" data-avatar-kind="preset" data-avatar-shape="circle"><svg width="28" height="28" viewBox="0 0 40 40"><circle data-avatar-frame="human" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></span>
+      </button>
+    </div>
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div data-testid="col2-global-comm-panel">
+      <button type="button" class="gs-row-btn" data-r2-inline-trigger="true">
+        <span class="gs-av" data-avatar-kind="bot" data-avatar-shape="${isBadR2 ? "rounded-square" : "circle"}"><svg width="40" height="40" viewBox="0 0 40 40">${isBadR2 ? '<rect data-avatar-frame="bot" x="0.5" y="0.5" width="39" height="39" rx="10" fill="none" stroke="currentColor" stroke-width="1"/>' : '<circle data-avatar-frame="bot" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/>'}</svg></span>
+        <span>星际幸存者</span>
+      </button>
+      <div class="gs-leaked" data-testid="col2-chat-panel">泄漏的单项目面板</div>
+    </div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
+      <span>全部项目 · 会话</span>
+      <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+    <div style="padding:16px" data-testid="all-projects-comm-view">全局态会话视图</div>
+  </main>
+</div>
+<div id="tool-menu-layer"></div>
+${r2Script}
+</body></html>`;
+  }
   if (variant.startsWith("r1-")) {
     const isBadR1 = variant === "r1-bad-desktop";
     const r1Css = `
@@ -4991,7 +5273,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 .gs-col-card{width:240px;border-radius:12px;padding:10px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
 .gs-chat-row{position:relative;display:flex;align-items:center;gap:8px;padding:6px;border-radius:8px;background:var(--surface)}
 .gs-av-wrap{position:relative;display:inline-flex;flex:none}
-.gs-av{width:${isBadR1 ? "28px" : "40px"};height:${isBadR1 ? "28px" : "40px"};border-radius:8px;background:var(--muted-fill);display:inline-flex;align-items:center;justify-content:center;font-size:12px}
+.gs-av{width:${isBadR1 ? "28px" : "40px"};height:${isBadR1 ? "28px" : "40px"};border-radius:${isBadR1 ? "8px" : "9999px"};background:var(--muted-fill);display:inline-flex;align-items:center;justify-content:center;font-size:12px}
 .gs-bot-badge{position:absolute;left:-5px;bottom:-4px;width:16px;height:16px;border-radius:9999px;background:var(--surface-raised);display:inline-flex;align-items:center;justify-content:center}
 .gs-comm-row-expand{width:22px;height:22px;border:0;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center;opacity:${isBadR1 ? "1" : "0"}}
 `;
@@ -5054,7 +5336,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
         <div class="gs-chat-row" data-testid="comm-member-row-m1">
           ${isBadR1 ? `<button type="button" class="gs-comm-row-expand" data-testid="comm-member-expand-m1" aria-label="展开"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor"/></svg></button>` : ""}
           <span class="gs-av-wrap">
-            <span class="gs-av" data-avatar-kind="bot">B</span>
+            <span class="gs-av" data-avatar-kind="bot" data-avatar-shape="${isBadR1 ? "rounded-square" : "circle"}">B</span>
             ${isBadR1 ? "" : `<span class="gs-bot-badge" data-avatar-identity-badge="bot"></span>`}
           </span>
           <span style="flex:1;min-width:0">程序</span>
@@ -5516,7 +5798,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -5573,10 +5855,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -5607,7 +5889,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -5718,7 +6000,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -5770,6 +6052,32 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "geometry:legacy-chrome-absent",
           ...R1_POLISH_DOM_GATE_IDS,
         ],
+      },
+      {
+        id: "selftest-r2-good-desktop",
+        variant: "r2-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "geometry:legacy-chrome-absent",
+          "rail:minimal-top-collapse-single-avatar",
+          ...R2_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r2-bad-desktop",
+        variant: "r2-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [...R2_POLISH_DOM_GATE_IDS],
       },
     ];
     for (const c of cases) {

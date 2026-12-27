@@ -92,7 +92,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 | 分区 | 项 / 域 | `StudioIcon` 键名（Lucide） | 快捷键（Mac / Win） | 点击行为与徽标规则 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zone A (3)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（切换严格保持当前域，数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
+| **Zone A (3)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（基于统一 **`WorkspaceScope`** 在全部 7 域［桌面 + 移动］原地交互保持 `data-scope="all"` 不跳单项目，仅左上切换器显式选项目才退出全局态；数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
 | **Zone A** | 展开/收起图标轨（`rail-expand-toggle`） | `panel-left-open` / `panel-left-close` | `⌘⇧\` / `Ctrl+Shift+\` | 置于顶部切换器旁/下方，在 `52px` 纯图标轨与 `180px` 紧凑文字轨间切换；`1280×800` 下零垂直溢出。 |
 | **Zone A** | 全局搜索与命令 | `search` (`Search`) | `⌘K` / `Ctrl+K` | 打开 `CommandPalette`（无常驻激活底、无圆点）。 |
 | **Zone B (严格 7)** | 1. 收件箱 | `inbox` (`Inbox`) | `⌘1` / `Ctrl+1` | **全站唯一数字角标 `v1-nav-inbox-badge`**（实时同步未读数，含 `待我拍板` / `已完成交付` / `异常提醒`，0 时隐藏）；零 `推进中`、零空分类、零内部项目筛选。 |
@@ -102,7 +102,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 | **Zone B** | 5. 文档 | `book-open` (`BookOpen`) | `⌘5` / `Ctrl+5` | 纯化长期资产（单搜索框 + 顶栏排序图标、全部分组含 `核心三账本` 默认折叠仅展开激活项分组、隐藏 0 文档桶、**零任务报告**）。 |
 | **Zone B** | 6. 团队与治理 | `users` (`Users`) | `⌘6` / `Ctrl+6` | 组织/能力/项目内就地配置与跨项目治理（下拉筛选收敛）；待审提案仅亮 `6px` `--warning` 圆点。 |
 | **Zone B** | 7. 游戏预览 | `gamepad` (`Gamepad2`) | `⌘7` / `Ctrl+7` | **严格只切 Col 2 + Col 3（`C1` 零双高亮）**；Col 2 仅保留 `验收截图` 与 `构建报告`（运行时/视口控制归口 Col 3 顶栏）；推流中仅亮 `6px` `--success` 圆点。 |
-| **Zone C (1, `mt-auto`)** | Owner 头像菜单（`account-menu-trigger`） | `28×28` 正圆 `h01..h12` | — | **底部唯一控件**：弹出 Codex 风格 `account-menu-popover`（内含 **设置 `⌘,` / `Ctrl+,`**、`SubscriptionQuotaEntry` 额度脉搏、明暗主题快速切换、账户安全、重建重启与退出登录）。**已移除旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 及底部折叠钮**（内置浏览器与执行轨迹由 Col 3 页眉工具簇 `[🌐][▶][+][◫]` 承接）。 |
+| **Zone C (1, `mt-auto`)** | Owner 头像菜单（`account-menu-trigger`） | `28×28` 正圆 `h01..h12` | — | **底部唯一控件**：弹出 Codex 风格 `account-menu-popover`（**`data-popover-placement="top-start"`，紧贴触发器正上方左对齐弹出、`8px` 间距、视口夹紧 `maxHeight`、零遮挡触发器**；内含 **设置 `⌘,` / `Ctrl+,`**、`SubscriptionQuotaEntry` 额度脉搏、明暗主题快速切换、账户安全、重建重启与退出登录）。**已移除旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 及底部折叠钮**（内置浏览器与执行轨迹由 Col 3 页眉工具簇 `[🌐][▶][+][◫]` 承接）。 |
 
 > Zone A / B / C 间使用居中的 `24px` 宽 `0.5px` `--sidebar-border` 横细线分隔；绝无双数字角标与未激活强彩图标。
 
@@ -121,6 +121,8 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 ### 2.3 统一 Col 2 四槽式模板与 8 大核心域规范
 
 所有 8 大域共用 `ContextualMasterListShell`：**Slot 1 `44px` 标题头**（域标题 + 纯文字计数 + `2–3` 枚 `28×28` L1 无框图标）→ **Slot 2 `32px` `/` 单行内凹搜索** → **Slot 3 `28px` 无框纯文字筛选/排序行**（`.gs-hairline-b`）→ **Slot 4 分组滚动列表**（激活项**仅** `--surface-selected` 整面柔底 + 字重 `600`，零左竖条）。
+
+> **统一 `WorkspaceScope` 原地全局作用域（R2 精修）**：全站 7 大核心域（收件箱 / 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）在桌面与移动端统一消费 `WorkspaceScope = { kind: "all" } | { kind: "project"; projectId: string }`；「全部项目」模式下点击项目行、成员、任务、卡片、文档或预览产物均原地复用 Col 3 画布并保持 `data-scope="all"` 不跳单项目，仅用户在左上项目切换器显式选择单项目时才退出全局作用域。
 
 1. **收件箱（`inbox` · Inbox Zero R1 精修）**：**彻底移除「推进中 / working」与「稍后 / waiting」旧分组**，仅呈现非空的 **`待我拍板 / 确认`**、**`已完成交付`**、**`异常与失败提醒`**（**零空分类头**），作用域由左上项目切换器统一驱动；标为已读/全部标为已读立即移出并实时扣减左轨角标（`2.5s` 可撤销 Toast），筛选下拉提供 **`已读历史`**。Col 3 通过懒加载 `InboxInlineReportPane` 与 `InboxInlineDecisionPane` **原地完整渲染交付报告与决策上下文**（右侧粘性栏首屏直达门禁/改动文件/方案单选卡与回复提交）。
 2. **会话（`message` · Orca 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。
@@ -227,7 +229,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **10 级整数字号阶梯（零半像素、零 `<11px`）**：`.gs-type-micro`（`11px/15px`）· `.gs-type-caption`（`12px/16px`）· `.gs-type-label`（`13px/18px`）· `.gs-type-body`（`14px/20px`）· `.gs-type-body-lg`（`15px/22px`）· `.gs-type-title-sm`（`16px/24px`）· `.gs-type-title`（`18px/28px`, `-0.01em`）· `.gs-type-title-lg`（`20px/28px`, `-0.015em`）· `.gs-type-display-sm`（`24px/32px`, `-0.02em`）· `.gs-type-display`（`36px/40px`, `-0.025em`）。
 - **CJK 排版细节**：`font-synthesis: style`、`text-autospace: ideograph-alpha ideograph-numeric`；亮色 `-webkit-font-smoothing: auto`，暗色 `-webkit-font-smoothing: antialiased`。
 - **字体与图标**：界面/对话默认 `Geist`、代码默认 `JetBrains Mono`（38 款离线自托管 SIL OFL 字体 + OS 字体枚举）；动态数字 `tabular-nums`；图标统一 `24×24` `viewBox`、`StudioIcon` 注册表。
-- **24 款几何预设头像**：12 款 Bot **`b01..b12`**（圆角方形）+ 12 款人类 **`h01..h12`**（正圆形），旧 ID 无损映射；6 套低饱和底色（`slate/stone/sage/sand/dusk/iron`）由 `--gs-avatar-{tone}-{bg|fg|mid}` 供给；`AvatarPickerModal` 支持预设、底色、上传（`png/jpeg/webp ≤2MB`）与重置。
+- **24 款几何预设头像**：12 款 Bot **`b01..b12`** + 12 款人类 **`h01..h12`** **统一采用正圆形**（`rounded-full`、`data-avatar-shape="circle"`、`<circle data-avatar-frame>`；`#` 群聊徽标保持圆角方形），旧 ID 无损映射；6 套低饱和底色（`slate/stone/sage/sand/dusk/iron`）由 `--gs-avatar-{tone}-{bg|fg|mid}` 供给；`AvatarPickerModal` 支持预设、底色、上传（`png/jpeg/webp ≤2MB`）与重置。
 
 ## 6. 移动端规范（`390×844` 与 `3+1` 零认知折损对齐）
 
@@ -255,4 +257,8 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   4. **`preview:col2-artifacts-only`**：零旧源/视口/筛选/排序控件，分组严格仅限 `col2-preview-group-screenshots` 与 `col2-preview-group-reports`（空态为 `col2-preview-empty`）。
   5. **`inbox:zero-working-and-empty-groups`**：零 `working` / `waiting` 旧分组，零空分类头或空 section。
   6. **`chat:40px-avatar-bot-badge-right-expand`**：零成员分组标题，头像精确 `40×40px`（`±1.5px`），机器人头像左下带 `[data-avatar-identity-badge="bot"]`，展开箭头位于头像右侧且桌面静息态 `opacity <= 0.05`。
+- **新增 3 项试用精修 R2 自动化 DOM 门禁（`R2_POLISH_DOM_GATE_IDS`，含 `r2-good-desktop` / `r2-bad-desktop` 夹具）**：
+  1. **`avatar:all-circular-frame`**：可见 `[data-avatar-kind]` 头像均须具备 `data-avatar-shape="circle"`、正圆计算圆角（`borderTopLeftRadius >= minSide * 0.45`）且零 `<rect data-avatar-frame>` 方形外框。
+  2. **`popover:account-menu-above-trigger`**：`account-menu-popover` 打开时须具备 `data-popover-placement="top-start"`，紧贴 `account-menu-trigger` 正上方左对齐（`-1px <= gapPx <= 24px`、`leftDeltaPx <= 16px`）且完全落在视口内。
+  3. **`scope:all-projects-inline-stay-global`**：全局态表面可见时，`project-switcher-trigger` 的 `data-scope` 在交互前后均须保持 `"all"`，且零单项目 Col 2 面板泄漏或旧作用域切换控件残留。
 - **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。
