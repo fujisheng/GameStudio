@@ -42,7 +42,6 @@ import {
   formatBackShortcut,
   matchesBrowserShortcut,
   matchesCol1ToggleShortcut,
-  matchesCol2ToggleShortcut,
   matchesRightDockShortcut,
   matchesSettingsShortcut,
 } from "../lib/platform-shortcuts";
@@ -70,7 +69,7 @@ import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
 import { NativeUpdateToast } from "./NativeUpdateToast";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
-import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
+import { deriveActiveDomain, useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import { requestBoardCreateWorkItem } from "../lib/v3/use-project-overview-data";
 import {
   markNotificationRead,
@@ -120,7 +119,7 @@ import {
   Col2DomainHost,
   Col2RestoreFallbackMarker,
   Col2RestoreSlotProvider,
-  Col2RestoreTrigger,
+  isFullWidthNoCol2View,
   resolveRailDomain,
   setAllProjectsBoardSubView,
   setAllProjectsCommSubView,
@@ -242,9 +241,6 @@ const MemberTemplatesView = lazyWithRetry(() =>
 );
 const ChatsView = lazyWithRetry(() =>
   import("./ChatsView").then((m) => ({ default: m.ChatsView })),
-);
-const DiscussionsView = lazyWithRetry(() =>
-  import("./DiscussionsView").then((m) => ({ default: m.DiscussionsView })),
 );
 const GameCreatorStudioView = lazyWithRetry(() =>
   import("./GameCreatorStudioView").then((m) => ({
@@ -392,10 +388,7 @@ export function AppShell() {
     openProjectView,
     logout,
     col1Mode = "rail",
-    col2Open = true,
     toggleCol1Mode,
-    toggleCol2Open,
-    setLeftSidebarCollapsed,
   } = useStudio();
 
   const [refreshingRuntime, setRefreshingRuntime] = useState(false);
@@ -939,22 +932,6 @@ export function AppShell() {
       } else if (matchesCol1ToggleShortcut(event)) {
         event.preventDefault();
         toggleCol1Mode?.();
-      } else if (matchesCol2ToggleShortcut(event)) {
-        event.preventDefault();
-        if (toggleCol2Open) {
-          toggleCol2Open();
-          setAccountMenuOpen(false);
-          setQuotaPopoverOpen(false);
-        } else {
-          setLeftSidebarCollapsed((prev) => {
-            const next = !prev;
-            if (next) {
-              setAccountMenuOpen(false);
-              setQuotaPopoverOpen(false);
-            }
-            return next;
-          });
-        }
       } else if (
         ((event.metaKey && !event.ctrlKey && !event.altKey && event.key === "[") ||
           (event.altKey &&
@@ -1042,9 +1019,7 @@ export function AppShell() {
     goBackNavigation,
     rightDockTabs?.length,
     goForwardNavigation,
-    setLeftSidebarCollapsed,
     toggleCol1Mode,
-    toggleCol2Open,
     setCommandPaletteOpen,
     toggleExecutionDrawer,
   ]);
@@ -1199,15 +1174,16 @@ export function AppShell() {
         setAllProjectsBoardSubView("overview");
       }
     } else if (activeTab === "discussions") {
-      setGlobalCommTarget({ kind: "discussions" });
-      setAllProjectsCommSubView("discussions");
+      setGlobalCommTarget({ kind: "global_chat" });
+      setAllProjectsCommSubView("global_chat");
+      setActiveTab("global_chat", { navigationMode: "peer" });
     } else if (activeTab === "global_chat") {
       if (getAllProjectsInlineState().commTarget.kind === "discussions") {
         setGlobalCommTarget({ kind: "global_chat" });
       }
       setAllProjectsCommSubView("global_chat");
     }
-  }, [activeTab, allProjectsSubView.board, isAllProjectsMode]);
+  }, [activeTab, allProjectsSubView.board, isAllProjectsMode, setActiveTab]);
   const effectiveAllProjectsDomain = resolveRailDomain(
     v3?.activeDomain ?? "tasks",
     activeTab,
@@ -1299,7 +1275,6 @@ export function AppShell() {
           className="gs-v2-page-header hidden lg:flex h-[48px]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Col2RestoreTrigger slotMode="inline" />
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               跨项目文档
             </h1>
@@ -1408,7 +1383,6 @@ export function AppShell() {
           className="gs-v2-page-header hidden lg:flex h-[48px]"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Col2RestoreTrigger slotMode="inline" />
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               跨项目游戏预览
             </h1>
@@ -1697,7 +1671,7 @@ export function AppShell() {
       case "inbox":
         return isMobileViewport ? <MobileNeedsYouPage /> : <InboxView />;
       case "discussions":
-        return <DiscussionsView />;
+        return <StudioGlobalDispatcherChatView />;
       case "board":
         return <BoardView />;
       case "chats":
@@ -1853,7 +1827,7 @@ export function AppShell() {
       settings: ["设置中心", SETTINGS_SECTION_LABELS[settingsSection] ?? "常规"],
       dashboard: ["游戏大厅", "工作室项目总览"],
       studio: ["创意工作室", "方案与创意工作台"],
-      discussions: ["方案讨论室", "跨成员方案讨论"],
+      discussions: ["全局调度", "跨项目调度与总管协作"],
       board: ["研发看板", "工作室任务看板"],
       chats: ["AI 会话", "执行会话历史"],
       capabilities: ["通用能力库", "技能与工具包"],
@@ -2191,7 +2165,16 @@ export function AppShell() {
         data-testid="spatial-shell-v5"
         data-3plus1-shell="true"
         data-col1-mode={col1Mode}
-        data-col2-open={col2Open ? "true" : "false"}
+        data-col2-open={
+          isFullWidthNoCol2View({
+            creatorStudioOpen,
+            activeTab,
+            isAllScope: isAllProjectsMode,
+            activeDomain: v3?.activeDomain ?? deriveActiveDomain(activeTab, projectViewMode),
+          })
+            ? "false"
+            : "true"
+        }
         data-col4-open={rightDockOpen ? "true" : "false"}
         data-mac-inset={isMacDesktop ? "true" : "false"}
         className="gs-v5-shell flex min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -2200,8 +2183,17 @@ export function AppShell() {
           <div
             data-testid="desktop-sidebar"
             data-v5-sidebar="true"
-            data-collapsed={col2Open ? "false" : "true"}
-            className="hidden lg:flex shrink-0 min-h-0 overflow-hidden"
+            data-collapsed={
+              isFullWidthNoCol2View({
+                creatorStudioOpen,
+                activeTab,
+                isAllScope: isAllProjectsMode,
+                activeDomain: v3?.activeDomain ?? deriveActiveDomain(activeTab, projectViewMode),
+              })
+                ? "true"
+                : "false"
+            }
+            className="hidden lg:flex shrink-0 min-h-0 overflow-visible"
           >
             <PrimaryIconRail
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
@@ -2782,12 +2774,6 @@ export function AppShell() {
               </div>
             </main>
           </WorkspaceOutlet>
-          <div className="pointer-events-none absolute top-0 left-2 z-20 hidden lg:flex h-[48px] items-center">
-            <Col2RestoreTrigger
-              slotMode="shell-fallback"
-              className="pointer-events-auto"
-            />
-          </div>
           <div className="gs-v3-shell-utility-fallback pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
             <RightDockUtilityCluster
               slotMode="shell-fallback"

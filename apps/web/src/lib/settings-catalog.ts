@@ -222,6 +222,14 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
     keywords: ["快捷键", "发送", "enter", "专业工程视图", "pro", "提醒", "通知", "notification"],
   },
   {
+    id: "rail-default-mode",
+    title: "左侧导航栏默认状态",
+    description: "控制冷启动时最左侧导航栏默认收起为图标轨还是展开显示名称",
+    sectionId: "general",
+    anchorId: "settings-workspace-section",
+    keywords: ["左侧导航栏", "导航栏", "图标轨", "默认展开", "默认收起", "rail", "sidebar"],
+  },
+  {
     id: "onboarding-wizard",
     title: "启动引导（重新运行首次设置向导）",
     description: "重新检查账户安全、AI 运行环境、外观主题与首个项目配置",

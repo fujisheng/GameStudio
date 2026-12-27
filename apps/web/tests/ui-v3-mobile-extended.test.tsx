@@ -248,7 +248,6 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       "global_board",
       "global_chat",
       "studio",
-      "discussions",
       "workflows",
       "capabilities",
       "member_templates",
@@ -257,6 +256,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     ]) {
       expect(screen.getByTestId(`mobile-studio-page-${id}`)).toBeTruthy();
     }
+    expect(screen.queryByTestId("mobile-studio-page-discussions")).toBeNull();
     fireEvent.click(screen.getByTestId("mobile-studio-page-capabilities"));
     expect(onNavigate).toHaveBeenCalledWith("capabilities");
     fireEvent.click(screen.getByTestId("mobile-studio-pages-back"));

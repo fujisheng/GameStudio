@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill, User } from "@gamestudio/protocol";
@@ -915,8 +915,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
-    // 2. Opening Project Overview Mode via supervisor context button displays ONLY current task (cap-2) and excludes historical cap-1 tasks
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    // 2. R5: Header removes 简报详情 button; return to Project Overview Mode via worker overflow menu -> displays ONLY current task (cap-2) and excludes historical cap-1 tasks
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("drawer-back-to-worker-list"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     const workerCards = within(overviewDrawer).getAllByTestId(/^drawer-worker-card-/);
@@ -940,7 +942,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(activeReportPane).toHaveTextContent("最新一轮成品视觉验收（最新）");
 
     // 3. Opening「协作轨迹」pane from project_overview overflow menu lists steps strictly newest -> oldest (#3 -> #2 -> #1)
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const palette = await screen.findByTestId("command-palette-dialog");
+    const projBoardItem = await within(palette).findByTestId("palette-item-proj-board-proj-alpha");
+    fireEvent.mouseEnter(projBoardItem);
+    fireEvent.keyDown(within(palette).getByRole("textbox"), { key: "Enter", ctrlKey: true });
     const overviewForTrace = await screen.findByTestId("execution-inspector-drawer");
     await user.click(within(overviewForTrace).getByTestId("right-dock-more-menu-trigger"));
     await user.click(await screen.findByRole("menuitem", { name: "协作轨迹" }));

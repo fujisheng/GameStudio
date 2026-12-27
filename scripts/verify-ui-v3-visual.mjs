@@ -110,6 +110,13 @@ export const R3_POLISH_DOM_GATE_IDS = Object.freeze([
   "r3:switcher-footer-creator-and-new-project",
 ]);
 
+export const R5_POLISH_DOM_GATE_IDS = Object.freeze([
+  "r5:col1-no-collapse-btn-has-resize-handle",
+  "r5:col2-non-collapsible-resizable",
+  "r5:comm-header-only-dock-toggle",
+  "r5:global-comm-no-discussions",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -738,17 +745,6 @@ export const SCREEN_RECIPES = {
     localStorage: { gamestudio_v3_startup: "last_location", gamestudio_active_tab: "global_chat" },
     ready: '[data-testid="studio-global-dispatcher-chat"]',
     steps: [{ sleep: 400 }],
-    settleMs: 600,
-  },
-  "ext-global-discussions": {
-    path: "/",
-    localStorage: { gamestudio_v3_startup: "global_overview" },
-    ready: '[data-testid="col2-studio-tool-discussions"]',
-    steps: [
-      { click: '[data-testid="col2-studio-tool-discussions"]' },
-      { waitFor: '[data-testid="discussions-view"]' },
-      { sleep: 400 },
-    ],
     settleMs: 600,
   },
   "ext-global-workflows": {
@@ -2672,6 +2668,12 @@ async function pageAudit(cfg) {
       globalTeamIa: null,
       switcherFooter: null,
     },
+    r5: {
+      col1Drag: null,
+      col2NonCollapsible: null,
+      commHeaderClean: null,
+      globalCommNoDiscussions: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3825,6 +3827,111 @@ async function pageAudit(cfg) {
     out.r3.switcherFooter = { present: false };
   }
 
+  // ---- Trial Polish R5 conditional DOM collectors ----
+  if (col1El) {
+    const hasCollapseBtn = Array.from(
+      col1El.querySelectorAll('[data-testid="rail-expand-toggle"]'),
+    ).some(visible);
+    const col1HandleEl = firstVisible('[data-testid="col1-resize-handle"]').el;
+    out.r5.col1Drag = {
+      present: true,
+      hasCollapseBtn,
+      hasResizeHandle: Boolean(col1HandleEl),
+      handleCursor: col1HandleEl ? getComputedStyle(col1HandleEl).cursor : "",
+    };
+  } else {
+    out.r5.col1Drag = { present: false };
+  }
+
+  if (col2El) {
+    const collapseBtns = Array.from(
+      document.querySelectorAll(
+        '[data-testid="sidebar-collapse-button"], [data-testid="col2-collapse-btn"], [data-testid="col3-restore-col2-btn"], [data-testid="col2-restore-btn"], [data-3plus1-col="2"] button[aria-label*="收起列表栏"], [data-3plus1-col="2"] button[aria-label*="折叠"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const col2HandleEl = firstVisible('[data-testid="left-sidebar-resize-handle"]').el;
+    out.r5.col2NonCollapsible = {
+      present: true,
+      collapseBtns,
+      hasResizeHandle: Boolean(col2HandleEl),
+      handleCursor: col2HandleEl ? getComputedStyle(col2HandleEl).cursor : "",
+    };
+  } else {
+    out.r5.col2NonCollapsible = { present: false };
+  }
+
+  const r5CommHeaderEl = firstVisible(
+    '.gs-unified-chat-header, [data-testid="unified-chat-header"], [data-testid="supervisor-report-view"] header, [data-testid="member-chat-view"] header, [data-testid="group-chat-view"] header',
+  ).el;
+  if (r5CommHeaderEl) {
+    const forbiddenButtons = [];
+    for (const btn of Array.from(r5CommHeaderEl.querySelectorAll("button")).filter(visible)) {
+      const tid = btn.getAttribute("data-testid") || "";
+      const txt = (btn.textContent || "").replace(/\s+/g, " ").trim();
+      const aria = btn.getAttribute("aria-label") || "";
+      if (
+        tid === "supervisor-open-overview-dock" ||
+        tid === "supervisor-open-director-profile" ||
+        tid === "member-chat-open-profile-btn" ||
+        txt.includes("简报详情") ||
+        txt.includes("成员列表") ||
+        aria.includes("简报详情") ||
+        aria.includes("成员列表")
+      ) {
+        forbiddenButtons.push(tid || txt || aria);
+      }
+    }
+    const rightSlotEl =
+      r5CommHeaderEl.querySelector('[data-unified-chat-header-right="true"]') ||
+      r5CommHeaderEl.querySelector('[data-testid="right-dock-utility-cluster"]')?.parentElement ||
+      null;
+    const rightButtons = rightSlotEl
+      ? Array.from(rightSlotEl.querySelectorAll("button")).filter(visible)
+      : [];
+    const rightButtonIds = rightButtons.map(
+      (b) => b.getAttribute("data-testid") || (b.getAttribute("aria-label") || b.textContent || "").trim(),
+    );
+    out.r5.commHeaderClean = {
+      present: true,
+      col4Open,
+      forbiddenButtons,
+      rightButtonIds,
+    };
+  } else {
+    out.r5.commHeaderClean = { present: false };
+  }
+
+  const r5GlobalCommTargets = Array.from(
+    document.querySelectorAll(
+      '[data-testid="col2-global-comm-panel"], [data-testid="all-projects-comm-view"], [data-testid="mobile-studio-pages-list"]',
+    ),
+  ).filter(visible);
+  if (r5GlobalCommTargets.length > 0) {
+    const forbiddenEls = Array.from(
+      document.querySelectorAll(
+        '[data-testid="col2-studio-tool-discussions"], [data-testid="mobile-studio-page-discussions"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const hasForbiddenCopy = r5GlobalCommTargets.some((el) =>
+      (el.textContent || "").includes("方案讨论室"),
+    );
+    const globalCommCol2Visible = Boolean(firstVisible('[data-testid="col2-global-comm-panel"]').el);
+    const hasGlobalDispatch = Boolean(firstVisible('[data-testid="col2-studio-tool-global_chat"]').el);
+    out.r5.globalCommNoDiscussions = {
+      present: true,
+      forbiddenEls,
+      hasForbiddenCopy,
+      globalCommCol2Visible,
+      hasGlobalDispatch,
+    };
+  } else {
+    out.r5.globalCommNoDiscussions = { present: false };
+  }
+
   // ---- R4 Scheme A static DOM audit (single toggle collapsed + 36px A-class tool rail expanded) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
@@ -4665,7 +4772,7 @@ export function evaluateAudit(
   } else {
     const rr = r1.rail;
     const issues = [];
-    if (!rr.toggleInZoneA) issues.push("missing rail-expand-toggle in zone A");
+    if (rr.toggleInZoneA) issues.push("rail-expand-toggle still in zone A");
     if (rr.toggleInZoneC) issues.push("rail-expand-toggle still in zone C");
     const ids = rr.zoneCButtonIds ?? [];
     if (ids.length !== 1 || ids[0] !== "account-menu-trigger") {
@@ -4677,7 +4784,7 @@ export function evaluateAudit(
     push(
       "rail:minimal-top-collapse-single-avatar",
       issues.length === 0 ? "PASS" : "FAIL",
-      issues.length === 0 ? "top toggle in Zone A, single account-menu-trigger in Zone C" : issues.join(" | "),
+      issues.length === 0 ? "0 rail-expand-toggle buttons, single account-menu-trigger in Zone C" : issues.join(" | "),
     );
   }
 
@@ -4892,6 +4999,78 @@ export function evaluateAudit(
       issues.length === 0
         ? `switcher footer has 创意工作室 + 新建项目, ${rs.badgeCount} badges circular`
         : issues.join(" | "),
+    );
+  }
+
+  // ---- Trial Polish R5 conditional DOM gates ----
+  const r5 = audit.r5 ?? {};
+
+  if (!r5.col1Drag?.present) {
+    push("r5:col1-no-collapse-btn-has-resize-handle", "SKIP", "Col 1 rail not present");
+  } else {
+    const c1 = r5.col1Drag;
+    const issues = [];
+    if (c1.hasCollapseBtn) issues.push("rail-expand-toggle still visible");
+    if (!c1.hasResizeHandle) issues.push("missing col1-resize-handle");
+    else if (c1.handleCursor !== "col-resize") issues.push(`handle cursor=${c1.handleCursor} (expect col-resize)`);
+    push(
+      "r5:col1-no-collapse-btn-has-resize-handle",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "0 rail-expand-toggle, col1-resize-handle col-resize" : issues.join(" | "),
+    );
+  }
+
+  if (!r5.col2NonCollapsible?.present) {
+    push("r5:col2-non-collapsible-resizable", "SKIP", "Col 2 panel not visible");
+  } else {
+    const c2 = r5.col2NonCollapsible;
+    const issues = [];
+    if ((c2.collapseBtns ?? []).length > 0) issues.push(`collapseBtns=[${c2.collapseBtns.slice(0, 4).join(", ")}]`);
+    if (!c2.hasResizeHandle) issues.push("missing left-sidebar-resize-handle");
+    else if (c2.handleCursor !== "col-resize") issues.push(`handle cursor=${c2.handleCursor} (expect col-resize)`);
+    push(
+      "r5:col2-non-collapsible-resizable",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "0 collapse/restore buttons, left-sidebar-resize-handle col-resize" : issues.join(" | "),
+    );
+  }
+
+  if (!r5.commHeaderClean?.present) {
+    push("r5:comm-header-only-dock-toggle", "SKIP", "comm header not visible");
+  } else {
+    const ch = r5.commHeaderClean;
+    const issues = [];
+    if ((ch.forbiddenButtons ?? []).length > 0) {
+      issues.push(`forbidden=[${ch.forbiddenButtons.slice(0, 4).join(", ")}]`);
+    }
+    const rightIds = ch.rightButtonIds ?? [];
+    if (!ch.col4Open && (rightIds.length !== 1 || rightIds[0] !== "header-tool-dock-toggle")) {
+      issues.push(`rightButtons=[${rightIds.join(",")}] (expect [header-tool-dock-toggle])`);
+    }
+    if (ch.col4Open && rightIds.length !== 0) {
+      issues.push(`rightButtonsOpen=[${rightIds.join(",")}] (expect empty)`);
+    }
+    push(
+      "r5:comm-header-only-dock-toggle",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? ch.col4Open ? "0 forbidden buttons, 0 duplicate toggles when open" : "0 forbidden buttons, strictly 1 [◫] toggle"
+        : issues.join(" | "),
+    );
+  }
+
+  if (!r5.globalCommNoDiscussions?.present) {
+    push("r5:global-comm-no-discussions", "SKIP", "global comm / mobile studio pages not visible");
+  } else {
+    const gc = r5.globalCommNoDiscussions;
+    const issues = [];
+    if ((gc.forbiddenEls ?? []).length > 0) issues.push(`forbiddenEls=[${gc.forbiddenEls.slice(0, 4).join(", ")}]`);
+    if (gc.hasForbiddenCopy) issues.push("forbidden copy 方案讨论室 visible");
+    if (gc.globalCommCol2Visible && !gc.hasGlobalDispatch) issues.push("missing col2-studio-tool-global_chat");
+    push(
+      "r5:global-comm-no-discussions",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "0 方案讨论室, 全局调度 preserved" : issues.join(" | "),
     );
   }
 
@@ -5397,6 +5576,81 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r5-")) {
+    const isBadR5 = variant === "r5-bad-desktop";
+    const r5Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.gs-resize-handle{position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:visible}
+.gs-row-btn{width:100%;border:0;border-radius:8px;background:transparent;color:var(--foreground);font-family:inherit;font-size:13px;line-height:1.4;padding:6px 8px;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-unified-chat-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill)}
+`;
+    const rIcon = (label, active, badge, tid, extra = "") =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""}${extra} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r5 self-test ${variant}</title><style>${r5Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
+      ${isBadR5 ? rIcon("展开文字轨", false, "", "rail-expand-toggle") : ""}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", true, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", false, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      <button type="button" class="gs-rail-btn" data-testid="account-menu-trigger" aria-label="账户与设置">
+        <span class="gs-av-sm" data-avatar-kind="preset" data-avatar-shape="circle"><svg width="28" height="28" viewBox="0 0 40 40"><circle data-avatar-frame="human" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></span>
+      </button>
+    </div>
+    ${isBadR5 ? "" : `<div class="gs-resize-handle" data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏"></div>`}
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    ${isBadR5 ? `<button type="button" class="gs-icon-btn" data-testid="sidebar-collapse-button" aria-label="收起列表栏">×</button>` : ""}
+    <div data-testid="col2-global-comm-panel">
+      ${isBadR5 ? `<button type="button" class="gs-row-btn" data-testid="col2-studio-tool-discussions">方案讨论室</button>` : `<button type="button" class="gs-row-btn" data-testid="col2-studio-tool-global_chat">全局调度</button>`}
+    </div>
+    ${isBadR5 ? "" : `<div class="gs-resize-handle" data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度"></div>`}
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-unified-chat-header" data-testid="unified-chat-header" data-v2-page-header="true">
+      <div style="display:flex;align-items:center;gap:6px">
+        ${isBadR5 ? `<button type="button" class="gs-icon-btn" data-testid="col3-restore-col2-btn" aria-label="恢复列表栏">◧</button>` : ""}
+        <span>全部项目 · 会话</span>
+      </div>
+      <div class="gs-c3-right" data-unified-chat-header-right="true">
+        ${isBadR5 ? `<button type="button" data-testid="supervisor-open-overview-dock">简报详情</button><button type="button">成员列表</button>` : ""}
+        <div data-testid="right-dock-utility-cluster">
+          <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
+        </div>
+      </div>
+    </header>
+    <div style="padding:16px" data-testid="all-projects-comm-view">R5 夹具</div>
+  </main>
+</div>
+</body></html>`;
+  }
   if (variant.startsWith("r3-")) {
     const isBadR3 = variant === "r3-bad-desktop";
     const r3Css = `
@@ -5404,14 +5658,14 @@ export function buildSelfTestPage(variant, theme = "dark") {
 *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
 .gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
-.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
 .gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
 .gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
 .gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
 .gs-rail-spacer{flex:1}
 .inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
-.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:visible}
 .gs-sec{display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:8px;background:var(--surface)}
 .gs-row-btn{width:100%;border:0;border-radius:8px;background:transparent;color:var(--foreground);font-family:inherit;font-size:13px;line-height:1.4;padding:6px 8px;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
 .gs-v2-proj-badge{width:24px;height:24px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:${isBadR3 ? "6px" : "9999px"};background:var(--muted-fill);font-size:11px;font-weight:600}
@@ -5444,7 +5698,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
     <div class="gs-zone" data-testid="primary-rail-zone-a">
       ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
-      ${rIcon("展开文字轨", false, "", "rail-expand-toggle")}
       ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
     </div>
     <div class="gs-rail-div"></div>
@@ -5461,8 +5714,10 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
         <span class="gs-av-sm" data-avatar-kind="preset" data-avatar-shape="circle"><svg width="28" height="28" viewBox="0 0 40 40"><circle data-avatar-frame="human" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></span>
       </button>
     </div>
+    <div data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
     <div class="gs-sec" data-testid="col2-global-board-panel">
       <button type="button" class="gs-row-btn" data-testid="col2-studio-tool-overview">全部项目总览</button>
       <button type="button" class="gs-row-btn" data-testid="col2-studio-tool-cross_board">跨项目看板</button>
@@ -5498,14 +5753,14 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
 .gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
-.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
 .gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
 .gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
 .gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
 .gs-rail-spacer{flex:1}
 .inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
-.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:visible}
 .gs-row-btn{width:100%;border:0;border-radius:8px;background:transparent;color:var(--foreground);font-family:inherit;font-size:13px;line-height:1.4;padding:8px;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
 .gs-av{width:40px;height:40px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:${isBadR2 ? "8px" : "9999px"};background:var(--muted-fill)}
 .gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill)}
@@ -5552,7 +5807,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
     <div class="gs-zone" data-testid="primary-rail-zone-a">
       ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
-      ${rIcon("展开文字轨", false, "", "rail-expand-toggle")}
       ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
     </div>
     <div class="gs-rail-div"></div>
@@ -5570,9 +5824,12 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
         <span class="gs-av-sm" data-avatar-kind="preset" data-avatar-shape="circle"><svg width="28" height="28" viewBox="0 0 40 40"><circle data-avatar-frame="human" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></span>
       </button>
     </div>
+    <div data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
     <div data-testid="col2-global-comm-panel">
+      <button type="button" class="gs-row-btn" data-testid="col2-studio-tool-global_chat">全局调度</button>
       <button type="button" class="gs-row-btn" data-r2-inline-trigger="true">
         <span class="gs-av" data-avatar-kind="bot" data-avatar-shape="${isBadR2 ? "rounded-square" : "circle"}"><svg width="40" height="40" viewBox="0 0 40 40">${isBadR2 ? '<rect data-avatar-frame="bot" x="0.5" y="0.5" width="39" height="39" rx="10" fill="none" stroke="currentColor" stroke-width="1"/>' : '<circle data-avatar-frame="bot" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/>'}</svg></span>
         <span>星际幸存者</span>
@@ -5601,14 +5858,14 @@ ${r2Script}
 *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
 .gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
-.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
 .gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
 .gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
 .gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
 .gs-rail-spacer{flex:1}
 .inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
-.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:visible}
 .gs-col2-sec{padding:6px;border-radius:8px;background:var(--surface);display:flex;flex-direction:column;gap:4px}
 .gs-col2-sec input{width:100%;height:26px;border:1px solid var(--input-border);border-radius:6px;background:var(--muted-fill);color:var(--foreground);padding:0 8px;font-size:12px}
 .gs-mini-btn{height:24px;border:0;border-radius:6px;background:transparent;color:var(--foreground);font-size:12px;text-align:left;padding:0 6px;display:inline-flex;align-items:center;gap:4px}
@@ -5646,7 +5903,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
     <div class="gs-zone" data-testid="primary-rail-zone-a">
       ${rIcon("切换项目", false, "", "project-switcher-trigger")}
-      ${isBadR1 ? "" : rIcon("展开文字轨", false, "", "rail-expand-toggle")}
       ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
     </div>
     <div class="gs-rail-div"></div>
@@ -5662,8 +5918,10 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
       ${isBadR1 ? `${rIcon("内置浏览器", false, "", "rail-tool-browser")}${rIcon("设置", false, "", "v1-footer-settings-btn")}${rIcon("展开文字轨", false, "", "rail-expand-toggle")}` : ""}
       ${rIcon("账户菜单", false, "", "account-menu-trigger")}
     </div>
+    <div data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
     <div class="gs-col2-sec" data-testid="col2-docs-panel">
       <input type="text" aria-label="搜索文档" value="" placeholder="搜索文档">
       ${isBadR1 ? `<button type="button" class="gs-mini-btn" data-testid="col2-docs-filter-toggle">全部现行</button>` : ""}
@@ -5719,13 +5977,13 @@ ${r1Script}
 *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
 .gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
-.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
 .gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
 .gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
 .gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
 .gs-rail-spacer{flex:1}
 .inbox-badge{position:absolute;top:2px;right:2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
-.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:12px}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:12px}
 .gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
 .gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
 .gs-c3-right{display:flex;align-items:center;gap:4px}
@@ -5780,7 +6038,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
     <div style="display:flex;flex-direction:column;align-items:center;gap:4px" data-testid="primary-rail-zone-a">
       ${rIcon("切换项目", false)}
-      ${rIcon("展开文字轨", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="rail-expand-toggle"')}
       ${rIcon("全局搜索", false)}
     </div>
     <div class="gs-rail-div"></div>
@@ -5796,8 +6053,9 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <div style="display:flex;flex-direction:column;align-items:center;gap:4px" data-testid="primary-rail-zone-c">
       ${rIcon("账户菜单", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="account-menu-trigger"')}
     </div>
+    <div data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
   </aside>
-  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">会话列表</aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">会话列表<div data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div></aside>
   <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
     <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
       <span>项目主管</span>
@@ -5873,13 +6131,13 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]){--gs-n
 *{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
 body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
 .gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
-.gs-col1{width:${col1Width}px;flex:none;height:100%;display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};padding:${isExpanded180 ? "8px 8px 12px" : "8px 0 12px"};gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border);overflow-y:auto}
+.gs-col1{position:relative;width:${col1Width}px;flex:none;height:100%;display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};padding:${isExpanded180 ? "8px 8px 12px" : "8px 0 12px"};gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border);overflow-y:auto}
 .gs-rail-btn{width:${isExpanded180 ? "100%" : "36px"};height:${isExpanded180 ? "32px" : "36px"};flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);font-family:inherit;font-size:13px;display:flex;align-items:center;justify-content:${isExpanded180 ? "flex-start" : "center"};gap:8px;padding:${isExpanded180 ? "0 8px" : "0"}}
 .gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);font-weight:600}
 .gs-rail-div{width:${isExpanded180 ? "100%" : "24px"};height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
 .gs-rail-spacer{flex:1;min-height:8px}
 .inbox-badge{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1;${isExpanded180 ? "margin-left:auto" : "position:absolute;top:2px;right:2px"}}
-.gs-col2{width:${col2Width}px;flex:none;height:100%;display:flex;flex-direction:column;background:var(--sidebar);border-right:1px solid var(--sidebar-border)}
+.gs-col2{position:relative;width:${col2Width}px;flex:none;height:100%;display:flex;flex-direction:column;background:var(--sidebar);border-right:1px solid var(--sidebar-border)}
 .gs-col2-head{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border);font-weight:600;font-size:14px}
 .gs-col2-body{flex:1;padding:8px;display:flex;flex-direction:column;gap:4px}
 .gs-list-row{padding:8px 10px;border-radius:8px;color:var(--muted-foreground)}
@@ -5959,7 +6217,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="${isExpanded180 ? "true" : "false"}" data-col1-mode="${isExpanded180 ? "expanded" : "rail"}">
     <div style="display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};gap:4px" data-testid="primary-rail-zone-a">
       ${railIcon("切换项目", false)}
-      ${railIcon("展开文字轨", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="rail-expand-toggle"')}
       ${railIcon("全局搜索", false)}
     </div>
     <div class="gs-rail-div"></div>
@@ -5976,9 +6233,11 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <div style="display:flex;flex-direction:column;align-items:${isExpanded180 ? "stretch" : "center"};gap:4px" data-testid="primary-rail-zone-c">
       ${railIcon("账户菜单", false).replace('class="gs-rail-btn"', 'class="gs-rail-btn" data-testid="account-menu-trigger"')}
     </div>
+    <div data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
   </aside>
   <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
-    <div class="gs-col2-head"><span>工作项 18</span><button type="button" class="gs-icon-btn" aria-label="收起列表栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button></div>
+    <div class="gs-col2-head"><span>工作项 18</span></div>
+    <div data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度" style="position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20"></div>
     <div class="gs-col2-body">
       <div class="gs-list-row" data-active="true">气泡弹射物理轨迹回放校准</div>
       <div class="gs-list-row">气泡连消连锁结算性能优化</div>
@@ -6167,7 +6426,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+|r5-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -6224,10 +6483,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -6258,7 +6517,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -6369,7 +6628,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -6472,6 +6731,32 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "detect",
         expectedFailures: [...R3_POLISH_DOM_GATE_IDS],
+      },
+      {
+        id: "selftest-r5-good-desktop",
+        variant: "r5-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:scheme-a-single-toggle-and-rail",
+          "geometry:legacy-chrome-absent",
+          "rail:minimal-top-collapse-single-avatar",
+          ...R5_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r5-bad-desktop",
+        variant: "r5-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [...R5_POLISH_DOM_GATE_IDS],
       },
     ];
     for (const c of cases) {

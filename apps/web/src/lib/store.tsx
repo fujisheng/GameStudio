@@ -245,6 +245,7 @@ import {
   MIN_MAIN_CANVAS_WIDTH,
   MIN_RIGHT_PANEL_WIDTH,
   MIN_RIGHT_PANEL_WIN_FRAMELESS_WIDTH,
+  readCol1DefaultMode,
   readPersistedLeftSidebarWidth,
   readPersistedRightPanelWidth,
   readPersistedSpatialLayoutV5,
@@ -260,6 +261,7 @@ import {
   type SpatialLayoutStateV5,
   toggleCol1UserExpanded,
   toggleCol2UserOpen,
+  writeCol1DefaultMode,
   writePersistedSpatialLayoutV5,
 } from "./panel-layout";
 import {
@@ -522,6 +524,8 @@ export interface StudioContextValue {
   spatialLayout: SpatialLayoutStateV5;
   resolvedSpatialLayout: ResolvedSpatialLayoutV5;
   col1Mode: Col1Mode;
+  col1DefaultMode: Col1Mode;
+  setCol1DefaultMode: (mode: Col1Mode) => void;
   col1UserPrefExpanded: boolean;
   setCol1Expanded: (next: boolean | ((prev: boolean) => boolean)) => void;
   toggleCol1Mode: () => void;
@@ -1088,9 +1092,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
     },
   );
+  const [col1DefaultMode, setCol1DefaultModeState] = useState<Col1Mode>(() =>
+    readCol1DefaultMode(),
+  );
   const [spatialLayoutBase, setSpatialLayoutBase] = useState<SpatialLayoutStateV5>(
     () => {
       try {
+        const defaultCol1Mode = readCol1DefaultMode();
+        const defaultExpanded = defaultCol1Mode === "expanded";
         const hasV5 =
           typeof window !== "undefined" &&
           Boolean(window.localStorage.getItem(SPATIAL_LAYOUT_V5_STORAGE_KEY));
@@ -1102,6 +1111,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
         return {
           ...DEFAULT_SPATIAL_LAYOUT_V5,
+          col1Mode: defaultCol1Mode,
+          col1UserPrefExpanded: defaultExpanded,
+          col2Open: true,
+          col2UserPrefOpen: true,
           col2DesiredWidth: readPersistedLeftSidebarWidth(),
           col4DesiredWidth: readPersistedRightPanelWidth(),
         };
@@ -1299,35 +1312,35 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setLeftSidebarWidth(DEFAULT_LEFT_SIDEBAR_WIDTH);
   }, [setLeftSidebarWidth]);
 
+  const setCol1DefaultMode = useCallback((mode: Col1Mode) => {
+    const normalized: Col1Mode = mode === "expanded" ? "expanded" : "rail";
+    setCol1DefaultModeState(normalized);
+    writeCol1DefaultMode(normalized);
+    setSpatialLayoutBase((prev) =>
+      setCol1UserExpanded(prev, normalized === "expanded"),
+    );
+  }, []);
+
   const setCol1Expanded = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
       setSpatialLayoutBase((prev) => {
         const resolvedNext =
           typeof next === "function" ? next(prev.col1UserPrefExpanded) : next;
-        const updated = setCol1UserExpanded(prev, resolvedNext);
-        writePersistedSpatialLayoutV5(updated);
-        return updated;
+        return setCol1UserExpanded(prev, resolvedNext);
       });
     },
     [],
   );
 
   const toggleCol1Mode = useCallback(() => {
-    setSpatialLayoutBase((prev) => {
-      const updated = toggleCol1UserExpanded(prev);
-      writePersistedSpatialLayoutV5(updated);
-      return updated;
-    });
+    setSpatialLayoutBase((prev) => toggleCol1UserExpanded(prev));
   }, []);
 
   const setCol2Open = useCallback(
-    (next: boolean | ((prev: boolean) => boolean)) => {
+    (_next: boolean | ((prev: boolean) => boolean)) => {
       setSpatialLayoutBase((prev) => {
-        const resolvedNext =
-          typeof next === "function" ? next(prev.col2UserPrefOpen) : next;
-        const updated = setCol2UserOpen(prev, resolvedNext);
-        writePersistedSpatialLayoutV5(updated);
-        return updated;
+        if (prev.col2Open && prev.col2UserPrefOpen) return prev;
+        return setCol2UserOpen(prev, true);
       });
     },
     [],
@@ -1335,21 +1348,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const toggleCol2Open = useCallback(() => {
     setSpatialLayoutBase((prev) => {
-      const updated = toggleCol2UserOpen(prev);
-      writePersistedSpatialLayoutV5(updated);
-      return updated;
+      if (prev.col2Open && prev.col2UserPrefOpen) return prev;
+      return toggleCol2UserOpen(prev);
     });
   }, []);
 
   const setLeftSidebarCollapsed = useCallback(
-    (next: boolean | ((prev: boolean) => boolean)) => {
+    (_next: boolean | ((prev: boolean) => boolean)) => {
       setSpatialLayoutBase((prev) => {
-        const currentCollapsed = !prev.col2UserPrefOpen;
-        const nextCollapsed =
-          typeof next === "function" ? next(currentCollapsed) : next;
-        const updated = setCol2UserOpen(prev, !nextCollapsed);
-        writePersistedSpatialLayoutV5(updated);
-        return updated;
+        if (prev.col2Open && prev.col2UserPrefOpen) return prev;
+        return setCol2UserOpen(prev, true);
       });
     },
     [],
@@ -1383,7 +1391,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setActiveTabState = useCallback(
     (next: StudioTab | ((prev: StudioTab) => StudioTab)) => {
       setActiveTabRaw((prev) => {
-        const resolved = typeof next === "function" ? next(prev) : next;
+        const rawResolved = typeof next === "function" ? next(prev) : next;
+        const resolved: StudioTab =
+          (rawResolved as string) === "discussions" ||
+          (rawResolved as string) === "global_discussions"
+            ? "global_chat"
+            : rawResolved;
         if (prev === "settings" && resolved !== "settings") {
           const shouldRestore = rightDockWasOpenBeforeSettingsRef.current;
           rightDockWasOpenBeforeSettingsRef.current = false;
@@ -6888,6 +6901,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       spatialLayout,
       resolvedSpatialLayout,
       col1Mode,
+      col1DefaultMode,
+      setCol1DefaultMode,
       col1UserPrefExpanded: spatialLayoutBase.col1UserPrefExpanded,
       setCol1Expanded,
       toggleCol1Mode,
@@ -7176,6 +7191,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       spatialLayout,
       resolvedSpatialLayout,
       col1Mode,
+      col1DefaultMode,
+      setCol1DefaultMode,
       spatialLayoutBase.col1UserPrefExpanded,
       setCol1Expanded,
       toggleCol1Mode,

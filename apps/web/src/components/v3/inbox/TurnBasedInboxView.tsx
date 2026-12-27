@@ -49,7 +49,6 @@ import { RightDockUtilityCluster } from "../../right-dock";
 import { InlineMenu } from "../pages/PageHeader";
 import { InboxCardsView } from "../pages/InboxCardsView";
 import {
-  Col2RestoreTrigger,
   setInboxCategoryFilter,
   useInboxCategoryFilter,
   type InboxCategoryFilter,
@@ -1097,7 +1096,7 @@ export function TurnBasedInboxView({
         className="gs-v2-inbox-header h-[48px]"
       >
         <div className="gs-v2-inbox-header-left">
-          <Col2RestoreTrigger slotMode="inline" />
+          
           <h1>收件箱</h1>
           <span
             data-testid="inbox-scope-label"

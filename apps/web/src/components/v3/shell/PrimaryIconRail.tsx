@@ -6,8 +6,12 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   type Project,
   type SubscriptionUsageSummary,
@@ -18,6 +22,11 @@ import {
   formatModKey,
   formatSettingsShortcut,
 } from "../../../lib/platform-shortcuts";
+import {
+  COL1_DRAG_TOGGLE_THRESHOLD,
+  COL1_EXPANDED_WIDTH,
+  COL1_RAIL_WIDTH,
+} from "../../../lib/spatial-layout-v5";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
 import {
@@ -278,7 +287,153 @@ export function PrimaryIconRail({
 
   const col1Mode = studio?.col1Mode ?? "rail";
   const isExpanded = col1Mode === "expanded";
-  const col1Width = isExpanded ? 180 : 52;
+  const col1Width = isExpanded ? COL1_EXPANDED_WIDTH : COL1_RAIL_WIDTH;
+  const col1WidthRef = useRef(col1Width);
+  col1WidthRef.current = col1Width;
+  const [col1Hovered, setCol1Hovered] = useState(false);
+  const [col1Dragging, setCol1Dragging] = useState(false);
+  const col1DragSessionRef = useRef<{
+    mode: "pointer" | "mouse";
+    pointerId: number | null;
+    targetEl: HTMLDivElement | null;
+    hasPointerCapture: boolean;
+    startX: number;
+    startWidth: number;
+    lastExpanded: boolean;
+    prevBodyCursor: string;
+    prevBodyUserSelect: string;
+    removeListeners: () => void;
+  } | null>(null);
+
+  const finishCol1Drag = useCallback(() => {
+    const session = col1DragSessionRef.current;
+    if (!session) return;
+    col1DragSessionRef.current = null;
+    session.removeListeners();
+    if (
+      session.hasPointerCapture &&
+      session.pointerId !== null &&
+      session.targetEl
+    ) {
+      try {
+        session.targetEl.releasePointerCapture?.(session.pointerId);
+      } catch {
+        // ignore pointer release errors
+      }
+    }
+    if (typeof document !== "undefined") {
+      document.body.style.cursor = session.prevBodyCursor;
+      document.body.style.userSelect = session.prevBodyUserSelect;
+    }
+    setCol1Dragging(false);
+    setCol1Hovered(false);
+  }, []);
+
+  useEffect(() => {
+    return () => finishCol1Drag();
+  }, [finishCol1Drag]);
+
+  const handleCol1DragMove = useCallback(
+    (clientX: number) => {
+      const session = col1DragSessionRef.current;
+      if (!session || !studio) return;
+      const projectedWidth = session.startWidth + (clientX - session.startX);
+      const nextExpanded = projectedWidth >= COL1_DRAG_TOGGLE_THRESHOLD;
+      if (nextExpanded !== session.lastExpanded) {
+        session.lastExpanded = nextExpanded;
+        studio.setCol1Expanded(nextExpanded);
+      }
+    },
+    [studio],
+  );
+
+  const startCol1Drag = useCallback(
+    (
+      mode: "pointer" | "mouse",
+      clientX: number,
+      pointerId: number | null,
+      targetEl: HTMLDivElement | null,
+    ) => {
+      if (col1DragSessionRef.current) return;
+      let hasPointerCapture = false;
+      if (mode === "pointer" && pointerId !== null && targetEl) {
+        try {
+          targetEl.setPointerCapture?.(pointerId);
+          hasPointerCapture = true;
+        } catch {
+          hasPointerCapture = false;
+        }
+      }
+      const prevBodyCursor =
+        typeof document !== "undefined" ? document.body.style.cursor : "";
+      const prevBodyUserSelect =
+        typeof document !== "undefined" ? document.body.style.userSelect : "";
+      if (typeof document !== "undefined") {
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+      }
+      const onPointerMove = (ev: PointerEvent) => {
+        if (
+          col1DragSessionRef.current?.mode === "pointer" &&
+          (col1DragSessionRef.current.pointerId === null ||
+            ev.pointerId === col1DragSessionRef.current.pointerId)
+        ) {
+          handleCol1DragMove(ev.clientX);
+        }
+      };
+      const onPointerUp = (ev: PointerEvent) => {
+        if (
+          col1DragSessionRef.current?.mode === "pointer" &&
+          (col1DragSessionRef.current.pointerId === null ||
+            ev.pointerId === col1DragSessionRef.current.pointerId)
+        ) {
+          finishCol1Drag();
+        }
+      };
+      const onMouseMove = (ev: MouseEvent) => {
+        if (col1DragSessionRef.current?.mode === "mouse") {
+          handleCol1DragMove(ev.clientX);
+        }
+      };
+      const onMouseUp = () => {
+        if (col1DragSessionRef.current?.mode === "mouse") {
+          finishCol1Drag();
+        }
+      };
+      const removeListeners = () => {
+        if (typeof window === "undefined") return;
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+        window.removeEventListener("blur", finishCol1Drag);
+      };
+      if (typeof window !== "undefined") {
+        window.addEventListener("pointermove", onPointerMove);
+        window.addEventListener("pointerup", onPointerUp);
+        window.addEventListener("pointercancel", onPointerUp);
+        window.addEventListener("mousemove", onMouseMove);
+        window.addEventListener("mouseup", onMouseUp);
+        window.addEventListener("blur", finishCol1Drag);
+      }
+      const startWidth = col1WidthRef.current;
+      col1DragSessionRef.current = {
+        mode,
+        pointerId,
+        targetEl,
+        hasPointerCapture,
+        startX: clientX,
+        startWidth,
+        lastExpanded: startWidth >= COL1_DRAG_TOGGLE_THRESHOLD,
+        prevBodyCursor,
+        prevBodyUserSelect,
+        removeListeners,
+      };
+      setCol1Dragging(true);
+    },
+    [finishCol1Drag, handleCol1DragMove],
+  );
 
   useLayoutEffect(() => {
     if (!accountMenuPresence.mounted || typeof window === "undefined") return;
@@ -341,9 +496,7 @@ export function PrimaryIconRail({
           return;
         }
         if (domain === "comm") {
-          const commTab =
-            allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
-          studio.setActiveTab(commTab, { navigationMode: "peer" });
+          studio.setActiveTab("global_chat", { navigationMode: "peer" });
           return;
         }
         if (domain === "tasks") {
@@ -427,9 +580,7 @@ export function PrimaryIconRail({
       studio?.setActiveTab(boardTab, { navigationMode: "peer" });
       studio?.setCol2Open?.(true);
     } else if (effectiveRailDomain === "comm") {
-      const commTab =
-        allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
-      studio?.setActiveTab(commTab, { navigationMode: "peer" });
+      studio?.setActiveTab("global_chat", { navigationMode: "peer" });
     } else if (effectiveRailDomain === "team") {
       const teamTab =
         allProjectsSubView.team === "capabilities" ||
@@ -879,8 +1030,8 @@ export function PrimaryIconRail({
   ) : null;
 
   const searchShortcut = formatModKey("K");
-  const railToggleLabel = isExpanded ? "收起为图标轨" : "展开导航文字";
-  const railToggleShortcut = formatCol1ToggleShortcut();
+  const railResizeShortcut = formatCol1ToggleShortcut();
+  const railResizeLabel = `拖拽调整左侧导航栏 · 双击切换 (${railResizeShortcut})`;
 
   const renderRailTooltip = (
     content: string,
@@ -902,11 +1053,13 @@ export function PrimaryIconRail({
       data-3plus1-col="1"
       data-expanded={isExpanded ? "true" : "false"}
       data-col1-mode={col1Mode}
+      data-dragging={col1Dragging ? "true" : "false"}
       data-mac-inset={isMacDesktop ? "true" : "false"}
       aria-label="主域图标导航"
       style={{ "--gs-v5-col1-w": `${col1Width}px` } as CSSProperties}
-      className="gs-v5-col1 relative flex h-full shrink-0 flex-col min-h-0 select-none overflow-hidden"
+      className="gs-v5-col1 relative z-[25] flex h-full shrink-0 flex-col min-h-0 select-none overflow-visible"
     >
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       {/* macOS Electron native traffic light safe area */}
       {isMacDesktop ? (
         <div
@@ -1006,26 +1159,6 @@ export function PrimaryIconRail({
                   className="gs-v5-rail-dot bg-[var(--warning)]"
                 />
               ) : null}
-            </button>,
-          )}
-          {renderRailTooltip(
-            railToggleLabel,
-            railToggleShortcut,
-            <button
-              type="button"
-              data-testid="rail-expand-toggle"
-              aria-label={railToggleLabel}
-              title={`${railToggleLabel} (${railToggleShortcut})`}
-              onClick={toggleCol1Mode}
-              className={`gs-v5-rail-btn shrink-0 justify-center ${
-                isExpanded ? "h-[28px] w-[28px]" : "h-[28px] w-[32px]"
-              }`}
-            >
-              <StudioIcon
-                name={isExpanded ? "panel-left-close" : "panel-left-open"}
-                size="sm"
-                strokeWidth={1.65}
-              />
             </button>,
           )}
         </div>
@@ -1228,6 +1361,63 @@ export function PrimaryIconRail({
           )}
         </div>
       </div>
+      </div>
+
+      {col1Dragging && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              data-testid="col1-resize-overlay"
+              aria-hidden="true"
+              className="fixed inset-0 z-50 cursor-col-resize select-none"
+            />,
+            document.body,
+          )
+        : null}
+
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="拖拽调整左侧导航栏"
+        aria-valuemin={COL1_RAIL_WIDTH}
+        aria-valuemax={COL1_EXPANDED_WIDTH}
+        aria-valuenow={col1Width}
+        aria-valuetext={`${col1Width}px`}
+        data-testid="col1-resize-handle"
+        data-hovered={col1Hovered ? "true" : "false"}
+        data-dragging={col1Dragging ? "true" : "false"}
+        data-tauri-drag-region="false"
+        title={railResizeLabel}
+        onMouseEnter={() => setCol1Hovered(true)}
+        onMouseLeave={() => setCol1Hovered(false)}
+        onPointerDown={(ev: ReactPointerEvent<HTMLDivElement>) => {
+          if (ev.pointerType === "mouse" && ev.button !== 0) return;
+          ev.preventDefault();
+          startCol1Drag("pointer", ev.clientX, ev.pointerId, ev.currentTarget);
+        }}
+        onMouseDown={(ev: ReactMouseEvent<HTMLDivElement>) => {
+          if (ev.button !== 0 || col1DragSessionRef.current) return;
+          ev.preventDefault();
+          startCol1Drag("mouse", ev.clientX, null, ev.currentTarget);
+        }}
+        onDoubleClick={(ev: ReactMouseEvent<HTMLDivElement>) => {
+          ev.preventDefault();
+          toggleCol1Mode();
+        }}
+        onKeyDown={(ev: ReactKeyboardEvent<HTMLDivElement>) => {
+          if (ev.key === "ArrowRight") {
+            ev.preventDefault();
+            studio.setCol1Expanded(true);
+          } else if (ev.key === "ArrowLeft") {
+            ev.preventDefault();
+            studio.setCol1Expanded(false);
+          } else if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            toggleCol1Mode();
+          }
+        }}
+        className="gs-col1-resize-handle hidden lg:block"
+      />
 
       <ProjectSwitcherPopover
         open={switcherOpen}

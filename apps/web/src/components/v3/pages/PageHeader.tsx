@@ -4,7 +4,6 @@ import { useOptionalStudio } from "../../../lib/store";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { RightDockUtilityCluster } from "../../right-dock";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import "../../../styles/v3/pages.css";
 
 const LEGACY_STUDIO_TOOL_TABS = new Set([
@@ -119,7 +118,6 @@ export function PageHeader({
     >
       <div className="gs-v3-page-header-row flex h-[48px] w-full items-center justify-between gap-2" data-v3-title-row="true">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
           {onBack ? (
             <IconActionButton
               icon="arrow-left"

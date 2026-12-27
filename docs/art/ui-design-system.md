@@ -16,9 +16,9 @@ supersedes: 7.0
 
 | 列 | 组件 / 选择器 | 默认宽度 | 拖拽 / 调整范围与折叠态 | 底色令牌 / 分隔 | 核心职责 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Col 1** | 纯图标域导航轨（`col1-rail` / `[data-3plus1-col="1"]`） | **`52px`** | 双档开关：**`52px`** ↔ **`180px`**（紧凑文字轨，`⌘⇧\` / `Ctrl+Shift+\`）；永不完全隐藏（最低 `52px`）；**确定性自动折叠：`col4Open && vw <= 1680` 时 `180 → 52px`** | `--app-shell` + `.gs-hairline-r` (`--sidebar-border`) | Zone A（2 项，含置顶「全部项目」切换器）+ Zone B（**严格 7 核心项目域**）+ Zone C（系统工具）；**进入设置时全程驻留**；`1280×800` 下 **7 项零垂直滚动**。 |
-| **Col 2** | 统一上下文主列表（`col2-list` / `[data-3plus1-col="2"]`） | **`260px`** | 可拖拽 **`220..320px`**（`PanelResizeHandle`）；一键折叠至 **`0px`**（`[◧]` 或 `⌘B` / `Ctrl+B`，Col 3 左端亮 `[◧]` 唤回钮） | `--sidebar` + `.gs-hairline-r` (`--sidebar-border`) | 通用 **4 槽式** `ContextualMasterListShell`（`44px` 标题头 + `32px` `/` 内凹搜索 + `28px` 无框筛排栏 + 分组滚动列表）；彻底消除全部 6 处假嵌套内层侧栏。 |
-| **Col 3** | 主工作 / 详情画布（`col3-canvas` / `.gs-main-canvas`） | **`flex-1`** | 舒适下限 **`520px`**（`≥ 1024px`）；绝对兜底下限 `340px` | `--page-canvas`（Col 4 开启时右接 `.gs-hairline-r`） | 承载全站显式 **`h-[48px]`** `PageHeader`（禁 `h-12`）；**收起态右上仅 1 枚 `[◫]`**（`header-tool-dock-toggle`，展开态隐藏）；默认态 `1128px / 78.3%`。 |
+| **Col 1** | 纯图标域导航轨（`col1-rail` / `[data-3plus1-col="1"]`） | **`52px`** | **无折叠按钮**；拖拽右缘 `col1-resize-handle` 在 **`52px ↔ 180px`** 间切换（阈值 `116px`，支持双击与 `⌘⇧\` / `Ctrl+Shift+\`）；设置页「左侧导航栏默认状态」（`settings-rail-default-mode`）控制冷启动默认态且与运行期拖拽解耦；永不完全隐藏；**确定性自动折叠：`col4Open && vw <= 1680` 时 `180 → 52px`** | `--app-shell` + `.gs-hairline-r` (`--sidebar-border`) | Zone A（2 项，含置顶「全部项目」切换器）+ Zone B（**严格 7 核心项目域**）+ Zone C（单头像菜单）；**进入设置时全程驻留**；`1280×800` 下 **7 项零垂直滚动**。 |
+| **Col 2** | 统一上下文主列表（`col2-list` / `[data-3plus1-col="2"]`） | **`260px`** | 可拖拽 **`220..320px`**（`PanelResizeHandle`）；**R5 禁止折叠**（移除全部 `[◧]` / 折叠 / 恢复钮与 `⌘B` / `Ctrl+B`，忽略历史 `col2Collapsed: true`；单项目全宽「看板」与「创意工作室」保持声明式无 Col 2 布局） | `--sidebar` + `.gs-hairline-r` (`--sidebar-border`) | 通用 **4 槽式** `ContextualMasterListShell`（`44px` 标题头 + `32px` `/` 内凹搜索 + `28px` 无框筛排栏 + 分组滚动列表）；彻底消除全部 6 处假嵌套内层侧栏。 |
+| **Col 3** | 主工作 / 详情画布（`col3-canvas` / `.gs-main-canvas`） | **`flex-1`** | 舒适下限 **`520px`**（`≥ 1024px`）；绝对兜底下限 `340px` | `--page-canvas`（Col 4 开启时右接 `.gs-hairline-r`） | 承载全站显式 **`h-[48px]`** `PageHeader`（禁 `h-12`）；**收起态右上仅 1 枚 `[◫]`**（`header-tool-dock-toggle`，展开态隐藏；**R5 移除会话/主管顶栏「简报详情」「成员列表」「成员档案」按钮**）；默认态 `1128px / 78.3%`。 |
 | **Col 4** | 按需辅助面板（`col4-dock` / `RightDockHost` · 方案 A） | **冷启动关闭 `0px`**；打开 **`400px`** | **`320..680px`**（Windows 无框安全内收态下限 **`340px`**；`≤ 1280px` 默认 `360px`） | `--page-canvas`（`border-left` `0.5px` `--border`） | 并排占流停靠（收起保留挂起实例零重载）；顶部 `48px` 多标签栏（`[↗] [↺] [⋯] [◫]`，零 `+` 菜单）+ 下方 `flex-1` 内容区 + 最右附着 **`36px` 纯独立工具轨**（仅 `内置浏览器` / `游戏预览` / `连接器` 3 项 A 类工具）；保留全部 **20 类内置 Pane** 注册与 `C1–C8` 自动展开（`project_overview` 为 **`运行中控台`**）。 |
 
 ### 1.1 `Col 1` 几何、平台顶距与 `180 → 52px` 确定性自动折叠
@@ -34,7 +34,7 @@ supersedes: 7.0
 - **`1440×900` 四种典型工作态**：
   - **默认 3-Col（Col 4 关闭）**：`52 + 260 + 1128 + 0 = 1440px`（`Col 3 = 1128px / 78.3%`，双项达标 `≥ 1120px` 与 `≥ 78%`，较旧 2 栏任务报告 `918px` 净增 **`+210px`**）。
   - **`3+1` 全开（4 栏同屏）**：`52 + 260 + 728 + 400 = 1440px`（`Col 3 = 728px`，较旧 2 栏任务报告 `536px` 净增 **`+192px`**，高于舒适下限 `520px` 达 `+208px`）。
-  - **宽幅看板 / 预览（Col 2 折叠）**：`52 + 0 + 948 + 440 = 1440px`（`Col 3 = 948px / 65.8%`，并排容纳 3.2 列 `280px` 看板列 + `440px` 实时预览）；Col 4 关闭时极宽态为 `52 + 0 + 1388 + 0 = 1440px`（`96.4%`）。
+  - **全宽看板 / 预览（无 Col 2）**：`52 + 0 + 948 + 440 = 1440px`（`Col 3 = 948px / 65.8%`，并排容纳 3.2 列 `280px` 看板列 + `440px` 实时预览）；Col 4 关闭时极宽态为 `52 + 0 + 1388 + 0 = 1440px`（`96.4%`）。
   - **展开式 Col 1（`180px`，Col 4 关闭）**：`180 + 260 + 1000 + 0 = 1440px`（`69.4%`）；一旦打开 Col 4 即触发 `180 → 52px` 回到 `52 + 260 + 728 + 400`。
 
 | 视口断点 | 布局模式 | Col 1 | Col 2 | Col 3（占比） | Col 4 | 自适应行为 |
@@ -42,18 +42,17 @@ supersedes: 7.0
 | **`1920×1080`** | 展开 C1 + `3+1` | `180` | `260` | **`1000`** (`52.1%`) | `480` | `> 1680px` 无需自动折叠 Col 1；默认 3-Col 下 Col 3 达 `1608px` (`83.8%`)。 |
 | **`1440×900`** | 3-Col 默认 | `52` | `260` | **`1128`** (`78.3%`) | `0` | 冷启动基准态，通过 `≥ 1120px` 与 `≥ 78%`。 |
 | **`1440×900`** | `3+1` 全开 | `52` | `260` | **`728`** (`50.6%`) | `400` | 四栏互不遮挡，读报告看 Diff / 看板看预览无拥挤。 |
-| **`1440×900`** | 宽幅 + 右栏 | `52` | `0` | **`948`** (`65.8%`) | `440` | `[◧]` 折叠 Col 2 释放 `260px`。 |
+| **`1440×900`** | 全宽无 Col 2 + 右栏 | `52` | `0` | **`948`** (`65.8%`) | `440` | 单项目全宽看板与创意工作室保持无 Col 2 声明式布局。 |
 | **`1280×800`** | `3+1` 紧凑全开 | `52` | `240` | **`628`** (`49.1%`) | `360` | Col 2 紧缩 `-20px`、Col 4 收敛至 `360px`，保障 `Col 3 ≥ 520px` 且 Col 1 零滚动。 |
-| **`1024×768`** | 窄桌面 + 右栏 | `52` | `0` | **`612`** (`59.8%`) | `360` | 依次自动折叠 Col 1（`180→52`）与 Col 2（`220→0`）。 |
+| **`1024×768`** | 窄桌面 + 右栏 | `52` | `220` | **`392`** (`38.3%`) | `360` | 自动折叠 Col 1（`180→52`），保留 Col 2 下限 `220px`（R5 禁折叠），Col 3 守住 `340px` 硬底线。 |
 | **`390×844`** | 移动端单列 | `0` | `0` | **`390`** (`100%`) | Sheet | `< 1024px` 切换至 `MobileProjectHeader 44px` + 5 等分 `MobileTabBar` + LIFO `MobileHyperlinkSheet`。 |
 
-### 1.3 五级确定性溢出退让状态机（Overflow Priority Cascade）
+### 1.3 四级确定性溢出退让状态机（Overflow Priority Cascade · R5 更新）
 
 1. **Tier 1**：`col1Mode === "expanded"` 且（`vw <= 1680 && col4Open` 或 `remainingCol3 < 520`）→ 临时折叠 `Col 1: 180px → 52px`（释放 `128px`），保留 `col1UserPrefExpanded`。
-2. **Tier 2**：`remainingCol3 < 520 && col2Open` → `Col 2` 按 `desired → 240px → 220px` 阶梯压缩。
+2. **Tier 2**：`remainingCol3 < 520 && col2Open` → `Col 2` 按 `desired → 240px → 220px` 阶梯压缩（**R5 取消自动折叠 Col 2 至 `0px`**）。
 3. **Tier 3**：`remainingCol3 < 520 && col4Open` → `Col 4` 向 `minWidth`（Web/macOS `320px`，Windows 无框 `340px`）压缩。
-4. **Tier 4**：仍 `< 520px && col2Open` → 自动折叠 `Col 2 → 0px`，Col 3 顶栏左端亮 `[◧]` 唤回钮。
-5. **Tier 5**：`vw >= 1024` 极窄分屏允许退守硬底线 `340px`；`< 1024px` 切至移动单列壳体 + `MobileHyperlinkSheet`。窗口变宽或 Col 4 关闭后按 `Tier 4 → Tier 2 → Tier 1` 反向恢复用户偏好。
+4. **Tier 5**：`vw >= 1024` 极窄分屏允许退守硬底线 `340px`；`< 1024px` 切至移动单列壳体 + `MobileHyperlinkSheet`。窗口变宽或 Col 4 关闭后按 `Tier 2 → Tier 1` 反向恢复用户偏好。
 
 ### 1.4 动态 Windows `138px` 无框窗口控制安全区路由
 
@@ -88,13 +87,12 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 ## 2. Col 1 精确清点、6 处假嵌套侧栏清零与 8 大核心域规范
 
-### 2.1 Col 1 精确图标清点（Zone A 3 + Zone B 7 + Zone C 1 · R1 极简精修）
+### 2.1 Col 1 精确图标清点（Zone A 2 + Zone B 7 + Zone C 1 · R1/R5 极简精修）
 
 | 分区 | 项 / 域 | `StudioIcon` 键名（Lucide） | 快捷键（Mac / Win） | 点击行为与徽标规则 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Zone A (3)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（基于统一 **`WorkspaceScope`** 在全部 7 域［桌面 + 移动］原地交互保持 `data-scope="all"` 不跳单项目，仅左上切换器显式选项目才退出全局态；数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
-| **Zone A** | 展开/收起图标轨（`rail-expand-toggle`） | `panel-left-open` / `panel-left-close` | `⌘⇧\` / `Ctrl+Shift+\` | 置于顶部切换器旁/下方，在 `52px` 纯图标轨与 `180px` 紧凑文字轨间切换；`1280×800` 下零垂直溢出。 |
-| **Zone A** | 全局搜索与命令 | `search` (`Search`) | `⌘K` / `Ctrl+K` | 打开 `CommandPalette`（无常驻激活底、无圆点）。 |
+| **Zone A (2)** | 项目切换器（含「全部项目」） | `32×32` 徽标 + `chevrons-up-down` | `⌘P` / `Ctrl+P` | 弹 `280px` `ProjectSwitcherPopover`，**置顶「全部项目」单一作用域开关**（基于统一 **`WorkspaceScope`** 在全部 7 域［桌面 + 移动］原地交互保持 `data-scope="all"` 不跳单项目，仅左上切换器显式选项目才退出全局态；数字角标与单项目列对齐，**零底部 `v1-nav-all-projects`**）；他项 `needs_me` 仅亮 `6px` `--warning` 点。 |
+| **Zone A** | 全局搜索与命令 | `search` (`Search`) | `⌘K` / `Ctrl+K` | 打开 `CommandPalette`（无常驻激活底、无圆点）。**展开/收起 Col 1** 由右缘 `col1-resize-handle` 拖拽（阈值 `116px`、`52px ↔ 180px`）/ 双击 / `⌘⇧\` / `Ctrl+Shift+\` 完成，冷启动默认状态在设置中心 `settings-rail-default-mode` 配置；**已移除 `rail-expand-toggle` 按钮**。 |
 | **Zone B (严格 7)** | 1. 收件箱 | `inbox` (`Inbox`) | `⌘1` / `Ctrl+1` | **全站唯一数字角标 `v1-nav-inbox-badge`**（实时同步未读数，含 `待我拍板` / `已完成交付` / `异常提醒`，0 时隐藏）；零 `推进中`、零空分类、零内部项目筛选。 |
 | **Zone B** | 2. 会话 | `message` (`MessageSquare`) | `⌘2` / `Ctrl+2` | Orca 机器人树（移除成员分类分组头，`40×40px` 头像+左下机器人角标+右下运行环，展开箭头位于最右悬停显现）；未读仅亮 `6px` `--brand` 圆点。 |
 | **Zone B** | 3. 任务 | `check-square` / `list-todo` | `⌘3` / `Ctrl+3` | 独立 IssueStudio 主从「任务」面板（隐藏 0 条空分类，支持父子任务展开、4 轻页签、内联 stepper、右缘大纲）。 |
@@ -113,7 +111,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 | 1 | 报告列表内层侧栏（`268px`） | `ProjectTaskReportsView.tsx:2048` | 并入 **`文档` Col 2**（任务报告 / 创意方案 / 过程产物归档） |
 | 2 | Wiki 树内层侧栏（`248px`） | `ProjectKnowledgeBaseView.tsx:1893` | 并入 **`文档` Col 2**（核心三账本 / 项目 Wiki） |
 | 3 | 项目/全局能力分栏侧栏 | `ProjectCapabilitiesView.tsx:1529`（`gs-split-grid`） | **`团队与能力` / `工作室中心` Col 2 原位钻取** |
-| 4 | 方案讨论室列表内层侧栏 | `DiscussionsView.tsx:454`（`gs-discussions-grid`） | **`工作室中心` Col 2 原位钻取** |
+| 4 | 方案讨论室列表内层侧栏 | `DiscussionsView.tsx`（已移除可见入口） | R5 移除全站「方案讨论室」可见入口（旧路由回退 `global_chat`，保留「全局调度」与后端数据表） |
 | 5 | ProMode 会话列表内层侧栏 | `ChatsView.tsx:86`（`220..300px`） | **`会话` Col 2**（借用主列表承载） |
 | 6 | 设置态整栏劫持侧栏 | `V1SettingsSidebar.tsx` | **Col 1 全程驻留**，4×12 分类直接渲染在 **`设置` Col 2** |
 | +1 | 浮动会话目录轨 `ChatOutlineNav` | `ProjectDispatcherChatView.tsx:4651` | 收敛为 Composer 右侧 **`chat-outline` 图标 Popover** |
@@ -125,7 +123,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 > **统一 `WorkspaceScope` 原地全局作用域（R2 / R3 精修）**：全站 7 大核心域（收件箱 / 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）在桌面与移动端统一消费 `WorkspaceScope = { kind: "all" } | { kind: "project"; projectId: string }`；「全部项目」模式下点击项目行、成员、任务、卡片、文档或预览产物均原地复用 Col 3 画布并保持 `data-scope="all"` 不跳单项目，仅用户在左上项目切换器显式选择单项目时才退出全局作用域；且**全 7 域实现全局↔单项目强数据同步与隔离**（含项目主管会话历史、草稿、点击展开项目主管直达主管对话、成员私聊、任务计数与详情报告/评论、文档切换双向隔离、预览序列守卫与收件箱跨作用域已读同步）。
 
 1. **收件箱（`inbox` · Inbox Zero R1 精修）**：**彻底移除「推进中 / working」与「稍后 / waiting」旧分组**，仅呈现非空的 **`待我拍板 / 确认`**、**`已完成交付`**、**`异常与失败提醒`**（**零空分类头**），作用域由左上项目切换器统一驱动；标为已读/全部标为已读立即移出并实时扣减左轨角标（`2.5s` 可撤销 Toast），筛选下拉提供 **`已读历史`**。Col 3 通过懒加载 `InboxInlineReportPane` 与 `InboxInlineDecisionPane` **原地完整渲染交付报告与决策上下文**（右侧粘性栏首屏直达门禁/改动文件/方案单选卡与回复提交）。
-2. **会话（`message` · Orca 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。
+2. **会话（`message` · Orca / R5 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。**R5 移除顶栏右上角「简报详情」「成员列表」「成员档案」按钮**，收起态仅留 1 枚 `[◫]` 切换图标；群成员查看与增删并入群标题/群信息弹窗；全站「全部项目 → 会话」移除「方案讨论室」入口并完整保留「全局调度」。
 3. **任务与看板（`tasks` / `board` · R1 精修）**：`全部任务` Col 2 **隐藏所有 0 条空分类**（含 0 项未关联报告/草案），空状态呈现极简 `col2-work-empty`。全宽 `看板` **彻底移除已完成列整列折叠条**（`kanban-done-collapse-toggle` / `kanban-done-folded-summary`）；0 条已完成时隐藏整列（3 等分列），有已完成时按近期倒序直接展示前 5 项 + 无框 `展开查看更多 / 收起`；`列表` 为全出血 Linear 分组表，`甘特` 为无缝全出血时间轴（控制栏并入左上冻结尾格），`依赖` 为全出血可读拓扑图（区分依赖链与无前置可并行支线）。
 4. **统一文档（`book-open` · R1 精修）**：Col 2 聚合 **`核心三账本`（带 `[Lock]` 保护）+ 长期资产桶（`standards`/`architecture`/`art`/`design`）+ `历史与已替代文档`**，**零任务报告**；**移除冗余 Slot 3 类别下拉筛选**，仅保留单搜索框（键入自动展开匹配分组）与顶栏排序图标（`col2-docs-sort-toggle`）；**全部分组（含 `核心三账本`）默认折叠**（仅自动展开当前激活文档所属分组），隐藏 0 文档空桶。
 5. **团队与能力（`users`）**：Col 2 清晰分组 **`团队协作`**（成员名录 / 组织架构图［`OrgGraphPanel` 0 胶囊 / 0 带框钮］/ 待审提案）/ **`能力与扩展`**（`ProjectCapabilitiesView` 原位钻取）/ **`项目配置`（项目内就地配置：自动化 / 成本与预算护栏 / 外部渠道 / 项目设置与目录体检［`orgMode`、`ProjectStructureStandardizationPanel`、`DeleteProjectConfirmDialog`］——严禁将用户踢出至全局设置）**。
@@ -155,7 +153,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **L3 无框下划线 / 柔底 Tab（`QuietTabs`）**：高 `36px` 或 `48px`，`13px`，导航用 `1.5px` 下划线、实体子 Tab 用 `--surface-selected` 柔底圆角 `6px`。
 - **L4 短词主操作钮（Primary CTA）**：工具区 `28px` / 弹窗 `32px`，实心 `--primary` + `--primary-foreground`，**硬上限 ≤4 汉字，每屏 ≤1 枚**。
 - 顶栏按钮高度 `⊆ {24, 28, 32, 48}`，同行中心 Y 极差 `≤ 4px`。
-- 平台感知快捷键（`apps/web/src/lib/platform-shortcuts.ts`）：macOS 显示 `⌘K / ⌘B / ⌘↵ / ⌘[`，Windows / Linux 显示 `Ctrl+K / Ctrl+B / Ctrl+Enter / Alt+←`，严禁在 Windows 端硬编码 `⌘`。
+- 平台感知快捷键（`apps/web/src/lib/platform-shortcuts.ts`）：macOS 显示 `⌘K / ⌘⇧\ / ⌘↵ / ⌘[`，Windows / Linux 显示 `Ctrl+K / Ctrl+Shift+\ / Ctrl+Enter / Alt+←`，严禁在 Windows 端硬编码 `⌘`。**R5 已移除 `⌘B` / `Ctrl+B` 折叠第二栏绑定**。
 
 ### 3.2 58 处图标优先替换方向（基于 `icon-registry.ts`）
 
@@ -241,7 +239,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **底部 5 等分导航栏（`MobileTabBar`）与 3 分组 `MobileMorePopover`**：贴底零横向溢出，单项高 `≥ 44px`，严禁泄漏桌面 `right-dock-utility-cluster`，含 **4 个直达 Tab（`收件箱`［唯一数字角标］/ `会话` / `任务` / `预览`）+ 右侧 `更多` 锚定浮层菜单**，分 3 组：
   1. **当前项目**：`文档（报告 · Wiki）`、`团队与能力`；
   2. **工具**：`内置浏览器`（解除 `desktopOnly` 限制）、`执行轨迹与队列`、`连接器`、`通知中心`（**仅 `6px` `--brand` 圆点**）；
-  3. **全局与账户**：`全部项目与工作室`（`GlobalOverview` + `MobileStudioPagesList` **补齐全部 9 项工具含救回的 `通用能力库`**）、`设置与模型矩阵`（`MobileSettingsHome`）。
+  3. **全局与账户**：`全部项目与工作室`（`GlobalOverview` + `MobileStudioPagesList` **共 8 项工具［管理员视角，无 `方案讨论室`］含救回的 `通用能力库` 并保留 `全局调度`**）、`设置与模型矩阵`（`MobileSettingsHome`）。
 - **单列钻取与统一 `MobileHyperlinkSheet` LIFO 栈**：列表中点击条目推入全宽详情页（绝不并排挤出嵌套侧栏）；`RightDockHost` 在 `< 1024px` 直接委托单一 `MobileHyperlinkSheet`（`100dvh`，`id="execution-inspector-drawer"`），全 20 Pane 严格 LIFO 堆栈（`2/2 → 1/1 → closed`）；`< 1024px` 下 `Dialog` 转 `Sheet`；零新增原生插件，Mobile OTA **`minNativeVersion=0.5.0`**。
 
 ## 7. 7 项静态 + Style v4 + `3+1` + v8.0 自动化视觉门禁
@@ -255,7 +253,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   3. **`mobile:no-desktop-dock-cluster`**：`390×844` 移动端严禁泄漏桌面 `right-dock-utility-cluster` / `header-tool-*` 工具簇。
   4. **`filters:no-exposed-chip-wall`**：严禁复现 `board-filter-bar` 或 `>=5` 枚并排外露小芯片筛选墙，统一收敛为无框下拉触发器。
 - **新增 6 项试用精修 R1 自动化 DOM 门禁（`R1_POLISH_DOM_GATE_IDS`，含 `r1-good-desktop` / `r1-bad-desktop` 夹具）**：
-  1. **`rail:minimal-top-collapse-single-avatar`**：Zone A 含 `rail-expand-toggle`，Zone C 仅含唯一 `account-menu-trigger`，且旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 均不可见。
+  1. **`rail:minimal-top-collapse-single-avatar`（R5 更新）**：Zone A 与 Zone C 均严禁可见 `rail-expand-toggle` 按钮，Zone C 仅含唯一 `account-menu-trigger`，且旧底部 `rail-tool-browser` / `rail-tool-trace` / `v1-footer-notifications-btn` / `v1-footer-settings-btn` 均不可见。
   2. **`board:done-no-fold-bar-and-hide-empty`**：零 `kanban-done-collapse-toggle` / `kanban-done-folded-summary` / `data-done-folded="true"`，且已完成列若可见必含 `>=1` 张卡片。
   3. **`docs:single-filter-and-default-collapsed`**：零旧类别下拉筛选，单搜索输入框可见，分组切换钮（含 `col2-docs-group-ledgers-toggle`）暴露 `aria-expanded`，搜索为空时展开分组 `<= 1`。
   4. **`preview:col2-artifacts-only`**：零旧源/视口/筛选/排序控件，分组严格仅限 `col2-preview-group-screenshots` 与 `col2-preview-group-reports`（空态为 `col2-preview-empty`）。
@@ -270,4 +268,9 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   2. **`r3:global-board-no-workflow-or-studio`**：`col2-global-board-panel` 内严禁出现 `col2-studio-tool-workflows` / `col2-studio-tool-studio` 及「工作流编排 / 创意工作室 / 创作工作室」文案。
   3. **`r3:global-team-sole-workflow-no-dup-collab`**：`col2-global-team-panel` 内严禁出现重复 `col2-studio-group-collab` 与 `col2-studio-tool-studio`，且必须唯一承载 `col2-studio-tool-workflows`。
   4. **`r3:switcher-footer-creator-and-new-project`**：项目切换器（桌面弹层 / 移动 Bottom-Sheet）底部须同时包含「创意工作室」与「新建项目」，且内部项目徽标 100% 正圆。
-- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。
+- **新增 4 项试用精修 R5 自动化 DOM 门禁（`R5_POLISH_DOM_GATE_IDS`，含 `r5-good-desktop` / `r5-bad-desktop` 夹具）**：
+  1. **`r5:col1-no-collapse-btn-has-resize-handle`**：Col 1 内零可见 `rail-expand-toggle` 按钮，且存在 `col1-resize-handle`（`cursor: col-resize`）。
+  2. **`r5:col2-non-collapsible-resizable`**：Col 2 可见时零折叠/恢复按钮（`sidebar-collapse-button` / `col2-collapse-btn` / `col3-restore-col2-btn` / `col2-restore-btn`），且存在 `left-sidebar-resize-handle`（`cursor: col-resize`）。
+  3. **`r5:comm-header-only-dock-toggle`**：会话/主管顶栏零「简报详情」「成员列表」「成员档案」按钮，收起态（`col4Open=false`）右上角严格仅有 1 枚 `header-tool-dock-toggle`，展开态隐藏。
+  4. **`r5:global-comm-no-discussions`**：全局会话与移动端工作室列表零 `col2-studio-tool-discussions` / `mobile-studio-page-discussions` 及「方案讨论室」文案，且保留 `col2-studio-tool-global_chat`（全局调度）。
+- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3988`。

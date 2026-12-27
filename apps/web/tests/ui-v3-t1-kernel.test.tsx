@@ -1096,7 +1096,8 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(within(rail).queryByTestId("rail-tool-browser")).toBeNull();
     expect(within(rail).queryByTestId("rail-tool-trace")).toBeNull();
     expect(within(rail).queryByTestId("v1-footer-settings-btn")).toBeNull();
-    expect(within(within(rail).getByTestId("primary-rail-zone-a")).getByTestId("rail-expand-toggle")).toBeInTheDocument();
+    expect(within(rail).queryByTestId("rail-expand-toggle")).toBeNull();
+    expect(within(rail).getByTestId("col1-resize-handle")).toBeInTheDocument();
 
     // Left sidebar preview switches center ONLY (does NOT open right dock)
     const navPreview = screen.getByTestId("v1-nav-preview");
@@ -1107,14 +1108,14 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(navPreview).not.toHaveAttribute("data-dock-open");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Switch to single project so Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps avatar trigger on Col 1 rail
+    // Switch to single project so Team domain exposes project-view-tab-skills in Col 2; Col 2 stays pinned (R5 non-collapsible)
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-one"));
     await user.click(screen.getByTestId("project-view-tab-team"));
     expect(await screen.findByTestId("project-view-tab-skills")).toBeInTheDocument();
-    await user.click(screen.getByTestId("sidebar-collapse-button"));
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
     expect(screen.getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
 
     // ⌘⇧B opens RightDock browser pane
     fireEvent.keyDown(window, { key: "B", metaKey: true, shiftKey: true });
@@ -1287,14 +1288,14 @@ describe("v8 Wave 2A · Wave 2B thin state contract (tasks/board split & all-pro
     expect(captured.activeDomain).toBe("inbox");
     expect(setSelectedProjectId).toHaveBeenCalledWith(PROJECT_2.id);
 
-    // 3. enterProjectBoard auto-collapses Col 2 and sets activeDomain = "board"
+    // 3. enterProjectBoard sets activeDomain = "board" without mutating col2Open (R5: full-width declaratively)
     act(() => {
       captured.enterProjectBoard(PROJECT_1.id, { view: "kanban" });
     });
     sync();
     expect(captured.activeDomain).toBe("board");
-    expect(setCol2Open).toHaveBeenLastCalledWith(false);
-    expect(currentCol2Open).toBe(false);
+    expect(setCol2Open).not.toHaveBeenCalledWith(false);
+    expect(currentCol2Open).toBe(true);
 
     // 4. selectAllProjectsScope while in board preserves board domain
     act(() => {
@@ -1314,7 +1315,6 @@ describe("v8 Wave 2A · Wave 2B thin state contract (tasks/board split & all-pro
     expect(captured.activeDomain).toBe("tasks");
     expect(captured.selectedWorkItemId).toBe("wi-2b");
     expect(captured.selectedWorkDetailSubTab).toBe("report");
-    expect(setCol2Open).toHaveBeenLastCalledWith(true);
     expect(currentCol2Open).toBe(true);
     expect(openProjectView).toHaveBeenCalledWith(PROJECT_1.id, "board", {
       navigationMode: "drill",

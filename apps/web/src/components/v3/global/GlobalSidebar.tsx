@@ -230,12 +230,6 @@ export function GlobalSidebar() {
           onClick={() => studio.setActiveTab("global_chat")}
         />
         <NavRow
-          icon="lightbulb"
-          label="方案讨论室"
-          active={activeTab === "discussions"}
-          onClick={() => studio.setActiveTab("discussions")}
-        />
-        <NavRow
           icon="git-branch"
           label="工作流编排"
           active={activeTab === "workflows"}

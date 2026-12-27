@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, User } from "@gamestudio/protocol";
@@ -1229,8 +1229,13 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Opening Project Overview Mode via supervisor context trigger displays ONLY current task (NOT stuck in single-task mode)
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    // R5: Header removes 简报详情 button; open Project Overview Mode via CommandPalette Ctrl+Enter -> displays ONLY current task (NOT stuck in single-task mode)
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const palette = await screen.findByTestId("command-palette-dialog");
+    const projBoardItem = await within(palette).findByTestId("palette-item-proj-board-proj-focus");
+    fireEvent.mouseEnter(projBoardItem);
+    fireEvent.keyDown(within(palette).getByRole("textbox"), { key: "Enter", ctrlKey: true });
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

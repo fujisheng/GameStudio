@@ -209,6 +209,8 @@ export function StudioSettingsView({
     resetTypography: studioResetTypography,
     proMode,
     setProMode,
+    col1DefaultMode,
+    setCol1DefaultMode,
     notificationsEnabled,
     setNotificationsEnabled,
     sendShortcut,
@@ -2109,6 +2111,37 @@ export function StudioSettingsView({
                       highlightedAnchor === "settings-workspace-section"
                     }
                   >
+                    <SettingsRow
+                      testId="settings-row-rail-default-mode"
+                      label="左侧导航栏默认状态"
+                      hint="启动时按此默认状态显示；日常拖拽右侧分隔线仅影响当前窗口"
+                      className="hidden lg:flex"
+                    >
+                      <StudioSelect
+                        ariaLabel="左侧导航栏默认状态"
+                        testId="settings-rail-default-mode"
+                        value={col1DefaultMode ?? "rail"}
+                        onChange={(next) => {
+                          if (next === "rail" || next === "expanded") {
+                            setCol1DefaultMode?.(next);
+                          }
+                        }}
+                        options={[
+                          {
+                            value: "rail",
+                            label: "收起（仅图标）",
+                            hint: "52px 图标轨，拖拽右缘可随时展开",
+                          },
+                          {
+                            value: "expanded",
+                            label: "展开（显示名称）",
+                            hint: "180px 紧凑文字轨，拖拽右缘可随时收起",
+                          },
+                        ]}
+                        className="w-full sm:w-auto sm:min-w-[164px] sm:max-w-[240px] max-w-full min-w-0"
+                      />
+                    </SettingsRow>
+
                     <SettingsRow
                       label="发送消息快捷键"
                       help={UI_HELP_COPY.sendShortcut}

@@ -38,12 +38,61 @@ html[data-theme="dark"] {
   box-shadow: none;
 }
 
-/* Col 1: Pure Icon Rail (52px <-> 180px) */
+/* Col 1: Pure Icon Rail (52px <-> 180px, drag right edge or double-click) */
 .gs-v5-col1 {
   width: var(--gs-v5-col1-w, 52px);
   background-color: var(--app-shell, var(--gs-bg));
   color: var(--foreground, var(--gs-text));
   border-right: var(--gs-ring-w, 1px) solid var(--sidebar-border, var(--gs-border));
+  transition: width 140ms var(--gs-ease-standard, ease);
+}
+
+.gs-v5-col1[data-dragging="true"] {
+  transition: none;
+}
+
+.gs-col1-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -3px;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 30;
+  outline: none;
+}
+
+.gs-col1-resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    background-color 120ms ease,
+    opacity 120ms ease,
+    width 120ms ease;
+}
+
+.gs-col1-resize-handle:hover::after,
+.gs-col1-resize-handle:focus-visible::after,
+.gs-col1-resize-handle[data-hovered="true"]::after {
+  background-color: var(--muted-foreground, var(--gs-border-strong));
+  opacity: 0.45;
+}
+
+.gs-col1-resize-handle[data-dragging="true"]::after {
+  width: 2px;
+  background-color: var(--foreground, var(--gs-text-muted));
+  opacity: 0.35;
 }
 
 .gs-v5-rail-btn {
@@ -164,16 +213,6 @@ html[data-theme="dark"] {
   background-color: var(--surface-selected, var(--gs-sidebar-active));
   color: var(--foreground, var(--gs-text-strong));
   font-weight: 600;
-}
-
-/* Col 3 header fallback left padding when Col 2 is collapsed */
-.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-v2-page-header,
-.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] [data-v2-page-header="true"],
-.gs-v5-shell[data-col2-open="false"][data-col2-restore-fallback="true"] .gs-unified-chat-header,
-.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-v2-page-header,
-.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] [data-v2-page-header="true"],
-.gs-v5-shell[data-col2-open="false"] [data-col2-restore-fallback="true"] .gs-unified-chat-header {
-  padding-left: 48px;
 }
 
 /* Dynamic Windows / Linux non-macOS Electron 138px caption button safe-area routing */

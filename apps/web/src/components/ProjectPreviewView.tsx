@@ -27,7 +27,6 @@ import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioTooltip } from "./ui/StudioTooltip";
 import { RightDockUtilityCluster } from "./right-dock";
-import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import "../styles/v3/preview-team-v2.css";
 import {
   getWorkerStatusLabel,
@@ -1388,9 +1387,6 @@ export function ProjectPreviewView({
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 shrink">
-          {variant === "page" ? (
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-          ) : null}
           <div
             ref={setModeSlotEl}
             className={`flex items-center gap-1 min-w-0 empty:hidden [&_.gs-wiki-category-tray]:border-0! [&_.gs-wiki-category-tray]:bg-transparent! [&_.gs-wiki-category-tray]:p-0! [&_.gs-wiki-category-tray]:gap-1! [&_button]:py-0! [&_button]:px-2! [&_button]:border-0! [&_button]:shadow-none! [&_button]:rounded-[6px]! [&_button]:text-[12px]! [&_button]:leading-[16px]! [&_button]:bg-transparent! [&_button:hover]:bg-[var(--surface-hover,var(--gs-surface-hover))]! [&_button[data-active='true']]:bg-[var(--surface-selected,var(--gs-surface-hover))]! [&_button[data-active='true']]:text-[var(--foreground,var(--gs-text-strong))]! ${

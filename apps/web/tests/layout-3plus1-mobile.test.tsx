@@ -238,7 +238,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     );
 
     const list = screen.getByTestId("mobile-studio-pages-list");
-    expect(within(list).getByText("9 项")).toBeInTheDocument();
+    expect(within(list).getByText("8 项")).toBeInTheDocument();
 
     const collabGroup = within(list).getByTestId("mobile-studio-group-collab");
     const platformGroup = within(list).getByTestId("mobile-studio-group-platform");
@@ -254,8 +254,8 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
       ["mobile-studio-page-global_board", "全部项目总览"],
       ["mobile-studio-page-global_chat", "全局调度"],
       ["mobile-studio-page-studio", "创意工作室"],
-      ["mobile-studio-page-discussions", "方案讨论室"],
     ]);
+    expect(within(list).queryByTestId("mobile-studio-page-discussions")).toBeNull();
 
     expect(
       within(platformGroup)
@@ -286,7 +286,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         onBack={vi.fn()}
       />,
     );
-    expect(within(list).getByText("8 项")).toBeInTheDocument();
+    expect(within(list).getByText("7 项")).toBeInTheDocument();
     expect(within(list).queryByTestId("mobile-studio-page-users")).toBeNull();
     expect(within(list).getByTestId("mobile-studio-page-capabilities")).toBeInTheDocument();
   });

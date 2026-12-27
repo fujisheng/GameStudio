@@ -52,7 +52,6 @@ import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { RightDockUtilityCluster } from "./right-dock";
 import { PageHeader } from "./v3/pages/PageHeader";
-import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 
 type StagePanelTab = "concept" | "specs" | "tasks" | "executing" | "preview";
 type SpecSubTab = "tech" | "art" | "gameplay" | "qa";
@@ -834,7 +833,7 @@ export function GameCreatorStudioView() {
         className="gs-v2-page-header gs-v5-col3-header h-[48px] shrink-0 flex items-center justify-between gap-2 px-4 bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          
           {navigationBackTarget ? (
             <IconActionButton
               icon="arrow-left"

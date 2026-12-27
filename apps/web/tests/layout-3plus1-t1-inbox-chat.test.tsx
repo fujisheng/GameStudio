@@ -359,7 +359,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     const col2 = screen.getByTestId("col2-inbox-panel");
     expect(within(col2).getByTestId("col2-inbox-mark-all-read")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-inbox-filter-btn")).toBeInTheDocument();
-    expect(within(col2).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+    expect(within(col2).queryByTestId("sidebar-collapse-button")).toBeNull();
     expect(within(col2).getByTestId("col2-inbox-group-needs-me")).toBeInTheDocument();
     // 推进中 group is removed; running jobs are strictly excluded from Inbox
     expect(within(col2).queryByTestId("col2-inbox-group-working")).toBeNull();
@@ -923,9 +923,9 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       </RightDockActionsContext.Provider>,
     );
     expect(screen.queryByTestId("member-chat-sessions-trigger")).toBeNull();
-    const profileBtn = screen.getByTestId("member-chat-open-profile-btn");
-    expect(profileBtn).toHaveAttribute("aria-label", "成员档案");
-    expect(profileBtn.textContent?.trim()).toBe("");
+    expect(screen.queryByTestId("member-chat-open-profile-btn")).toBeNull();
+    expect(screen.getByTestId("member-chat-leading-profile-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("member-chat-title-trigger")).toBeInTheDocument();
     u2();
 
     // 3. GroupChatView: iconized message-type trigger across all types

@@ -641,14 +641,10 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     expect(screen.getByTestId("supervisor-brief-card").textContent).toContain("4 张");
     expect(screen.getByTestId("supervisor-brief-card").textContent).not.toContain("$6.40");
 
-    // Header actions open RightDock
-    fireEvent.click(screen.getByTestId("supervisor-open-overview-dock"));
-    expect(mockOpenRightDockPane).toHaveBeenCalledWith({
-      kind: "project_overview",
-      title: "简报详情",
-      payload: { projectId: "p-star" },
-    });
-    fireEvent.click(screen.getByTestId("supervisor-open-director-profile"));
+    // R5: header removes 简报详情 / 成员档案 buttons; avatar & brief card still open RightDock
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    expect(screen.queryByTestId("supervisor-open-director-profile")).toBeNull();
+    fireEvent.click(screen.getByTestId("supervisor-leading-avatar-btn"));
     expect(mockOpenRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "member_profile",
@@ -663,6 +659,10 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     expect(decisionsToggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(decisionsToggle);
     expect(screen.getByTestId("supervisor-needs-you-item-work_item:wi-1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /WI-1/ }));
+    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "work_item" }),
+    );
     act(() => {
       snoozeInboxItem("work_item:wi-1");
     });

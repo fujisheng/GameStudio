@@ -542,16 +542,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           ]
         : []),
       {
-        id: "action-discussions",
-        group: "工作室",
-        label: "方案讨论室",
-        icon: "chat-outline",
-        onSelect: () => {
-          studio.setActiveTab("discussions");
-          onClose();
-        },
-      },
-      {
         id: "action-workflows",
         group: "工作室",
         label: "工作流编排",

@@ -10,7 +10,6 @@ import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import { MemberAvatar } from "../../MemberAvatar";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
-import { IconActionButton } from "../../ui/IconActionButton";
 import { SupervisorBriefCard } from "./SupervisorBriefCard";
 
 export interface SupervisorReportViewProps {
@@ -105,51 +104,41 @@ export function SupervisorReportView({
           onBack={onBack}
           backLabel={backLabel}
           leading={
-            <MemberAvatar
-              kind={directorMember?.kind ?? "bot"}
-              avatar={directorMember?.avatar}
-              avatarId={directorMember ? undefined : "b01"}
-              displayName={directorName}
-              size="sm"
-              status="running"
-            />
-          }
-          actions={
-            <>
-              <IconActionButton
-                icon="cpu"
-                size="md"
-                label="简报详情"
-                testId="supervisor-open-overview-dock"
+            directorMember ? (
+              <button
+                type="button"
+                data-testid="supervisor-leading-avatar-btn"
+                aria-label={`查看 ${directorName} 档案`}
                 onClick={() =>
                   rightDock?.openRightDockPane({
-                    kind: "project_overview",
-                    title: "简报详情",
-                    payload: { projectId },
+                    kind: "member_profile",
+                    title: `${directorMember.displayName} · 档案与设置`,
+                    payload: {
+                      projectId,
+                      memberId: directorMember.memberId,
+                      initialTab: "profile",
+                    },
                   })
                 }
-              />
-              {directorMember ? (
-                <IconActionButton
-                  icon="user"
-                  size="md"
-                  label="成员档案"
-                  tooltip="成员档案"
-                  testId="supervisor-open-director-profile"
-                  onClick={() =>
-                    rightDock?.openRightDockPane({
-                      kind: "member_profile",
-                      title: `${directorMember.displayName} · 档案与设置`,
-                      payload: {
-                        projectId,
-                        memberId: directorMember.memberId,
-                        initialTab: "profile",
-                      },
-                    })
-                  }
+                className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+              >
+                <MemberAvatar
+                  kind={directorMember.kind}
+                  avatar={directorMember.avatar}
+                  displayName={directorName}
+                  size="sm"
+                  status="running"
                 />
-              ) : null}
-            </>
+              </button>
+            ) : (
+              <MemberAvatar
+                kind="bot"
+                avatarId="b01"
+                displayName={directorName}
+                size="sm"
+                status="running"
+              />
+            )
           }
           belowHeader={
             <SupervisorBriefCard

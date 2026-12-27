@@ -4,7 +4,7 @@ import type { WorkspaceScope } from "../../../../lib/v3/workspace-scope";
 export interface Col2SlotCommonProps {
   projectId: string | null;
   project: Project | null;
-  onCollapse: () => void;
+  onCollapse?: () => void;
 }
 
 export type InboxCol2PanelProps = Col2SlotCommonProps;

@@ -43,13 +43,6 @@ const STUDIO_PAGE_ENTRIES: ReadonlyArray<StudioPageEntry> = [
     group: "跨项目协作",
   },
   {
-    id: "discussions",
-    label: "方案讨论室",
-    description: "跨项目方案对齐与决策记录沉淀",
-    icon: "lightbulb",
-    group: "跨项目协作",
-  },
-  {
     id: "workflows",
     label: "工作流编排",
     description: "多阶段自动化流水线与触发记录",
@@ -94,7 +87,7 @@ export function MobileStudioPagesList({
   onBack,
   canManageUsers,
   needsYouCount,
-  discussionsCount,
+  discussionsCount: _discussionsCount,
   workflowsCount,
   nodesOnlineCount,
 }: MobileStudioPagesListProps) {
@@ -116,9 +109,6 @@ export function MobileStudioPagesList({
   const badgeFor = (id: StudioTab): { text: string; tone: "warning" | "neutral" | "success" } | null => {
     if (id === "triage" && resolvedNeedsYou > 0) {
       return { text: String(resolvedNeedsYou), tone: "warning" };
-    }
-    if (id === "discussions" && (discussionsCount ?? 0) > 0) {
-      return { text: String(discussionsCount), tone: "neutral" };
     }
     if (id === "workflows" && (workflowsCount ?? 0) > 0) {
       return { text: String(workflowsCount), tone: "neutral" };

@@ -57,7 +57,6 @@ import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { RightDockUtilityCluster } from "./right-dock";
-import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import {
@@ -1926,9 +1925,6 @@ export function ProjectKnowledgeBaseView({
         className="gs-v2-page-header gs-v2-rw-page-header gs-v5-col3-header hidden lg:flex"
       >
         <div className="gs-v2-rw-crumb min-w-0">
-          {hasRightDockUtilityCluster && (
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-          )}
           <span className="gs-v2-rw-crumb-title shrink-0">
             {activeItem?.isLedger && !createOpen ? "核心三账本" : "Wiki 文档"}
           </span>

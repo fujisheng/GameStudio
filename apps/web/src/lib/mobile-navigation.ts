@@ -143,6 +143,9 @@ export function resolveInitialStudioTab(options: {
   if (startupPref === "global_overview") {
     return "global_board";
   }
+  if (savedTab === "discussions" || savedTab === "global_discussions") {
+    return "global_chat";
+  }
   if (
     savedTab === "global_board" ||
     savedTab === "global_chat" ||

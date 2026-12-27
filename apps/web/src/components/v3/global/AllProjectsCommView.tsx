@@ -26,11 +26,6 @@ const StudioGlobalDispatcherChatView = lazyWithRetry(() =>
     default: m.StudioGlobalDispatcherChatView,
   })),
 );
-const DiscussionsView = lazyWithRetry(() =>
-  import("../../DiscussionsView").then((m) => ({
-    default: m.DiscussionsView,
-  })),
-);
 const SupervisorReportView = lazyWithRetry(() =>
   import("../comm/SupervisorReportView").then((m) => ({
     default: m.SupervisorReportView,
@@ -196,9 +191,14 @@ export function AllProjectsCommView({
     [enabledMembers],
   );
 
-  const isEffectiveDiscussions =
-    commTarget.kind === "discussions" ||
-    (commTarget.kind === "global_chat" && subView.comm === "discussions");
+  useEffect(() => {
+    if (commTarget.kind === "discussions") {
+      setGlobalCommTarget({ kind: "global_chat" });
+    }
+    if (subView.comm === "discussions") {
+      setAllProjectsCommSubView("global_chat");
+    }
+  }, [commTarget.kind, subView.comm]);
 
   const renderBody = () => {
     if (isMobileViewport && mobileListOpen) {
@@ -366,9 +366,6 @@ export function AllProjectsCommView({
       );
     }
 
-    if (isEffectiveDiscussions) {
-      return <DiscussionsView />;
-    }
     return <StudioGlobalDispatcherChatView />;
   };
 
@@ -382,17 +379,13 @@ export function AllProjectsCommView({
           {(
             [
               { id: "global_chat", label: "全局调度" },
-              { id: "discussions", label: "方案讨论室" },
               { id: "projects", label: "项目会话" },
             ] as const
           ).map((item) => {
             const active =
               item.id === "projects"
                 ? mobileListOpen || activeProjectId !== null
-                : !mobileListOpen &&
-                  activeProjectId === null &&
-                  ((item.id === "discussions" && isEffectiveDiscussions) ||
-                    (item.id === "global_chat" && !isEffectiveDiscussions));
+                : !mobileListOpen && activeProjectId === null;
             return (
               <button
                 key={item.id}
@@ -401,10 +394,6 @@ export function AllProjectsCommView({
                 onClick={() => {
                   if (item.id === "projects") {
                     setMobileListOpen(true);
-                  } else if (item.id === "discussions") {
-                    setMobileListOpen(false);
-                    setGlobalCommTarget({ kind: "discussions" });
-                    setAllProjectsCommSubView("discussions");
                   } else {
                     setMobileListOpen(false);
                     setGlobalCommTarget({ kind: "global_chat" });
