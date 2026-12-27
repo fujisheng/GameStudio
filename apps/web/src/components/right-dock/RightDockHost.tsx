@@ -917,10 +917,15 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   })}
 
                   {overflowTabs.length > 0 && (
-                    <div ref={overflowWrapRef} className="relative shrink-0">
+                    <div
+                      ref={overflowWrapRef}
+                      data-tauri-drag-region="false"
+                      className="relative shrink-0"
+                    >
                       <button
                         type="button"
                         data-testid="right-dock-tab-overflow-trigger"
+                        data-tauri-drag-region="false"
                         aria-haspopup="menu"
                         aria-expanded={overflowMenuOpen}
                         title={`展开其余 ${overflowTabs.length} 个标签`}
@@ -934,6 +939,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                           role="menu"
                           data-testid="right-dock-tab-overflow-menu"
                           data-gs-overlay="true"
+                          data-tauri-drag-region="false"
                           className="gs-select-popover fixed z-[80] mt-1 w-[220px] rounded-[10px] gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))] p-1 text-[12px]"
                           style={{
                             top:

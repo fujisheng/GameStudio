@@ -896,8 +896,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       title="快速跳转"
       size="md"
       testId="command-palette-dialog"
+      className="gs-modal-fixed-height gs-modal-fixed-height-compact"
+      bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden"
     >
-      <div className="flex flex-col gap-2 overflow-x-hidden">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
         <div className="flex shrink-0 items-center gap-2 rounded-[8px] border border-[var(--input-border,var(--gs-border))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9 transition-colors focus-within:border-[var(--foreground,var(--gs-border-strong))]">
           <StudioIcon
             name={searchStatus === "loading" && trimmedQuery ? "loader" : "search"}
@@ -980,7 +982,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
         <div
           data-testid="command-palette-results"
-          className="max-h-[min(52dvh,360px)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather py-1"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather py-1"
         >
           {filtered.length === 0 ? (
             <div className="px-3 py-8 text-center space-y-1.5">

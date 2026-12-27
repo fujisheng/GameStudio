@@ -23,7 +23,9 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   user-select: none;
 }
 
-.gs-v3-titlebar-nodrag {
+.gs-v3-titlebar-nodrag,
+.gs-v3-titlebar :is(button, a, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [aria-haspopup], [data-tauri-drag-region="false"]),
+.gs-v2-win-titlebar :is(button, a, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [aria-haspopup], [data-tauri-drag-region="false"]) {
   -webkit-app-region: no-drag;
 }
 
@@ -408,12 +410,7 @@ html[data-theme="dark"] .gs-v2-proj-badge-warn {
 }
 
 .gs-v2-sb-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-
-.gs-v2-sb-scroll:hover {
-  scrollbar-color: var(--surface-border, var(--gs-border)) transparent;
+  /* Auto-hide 5px scrollbar styling is managed centrally by styles/v3/auto-hide-scrollbars.css */
 }
 
 .gs-v2-sb-hr {

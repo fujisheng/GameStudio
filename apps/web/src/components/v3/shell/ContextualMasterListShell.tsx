@@ -139,7 +139,10 @@ export function ContextualMasterListShell({
       className={`gs-v5-master-shell flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${className}`.trim()}
     >
       {/* Slot 1: 44px Header */}
-      <div className="gs-v5-master-header flex h-[44px] shrink-0 items-center justify-between gap-1.5 pl-3.5 pr-2">
+      <div
+        data-tauri-drag-region
+        className="gs-v5-master-header flex h-[44px] shrink-0 items-center justify-between gap-1.5 pl-3.5 pr-2"
+      >
         <div className="flex min-w-0 items-baseline gap-1.5">
           <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground)]">
             {title}
@@ -150,7 +153,10 @@ export function ContextualMasterListShell({
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div
+          data-tauri-drag-region="false"
+          className="flex shrink-0 items-center gap-0.5"
+        >
           {headerActions.map((action) => (
             <IconActionButton
               key={action.id}

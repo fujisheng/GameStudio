@@ -256,7 +256,8 @@ export function MemberTemplateEditorModal({
         initialFocusRef={nameInputRef}
         dismissOnScrim={!saving}
         dismissOnEscape={!saving && !avatarModalOpen}
-        bodyClassName="flex min-h-0 flex-1 flex-col !p-0"
+        className="gs-modal-fixed-height"
+        bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden !p-0"
       >
         {/* Live Persona Preview Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 gs-hairline-b px-4 py-3 sm:px-5">
@@ -287,7 +288,7 @@ export function MemberTemplateEditorModal({
           />
         </div>
 
-        <form onSubmit={handleSave} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleSave} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-5 px-4 py-3.5 text-xs sm:px-5 sm:py-4">
             {/* 1. 基本资料 */}
             <section className="space-y-3">

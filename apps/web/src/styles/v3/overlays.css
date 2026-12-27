@@ -145,3 +145,51 @@
   color: var(--gs-text);
   box-shadow: var(--gs-shadow-floating);
 }
+
+/* R6 Track 1 · Fixed-height internal-scroll layout for multi-tab / multi-step / list modals.
+ * Keeps header, tabs, filters, and footer pinned while the middle content region scrolls.
+ * Small single-step confirm dialogs intentionally remain compact and auto-sized.
+ */
+.gs-modal-fixed-height {
+  height: min(var(--gs-modal-fixed-h, 640px), calc(100vh - 64px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  .gs-modal-fixed-height[data-presentation="dialog"] {
+    height: min(var(--gs-modal-fixed-h, 640px), calc(100vh - 64px));
+    max-height: calc(100vh - 64px);
+  }
+}
+
+.gs-modal-fixed-height-compact {
+  --gs-modal-fixed-h: 520px;
+}
+
+.gs-modal-fixed-height-md {
+  --gs-modal-fixed-h: 560px;
+}
+
+@media (max-width: 1023px) {
+  .gs-modal-fixed-height {
+    height: calc(100dvh - 32px);
+    max-height: calc(100dvh - 32px);
+  }
+
+  .gs-modal-fixed-height[data-presentation="sheet"] {
+    height: min(85dvh, calc(100dvh - 32px));
+    max-height: calc(100dvh - 32px);
+  }
+}
+
+@media (min-width: 640px) {
+  .gs-v3-onboarding-shell.gs-modal-fixed-height-wizard {
+    height: min(640px, calc(100dvh - 48px));
+    min-height: 0;
+    max-height: calc(100dvh - 48px);
+    overflow: hidden;
+  }
+}

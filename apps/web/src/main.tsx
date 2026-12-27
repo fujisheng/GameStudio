@@ -10,8 +10,10 @@ import "./styles/v3/comm.css";
 import "./styles/v3/mobile.css";
 import "./styles/v3/overlays.css";
 import "./styles/v3/settings.css";
+import "./styles/v3/auto-hide-scrollbars.css";
 import "./lib/v3/theme-mode-bootstrap";
 import { App } from "./App";
+import { installAutoHideScrollbars } from "./lib/auto-hide-scrollbars";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
@@ -39,6 +41,7 @@ try {
 }
 
 installGlobalChunkPreloadRecovery();
+installAutoHideScrollbars();
 ensureBuiltinOnboardingSlotsRegistered();
 registerStudioServiceWorker();
 void notifyMobileAppReady();

@@ -208,7 +208,8 @@ export function WorkspaceDirectoryPicker({
       }
       size="lg"
       testId="workspace-directory-picker"
-      bodyClassName="flex min-h-0 flex-1 flex-col !p-0"
+      className="gs-modal-fixed-height"
+      bodyClassName="flex min-h-0 flex-1 flex-col !overflow-hidden !p-0"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-0.5 text-[11px]">
@@ -251,7 +252,7 @@ export function WorkspaceDirectoryPicker({
       }
     >
         {/* 路径跳转与操作栏 */}
-        <div className="space-y-2 gs-hairline-b px-5 py-2.5 text-xs">
+        <div className="shrink-0 space-y-2 gs-hairline-b px-5 py-2.5 text-xs">
           <form onSubmit={handleJumpSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
             <IconActionButton
               icon="arrow-up"
@@ -393,14 +394,14 @@ export function WorkspaceDirectoryPicker({
 
         {/* 错误提示 */}
         {errorMsg && (
-          <div className="mx-5 mt-2.5 gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-xs flex items-center gap-2">
+          <div className="mx-5 mt-2.5 shrink-0 gs-callout gs-callout-danger rounded-[8px] px-3 py-2 text-xs flex items-center gap-2">
             <StudioIcon name="alert-triangle" size="sm" />
             <span className="min-w-0 flex-1 break-words">{errorMsg}</span>
           </div>
         )}
 
         {/* 目录条目列表 */}
-        <div className="flex-1 min-h-[220px] max-h-[340px] overflow-y-auto overscroll-contain gs-scroll-pane px-5 py-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane px-5 py-2.5">
           {loading && !data ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--muted-foreground,var(--gs-text-muted))]">
               <StudioIcon name="loader" size="md" spin />
