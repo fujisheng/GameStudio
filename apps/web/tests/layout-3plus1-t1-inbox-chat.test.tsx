@@ -361,9 +361,11 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(within(col2).getByTestId("col2-inbox-filter-btn")).toBeInTheDocument();
     expect(within(col2).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-inbox-group-needs-me")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-inbox-group-working")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-inbox-group-updates")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-inbox-group-waiting")).toBeInTheDocument();
+    // 推进中 group is removed; running jobs are strictly excluded from Inbox
+    expect(within(col2).queryByTestId("col2-inbox-group-working")).toBeNull();
+    expect(await within(col2).findByTestId("col2-inbox-group-updates")).toBeInTheDocument();
+    // Zero empty groups: 0 alerts -> no empty group header rendered
+    expect(within(col2).queryByTestId("col2-inbox-group-alerts")).toBeNull();
 
     // Duplicate scope toggle is removed; scope is driven strictly by v3.isAllProjectsScope
     expect(within(col2).queryByTestId("col2-inbox-scope-toggle")).toBeNull();

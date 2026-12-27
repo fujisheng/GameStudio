@@ -29,9 +29,12 @@ import {
   setWorkDetailSubTab,
 } from "./work-col2-store";
 import {
+  buildTurnBasedInbox,
+  useInboxReadIds,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "./inbox-sections";
+import { useInboxCol2Store } from "./inbox-col2-store";
 import {
   deriveWorkspaceMode,
   normalizeWorkDetailSubTabForLegacy,
@@ -890,6 +893,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         prompt: dm.question,
         options: dm.options,
         createdAt: dm.createdAt,
+        mergeConflictBrief: (dm.mergeConflictBrief ?? null) as Record<string, unknown> | null,
+        conflictingFiles: dm.conflictingFiles,
       })),
       orgInbox,
       workItems: (overview?.needsYouWorkItems ?? []).map((wi) => ({
@@ -901,6 +906,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         title: wi.title,
         question: wi.question,
         summary: wi.summary,
+        status: wi.status,
         options: wi.options,
         needsYouPayload: wi.dispatchMessageId
           ? { dispatchMessageId: wi.dispatchMessageId }
@@ -914,17 +920,28 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         projectId: ev.projectId,
         projectName:
           ev.projectName || (ev.projectId ? projectNameById.get(ev.projectId) : undefined),
+        sourceJobId: ev.sourceJobId ?? null,
         title: ev.title,
         summary: ev.rationaleMd,
         rationale: ev.rationaleMd,
+        proposalKind: ev.proposalKind,
+        triggerKind: ev.triggerKind,
+        verificationStatus: ev.verificationStatus,
+        verificationLog: ev.verificationLog,
+        targetRef: ev.targetRef,
+        slug: ev.slug,
         createdAt: ev.createdAt,
       })),
       gates: (inbox.gates ?? []).map((g) => ({
         id: g.id,
         projectId: g.projectId ?? null,
         projectName: g.projectName ?? null,
+        taskId: g.taskId ?? null,
         taskTitle: g.taskTitle ?? null,
-        summary: g.title,
+        summary: g.summaryMd || g.title,
+        gateType: g.gateType ?? null,
+        onApprove: g.onApprove ?? null,
+        artifactIds: g.artifactIds,
         createdAt: g.createdAt,
       })),
       blockers: (inbox.blockers ?? []).map((b) => ({
@@ -934,6 +951,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         projectName: b.projectName ?? null,
         taskTitle: b.taskTitle,
         reason: b.detailMd || b.title || "任务已阻塞",
+        category: b.category ?? null,
+        suggestedOptions: b.suggestedOptions,
         createdAt: b.createdAt,
       })),
       handlers: {
@@ -1024,10 +1043,22 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const snoozedIds = useSnoozedInboxIds();
   const pendingHiddenIds = usePendingHiddenInboxIds();
+  const readInboxIds = useInboxReadIds();
+  const inboxCol2 = useInboxCol2Store();
   const suppressedInboxIdSet = useMemo(() => {
-    if (snoozedIds.length === 0 && pendingHiddenIds.length === 0) return new Set<string>();
-    return new Set<string>([...snoozedIds, ...pendingHiddenIds]);
-  }, [pendingHiddenIds, snoozedIds]);
+    if (snoozedIds.length === 0 && pendingHiddenIds.length === 0 && readInboxIds.length === 0) {
+      return new Set<string>();
+    }
+    return new Set<string>([...snoozedIds, ...pendingHiddenIds, ...readInboxIds]);
+  }, [pendingHiddenIds, readInboxIds, snoozedIds]);
+
+  const combinedHiddenIds = useMemo(
+    () =>
+      readInboxIds.length === 0
+        ? pendingHiddenIds
+        : [...pendingHiddenIds, ...readInboxIds],
+    [pendingHiddenIds, readInboxIds],
+  );
 
   const suppressedActiveCount = useMemo(() => {
     if (suppressedInboxIdSet.size === 0) return 0;
@@ -1041,25 +1072,67 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     () =>
       filterVisibleNeedsYouItems(needsYouItems, {
         snoozedIds,
-        pendingHiddenIds,
+        pendingHiddenIds: combinedHiddenIds,
       }),
-    [needsYouItems, pendingHiddenIds, snoozedIds],
+    [combinedHiddenIds, needsYouItems, snoozedIds],
   );
 
   const projectNeedsYouItems = useMemo(
     () =>
       filterProjectNeedsYouItems(needsYouItems, currentProjectId, {
         snoozedIds,
-        pendingHiddenIds,
+        pendingHiddenIds: combinedHiddenIds,
       }),
-    [currentProjectId, needsYouItems, pendingHiddenIds, snoozedIds],
+    [combinedHiddenIds, currentProjectId, needsYouItems, snoozedIds],
   );
+
+  const extraInboxUnreadCount = useMemo(() => {
+    if (
+      inboxCol2.recentReports.length === 0 &&
+      inboxCol2.runningJobs.length === 0 &&
+      inboxCol2.personalInbox.directorDigests.length === 0 &&
+      inboxCol2.personalInbox.assignedToMeItems.length === 0
+    ) {
+      return 0;
+    }
+    const extraSections = buildTurnBasedInbox({
+      needsYouItems: [],
+      boardTasks: inboxCol2.runningJobs,
+      assignedToMeItems: inboxCol2.personalInbox.assignedToMeItems,
+      recentReports: inboxCol2.recentReports,
+      directorDigests: inboxCol2.personalInbox.directorDigests,
+      snoozedIds,
+      hiddenPendingIds: pendingHiddenIds,
+      readIds: readInboxIds,
+    });
+    const extraAlerts = extraSections.alerts.filter(
+      (a) => a.sourceKind === "failed_task" || a.sourceKind === "waiting_work_item",
+    ).length;
+    return extraSections.updates.length + extraAlerts;
+  }, [
+    inboxCol2.personalInbox.assignedToMeItems,
+    inboxCol2.personalInbox.directorDigests,
+    inboxCol2.recentReports,
+    inboxCol2.runningJobs,
+    pendingHiddenIds,
+    readInboxIds,
+    snoozedIds,
+  ]);
 
   const needsYouCount = useMemo(() => {
     const queueCount = needsYouItems.length;
     const overviewCount = overview?.totals.needsYou ?? 0;
-    return Math.max(0, Math.max(queueCount, overviewCount) - suppressedActiveCount);
-  }, [needsYouItems.length, overview?.totals.needsYou, suppressedActiveCount]);
+    const baseNeedsYou = Math.max(
+      0,
+      Math.max(queueCount, overviewCount) - suppressedActiveCount,
+    );
+    return baseNeedsYou + extraInboxUnreadCount;
+  }, [
+    extraInboxUnreadCount,
+    needsYouItems.length,
+    overview?.totals.needsYou,
+    suppressedActiveCount,
+  ]);
 
   const projectAttentionById = useMemo(
     () =>

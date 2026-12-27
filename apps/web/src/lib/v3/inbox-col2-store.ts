@@ -4,14 +4,20 @@ import type {
   OrgMemberProposal,
   WorkItem,
 } from "@gamestudio/protocol";
+import { api } from "../api";
 import {
   addPendingHiddenInboxId,
   INBOX_UNDO_WINDOW_MS,
+  markInboxItemRead,
+  markInboxItemsRead,
   removePendingHiddenInboxId,
   snoozeInboxItem,
+  toInboxReadRecord,
+  unmarkInboxItemRead,
+  unmarkInboxItemsRead,
   unsnoozeInboxItem,
+  type InboxBoardTaskLike,
   type InboxRecentReportLike,
-  type InboxRunningJobLike,
   type InboxScope,
   type InboxSortMode,
   type TurnBasedInboxItem,
@@ -37,11 +43,14 @@ export interface RecentResolvedInboxEntry {
 export interface InboxPendingUndo {
   id: string;
   item: TurnBasedInboxItem;
-  kind: "respond" | "snooze";
+  items?: TurnBasedInboxItem[];
+  kind: "respond" | "snooze" | "mark_read" | "mark_all_read";
   label: string;
   choice?: string;
   freeText?: string;
+  projectIdScope?: string | null;
   previousSelectedId?: string | null;
+  onCommitted?: () => Promise<void> | void;
 }
 
 export interface InboxCol2StoreSnapshot {
@@ -53,7 +62,10 @@ export interface InboxCol2StoreSnapshot {
   col2MountCount: number;
   col3MountCount: number;
   personalInbox: PersonalInboxStateV5;
-  runningJobs: InboxRunningJobLike[];
+  readHistoryOrgDeliveries: OrgInboxMessageItem[];
+  readHistoryOrgDigests: OrgInboxMessageItem[];
+  readHistoryLoaded: boolean;
+  runningJobs: InboxBoardTaskLike[];
   recentReports: InboxRecentReportLike[];
   loading: boolean;
   error: string | null;
@@ -80,6 +92,9 @@ function createInitialSnapshot(): InboxCol2StoreSnapshot {
     col2MountCount: 0,
     col3MountCount: 0,
     personalInbox: EMPTY_PERSONAL_INBOX,
+    readHistoryOrgDeliveries: [],
+    readHistoryOrgDigests: [],
+    readHistoryLoaded: false,
     runningJobs: [],
     recentReports: [],
     loading: false,
@@ -116,6 +131,7 @@ function commitRespondUndo(pending: InboxPendingUndo): void {
   }
   void Promise.resolve(item.respond?.(choice ?? "", freeText))
     .then(() => {
+      markInboxItemRead(toInboxReadRecord(item, pending.label || choice || "已处理"));
       const nextRecent: RecentResolvedInboxEntry[] = [
         {
           id: item.id,
@@ -125,8 +141,9 @@ function commitRespondUndo(pending: InboxPendingUndo): void {
           resolvedAt: Date.now(),
         },
         ...state.recentResolved.filter((entry) => entry.id !== item.id),
-      ].slice(0, 5);
+      ].slice(0, 20);
       emit({ recentResolved: nextRecent });
+      void pending.onCommitted?.();
     })
     .catch((err: unknown) => {
       removePendingHiddenInboxId(item.id);
@@ -135,6 +152,50 @@ function commitRespondUndo(pending: InboxPendingUndo): void {
         error: err instanceof Error ? err.message : "提交操作失败，请重试",
       });
     });
+}
+
+function commitMarkReadUndo(pending: InboxPendingUndo): void {
+  if (pending.kind !== "mark_read") return;
+  const { item } = pending;
+  const shouldCallOrgDelivery =
+    (item.sourceKind === "org_message" || item.sourceKind === "director_digest") &&
+    typeof api.actOnOrgDelivery === "function";
+  if (shouldCallOrgDelivery) {
+    void Promise.resolve(
+      api.actOnOrgDelivery(item.rawEntityId, "read", item.deliveryVersion),
+    )
+      .catch(() => undefined)
+      .finally(() => {
+        void pending.onCommitted?.();
+      });
+    return;
+  }
+  void pending.onCommitted?.();
+}
+
+function commitMarkAllReadUndo(pending: InboxPendingUndo): void {
+  if (pending.kind !== "mark_all_read") return;
+  if (typeof api.markAllOrgDeliveriesRead === "function") {
+    void Promise.resolve(
+      api.markAllOrgDeliveriesRead(pending.projectIdScope ?? undefined),
+    )
+      .catch(() => undefined)
+      .finally(() => {
+        void pending.onCommitted?.();
+      });
+    return;
+  }
+  void pending.onCommitted?.();
+}
+
+function commitPendingUndo(pending: InboxPendingUndo): void {
+  if (pending.kind === "respond") {
+    commitRespondUndo(pending);
+  } else if (pending.kind === "mark_read") {
+    commitMarkReadUndo(pending);
+  } else if (pending.kind === "mark_all_read") {
+    commitMarkAllReadUndo(pending);
+  }
 }
 
 function resetTransientState(): void {
@@ -231,7 +292,14 @@ export function syncInboxRemoteData(
   patch: Partial<
     Pick<
       InboxCol2StoreSnapshot,
-      "personalInbox" | "runningJobs" | "recentReports" | "loading" | "error"
+      | "personalInbox"
+      | "readHistoryOrgDeliveries"
+      | "readHistoryOrgDigests"
+      | "readHistoryLoaded"
+      | "runningJobs"
+      | "recentReports"
+      | "loading"
+      | "error"
     >
   >,
 ): void {
@@ -251,9 +319,7 @@ export function flushInboxUndoAction(): void {
   const prev = state.pendingUndo;
   if (!prev) return;
   emit({ pendingUndo: null });
-  if (prev.kind === "respond") {
-    commitRespondUndo(prev);
-  }
+  commitPendingUndo(prev);
 }
 
 export function scheduleInboxUndoAction(
@@ -265,6 +331,13 @@ export function scheduleInboxUndoAction(
     snoozeInboxItem(next.item.id);
   } else if (next.kind === "respond") {
     addPendingHiddenInboxId(next.item.id);
+  } else if (next.kind === "mark_read") {
+    markInboxItemRead(toInboxReadRecord(next.item, next.label || "已读"));
+  } else if (next.kind === "mark_all_read") {
+    const batch = next.items ?? [];
+    if (batch.length > 0) {
+      markInboxItemsRead(batch.map((entry) => toInboxReadRecord(entry, "已读")));
+    }
   }
   emit({ pendingUndo: next, error: null });
   undoTimer = setTimeout(() => {
@@ -272,9 +345,7 @@ export function scheduleInboxUndoAction(
     const current = state.pendingUndo;
     if (!current || current.id !== next.id) return;
     emit({ pendingUndo: null });
-    if (current.kind === "respond") {
-      commitRespondUndo(current);
-    }
+    commitPendingUndo(current);
   }, undoWindowMs);
 }
 
@@ -294,6 +365,10 @@ export function undoInboxAction(): void {
     unsnoozeInboxItem(current.item.id);
   } else if (current.kind === "respond") {
     removePendingHiddenInboxId(current.item.id);
+  } else if (current.kind === "mark_read") {
+    unmarkInboxItemRead(current.item.id);
+  } else if (current.kind === "mark_all_read") {
+    unmarkInboxItemsRead((current.items ?? []).map((entry) => entry.id));
   }
 }
 
@@ -304,6 +379,15 @@ export function restoreSnoozedInboxItem(itemId: string): void {
     emit({ pendingUndo: null });
   }
   unsnoozeInboxItem(itemId);
+}
+
+export function restoreReadInboxItem(itemId: string): void {
+  const current = state.pendingUndo;
+  if (current && current.kind === "mark_read" && current.item.id === itemId) {
+    clearUndoTimer();
+    emit({ pendingUndo: null });
+  }
+  unmarkInboxItemRead(itemId);
 }
 
 export function resetInboxCol2StoreForTests(): void {

@@ -14,6 +14,16 @@ export interface NeedsYouOption {
   value: string;
   tone: NeedsYouOptionTone;
   description?: string;
+  recommended?: boolean;
+}
+
+export interface NeedsYouProposalMeta {
+  proposalKind?: string;
+  triggerKind?: string;
+  verificationStatus?: string;
+  verificationLog?: string;
+  targetRef?: string | null;
+  slug?: string;
 }
 
 export interface NeedsYouItem {
@@ -32,6 +42,16 @@ export interface NeedsYouItem {
   summary: string;
   rationale?: string | null;
   avatarPresetId?: string | null;
+  authorName?: string | null;
+  question?: string | null;
+  bodyMd?: string | null;
+  blockedReason?: string | null;
+  stageLabel?: string | null;
+  artifactIds?: string[];
+  suggestedOptions?: string[];
+  mergeConflictBrief?: Record<string, unknown> | null;
+  conflictingFiles?: string[];
+  proposalMeta?: NeedsYouProposalMeta | null;
   options: NeedsYouOption[];
   createdAt: number;
   respond: (choice: string, freeText?: string) => Promise<void> | void;
@@ -44,8 +64,12 @@ export interface DispatchInboxEntryLike {
   scope?: "global" | "project" | string;
   title?: string | null;
   prompt?: string | null;
-  options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+  options?: ReadonlyArray<{ id?: string; label: string; description?: string; recommended?: boolean }>;
   createdAt?: number;
+  workItemId?: string | null;
+  workerJobId?: string | null;
+  mergeConflictBrief?: Record<string, unknown> | null;
+  conflictingFiles?: string[];
 }
 
 export interface WorkItemNeedsYouEntryLike {
@@ -59,14 +83,18 @@ export interface WorkItemNeedsYouEntryLike {
   summary?: string | null;
   descriptionMd?: string | null;
   priority?: string | null;
-  options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+  status?: string | null;
+  lifecycleStage?: string | null;
+  blockedReason?: string | null;
+  options?: ReadonlyArray<{ id?: string; label: string; description?: string; recommended?: boolean }>;
   needsYouPayload?: {
     question?: string | null;
     comment?: string | null;
     dispatchMessageId?: string | null;
-    options?: ReadonlyArray<{ id?: string; label: string; description?: string }>;
+    options?: ReadonlyArray<{ id?: string; label: string; description?: string; recommended?: boolean }>;
   } | null;
-  assignee?: { avatar?: Record<string, unknown> | null } | null;
+  assignee?: { displayName?: string | null; avatar?: Record<string, unknown> | null } | null;
+  owner?: { displayName?: string | null; avatar?: Record<string, unknown> | null } | null;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -86,6 +114,8 @@ export interface OrgInboxDeliveryLike {
     threadId?: string | null;
     subject?: string | null;
     bodyMd?: string | null;
+    authorDisplayName?: string | null;
+    workItemId?: string | null;
     createdAt?: number;
   };
 }
@@ -109,9 +139,16 @@ export interface EvolutionProposalEntryLike {
   id: string;
   projectId?: string | null;
   projectName?: string | null;
+  sourceJobId?: string | null;
   title?: string | null;
   summary?: string | null;
   rationale?: string | null;
+  proposalKind?: string;
+  triggerKind?: string;
+  verificationStatus?: string;
+  verificationLog?: string;
+  targetRef?: string | null;
+  slug?: string;
   createdAt?: number;
 }
 
@@ -119,8 +156,12 @@ export interface GateEntryLike {
   id: string;
   projectId?: string | null;
   projectName?: string | null;
+  taskId?: string | null;
   taskTitle?: string | null;
   summary?: string | null;
+  gateType?: string | null;
+  onApprove?: string | null;
+  artifactIds?: string[];
   createdAt?: number;
 }
 
@@ -131,6 +172,8 @@ export interface BlockerEntryLike {
   taskId?: string | null;
   taskTitle?: string | null;
   reason?: string | null;
+  category?: string | null;
+  suggestedOptions?: string[];
   createdAt?: number;
 }
 
@@ -177,7 +220,7 @@ export interface BuildNeedsYouQueueInput {
 }
 
 function mapRawOptions(
-  raw?: ReadonlyArray<{ id?: string; label: string; description?: string }>,
+  raw?: ReadonlyArray<{ id?: string; label: string; description?: string; recommended?: boolean }>,
 ): NeedsYouOption[] {
   if (!raw || raw.length === 0) return [];
   return raw.map((opt, idx) => ({
@@ -185,8 +228,24 @@ function mapRawOptions(
     value: opt.label,
     tone: idx === 0 ? "primary" : "neutral",
     ...(opt.description ? { description: opt.description } : {}),
+    ...(opt.recommended ? { recommended: true } : {}),
   }));
 }
+
+const LIFECYCLE_STAGE_LABELS: Record<string, string> = {
+  backlog: "规划池",
+  planning: "方案规划",
+  executing: "执行中",
+  reviewing: "待验收",
+  completed: "已完成",
+  needs_you: "待拍板",
+  blocked: "受阻",
+  waiting: "等待前置",
+  planned: "待开始",
+  in_progress: "进行中",
+  review: "审阅中",
+  done: "已完成",
+};
 
 function readPresetFromAvatar(avatar?: Record<string, unknown> | null): string | null {
   if (!avatar) return null;
@@ -386,7 +445,15 @@ export function buildNeedsYouQueue(
       title: item.title,
       summary,
       rationale: item.needsYouPayload?.question?.trim() || null,
-      avatarPresetId: readPresetFromAvatar(item.assignee?.avatar) ?? "b01",
+      avatarPresetId: readPresetFromAvatar(item.assignee?.avatar) ?? readPresetFromAvatar(item.owner?.avatar) ?? "b01",
+      authorName: item.assignee?.displayName?.trim() || item.owner?.displayName?.trim() || "项目总管",
+      question: item.question?.trim() || item.needsYouPayload?.question?.trim() || null,
+      bodyMd: item.descriptionMd?.trim() || null,
+      blockedReason: item.blockedReason?.trim() || null,
+      stageLabel:
+        (item.lifecycleStage ? LIFECYCLE_STAGE_LABELS[item.lifecycleStage] ?? item.lifecycleStage : null) ||
+        (item.status ? LIFECYCLE_STAGE_LABELS[item.status] ?? item.status : null) ||
+        "待拍板",
       options: mapRawOptions(rawOptions),
       createdAt: item.createdAt ?? item.updatedAt ?? 0,
       respond: (choice, freeText) =>
@@ -417,12 +484,19 @@ export function buildNeedsYouQueue(
       source: "dispatch_decision",
       rawEntityId: rawMsgId,
       dispatchMessageId: rawMsgId,
+      workItemId: dm.workItemId ?? null,
+      taskId: dm.workerJobId ?? null,
       projectId: isGlobal ? null : dm.projectId,
       projectName: isGlobal ? "工作室通用" : dm.projectName?.trim() || dm.projectId,
       itemKey: null,
       title: dm.title?.trim() || "待拍板决策",
       summary: dm.prompt?.trim() || "",
       avatarPresetId: "b01",
+      authorName: "项目总管",
+      question: dm.prompt?.trim() || null,
+      stageLabel: isGlobal ? "全局调度决策" : "项目调度决策",
+      mergeConflictBrief: dm.mergeConflictBrief ?? null,
+      conflictingFiles: dm.conflictingFiles,
       options: mapRawOptions(dm.options),
       createdAt: dm.createdAt ?? 0,
       respond: (choice, freeText) =>
@@ -443,12 +517,24 @@ export function buildNeedsYouQueue(
       id,
       source: "evolution",
       rawEntityId: rawId,
+      taskId: evo.sourceJobId ?? null,
       projectId: evo.projectId ?? null,
       projectName: evo.projectName?.trim() || (evo.projectId ?? "工作室通用"),
       itemKey: "EVO",
       title: evo.title?.trim() || "自进化提案",
       summary: evo.summary?.trim() || "",
       rationale: evo.rationale?.trim() || null,
+      bodyMd: evo.rationale?.trim() || evo.summary?.trim() || null,
+      authorName: "自进化引擎",
+      stageLabel: evo.proposalKind ? `提案 · ${evo.proposalKind}` : "待审批提案",
+      proposalMeta: {
+        proposalKind: evo.proposalKind,
+        triggerKind: evo.triggerKind,
+        verificationStatus: evo.verificationStatus,
+        verificationLog: evo.verificationLog,
+        targetRef: evo.targetRef ?? null,
+        slug: evo.slug,
+      },
       avatarPresetId: "b04",
       options: [
         { label: "采纳", value: "approve", tone: "primary" },
@@ -475,6 +561,9 @@ export function buildNeedsYouQueue(
       itemKey: "成员提议",
       title: `新增成员：${prop.displayName}`,
       summary: prop.purposeMd?.trim() || "审批后将创建该项目成员。",
+      bodyMd: prop.purposeMd?.trim() || null,
+      authorName: "组织治理",
+      stageLabel: "待审批成员",
       avatarPresetId: "b02",
       options: [
         { label: "批准创建", value: "approved", tone: "primary" },
@@ -512,11 +601,15 @@ export function buildNeedsYouQueue(
       source: "org_message",
       rawEntityId: rawMsgId,
       threadId: del.delivery.threadId ?? del.message.threadId ?? null,
+      workItemId: del.message.workItemId ?? null,
       projectId: del.delivery.projectId,
       projectName: del.projectName?.trim() || del.delivery.projectId,
       itemKey: del.threadTitle?.trim() || "消息",
       title: del.message.subject?.trim() || "协作提醒",
       summary: (del.message.bodyMd ?? "").trim().slice(0, 140),
+      bodyMd: (del.message.bodyMd ?? "").trim() || null,
+      authorName: del.message.authorDisplayName?.trim() || "团队成员",
+      stageLabel: del.threadTitle?.trim() ? `频道 · ${del.threadTitle.trim()}` : "协作消息",
       avatarPresetId: "b05",
       options: [
         { label: "已处理", value: "act", tone: "primary" },
@@ -542,11 +635,16 @@ export function buildNeedsYouQueue(
       id,
       source: "gate",
       rawEntityId: rawId,
+      taskId: gate.taskId ?? null,
       projectId: gate.projectId ?? null,
       projectName: gate.projectName?.trim() || gate.projectId || "工作室",
       itemKey: "门禁",
       title: gate.taskTitle?.trim() || "门禁审批",
       summary: gate.summary?.trim() || "等待人工确认是否放行。",
+      bodyMd: gate.summary?.trim() || null,
+      authorName: "验收门禁",
+      stageLabel: gate.onApprove === "complete_task" ? "满意即完成" : "待验收放行",
+      artifactIds: gate.artifactIds,
       avatarPresetId: "b04",
       options: [
         { label: "通过", value: "approved", tone: "primary" },
@@ -578,6 +676,10 @@ export function buildNeedsYouQueue(
       itemKey: "阻塞",
       title: blk.taskTitle?.trim() || "任务阻塞",
       summary: blk.reason?.trim() || "需要人工介入解除阻塞。",
+      blockedReason: blk.reason?.trim() || null,
+      suggestedOptions: blk.suggestedOptions,
+      authorName: "执行异常",
+      stageLabel: blk.category ? `阻塞 · ${blk.category}` : "阻塞排障",
       avatarPresetId: "b03",
       options: [{ label: "前往处理", value: "open", tone: "primary" }],
       createdAt: blk.createdAt ?? 0,

@@ -17,6 +17,8 @@ import { StatusDot } from "../../ui/StatusDot";
 export interface InboxCardsViewProps {
   projectIdOverride?: string;
   compact?: boolean;
+  only?: "all" | "gates" | "blockers";
+  hiddenIds?: ReadonlySet<string>;
 }
 
 /**
@@ -26,6 +28,8 @@ export interface InboxCardsViewProps {
 export function InboxCardsView({
   projectIdOverride,
   compact = false,
+  only = "all",
+  hiddenIds,
 }: InboxCardsViewProps) {
   const {
     inbox,
@@ -73,21 +77,27 @@ export function InboxCardsView({
     [],
   );
 
-  const filteredBlockers = useMemo(
-    () =>
+  const filteredBlockers = useMemo(() => {
+    if (only === "gates") return [];
+    const base =
       effectiveProjectFilter === "all"
         ? inbox.blockers
-        : inbox.blockers.filter((b) => b.projectId === effectiveProjectFilter),
-    [inbox.blockers, effectiveProjectFilter],
-  );
+        : inbox.blockers.filter((b) => b.projectId === effectiveProjectFilter);
+    return hiddenIds && hiddenIds.size > 0
+      ? base.filter((b) => !hiddenIds.has(`blocker:${b.id}`))
+      : base;
+  }, [effectiveProjectFilter, hiddenIds, inbox.blockers, only]);
 
-  const filteredGates = useMemo(
-    () =>
+  const filteredGates = useMemo(() => {
+    if (only === "blockers") return [];
+    const base =
       effectiveProjectFilter === "all"
         ? inbox.gates
-        : inbox.gates.filter((g) => g.projectId === effectiveProjectFilter),
-    [inbox.gates, effectiveProjectFilter],
-  );
+        : inbox.gates.filter((g) => g.projectId === effectiveProjectFilter);
+    return hiddenIds && hiddenIds.size > 0
+      ? base.filter((g) => !hiddenIds.has(`gate:${g.id}`))
+      : base;
+  }, [effectiveProjectFilter, hiddenIds, inbox.gates, only]);
 
   useEffect(() => {
     const missingIds = new Set<string>();
