@@ -6,16 +6,28 @@ import {
 } from "@gamestudio/protocol";
 import { api, type WorkerJob } from "../../../lib/api";
 import {
+  createMemberSession,
   listThreads,
+  notifyCommThreadsChanged,
   subscribeCommThreadsChanged,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
+import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import {
+  CHILD_SESSION_PAGE_STEP,
+  buildBotChildSessions,
   buildChatSidebarModel,
   formatRelativeCommTime,
+  sliceVisibleChildSessions,
+  type BotChildWorkerItem,
 } from "../../../lib/v3/chat-bot-tree";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  readCommPrefs,
+  writeCommPrefs,
+  type CommMemberPrefs,
+} from "../../../lib/v3/workspace-state";
 import {
   setAllProjectsCommSubView,
   setGlobalCommTarget,
@@ -24,6 +36,7 @@ import {
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
 import { ChatMemberAvatar } from "../comm/ChatMemberAvatar";
+import { useMemberContextMenu } from "../comm/MemberContextMenu";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -57,6 +70,246 @@ export interface GlobalCommCol2PanelProps {
   onSelectInlineItem?: () => void;
 }
 
+interface GlobalMemberRowProps {
+  projectId: string;
+  member: ProjectOrgMember;
+  isBot: boolean;
+  isSupervisor: boolean;
+  isActive: boolean;
+  prefs: CommMemberPrefs;
+  sessions: OrgThreadV3[];
+  workers: BotChildWorkerItem[];
+  hasRunningActivity: boolean;
+  latestSummary: string;
+  latestActivityAt: number;
+  activeThreadId?: string;
+  activeWorkerId?: string;
+  extraHistoryCount: number;
+  onExpandMoreChildren: () => void;
+  onSelectMain: () => void;
+  onSelectSession: (threadId: string) => void;
+  onSelectWorker: (workerId: string) => void;
+  onOpenSettings: () => void;
+  onNewSession: () => void;
+  onTogglePin: () => void;
+  onToggleMute: () => void;
+}
+
+function GlobalMemberRowWithMenu({
+  projectId,
+  member,
+  isBot,
+  isSupervisor,
+  isActive,
+  prefs,
+  sessions,
+  workers,
+  hasRunningActivity,
+  latestSummary,
+  latestActivityAt,
+  activeThreadId,
+  activeWorkerId,
+  extraHistoryCount,
+  onExpandMoreChildren,
+  onSelectMain,
+  onSelectSession,
+  onSelectWorker,
+  onOpenSettings,
+  onNewSession,
+  onTogglePin,
+  onToggleMute,
+}: GlobalMemberRowProps) {
+  const relTime = formatRelativeCommTime(latestActivityAt);
+  const menuTrigger = useMemberContextMenu({
+    member,
+    prefs,
+    onOpenProfile: () => onOpenSettings(),
+    onOpenSettings,
+    onNewSession,
+    onSendMessage: onSelectMain,
+    onTogglePin,
+    onToggleMute,
+  });
+
+  const combinedChildren = useMemo(
+    () => buildBotChildSessions(sessions, workers),
+    [sessions, workers],
+  );
+  const activeChildId = activeWorkerId ?? activeThreadId ?? null;
+  const childSlice = useMemo(
+    () => sliceVisibleChildSessions(combinedChildren, extraHistoryCount, activeChildId),
+    [activeChildId, combinedChildren, extraHistoryCount],
+  );
+
+  return (
+    <div className="space-y-0.5">
+      <div
+        role="button"
+        tabIndex={0}
+        data-testid={`col2-global-comm-member-${projectId}-${member.memberId}`}
+        data-is-supervisor={isSupervisor ? "true" : "false"}
+        data-active={isActive ? "true" : "false"}
+        aria-current={isActive ? "page" : undefined}
+        {...menuTrigger.contextTriggerProps}
+        onClick={onSelectMain}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelectMain();
+          }
+        }}
+        className={`gs-comm-member-row group relative flex h-[52px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+          isActive
+            ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+            : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+        }`}
+      >
+        <ChatMemberAvatar
+          kind={member.kind}
+          avatar={member.avatar}
+          displayName={member.displayName}
+          isBot={isBot}
+          size="lg"
+          hasRunningActivity={hasRunningActivity}
+          botBadgeTestId={`global-bot-badge-${projectId}-${member.memberId}`}
+          runningRingTestId={`global-bot-running-${projectId}-${member.memberId}`}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="relative flex min-w-0 items-center justify-between gap-1.5">
+            <span
+              className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                isActive ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {member.displayName}
+            </span>
+            <div className="relative flex h-[22px] shrink-0 items-center justify-end">
+              {relTime ? (
+                <span className="gs-comm-row-time shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                  {relTime}
+                </span>
+              ) : null}
+              <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+                <button
+                  type="button"
+                  data-testid={`comm-member-more-${member.memberId}`}
+                  aria-label={`${member.displayName} 更多操作`}
+                  {...menuTrigger.moreButtonProps}
+                  className="gs-comm-member-more gs-comm-row-action-btn inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent hover:text-[var(--foreground)]"
+                >
+                  <StudioIcon name="more-horizontal" size="xs" />
+                </button>
+              </div>
+            </div>
+          </div>
+          <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+            {latestSummary || member.title || (isBot ? "AI 伙伴" : "协作成员")}
+          </div>
+        </div>
+      </div>
+
+      {childSlice.visible.length > 0 ? (
+        <div
+          data-testid={`col2-global-comm-children-${projectId}-${member.memberId}`}
+          className="ml-6 space-y-0.5"
+        >
+          {childSlice.visible.map((entry) => {
+            if (entry.kind === "thread") {
+              const session = entry.thread;
+              const isSessionActive = activeThreadId === session.id;
+              const sessionTime = formatRelativeCommTime(session.updatedAt);
+              const isSessionRunning =
+                session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  data-testid={`col2-global-comm-session-${projectId}-${session.id}`}
+                  data-active={isSessionActive ? "true" : "false"}
+                  onClick={() => onSelectSession(session.id)}
+                  className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+                    isSessionActive
+                      ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                      : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  }`}
+                >
+                  <StudioIcon name="message" size="xs" className="shrink-0 opacity-75" />
+                  <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
+                    {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
+                  </span>
+                  {isSessionRunning ? (
+                    <span
+                      aria-label="运行中"
+                      className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                    >
+                      <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                    </span>
+                  ) : sessionTime ? (
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                      {sessionTime}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            }
+            const worker = entry.worker;
+            const isWorkerActive = activeWorkerId === worker.id;
+            const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+            return (
+              <button
+                key={worker.id}
+                type="button"
+                data-testid={`col2-global-comm-worker-${projectId}-${worker.id}`}
+                data-active={isWorkerActive ? "true" : "false"}
+                onClick={() => onSelectWorker(worker.id)}
+                className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+                  isWorkerActive
+                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                }`}
+              >
+                <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" />
+                <span
+                  className="min-w-0 flex-1 truncate text-[12px] leading-[17px]"
+                  title={worker.liveSummary ? `${worker.title} · ${worker.liveSummary}` : worker.title}
+                >
+                  {worker.title}
+                </span>
+                {worker.isRunning ? (
+                  <span
+                    aria-label="运行中"
+                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                  >
+                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                  </span>
+                ) : workerTime ? (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {workerTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+
+          {childSlice.hasMore ? (
+            <button
+              type="button"
+              data-testid={`col2-global-comm-children-more-${projectId}-${member.memberId}`}
+              data-hidden-count={childSlice.hiddenCount}
+              onClick={onExpandMoreChildren}
+              className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <span>查看更多 ({childSlice.hiddenCount})</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {menuTrigger.menu}
+    </div>
+  );
+}
+
 /**
  * Global ("全部项目") Comm Col 2 panel:
  * - Top section keeps cross-project Global Dispatcher & Discussions.
@@ -72,9 +325,12 @@ export function GlobalCommCol2Panel({
 }: GlobalCommCol2PanelProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const rightDock = useOptionalRightDockActions();
   const inlineState = useAllProjectsInlineState();
   const [query, setQuery] = useState("");
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+  const [extraHistoryByKey, setExtraHistoryByKey] = useState<Record<string, number>>({});
+  const [prefsByProject, setPrefsByProject] = useState<Record<string, Record<string, CommMemberPrefs>>>({});
   const [slicesByProject, setSlicesByProject] = useState<Record<string, ProjectCommSlice>>({});
   const reqSeqByProjectRef = useRef<Record<string, number>>({});
 
@@ -221,10 +477,54 @@ export function GlobalCommCol2Panel({
     onSelectInlineItem?.();
   };
 
-  const handleOpenProjectMember = (projectId: string, memberId: string) => {
-    setGlobalCommTarget({ kind: "project_member", projectId, memberId });
+  const handleOpenProjectMember = (projectId: string, memberId: string, threadId?: string) => {
+    setGlobalCommTarget({ kind: "project_member", projectId, memberId, threadId });
     ensureGlobalChatTab();
     onSelectInlineItem?.();
+  };
+
+  const getMemberPrefs = (projectId: string, memberId: string): CommMemberPrefs => {
+    const map = prefsByProject[projectId] ?? readCommPrefs(projectId);
+    return map[memberId] ?? {};
+  };
+
+  const patchMemberPref = (
+    projectId: string,
+    memberId: string,
+    patch: Partial<CommMemberPrefs>,
+  ) => {
+    setPrefsByProject((prev) => {
+      const existing = prev[projectId] ?? readCommPrefs(projectId);
+      const nextProjectMap: Record<string, CommMemberPrefs> = {
+        ...existing,
+        [memberId]: { ...(existing[memberId] ?? {}), ...patch },
+      };
+      writeCommPrefs(projectId, nextProjectMap);
+      return { ...prev, [projectId]: nextProjectMap };
+    });
+  };
+
+  const handleOpenMemberSettings = (projectId: string, member: ProjectOrgMember) => {
+    rightDock?.openRightDockPane({
+      kind: "member_profile",
+      title: `${member.displayName} · 档案与设置`,
+      payload: { projectId, memberId: member.memberId, initialTab: "profile" },
+    });
+  };
+
+  const handleCreateMemberSession = async (projectId: string, member: ProjectOrgMember) => {
+    try {
+      const created = await createMemberSession(
+        projectId,
+        member.memberId,
+        `与${member.displayName}的新会话`,
+        studio?.currentMemberId ?? null,
+      );
+      notifyCommThreadsChanged(projectId);
+      handleOpenProjectMember(projectId, member.memberId, created.id);
+    } catch {
+      handleOpenProjectMember(projectId, member.memberId);
+    }
   };
 
   const handleOpenProjectGroup = (projectId: string, threadId: string) => {
@@ -272,6 +572,7 @@ export function GlobalCommCol2Panel({
             member: node.member!,
             isBot: true,
             isSupervisor: node.isSupervisor,
+            sessions: node.sessions,
             workers: node.workers,
             runningWorkerCount: node.runningWorkerCount,
             hasRunningActivity: node.hasRunningActivity,
@@ -285,6 +586,7 @@ export function GlobalCommCol2Panel({
             member: h,
             isBot: isBotMemberKind(h.kind),
             isSupervisor: false,
+            sessions: model.threadsByMemberId[h.memberId] ?? [],
             workers: [],
             runningWorkerCount: 0,
             hasRunningActivity: false,
@@ -444,108 +746,70 @@ export function GlobalCommCol2Panel({
                       </div>
                     ) : null}
 
-                    {members.map(({ member, isBot, isSupervisor, workers, hasRunningActivity, latestSummary, latestActivityAt }) => {
+                    {members.map(({ member, isBot, isSupervisor, sessions, workers, hasRunningActivity, latestSummary, latestActivityAt }) => {
                       const isActive = isSupervisor
                         ? commTarget.kind === "project_supervisor" && commTarget.projectId === proj.id
                         : commTarget.kind === "project_member" &&
                           commTarget.projectId === proj.id &&
                           commTarget.memberId === member.memberId;
-                      const relTime = formatRelativeCommTime(latestActivityAt);
+                      const activeThreadId =
+                        commTarget.kind === "project_member" &&
+                        commTarget.projectId === proj.id &&
+                        commTarget.memberId === member.memberId
+                          ? commTarget.threadId
+                          : undefined;
+                      const activeWorkerId =
+                        commTarget.kind === "project_worker" &&
+                        commTarget.projectId === proj.id
+                          ? commTarget.jobId
+                          : undefined;
+                      const childKey = `${proj.id}:${member.memberId}`;
+                      const memberPrefs = getMemberPrefs(proj.id, member.memberId);
                       return (
-                        <div key={member.memberId} className="space-y-0.5">
-                          <button
-                            type="button"
-                            data-testid={`col2-global-comm-member-${proj.id}-${member.memberId}`}
-                            data-is-supervisor={isSupervisor ? "true" : "false"}
-                            data-active={isActive ? "true" : "false"}
-                            aria-current={isActive ? "page" : undefined}
-                            onClick={() =>
-                              isSupervisor
-                                ? handleOpenProjectSupervisor(proj.id)
-                                : handleOpenProjectMember(proj.id, member.memberId)
-                            }
-                            className={`flex h-[52px] w-full items-center gap-2.5 rounded-[8px] border-0 px-2 text-left transition-colors ${
-                              isActive
-                                ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
-                                : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                            }`}
-                          >
-                            <ChatMemberAvatar
-                              kind={member.kind}
-                              avatar={member.avatar}
-                              displayName={member.displayName}
-                              isBot={isBot}
-                              size="lg"
-                              hasRunningActivity={hasRunningActivity}
-                              botBadgeTestId={`global-bot-badge-${proj.id}-${member.memberId}`}
-                              runningRingTestId={`global-bot-running-${proj.id}-${member.memberId}`}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex min-w-0 items-center justify-between gap-1.5">
-                                <span
-                                  className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
-                                    isActive ? "font-semibold" : "font-medium"
-                                  }`}
-                                >
-                                  {member.displayName}
-                                </span>
-                                {relTime ? (
-                                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                                    {relTime}
-                                  </span>
-                                ) : null}
-                              </div>
-                              <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
-                                {latestSummary || member.title || (isBot ? "AI 伙伴" : "协作成员")}
-                              </div>
-                            </div>
-                          </button>
-                          {workers.length > 0 ? (
-                            <div className="ml-6 space-y-0.5">
-                              {workers.map((worker) => {
-                                const isWorkerActive =
-                                  commTarget.kind === "project_worker" &&
-                                  commTarget.projectId === proj.id &&
-                                  commTarget.jobId === worker.id;
-                                const workerTime = formatRelativeCommTime(worker.activityTimestamp);
-                                return (
-                                  <button
-                                    key={worker.id}
-                                    type="button"
-                                    data-testid={`col2-global-comm-worker-${proj.id}-${worker.id}`}
-                                    data-active={isWorkerActive ? "true" : "false"}
-                                    onClick={() => handleOpenProjectWorker(proj.id, worker.id)}
-                                    className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
-                                      isWorkerActive
-                                        ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                                        : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                                    }`}
-                                  >
-                                    <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" />
-                                    <span
-                                      className="min-w-0 flex-1 truncate text-[12px] leading-[17px]"
-                                      title={worker.liveSummary ? `${worker.title} · ${worker.liveSummary}` : worker.title}
-                                    >
-                                      {worker.title}
-                                    </span>
-                                    {worker.isRunning ? (
-                                      <span
-                                        aria-label="运行中"
-                                        className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
-                                      >
-                                        <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
-                                      </span>
-                                    ) : workerTime ? (
-                                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                                        {workerTime}
-                                      </span>
-                                    ) : null}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-                        </div>
+                        <GlobalMemberRowWithMenu
+                          key={member.memberId}
+                          projectId={proj.id}
+                          member={member}
+                          isBot={isBot}
+                          isSupervisor={isSupervisor}
+                          isActive={isActive}
+                          prefs={memberPrefs}
+                          sessions={sessions}
+                          workers={workers}
+                          hasRunningActivity={hasRunningActivity}
+                          latestSummary={latestSummary}
+                          latestActivityAt={latestActivityAt}
+                          activeThreadId={activeThreadId}
+                          activeWorkerId={activeWorkerId}
+                          extraHistoryCount={extraHistoryByKey[childKey] ?? 0}
+                          onExpandMoreChildren={() =>
+                            setExtraHistoryByKey((prev) => ({
+                              ...prev,
+                              [childKey]: (prev[childKey] ?? 0) + CHILD_SESSION_PAGE_STEP,
+                            }))
+                          }
+                          onSelectMain={() =>
+                            isSupervisor
+                              ? handleOpenProjectSupervisor(proj.id)
+                              : handleOpenProjectMember(proj.id, member.memberId)
+                          }
+                          onSelectSession={(threadId) =>
+                            handleOpenProjectMember(proj.id, member.memberId, threadId)
+                          }
+                          onSelectWorker={(jobId) => handleOpenProjectWorker(proj.id, jobId)}
+                          onOpenSettings={() => handleOpenMemberSettings(proj.id, member)}
+                          onNewSession={() => void handleCreateMemberSession(proj.id, member)}
+                          onTogglePin={() =>
+                            patchMemberPref(proj.id, member.memberId, {
+                              pinned: !memberPrefs.pinned,
+                            })
+                          }
+                          onToggleMute={() =>
+                            patchMemberPref(proj.id, member.memberId, {
+                              muted: !memberPrefs.muted,
+                            })
+                          }
+                        />
                       );
                     })}
 

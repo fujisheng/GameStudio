@@ -33,6 +33,12 @@ import {
   useChatOutlineScrollSpy,
 } from "../../../lib/chat-outline";
 import { ChatTurnMinimapOutline } from "../../chat/ChatTurnMinimapOutline";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "../../chat/ChatSenderIdentity";
 import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
@@ -277,6 +283,28 @@ export function MemberChatView({
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
 
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: studio?.user ?? null,
+        currentMemberId,
+        studioMembers: studio?.members ?? [],
+      }),
+    [currentMemberId, studio?.members, studio?.user],
+  );
+
+  const peerIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: member.kind,
+        displayName: member.displayName,
+        roleTitle: member.title,
+        defaultRoleTitle: isBot ? "AI 伙伴" : "协作成员",
+        avatar: member.avatar ?? null,
+      }),
+    [isBot, member.avatar, member.displayName, member.kind, member.title],
+  );
+
   const outlineTurnItems = useMemo(
     () =>
       fromOrgMessages(visibleMessages, {
@@ -487,17 +515,25 @@ export function MemberChatView({
                   data-testid={`dm-msg-${msg.id}`}
                   data-outline-turn-id={msg.id}
                   data-outline-role="user"
-                  className={`flex flex-col items-end gap-1 transition ${
+                  className={`flex items-start justify-end gap-2.5 transition ${
                     highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
                   }`}
                 >
-                  <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
-                    <ChatAutolinkText text={msg.bodyMd} />
-                    <OrgMessageCard projectId={projectId} message={msg} />
+                  <div className="flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                    <ChatSenderHeaderLine
+                      align="right"
+                      displayName={currentUserIdentity.displayName}
+                      roleTitle={currentUserIdentity.roleTitle}
+                      timestamp={formatCommTime(msg.createdAt)}
+                    />
+                    <div className={UNIFIED_USER_BUBBLE_CLASS}>
+                      <ChatAutolinkText text={msg.bodyMd} />
+                      <OrgMessageCard projectId={projectId} message={msg} />
+                    </div>
                   </div>
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                    {formatCommTime(msg.createdAt)}
-                  </span>
+                  <div className="mt-0.5 shrink-0">
+                    <ChatStreamAvatar identity={currentUserIdentity} />
+                  </div>
                 </div>
               );
             }
@@ -510,48 +546,41 @@ export function MemberChatView({
               >
                 <button
                   type="button"
-                  aria-label={`查看 ${member.displayName} 资料`}
+                  aria-label={`查看 ${peerIdentity.displayName} 资料`}
                   onClick={openProfile}
-                  className="mt-0.5 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+                  className="mt-0.5 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
                 >
-                  <MemberAvatar
-                    kind={member.kind}
-                    avatar={member.avatar}
-                    displayName={member.displayName}
-                    size="sm"
+                  <ChatStreamAvatar
+                    identity={peerIdentity}
                     status={isBot ? "idle" : null}
                   />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-[11px] leading-[15px]">
-                    <button
-                      type="button"
-                      onClick={openProfile}
-                      className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:underline"
-                    >
-                      {member.displayName}
-                    </button>
-                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                      {formatCommTime(msg.createdAt)}
-                    </span>
-                    {botTurnId ? (
-                      <div className="ml-auto opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        <IconActionButton
-                          icon="history"
-                          size="sm"
-                          label="回放回合"
-                          tooltip="回放回合"
-                          testId={`msg-replay-turn-${msg.id}`}
-                          onClick={() =>
-                            rightDock?.openRightDockPane({
-                              kind: "bot_turn_replay",
-                              payload: { projectId, turnId: botTurnId },
-                            })
-                          }
-                        />
-                      </div>
-                    ) : null}
-                  </div>
+                  <ChatSenderHeaderLine
+                    displayName={peerIdentity.displayName}
+                    roleTitle={peerIdentity.roleTitle}
+                    timestamp={formatCommTime(msg.createdAt)}
+                    onClickName={openProfile}
+                    actions={
+                      botTurnId ? (
+                        <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          <IconActionButton
+                            icon="history"
+                            size="sm"
+                            label="回放回合"
+                            tooltip="回放回合"
+                            testId={`msg-replay-turn-${msg.id}`}
+                            onClick={() =>
+                              rightDock?.openRightDockPane({
+                                kind: "bot_turn_replay",
+                                payload: { projectId, turnId: botTurnId },
+                              })
+                            }
+                          />
+                        </div>
+                      ) : null
+                    }
+                  />
                   <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                     <MarkdownContent
                       content={msg.bodyMd}

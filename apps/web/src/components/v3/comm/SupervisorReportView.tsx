@@ -70,14 +70,34 @@ export function SupervisorReportView({
     [projectId, studio?.projects],
   );
 
-  const chatContent = chatSlot ?? (
-    bridgedStudio ? (
-      <StudioContext.Provider value={bridgedStudio}>
-        <ProjectDispatcherChatView projectId={projectId} />
-      </StudioContext.Provider>
-    ) : (
-      <ProjectDispatcherChatView projectId={projectId} />
-    )
+  const briefMessageNode = (
+    <SupervisorBriefCard
+      key={projectId}
+      projectId={projectId}
+      directorMember={directorMember}
+      initialDigest={initialDigest}
+      needsYouItems={needsYouItems}
+      todaySpendUsd={todaySpendUsd}
+      defaultCollapsed
+    />
+  );
+
+  const chatContent = chatSlot ? (
+    <div
+      data-testid="supervisor-inline-chat-stream"
+      className="min-h-0 flex-1 overflow-y-auto bg-[var(--page-canvas,var(--gs-bg))] px-3 py-4 sm:px-6 sm:py-5"
+    >
+      <div className="mx-auto w-full max-w-[760px] space-y-5">
+        {chatSlot}
+        {briefMessageNode}
+      </div>
+    </div>
+  ) : bridgedStudio ? (
+    <StudioContext.Provider value={bridgedStudio}>
+      <ProjectDispatcherChatView projectId={projectId} inlineBriefSlot={briefMessageNode} />
+    </StudioContext.Provider>
+  ) : (
+    <ProjectDispatcherChatView projectId={projectId} inlineBriefSlot={briefMessageNode} />
   );
 
   return (
@@ -85,18 +105,7 @@ export function SupervisorReportView({
       data-testid="supervisor-report-view"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {compactMobile ? (
-        <SupervisorBriefCard
-          key={projectId}
-          projectId={projectId}
-          directorMember={directorMember}
-          initialDigest={initialDigest}
-          needsYouItems={needsYouItems}
-          todaySpendUsd={todaySpendUsd}
-          defaultCollapsed
-          compactInline
-        />
-      ) : (
+      {!compactMobile ? (
         <UnifiedChatHeader
           testId="supervisor-report-header"
           breadcrumbParent={projectName}
@@ -140,21 +149,10 @@ export function SupervisorReportView({
               />
             )
           }
-          belowHeader={
-            <SupervisorBriefCard
-              key={projectId}
-              projectId={projectId}
-              directorMember={directorMember}
-              initialDigest={initialDigest}
-              needsYouItems={needsYouItems}
-              todaySpendUsd={todaySpendUsd}
-              defaultCollapsed
-            />
-          }
         />
-      )}
+      ) : null}
 
-      {/* Embedded ProjectDispatcherChatView */}
+      {/* Embedded ProjectDispatcherChatView with conditional inline brief message card */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {chatContent}
       </div>

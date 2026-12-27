@@ -8,6 +8,11 @@ import {
 } from "../../../lib/v3/inbox-sections";
 import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveOtherHumanOrBotIdentity,
+} from "../../chat/ChatSenderIdentity";
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
@@ -25,18 +30,34 @@ export interface SupervisorBriefCardProps {
 }
 
 /**
- * 主管汇报置顶简报卡（api-gaps G-02 / G-04）：
- * - 摘要仅来自确定性 `director-digest-service`，不包含让 Superintend 产出方案的入口。
- * - 无成本数据时不伪造美元金额，展示近 24h 工单派发数。
- * - 内联待拍板队列复用 `NeedsYouItem.respond`。
+ * 纯函数：仅当确实存在需要向制作人汇报的事项（运行中任务、待拍板事项、风险/阻塞或已完成交付）时返回 true。
+ * 无事发生时返回 false，避免在主管对话流中渲染空简报噪声卡片。
+ */
+export function hasSupervisorBriefEvents(
+  digest: DirectorDailyDigest | null | undefined,
+  needsYouItems: ReadonlyArray<NeedsYouItem> | undefined,
+): boolean {
+  return (
+    (needsYouItems?.length ?? 0) > 0 ||
+    (digest?.needsYou?.length ?? 0) > 0 ||
+    (digest?.inProgressCount ?? 0) > 0 ||
+    (digest?.risksAndBlocked?.length ?? 0) > 0 ||
+    (digest?.completed?.length ?? 0) > 0
+  );
+}
+
+/**
+ * 主管汇报聊天流内嵌简报消息卡（R6 Track 3）：
+ * - 移除固定顶置横条，仅在确实有事项需要汇报时作为一条自然对话消息卡呈现在聊天流中；
+ * - 零左竖彩条、零杂散边框，带主管 36px 圆形头像与名称，超链接自动打开 RightDock。
  */
 export function SupervisorBriefCard({
   projectId,
+  directorMember = null,
   initialDigest,
   needsYouItems,
   todaySpendUsd,
   defaultCollapsed = true,
-  compactInline = false,
 }: SupervisorBriefCardProps) {
   const rightDock = useOptionalRightDockActions();
   const v3 = useOptionalWorkspaceV3();
@@ -146,9 +167,18 @@ export function SupervisorBriefCard({
     });
   };
 
-  if (!digest && effectiveNeedsYou.length === 0) {
+  if (!hasSupervisorBriefEvents(digest, effectiveNeedsYou)) {
     return null;
   }
+
+  const directorIdentity = resolveOtherHumanOrBotIdentity({
+    kind: directorMember?.kind ?? "bot",
+    displayName: directorMember?.displayName || digest?.directorName || "项目主管",
+    roleTitle: directorMember?.title,
+    defaultRoleTitle: "项目主管",
+    avatar: directorMember?.avatar ?? null,
+    defaultAvatarId: "b01",
+  });
 
   const completedCount = digest?.completed.length ?? 0;
   const inProgressCount = digest?.inProgressCount ?? 0;
@@ -174,327 +204,362 @@ export function SupervisorBriefCard({
       ? digest.dateKey.slice(5)
       : digest?.dateKey ?? "";
 
+  const openDirectorProfile = () => {
+    if (!directorMember) return;
+    rightDock?.openRightDockPane({
+      kind: "member_profile",
+      title: `${directorMember.displayName} · 档案与设置`,
+      payload: {
+        projectId,
+        memberId: directorMember.memberId,
+        initialTab: "profile",
+      },
+    });
+  };
+
   return (
     <div
       data-testid="supervisor-brief-card"
-      className={
-        compactInline
-          ? "gs-v2-digest-inline mx-3 mt-2 shrink-0 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1"
-          : "gs-v2-digest-bar"
-      }
+      data-brief-placement="inline-message"
+      className="group gs-msg-enter gs-chat-row flex items-start gap-2.5"
     >
-      {digest ? (
-        <section data-testid="supervisor-digest-bar">
-          <div className="gs-v2-digest-row">
-            <div className="gs-v2-digest-inner">
+      {directorMember ? (
+        <button
+          type="button"
+          aria-label={`查看 ${directorIdentity.displayName} 资料`}
+          onClick={openDirectorProfile}
+          className="mt-0.5 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+        >
+          <ChatStreamAvatar identity={directorIdentity} status="running" />
+        </button>
+      ) : (
+        <div className="mt-0.5 shrink-0">
+          <ChatStreamAvatar identity={directorIdentity} status="running" />
+        </div>
+      )}
+
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <ChatSenderHeaderLine
+          displayName={directorIdentity.displayName}
+          roleTitle={directorIdentity.roleTitle}
+          timestamp={digest?.dateKey ?? undefined}
+          onClickName={directorMember ? openDirectorProfile : undefined}
+        />
+
+        <div className="gs-v2-brief-msg-card rounded-[12px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2.5 space-y-2">
+          {digest ? (
+            <section data-testid="supervisor-digest-bar">
+              <div className="gs-v2-digest-row">
+                <div className="gs-v2-digest-inner">
+                  <button
+                    type="button"
+                    data-testid="supervisor-brief-toggle"
+                    aria-expanded={!collapsed}
+                    aria-label={collapsed ? "展开简报" : "收起简报"}
+                    title={collapsed ? "展开简报" : "收起简报"}
+                    onClick={() => setCollapsed((v) => !v)}
+                    className="gs-v2-digest-toggle"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+                      <span
+                        className={`gs-v2-sup-dot-run ${riskCount > 0 ? "gs-v2-sup-dot-warn" : inProgressCount > 0 ? "gs-v2-sup-dot-active" : "gs-v2-sup-dot-idle"}`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                        <span>项目简报</span>
+                        <span className="sm:hidden tabular-nums"> · {shortDateKey}</span>
+                      </span>
+                      {progressPct !== null ? (
+                        <span
+                          data-testid="supervisor-brief-progress-pct"
+                          className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
+                        >
+                          · {progressPct}%
+                        </span>
+                      ) : null}
+                      <span className="hidden sm:inline shrink-0 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        · 完成 {completedCount} · 运行中 {inProgressCount}
+                        {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
+                      </span>
+                      <span className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[5px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <StudioIcon
+                          name="chevron-down"
+                          size="xs"
+                          className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
+                        />
+                      </span>
+                    </span>
+                  </button>
+                  {effectiveNeedsYou.length > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="supervisor-needs-you-toggle"
+                      aria-expanded={decisionsOpen}
+                      onClick={() => setDecisionsOpen((v) => !v)}
+                      className="gs-v2-digest-needs-btn inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[11px] leading-[15px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <StatusDot tone="warning" size={6} />
+                      <span className="tabular-nums">待拍板 {effectiveNeedsYou.length}</span>
+                      <StudioIcon
+                        name="chevron-down"
+                        size="xs"
+                        className={decisionsOpen ? "rotate-180 transition-transform" : "transition-transform"}
+                      />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {!collapsed ? (
+                <div className="gs-v2-digest-body">
+                  <div className="flex w-full flex-col gap-2.5">
+                    <div className="gs-v2-digest-grid">
+                      <div className="gs-v2-digest-mini">
+                        <span>已完成承诺</span>
+                        <strong className="font-mono tabular-nums">{completedCount} 项</strong>
+                      </div>
+                      <div className="gs-v2-digest-mini">
+                        <span>进行中任务</span>
+                        <strong className="font-mono tabular-nums">{inProgressCount} 项</strong>
+                      </div>
+                      <div className="gs-v2-digest-mini">
+                        <span>风险 / 阻塞</span>
+                        <strong className={`font-mono tabular-nums ${riskCount > 0 ? "text-[var(--destructive,var(--gs-danger))]" : ""}`}>
+                          {riskCount} 项
+                        </strong>
+                      </div>
+                      <div className="gs-v2-digest-mini">
+                        <span>
+                          {costUsd !== null ? "今日花费" : `近 ${digest.windowHours}h 工单`}
+                        </span>
+                        <strong className="font-mono tabular-nums">
+                          {costUsd !== null
+                            ? `$${costUsd.toFixed(2)}`
+                            : `${digest.budgetSummary.ticketsDispatchedInWindow} 张`}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-start justify-between gap-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        {digest.completed.length > 0 ? (
+                          <div className="flex flex-wrap items-baseline gap-1">
+                            <span className="shrink-0">• 已完成：</span>
+                            {digest.completed.slice(0, 3).map((item, idx) => (
+                              <button
+                                key={item.itemId}
+                                type="button"
+                                onClick={() => openItem(item.itemId)}
+                                className="gs-comm-link hover:underline"
+                              >
+                                WI-{item.number} {item.title}
+                                {idx < Math.min(digest.completed.length, 3) - 1 ? "、" : ""}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {digest.risksAndBlocked.length > 0 ? (
+                          <div className="flex flex-wrap items-baseline gap-1">
+                            <span className="shrink-0">• 风险提醒：</span>
+                            {digest.risksAndBlocked.slice(0, 2).map((item) => (
+                              <button
+                                key={item.itemId}
+                                type="button"
+                                onClick={() => openItem(item.itemId)}
+                                className="text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--destructive,var(--gs-danger))] hover:underline"
+                              >
+                                <span>
+                                  WI-{item.number} {item.title}
+                                  {item.note ? `（${item.note}）` : ""}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
+                        {digest.completed.length === 0 && digest.risksAndBlocked.length === 0 ? (
+                          <div>• 当前有 {inProgressCount} 项任务正在推进。</div>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <IconActionButton
+                          icon="refresh"
+                          size="sm"
+                          label="刷新简报"
+                          tooltip="刷新简报"
+                          onClick={() => void loadBrief()}
+                        />
+                        <IconActionButton
+                          icon="inbox"
+                          size="sm"
+                          label="推送至收件箱"
+                          tooltip="推送至收件箱"
+                          loading={busyDeliver}
+                          testId="supervisor-digest-deliver-btn"
+                          data-variant="ghost"
+                          onClick={() => void handleDeliverDigest()}
+                        />
+                      </div>
+                    </div>
+
+                    {notice ? (
+                      <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {notice}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {!digest && effectiveNeedsYou.length > 0 ? (
+            <div className="gs-v2-digest-row">
               <button
                 type="button"
-                data-testid="supervisor-brief-toggle"
-                aria-expanded={!collapsed}
-                aria-label={collapsed ? "展开简报" : "收起简报"}
-                title={collapsed ? "展开简报" : "收起简报"}
-                onClick={() => setCollapsed((v) => !v)}
-                className="gs-v2-digest-toggle"
+                data-testid="supervisor-needs-you-toggle"
+                aria-expanded={decisionsOpen}
+                onClick={() => setDecisionsOpen((v) => !v)}
+                className="gs-v2-digest-toggle w-full justify-between"
               >
-                <span className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-                  <span
-                    className={`gs-v2-sup-dot-run ${riskCount > 0 ? "gs-v2-sup-dot-warn" : inProgressCount > 0 ? "gs-v2-sup-dot-active" : "gs-v2-sup-dot-idle"}`}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                    <span>今日简报 · </span>
-                    <span className="sm:hidden tabular-nums">{shortDateKey}</span>
-                    <span className="hidden sm:inline tabular-nums">{digest.dateKey}</span>
-                  </span>
-                  {progressPct !== null ? (
-                    <span
-                      data-testid="supervisor-brief-progress-pct"
-                      className="shrink-0 font-medium tabular-nums text-[var(--foreground,var(--gs-text-strong))]"
-                    >
-                      · {progressPct}%
-                    </span>
-                  ) : null}
-                  <span className="hidden sm:inline shrink-0 tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    · 完成 {completedCount} · 运行中 {inProgressCount}
-                    {riskCount > 0 ? ` · 风险 ${riskCount}` : ""}
-                  </span>
-                  <span className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[5px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    <StudioIcon
-                      name="chevron-down"
-                      size="xs"
-                      className={collapsed ? "transition-transform" : "rotate-180 transition-transform"}
-                    />
+                <span className="flex min-w-0 items-center gap-2">
+                  <StatusDot tone="warning" size={6} />
+                  <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
+                    待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）
                   </span>
                 </span>
-              </button>
-              {effectiveNeedsYou.length > 0 ? (
-                <button
-                  type="button"
-                  data-testid="supervisor-needs-you-toggle"
-                  aria-expanded={decisionsOpen}
-                  onClick={() => setDecisionsOpen((v) => !v)}
-                  className="gs-v2-digest-needs-btn inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-[6px] px-2 text-[11px] leading-[15px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                >
-                  <StatusDot tone="warning" size={6} />
-                  <span className="tabular-nums">待拍板 {effectiveNeedsYou.length}</span>
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <span>{decisionsOpen ? "收起" : "展开"}</span>
                   <StudioIcon
                     name="chevron-down"
                     size="xs"
                     className={decisionsOpen ? "rotate-180 transition-transform" : "transition-transform"}
                   />
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          {!collapsed ? (
-            <div className="gs-v2-digest-body">
-              <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2.5">
-                <div className="gs-v2-digest-grid">
-                  <div className="gs-v2-digest-mini">
-                    <span>已完成承诺</span>
-                    <strong className="font-mono tabular-nums">{completedCount} 项</strong>
-                  </div>
-                  <div className="gs-v2-digest-mini">
-                    <span>进行中任务</span>
-                    <strong className="font-mono tabular-nums">{inProgressCount} 项</strong>
-                  </div>
-                  <div className="gs-v2-digest-mini">
-                    <span>风险 / 阻塞</span>
-                    <strong className={`font-mono tabular-nums ${riskCount > 0 ? "text-[var(--destructive,var(--gs-danger))]" : ""}`}>
-                      {riskCount} 项
-                    </strong>
-                  </div>
-                  <div className="gs-v2-digest-mini">
-                    <span>
-                      {costUsd !== null ? "今日花费" : `近 ${digest.windowHours}h 工单`}
-                    </span>
-                    <strong className="font-mono tabular-nums">
-                      {costUsd !== null
-                        ? `$${costUsd.toFixed(2)}`
-                        : `${digest.budgetSummary.ticketsDispatchedInWindow} 张`}
-                    </strong>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-start justify-between gap-2 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    {digest.completed.length > 0 ? (
-                      <div className="flex flex-wrap items-baseline gap-1">
-                        <span className="shrink-0">• 已完成：</span>
-                        {digest.completed.slice(0, 3).map((item, idx) => (
-                          <button
-                            key={item.itemId}
-                            type="button"
-                            onClick={() => openItem(item.itemId)}
-                            className="gs-comm-link hover:underline"
-                          >
-                            WI-{item.number} {item.title}
-                            {idx < Math.min(digest.completed.length, 3) - 1 ? "、" : ""}
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    {digest.risksAndBlocked.length > 0 ? (
-                      <div className="flex flex-wrap items-baseline gap-1">
-                        <span className="shrink-0">• 风险提醒：</span>
-                        {digest.risksAndBlocked.slice(0, 2).map((item) => (
-                          <button
-                            key={item.itemId}
-                            type="button"
-                            onClick={() => openItem(item.itemId)}
-                            className="text-[var(--foreground,var(--gs-text-strong))] hover:text-[var(--destructive,var(--gs-danger))] hover:underline"
-                          >
-                            <span>
-                              WI-{item.number} {item.title}
-                              {item.note ? `（${item.note}）` : ""}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : null}
-                    {digest.completed.length === 0 && digest.risksAndBlocked.length === 0 ? (
-                      <div>• 今日暂无新增完成项或阻塞风险。</div>
-                    ) : null}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <IconActionButton
-                      icon="refresh"
-                      size="sm"
-                      label="刷新简报"
-                      tooltip="刷新简报"
-                      onClick={() => void loadBrief()}
-                    />
-                    <IconActionButton
-                      icon="inbox"
-                      size="sm"
-                      label="推送至收件箱"
-                      tooltip="推送至收件箱"
-                      loading={busyDeliver}
-                      testId="supervisor-digest-deliver-btn"
-                      data-variant="ghost"
-                      onClick={() => void handleDeliverDigest()}
-                    />
-                  </div>
-                </div>
-
-                {notice ? (
-                  <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {notice}
-                  </div>
-                ) : null}
-              </div>
+                </span>
+              </button>
             </div>
           ) : null}
-        </section>
-      ) : null}
 
-      {!digest && effectiveNeedsYou.length > 0 ? (
-        <div className="gs-v2-digest-row">
-          <button
-            type="button"
-            data-testid="supervisor-needs-you-toggle"
-            aria-expanded={decisionsOpen}
-            onClick={() => setDecisionsOpen((v) => !v)}
-            className="gs-v2-digest-toggle"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <StatusDot tone="warning" size={6} />
-              <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
-                待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）
-              </span>
-            </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              <span>{decisionsOpen ? "收起" : "展开"}</span>
-              <StudioIcon
-                name="chevron-down"
-                size="xs"
-                className={decisionsOpen ? "rotate-180 transition-transform" : "transition-transform"}
-              />
-            </span>
-          </button>
-        </div>
-      ) : null}
-
-      {decisionsOpen && effectiveNeedsYou.length > 0 ? (
-        <section
-          data-testid="supervisor-needs-you-queue"
-          className="gs-v2-inline-decisions max-h-[min(460px,56vh)] overflow-y-auto"
-        >
-          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 pb-1">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-              <StudioIcon name="alert-triangle" size="xs" tone="warning" />
-              <span>待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）</span>
-            </div>
-            {effectiveNeedsYou.map((item, itemIdx) => {
-              const isBusy = busyDecisionId === item.id;
-              const errMsg = decisionErrorById[item.id];
-              return (
-                <div
-                  key={item.id}
-                  data-testid={`supervisor-needs-you-item-${item.id}`}
-                  className="gs-v2-inline-decision-card gs-squircle"
-                >
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (item.source === "work_item" && item.rawEntityId) {
-                          openItem(item.rawEntityId);
-                        } else {
-                          rightDock?.openRightDockPane({
-                            kind: "project_overview",
-                            title: item.title,
-                            payload: { projectId },
-                          });
-                        }
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    >
-                      <StatusDot tone="warning" size={6} />
-                      {item.itemKey ? (
-                        <span className="gs-v2-digest-key shrink-0 font-mono text-[11px] font-semibold tabular-nums">
-                          {item.itemKey}
-                        </span>
-                      ) : null}
-                      <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))] hover:underline">
-                        {item.title}
-                      </span>
-                    </button>
-                  </div>
-
-                  {item.summary ? (
-                    <p className="m-0 text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                      {item.summary}
-                    </p>
-                  ) : null}
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {item.source === "work_item" || item.source === "dispatch_decision" ? (
-                      <input
-                        type="text"
-                        data-testid={`supervisor-decision-note-${item.id}`}
-                        value={decisionNoteById[item.id] ?? ""}
-                        onChange={(e) =>
-                          setDecisionNoteById((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="可选补充说明…"
-                        className="gs-ring-hairline h-7 min-w-[180px] flex-1 rounded-[7px] border-0 bg-[var(--page-canvas,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] focus:ring-1 focus:ring-[var(--brand,var(--gs-accent))]"
-                      />
-                    ) : null}
-
-                    <div className="flex min-w-[172px] shrink-0 flex-wrap items-center justify-end gap-1.5">
-                      {item.options.length > 0 ? (
-                        item.options.map((opt) => (
-                          <Button
-                            key={opt.value}
-                            variant={
-                              opt.tone === "primary"
-                                ? itemIdx === 0
-                                  ? "primary"
-                                  : "secondary"
-                                : opt.tone === "danger"
-                                  ? "danger"
-                                  : "secondary"
-                            }
-                            size="sm"
-                            disabled={isBusy}
-                            loading={isBusy}
-                            testId={`supervisor-decision-opt-${item.id}-${opt.value}`}
-                            onClick={() => void handleRespond(item, opt.value)}
-                          >
-                            {opt.label}
-                          </Button>
-                        ))
-                      ) : (
-                        <Button
-                          variant={itemIdx === 0 ? "primary" : "secondary"}
-                          size="sm"
-                          disabled={isBusy}
-                          loading={isBusy}
-                          onClick={() => void handleRespond(item, "")}
-                        >
-                          确认处理
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-
-                  {errMsg ? (
-                    <div role="alert" className="text-[11px] text-[var(--destructive,var(--gs-danger))]">
-                      {errMsg}
-                    </div>
-                  ) : null}
+          {decisionsOpen && effectiveNeedsYou.length > 0 ? (
+            <section
+              data-testid="supervisor-needs-you-queue"
+              className="gs-v2-inline-decisions max-h-[min(460px,56vh)] overflow-y-auto"
+            >
+              <div className="flex w-full flex-col gap-2 pb-1">
+                <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                  <StudioIcon name="alert-triangle" size="xs" tone="warning" />
+                  <span>待你拍板（{effectiveNeedsYou.length} · 已同步收件箱）</span>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
+                {effectiveNeedsYou.map((item, itemIdx) => {
+                  const isBusy = busyDecisionId === item.id;
+                  const errMsg = decisionErrorById[item.id];
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`supervisor-needs-you-item-${item.id}`}
+                      className="gs-v2-inline-decision-card gs-squircle"
+                    >
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.source === "work_item" && item.rawEntityId) {
+                              openItem(item.rawEntityId);
+                            } else {
+                              rightDock?.openRightDockPane({
+                                kind: "project_overview",
+                                title: item.title,
+                                payload: { projectId },
+                              });
+                            }
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <StatusDot tone="warning" size={6} />
+                          {item.itemKey ? (
+                            <span className="gs-v2-digest-key shrink-0 font-mono text-[11px] font-semibold tabular-nums">
+                              {item.itemKey}
+                            </span>
+                          ) : null}
+                          <span className="min-w-0 truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))] hover:underline">
+                            {item.title}
+                          </span>
+                        </button>
+                      </div>
+
+                      {item.summary ? (
+                        <p className="m-0 text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                          {item.summary}
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {item.source === "work_item" || item.source === "dispatch_decision" ? (
+                          <input
+                            type="text"
+                            data-testid={`supervisor-decision-note-${item.id}`}
+                            value={decisionNoteById[item.id] ?? ""}
+                            onChange={(e) =>
+                              setDecisionNoteById((prev) => ({
+                                ...prev,
+                                [item.id]: e.target.value,
+                              }))
+                            }
+                            placeholder="可选补充说明…"
+                            className="gs-ring-hairline h-7 min-w-[180px] flex-1 rounded-[7px] border-0 bg-[var(--page-canvas,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] focus:ring-1 focus:ring-[var(--brand,var(--gs-accent))]"
+                          />
+                        ) : null}
+
+                        <div className="flex min-w-[172px] shrink-0 flex-wrap items-center justify-end gap-1.5">
+                          {item.options.length > 0 ? (
+                            item.options.map((opt) => (
+                              <Button
+                                key={opt.value}
+                                variant={
+                                  opt.tone === "primary"
+                                    ? itemIdx === 0
+                                      ? "primary"
+                                      : "secondary"
+                                    : opt.tone === "danger"
+                                      ? "danger"
+                                      : "secondary"
+                                }
+                                size="sm"
+                                disabled={isBusy}
+                                loading={isBusy}
+                                testId={`supervisor-decision-opt-${item.id}-${opt.value}`}
+                                onClick={() => void handleRespond(item, opt.value)}
+                              >
+                                {opt.label}
+                              </Button>
+                            ))
+                          ) : (
+                            <Button
+                              variant={itemIdx === 0 ? "primary" : "secondary"}
+                              size="sm"
+                              disabled={isBusy}
+                              loading={isBusy}
+                              onClick={() => void handleRespond(item, "")}
+                            >
+                              确认处理
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {errMsg ? (
+                        <div role="alert" className="text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                          {errMsg}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

@@ -548,7 +548,7 @@ export function CommSidebar({
       <div className="mt-auto space-y-0.5 border-t border-[var(--gs-border)] px-1 pt-2 text-[11px] leading-4 text-[var(--gs-text-subtle)]">
         <div className="flex items-center gap-1.5">
           <StatusDot tone="neutral" size={5} />
-          <span className="truncate">右键成员或点 ⋯ 可调整人设、记忆与预算</span>
+          <span className="truncate">右键成员或点 ⋯ 可打开设置与快捷操作</span>
         </div>
         <div className="truncate pl-2.5">所有项目默认不建群，可随时 + 新建群聊</div>
       </div>

@@ -37,6 +37,12 @@ import {
 import { MemberAvatar } from "../../MemberAvatar";
 import { MarkdownContent } from "../../MarkdownContent";
 import { ChatTurnMinimapOutline } from "../../chat/ChatTurnMinimapOutline";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "../../chat/ChatSenderIdentity";
 import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
 import {
   fromOrgMessages,
@@ -396,6 +402,22 @@ export function GroupChatView({
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
 
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: studio?.user ?? null,
+        currentMemberId,
+        projectMembers: members,
+        studioMembers: studio?.members ?? [],
+      }),
+    [currentMemberId, members, studio?.members, studio?.user],
+  );
+
+  const memberById = useMemo(
+    () => new Map(members.map((m) => [m.memberId, m])),
+    [members],
+  );
+
   const outlineTurnItems = useMemo(
     () =>
       fromOrgMessages(rootMessages, {
@@ -588,50 +610,71 @@ export function GroupChatView({
                   data-testid={`group-msg-${msg.id}`}
                   data-outline-turn-id={outlineIdSet.has(msg.id) ? msg.id : undefined}
                   data-outline-role={outlineIdSet.has(msg.id) ? "user" : undefined}
-                  className={`group flex flex-col items-end gap-1 transition ${
+                  className={`group flex items-start justify-end gap-2.5 transition ${
                     highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
                   }`}
                 >
-                  <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
-                    <ChatAutolinkText text={msg.bodyMd} />
-                    <OrgMessageCard
-                      projectId={projectId}
-                      message={msg}
-                      onActionDone={() => void loadMessages()}
+                  <div className="flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                    <ChatSenderHeaderLine
+                      align="right"
+                      displayName={currentUserIdentity.displayName}
+                      roleTitle={currentUserIdentity.roleTitle}
+                      timestamp={formatCommTime(msg.createdAt)}
+                      actions={
+                        <div className="-my-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          <IconActionButton
+                            icon="message"
+                            size="sm"
+                            label="回复线程"
+                            tooltip="回复线程"
+                            testId={`group-msg-reply-btn-${msg.id}`}
+                            onClick={() => openThreadDock(msg.id)}
+                          />
+                        </div>
+                      }
                     />
-                  </div>
-                  <div className="flex items-center justify-end gap-1 leading-[16px] text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
-                    <div className="-my-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      <IconActionButton
-                        icon="message"
-                        size="sm"
-                        label="回复线程"
-                        tooltip="回复线程"
-                        testId={`group-msg-reply-btn-${msg.id}`}
-                        onClick={() => openThreadDock(msg.id)}
+                    <div className={UNIFIED_USER_BUBBLE_CLASS}>
+                      <ChatAutolinkText text={msg.bodyMd} />
+                      <OrgMessageCard
+                        projectId={projectId}
+                        message={msg}
+                        onActionDone={() => void loadMessages()}
                       />
                     </div>
-                    <span>{formatCommTime(msg.createdAt)}</span>
+                    {replies.length > 0 ? (
+                      <button
+                        type="button"
+                        data-testid={`group-msg-replies-${msg.id}`}
+                        onClick={() => openThreadDock(msg.id)}
+                        className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      >
+                        <span className="tabular-nums">{replies.length} 条线程回复</span>
+                        {lastReply ? (
+                          <span className="text-[var(--muted-foreground)]">
+                            {formatCommTime(lastReply.createdAt)}
+                          </span>
+                        ) : null}
+                        <span aria-hidden="true">›</span>
+                      </button>
+                    ) : null}
                   </div>
-                  {replies.length > 0 ? (
-                    <button
-                      type="button"
-                      data-testid={`group-msg-replies-${msg.id}`}
-                      onClick={() => openThreadDock(msg.id)}
-                      className="inline-flex items-center gap-1.5 rounded-[6px] px-2 py-0.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                    >
-                      <span className="tabular-nums">{replies.length} 条线程回复</span>
-                      {lastReply ? (
-                        <span className="text-[var(--muted-foreground)]">
-                          {formatCommTime(lastReply.createdAt)}
-                        </span>
-                      ) : null}
-                      <span aria-hidden="true">›</span>
-                    </button>
-                  ) : null}
+                  <div className="mt-0.5 shrink-0">
+                    <ChatStreamAvatar identity={currentUserIdentity} />
+                  </div>
                 </div>
               );
             }
+
+            const rawMember = msg.authorMemberId ? memberById.get(msg.authorMemberId) : null;
+            const senderIdentity = resolveOtherHumanOrBotIdentity({
+              kind: author.kind,
+              displayName: rawMember?.displayName || author.displayName,
+              roleTitle: rawMember?.title,
+              defaultRoleTitle: isBot ? "AI 伙伴" : null,
+              avatar: rawMember?.avatar ?? null,
+              avatarId: author.avatarId,
+              avatarUrl: author.avatarUrl,
+            });
 
             return (
               <div
@@ -645,70 +688,62 @@ export function GroupChatView({
               >
                 <button
                   type="button"
-                  aria-label={`查看 ${author.displayName} 资料`}
+                  aria-label={`查看 ${senderIdentity.displayName} 资料`}
                   data-testid={`group-msg-avatar-${msg.id}`}
                   disabled={!msg.authorMemberId}
-                  onClick={() => openMemberProfile(msg.authorMemberId, author.displayName)}
+                  onClick={() => openMemberProfile(msg.authorMemberId, senderIdentity.displayName)}
                   className="mt-0.5 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] disabled:cursor-default"
                 >
-                  <MemberAvatar
-                    kind={author.kind}
-                    avatarId={author.avatarId}
-                    avatarUrl={author.avatarUrl}
-                    displayName={author.displayName}
-                    size="md"
+                  <ChatStreamAvatar
+                    identity={senderIdentity}
                     status={isBot ? "idle" : null}
                   />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] leading-[15px]">
-                    <button
-                      type="button"
-                      disabled={!msg.authorMemberId}
-                      onClick={() => openMemberProfile(msg.authorMemberId, author.displayName)}
-                      className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))] hover:underline disabled:no-underline"
-                    >
-                      {author.displayName}
-                    </button>
-                    {isBot ? (
-                      <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0 text-[11px] text-[var(--muted-foreground)]">
-                        机器人
-                      </span>
-                    ) : null}
-                    {msg.hopCount > 0 ? (
-                      <span className="rounded bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1 font-mono text-[11px] text-[var(--muted-foreground)]">
-                        hop {msg.hopCount}
-                      </span>
-                    ) : null}
-                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                      {formatCommTime(msg.createdAt)}
-                    </span>
-                    <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      {botTurnId ? (
+                  <ChatSenderHeaderLine
+                    displayName={senderIdentity.displayName}
+                    roleTitle={senderIdentity.roleTitle}
+                    timestamp={formatCommTime(msg.createdAt)}
+                    onClickName={
+                      msg.authorMemberId
+                        ? () => openMemberProfile(msg.authorMemberId, senderIdentity.displayName)
+                        : undefined
+                    }
+                    extra={
+                      msg.hopCount > 0 ? (
+                        <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                          hop {msg.hopCount}
+                        </span>
+                      ) : null
+                    }
+                    actions={
+                      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        {botTurnId ? (
+                          <IconActionButton
+                            icon="history"
+                            size="sm"
+                            label="回放回合"
+                            tooltip="回放回合"
+                            testId={`msg-replay-turn-${msg.id}`}
+                            onClick={() =>
+                              rightDock?.openRightDockPane({
+                                kind: "bot_turn_replay",
+                                payload: { projectId, turnId: botTurnId },
+                              })
+                            }
+                          />
+                        ) : null}
                         <IconActionButton
-                          icon="history"
+                          icon="message"
                           size="sm"
-                          label="回放回合"
-                          tooltip="回放回合"
-                          testId={`msg-replay-turn-${msg.id}`}
-                          onClick={() =>
-                            rightDock?.openRightDockPane({
-                              kind: "bot_turn_replay",
-                              payload: { projectId, turnId: botTurnId },
-                            })
-                          }
+                          label="回复线程"
+                          tooltip="回复线程"
+                          testId={`group-msg-reply-btn-${msg.id}`}
+                          onClick={() => openThreadDock(msg.id)}
                         />
-                      ) : null}
-                      <IconActionButton
-                        icon="message"
-                        size="sm"
-                        label="回复线程"
-                        tooltip="回复线程"
-                        testId={`group-msg-reply-btn-${msg.id}`}
-                        onClick={() => openThreadDock(msg.id)}
-                      />
-                    </div>
-                  </div>
+                      </div>
+                    }
+                  />
 
                   <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                     <MarkdownContent

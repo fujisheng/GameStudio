@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import {
   formatCommTime,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
+import {
+  CHILD_SESSION_PAGE_STEP,
+  sliceVisibleChildSessions,
+} from "../../../lib/v3/chat-bot-tree";
 import type { CommMemberPrefs } from "../../../lib/v3/workspace-state";
 import { MemberAvatar } from "../../MemberAvatar";
 import { StudioIcon } from "../../icons";
@@ -50,7 +54,7 @@ interface MemberRowItemProps {
   onNewSession: (member: ProjectOrgMember) => void;
   onToggleExpand: (memberId: string, nextExpanded: boolean) => void;
   onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onOpenAvatarPicker?: (member: ProjectOrgMember) => void;
   onTogglePin: (memberId: string, nextPinned: boolean) => void;
   onToggleMute: (memberId: string, nextMuted: boolean) => void;
   onRemoveMember?: (member: ProjectOrgMember) => void;
@@ -75,10 +79,21 @@ function MemberRowItem({
   unreadDisplay = "count",
   layoutVariant = "legacy",
 }: MemberRowItemProps) {
+  const [extraHistoryCount, setExtraHistoryCount] = useState(0);
   const isBot = isBotMemberKind(member.kind);
   const isExpanded = Boolean(prefs.expanded);
   const isPinned = Boolean(prefs.pinned);
   const isMuted = Boolean(prefs.muted);
+
+  const sessionSlice = useMemo(
+    () =>
+      sliceVisibleChildSessions(
+        sessions,
+        extraHistoryCount,
+        isMemberSelected ? selectedThreadId ?? null : null,
+      ),
+    [extraHistoryCount, isMemberSelected, selectedThreadId, sessions],
+  );
 
   const totalUnread = sessions.reduce((acc, s) => acc + (s.unreadCount ?? 0), 0);
   const latestSession = sessions[0] ?? null;
@@ -98,7 +113,7 @@ function MemberRowItem({
     member,
     prefs,
     onOpenProfile: (tab) => onOpenProfile(member, tab),
-    onOpenAvatarPicker: () => onOpenAvatarPicker(member),
+    onOpenAvatarPicker: onOpenAvatarPicker ? () => onOpenAvatarPicker(member) : undefined,
     onNewSession: () => onNewSession(member),
     onSendMessage: () => onSelectMember(member.memberId, latestSession?.id),
     onTogglePin: () => onTogglePin(member.memberId, !isPinned),
@@ -246,7 +261,7 @@ function MemberRowItem({
                 暂无历史会话
               </div>
             ) : (
-              sessions.map((session) => {
+              sessionSlice.visible.map((session) => {
                 const isSessionActive =
                   isMemberSelected && selectedThreadId === session.id;
                 const statusMeta = formatTurnStatusMeta(session);
@@ -300,6 +315,17 @@ function MemberRowItem({
                 );
               })
             )}
+            {sessionSlice.hasMore ? (
+              <button
+                type="button"
+                data-testid={`comm-member-sessions-more-${member.memberId}`}
+                data-hidden-count={sessionSlice.hiddenCount}
+                onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+                className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              >
+                <span>查看更多 ({sessionSlice.hiddenCount})</span>
+              </button>
+            ) : null}
             <button
               type="button"
               data-testid={`comm-member-new-session-${member.memberId}`}
@@ -450,7 +476,7 @@ function MemberRowItem({
                 暂无历史会话
               </div>
             ) : (
-              sessions.map((session) => {
+              sessionSlice.visible.map((session) => {
                 const isSessionActive =
                   isMemberSelected && selectedThreadId === session.id;
                 const statusMeta = formatTurnStatusMeta(session);
@@ -504,6 +530,17 @@ function MemberRowItem({
                 );
               })
             )}
+            {sessionSlice.hasMore ? (
+              <button
+                type="button"
+                data-testid={`comm-member-sessions-more-${member.memberId}`}
+                data-hidden-count={sessionSlice.hiddenCount}
+                onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+                className="flex h-[32px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              >
+                <span>查看更多 ({sessionSlice.hiddenCount})</span>
+              </button>
+            ) : null}
             <button
               type="button"
               data-testid={`comm-member-new-session-${member.memberId}`}
@@ -654,7 +691,7 @@ function MemberRowItem({
               暂无历史会话
             </div>
           ) : (
-            sessions.map((session) => {
+            sessionSlice.visible.map((session) => {
               const isSessionActive =
                 isMemberSelected && selectedThreadId === session.id;
               const statusMeta = formatTurnStatusMeta(session);
@@ -710,6 +747,17 @@ function MemberRowItem({
               );
             })
           )}
+          {sessionSlice.hasMore ? (
+            <button
+              type="button"
+              data-testid={`comm-member-sessions-more-${member.memberId}`}
+              data-hidden-count={sessionSlice.hiddenCount}
+              onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+              className="flex h-6 w-full items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+            >
+              <span>查看更多 ({sessionSlice.hiddenCount})</span>
+            </button>
+          ) : null}
           <button
             type="button"
             data-testid={`comm-member-new-session-${member.memberId}`}
@@ -737,7 +785,7 @@ export interface MemberSessionListProps {
   onNewSession: (member: ProjectOrgMember) => void;
   onToggleExpand: (memberId: string, nextExpanded: boolean) => void;
   onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onOpenAvatarPicker?: (member: ProjectOrgMember) => void;
   onTogglePin: (memberId: string, nextPinned: boolean) => void;
   onToggleMute: (memberId: string, nextMuted: boolean) => void;
   onRemoveMember?: (member: ProjectOrgMember) => void;

@@ -151,39 +151,23 @@ describe("MemberContextMenu (right-click & hover ⋯ parity, prefs, dock & avata
       expect(readCommPrefs("p-star")["m-art"]?.muted).toBe(true);
     });
 
-    // 5. Open memory tab in right dock
+    // 5. R6: Simplified menu merges profile/avatar/memory/config into single 设置 item
     fireEvent.click(screen.getByTestId("comm-member-more-m-art"));
-    fireEvent.click(await screen.findByTestId("member-menu-memory"));
+    const simplifiedMenu = await screen.findByTestId("member-context-menu-m-art");
+    expect(simplifiedMenu.querySelector('[data-testid="member-menu-profile"]')).toBeNull();
+    expect(simplifiedMenu.querySelector('[data-testid="member-menu-avatar"]')).toBeNull();
+    expect(simplifiedMenu.querySelector('[data-testid="member-menu-memory"]')).toBeNull();
+    expect(simplifiedMenu.querySelector('[data-testid="member-menu-config"]')).toBeNull();
+    fireEvent.click(await screen.findByTestId("member-menu-settings"));
     expect(openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "member_profile",
         payload: expect.objectContaining({
           projectId: "p-star",
           memberId: "m-art",
-          initialTab: "memory",
+          initialTab: "profile",
         }),
       }),
     );
-
-    // 6. Open AvatarPickerModal and save v3 preset + tone
-    const patchSpy = vi.spyOn(api, "updateProjectOrgMember").mockResolvedValue({
-      member: members[1]!,
-    });
-    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
-      members,
-      orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
-      effectivePermissions: PERMS,
-    });
-    fireEvent.click(screen.getByTestId("comm-member-more-m-art"));
-    fireEvent.click(await screen.findByTestId("member-menu-avatar"));
-    expect(await screen.findByTestId("avatar-picker-modal")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("avatar-modal-preset-b07"));
-    fireEvent.click(screen.getByTestId("avatar-tone-sage"));
-    fireEvent.click(screen.getByTestId("avatar-modal-apply-button"));
-    await waitFor(() => {
-      expect(patchSpy).toHaveBeenCalledWith("p-star", "m-art", {
-        avatar: expect.objectContaining({ presetId: "b07", avatarId: "b07", tone: "sage", icon: "bot" }),
-      });
-    });
   });
 });
