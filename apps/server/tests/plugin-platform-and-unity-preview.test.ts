@@ -4,6 +4,9 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_MARKDOWN_RENDERER_PLUGIN_IDS,
+  MARKDOWN_DIAGRAM_PLUGIN_ID,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
   WEB_GAME_PREVIEW_PLUGIN_ID,
   type CustomPluginPreviewStatusResponse,
@@ -66,20 +69,86 @@ async function startTestServer() {
 
 describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", () => {
   it("seeds built-in plugins including「Unity 游戏预览」, supports full Store lifecycle & custom plugin extension", async () => {
-    const { httpBase, cookie } = await startTestServer();
+    const { server, httpBase, cookie } = await startTestServer();
 
-    // 1. List plugins from Store
+    // 1. List plugins from Store (gs.browser + 2 game_preview + 6 markdown_renderer = 9)
     const listRes = await fetch(`${httpBase}/api/plugins`, {
       headers: { Cookie: cookie },
     });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { plugins: StudioPluginRecord[] };
+    expect(listJson.plugins).toHaveLength(9);
+    expect(listJson.plugins.some((p) => p.manifest.id === BUILTIN_BROWSER_PLUGIN_ID)).toBe(true);
     const unityPlugin = listJson.plugins.find(
       (p) => p.manifest.id === UNITY_GAME_PREVIEW_PLUGIN_ID,
     );
     const webPlugin = listJson.plugins.find(
       (p) => p.manifest.id === WEB_GAME_PREVIEW_PLUGIN_ID,
     );
+
+    const rendererListRes = await fetch(
+      `${httpBase}/api/plugins?kind=markdown_renderer`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(rendererListRes.status).toBe(200);
+    const rendererListJson = (await rendererListRes.json()) as {
+      plugins: StudioPluginRecord[];
+    };
+    expect(rendererListJson.plugins).toHaveLength(6);
+    expect(rendererListJson.plugins.map((p) => p.manifest.id)).toEqual([
+      ...BUILTIN_MARKDOWN_RENDERER_PLUGIN_IDS,
+    ]);
+    for (const renderer of rendererListJson.plugins) {
+      expect(renderer.manifest.source).toBe("builtin");
+      expect(renderer.manifest.kind).toBe("markdown_renderer");
+      expect(renderer.manifest.removable).toBe(false);
+      expect(renderer.installed).toBe(true);
+      expect(renderer.enabled).toBe(true);
+      expect(renderer.status).toBe("active");
+    }
+
+    // Toggle gs.diagram off, re-run ensureBuiltinPluginsSeeded(), verify idempotency preserves user state
+    const disableDiagramRes = await fetch(
+      `${httpBase}/api/plugins/${MARKDOWN_DIAGRAM_PLUGIN_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ enabled: false }),
+      },
+    );
+    expect(disableDiagramRes.status).toBe(200);
+    await disableDiagramRes.text();
+
+    server.ctx.studioPluginService.ensureBuiltinPluginsSeeded();
+    const afterReseed = server.ctx.studioPluginService.getPlugin(
+      MARKDOWN_DIAGRAM_PLUGIN_ID,
+    );
+    expect(afterReseed?.enabled).toBe(false);
+    expect(afterReseed?.status).toBe("disabled");
+    expect(server.ctx.studioPluginService.listPlugins()).toHaveLength(9);
+
+    // Deleting built-in markdown_renderer plugin rejected with 400
+    const delDiagramRes = await fetch(
+      `${httpBase}/api/plugins/${MARKDOWN_DIAGRAM_PLUGIN_ID}`,
+      {
+        method: "DELETE",
+        headers: { Cookie: cookie },
+      },
+    );
+    expect(delDiagramRes.status).toBe(400);
+    await delDiagramRes.text();
+
+    // Restore gs.diagram
+    const restoreDiagramRes = await fetch(
+      `${httpBase}/api/plugins/${MARKDOWN_DIAGRAM_PLUGIN_ID}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ enabled: true }),
+      },
+    );
+    expect(restoreDiagramRes.status).toBe(200);
+    await restoreDiagramRes.text();
 
     expect(unityPlugin).toBeDefined();
     expect(unityPlugin?.manifest.name).toBe("Unity 游戏预览");

@@ -403,6 +403,12 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     ).toBeInTheDocument();
     expect(storeCard).toHaveTextContent("Unity 游戏预览");
     expect(storeCard).toHaveTextContent("Web 游戏预览");
+    expect(storeCard).toHaveTextContent("架构图与流程图");
+    expect(storeCard).toHaveTextContent("音视频与图片预览");
+    expect(storeCard).toHaveTextContent("提示与折叠块");
+    expect(storeCard).toHaveTextContent("数学公式渲染");
+    expect(storeCard).toHaveTextContent("文档内链与附件");
+    expect(storeCard).toHaveTextContent("代码高亮与脚本");
 
     // Toggle enable/disable Unity plugin
     const unityToggle = within(storeCard).getByTestId(
@@ -417,8 +423,10 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       }),
     );
 
-    // Switch to Installed tab, uninstall via row ⋯ menu & reinstall
-    await user.click(within(storeCard).getByTestId("plugin-store-tab-installed"));
+    // Uninstall via row ⋯ menu & reinstall directly in unified list
+    expect(
+      within(storeCard).queryByTestId("plugin-store-tab-installed"),
+    ).toBeNull();
     expect(
       within(storeCard).queryByTestId(
         `plugin-store-uninstall-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
@@ -441,8 +449,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       }),
     );
 
-    // Back to Browse tab -> install button restores installed+enabled
-    await user.click(within(storeCard).getByTestId("plugin-store-tab-browse"));
+    // Install button restores installed+enabled directly in unified list
     await user.click(
       within(storeCard).getByTestId(
         `plugin-store-install-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
@@ -478,31 +485,32 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       ).toBe(true),
     );
 
-    // Register a new custom game preview plugin for Godot
-    await user.click(within(storeCard).getByTestId("plugin-store-tab-register"));
+    // Register a new custom game preview plugin for Godot via modal CTA
+    await user.click(within(storeCard).getByTestId("plugin-store-open-register-btn"));
+    const regDialog = await screen.findByTestId("plugin-register-dialog");
     await user.type(
-      within(storeCard).getByTestId("plugin-register-id"),
+      within(regDialog).getByTestId("plugin-register-id"),
       "custom.godot-preview",
     );
     await user.type(
-      within(storeCard).getByTestId("plugin-register-name"),
+      within(regDialog).getByTestId("plugin-register-name"),
       "Godot HTML5 预览",
     );
     await user.type(
-      within(storeCard).getByTestId("plugin-register-description"),
+      within(regDialog).getByTestId("plugin-register-description"),
       "预览 Godot 4 WebAssembly 导出产物",
     );
     await selectStudioOption(
       user,
-      within(storeCard).getByTestId("plugin-register-engine"),
+      within(regDialog).getByTestId("plugin-register-engine"),
       "godot",
     );
-    await user.clear(within(storeCard).getByTestId("plugin-register-subdirs"));
+    await user.clear(within(regDialog).getByTestId("plugin-register-subdirs"));
     await user.type(
-      within(storeCard).getByTestId("plugin-register-subdirs"),
+      within(regDialog).getByTestId("plugin-register-subdirs"),
       "export/web",
     );
-    await user.click(within(storeCard).getByTestId("plugin-register-submit"));
+    await user.click(within(regDialog).getByTestId("plugin-register-submit"));
 
     await waitFor(() => expect(registerCalls).toHaveLength(1));
     expect(registerCalls[0]).toMatchObject({

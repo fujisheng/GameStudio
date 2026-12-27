@@ -7,6 +7,22 @@ export const STUDIO_PLUGIN_ID_REGEX = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 export const UNITY_GAME_PREVIEW_PLUGIN_ID = "gs.unity-game-preview";
 export const WEB_GAME_PREVIEW_PLUGIN_ID = "gs.web-game-preview";
 
+export const MARKDOWN_DIAGRAM_PLUGIN_ID = "gs.diagram";
+export const MARKDOWN_MEDIA_PLAYER_PLUGIN_ID = "gs.media-player";
+export const MARKDOWN_CALLOUT_PLUGIN_ID = "gs.callout";
+export const MARKDOWN_MATH_PLUGIN_ID = "gs.math";
+export const MARKDOWN_ATTACHMENT_LINKS_PLUGIN_ID = "gs.attachment-links";
+export const MARKDOWN_CODE_SCRIPT_PLUGIN_ID = "gs.code-script";
+
+export const BUILTIN_MARKDOWN_RENDERER_PLUGIN_IDS = [
+  MARKDOWN_DIAGRAM_PLUGIN_ID,
+  MARKDOWN_MEDIA_PLAYER_PLUGIN_ID,
+  MARKDOWN_CALLOUT_PLUGIN_ID,
+  MARKDOWN_MATH_PLUGIN_ID,
+  MARKDOWN_ATTACHMENT_LINKS_PLUGIN_ID,
+  MARKDOWN_CODE_SCRIPT_PLUGIN_ID,
+] as const;
+
 /** 插件类别 */
 export const StudioPluginKindSchema = z.enum([
   "game_preview",
@@ -434,6 +450,138 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
       defaultEnabled: true,
       removable: true,
       previewSubdirs: ["dist", "build", "."],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_DIAGRAM_PLUGIN_ID,
+      name: "架构图与流程图",
+      description:
+        "本地离线将 Mermaid（flowchart / state / sequence / class / er）与 architecture JSON 渲染为交互式 SVG 图表。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "network",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: ["markdown_codeblock", "mermaid_svg", "architecture_diagram"],
+      tags: ["Mermaid", "架构图", "SVG"],
+      priority: 180,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_MEDIA_PLAYER_PLUGIN_ID,
+      name: "音视频与图片预览",
+      description:
+        "自动识别文档与对话中的视频、音频及工作区相对图片，支持 Range 流式内联播放、灯箱预览与失败降级。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "video",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: [
+        "markdown_preprocess",
+        "markdown_embed",
+        "markdown_media_player",
+      ],
+      tags: ["视频", "音频", "图片"],
+      priority: 170,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_CALLOUT_PLUGIN_ID,
+      name: "提示与折叠块",
+      description:
+        "支持 GitHub Alert（NOTE / TIP / IMPORTANT / WARNING / CAUTION）提示框与 details 可折叠详情块。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "info",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: [
+        "markdown_preprocess",
+        "markdown_blockquote",
+        "markdown_details",
+      ],
+      tags: ["Alert", "提示框", "折叠块"],
+      priority: 160,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_MATH_PLUGIN_ID,
+      name: "数学公式渲染",
+      description:
+        "离线解析行内 $...$ 与块级 $$...$$ / math（LaTeX / KaTeX）数学公式，支持分式、根式、上下标与希腊字母。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "sparkles",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: ["markdown_preprocess", "markdown_math", "latex_render"],
+      tags: ["LaTeX", "KaTeX", "数学公式"],
+      priority: 150,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_ATTACHMENT_LINKS_PLUGIN_ID,
+      name: "文档内链与附件",
+      description:
+        "支持文档内锚点跳转、工作区 .md 跨文档一键直达与安全附件下载卡片。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "paperclip",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: [
+        "markdown_link",
+        "wiki_internal_link",
+        "attachment_card",
+      ],
+      tags: ["Wiki 内链", "附件卡片", "锚点"],
+      priority: 140,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
+      settingsSchema: [],
+    }),
+    StudioPluginManifestSchema.parse({
+      id: MARKDOWN_CODE_SCRIPT_PLUGIN_ID,
+      name: "代码高亮与脚本",
+      description:
+        "支持 Shell / TS / C# / Python / Lua / Shader / Diff 语法高亮、行号、换行、长块折叠与一键导出。",
+      version: "1.0.0",
+      author: "GameStudio",
+      icon: "file-code",
+      kind: "markdown_renderer",
+      source: "builtin",
+      engineTypes: [],
+      capabilities: ["markdown_codeblock", "syntax_highlight", "diff_render"],
+      tags: ["代码高亮", "Diff", "脚本"],
+      priority: 100,
+      defaultInstalled: true,
+      defaultEnabled: true,
+      removable: false,
+      previewSubdirs: [],
       settingsSchema: [],
     }),
   ];
