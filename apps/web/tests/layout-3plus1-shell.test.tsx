@@ -812,6 +812,8 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
 
     const shell = await screen.findByTestId("spatial-shell-v5");
     expect(shell).toHaveAttribute("data-col4-open", "false");
+    expect(screen.getByTestId("rail-nav-docs").getAttribute("title")).toMatch(/^文档(\s|\(|$)/);
+    expect(screen.getByTestId("rail-nav-docs").getAttribute("title")).not.toContain("报告 · Wiki");
     expect(screen.getByTestId("v1-sidebar-search-trigger").getAttribute("title")).toContain(
       "Ctrl+K",
     );

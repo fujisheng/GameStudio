@@ -283,6 +283,28 @@ function BrowserWorkspaceDesktop({
     left: 12,
   });
 
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return;
+    const sync = () => {
+      const w = Math.floor(el.getBoundingClientRect().width);
+      if (w > 0) setContainerWidth((prev) => (Math.abs(prev - w) < 2 ? prev : w));
+    };
+    sync();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", sync);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+  const isNarrowDock =
+    isCompactToolbar ||
+    (variant === "docked" && (containerWidth === 0 || containerWidth < 460));
+  const hasTabBar = Boolean(status && status.tabs.length >= 2);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const directSlotRef = useRef<HTMLDivElement | null>(null);
   const nativeDevToolsSlotRef = useRef<HTMLDivElement | null>(null);
@@ -1257,6 +1279,7 @@ function BrowserWorkspaceDesktop({
 
   return (
     <div
+      ref={workspaceRef}
       data-testid="browser-workspace"
       data-variant={variant}
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)] text-[var(--gs-text)]"
@@ -1285,7 +1308,7 @@ function BrowserWorkspaceDesktop({
           >
             <StudioIcon name="arrow-left" size="xs" />
           </button>
-          {!isCompactToolbar && (
+          {!isNarrowDock && (
             <button
               type="button"
               data-testid="browser-forward-btn"
@@ -1404,7 +1427,7 @@ function BrowserWorkspaceDesktop({
               <StudioIcon name="external-link" size="xs" />
             </a>
           )}
-          {!isCompactToolbar && (
+          {!isCompactToolbar && !hasTabBar && (
             <button
               type="button"
               data-testid="browser-new-tab-btn"
@@ -1591,6 +1614,23 @@ function BrowserWorkspaceDesktop({
               </button>
             </div>
           ))}
+          {!isCompactToolbar && (
+            <button
+              type="button"
+              data-testid="browser-new-tab-btn"
+              aria-label="新建标签页"
+              title="新建标签页"
+              disabled={isReadOnlyWatch}
+              onClick={() =>
+                void builtinBrowserApi
+                  .createTab({ spaceId: watchedSpaceId })
+                  .then((next) => setStatus(next))
+              }
+              className="gs-icon-btn inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
+            >
+              <StudioIcon name="plus" size="xs" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1940,17 +1980,6 @@ function BrowserWorkspaceDesktop({
               ))}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
-              {isRunning && (
-                <button
-                  type="button"
-                  data-testid="browser-stop-btn"
-                  disabled={busyAction === "stop"}
-                  onClick={() => void handleStop()}
-                  className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                >
-                  停止实例
-                </button>
-              )}
               <button
                 type="button"
                 aria-label="收起调试面板"

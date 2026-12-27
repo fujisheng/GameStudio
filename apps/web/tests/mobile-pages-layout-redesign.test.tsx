@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Project, Skill } from "@gamestudio/protocol";
 import {
@@ -777,7 +777,11 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
       });
       const { unmount: unmountMobile } = render(<ExecutionInspectorDrawer />);
       const sheet = await screen.findByTestId("mobile-hyperlink-sheet");
-      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-close-all")).toBeInTheDocument();
+      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-back")).toBeInTheDocument();
+      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-more")).toBeInTheDocument();
+      expect(within(sheet).queryByTestId("mobile-hyperlink-sheet-close-all")).toBeNull();
+      fireEvent.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
+      expect(await within(sheet).findByTestId("mobile-hyperlink-more-close-all")).toBeInTheDocument();
       unmountMobile();
 
       Object.defineProperty(window, "innerWidth", {

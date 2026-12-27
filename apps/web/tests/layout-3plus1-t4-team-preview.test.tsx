@@ -768,11 +768,24 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       expect(onRefresh).toHaveBeenCalled();
     });
 
-    // Toolbar icon buttons exist
+    // Toolbar keeps flip & layout toggle; restart is removed and screenshot moves into overflow menu
     expect(screen.getByTestId("preview-viewport-flip")).toBeInTheDocument();
-    expect(screen.getByTestId("preview-screenshot-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("preview-restart-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("preview-restart-btn")).toBeNull();
+    expect(screen.queryByTestId("preview-screenshot-btn")).toBeNull();
     expect(screen.getByTestId("preview-layout-mode-toggle")).toBeInTheDocument();
+
+    // RightDockUtilityCluster wrapper is hidden on mobile (<lg)
+    const utilityEl = screen.queryByTestId("right-dock-utility-cluster");
+    if (utilityEl?.parentElement) {
+      expect(utilityEl.parentElement.className).toContain("hidden");
+      expect(utilityEl.parentElement.className).toContain("lg:inline-flex");
+    }
+
+    // Screenshot lives in preview-overflow-menu
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    const overflowMenu = await screen.findByTestId("preview-overflow-menu");
+    expect(within(overflowMenu).getByTestId("preview-screenshot-btn")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     // Fullscreen overlay controls are pure icon-only L1 buttons (zero visible text labels)
     await user.click(screen.getByTestId("preview-fullscreen-toggle"));

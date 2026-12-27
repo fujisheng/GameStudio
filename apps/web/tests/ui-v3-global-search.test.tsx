@@ -497,7 +497,16 @@ describe("UI v3 G-13 cross-project global search in CommandPalette", () => {
       kind: "supervisor",
     });
 
-    expect(onClose).toHaveBeenCalledTimes(8);
+    // 3b. report + Meta+Enter on command-palette-input -> smart-routes to Work/center via openTaskReport(..., { navigationMode: "drill", target: "center" })
+    const reportRow = screen.getByTestId("palette-item-search-report-rep-combat-m2");
+    fireEvent.mouseEnter(reportRow);
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    expect(spies.openTaskReport).toHaveBeenLastCalledWith("rep-combat-m2", "p-star", {
+      navigationMode: "drill",
+      target: "center",
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(9);
   });
 
   it("preserves local actions including settings, theme, new project, and new work item", async () => {

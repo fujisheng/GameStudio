@@ -22,7 +22,10 @@ import { StudioIcon } from "../icons";
 import { TaskChatPanel } from "../TaskChatPanel";
 import { QuietTabs } from "../ui/QuietTabs";
 import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
-import { useRegisterRightDockShell } from "./RightDockShellBridge";
+import {
+  dispatchRightDockOpenMain,
+  useRegisterRightDockShell,
+} from "./RightDockShellBridge";
 
 function dagTaskStatusTone(status: string): StatusDotTone {
   if (status === "in_progress") return "success";
@@ -59,7 +62,6 @@ export function DagTaskRightDockPane({
     members,
     refreshInbox,
     refreshChats,
-    openProjectView,
   } = useStudio();
   const taskId = payload.taskId;
   const taskVersion = taskVersionById[taskId] ?? 0;
@@ -162,15 +164,22 @@ export function DagTaskRightDockPane({
   };
 
   useRegisterRightDockShell(tab.id, {
-    openInMain: {
-      label: "在依赖视图定位",
-      onClick: () => {
-        if (payload.projectId) {
-          openProjectView(payload.projectId, "board", { navigationMode: "drill" });
+    openInMain: payload.projectId
+      ? {
+          label: linkedWorkItem ? "在主区打开工作项" : "在依赖视图定位",
+          onClick: () => {
+            dispatchRightDockOpenMain({
+              target: "board",
+              projectId: payload.projectId,
+              boardView: linkedWorkItem ? "kanban" : "dependency",
+              itemId: linkedWorkItem?.id ?? null,
+              taskId,
+              tabId: tab.id,
+            });
+            closeTab();
+          },
         }
-        closeTab();
-      },
-    },
+      : null,
     onRefresh: () => void loadDetail(),
     refreshing: loading,
   });

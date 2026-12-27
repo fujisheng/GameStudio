@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
+import { FilterTrigger } from "./ui/FilterTrigger";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { InlineMenu } from "./v3/pages/PageHeader";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import type {
@@ -635,6 +637,28 @@ export function ExecutionTraceNetworkView({
     [effectiveTrace?.steps],
   );
 
+  const stepCategoryCounts = useMemo(() => {
+    const counts = { all: 0, dispatch: 0, collab: 0, report: 0 };
+    for (const step of sortedStepsNewestFirst) {
+      if (selectedNodeId && !matchesNodeFilter(step, selectedNodeId)) {
+        continue;
+      }
+      counts.all += 1;
+      const meta = STEP_KIND_META[step.kind];
+      if (meta?.category === "dispatch") counts.dispatch += 1;
+      else if (meta?.category === "collab") counts.collab += 1;
+      else if (meta?.category === "report") counts.report += 1;
+    }
+    return counts;
+  }, [sortedStepsNewestFirst, selectedNodeId]);
+
+  const stepCategoryLabelMap: Record<StepCategoryFilter, string> = {
+    all: "全部步骤",
+    dispatch: "派发",
+    collab: "协作",
+    report: "交付与门禁",
+  };
+
   const filteredSteps = useMemo(() => {
     return sortedStepsNewestFirst.filter((step) => {
       if (selectedNodeId && !matchesNodeFilter(step, selectedNodeId)) {
@@ -791,10 +815,10 @@ export function ExecutionTraceNetworkView({
       <section className="space-y-2.5">
         <div
           data-testid="trace-mobile-timeline"
-          className="flex flex-wrap items-center justify-between gap-2"
+          className="flex items-center justify-between gap-2 min-w-0"
         >
-          <div className="inline-flex items-center gap-1.5">
-            <span className="gs-section-label text-[12px] text-[var(--gs-text-strong)]">
+          <div className="inline-flex items-center gap-1.5 min-w-0">
+            <span className="gs-section-label shrink-0 text-[12px] text-[var(--gs-text-strong)]">
               执行轨迹
             </span>
             <StudioHelpTip
@@ -802,29 +826,41 @@ export function ExecutionTraceNetworkView({
               title={UI_HELP_COPY.traceCollabSteps.title}
               content={UI_HELP_COPY.traceCollabSteps.body}
             />
-            <span className="text-[11px] gs-text-muted">最新在前</span>
+            <span className="hidden sm:inline shrink-0 text-[11px] gs-text-muted">最新在前</span>
           </div>
-          <span className="text-[11px] gs-text-muted tabular-nums">
-            {filteredSteps.length === effectiveTrace.steps.length
-              ? `${effectiveTrace.steps.length} 步`
-              : `${filteredSteps.length} / ${effectiveTrace.steps.length} 步`}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="text-[11px] gs-text-muted tabular-nums">
+              {filteredSteps.length === effectiveTrace.steps.length
+                ? `${effectiveTrace.steps.length} 步`
+                : `${filteredSteps.length}/${effectiveTrace.steps.length} 步`}
+            </span>
+            <InlineMenu
+              align="end"
+              testId="trace-step-category-menu"
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label={stepCategoryLabelMap[stepCategory]}
+                  active={stepCategory !== "all"}
+                  testId="trace-step-category-filter"
+                />
+              )}
+              items={(
+                [
+                  { value: "all", label: `全部 (${stepCategoryCounts.all})` },
+                  { value: "dispatch", label: `派发 (${stepCategoryCounts.dispatch})` },
+                  { value: "collab", label: `协作 (${stepCategoryCounts.collab})` },
+                  { value: "report", label: `交付与门禁 (${stepCategoryCounts.report})` },
+                ] as const
+              ).map((opt) => ({
+                id: opt.value,
+                label: stepCategory === opt.value ? `✓ ${opt.label}` : opt.label,
+                testId: `trace-step-filter-${opt.value}`,
+                onSelect: () => setStepCategory(opt.value),
+              }))}
+            />
+          </div>
         </div>
-
-        <QuietTabs
-          variant="underline"
-          height="compact"
-          ariaLabel="筛选执行步骤类别"
-          value={stepCategory}
-          onChange={setStepCategory}
-          className="border-b border-[var(--border,var(--gs-hairline))]"
-          items={[
-            { value: "all", label: "全部" },
-            { value: "dispatch", label: "派发" },
-            { value: "collab", label: "协作" },
-            { value: "report", label: "交付与门禁" },
-          ]}
-        />
 
         {selectedNodeId && (
           <div className="gs-callout gs-callout-info flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-[11px]">

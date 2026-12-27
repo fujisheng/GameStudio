@@ -36,7 +36,7 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
     id: "project",
     label: "当前项目",
     items: [
-      { id: "docs", label: "文档（报告 · Wiki）", icon: "book-open", requiresProject: true },
+      { id: "docs", label: "文档", icon: "book-open", requiresProject: true },
       { id: "team", label: "团队与能力", icon: "users", requiresProject: true },
     ],
   },
@@ -71,7 +71,7 @@ export interface MobileMorePopoverProps {
 
 /**
  * Unified UI v3 / 3+1 移动端「更多」3 分组锚定浮层菜单（8 行精简版，宽 224px）：
- * ① 当前项目（文档（报告 · Wiki） / 团队与能力）
+ * ① 当前项目（文档 / 团队与能力）
  * ② 工具（内置浏览器［无 desktopOnly 限制］ / 执行轨迹与队列 / 连接器 / 通知中心［仅 6px 未读圆点］）
  * ③ 全局与账户（全部项目与工作室 / 设置与模型矩阵）
  */

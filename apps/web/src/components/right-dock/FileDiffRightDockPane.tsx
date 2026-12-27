@@ -6,6 +6,7 @@ import type {
   RightDockPaneRenderContext,
 } from "../../lib/right-dock";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
+import { useStudio } from "../../lib/store";
 import { TaskReportFileDiffPanel } from "../TaskReportFileDiffPanel";
 import { useProjectTaskData, useResolvedDockProject } from "./execution-pane-shared";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
@@ -17,6 +18,7 @@ export function FileDiffRightDockPane({
   updateTab,
   closeTab,
 }: RightDockPaneRenderContext<FileDiffPanePayload>) {
+  const { openTaskReport } = useStudio();
   const { projectId } = useResolvedDockProject(payload.projectId);
   const { version } = useProjectTaskData(projectId);
   const { taskId, filePath } = payload;
@@ -92,7 +94,14 @@ export function FileDiffRightDockPane({
   useRegisterRightDockShell(tab.id, {
     openInMain: {
       label: "在主区打开任务报告",
-      onClick: handleBackToReport,
+      onClick: () => {
+        openTaskReport(taskId, projectId ?? undefined, {
+          navigationMode: "drill",
+          target: "center",
+          workItemId: structuredReport?.workItemId ?? undefined,
+        });
+        closeTab();
+      },
     },
     onRefresh: () => {
       void loadManifest();

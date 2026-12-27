@@ -45,6 +45,7 @@ export function PluginUtilityRightDockPane({
       ? payload.url.trim()
       : null;
 
+  const isBuiltinBrowser = pluginId === "gs.browser";
   useRegisterRightDockShell(tabId, {
     openInMain: targetUrl
       ? {
@@ -53,18 +54,22 @@ export function PluginUtilityRightDockPane({
             window.open(targetUrl, "_blank", "noopener,noreferrer");
           },
         }
-      : {
-          label: "前往插件与扩展设置",
-          onClick: () => openSettings("plugins", "plugin-store"),
-        },
-    overflowItems: [
-      {
-        id: "plugin-store",
-        label: "插件与扩展设置",
-        icon: "blocks",
-        onSelect: () => openSettings("plugins", "plugin-store"),
-      },
-    ],
+      : isBuiltinBrowser
+        ? null
+        : {
+            label: "前往插件与扩展设置",
+            onClick: () => openSettings("plugins", "plugin-store"),
+          },
+    overflowItems: isBuiltinBrowser
+      ? []
+      : [
+          {
+            id: "plugin-store",
+            label: "插件与扩展设置",
+            icon: "blocks",
+            onSelect: () => openSettings("plugins", "plugin-store"),
+          },
+        ],
   });
 
   if (!activeEntry || !activeEntry.plugin.rightDockPanel) {

@@ -1,9 +1,10 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Project } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import { lazyWithRetry } from "../../lib/lazy-with-retry";
 import type {
   GamePreviewPanePayload,
+  RightDockOverflowMenuItem,
   RightDockPaneRenderContext,
 } from "../../lib/right-dock";
 import { useStudio, type StudioTab } from "../../lib/store";
@@ -117,6 +118,9 @@ export function GamePreviewRightDockPane({
 
   const displayedProjectId = displayedProject?.id ?? null;
   const { dispatchState, loading, loadState } = useProjectTaskData(displayedProjectId);
+  const [previewOverflowItems, setPreviewOverflowItems] = useState<
+    RightDockOverflowMenuItem[]
+  >([]);
 
   const liveActiveProjectIdRef = useRef<string | null>(null);
   const prevRenderedProjectIdRef = useRef<string | null>(displayedProjectId);
@@ -166,10 +170,12 @@ export function GamePreviewRightDockPane({
     onRefresh: displayedProject ? () => void loadState() : null,
     refreshing: loading,
     overflowItems: [
+      ...previewOverflowItems,
       {
         id: "open-plugin-store",
         label: "预览插件设置",
         icon: "blocks",
+        dividerBefore: previewOverflowItems.length > 0,
         onSelect: () => openSettings("plugins", "plugin-store"),
       },
     ],
@@ -258,6 +264,7 @@ export function GamePreviewRightDockPane({
           studioPlugins={studioPlugins}
           onOpenPluginStore={() => openSettings("plugins", "plugin-store")}
           onLiveActiveChange={handleLiveActiveChange}
+          onRegisterOverflowItems={setPreviewOverflowItems}
         />
       </Suspense>
     </div>

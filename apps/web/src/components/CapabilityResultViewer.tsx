@@ -5,6 +5,7 @@ import { resolveMediaUrl } from "../lib/runtime";
 import { StudioIcon } from "./icons";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
 import {
   EmbeddedIframeScrollRegion,
@@ -108,14 +109,16 @@ export function CapabilityResultViewer({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={copiedCmd ? "check" : "copy"}
-            onClick={copyCommand}
-          >
-            {copiedCmd ? "已复制 CLI" : "复制 CLI"}
-          </Button>
+          {!compact && (
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon={copiedCmd ? "check" : "copy"}
+              onClick={copyCommand}
+            >
+              {copiedCmd ? "已复制 CLI" : "复制 CLI"}
+            </Button>
+          )}
           {onPinToInspector && (
             <Button
               variant="ghost"
@@ -163,28 +166,28 @@ export function CapabilityResultViewer({
             <span className="font-semibold text-[11px] text-[var(--foreground,var(--gs-text))]">
               VFX 6 宫格连拍胶片与像素质检
             </span>
-            <div className="inline-flex items-center gap-0.5 text-[11px]">
-              {(
-                [
-                  ["dark", "暗底"],
-                  ["light", "亮底"],
-                  ["checker", "网格"],
-                ] as const
-              ).map(([mode, lbl]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setFilmstripBg(mode)}
-                  className={`h-[24px] rounded-[6px] border-0 px-2 transition-colors ${
-                    filmstripBg === mode
-                      ? "bg-[var(--surface-selected,var(--gs-surface))] text-[var(--foreground,var(--gs-text))] font-medium"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                  }`}
-                >
-                  {lbl}
-                </button>
-              ))}
-            </div>
+            <IconActionButton
+              size="sm"
+              icon={
+                filmstripBg === "dark"
+                  ? "moon"
+                  : filmstripBg === "light"
+                    ? "sun"
+                    : "layout-grid"
+              }
+              label={`底色：${
+                filmstripBg === "dark" ? "暗底" : filmstripBg === "light" ? "亮底" : "网格"
+              }（点击切换）`}
+              tooltip={`切换胶片底色（当前：${
+                filmstripBg === "dark" ? "暗底" : filmstripBg === "light" ? "亮底" : "网格"
+              }）`}
+              testId="vfx-filmstrip-backdrop-toggle"
+              onClick={() =>
+                setFilmstripBg((prev) =>
+                  prev === "dark" ? "light" : prev === "light" ? "checker" : "dark",
+                )
+              }
+            />
           </div>
           {primaryImageItem && (
             <InlineMediaThumbnail

@@ -175,7 +175,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         .getAllByRole("menuitem")
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
-      ["mobile-more-item-docs", "文档（报告 · Wiki）"],
+      ["mobile-more-item-docs", "文档"],
       ["mobile-more-item-team", "团队与能力"],
     ]);
 

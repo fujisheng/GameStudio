@@ -172,13 +172,23 @@ describe("UI v3 mobile communication page", () => {
       </ToastProvider>,
     );
 
-    await user.click(await screen.findByTestId(`comm-group-row-${GROUP_THREAD.id}`));
-    expect(await screen.findByTestId("mobile-comm-detail-header")).toBeInTheDocument();
-    expect(await screen.findByTestId("group-chat-view")).toBeInTheDocument();
+    const detailEvents: boolean[] = [];
+    const onDetailEvent = (ev: Event) => {
+      detailEvents.push(Boolean((ev as CustomEvent<{ inDetail?: boolean }>).detail?.inDetail));
+    };
+    window.addEventListener("gs:mobile-comm-detail-change", onDetailEvent);
+    try {
+      await user.click(await screen.findByTestId(`comm-group-row-${GROUP_THREAD.id}`));
+      expect(await screen.findByTestId("group-chat-view")).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-comm-detail-header")).toBeNull();
+      expect(detailEvents.at(-1)).toBe(true);
 
-    await user.click(screen.getByTestId("mobile-comm-detail-back"));
-    expect(screen.queryByTestId("mobile-comm-detail-header")).toBeNull();
-    expect(screen.getByTestId(`comm-group-row-${GROUP_THREAD.id}`)).toBeInTheDocument();
+      await user.click(await screen.findByTestId("unified-chat-header-back"));
+      expect(screen.getByTestId(`comm-group-row-${GROUP_THREAD.id}`)).toBeInTheDocument();
+      expect(detailEvents.at(-1)).toBe(false);
+    } finally {
+      window.removeEventListener("gs:mobile-comm-detail-change", onDetailEvent);
+    }
   });
 
   it("supports member multi-session expand, more ActionSheet, avatar picker sheet, add member, and draft persistence", async () => {
