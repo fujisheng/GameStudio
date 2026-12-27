@@ -37,7 +37,7 @@ const STUDIO_PAGE_ENTRIES: ReadonlyArray<StudioPageEntry> = [
   },
   {
     id: "studio",
-    label: "创作工作室",
+    label: "创意工作室",
     description: "从灵感到玩法蓝图与试玩制作流程",
     icon: "sparkles",
     group: "跨项目协作",

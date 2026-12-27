@@ -2510,6 +2510,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(globalToolsBar).queryByText("全局调度")).toBeNull();
     expect(within(globalToolsBar).queryByText("方案讨论室")).toBeNull();
     expect(within(globalToolsBar).queryByText("创作工作室")).toBeNull();
+    expect(within(globalToolsBar).queryByText("创意工作室")).toBeNull();
     expect(within(globalToolsBar).getByText("工作流编排")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("通用能力库")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("角色模板库")).toBeInTheDocument();

@@ -355,19 +355,14 @@ export function PrimaryIconRail({
           return;
         }
         if (domain === "board") {
-          const boardTab =
-            allProjectsSubView.board === "workflows"
-              ? "workflows"
-              : allProjectsSubView.board === "studio"
-                ? "studio"
-                : "global_board";
-          studio.setActiveTab(boardTab, { navigationMode: "peer" });
+          studio.setActiveTab("global_board", { navigationMode: "peer" });
           studio.setCol2Open?.(true);
           return;
         }
         if (domain === "team") {
           const teamTab =
             allProjectsSubView.team === "capabilities" ||
+            allProjectsSubView.team === "workflows" ||
             allProjectsSubView.team === "nodes" ||
             allProjectsSubView.team === "users" ||
             allProjectsSubView.team === "member_templates"

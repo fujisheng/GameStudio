@@ -103,6 +103,13 @@ export const R2_POLISH_DOM_GATE_IDS = Object.freeze([
   "scope:all-projects-inline-stay-global",
 ]);
 
+export const R3_POLISH_DOM_GATE_IDS = Object.freeze([
+  "r3:all-avatars-badges-circular",
+  "r3:global-board-no-workflow-or-studio",
+  "r3:global-team-sole-workflow-no-dup-collab",
+  "r3:switcher-footer-creator-and-new-project",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -2656,6 +2663,12 @@ async function pageAudit(cfg) {
       accountPopover: null,
       allProjectsScope: null,
     },
+    r3: {
+      circularAvatarsBadges: null,
+      globalBoardIa: null,
+      globalTeamIa: null,
+      switcherFooter: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3684,6 +3697,131 @@ async function pageAudit(cfg) {
     out.r2.allProjectsScope = { present: false };
   }
 
+  // ---- Trial Polish R3 conditional DOM collectors ----
+  const isCircularEl = (el) => {
+    const ar = el.getBoundingClientRect();
+    const minSide = Math.min(ar.width, ar.height);
+    if (minSide <= 0) return { ok: true, reason: "" };
+    const rawRad = getComputedStyle(el).borderTopLeftRadius || "0";
+    const radPx = rawRad.includes("%")
+      ? (parseFloat(rawRad) / 100) * minSide
+      : parseFloat(rawRad);
+    if (!Number.isFinite(radPx) || radPx < minSide * 0.45) {
+      return { ok: false, reason: `${rawRad}(min=${minSide.toFixed(1)})` };
+    }
+    if (el.querySelectorAll("rect[data-avatar-frame]").length > 0) {
+      return { ok: false, reason: "rect[data-avatar-frame]" };
+    }
+    if (el.hasAttribute("data-avatar-shape") || el.hasAttribute("data-avatar-kind")) {
+      const shape = el.getAttribute("data-avatar-shape") || "";
+      if (shape !== "circle") {
+        return { ok: false, reason: `shape=${shape || "missing"}` };
+      }
+    }
+    return { ok: true, reason: "" };
+  };
+
+  const r3BadgeEls = Array.from(
+    document.querySelectorAll(
+      '[data-avatar-kind], [data-avatar-shape], .gs-v2-proj-badge, .gs-mob-proj-badge, [data-testid^="col2-chat-group-avatar-"], [data-testid^="mobile-comm-group-avatar-"]',
+    ),
+  ).filter(visible);
+  if (r3BadgeEls.length > 0) {
+    const badItems = [];
+    for (const el of r3BadgeEls) {
+      const res = isCircularEl(el);
+      if (!res.ok) badItems.push(`${res.reason} @ ${describe(el)}`);
+    }
+    out.r3.circularAvatarsBadges = {
+      present: true,
+      count: r3BadgeEls.length,
+      badItems,
+    };
+  } else {
+    out.r3.circularAvatarsBadges = { present: false };
+  }
+
+  const r3GlobalBoardEl = firstVisible('[data-testid="col2-global-board-panel"]').el;
+  if (r3GlobalBoardEl) {
+    const forbiddenIds = Array.from(
+      r3GlobalBoardEl.querySelectorAll(
+        '[data-testid="col2-studio-tool-workflows"], [data-testid="col2-studio-tool-studio"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const txt = (r3GlobalBoardEl.textContent || "").replace(/\s+/g, " ");
+    const forbiddenCopy = [];
+    for (const word of ["工作流编排", "创意工作室", "创作工作室"]) {
+      if (txt.includes(word)) forbiddenCopy.push(word);
+    }
+    out.r3.globalBoardIa = {
+      present: true,
+      forbiddenIds,
+      forbiddenCopy,
+    };
+  } else {
+    out.r3.globalBoardIa = { present: false };
+  }
+
+  const r3GlobalTeamEl = firstVisible('[data-testid="col2-global-team-panel"]').el;
+  if (r3GlobalTeamEl) {
+    const dupCollabVisible = Boolean(
+      firstVisible('[data-testid="col2-global-team-panel"] [data-testid="col2-studio-group-collab"]').el,
+    );
+    const studioVisible = Boolean(
+      firstVisible('[data-testid="col2-global-team-panel"] [data-testid="col2-studio-tool-studio"]').el,
+    );
+    const workflowsVisible = Boolean(
+      firstVisible('[data-testid="col2-global-team-panel"] [data-testid="col2-studio-tool-workflows"]').el,
+    );
+    out.r3.globalTeamIa = {
+      present: true,
+      dupCollabVisible,
+      studioVisible,
+      workflowsVisible,
+    };
+  } else {
+    out.r3.globalTeamIa = { present: false };
+  }
+
+  const r3SwitcherEl = firstVisible(
+    '[data-testid="project-switcher-popover"], [data-testid="mobile-project-switcher-sheet"]',
+  ).el;
+  if (r3SwitcherEl) {
+    const creatorBtn = Array.from(
+      r3SwitcherEl.querySelectorAll(
+        '[data-testid="project-switcher-creator-studio"], [data-testid="mobile-project-sheet-creator-studio"]',
+      ),
+    ).find(visible);
+    const newProjBtn = Array.from(
+      r3SwitcherEl.querySelectorAll(
+        '[data-testid="project-switcher-create-project"], [data-testid="mobile-project-sheet-create-project"]',
+      ),
+    ).find(visible);
+    const creatorText = (creatorBtn?.textContent || "").trim();
+    const newProjText = (newProjBtn?.textContent || "").trim();
+    const swBadges = Array.from(
+      r3SwitcherEl.querySelectorAll(".gs-v2-proj-badge, .gs-mob-proj-badge"),
+    ).filter(visible);
+    const badBadges = [];
+    for (const b of swBadges) {
+      const res = isCircularEl(b);
+      if (!res.ok) badBadges.push(`${res.reason} @ ${describe(b)}`);
+    }
+    out.r3.switcherFooter = {
+      present: true,
+      hasCreatorBtn: Boolean(creatorBtn),
+      creatorText,
+      hasNewProjBtn: Boolean(newProjBtn),
+      newProjText,
+      badgeCount: swBadges.length,
+      badBadges,
+    };
+  } else {
+    out.r3.switcherFooter = { present: false };
+  }
+
   // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
@@ -4642,6 +4780,75 @@ export function evaluateAudit(
     );
   }
 
+  // ---- Trial Polish R3 conditional DOM gates ----
+  const r3 = audit.r3 ?? {};
+
+  if (!r3.circularAvatarsBadges?.present) {
+    push("r3:all-avatars-badges-circular", "SKIP", "no avatars or project/group badges visible");
+  } else {
+    const rb = r3.circularAvatarsBadges;
+    const issues = rb.badItems ?? [];
+    push(
+      "r3:all-avatars-badges-circular",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? `${rb.count} avatars/project/group badges circular`
+        : issues.slice(0, 4).join(" | "),
+    );
+  }
+
+  if (!r3.globalBoardIa?.present) {
+    push("r3:global-board-no-workflow-or-studio", "SKIP", "col2-global-board-panel not visible");
+  } else {
+    const rg = r3.globalBoardIa;
+    const issues = [];
+    if ((rg.forbiddenIds ?? []).length > 0) issues.push(`ids=[${rg.forbiddenIds.slice(0, 3).join(", ")}]`);
+    if ((rg.forbiddenCopy ?? []).length > 0) issues.push(`copy=[${rg.forbiddenCopy.join(", ")}]`);
+    push(
+      "r3:global-board-no-workflow-or-studio",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "global board excludes workflows & creator studio" : issues.join(" | "),
+    );
+  }
+
+  if (!r3.globalTeamIa?.present) {
+    push("r3:global-team-sole-workflow-no-dup-collab", "SKIP", "col2-global-team-panel not visible");
+  } else {
+    const rt = r3.globalTeamIa;
+    const issues = [];
+    if (rt.dupCollabVisible) issues.push("duplicate col2-studio-group-collab visible");
+    if (rt.studioVisible) issues.push("col2-studio-tool-studio visible in team");
+    if (!rt.workflowsVisible) issues.push("col2-studio-tool-workflows missing from team");
+    push(
+      "r3:global-team-sole-workflow-no-dup-collab",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "global team uniquely hosts workflows with 0 dup collab group" : issues.join(" | "),
+    );
+  }
+
+  if (!r3.switcherFooter?.present) {
+    push("r3:switcher-footer-creator-and-new-project", "SKIP", "project switcher popover/sheet not open");
+  } else {
+    const rs = r3.switcherFooter;
+    const issues = [];
+    if (!rs.hasCreatorBtn || !rs.creatorText.includes("创意工作室")) {
+      issues.push(`creatorBtn=${rs.hasCreatorBtn ? rs.creatorText : "missing"}`);
+    }
+    if (!rs.hasNewProjBtn || !rs.newProjText.includes("新建项目")) {
+      issues.push(`newProjBtn=${rs.hasNewProjBtn ? rs.newProjText : "missing"}`);
+    }
+    if ((rs.badBadges ?? []).length > 0) {
+      issues.push(`badBadges=[${rs.badBadges.slice(0, 3).join(", ")}]`);
+    }
+    push(
+      "r3:switcher-footer-creator-and-new-project",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0
+        ? `switcher footer has 创意工作室 + 新建项目, ${rs.badgeCount} badges circular`
+        : issues.join(" | "),
+    );
+  }
+
   return checks;
 }
 
@@ -5144,6 +5351,101 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r3-")) {
+    const isBadR3 = variant === "r3-bad-desktop";
+    const r3Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.gs-sec{display:flex;flex-direction:column;gap:4px;padding:6px;border-radius:8px;background:var(--surface)}
+.gs-row-btn{width:100%;border:0;border-radius:8px;background:transparent;color:var(--foreground);font-family:inherit;font-size:13px;line-height:1.4;padding:6px 8px;display:flex;align-items:center;gap:8px;text-align:left;cursor:pointer}
+.gs-v2-proj-badge{width:24px;height:24px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:${isBadR3 ? "6px" : "9999px"};background:var(--muted-fill);font-size:11px;font-weight:600}
+.gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill)}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-popover{position:fixed;left:60px;top:12px;width:260px;border-radius:12px;background:var(--surface-raised);padding:8px;z-index:75;display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--foreground)}
+`;
+    const rIcon = (label, active, badge, tid, extra = "") =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""}${extra} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const r3Script = `<script>
+(function(){
+  var launcher = document.querySelector('[data-testid="header-tool-launcher"]');
+  var layer = document.getElementById('tool-menu-layer');
+  if (launcher && layer) {
+    var open = false;
+    launcher.addEventListener('click', function(){
+      open = !open;
+      layer.innerHTML = open ? '<div role="menu" data-testid="tool-launcher-menu" style="position:fixed;top:52px;right:12px;background:var(--surface-raised);padding:6px;border-radius:10px"><button type="button" role="menuitem">运行中控台</button></div>' : '';
+    });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && open) { open = false; layer.innerHTML = ''; } });
+  }
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r3 self-test ${variant}</title><style>${r3Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger", ' data-scope="all"')}
+      ${rIcon("展开文字轨", false, "", "rail-expand-toggle")}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", false, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", true, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      <button type="button" class="gs-rail-btn" data-testid="account-menu-trigger" aria-label="账户与设置">
+        <span class="gs-av-sm" data-avatar-kind="preset" data-avatar-shape="circle"><svg width="28" height="28" viewBox="0 0 40 40"><circle data-avatar-frame="human" cx="20" cy="20" r="19.5" fill="none" stroke="currentColor" stroke-width="1"/></svg></span>
+      </button>
+    </div>
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div class="gs-sec" data-testid="col2-global-board-panel">
+      <button type="button" class="gs-row-btn" data-testid="col2-studio-tool-overview">全部项目总览</button>
+      <button type="button" class="gs-row-btn" data-testid="col2-studio-tool-cross_board">跨项目看板</button>
+      ${isBadR3 ? `<button type="button" class="gs-row-btn" data-testid="col2-studio-tool-workflows">工作流编排</button><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-studio">创意工作室</button>` : ""}
+    </div>
+    <div class="gs-sec" data-testid="col2-global-team-panel">
+      ${isBadR3 ? `<div data-testid="col2-studio-group-collab"><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-studio">创作工作室</button></div>` : `<button type="button" class="gs-row-btn" data-testid="col2-studio-tool-member_templates">角色模板库</button><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-capabilities">通用能力库</button><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-workflows">工作流编排</button><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-nodes">节点与治理</button><button type="button" class="gs-row-btn" data-testid="col2-studio-tool-users">用户与权限</button>`}
+    </div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
+      <span>全部项目 · 团队与治理</span>
+      <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+    <div style="padding:16px">R3 夹具</div>
+  </main>
+</div>
+<div class="gs-popover" data-testid="project-switcher-popover" role="menu">
+  <button type="button" class="gs-row-btn" role="menuitem"><span class="gs-v2-proj-badge" data-avatar-shape="${isBadR3 ? "rounded-square" : "circle"}">全</span><span>全部项目</span></button>
+  <button type="button" class="gs-row-btn" role="menuitem"><span class="gs-v2-proj-badge" data-avatar-shape="${isBadR3 ? "rounded-square" : "circle"}">星</span><span>星际幸存者</span></button>
+  ${isBadR3 ? "" : `<button type="button" class="gs-row-btn" role="menuitem" data-testid="project-switcher-creator-studio">创意工作室</button>`}
+  <button type="button" class="gs-row-btn" role="menuitem" data-testid="project-switcher-create-project">新建项目</button>
+</div>
+<div id="tool-menu-layer"></div>
+${r3Script}
+</body></html>`;
+  }
   if (variant.startsWith("r2-")) {
     const isBadR2 = variant === "r2-bad-desktop";
     const r2Css = `
@@ -5798,7 +6100,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -5855,10 +6157,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -5889,7 +6191,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -6000,7 +6302,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -6078,6 +6380,31 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "detect",
         expectedFailures: [...R2_POLISH_DOM_GATE_IDS],
+      },
+      {
+        id: "selftest-r3-good-desktop",
+        variant: "r3-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "geometry:legacy-chrome-absent",
+          ...R3_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r3-bad-desktop",
+        variant: "r3-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [...R3_POLISH_DOM_GATE_IDS],
       },
     ];
     for (const c of cases) {

@@ -239,6 +239,7 @@ function AllProjectsPreviewCol2View({
               >
                 <span
                   aria-hidden="true"
+                  data-avatar-shape="circle"
                   className={`gs-v2-proj-badge !h-[24px] !w-[24px] shrink-0 !rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
                 >
                   {getProjectInitial(proj)}

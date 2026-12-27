@@ -401,7 +401,7 @@ export function GameCreatorStudioView() {
         data-testid="game-creator-studio"
         className="gs-v3-page-shell gs-creator-container w-full bg-[var(--page-canvas,var(--gs-surface))]"
       >
-        <PageHeader title="创作工作室" testId="creator-page-header" />
+        <PageHeader title="创意工作室" testId="creator-page-header" />
         <div className="gs-v3-page-scroll flex items-center justify-center p-6">
           <EmptyState
             icon="gamepad"
@@ -845,7 +845,7 @@ export function GameCreatorStudioView() {
             />
           ) : null}
           <h1 className="shrink-0 text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
-            创作工作室
+            创意工作室
           </h1>
           <span
             aria-hidden="true"

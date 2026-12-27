@@ -574,7 +574,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       {
         id: "action-studio",
         group: "工作室",
-        label: "创作工作室",
+        label: "创意工作室",
         icon: "sparkles",
         onSelect: () => {
           studio.setActiveTab("studio");

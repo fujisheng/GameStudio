@@ -253,7 +253,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     ).toEqual([
       ["mobile-studio-page-global_board", "全部项目总览"],
       ["mobile-studio-page-global_chat", "全局调度"],
-      ["mobile-studio-page-studio", "创作工作室"],
+      ["mobile-studio-page-studio", "创意工作室"],
       ["mobile-studio-page-discussions", "方案讨论室"],
     ]);
 

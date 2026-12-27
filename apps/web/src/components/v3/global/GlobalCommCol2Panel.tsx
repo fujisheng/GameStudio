@@ -480,6 +480,7 @@ export function GlobalCommCol2Panel({
                 >
                   <span
                     aria-hidden="true"
+                    data-avatar-shape="circle"
                     className={`gs-v2-proj-badge !h-[24px] !w-[24px] shrink-0 !rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
                   >
                     {getProjectInitial(proj)}
@@ -664,6 +665,7 @@ export function GlobalCommCol2Panel({
                             >
                               <span
                                 aria-hidden="true"
+                                data-avatar-shape="circle"
                                 className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground)]"
                               >
                                 #

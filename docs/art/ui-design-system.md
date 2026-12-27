@@ -122,7 +122,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 
 所有 8 大域共用 `ContextualMasterListShell`：**Slot 1 `44px` 标题头**（域标题 + 纯文字计数 + `2–3` 枚 `28×28` L1 无框图标）→ **Slot 2 `32px` `/` 单行内凹搜索** → **Slot 3 `28px` 无框纯文字筛选/排序行**（`.gs-hairline-b`）→ **Slot 4 分组滚动列表**（激活项**仅** `--surface-selected` 整面柔底 + 字重 `600`，零左竖条）。
 
-> **统一 `WorkspaceScope` 原地全局作用域（R2 精修）**：全站 7 大核心域（收件箱 / 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）在桌面与移动端统一消费 `WorkspaceScope = { kind: "all" } | { kind: "project"; projectId: string }`；「全部项目」模式下点击项目行、成员、任务、卡片、文档或预览产物均原地复用 Col 3 画布并保持 `data-scope="all"` 不跳单项目，仅用户在左上项目切换器显式选择单项目时才退出全局作用域。
+> **统一 `WorkspaceScope` 原地全局作用域（R2 / R3 精修）**：全站 7 大核心域（收件箱 / 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）在桌面与移动端统一消费 `WorkspaceScope = { kind: "all" } | { kind: "project"; projectId: string }`；「全部项目」模式下点击项目行、成员、任务、卡片、文档或预览产物均原地复用 Col 3 画布并保持 `data-scope="all"` 不跳单项目，仅用户在左上项目切换器显式选择单项目时才退出全局作用域；且**全 7 域实现全局↔单项目强数据同步与隔离**（含项目主管会话历史、草稿、点击展开项目主管直达主管对话、成员私聊、任务计数与详情报告/评论、文档切换双向隔离、预览序列守卫与收件箱跨作用域已读同步）。
 
 1. **收件箱（`inbox` · Inbox Zero R1 精修）**：**彻底移除「推进中 / working」与「稍后 / waiting」旧分组**，仅呈现非空的 **`待我拍板 / 确认`**、**`已完成交付`**、**`异常与失败提醒`**（**零空分类头**），作用域由左上项目切换器统一驱动；标为已读/全部标为已读立即移出并实时扣减左轨角标（`2.5s` 可撤销 Toast），筛选下拉提供 **`已读历史`**。Col 3 通过懒加载 `InboxInlineReportPane` 与 `InboxInlineDecisionPane` **原地完整渲染交付报告与决策上下文**（右侧粘性栏首屏直达门禁/改动文件/方案单选卡与回复提交）。
 2. **会话（`message` · Orca 精修）**：**移除「机器人 N / 协作成员 N / 群聊 N」分类标题**（0 群聊隐藏空头）；桌面与移动统一 **`40×40px` 大头像**（`ChatMemberAvatar`），机器人头像左下角带中性机器人身份角标、右下角带同心运行环；**展开/收起箭头移至最右侧**（桌面静息 `opacity: 0`、悬停/聚焦显现，移动低饱和常显）；4 场景统一复用 `<UnifiedChatHeader />` + `<UnifiedMessageStream />` + `<UnifiedChatComposer />`（单 `[+]` 触发钮，几何误差 `=== 0px`）+ 右缘 `16px` 覆盖式刻度大纲。
@@ -130,7 +130,10 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 4. **统一文档（`book-open` · R1 精修）**：Col 2 聚合 **`核心三账本`（带 `[Lock]` 保护）+ 长期资产桶（`standards`/`architecture`/`art`/`design`）+ `历史与已替代文档`**，**零任务报告**；**移除冗余 Slot 3 类别下拉筛选**，仅保留单搜索框（键入自动展开匹配分组）与顶栏排序图标（`col2-docs-sort-toggle`）；**全部分组（含 `核心三账本`）默认折叠**（仅自动展开当前激活文档所属分组），隐藏 0 文档空桶。
 5. **团队与能力（`users`）**：Col 2 清晰分组 **`团队协作`**（成员名录 / 组织架构图［`OrgGraphPanel` 0 胶囊 / 0 带框钮］/ 待审提案）/ **`能力与扩展`**（`ProjectCapabilitiesView` 原位钻取）/ **`项目配置`（项目内就地配置：自动化 / 成本与预算护栏 / 外部渠道 / 项目设置与目录体检［`orgMode`、`ProjectStructureStandardizationPanel`、`DeleteProjectConfirmDialog`］——严禁将用户踢出至全局设置）**。
 6. **游戏预览（`gamepad` · R1 精修）**：Col 1 `gamepad` 为全尺寸试玩舞台唯一主入口（`C1` 零双高亮）；**Col 2 精简为仅承载 `验收截图`（`col2-preview-group-screenshots`）与 `构建报告`（`col2-preview-group-reports`）及极简空态**，全部预览源/视口/刷新/截图控制仅归口于 Col 3 舞台顶栏；Header `[▶]` 固定语义为 Col 4 伴随预览。
-7. **工作室中心（`grid-overview`）**：Col 2 列出 `全部项目`（`GlobalOverviewView` + 脉冲卡，点击同步 Project Switcher）+ **全部 9 项工作室工具**——`跨项目协作`（全部项目总览 / 全局调度 / 创作工作室 / 方案讨论室）与 `平台与治理`（工作流编排 / **救回原失踪的 `通用能力库` (`capabilities`)** / 角色模板库 / 节点与治理 / 用户与权限）。
+7. **全局看板 / 全局团队与治理 / 创意工作室（R3 IA 去重精修）**：
+   - **全局看板（`board`）**：仅包含 `全部项目总览`、`跨项目看板` 与 `按项目筛选看板`（**移除「工作流编排」与「创意工作室」**）。
+   - **全局团队与治理（`team`）**：删除重复跨项目协作分组，严格收敛为 **5 项治理工具**——`角色模板库` / `通用能力库` / **`工作流编排`（唯一归属，重击左栏 `团队与治理` 仍停留在该页）** / `节点与治理` / `用户与权限`（非管理员门控为 4 项）；移动端 pill bar 与桌面共享默认回退至 `member_templates`。
+   - **创意工作室（`GameCreatorStudioView`）**：采用 Multica Quiet Editorial 排版重构，文案全站统一为 **`创意工作室`**（替代旧称「创作工作室」），**唯一入口位于桌面 `ProjectSwitcherPopover` 与移动 `MobileProjectSwitcherSheet` 底部（紧挨「新建项目」）**，打开时保留单项目/全部项目作用域且自动隐藏 Col 2 与唤回钮。
 8. **设置（`settings`）**：**Col 1 全程驻留**；Col 2 承载同步检索与 4 组 12 分类（`偏好`: 通用/外观与字体/账户与安全；`智能体`: CLI 与模型/调度与自动化/额度与订阅；`连接·低频`: 网络与中转/更新与分发/插件与扩展；`工作室`: 成员模板/工作室成员/外部渠道与桥接）。完整保留 **`4417594` v3.1 模型池 + 能力矩阵**（`ModelPickerModal`、`DispatchTagSandboxBar`、未选模型全站隐藏）；全局设置仅保留跨项目默认值并附项目配置深链。
 
 ### 2.4 固定 Col 3 页眉工具簇 `[🌐][▶][+][◫]` 与严格超链接契约（`C1–C8`）
@@ -229,7 +232,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **10 级整数字号阶梯（零半像素、零 `<11px`）**：`.gs-type-micro`（`11px/15px`）· `.gs-type-caption`（`12px/16px`）· `.gs-type-label`（`13px/18px`）· `.gs-type-body`（`14px/20px`）· `.gs-type-body-lg`（`15px/22px`）· `.gs-type-title-sm`（`16px/24px`）· `.gs-type-title`（`18px/28px`, `-0.01em`）· `.gs-type-title-lg`（`20px/28px`, `-0.015em`）· `.gs-type-display-sm`（`24px/32px`, `-0.02em`）· `.gs-type-display`（`36px/40px`, `-0.025em`）。
 - **CJK 排版细节**：`font-synthesis: style`、`text-autospace: ideograph-alpha ideograph-numeric`；亮色 `-webkit-font-smoothing: auto`，暗色 `-webkit-font-smoothing: antialiased`。
 - **字体与图标**：界面/对话默认 `Geist`、代码默认 `JetBrains Mono`（38 款离线自托管 SIL OFL 字体 + OS 字体枚举）；动态数字 `tabular-nums`；图标统一 `24×24` `viewBox`、`StudioIcon` 注册表。
-- **24 款几何预设头像**：12 款 Bot **`b01..b12`** + 12 款人类 **`h01..h12`** **统一采用正圆形**（`rounded-full`、`data-avatar-shape="circle"`、`<circle data-avatar-frame>`；`#` 群聊徽标保持圆角方形），旧 ID 无损映射；6 套低饱和底色（`slate/stone/sage/sand/dusk/iron`）由 `--gs-avatar-{tone}-{bg|fg|mid}` 供给；`AvatarPickerModal` 支持预设、底色、上传（`png/jpeg/webp ≤2MB`）与重置。
+- **24 款几何预设头像与全站徽标（R3 精修）**：12 款 Bot **`b01..b12`** + 12 款人类 **`h01..h12`** 以及全部项目徽标（`.gs-v2-proj-badge` / `.gs-mob-proj-badge`）与群聊 `#` 徽标**统一采用 100% 正圆形**（`rounded-full`、`data-avatar-shape="circle"`、`<circle data-avatar-frame>`），旧 ID 无损映射；6 套低饱和底色（`slate/stone/sage/sand/dusk/iron`）由 `--gs-avatar-{tone}-{bg|fg|mid}` 供给；`AvatarPickerModal` 支持预设、底色、上传（`png/jpeg/webp ≤2MB`）与重置。
 
 ## 6. 移动端规范（`390×844` 与 `3+1` 零认知折损对齐）
 
@@ -261,4 +264,9 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   1. **`avatar:all-circular-frame`**：可见 `[data-avatar-kind]` 头像均须具备 `data-avatar-shape="circle"`、正圆计算圆角（`borderTopLeftRadius >= minSide * 0.45`）且零 `<rect data-avatar-frame>` 方形外框。
   2. **`popover:account-menu-above-trigger`**：`account-menu-popover` 打开时须具备 `data-popover-placement="top-start"`，紧贴 `account-menu-trigger` 正上方左对齐（`-1px <= gapPx <= 24px`、`leftDeltaPx <= 16px`）且完全落在视口内。
   3. **`scope:all-projects-inline-stay-global`**：全局态表面可见时，`project-switcher-trigger` 的 `data-scope` 在交互前后均须保持 `"all"`，且零单项目 Col 2 面板泄漏或旧作用域切换控件残留。
+- **新增 4 项试用精修 R3 自动化 DOM 门禁（`R3_POLISH_DOM_GATE_IDS`，含 `r3-good-desktop` / `r3-bad-desktop` 夹具）**：
+  1. **`r3:all-avatars-badges-circular`**：可见 `[data-avatar-kind]`、`[data-avatar-shape]`、`.gs-v2-proj-badge`、`.gs-mob-proj-badge` 与群聊 `#` 徽标均须正圆（`borderTopLeftRadius >= minSide * 0.45`、零 `rect[data-avatar-frame]`、具属性者 `data-avatar-shape="circle"`）。
+  2. **`r3:global-board-no-workflow-or-studio`**：`col2-global-board-panel` 内严禁出现 `col2-studio-tool-workflows` / `col2-studio-tool-studio` 及「工作流编排 / 创意工作室 / 创作工作室」文案。
+  3. **`r3:global-team-sole-workflow-no-dup-collab`**：`col2-global-team-panel` 内严禁出现重复 `col2-studio-group-collab` 与 `col2-studio-tool-studio`，且必须唯一承载 `col2-studio-tool-workflows`。
+  4. **`r3:switcher-footer-creator-and-new-project`**：项目切换器（桌面弹层 / 移动 Bottom-Sheet）底部须同时包含「创意工作室」与「新建项目」，且内部项目徽标 100% 正圆。
 - **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。

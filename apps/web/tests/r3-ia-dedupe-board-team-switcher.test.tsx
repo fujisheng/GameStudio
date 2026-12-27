@@ -400,6 +400,11 @@ describe("Trial Polish R3 Track 2: IA dedupe, Workflows -> Team, Creator Studio 
     expect(screen.getByTestId("project-view-tab-team")).toHaveAttribute("data-active", "true");
     expect(screen.getByTestId("project-switcher-trigger")).toHaveAttribute("data-scope", "all");
 
+    // Re-clicking left rail Team icon while on Workflows must stay on Workflows (not reset to member_templates)
+    await user.click(screen.getByTestId("project-view-tab-team"));
+    expect(await screen.findByTestId("workflows-view")).toBeInTheDocument();
+    expect(within(teamCol2).getByTestId("col2-studio-tool-workflows")).toHaveAttribute("data-active", "true");
+
     // Verify permission gating (4 tools without user_manage)
     cleanup();
     resetAllProjectsSubViewForTests();

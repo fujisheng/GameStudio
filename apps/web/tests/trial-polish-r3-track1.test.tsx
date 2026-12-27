@@ -600,6 +600,8 @@ describe("Trial Polish R3 Track 1: GameCreatorStudioView Quiet Editorial redesig
 
     const header = screen.getByTestId("creator-page-header");
     expect(header.className).toContain("h-[48px]");
+    expect(header).toHaveTextContent("创意工作室");
+    expect(header).not.toHaveTextContent("创作工作室");
     expect(screen.getByTestId("creator-stage-stepper")).toBeInTheDocument();
     const workspace = screen.getByTestId("creator-split-workspace");
     expect(within(workspace).getByTestId("creator-chat-rail")).toBeInTheDocument();

@@ -1623,20 +1623,26 @@ export function AppShell() {
           );
         case "docs":
           return renderAllProjectsDocsView();
-        case "team":
+        case "team": {
+          const visibleMobileTeamTools = GLOBAL_TEAM_MOBILE_TOOLS.filter(
+            (tool) => !tool.requiresUserManage || can("user_manage"),
+          );
+          const activeMobileTeamTool: GlobalTeamSubView = visibleMobileTeamTools.some(
+            (tool) => tool.id === allProjectsSubView.team,
+          )
+            ? allProjectsSubView.team
+            : "member_templates";
           return (
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {isMobileViewport ? (
                 <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
-                  {GLOBAL_TEAM_MOBILE_TOOLS.filter(
-                    (tool) => !tool.requiresUserManage || can("user_manage"),
-                  ).map((tool) => (
+                  {visibleMobileTeamTools.map((tool) => (
                     <button
                       key={tool.id}
                       type="button"
                       onClick={() => setAllProjectsTeamSubView(tool.id)}
                       className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
-                        allProjectsSubView.team === tool.id
+                        activeMobileTeamTool === tool.id
                           ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
                           : "bg-transparent text-[var(--muted-foreground)]"
                       }`}
@@ -1647,10 +1653,11 @@ export function AppShell() {
                 </div>
               ) : null}
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {renderGlobalTeamTargetView(allProjectsSubView.team)}
+                {renderGlobalTeamTargetView(activeMobileTeamTool)}
               </div>
             </div>
           );
+        }
         case "preview":
           return renderAllProjectsPreviewView();
       }

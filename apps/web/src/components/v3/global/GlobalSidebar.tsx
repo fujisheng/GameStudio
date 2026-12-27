@@ -243,7 +243,7 @@ export function GlobalSidebar() {
         />
         <NavRow
           icon="wand"
-          label="创作工作室"
+          label="创意工作室"
           active={activeTab === "studio"}
           onClick={() => studio.setActiveTab("studio")}
         />

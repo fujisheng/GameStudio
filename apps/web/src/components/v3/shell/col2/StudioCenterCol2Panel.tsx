@@ -49,7 +49,7 @@ interface StudioToolItemSpec {
 const COLLAB_TOOLS: ReadonlyArray<StudioToolItemSpec> = [
   { id: "overview", label: "全部项目总览", desc: "跨项目脉冲与待拍板", icon: "grid-overview" },
   { id: "global_chat", label: "全局调度", desc: "跨项目总管对话", icon: "sparkles" },
-  { id: "studio", label: "创作工作室", desc: "立项与创意方案", icon: "wand" },
+  { id: "studio", label: "创意工作室", desc: "立项与创意方案", icon: "wand" },
   { id: "discussions", label: "方案讨论室", desc: "跨成员方案讨论", icon: "lightbulb" },
 ];
 
