@@ -9,6 +9,10 @@ import type { ProjectDagState } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
+import {
+  setCreatorStudioOpen,
+  useCreatorStudioOpen,
+} from "../shell/ProjectSwitcherPopover";
 import "../../../styles/mobile-v2.css";
 
 const ENGINE_LABELS: Record<string, string> = {
@@ -51,6 +55,7 @@ export interface MobileProjectSwitcherSheetProps {
   onSelectAllProjectsScope?: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenAllProjects: () => void;
+  onOpenCreatorStudio?: () => void;
   onCreateProject?: () => void;
 }
 
@@ -74,9 +79,11 @@ export function MobileProjectSwitcherSheet({
   onSelectAllProjectsScope,
   onSelectProject,
   onOpenAllProjects,
+  onOpenCreatorStudio,
   onCreateProject,
 }: MobileProjectSwitcherSheetProps) {
   const v3 = useOptionalWorkspaceV3();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
   const presence = useAnimatedPresence(open, MOTION_DURATIONS.panel);
   const [searchQuery, setSearchQuery] = useState("");
@@ -136,6 +143,7 @@ export function MobileProjectSwitcherSheet({
 
   const handleSelectAllProjects = () => {
     void triggerHapticFeedback("selection");
+    setCreatorStudioOpen(false);
     if (onSelectAllProjectsScope) {
       onSelectAllProjectsScope();
     } else if (v3?.selectAllProjectsScope) {
@@ -223,6 +231,7 @@ export function MobileProjectSwitcherSheet({
                 if (filteredProjects.length > 0) {
                   ev.preventDefault();
                   void triggerHapticFeedback("selection");
+                  setCreatorStudioOpen(false);
                   if (v3?.selectSingleProjectScope) {
                     v3.selectSingleProjectScope(filteredProjects[0]!.id);
                   } else {
@@ -265,7 +274,9 @@ export function MobileProjectSwitcherSheet({
               >
                 <span
                   aria-hidden="true"
-                  className="gs-mob-proj-badge gs-mob-proj-badge-lg gs-mob-badge-brand"
+                  data-avatar-shape="circle"
+                  style={{ borderRadius: "9999px" }}
+                  className="gs-mob-proj-badge gs-mob-proj-badge-lg gs-mob-badge-brand rounded-full"
                 >
                   <StudioIcon name="layers" size="xs" />
                 </span>
@@ -330,6 +341,7 @@ export function MobileProjectSwitcherSheet({
                   data-status-signal={needsCount > 0 ? "waiting_for_user" : isRunning ? "running" : "idle"}
                   onClick={() => {
                     void triggerHapticFeedback("selection");
+                    setCreatorStudioOpen(false);
                     if (v3?.selectSingleProjectScope) {
                       v3.selectSingleProjectScope(proj.id);
                     } else {
@@ -341,7 +353,9 @@ export function MobileProjectSwitcherSheet({
                 >
                   <span
                     aria-hidden="true"
-                    className={`gs-mob-proj-badge gs-mob-proj-badge-lg ${getMobileProjectBadgeTone(proj.id)}`}
+                    data-avatar-shape="circle"
+                    style={{ borderRadius: "9999px" }}
+                    className={`gs-mob-proj-badge gs-mob-proj-badge-lg rounded-full ${getMobileProjectBadgeTone(proj.id)}`}
                   >
                     {getMobileProjectInitial(proj)}
                   </span>
@@ -382,30 +396,51 @@ export function MobileProjectSwitcherSheet({
           )}
         </div>
 
-        {canManageProjects && onCreateProject ? (
-          <>
-            <div className="gs-mob-bsheet-sep" aria-hidden="true" />
-            <div className="flex flex-col gap-0.5">
-              <button
-                type="button"
-                data-testid="mobile-project-sheet-create-project"
-                onClick={() => {
-                  void triggerHapticFeedback("light");
-                  onClose();
-                  onCreateProject();
-                }}
-                className="gs-mob-bsheet-action"
-              >
-                <StudioIcon
-                  name="plus"
-                  size="sm"
-                  className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                />
-                <span>新建项目</span>
-              </button>
-            </div>
-          </>
-        ) : null}
+        <div className="gs-mob-bsheet-sep" aria-hidden="true" />
+        <div className="flex flex-col gap-0.5">
+          <button
+            type="button"
+            data-testid="mobile-project-sheet-creator-studio"
+            data-active={creatorStudioOpen ? "true" : "false"}
+            onClick={() => {
+              void triggerHapticFeedback("light");
+              onClose();
+              if (onOpenCreatorStudio) {
+                onOpenCreatorStudio();
+              } else {
+                setCreatorStudioOpen(true);
+              }
+            }}
+            className="gs-mob-bsheet-action"
+          >
+            <StudioIcon
+              name="wand"
+              size="sm"
+              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+            />
+            <span>创意工作室</span>
+          </button>
+          {canManageProjects && onCreateProject ? (
+            <button
+              type="button"
+              data-testid="mobile-project-sheet-create-project"
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                setCreatorStudioOpen(false);
+                onClose();
+                onCreateProject();
+              }}
+              className="gs-mob-bsheet-action"
+            >
+              <StudioIcon
+                name="plus"
+                size="sm"
+                className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+              />
+              <span>新建项目</span>
+            </button>
+          ) : null}
+        </div>
       </div>
     </div>
   );

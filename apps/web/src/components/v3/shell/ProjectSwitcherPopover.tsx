@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "@gamestudio/protocol";
 import { StudioIcon } from "../../icons";
@@ -34,6 +34,40 @@ export function getProjectInitial(project: Pick<Project, "name" | "slug">): stri
   return (project.name.trim()[0] || project.slug[0] || "P").toUpperCase();
 }
 
+let creatorStudioOpenState = false;
+const creatorStudioOpenListeners = new Set<() => void>();
+
+function subscribeCreatorStudioOpen(listener: () => void): () => void {
+  creatorStudioOpenListeners.add(listener);
+  return () => {
+    creatorStudioOpenListeners.delete(listener);
+  };
+}
+
+export function getCreatorStudioOpenSnapshot(): boolean {
+  return creatorStudioOpenState;
+}
+
+export function useCreatorStudioOpen(): boolean {
+  return useSyncExternalStore(
+    subscribeCreatorStudioOpen,
+    getCreatorStudioOpenSnapshot,
+    getCreatorStudioOpenSnapshot,
+  );
+}
+
+export function setCreatorStudioOpen(open: boolean): void {
+  if (creatorStudioOpenState === open) return;
+  creatorStudioOpenState = open;
+  for (const listener of creatorStudioOpenListeners) {
+    listener();
+  }
+}
+
+export function resetCreatorStudioOpenForTests(): void {
+  setCreatorStudioOpen(false);
+}
+
 export interface ProjectSwitcherPopoverProps {
   open: boolean;
   projects: ReadonlyArray<Project>;
@@ -46,6 +80,7 @@ export interface ProjectSwitcherPopoverProps {
   onSelectProject: (projectId: string) => void;
   onOpenAllProjects: () => void;
   onOpenProjectSettings?: (projectId: string) => void;
+  onOpenCreatorStudio?: () => void;
   onCreateProject: () => void;
   onClose: () => void;
   anchorRef?: React.RefObject<HTMLElement | null>;
@@ -70,12 +105,14 @@ export function ProjectSwitcherPopover({
   onSelectProject,
   onOpenAllProjects,
   onOpenProjectSettings,
+  onOpenCreatorStudio,
   onCreateProject,
   onClose,
   anchorRef,
 }: ProjectSwitcherPopoverProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
   const [query, setQuery] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -182,12 +219,22 @@ export function ProjectSwitcherPopover({
   }, [query]);
 
   const handleSelectAllProjects = () => {
+    setCreatorStudioOpen(false);
     if (onSelectAllProjectsScope) {
       onSelectAllProjectsScope();
     } else if (v3?.selectAllProjectsScope) {
       v3.selectAllProjectsScope();
     } else {
       onOpenAllProjects();
+    }
+    onClose();
+  };
+
+  const handleOpenCreatorStudio = () => {
+    if (onOpenCreatorStudio) {
+      onOpenCreatorStudio();
+    } else {
+      setCreatorStudioOpen(true);
     }
     onClose();
   };
@@ -224,6 +271,7 @@ export function ProjectSwitcherPopover({
             if (ev.key === "Enter") {
               if (filteredProjects.length > 0) {
                 ev.preventDefault();
+                setCreatorStudioOpen(false);
                 onSelectProject(filteredProjects[0]!.id);
                 onClose();
               } else if (showAllProjectsRow) {
@@ -258,7 +306,9 @@ export function ProjectSwitcherPopover({
             >
               <span
                 aria-hidden="true"
-                className="gs-v2-proj-badge gs-v2-proj-badge-lg gs-v2-proj-badge-brand"
+                data-avatar-shape="circle"
+                style={{ borderRadius: "9999px" }}
+                className="gs-v2-proj-badge gs-v2-proj-badge-lg gs-v2-proj-badge-brand rounded-full"
               >
                 <StudioIcon name="layers" size="xs" />
               </span>
@@ -328,6 +378,7 @@ export function ProjectSwitcherPopover({
                 data-status-signal={hasNeedsYou ? "waiting_for_user" : isRunning ? "running" : "idle"}
                 data-needs-you-count={String(needsCount)}
                 onClick={() => {
+                  setCreatorStudioOpen(false);
                   onSelectProject(proj.id);
                   onClose();
                 }}
@@ -335,7 +386,9 @@ export function ProjectSwitcherPopover({
               >
                 <span
                   aria-hidden="true"
-                  className={`gs-v2-proj-badge gs-v2-proj-badge-lg ${getProjectBadgeToneClass(proj.id)}`}
+                  data-avatar-shape="circle"
+                  style={{ borderRadius: "9999px" }}
+                  className={`gs-v2-proj-badge gs-v2-proj-badge-lg rounded-full ${getProjectBadgeToneClass(proj.id)}`}
                 >
                   {getProjectInitial(proj)}
                 </span>
@@ -387,6 +440,7 @@ export function ProjectSwitcherPopover({
           role="menuitem"
           data-testid="project-switcher-project-settings"
           onClick={() => {
+            setCreatorStudioOpen(false);
             if (v3?.setActiveDomain && v3?.setTeamSubView) {
               v3.setActiveDomain("team", { projectId: activeProjectId });
               v3.setTeamSubView("project_settings");
@@ -407,8 +461,20 @@ export function ProjectSwitcherPopover({
       <button
         type="button"
         role="menuitem"
+        data-testid="project-switcher-creator-studio"
+        data-active={creatorStudioOpen ? "true" : "false"}
+        onClick={handleOpenCreatorStudio}
+        className="gs-v2-switcher-action"
+      >
+        <StudioIcon name="wand" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
+        <span>创意工作室</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
         data-testid="project-switcher-create-project"
         onClick={() => {
+          setCreatorStudioOpen(false);
           onCreateProject();
           onClose();
         }}

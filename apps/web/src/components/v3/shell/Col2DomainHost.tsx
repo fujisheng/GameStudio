@@ -18,15 +18,10 @@ import {
   useOptionalStudio,
   type StudioTab,
 } from "../../../lib/store";
-import {
-  CAPABILITY_CATEGORY_LABELS,
-  DISCUSSION_STATUS_LABELS,
-  formatTimeShort,
-} from "../../../lib/format";
+import { CAPABILITY_CATEGORY_LABELS } from "../../../lib/format";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import {
   registerStudioCol2Host,
-  requestOpenCreateDiscussion,
   setStudioCapabilitiesSelectedSkillId,
   useStudioCol2Store,
 } from "../../../lib/v3/studio-col2-store";
@@ -61,6 +56,8 @@ import {
 import {
   getProjectBadgeToneClass,
   getProjectInitial,
+  resetCreatorStudioOpenForTests,
+  useCreatorStudioOpen,
 } from "./ProjectSwitcherPopover";
 
 export type {
@@ -84,6 +81,7 @@ export type InboxCategoryFilter =
   | "read_history";
 
 export function resetAllProjectsSubViewForTests(): void {
+  resetCreatorStudioOpenForTests();
   resetAllProjectsInlineStateForTests();
 }
 
@@ -137,7 +135,8 @@ export function resolveRailDomain(
       activeTab === "capabilities" ||
       activeTab === "member_templates" ||
       activeTab === "nodes" ||
-      activeTab === "users"
+      activeTab === "users" ||
+      activeTab === "workflows"
     ) {
       return "team";
     }
@@ -165,6 +164,7 @@ interface GlobalTeamToolSpec {
 const GLOBAL_PLATFORM_TOOLS: ReadonlyArray<GlobalTeamToolSpec> = [
   { id: "member_templates", label: "角色模板库", desc: "机器人岗位模板", icon: "users" },
   { id: "capabilities", label: "通用能力库", desc: "全局 Skills 与工具包", icon: "blocks" },
+  { id: "workflows", label: "工作流编排", desc: "自动化研发流程", icon: "git-branch" },
   { id: "nodes", label: "节点与治理", desc: "Runner 与算力节点", icon: "server" },
   {
     id: "users",
@@ -173,14 +173,6 @@ const GLOBAL_PLATFORM_TOOLS: ReadonlyArray<GlobalTeamToolSpec> = [
     icon: "shield",
     requiresUserManage: true,
   },
-  { id: "workflows", label: "工作流编排", desc: "自动化研发流程", icon: "git-branch" },
-];
-
-const GLOBAL_COLLAB_TOOLS: ReadonlyArray<GlobalTeamToolSpec> = [
-  { id: "overview", label: "全部项目总览", desc: "跨项目脉冲与待拍板", icon: "grid-overview" },
-  { id: "global_chat", label: "全局调度", desc: "跨项目总管对话", icon: "sparkles" },
-  { id: "studio", label: "创作工作室", desc: "立项与创意方案", icon: "wand" },
-  { id: "discussions", label: "方案讨论室", desc: "跨成员方案讨论", icon: "lightbulb" },
 ];
 
 function resolveGlobalSkillTitle(
@@ -249,10 +241,10 @@ function GlobalBoardCol2Panel({
           : []
       }
     >
-      <MasterListGroup label="全局看板与流程" testId="col2-global-board-group">
+      <MasterListGroup label="全局看板" testId="col2-global-board-group">
         <MasterListRow
           testId="col2-studio-tool-overview"
-          active={subView.board === "overview"}
+          active={subView.board !== "cross_board"}
           leading={<StudioIcon name="grid-overview" size="sm" className="text-[var(--muted-foreground)]" />}
           title="全部项目总览"
           meta="跨项目脉冲与待拍板"
@@ -278,28 +270,6 @@ function GlobalBoardCol2Panel({
             studio?.setActiveTab("global_board", { navigationMode: "peer" });
           }}
         />
-        <MasterListRow
-          testId="col2-studio-tool-workflows"
-          active={subView.board === "workflows"}
-          leading={<StudioIcon name="git-branch" size="sm" className="text-[var(--muted-foreground)]" />}
-          title="工作流编排"
-          meta="自动化研发流程"
-          onClick={() => {
-            setAllProjectsBoardSubView("workflows");
-            studio?.setActiveTab("workflows", { navigationMode: "peer" });
-          }}
-        />
-        <MasterListRow
-          testId="col2-studio-tool-studio"
-          active={subView.board === "studio"}
-          leading={<StudioIcon name="wand" size="sm" className="text-[var(--muted-foreground)]" />}
-          title="创作工作室"
-          meta="立项与创意方案"
-          onClick={() => {
-            setAllProjectsBoardSubView("studio");
-            studio?.setActiveTab("studio", { navigationMode: "peer" });
-          }}
-        />
       </MasterListGroup>
 
       <MasterListGroup
@@ -314,7 +284,9 @@ function GlobalBoardCol2Panel({
             leading={
               <span
                 aria-hidden="true"
-                className={`gs-v2-proj-badge !h-[22px] !w-[22px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                data-avatar-shape="circle"
+                style={{ borderRadius: "9999px" }}
+                className={`gs-v2-proj-badge !h-[22px] !w-[22px] rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
               >
                 {getProjectInitial(proj)}
               </span>
@@ -334,10 +306,8 @@ function GlobalBoardCol2Panel({
 }
 
 function GlobalTeamCol2Panel({
-  projects,
   onCollapse,
 }: {
-  projects: ReadonlyArray<Project>;
   onCollapse: () => void;
 }) {
   const studio = useOptionalStudio();
@@ -347,21 +317,13 @@ function GlobalTeamCol2Panel({
   const [capDrilledIn, setCapDrilledIn] = useState(
     () => subView.team === "capabilities",
   );
-  const [discDrilledIn, setDiscDrilledIn] = useState(
-    () => subView.team === "discussions",
-  );
   const canManageUsers = studio?.can?.("user_manage") ?? false;
-  const canDiscuss = studio?.can?.("discuss") ?? false;
   const allSkills = studio?.skills ?? [];
-  const discussions = studio?.discussions ?? [];
 
-  const needsHost =
-    (subView.team === "capabilities" && capDrilledIn) ||
-    (subView.team === "discussions" && discDrilledIn);
+  const needsHost = subView.team === "capabilities" && capDrilledIn;
 
   useEffect(() => {
     setCapDrilledIn(subView.team === "capabilities");
-    setDiscDrilledIn(subView.team === "discussions");
   }, [subView.team]);
 
   useEffect(() => {
@@ -382,12 +344,6 @@ function GlobalTeamCol2Panel({
       })
       .sort((a, b) => a.slug.localeCompare(b.slug));
   }, [allSkills, q]);
-
-  const filteredDiscussions = useMemo(() => {
-    const sorted = [...discussions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    if (!q) return sorted;
-    return sorted.filter((disc) => disc.title.toLowerCase().includes(q));
-  }, [discussions, q]);
 
   if (subView.team === "capabilities" && capDrilledIn) {
     const activeSkillId =
@@ -452,91 +408,25 @@ function GlobalTeamCol2Panel({
     );
   }
 
-  if (subView.team === "discussions" && discDrilledIn) {
-    return (
-      <ContextualMasterListShell
-        testId="col2-global-team-panel"
-        title="方案讨论室"
-        count={filteredDiscussions.length}
-        onCollapse={onCollapse}
-        searchPlaceholder="搜索讨论主题..."
-        searchValue={query}
-        onSearchChange={setQuery}
-        headerActions={
-          canDiscuss
-            ? [
-                {
-                  id: "create-discussion",
-                  icon: "plus",
-                  label: "新建讨论",
-                  testId: "col2-discussions-create",
-                  onClick: () => requestOpenCreateDiscussion(),
-                },
-              ]
-            : []
-        }
-        subStripSlot={
-          <button
-            type="button"
-            data-testid="col2-studio-discussions-back"
-            onClick={() => setDiscDrilledIn(false)}
-            className="inline-flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-          >
-            <StudioIcon name="arrow-left" size="xs" />
-            <span>返回团队与治理</span>
-          </button>
-        }
-      >
-        <MasterListGroup
-          label="讨论列表"
-          count={filteredDiscussions.length}
-          testId="col2-studio-discussions-list"
-        >
-          {filteredDiscussions.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
-              暂无匹配的方案讨论
-            </div>
-          ) : (
-            filteredDiscussions.map((disc) => {
-              const projName = disc.projectId
-                ? projects.find((p) => p.id === disc.projectId)?.name ?? "项目"
-                : "跨项目脑暴";
-              const statusLabel = disc.activeRunId
-                ? "思考中"
-                : DISCUSSION_STATUS_LABELS[disc.status];
-              return (
-                <MasterListRow
-                  key={disc.id}
-                  testId={`col2-discussion-item-${disc.id}`}
-                  active={studio?.selectedDiscussionId === disc.id}
-                  title={disc.title}
-                  meta={`${statusLabel} · ${projName} · ${formatTimeShort(disc.updatedAt)}`}
-                  onClick={() => studio?.setSelectedDiscussionId(disc.id)}
-                />
-              );
-            })
-          )}
-        </MasterListGroup>
-      </ContextualMasterListShell>
-    );
-  }
-
   const visiblePlatform = GLOBAL_PLATFORM_TOOLS.filter((tool) => {
     if (tool.requiresUserManage && !canManageUsers) return false;
     return !q || `${tool.label} ${tool.desc}`.toLowerCase().includes(q);
   });
-  const visibleCollab = GLOBAL_COLLAB_TOOLS.filter(
-    (tool) => !q || `${tool.label} ${tool.desc}`.toLowerCase().includes(q),
-  );
+
+  const activeTeamTool: GlobalTeamSubView = GLOBAL_PLATFORM_TOOLS.some(
+    (tool) => tool.id === subView.team && (!tool.requiresUserManage || canManageUsers),
+  )
+    ? subView.team
+    : "member_templates";
 
   const handleSelectTool = (toolId: GlobalTeamSubView) => {
     setQuery("");
     setAllProjectsTeamSubView(toolId);
     setCapDrilledIn(toolId === "capabilities");
-    setDiscDrilledIn(toolId === "discussions");
     if (
       toolId === "member_templates" ||
       toolId === "capabilities" ||
+      toolId === "workflows" ||
       toolId === "nodes" ||
       toolId === "users"
     ) {
@@ -549,7 +439,7 @@ function GlobalTeamCol2Panel({
       testId="col2-global-team-panel"
       title="团队与治理"
       onCollapse={onCollapse}
-      searchPlaceholder="搜索工作室工具..."
+      searchPlaceholder="搜索治理工具..."
       searchValue={query}
       onSearchChange={setQuery}
       headerActions={
@@ -567,7 +457,7 @@ function GlobalTeamCol2Panel({
       }
       sortSlot={
         <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-          {visiblePlatform.length + visibleCollab.length} 项工具
+          {visiblePlatform.length} 项工具
         </span>
       }
     >
@@ -576,13 +466,13 @@ function GlobalTeamCol2Panel({
           <MasterListRow
             key={tool.id}
             testId={`col2-studio-tool-${tool.id}`}
-            active={subView.team === tool.id}
+            active={activeTeamTool === tool.id}
             leading={
               <StudioIcon
                 name={tool.icon}
                 size="sm"
                 className={
-                  subView.team === tool.id
+                  activeTeamTool === tool.id
                     ? "text-[var(--foreground)]"
                     : "text-[var(--muted-foreground)]"
                 }
@@ -592,38 +482,6 @@ function GlobalTeamCol2Panel({
             meta={tool.desc}
             trailing={
               tool.id === "capabilities" ? (
-                <StudioIcon name="chevron-right" size="xs" className="text-[var(--faint-foreground)]" />
-              ) : undefined
-            }
-            onClick={() => handleSelectTool(tool.id)}
-          />
-        ))}
-      </MasterListGroup>
-      <MasterListGroup label="跨项目协作" testId="col2-studio-group-collab">
-        {visibleCollab.map((tool) => (
-          <MasterListRow
-            key={tool.id}
-            testId={`col2-studio-tool-${tool.id}`}
-            active={subView.team === tool.id}
-            leading={
-              <StudioIcon
-                name={tool.icon}
-                size="sm"
-                className={
-                  subView.team === tool.id
-                    ? "text-[var(--foreground)]"
-                    : "text-[var(--muted-foreground)]"
-                }
-              />
-            }
-            title={tool.label}
-            meta={tool.desc}
-            trailing={
-              tool.id === "overview" ? (
-                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                  {projects.length}
-                </span>
-              ) : tool.id === "discussions" ? (
                 <StudioIcon name="chevron-right" size="xs" className="text-[var(--faint-foreground)]" />
               ) : undefined
             }
@@ -710,8 +568,13 @@ export function Col2RestoreFallbackMarker({
 }) {
   const claimCtx = useContext(Col2RestoreClaimContext);
   const studio = useOptionalStudio();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const col2Open = studio?.col2Open ?? true;
-  const fallbackActive = !col2Open && !claimCtx?.hasInlineRestore;
+  const fallbackActive =
+    !col2Open &&
+    !claimCtx?.hasInlineRestore &&
+    !creatorStudioOpen &&
+    studio?.activeTab !== "studio";
   return (
     <div
       data-col2-restore-fallback={fallbackActive ? "true" : "false"}
@@ -737,14 +600,15 @@ export function Col2RestoreTrigger({
 }: Col2RestoreTriggerProps) {
   const claimCtx = useContext(Col2RestoreClaimContext);
   const studio = useOptionalStudio();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const col2Open = studio?.col2Open ?? true;
 
   useLayoutEffect(() => {
-    if (slotMode !== "inline" || !claimCtx || col2Open) return;
+    if (slotMode !== "inline" || !claimCtx || col2Open || creatorStudioOpen || studio?.activeTab === "studio") return;
     return claimCtx.registerInline();
-  }, [claimCtx, col2Open, slotMode]);
+  }, [claimCtx, col2Open, creatorStudioOpen, slotMode, studio?.activeTab]);
 
-  if (col2Open) return null;
+  if (col2Open || creatorStudioOpen || studio?.activeTab === "studio") return null;
   if (slotMode === "shell-fallback" && claimCtx?.hasInlineRestore) return null;
 
   const cleanClassName = className
@@ -797,9 +661,10 @@ export function Col2DomainHost({
 }: Col2DomainHostProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const isMacDesktop = isMacDesktopPlatform();
 
-  if (!studio || !studio.col2Open) {
+  if (!studio || !studio.col2Open || creatorStudioOpen || studio.activeTab === "studio") {
     return null;
   }
 
@@ -837,7 +702,7 @@ export function Col2DomainHost({
         case "docs":
           return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
         case "team":
-          return <GlobalTeamCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <GlobalTeamCol2Panel onCollapse={handleCollapse} />;
         case "preview":
           return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
       }

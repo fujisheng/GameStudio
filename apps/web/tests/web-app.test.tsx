@@ -2507,10 +2507,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("project-view-tab-team"));
     const globalToolsBar = await screen.findByTestId("col2-global-team-panel");
-    expect(within(globalToolsBar).getByText("全局调度")).toBeInTheDocument();
-    expect(within(globalToolsBar).getByText("方案讨论室")).toBeInTheDocument();
+    expect(within(globalToolsBar).queryByText("全局调度")).toBeNull();
+    expect(within(globalToolsBar).queryByText("方案讨论室")).toBeNull();
+    expect(within(globalToolsBar).queryByText("创作工作室")).toBeNull();
     expect(within(globalToolsBar).getByText("工作流编排")).toBeInTheDocument();
-    expect(within(globalToolsBar).getByText("创作工作室")).toBeInTheDocument();
+    expect(within(globalToolsBar).getByText("通用能力库")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("角色模板库")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("用户与权限")).toBeInTheDocument();
     expect(within(globalToolsBar).getByText("节点与治理")).toBeInTheDocument();
@@ -3427,7 +3428,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-item-proj-frosttd"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
-    await user.click(await screen.findByTestId("project-view-tab-team"));
+    await user.click(await screen.findByTestId("rail-nav-comm"));
     await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
     expect(await screen.findByText("减速幅度")).toBeInTheDocument();
     expect(screen.getByText("冻结 1.5s")).toBeInTheDocument();

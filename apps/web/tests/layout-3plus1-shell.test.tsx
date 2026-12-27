@@ -774,12 +774,14 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
       "all",
     );
 
-    // All Projects responds across board (GlobalOverview + workflows/studio), tasks, docs, preview, comm, and team (all 9 tools incl. 通用能力库)
+    // All Projects responds across board (GlobalOverview only, no workflows/studio), tasks, docs, preview, comm, and team (5 governance tools incl. 通用能力库 & 工作流编排)
     await user.click(within(rail).getByTestId("project-view-tab-board"));
     expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
     const globalBoardCol2 = await screen.findByTestId("col2-global-board-panel");
-    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-workflows")).toBeInTheDocument();
-    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-studio")).toBeInTheDocument();
+    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-overview")).toBeInTheDocument();
+    expect(within(globalBoardCol2).getByTestId("col2-studio-tool-cross_board")).toBeInTheDocument();
+    expect(within(globalBoardCol2).queryByTestId("col2-studio-tool-workflows")).toBeNull();
+    expect(within(globalBoardCol2).queryByTestId("col2-studio-tool-studio")).toBeNull();
 
     await user.click(within(rail).getByTestId("rail-nav-tasks"));
     expect(await screen.findByTestId("all-projects-tasks-view")).toBeInTheDocument();
@@ -796,11 +798,15 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
 
     await user.click(within(rail).getByTestId("project-view-tab-team"));
     const studioPanel = await screen.findByTestId("col2-global-team-panel");
+    expect(within(studioPanel).queryByTestId("col2-studio-group-collab")).toBeNull();
     expect(within(studioPanel).getByTestId("col2-studio-tool-capabilities")).toHaveTextContent(
       "通用能力库",
     );
+    expect(within(studioPanel).getByTestId("col2-studio-tool-workflows")).toHaveTextContent(
+      "工作流编排",
+    );
     expect(studioPanel.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(
-      9,
+      5,
     );
 
     // Settings via Codex avatar menu keeps Col 1 pinned and shows shortcut hint

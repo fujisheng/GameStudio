@@ -131,6 +131,8 @@ import {
 import {
   getProjectBadgeToneClass,
   getProjectInitial,
+  setCreatorStudioOpen,
+  useCreatorStudioOpen,
 } from "./v3/shell/ProjectSwitcherPopover";
 import { WorkspaceOutlet } from "./v3/shell/WorkspaceOutlet";
 
@@ -286,19 +288,16 @@ const GLOBAL_TEAM_MOBILE_TOOLS: ReadonlyArray<{
 }> = [
   { id: "member_templates", label: "角色模板" },
   { id: "capabilities", label: "通用能力库" },
+  { id: "workflows", label: "工作流编排" },
   { id: "nodes", label: "节点与治理" },
   { id: "users", label: "用户与权限", requiresUserManage: true },
-  { id: "workflows", label: "工作流" },
-  { id: "studio", label: "创作工作室" },
-  { id: "overview", label: "项目总览" },
-  { id: "global_chat", label: "全局调度" },
-  { id: "discussions", label: "讨论室" },
 ];
 
 export function AppShell() {
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
   const allProjectsInline = useAllProjectsInlineState();
+  const creatorStudioOpen = useCreatorStudioOpen();
   const [localCommandPaletteOpen, setLocalCommandPaletteOpen] = useState(false);
   const commandPaletteOpen = v3 ? v3.commandPaletteOpen : localCommandPaletteOpen;
   const setCommandPaletteOpen = useCallback(
@@ -651,6 +650,7 @@ export function AppShell() {
     activeTab,
     projectViewMode,
     isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
+    creatorStudioOpen,
   });
   backStateRef.current = {
     mobileQuotaPopoverOpen,
@@ -672,6 +672,7 @@ export function AppShell() {
     activeTab,
     projectViewMode,
     isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
+    creatorStudioOpen,
   };
 
   const shortcutStateRef = useRef({
@@ -719,6 +720,16 @@ export function AppShell() {
       ...cur,
       hasActiveOverlay: hasActiveBackOverlay(),
     });
+    if (
+      cur.creatorStudioOpen &&
+      (action === "none" ||
+        action === "return_global_home" ||
+        action === "navigate_history_back" ||
+        action === "return_chat_view")
+    ) {
+      setCreatorStudioOpen(false);
+      return;
+    }
     switch (action) {
       case "close_active_overlay":
         consumeTopBackOverlay();
@@ -1079,7 +1090,97 @@ export function AppShell() {
     }
   };
 
-  const isAllProjectsMode = Boolean(v3?.isAllProjectsScope) && activeTab !== "settings";
+  const isCreatorStudioActive = creatorStudioOpen || activeTab === "studio";
+  const isAllProjectsMode =
+    Boolean(v3?.isAllProjectsScope) &&
+    activeTab !== "settings" &&
+    !isCreatorStudioActive;
+
+  const creatorStudioNavSnapshotRef = useRef<{
+    activeTab: StudioTab;
+    projectViewMode: ProjectViewMode;
+    activeDomain: string | undefined;
+    isAllProjectsScope: boolean | undefined;
+    boardSub: string;
+    teamSub: string;
+    commSub: string;
+    mobileMeOpen: boolean;
+    mobileStudioPagesOpen: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const nextSnapshot = {
+      activeTab,
+      projectViewMode,
+      activeDomain: v3?.activeDomain,
+      isAllProjectsScope: v3?.isAllProjectsScope,
+      boardSub: allProjectsSubView.board,
+      teamSub: allProjectsSubView.team,
+      commSub: allProjectsSubView.comm,
+      mobileMeOpen,
+      mobileStudioPagesOpen,
+    };
+    if (!creatorStudioOpen) {
+      creatorStudioNavSnapshotRef.current = null;
+      return;
+    }
+    const prev = creatorStudioNavSnapshotRef.current;
+    if (!prev) {
+      creatorStudioNavSnapshotRef.current = nextSnapshot;
+      return;
+    }
+    if (
+      prev.activeTab !== nextSnapshot.activeTab ||
+      prev.projectViewMode !== nextSnapshot.projectViewMode ||
+      prev.activeDomain !== nextSnapshot.activeDomain ||
+      prev.isAllProjectsScope !== nextSnapshot.isAllProjectsScope ||
+      prev.boardSub !== nextSnapshot.boardSub ||
+      prev.teamSub !== nextSnapshot.teamSub ||
+      prev.commSub !== nextSnapshot.commSub ||
+      prev.mobileMeOpen !== nextSnapshot.mobileMeOpen ||
+      prev.mobileStudioPagesOpen !== nextSnapshot.mobileStudioPagesOpen
+    ) {
+      creatorStudioNavSnapshotRef.current = null;
+      setCreatorStudioOpen(false);
+    }
+  }, [
+    activeTab,
+    allProjectsSubView.board,
+    allProjectsSubView.comm,
+    allProjectsSubView.team,
+    creatorStudioOpen,
+    mobileMeOpen,
+    mobileStudioPagesOpen,
+    projectViewMode,
+    v3?.activeDomain,
+    v3?.isAllProjectsScope,
+  ]);
+
+  useEffect(() => {
+    if (!creatorStudioOpen || typeof document === "undefined") return;
+    const onCaptureClick = (ev: MouseEvent) => {
+      const target = ev.target as Element | null;
+      const btn = target?.closest?.("button");
+      if (!btn) return;
+      if (btn.closest('[data-testid="primary-rail-zone-b"]')) {
+        setCreatorStudioOpen(false);
+        return;
+      }
+      const tid = btn.getAttribute("data-testid") ?? "";
+      if (
+        tid === "nav-settings" ||
+        tid === "mobile-tab-inbox" ||
+        tid === "mobile-tab-comm" ||
+        tid === "mobile-tab-tasks" ||
+        tid === "mobile-tab-preview"
+      ) {
+        setCreatorStudioOpen(false);
+      }
+    };
+    document.addEventListener("click", onCaptureClick, true);
+    return () => document.removeEventListener("click", onCaptureClick, true);
+  }, [creatorStudioOpen]);
+
   const prevActiveTabRef = useRef(activeTab);
   useEffect(() => {
     const prevTab = prevActiveTabRef.current;
@@ -1088,12 +1189,11 @@ export function AppShell() {
     if (
       activeTab === "capabilities" ||
       activeTab === "member_templates" ||
+      activeTab === "workflows" ||
       activeTab === "nodes" ||
       activeTab === "users"
     ) {
       setAllProjectsTeamSubView(activeTab);
-    } else if (activeTab === "workflows" || activeTab === "studio") {
-      setAllProjectsBoardSubView(activeTab);
     } else if (activeTab === "global_board" || activeTab === "global_home") {
       if (allProjectsSubView.board !== "cross_board") {
         setAllProjectsBoardSubView("overview");
@@ -1123,14 +1223,6 @@ export function AppShell() {
         return can("user_manage") ? <UsersRbacView /> : <MemberTemplatesView />;
       case "workflows":
         return <WorkflowsView />;
-      case "studio":
-        return <GameCreatorStudioView />;
-      case "overview":
-        return <GlobalOverviewView />;
-      case "global_chat":
-        return <StudioGlobalDispatcherChatView />;
-      case "discussions":
-        return <DiscussionsView />;
       case "member_templates":
       default:
         return orgFeatureFlags?.org_member_templates_v1 !== false ? (
@@ -1257,7 +1349,9 @@ export function AppShell() {
                       <div className="flex items-center gap-2.5">
                         <span
                           aria-hidden="true"
-                          className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                          data-avatar-shape="circle"
+                          style={{ borderRadius: "9999px" }}
+                          className={`gs-v2-proj-badge !h-[26px] !w-[26px] rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
                         >
                           {getProjectInitial(proj)}
                         </span>
@@ -1360,7 +1454,9 @@ export function AppShell() {
                     <div className="flex items-center gap-2.5">
                       <span
                         aria-hidden="true"
-                        className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                        data-avatar-shape="circle"
+                        style={{ borderRadius: "9999px" }}
+                        className={`gs-v2-proj-badge !h-[26px] !w-[26px] rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
                       >
                         {getProjectInitial(proj)}
                       </span>
@@ -1468,6 +1564,9 @@ export function AppShell() {
     if (inWorkerLiveSession) {
       return <ProjectDispatcherChatView />;
     }
+    if (creatorStudioOpen) {
+      return <GameCreatorStudioView />;
+    }
     if (isAllProjectsMode) {
       switch (effectiveAllProjectsDomain) {
         case "inbox":
@@ -1490,31 +1589,31 @@ export function AppShell() {
                     [
                       { id: "overview", label: "全部项目总览" },
                       { id: "cross_board", label: "跨项目看板" },
-                      { id: "workflows", label: "工作流编排" },
-                      { id: "studio", label: "创作工作室" },
                     ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setAllProjectsBoardSubView(item.id)}
-                      className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
-                        allProjectsSubView.board === item.id
-                          ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                          : "bg-transparent text-[var(--muted-foreground)]"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
+                  ).map((item) => {
+                    const isItemActive =
+                      item.id === "cross_board"
+                        ? allProjectsSubView.board === "cross_board"
+                        : allProjectsSubView.board !== "cross_board";
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setAllProjectsBoardSubView(item.id)}
+                        className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
+                          isItemActive
+                            ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                            : "bg-transparent text-[var(--muted-foreground)]"
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
                 </div>
               ) : null}
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {allProjectsSubView.board === "workflows" ? (
-                  <WorkflowsView />
-                ) : allProjectsSubView.board === "studio" ? (
-                  <GameCreatorStudioView />
-                ) : allProjectsSubView.board === "cross_board" ? (
+                {allProjectsSubView.board === "cross_board" ? (
                   <ProjectBoardHome scope={{ kind: "all" }} forceDomain="board" />
                 ) : (
                   <GlobalOverviewView />
@@ -1746,7 +1845,7 @@ export function AppShell() {
       inbox: ["待我拍板", "收件箱与待处理提醒"],
       settings: ["设置中心", SETTINGS_SECTION_LABELS[settingsSection] ?? "常规"],
       dashboard: ["游戏大厅", "工作室项目总览"],
-      studio: ["创作工作室", "方案与创意工作台"],
+      studio: ["创意工作室", "方案与创意工作台"],
       discussions: ["方案讨论室", "跨成员方案讨论"],
       board: ["研发看板", "工作室任务看板"],
       chats: ["AI 会话", "执行会话历史"],
@@ -1767,6 +1866,7 @@ export function AppShell() {
   })();
 
   const isEdgeToEdgeMain =
+    creatorStudioOpen ||
     isAllProjectsMode ||
     (isMobileViewport && (mobileMeOpen || mobileStudioPagesOpen)) ||
     activeTab === "global_home" ||
@@ -1894,6 +1994,7 @@ export function AppShell() {
 
   const showMobileProjectHeader = Boolean(
     isMobileViewport &&
+      !creatorStudioOpen &&
       !isAllProjectsMode &&
       !mobileMeOpen &&
       !mobileStudioPagesOpen &&
@@ -1943,6 +2044,7 @@ export function AppShell() {
     projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "board";
 
   const hideOutletHeader = (() => {
+    if (creatorStudioOpen) return true;
     if (isAllProjectsMode) return true;
     if (inWorkerLiveSession) return true;
     if (activeTab === "global_board" || activeTab === "global_home") {
@@ -2207,7 +2309,7 @@ export function AppShell() {
               activeTab,
               projectViewMode,
               settingsSection,
-              projectName: isAllProjectsMode ? "全部项目" : (effectiveProject?.name ?? null),
+              projectName: (v3?.isAllProjectsScope || isAllProjectsMode) ? "全部项目" : (effectiveProject?.name ?? null),
               connectionChannel,
               wsStatus,
               triageCount,
@@ -2277,13 +2379,14 @@ export function AppShell() {
               onRefreshAll: () => void refreshAll(),
               onLogout: () => void logout(),
               canGoBack: Boolean(
-                ((activeTab !== "global_home" && activeTab !== "global_board") ||
+                creatorStudioOpen ||
+                (((activeTab !== "global_home" && activeTab !== "global_board") ||
                   inWorkerLiveSession ||
                   activeMobileSubPane === "reader") &&
                   (canGoBackNavigation ||
                     inWorkerLiveSession ||
                     activeMobileSubPane === "reader" ||
-                    (activeTab !== "global_home" && activeTab !== "global_board")),
+                    (activeTab !== "global_home" && activeTab !== "global_board"))),
               ),
               backLabel: anyNavigationBackTarget?.label ?? null,
               onNavigateBack: handleUnifiedMobileBack,
@@ -2475,9 +2578,9 @@ export function AppShell() {
               }
             >
               <div
-                key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
+                key={creatorStudioOpen ? "creator-studio" : isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 data-testid="main-view-stage"
-                data-view-key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
+                data-view-key={creatorStudioOpen ? "creator-studio" : isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 className={
                   isEdgeToEdgeMain
                     ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
@@ -2657,9 +2760,9 @@ export function AppShell() {
               }
             >
               <div
-                key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
+                key={creatorStudioOpen ? "creator-studio" : isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 data-testid="main-view-stage"
-                data-view-key={isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
+                data-view-key={creatorStudioOpen ? "creator-studio" : isAllProjectsMode ? `all:${effectiveAllProjectsDomain}` : activeTab}
                 className={
                   isEdgeToEdgeMain
                     ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"

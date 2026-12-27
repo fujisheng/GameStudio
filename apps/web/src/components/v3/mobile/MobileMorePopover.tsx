@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { StudioIcon, type StudioIconName } from "../../icons";
+import { setCreatorStudioOpen } from "../shell/ProjectSwitcherPopover";
 import "../../../styles/mobile-v2.css";
 
 export type MobileMoreItemId =
@@ -143,6 +144,14 @@ export function MobileMorePopover({
                   data-active={isActive ? "true" : "false"}
                   onClick={() => {
                     void triggerHapticFeedback("selection");
+                    if (
+                      item.id !== "browser" &&
+                      item.id !== "trace" &&
+                      item.id !== "connectors" &&
+                      item.id !== "notifications"
+                    ) {
+                      setCreatorStudioOpen(false);
+                    }
                     onSelectItem(
                       !hasProject && item.requiresProject ? "overview" : item.id,
                     );
