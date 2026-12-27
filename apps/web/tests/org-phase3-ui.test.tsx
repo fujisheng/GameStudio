@@ -302,15 +302,17 @@ describe("Phase 3 Org UI components", () => {
     fireEvent.click(screen.getByTestId("automation-create-btn"));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
 
-    fireEvent.click(screen.getByText("暂停"));
+    fireEvent.click(screen.getByTestId("automation-more-auto-1"));
+    fireEvent.click(await screen.findByTestId("automation-toggle-auto-1"));
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith("p-1", "auto-1", { enabled: false }),
     );
 
-    fireEvent.click(screen.getByText("立即触发"));
+    fireEvent.click(screen.getByTestId("automation-trigger-auto-1"));
     await waitFor(() => expect(triggerSpy).toHaveBeenCalledWith("p-1", "auto-1"));
 
-    fireEvent.click(screen.getByText("记录"));
+    fireEvent.click(screen.getByTestId("automation-more-auto-1"));
+    fireEvent.click(await screen.findByTestId("automation-runs-auto-1"));
     expect(await screen.findByText(/手动触发成功/)).toBeTruthy();
   });
 

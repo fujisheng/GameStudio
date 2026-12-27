@@ -1279,22 +1279,9 @@ export function ProjectCapabilitiesView({
                   onClick={() => setFiltersPopoverOpen((v) => !v)}
                 />
               ) : null}
-              {!isEmptyProjectOnly && hostTools.length > 0 && (
-                <IconActionButton
-                  icon="cpu"
-                  label={`环境体检 ${readyHostCount}/${hostTools.length}`}
-                  testId="capabilities-doctor-pill"
-                  active={doctorPanelOpen}
-                  onClick={() => setDoctorPanelOpen((v) => !v)}
-                />
-              )}
-              <IconActionButton
-                icon="refresh"
-                label="刷新能力列表"
-                onClick={() => void refreshCatalog?.()}
-              />
               <InlineMenu
                 align="end"
+                testId="capabilities-header-more-menu"
                 trigger={(tp) => (
                   <IconActionButton
                     {...tp}
@@ -1310,10 +1297,18 @@ export function ProjectCapabilitiesView({
                           id: "doctor",
                           label: `环境体检 (${readyHostCount}/${hostTools.length})`,
                           icon: "cpu" as const,
+                          testId: "capabilities-doctor-menu-item",
                           onSelect: () => setDoctorPanelOpen((v) => !v),
                         },
                       ]
                     : []),
+                  {
+                    id: "refresh",
+                    label: "刷新能力列表",
+                    icon: "refresh" as const,
+                    testId: "capabilities-refresh-menu-item",
+                    onSelect: () => void refreshCatalog?.(),
+                  },
                   ...(canManageCap && !isStudioMode
                     ? [
                         {

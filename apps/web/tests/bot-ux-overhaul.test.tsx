@@ -253,8 +253,16 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
       />,
     );
 
-    const card = await screen.findByTestId("add-member-template-card-game-designer");
-    fireEvent.click(card);
+    await screen.findByTestId("add-member-template-card-game-designer");
+    // Category filter uses single FilterTrigger dropdown (no 8-chip wall)
+    expect(screen.getByTestId("add-member-category-filter")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("add-member-category-filter"));
+    expect(await screen.findByTestId("add-member-category-filter-menu")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("add-member-category-option-human"));
+    expect(screen.queryByTestId("add-member-template-card-game-designer")).toBeNull();
+    fireEvent.click(screen.getByTestId("add-member-category-filter"));
+    fireEvent.click(await screen.findByTestId("add-member-category-option-all"));
+    fireEvent.click(await screen.findByTestId("add-member-template-card-game-designer"));
     fireEvent.click(screen.getByTestId("add-member-confirm-template-btn"));
     await waitFor(() => expect(instantiateSpy).toHaveBeenCalledTimes(1));
 
@@ -308,8 +316,10 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
       />,
     );
 
-    fireEvent.click(screen.getByTestId("tpl-editor-avatar-b04"));
-    fireEvent.click(screen.getByTestId("tpl-editor-tone-sage"));
+    fireEvent.click(screen.getByTestId("tpl-editor-open-avatar-modal"));
+    fireEvent.click(await screen.findByTestId("avatar-modal-preset-b04"));
+    fireEvent.click(screen.getByTestId("avatar-tone-sage"));
+    fireEvent.click(screen.getByTestId("avatar-modal-apply-button"));
     fireEvent.change(screen.getByTestId("tpl-editor-name-input"), {
       target: { value: "关卡脚本脉冲" },
     });

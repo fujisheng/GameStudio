@@ -147,6 +147,12 @@ describe("MemberTemplatesView & CreateProjectModal OD-2 starter-solo default", (
     await waitFor(() => {
       expect(screen.getByText("总控导演 Bot")).toBeTruthy();
     });
+    // ⋯ menu must not duplicate the card + 「添加到项目」 action
+    fireEvent.click(screen.getByTestId("template-more-starter-director"));
+    const tplMenu = await screen.findByRole("menu");
+    expect(tplMenu.textContent).not.toContain("添加到项目");
+    fireEvent.keyDown(document, { key: "Escape" });
+
     fireEvent.click(screen.getByTestId("create-member-template-btn"));
     expect(screen.getByTestId("member-template-editor-modal")).toBeTruthy();
   });

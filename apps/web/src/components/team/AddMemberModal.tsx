@@ -26,8 +26,10 @@ import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
 import { Button, IconButton } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { FilterTrigger } from "../ui/FilterTrigger";
 import { QuietTabs } from "../ui/QuietTabs";
 import { StudioSelect } from "../ui/StudioSelect";
+import { InlineMenu } from "../v3/pages/PageHeader";
 const LazyAvatarPickerModal = lazy(() =>
   import("../v3/avatar/AvatarPickerModal").then((mod) => ({
     default: mod.AvatarPickerModal,
@@ -415,21 +417,34 @@ export function AddMemberModal({
                   placeholder="搜索机器人角色或职能（如 策划 / 美术 / 测试）"
                   className="gs-input w-full rounded-[7px] px-3 py-2 text-base sm:flex-1 sm:py-1.5 sm:text-xs"
                 />
-                <div className="flex items-center gap-0.5 overflow-x-auto pb-0.5 sm:pb-0">
-                  {CATEGORY_FILTERS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setFilter(f.id)}
-                      className={`h-[24px] shrink-0 rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                        filter === f.id
-                          ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                          : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
+                <div className="shrink-0">
+                  <InlineMenu
+                    align="end"
+                    ariaLabel="按角色与职能筛选模板"
+                    testId="add-member-category-filter-menu"
+                    trigger={(tp) => (
+                      <FilterTrigger
+                        {...tp}
+                        label={
+                          filter === "all"
+                            ? "全部分类"
+                            : (CATEGORY_FILTERS.find((f) => f.id === filter)?.label ?? "全部分类")
+                        }
+                        active={filter !== "all"}
+                        testId="add-member-category-filter"
+                        onClear={filter !== "all" ? () => setFilter("all") : undefined}
+                        clearAriaLabel="清空分类筛选"
+                      />
+                    )}
+                    items={CATEGORY_FILTERS.map((f) => ({
+                      id: f.id,
+                      label: f.label,
+                      checked: filter === f.id,
+                      dividerBefore: f.id === "coordination",
+                      testId: `add-member-category-option-${f.id}`,
+                      onSelect: () => setFilter(f.id),
+                    }))}
+                  />
                 </div>
               </div>
 

@@ -24,6 +24,7 @@ import { Button } from "./ui/Button";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot, type StatusDotTone } from "./ui/StatusDot";
+import { InlineMenu } from "./v3/pages/PageHeader";
 
 type StoreTab = "browse" | "installed" | "register";
 
@@ -759,7 +760,7 @@ export function PluginStoreSection({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   {hasSettings && (
                     <Button
                       variant="ghost"
@@ -786,44 +787,69 @@ export function PluginStoreSection({
                       安装
                     </Button>
                   ) : (
-                    <>
-                      <SettingsSwitch
-                        testId={`plugin-store-toggle-${id}`}
-                        ariaLabel={rec.manifest.name}
-                        checked={rec.enabled}
-                        disabled={!canManage || isBusy}
-                        onChange={() => void handleToggleEnabled(rec)}
-                      />
-                      {rec.manifest.removable && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          leadingIcon="trash"
-                          disabled={!canManage || isBusy}
-                          testId={`plugin-store-uninstall-${id}`}
-                          onClick={() =>
-                            void handleInstallOrUninstall(rec, false)
-                          }
-                          className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
-                        >
-                          卸载
-                        </Button>
-                      )}
-                    </>
+                    <SettingsSwitch
+                      testId={`plugin-store-toggle-${id}`}
+                      ariaLabel={rec.manifest.name}
+                      checked={rec.enabled}
+                      disabled={!canManage || isBusy}
+                      onChange={() => void handleToggleEnabled(rec)}
+                    />
                   )}
 
-                  {rec.manifest.source === "custom" && (
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      leadingIcon="trash"
-                      disabled={!canManage || isBusy}
-                      testId={`plugin-store-delete-${id}`}
-                      onClick={() => void handleDeleteCustomPlugin(rec)}
-                    >
-                      删除
-                    </Button>
-                  )}
+                  {(() => {
+                    const canUninstall = rec.installed && rec.manifest.removable;
+                    const canDelete = rec.manifest.source === "custom";
+                    const overflowItems = [
+                      ...(canUninstall
+                        ? [
+                            {
+                              id: "uninstall",
+                              label: "卸载插件",
+                              icon: "trash" as const,
+                              tone: "danger" as const,
+                              disabled: !canManage || isBusy,
+                              testId: `plugin-store-uninstall-${id}`,
+                              onSelect: () =>
+                                void handleInstallOrUninstall(rec, false),
+                            },
+                          ]
+                        : []),
+                      ...(canDelete
+                        ? [
+                            {
+                              id: "delete",
+                              label: "删除插件",
+                              icon: "trash" as const,
+                              tone: "danger" as const,
+                              dividerBefore: canUninstall,
+                              disabled: !canManage || isBusy,
+                              testId: `plugin-store-delete-${id}`,
+                              onSelect: () =>
+                                void handleDeleteCustomPlugin(rec),
+                            },
+                          ]
+                        : []),
+                    ];
+                    if (overflowItems.length === 0) return null;
+                    return (
+                      <InlineMenu
+                        align="end"
+                        ariaLabel={`管理插件 ${rec.manifest.name}`}
+                        testId={`plugin-store-menu-${id}`}
+                        trigger={(tp) => (
+                          <IconActionButton
+                            {...tp}
+                            icon="more-horizontal"
+                            size="sm"
+                            label={`管理插件 ${rec.manifest.name}`}
+                            testId={`plugin-store-more-${id}`}
+                            disabled={!canManage || isBusy}
+                          />
+                        )}
+                        items={overflowItems}
+                      />
+                    );
+                  })()}
                 </div>
               </div>
 
