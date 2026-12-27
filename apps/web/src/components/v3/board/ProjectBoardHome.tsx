@@ -59,6 +59,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { FilterTrigger } from "../../ui/FilterTrigger";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
+import { StatusDot } from "../../ui/StatusDot";
 import { StudioTooltip } from "../../ui/StudioTooltip";
 import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import {
@@ -68,8 +69,8 @@ import {
   type WorkDetailSubTab,
 } from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
+import { deriveWorkItemLifecycle } from "./BoardKanbanView";
 import { MilestonePopover } from "./MilestonePopover";
-import { ProjectNeedsYouStrip } from "./ProjectNeedsYouStrip";
 import "../../../styles/work-detail-v5.css";
 
 const WorkItemDetailCanvas = lazyWithRetry(() =>
@@ -136,12 +137,12 @@ const BOARD_VIEW_TABS: ReadonlyArray<{
 const WEEK_MS = 7 * 86_400_000;
 
 /**
- * v8 Work Domain Home (D1–D3 + #14 P1):
- * - Default straight into 4-column Kanban (no heavy ProjectOverviewHome dashboard).
- * - Single 48px PageHeader (4 views + compact MilestonePopover trigger + active workers +
- *   Col 2-aware unique search + single FilterTrigger + [⋯] + [+ 新建] + RightDockUtilityCluster).
- * - ProjectNeedsYouStrip mounted directly under header (0px when 0 pending decisions).
- * - Unified main click enters Col 3 WorkItemDetailCanvas; Mode C mounts lazy WorkStandaloneReportView.
+ * v8 Split Work Domain Host:
+ * - Tasks domain (`activeDomain === "tasks" || activeDomain === "work"`): IssueStudio master-detail
+ *   surface (ALWAYS mounts WorkItemDetailCanvas / WorkStandaloneReportView / empty creation state; NEVER Kanban).
+ * - Board domain (`activeDomain === "board"`): Independent full-width 4-view space
+ *   (看板 | 列表 | 甘特 | 依赖) with ZERO ProjectNeedsYouStrip — only a quiet frameless header jump
+ *   link `● 待确认 N ↗` routed to Inbox when pending count > 0.
  */
 export function ProjectBoardHome() {
   const studio = useOptionalStudio();
@@ -165,7 +166,6 @@ export function ProjectBoardHome() {
   const [milestonePopoverOpen, setMilestonePopoverOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [workersPopoverOpen, setWorkersPopoverOpen] = useState(false);
-  const [focusedNeedsYouItemId, setFocusedNeedsYouItemId] = useState<string | null>(null);
   const [workersPopoverPos, setWorkersPopoverPos] = useState<{ top: number; left: number }>({
     top: 56,
     left: 16,
@@ -183,6 +183,9 @@ export function ProjectBoardHome() {
   const prevProjectIdRef = useRef<string>("");
 
   const projectId = project?.id ?? "";
+  const activeDomain = v3?.activeDomain;
+  const isTasksDomain = activeDomain === "tasks" || activeDomain === "work";
+  const isExplicitBoardDomain = activeDomain === "board";
   const col2Open = studio?.col2Open ?? true;
   const workCol2State = useWorkCol2State(projectId);
   const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
@@ -329,7 +332,6 @@ export function ProjectBoardHome() {
       v3?.setSelectedStandaloneReportId?.(null);
       v3?.setStandaloneWorkView?.(null);
       setWorkCol2SelectedItemId(prevId, null);
-      setFocusedNeedsYouItemId(null);
     }
   }, [projectId, v3]);
 
@@ -346,10 +348,18 @@ export function ProjectBoardHome() {
     }
   }, [projectId, v3]);
 
-  // Unified main click: ALWAYS opens Col 3 WorkItemDetailCanvas
+  // Unified main click: routes straight into Tasks master-detail when enterProjectTasks is available
   const handleOpenWorkItem = useCallback(
     (itemId: string, subTab?: WorkDetailSubTab) => {
       if (!projectId) return;
+      if (v3?.enterProjectTasks) {
+        v3.enterProjectTasks(projectId, {
+          navigationMode: "drill",
+          itemId,
+          subTab: subTab ?? null,
+        });
+        return;
+      }
       v3?.setSelectedStandaloneReportId?.(null);
       v3?.setStandaloneWorkView?.(null);
       v3?.setSelectedWorkItemId?.(itemId);
@@ -524,6 +534,63 @@ export function ProjectBoardHome() {
     () => workItems.filter((w) => w.archivedAt == null),
     [workItems],
   );
+
+  const firstActiveTaskId = useMemo(() => {
+    const projectScoped = activeWorkItems.filter(
+      (w) => !w.projectId || w.projectId === projectId,
+    );
+    if (projectScoped.length === 0) return null;
+    const jobsByItem = new Map<string, typeof jobs>();
+    for (const job of jobs) {
+      if (!job.itemId) continue;
+      const arr = jobsByItem.get(job.itemId) ?? [];
+      arr.push(job);
+      jobsByItem.set(job.itemId, arr);
+    }
+    const stageRank = (item: WorkItem): number => {
+      const stage = deriveWorkItemLifecycle(item, jobsByItem.get(item.id)).stage;
+      if (stage === "executing") return 0;
+      if (stage === "reviewing") return 1;
+      if (stage === "backlog" || stage === "planning") return 2;
+      return 3;
+    };
+    const sorted = projectScoped.slice().sort((a, b) => {
+      const rankDiff = stageRank(a) - stageRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
+    return sorted[0]?.id ?? null;
+  }, [activeWorkItems, jobs, projectId]);
+
+  useEffect(() => {
+    if (
+      !isTasksDomain ||
+      !projectId ||
+      selectedWorkItemId ||
+      selectedStandaloneReportId ||
+      standaloneWorkView ||
+      !firstActiveTaskId
+    ) {
+      return;
+    }
+    v3?.setSelectedWorkItemId?.(firstActiveTaskId);
+    setWorkCol2SelectedItemId(projectId, firstActiveTaskId);
+  }, [
+    firstActiveTaskId,
+    isTasksDomain,
+    projectId,
+    selectedStandaloneReportId,
+    selectedWorkItemId,
+    standaloneWorkView,
+    v3,
+  ]);
+
+  const effectiveSelectedWorkItemId = isExplicitBoardDomain
+    ? null
+    : isTasksDomain
+      ? selectedWorkItemId ??
+        (!selectedStandaloneReportId && !standaloneWorkView ? firstActiveTaskId : null)
+      : selectedWorkItemId;
   const orgBoardEnabled =
     studio?.orgFeatureFlags?.org_work_items_board_v1 !== false &&
     Boolean(projectId || workItems.length > 0);
@@ -532,6 +599,33 @@ export function ProjectBoardHome() {
     () => computeProjectProgressSummary(activeWorkItems),
     [activeWorkItems],
   );
+
+  const projectPendingCount = useMemo(() => {
+    const fromV3Queue = (v3?.projectNeedsYouItems ?? []).filter(
+      (it) => !it.projectId || it.projectId === projectId,
+    ).length;
+    const fromAttention = projectId
+      ? (v3?.projectAttentionById?.[projectId]?.needsYouCount ?? 0)
+      : 0;
+    return Math.max(fromV3Queue, fromAttention, projectProgressSummary.needsYouCount);
+  }, [
+    projectId,
+    projectProgressSummary.needsYouCount,
+    v3?.projectAttentionById,
+    v3?.projectNeedsYouItems,
+  ]);
+
+  const handleOpenInboxFromBoard = useCallback(() => {
+    if (!projectId) {
+      studio?.setActiveTab("triage");
+      return;
+    }
+    if (v3?.setActiveDomain) {
+      v3.setActiveDomain("inbox", { projectId });
+    } else {
+      studio?.setActiveTab("triage");
+    }
+  }, [projectId, studio, v3]);
 
   const milestoneData = useMemo<MilestoneSummaryData>(() => {
     const selected = resolveProjectMilestoneSummary(activeWorkItems);
@@ -774,39 +868,142 @@ export function ProjectBoardHome() {
     );
   }
 
-  // Mode B: Task Detail Canvas (4 closed-loop sub-tabs + 5-step lifecycle stepper)
-  if (selectedWorkItemId) {
-    return (
-      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
-        <WorkItemDetailCanvas
-          project={project}
-          itemId={selectedWorkItemId}
-          workItems={workItems}
-          jobs={jobs}
-          projectMembers={projectMembers}
-          onBackToBoard={handleBackToBoard}
-          onRefreshBoard={loadData}
+  const renderCreateModal = () =>
+    createModalOpen ? (
+      <Suspense fallback={null}>
+        <WorkItemCreateModal
+          projectId={project.id}
+          members={projectMembers}
+          currentMemberId={studio.currentMemberId}
+          onClose={() => setCreateModalOpen(false)}
+          onCreated={handleWorkItemCreated}
         />
       </Suspense>
+    ) : null;
+
+  // Tasks domain: IssueStudio master-detail (NEVER renders Kanban board)
+  if (isTasksDomain) {
+    if (selectedStandaloneReportId || standaloneWorkView) {
+      return (
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+            <WorkStandaloneReportView
+              project={project}
+              workItems={workItems}
+              jobs={jobs}
+              standaloneReportId={selectedStandaloneReportId}
+              standaloneWorkView={standaloneWorkView}
+              onBackToBoard={handleBackToBoard}
+              onOpenWorkItem={handleOpenWorkItem}
+              onOpenStandaloneReport={(taskId) => v3?.openStandaloneReport?.(project.id, taskId)}
+              onRefreshBoard={loadData}
+            />
+          </Suspense>
+          {renderCreateModal()}
+        </div>
+      );
+    }
+
+    if (effectiveSelectedWorkItemId) {
+      return (
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+            <WorkItemDetailCanvas
+              project={project}
+              itemId={effectiveSelectedWorkItemId}
+              workItems={workItems}
+              jobs={jobs}
+              projectMembers={projectMembers}
+              hideBackToBoard={true}
+              onBackToBoard={handleBackToBoard}
+              onRefreshBoard={loadData}
+            />
+          </Suspense>
+          {renderCreateModal()}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        data-testid="v3-tasks-empty-shell"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+      >
+        <header
+          data-testid="tasks-empty-header"
+          data-v2-page-header="true"
+          className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+              任务
+            </h1>
+          </div>
+          <RightDockUtilityCluster showDivider className="ml-0.5" />
+        </header>
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+          {loading ? (
+            <div className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              正在加载任务…
+            </div>
+          ) : (
+            <EmptyState
+              icon="file-text"
+              title="暂无任务"
+              description="当前项目还没有活跃任务，新建一个任务开始推进。"
+              primaryAction={{
+                label: "新建任务",
+                icon: "plus",
+                onClick: () => setCreateModalOpen(true),
+              }}
+            />
+          )}
+        </div>
+        {renderCreateModal()}
+      </div>
     );
   }
 
-  // Mode C: Standalone unlinked report / project delivery rollup / draft ExplorePlan
-  if (selectedStandaloneReportId || standaloneWorkView) {
+  // Fallback detail/standalone modes for legacy unit tests that leave activeDomain unset
+  if (!isExplicitBoardDomain && effectiveSelectedWorkItemId) {
     return (
-      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
-        <WorkStandaloneReportView
-          project={project}
-          workItems={workItems}
-          jobs={jobs}
-          standaloneReportId={selectedStandaloneReportId}
-          standaloneWorkView={standaloneWorkView}
-          onBackToBoard={handleBackToBoard}
-          onOpenWorkItem={handleOpenWorkItem}
-          onOpenStandaloneReport={(taskId) => v3?.openStandaloneReport?.(project.id, taskId)}
-          onRefreshBoard={loadData}
-        />
-      </Suspense>
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+          <WorkItemDetailCanvas
+            project={project}
+            itemId={effectiveSelectedWorkItemId}
+            workItems={workItems}
+            jobs={jobs}
+            projectMembers={projectMembers}
+            hideBackToBoard={false}
+            onBackToBoard={handleBackToBoard}
+            onRefreshBoard={loadData}
+          />
+        </Suspense>
+        {renderCreateModal()}
+      </div>
+    );
+  }
+
+  if (!isExplicitBoardDomain && (selectedStandaloneReportId || standaloneWorkView)) {
+    return (
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+          <WorkStandaloneReportView
+            project={project}
+            workItems={workItems}
+            jobs={jobs}
+            standaloneReportId={selectedStandaloneReportId}
+            standaloneWorkView={standaloneWorkView}
+            onBackToBoard={handleBackToBoard}
+            onOpenWorkItem={handleOpenWorkItem}
+            onOpenStandaloneReport={(taskId) => v3?.openStandaloneReport?.(project.id, taskId)}
+            onRefreshBoard={loadData}
+          />
+        </Suspense>
+        {renderCreateModal()}
+      </div>
     );
   }
 
@@ -1023,6 +1220,19 @@ export function ProjectBoardHome() {
             </button>
           </div>
 
+          {projectPendingCount > 0 ? (
+            <button
+              type="button"
+              data-testid="board-header-needs-you-link"
+              onClick={handleOpenInboxFromBoard}
+              className="inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium leading-4 tabular-nums text-[var(--warning,var(--gs-warning))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <StatusDot tone="warning" size={6} />
+              <span>待确认 {projectPendingCount}</span>
+              <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
+            </button>
+          ) : null}
+
           {/* Unique search box: only shown in Col 3 when Col 2 is collapsed */}
           {!col2Open ? (
             isSearchVisible ? (
@@ -1158,6 +1368,18 @@ export function ProjectBoardHome() {
           })}
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          {projectPendingCount > 0 ? (
+            <button
+              type="button"
+              data-testid="mobile-board-needs-you-link"
+              onClick={handleOpenInboxFromBoard}
+              className="inline-flex h-[28px] shrink-0 items-center gap-1 whitespace-nowrap rounded-[6px] border-0 bg-transparent px-1.5 text-[11px] font-medium leading-[15px] tabular-nums text-[var(--warning,var(--gs-warning))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <StatusDot tone="warning" size={6} />
+              <span>待确认 {projectPendingCount}</span>
+              <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
+            </button>
+          ) : null}
           <IconActionButton
             ref={mobileFilterBtnRef}
             icon="filter"
@@ -1170,17 +1392,6 @@ export function ProjectBoardHome() {
           />
         </div>
       </nav>
-
-      {/* D2: Conditional 36px project-scoped needs-you strip (0px when empty) */}
-      <ProjectNeedsYouStrip
-        projectId={project.id}
-        projectName={project.name}
-        focusedItemId={focusedNeedsYouItemId}
-        onClearFocusedItem={() => setFocusedNeedsYouItemId(null)}
-        onOpenWorkItem={(itemId) => handleOpenWorkItem(itemId)}
-        onViewAllInbox={() => studio.setActiveTab("triage")}
-        onDecisionResolved={loadData}
-      />
 
       {/* Optional 24px active filter summary strip */}
       {activeChipList.length > 0 ? (
@@ -1241,7 +1452,7 @@ export function ProjectBoardHome() {
               onOpenWorkItem={(itemId) => handleOpenWorkItem(itemId)}
               onOpenWorkItemInDock={handleOpenWorkItemInDock}
               onOpenWorkItemReport={(itemId) => handleOpenWorkItem(itemId, "report")}
-              onFocusNeedsYou={(itemId) => setFocusedNeedsYouItemId(itemId)}
+              onFocusNeedsYou={(itemId) => handleOpenWorkItem(itemId)}
               onQuickDispatchWorkItem={handleQuickDispatchWorkItem}
               onOpenWorkItemDiscussion={handleOpenWorkItemDiscussion}
               archivedJobsCount={archivedTotalCount}
@@ -1396,17 +1607,7 @@ export function ProjectBoardHome() {
           )
         : null}
 
-      {createModalOpen ? (
-        <Suspense fallback={null}>
-          <WorkItemCreateModal
-            projectId={project.id}
-            members={projectMembers}
-            currentMemberId={studio.currentMemberId}
-            onClose={() => setCreateModalOpen(false)}
-            onCreated={handleWorkItemCreated}
-          />
-        </Suspense>
-      ) : null}
+      {renderCreateModal()}
     </div>
   );
 }

@@ -24,6 +24,9 @@ const mockSetBoardView = vi.fn((next: "overview" | "kanban" | "list" | "gantt" |
   for (const listener of mockBoardState.listeners) listener();
 });
 
+const mockSetActiveDomain = vi.fn();
+const mockEnterProjectTasks = vi.fn();
+
 vi.mock("../src/lib/v3/workspace-context", async () => {
   const React = await import("react");
   return {
@@ -37,13 +40,18 @@ vi.mock("../src/lib/v3/workspace-context", async () => {
         () => mockBoardState.boardView,
       );
       return {
+        activeDomain: "board",
+        setActiveDomain: mockSetActiveDomain,
         boardView,
         setBoardView: mockSetBoardView,
         enterProjectComm: vi.fn(),
+        enterProjectTasks: mockEnterProjectTasks,
         enterProjectBoard: vi.fn(),
         openGlobalOverview: vi.fn(),
         globalFilter: "all",
         needsYouCount: 0,
+        projectNeedsYouItems: [],
+        projectAttentionById: {},
         pinnedProjectIds: [],
       };
     },
@@ -313,6 +321,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     resetBoardUiState();
     mockBoardState.boardView = "overview";
     mockSetBoardView.mockClear();
+    mockSetActiveDomain.mockClear();
+    mockEnterProjectTasks.mockClear();
     openRightDockPane.mockClear();
     vi.restoreAllMocks();
     vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: ITEMS } as never);
@@ -571,39 +581,15 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(screen.getByTestId("kanban-column-backlog")).toBeInTheDocument();
   });
 
-  it("renders ProjectNeedsYouStrip when decisions exist instead of legacy overview digest", async () => {
-    vi.spyOn(api, "listProjectDecisions").mockResolvedValue({
-      projectId: PROJECT.id,
-      generatedAt: NOW,
-      workItemDecisions: [
-        {
-          id: "wi-ny",
-          projectId: PROJECT.id,
-          projectName: PROJECT.name,
-          number: 2,
-          title: "武器合成公式拍板",
-          priority: "p1",
-          status: "needs_you",
-          question: "确认公式？",
-          options: [],
-          createdAt: NOW,
-          updatedAt: NOW,
-        },
-      ],
-      dispatchDecisions: [],
-      memberProposals: [],
-      counts: {
-        workItems: 1,
-        dispatchDecisions: 0,
-        memberProposals: 0,
-        legacyGates: 0,
-        legacyBlockers: 0,
-        total: 1,
-      },
-    } as never);
+  it("replaces ProjectNeedsYouStrip with a frameless header 待确认 N link that jumps to Inbox", async () => {
+    const user = userEvent.setup();
     renderBoardHome();
-    expect(await screen.findByTestId("project-needs-you-strip")).toBeInTheDocument();
+    const link = await screen.findByTestId("board-header-needs-you-link");
+    expect(link).toHaveTextContent("待确认 1");
+    expect(screen.queryByTestId("project-needs-you-strip")).toBeNull();
     expect(screen.queryByTestId("overview-director-digest")).toBeNull();
+    await user.click(link);
+    expect(mockSetActiveDomain).toHaveBeenCalledWith("inbox", { projectId: PROJECT.id });
   });
 
   it("keeps hook order stable when projects load after initial empty render (React #310)", async () => {
