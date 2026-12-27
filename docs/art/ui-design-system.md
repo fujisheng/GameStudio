@@ -113,7 +113,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 | 3 | 项目/全局能力分栏侧栏 | `ProjectCapabilitiesView.tsx:1529`（`gs-split-grid`） | **`团队与能力` / `工作室中心` Col 2 原位钻取** |
 | 4 | 方案讨论室列表内层侧栏 | `DiscussionsView.tsx`（已移除可见入口） | R5 移除全站「方案讨论室」可见入口（旧路由回退 `global_chat`，保留「全局调度」与后端数据表） |
 | 5 | ProMode 会话列表内层侧栏 | `ChatsView.tsx:86`（`220..300px`） | **`会话` Col 2**（借用主列表承载） |
-| 6 | 设置态整栏劫持侧栏 | `V1SettingsSidebar.tsx` | **Col 1 全程驻留**，4×12 分类直接渲染在 **`设置` Col 2** |
+| 6 | 设置态整栏劫持侧栏 | `V1SettingsSidebar.tsx` | **Col 1 全程驻留**，3×12 分类直接渲染在 **`设置` Col 2** |
 | +1 | 浮动会话目录轨 `ChatOutlineNav` | `ProjectDispatcherChatView.tsx:4651` | 收敛为 Composer 右侧 **`chat-outline` 图标 Popover** |
 
 ### 2.3 统一 Col 2 四槽式模板与 8 大核心域规范
@@ -132,7 +132,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
    - **全局看板（`board`）**：仅包含 `全部项目总览`、`跨项目看板` 与 `按项目筛选看板`（**移除「工作流编排」与「创意工作室」**）。
    - **全局团队与治理（`team`）**：删除重复跨项目协作分组，严格收敛为 **5 项治理工具**——`角色模板库` / `通用能力库` / **`工作流编排`（唯一归属，重击左栏 `团队与治理` 仍停留在该页）** / `节点与治理` / `用户与权限`（非管理员门控为 4 项）；移动端 pill bar 与桌面共享默认回退至 `member_templates`。
    - **创意工作室（`GameCreatorStudioView`）**：采用 Multica Quiet Editorial 排版重构，文案全站统一为 **`创意工作室`**（替代旧称「创作工作室」），**唯一入口位于桌面 `ProjectSwitcherPopover` 与移动 `MobileProjectSwitcherSheet` 底部（紧挨「新建项目」）**，打开时保留单项目/全部项目作用域且自动隐藏 Col 2 与唤回钮。
-8. **设置（`settings`）**：**Col 1 全程驻留**；Col 2 承载同步检索与 4 组 12 分类（`偏好`: 通用/外观与字体/账户与安全；`智能体`: CLI 与模型/调度与自动化/额度与订阅；`连接·低频`: 网络与中转/更新与分发/插件与扩展；`工作室`: 成员模板/工作室成员/外部渠道与桥接）。完整保留 **`4417594` v3.1 模型池 + 能力矩阵**（`ModelPickerModal`、`DispatchTagSandboxBar`、未选模型全站隐藏）；全局设置仅保留跨项目默认值并附项目配置深链。
+8. **设置（`settings` · R7 重整）**：**Col 1 全程驻留**；Col 2 承载同步检索与 **3 组 12 分类**（`偏好`: 通用 / 外观与字体 / 账户与安全；`AI 与团队`: **CLI 与模型［原位保留不动］** / 调度与执行 / 额度与预算 / **角色模板与协作［保留角色模板库，清除自我跳转与 6 个死 `orgFeatureFlags` 开关］** / **工作室成员［保留成员面板］**；`扩展与系统`: 插件与扩展 / 外部渠道与桥接 / 网络与中转 / 更新与维护）。**9 项内置插件（工具 1 + 游戏预览 2 + 6 项 `markdown_renderer` 内容渲染插件）**统一归口 `PluginStoreSection` 与 SQLite `studio_plugins` 服务端持久化，支持一次性无损迁移旧 `gamestudio_markdown_plugins_v1` 覆盖项并彻底移除割裂的 `#settings-markdown-plugins-section`。清除「专业工程视图」（`proMode` / `pro-mode-toggle` / `gamestudio_pro_mode`）与空壳预算跳转卡 `settings-org-budget-link-card`；统一通知开关（`gamestudio_notifications_enabled`）；折叠 Relay 关闭态详情、桌面高级接入与更新镜像回滚详情（移动端专显流量提醒）。完整保留 **`4417594` v3.1 模型池 + 能力矩阵**（`ModelPickerModal`、`DispatchTagSandboxBar`、未选模型全站隐藏）；全局设置保留跨项目默认值、项目配置深链与历史深链/锚点兼容。
 
 ### 2.4 收起态极简单钮 `[◫]`、展开态方案 A（`36px` 独立工具轨）与 `C1–C8` 契约
 
@@ -280,4 +280,8 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   3. **`r6:fixed-height-modal-stable`**：`.gs-modal-fixed-height` 弹框具备固定合理高度、内部滚动区，且切页高度跳动 `<= 1px`。
   4. **`r6:unified-36-avatars-no-click-avatar`**：统一头像网格为 `36` 张 `studio-a` 预设、零调色板/旧 `12/24 款` 文案、零 `profile-avatar-toggle-btn` 且头部头像不可点击弹窗（显式「头像设置」触发）。
   5. **`r6:chat-36px-real-identity-and-inline-brief`**：聊天流头像为 `36×36px` 正圆，发送者名禁 `"制作人"`、副标禁 `"Owner"`，且主管简报卡非顶置（`data-brief-placement="inline-message"`）。
+- **新增 3 项设置中心重整 R7 自动化 DOM 门禁（`R7_POLISH_DOM_GATE_IDS`，含 `r7-good-desktop` / `r7-bad-desktop` 夹具）**：
+  1. **`r7:settings-3groups-12items`**：设置 Col 2 侧栏分组严格为 `preferences / agents / connections`（3 组，禁旧 `studio` 组），导航项总数精确为 `12` 且保留 `models`、`templates`、`studio_members`、`plugins`。
+  2. **`r7:plugins-unified-9-no-legacy-section`**：严禁复现 `#settings-markdown-plugins-section` / `settings-plugin-toggle-*` 旧区块；未筛选态统一插件列表项 `>= 9` 且包含全部 6 个内置 `markdown_renderer`（`gs.diagram`、`gs.media-player`、`gs.callout`、`gs.math`、`gs.attachment-links`、`gs.code-script`）。
+  3. **`r7:settings-no-promode-or-dead-switches`**：设置内容区严禁复现 `pro-mode-toggle`、「专业工程视图」文案、`#settings-org-budget-link-section` 空壳预算跳转卡、6 个死 `org-feature-flag-*` 开关及模板自我跳转按钮。
 - **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。

@@ -125,6 +125,12 @@ export const R6_POLISH_DOM_GATE_IDS = Object.freeze([
   "r6:chat-36px-real-identity-and-inline-brief",
 ]);
 
+export const R7_POLISH_DOM_GATE_IDS = Object.freeze([
+  "r7:settings-3groups-12items",
+  "r7:plugins-unified-9-no-legacy-section",
+  "r7:settings-no-promode-or-dead-switches",
+]);
+
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
 export const BANNED_HEXES = Object.freeze([
   "#ff5f57", "#febc2e", "#28c840", "#f472b6", "#c084fc", "#38bdf8",
@@ -2689,6 +2695,11 @@ async function pageAudit(cfg) {
       unifiedAvatars: null,
       chatIdentityAndBrief: null,
     },
+    r7: {
+      settingsNav: null,
+      pluginsUnified: null,
+      settingsClean: null,
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -4147,6 +4158,77 @@ async function pageAudit(cfg) {
     out.r6.chatIdentityAndBrief = { present: false };
   }
 
+  // ---- Trial Polish R7 settings reorg & unified plugins audit ----
+  const r7SettingsSidebarEl = firstVisible('[data-testid="col2-settings-panel"], [data-testid="v1-settings-sidebar"]').el;
+  const r7GroupEls = Array.from(document.querySelectorAll('[data-testid^="settings-nav-group-"]')).filter(visible);
+  if (r7SettingsSidebarEl && r7GroupEls.length > 0) {
+    const groupIds = r7GroupEls.map((el) => (el.getAttribute("data-testid") || "").replace("settings-nav-group-", ""));
+    const itemIds = Array.from(
+      document.querySelectorAll('[data-testid^="settings-nav-"]:not([data-testid^="settings-nav-group-"])'),
+    )
+      .filter(visible)
+      .map((el) => (el.getAttribute("data-testid") || "").replace("settings-nav-", ""));
+    out.r7.settingsNav = { present: true, groupIds, itemIds };
+  } else {
+    out.r7.settingsNav = { present: false };
+  }
+
+  const r7PluginStoreEl = firstVisible('[data-testid="settings-plugin-store-card"], #plugin-store').el;
+  const r7LegacyMdTriggerEl = firstVisible('#settings-markdown-plugins-section, [data-testid="settings-markdown-plugins-section"]').el;
+  if (r7PluginStoreEl || r7LegacyMdTriggerEl) {
+    const legacyMarkdownEls = Array.from(
+      document.querySelectorAll(
+        '#settings-markdown-plugins-section, [data-testid="settings-markdown-plugins-section"], [data-testid="settings-markdown-plugins-card"], [data-testid^="settings-plugin-toggle-"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const searchInput = firstVisible('[data-testid="plugin-store-search-input"]').el;
+    const kindFilterEl = firstVisible('[data-testid="plugin-store-kind-filter"]').el;
+    const isUnfiltered =
+      !((searchInput?.value ?? "").trim()) &&
+      (!kindFilterEl || /全部/.test((kindFilterEl.textContent ?? "").trim()));
+    const pluginItemIds = Array.from(document.querySelectorAll('[data-testid^="plugin-store-item-"]'))
+      .filter(visible)
+      .map((el) => (el.getAttribute("data-testid") || "").replace("plugin-store-item-", ""));
+    out.r7.pluginsUnified = {
+      present: true,
+      storeVisible: Boolean(r7PluginStoreEl),
+      isUnfiltered,
+      legacyMarkdownEls,
+      pluginItemIds,
+    };
+  } else {
+    out.r7.pluginsUnified = { present: false };
+  }
+
+  const r7SettingsViewEl = firstVisible('[data-testid="studio-settings-view"]').el;
+  const r7ProModeTriggerEl = firstVisible('[data-testid="pro-mode-toggle"]').el;
+  const r7BudgetTriggerEl = firstVisible('#settings-org-budget-link-section, [data-testid="settings-org-budget-link-card"]').el;
+  if (r7SettingsViewEl || r7ProModeTriggerEl || r7BudgetTriggerEl) {
+    const proModeEls = Array.from(
+      document.querySelectorAll('[data-testid="pro-mode-toggle"], [data-testid="settings-pro-mode-toggle"]'),
+    )
+      .filter(visible)
+      .map(describe);
+    const deadSwitchEls = Array.from(
+      document.querySelectorAll(
+        '#settings-org-budget-link-section, [data-testid="settings-org-budget-link-card"], [data-testid^="org-feature-flag-"], [data-testid="settings-templates-manage-jump-btn"]',
+      ),
+    )
+      .filter(visible)
+      .map(describe);
+    const hasProModeCopy = Boolean(r7SettingsViewEl && /专业工程视图/.test(r7SettingsViewEl.textContent || ""));
+    out.r7.settingsClean = {
+      present: true,
+      proModeEls,
+      deadSwitchEls,
+      hasProModeCopy,
+    };
+  } else {
+    out.r7.settingsClean = { present: false };
+  }
+
   // ---- R4 Scheme A static DOM audit (single toggle collapsed + 36px A-class tool rail expanded) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
@@ -5373,6 +5455,89 @@ export function evaluateAudit(
     );
   }
 
+  // ---- Trial Polish R7 conditional DOM gates ----
+  const r7 = audit.r7 ?? {};
+  const R7_EXPECTED_GROUPS = ["preferences", "agents", "connections"];
+  const R7_REQUIRED_ITEMS = ["models", "templates", "studio_members", "plugins"];
+  const R7_BUILTIN_MD_PLUGIN_IDS = [
+    "gs.diagram",
+    "gs.media-player",
+    "gs.callout",
+    "gs.math",
+    "gs.attachment-links",
+    "gs.code-script",
+  ];
+
+  if (!r7.settingsNav?.present) {
+    push("r7:settings-3groups-12items", "SKIP", "no R7 settings sidebar visible");
+  } else {
+    const sn = r7.settingsNav;
+    const issues = [];
+    const gIds = sn.groupIds ?? [];
+    const iIds = sn.itemIds ?? [];
+    if (gIds.length !== 3 || gIds.join(",") !== R7_EXPECTED_GROUPS.join(",")) {
+      issues.push(`groups=[${gIds.join(",")}] (expect ${R7_EXPECTED_GROUPS.join(",")})`);
+    }
+    if (iIds.length !== 12) {
+      issues.push(`items=${iIds.length} (expect 12)`);
+    }
+    const missingItems = R7_REQUIRED_ITEMS.filter((id) => !iIds.includes(id));
+    if (missingItems.length > 0) {
+      issues.push(`missingItems=[${missingItems.join(",")}]`);
+    }
+    push(
+      "r7:settings-3groups-12items",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `3 groups (${gIds.join("/")}), 12 items incl. models/templates/studio_members/plugins` : issues.join(" | "),
+    );
+  }
+
+  if (!r7.pluginsUnified?.present) {
+    push("r7:plugins-unified-9-no-legacy-section", "SKIP", "no R7 plugin store section visible");
+  } else {
+    const pu = r7.pluginsUnified;
+    const issues = [];
+    if ((pu.legacyMarkdownEls ?? []).length > 0) {
+      issues.push(`legacyMarkdownEls=[${pu.legacyMarkdownEls.slice(0, 3).join(", ")}]`);
+    }
+    if (pu.storeVisible && pu.isUnfiltered) {
+      const pIds = pu.pluginItemIds ?? [];
+      if (pIds.length < 9) {
+        issues.push(`plugins=${pIds.length} (expect >=9)`);
+      }
+      const missingMd = R7_BUILTIN_MD_PLUGIN_IDS.filter((id) => !pIds.includes(id));
+      if (missingMd.length > 0) {
+        issues.push(`missingMdPlugins=[${missingMd.join(",")}]`);
+      }
+    }
+    push(
+      "r7:plugins-unified-9-no-legacy-section",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? `${(pu.pluginItemIds ?? []).length} unified plugins, 6 markdown renderers present, 0 legacy section` : issues.join(" | "),
+    );
+  }
+
+  if (!r7.settingsClean?.present) {
+    push("r7:settings-no-promode-or-dead-switches", "SKIP", "no R7 settings content view visible");
+  } else {
+    const sc = r7.settingsClean;
+    const issues = [];
+    if ((sc.proModeEls ?? []).length > 0) {
+      issues.push(`proModeEls=[${sc.proModeEls.slice(0, 3).join(", ")}]`);
+    }
+    if ((sc.deadSwitchEls ?? []).length > 0) {
+      issues.push(`deadSwitchEls=[${sc.deadSwitchEls.slice(0, 3).join(", ")}]`);
+    }
+    if (sc.hasProModeCopy) {
+      issues.push("forbidden copy 专业工程视图 visible");
+    }
+    push(
+      "r7:settings-no-promode-or-dead-switches",
+      issues.length === 0 ? "PASS" : "FAIL",
+      issues.length === 0 ? "0 proMode toggles/copy, 0 dead switches/budget stub" : issues.join(" | "),
+    );
+  }
+
   return checks;
 }
 
@@ -5875,6 +6040,121 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("r7-")) {
+    const isBadR7 = variant === "r7-bad-desktop";
+    const r7Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{position:relative;width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-zone{display:flex;flex-direction:column;align-items:center;gap:4px}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.gs-resize-handle{position:absolute;top:0;bottom:0;right:-3px;width:6px;cursor:col-resize;z-index:20}
+.inbox-badge{position:absolute;top:0;right:-2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{position:relative;width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.gs-v5-master-header{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 8px}
+.gs-v5-master-row{width:100%;height:28px;border:0;border-radius:6px;background:transparent;color:var(--foreground);font-family:inherit;font-size:12px;line-height:1.2;padding:0 8px;display:flex;align-items:center;gap:6px;text-align:left}
+.gs-v5-master-row[data-active="true"]{background:var(--surface-selected);font-weight:600}
+.gs-nav-group-label{font-size:11px;color:var(--faint-foreground);padding:4px 8px 2px}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-av-sm{width:28px;height:28px;flex:none;display:inline-flex;align-items:center;justify-content:center;border-radius:9999px;background:var(--muted-fill);font-size:11px}
+.gs-r7-content{flex:1;min-height:0;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.gs-r7-card{border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:8px}
+.gs-r7-plugin-row{display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border-radius:8px;background:var(--muted-fill);font-size:12px}
+.gs-r7-input{height:28px;border:0;border-radius:6px;background:var(--muted-fill);color:var(--foreground);padding:0 8px;font-size:12px}
+`;
+    const rIcon = (label, active, badge, tid) =>
+      `<button type="button" class="gs-rail-btn"${tid ? ` data-testid="${tid}"` : ""} data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const r7NavRow = (id, label, active = false) =>
+      `<button type="button" class="gs-v5-master-row" data-testid="settings-nav-${id}" data-active="${active ? "true" : "false"}">${label}</button>`;
+    const r7GroupsHtml = isBadR7
+      ? `
+        <div data-testid="settings-nav-group-preferences"><div class="gs-nav-group-label">偏好</div>${r7NavRow("general", "通用")}${r7NavRow("appearance", "外观与字体")}${r7NavRow("account", "账户与安全")}</div>
+        <div data-testid="settings-nav-group-agents"><div class="gs-nav-group-label">智能体</div>${r7NavRow("dispatch", "调度与自动化")}${r7NavRow("quotas", "额度与订阅")}</div>
+        <div data-testid="settings-nav-group-connections"><div class="gs-nav-group-label">连接</div>${r7NavRow("network", "网络与中转")}${r7NavRow("updates", "更新与分发")}${r7NavRow("plugins", "插件与扩展", true)}</div>
+        <div data-testid="settings-nav-group-studio"><div class="gs-nav-group-label">工作室</div>${r7NavRow("templates", "成员模板")}${r7NavRow("studio_members", "工作室成员")}${r7NavRow("channels", "外部渠道与桥接")}</div>
+      `
+      : `
+        <div data-testid="settings-nav-group-preferences"><div class="gs-nav-group-label">偏好</div>${r7NavRow("general", "通用")}${r7NavRow("appearance", "外观与字体")}${r7NavRow("account", "账户与安全")}</div>
+        <div data-testid="settings-nav-group-agents"><div class="gs-nav-group-label">AI 与团队</div>${r7NavRow("models", "CLI 与模型")}${r7NavRow("dispatch", "调度与执行")}${r7NavRow("quotas", "额度与预算")}${r7NavRow("templates", "角色模板与协作")}${r7NavRow("studio_members", "工作室成员")}</div>
+        <div data-testid="settings-nav-group-connections"><div class="gs-nav-group-label">扩展与系统</div>${r7NavRow("plugins", "插件与扩展", true)}${r7NavRow("channels", "外部渠道与桥接")}${r7NavRow("network", "网络与中转")}${r7NavRow("updates", "更新与维护")}</div>
+      `;
+    const r7PluginIds = isBadR7
+      ? ["gs.browser", "gs.unity-game-preview", "gs.web-game-preview"]
+      : [
+          "gs.browser",
+          "gs.unity-game-preview",
+          "gs.web-game-preview",
+          "gs.diagram",
+          "gs.media-player",
+          "gs.callout",
+          "gs.math",
+          "gs.attachment-links",
+          "gs.code-script",
+        ];
+    const r7PluginsHtml = r7PluginIds
+      .map((id) => `<div class="gs-r7-plugin-row" data-testid="plugin-store-item-${id}"><span>${id}</span><span>已启用</span></div>`)
+      .join("");
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>r7 self-test ${variant}</title><style>${r7Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    <div class="gs-zone" data-testid="primary-rail-zone-a">
+      ${rIcon("切换项目", false, "", "project-switcher-trigger")}
+      ${rIcon("全局搜索", false, "", "v1-sidebar-search-trigger")}
+    </div>
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "1", "v1-nav-inbox")}
+    ${rIcon("会话", false, "", "rail-nav-comm")}
+    ${rIcon("任务", false, "", "rail-nav-tasks")}
+    ${rIcon("看板", false, "", "project-view-tab-board")}
+    ${rIcon("文档", false, "", "rail-nav-docs")}
+    ${rIcon("团队与治理", false, "", "project-view-tab-team")}
+    ${rIcon("游戏预览", false, "", "rail-nav-preview")}
+    <div class="gs-rail-spacer"></div>
+    <div class="gs-zone" data-testid="primary-rail-zone-c">
+      <button type="button" class="gs-rail-btn" data-testid="account-menu-trigger" aria-label="账户与设置"><span class="gs-av-sm">叶</span></button>
+    </div>
+    <div class="gs-resize-handle" data-testid="col1-resize-handle" role="separator" aria-label="拖拽展开或收起导航栏"></div>
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">
+    <div data-testid="v1-settings-sidebar" data-collapsed="false" style="display:flex;flex-direction:column;gap:6px;flex:1;min-height:0">
+      <div data-testid="col2-settings-panel" style="display:flex;flex-direction:column;gap:6px">
+        <div class="gs-v5-master-header"><span>设置</span></div>
+        <nav aria-label="设置分类" style="display:flex;flex-direction:column;gap:6px">${r7GroupsHtml}</nav>
+      </div>
+    </div>
+    <div class="gs-resize-handle" data-testid="left-sidebar-resize-handle" role="separator" aria-label="调整侧边栏宽度"></div>
+  </aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header" data-testid="settings-section-header" data-v2-page-header="true">
+      <span>插件与扩展</span>
+      <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
+    </header>
+    <div class="gs-r7-content" data-testid="studio-settings-view">
+      <section id="plugin-store" data-testid="settings-plugin-store-card" class="gs-r7-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <input type="text" class="gs-r7-input" data-testid="plugin-store-search-input" aria-label="搜索插件" value="" />
+          <span data-testid="plugin-store-kind-filter" style="font-size:12px;color:var(--muted-foreground)">全部</span>
+        </div>
+        ${r7PluginsHtml}
+      </section>
+      ${isBadR7 ? `
+      <section id="settings-markdown-plugins-section" class="gs-r7-card"><span>旧内容渲染插件区块</span></section>
+      <section id="settings-org-budget-link-section" data-testid="settings-org-budget-link-card" class="gs-r7-card"><span>预算跳转空壳</span></section>
+      <button type="button" class="gs-v5-master-row" data-testid="pro-mode-toggle">专业工程视图</button>
+      ` : ""}
+    </div>
+  </main>
+</div>
+</body></html>`;
+  }
   if (variant.startsWith("r6-")) {
     const isBadR6 = variant === "r6-bad-desktop";
     const avatarDataUri = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='18' fill='%238899aa'/%3E%3C/svg%3E";
@@ -6838,7 +7118,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+|r5-[a-z0-9-]+|r6-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+|r1-[a-z0-9-]+|r2-[a-z0-9-]+|r3-[a-z0-9-]+|r5-[a-z0-9-]+|r6-[a-z0-9-]+|r7-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -6895,10 +7175,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -6929,7 +7209,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS],
+        skipIds: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -7040,7 +7320,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "mobile:no-desktop-dock-cluster",
           "filters:no-exposed-chip-wall",
         ],
-        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS, ...R1_POLISH_DOM_GATE_IDS, ...R2_POLISH_DOM_GATE_IDS, ...R3_POLISH_DOM_GATE_IDS, ...R5_POLISH_DOM_GATE_IDS, ...R6_POLISH_DOM_GATE_IDS, ...R7_POLISH_DOM_GATE_IDS],
       },
       {
         id: "selftest-v8-bad-desktop",
@@ -7195,6 +7475,31 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "detect",
         expectedFailures: [...R6_POLISH_DOM_GATE_IDS],
+      },
+      {
+        id: "selftest-r7-good-desktop",
+        variant: "r7-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col3:canvas-ratio",
+          "dock:scheme-a-single-toggle-and-rail",
+          "geometry:legacy-chrome-absent",
+          ...R7_POLISH_DOM_GATE_IDS,
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-r7-bad-desktop",
+        variant: "r7-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [...R7_POLISH_DOM_GATE_IDS],
       },
     ];
     for (const c of cases) {
