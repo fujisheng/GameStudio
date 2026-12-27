@@ -461,7 +461,10 @@ export function AddMemberModal({
                     onClick={() => setActiveTab("blank")}
                     className="flex min-h-[84px] items-center gap-3 rounded-[8px] border border-dashed border-[var(--border,var(--gs-border-strong))] bg-transparent p-3 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
-                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--muted-fill,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                    <span
+                      data-avatar-shape="circle"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                    >
                       <StudioIcon name="plus" size="lg" />
                     </span>
                     <div className="min-w-0">

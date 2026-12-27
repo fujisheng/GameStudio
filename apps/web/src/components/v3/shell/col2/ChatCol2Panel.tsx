@@ -945,7 +945,9 @@ export function ChatCol2Panel({
                 >
                   <span
                     aria-hidden="true"
-                    className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
+                    data-testid={`col2-chat-group-avatar-${group.id}`}
+                    data-avatar-shape="circle"
+                    className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
                   >
                     #
                   </span>

@@ -974,7 +974,8 @@ export function PrimaryIconRail({
                 <span
                   aria-hidden="true"
                   data-scope="all"
-                  className="gs-v2-proj-badge gs-v2-proj-badge-brand shrink-0 !h-[26px] !w-[26px] !rounded-[7px]"
+                  data-avatar-shape="circle"
+                  className="gs-v2-proj-badge gs-v2-proj-badge-brand shrink-0 !h-[26px] !w-[26px] !rounded-full"
                 >
                   <StudioIcon name="layers" size="sm" />
                 </span>
@@ -982,7 +983,8 @@ export function PrimaryIconRail({
                 <span
                   aria-hidden="true"
                   data-initial={sidebarProject ? getProjectMonogram(sidebarProject) : "GS"}
-                  className={`gs-v2-proj-badge shrink-0 !h-[26px] !w-[26px] !text-[11px] !rounded-[7px] ${
+                  data-avatar-shape="circle"
+                  className={`gs-v2-proj-badge shrink-0 !h-[26px] !w-[26px] !text-[11px] !rounded-full ${
                     sidebarProject
                       ? getProjectBadgeToneClass(sidebarProject.id)
                       : "gs-v2-proj-badge-brand"

@@ -95,7 +95,9 @@ export function ProjectPulseCard({
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span
             aria-hidden="true"
-            className={`gs-v2-proj-badge gs-v2-proj-badge-lg ${badgeToneClass}`}
+            data-testid={`project-pulse-avatar-${projectId}`}
+            data-avatar-shape="circle"
+            className={`gs-v2-proj-badge gs-v2-proj-badge-lg rounded-full ${badgeToneClass}`}
           >
             {projectInitial}
           </span>
@@ -237,20 +239,24 @@ export function ProjectPulseCard({
             <>
               <div className="flex items-center -space-x-1.5">
                 {runningMembers.slice(0, 4).map((m) => (
-                  <PresetAvatar
+                  <span
                     key={m.memberId}
-                    presetId={
-                      typeof m.avatar?.presetId === "string"
-                        ? m.avatar.presetId
-                        : typeof m.avatar?.avatarId === "string"
-                          ? m.avatar.avatarId
-                          : "b02"
-                    }
-                    tone={typeof m.avatar?.tone === "string" ? m.avatar.tone : undefined}
-                    kind={m.kind === "bot" ? "bot" : "human"}
-                    size={20}
-                    alt={m.displayName}
-                  />
+                    className="inline-flex rounded-full ring-2 ring-[var(--surface,var(--gs-card))]"
+                  >
+                    <PresetAvatar
+                      presetId={
+                        typeof m.avatar?.presetId === "string"
+                          ? m.avatar.presetId
+                          : typeof m.avatar?.avatarId === "string"
+                            ? m.avatar.avatarId
+                            : "b02"
+                      }
+                      tone={typeof m.avatar?.tone === "string" ? m.avatar.tone : undefined}
+                      kind={m.kind === "bot" ? "bot" : "human"}
+                      size={20}
+                      alt={m.displayName}
+                    />
+                  </span>
                 ))}
               </div>
               <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">

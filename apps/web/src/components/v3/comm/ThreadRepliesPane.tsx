@@ -384,7 +384,7 @@ export function ThreadRepliesPane({
                         disabled={!reply.authorMemberId}
                         aria-label={`查看 ${author.displayName} 资料`}
                         onClick={() => openMemberProfile(reply.authorMemberId, author.displayName)}
-                        className="mt-0.5 shrink-0 rounded-md disabled:cursor-default"
+                        className="mt-0.5 shrink-0 rounded-full disabled:cursor-default"
                       >
                         <MemberAvatar
                           kind={author.kind}

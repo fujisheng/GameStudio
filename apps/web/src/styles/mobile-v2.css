@@ -54,7 +54,7 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: 9999px;
   flex-shrink: 0;
   font-size: 11px;
   font-weight: 700;
@@ -64,7 +64,7 @@
 .gs-mob-proj-badge-lg {
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 9999px;
   font-size: 12px;
 }
 

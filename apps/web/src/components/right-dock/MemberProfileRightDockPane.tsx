@@ -752,7 +752,7 @@ export function MemberProfileRightDockPane({
               onClick={() => setShowAvatarPicker(true)}
               title="点击更换头像"
               aria-label="点击更换头像"
-              className="rounded-2xl transition hover:opacity-90"
+              className="rounded-full transition hover:opacity-90"
             >
               <MemberAvatar
                 kind={member?.kind ?? "bot"}

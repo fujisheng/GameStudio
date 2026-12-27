@@ -875,7 +875,8 @@ export function V1Sidebar({
                 <span
                   aria-hidden="true"
                   data-initial={sidebarProject ? getProjectInitial(sidebarProject) : "G"}
-                  className={`gs-v2-proj-badge ${
+                  data-avatar-shape="circle"
+                  className={`gs-v2-proj-badge rounded-full ${
                     sidebarProject ? getProjectBadgeToneClass(sidebarProject.id) : "gs-v2-proj-badge-brand"
                   }`}
                 />
@@ -1096,7 +1097,8 @@ export function V1Sidebar({
               <span
                 aria-hidden="true"
                 data-initial={sidebarProject ? getProjectInitial(sidebarProject) : "G"}
-                className={`gs-v2-proj-badge ${
+                data-avatar-shape="circle"
+                className={`gs-v2-proj-badge rounded-full ${
                   sidebarProject ? getProjectBadgeToneClass(sidebarProject.id) : "gs-v2-proj-badge-brand"
                 }`}
               />
@@ -1449,7 +1451,8 @@ export function V1Sidebar({
                           >
                             <span
                               aria-hidden="true"
-                              className="gs-v2-sb-item-icon inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center text-[13px] font-medium"
+                              data-avatar-shape="circle"
+                              className="gs-v2-sb-item-icon inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-elevated))] text-[11px] font-semibold"
                             >
                               #
                             </span>
