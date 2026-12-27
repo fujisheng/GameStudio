@@ -1159,7 +1159,9 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-inspector-scope", "task");
     await within(drawer).findByTestId("drawer-task-report-view");
-    await user.click(within(drawer).getByTestId("task-header-open-worker-job-multi-sess"));
+    expect(within(drawer).queryByTestId("task-header-open-worker-job-multi-sess")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-worker-job-multi-sess"));
 
     const focusedView = await within(drawer).findByTestId(
       "drawer-focused-worker-view",

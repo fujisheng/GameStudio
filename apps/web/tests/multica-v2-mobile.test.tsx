@@ -660,7 +660,7 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
-      "文档（报告 · Wiki）",
+      "文档",
       "团队与能力",
       "内置浏览器",
       "执行轨迹与队列",
@@ -718,7 +718,7 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-board"));
-    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
     expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
@@ -726,21 +726,12 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
     expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
 
-    // More popover 8-row unified routes (real views, zero empty jumps)
+    // More popover 8-row unified routes (Docs lands directly on pure Wiki)
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     let pop = await screen.findByTestId("mobile-more-popover");
     expect(screen.getByTestId("project-preview-view")).toBeInTheDocument();
     await user.click(within(pop).getByTestId("mobile-more-item-docs"));
-    expect(await screen.findByTestId("project-task-reports-view")).toBeInTheDocument();
-
-    // HF-R2-2: 1-tap segmented switch between 任务报告 and 项目 Wiki on mobile
-    expect(screen.getByTestId("mobile-docs-domain-switcher")).toBeInTheDocument();
-    expect(screen.getByTestId("mobile-docs-switch-reports")).toHaveAttribute("data-active", "true");
-    await user.click(screen.getByTestId("mobile-docs-switch-wiki"));
     expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
-    expect(screen.getByTestId("mobile-docs-switch-wiki")).toHaveAttribute("data-active", "true");
-    await user.click(screen.getByTestId("mobile-docs-switch-reports"));
-    expect(await screen.findByTestId("project-task-reports-view")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-more"));
     pop = await screen.findByTestId("mobile-more-popover");

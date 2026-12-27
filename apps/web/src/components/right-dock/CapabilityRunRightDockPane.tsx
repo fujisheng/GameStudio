@@ -8,11 +8,15 @@ import { dispatchRightDockOpenMain, useRegisterRightDockShell } from "./RightDoc
 export function CapabilityRunRightDockPane({
   tab,
   payload,
+  closeTab,
 }: RightDockPaneRenderContext<CapabilityRunPanePayload>) {
   useRegisterRightDockShell(tab.id, {
     openInMain: {
       label: "前往能力库",
-      onClick: () => dispatchRightDockOpenMain({ target: "skills" }),
+      onClick: () => {
+        dispatchRightDockOpenMain({ target: "skills" });
+        closeTab();
+      },
     },
     overflowItems: [
       {

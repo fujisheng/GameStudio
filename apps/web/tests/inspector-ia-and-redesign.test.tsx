@@ -816,7 +816,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     render(<App />);
 
     await user.click(await screen.findByTestId("project-view-tab-board"));
-    await screen.findByTestId("project-overview-home");
+    await screen.findByTestId("project-task-kanban-board");
     const sidebar = await screen.findByTestId("desktop-sidebar");
     const rail = within(sidebar).getByTestId("primary-icon-rail");
     const peerButtons = [
@@ -902,7 +902,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(reportView).toHaveTextContent("最新执行结论：60fps 实机渲染稳定");
     // Single-task focused mode must NOT show unrelated job pills or global progress strip
     expect(within(drawer).queryAllByTestId(/^report-job-pill-/)).toHaveLength(0);
-    await user.click(within(drawer).getByTestId("task-header-open-worker-job-newest"));
+    expect(within(drawer).queryByTestId("task-header-open-worker-job-newest")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-worker-job-newest"));
     const focusedWorker = await within(drawer).findByTestId("drawer-focused-worker-view");
     expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();

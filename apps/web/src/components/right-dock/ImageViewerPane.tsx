@@ -176,6 +176,7 @@ export function ImageViewerPane({
               id: "send-to-chat",
               label: "发送到当前对话",
               icon: "send" as const,
+              testId: "image-viewer-send-to-chat",
               onSelect: () =>
                 payload.onSendToChat?.({
                   src: resolvedSrc,
@@ -202,6 +203,24 @@ export function ImageViewerPane({
         icon: "copy",
         onSelect: () => {
           void navigator.clipboard?.writeText(resolvedSrc);
+        },
+      },
+      {
+        id: "zoom-fit",
+        label: "适配容器",
+        icon: "fit-screen",
+        testId: "image-viewer-fit",
+        dividerBefore: true,
+        onSelect: () => setZoomMode("fit"),
+      },
+      {
+        id: "zoom-actual",
+        label: "原始大小 (1:1)",
+        icon: "maximize",
+        testId: "image-viewer-actual",
+        onSelect: () => {
+          setZoomMode("actual");
+          setScale(1);
         },
       },
       {
@@ -362,11 +381,11 @@ export function ImageViewerPane({
             }`}
           />
         )}
-        {/* Floating centered bottom zoom bar (solid opaque surface) */}
+        {/* Floating centered bottom zoom bar (desktop only, solid opaque surface, 4 controls) */}
         <div
           data-testid="image-viewer-floating-bar"
           onClick={(e) => e.stopPropagation()}
-          className="gs-ring-hairline absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-1.5 py-1 text-[11px] text-[var(--foreground,var(--gs-text))]"
+          className="gs-ring-hairline absolute bottom-3 left-1/2 z-10 hidden sm:flex -translate-x-1/2 items-center gap-0.5 rounded-[10px] bg-[var(--surface,var(--gs-surface))] px-1.5 py-1 text-[11px] text-[var(--foreground,var(--gs-text))]"
           style={{ boxShadow: "var(--gs-shadow-floating)" }}
         >
           <IconActionButton
@@ -376,12 +395,23 @@ export function ImageViewerPane({
             testId="image-viewer-zoom-out"
             onClick={() => handleStepZoom("out")}
           />
-          <span
+          <button
+            type="button"
             data-testid="image-viewer-zoom-level"
-            className="min-w-[40px] text-center font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+            aria-label={zoomMode === "fit" ? `缩放 ${zoomPct}%（点击切换至 1:1）` : `缩放 ${zoomPct}%（点击适配容器）`}
+            title={zoomMode === "fit" ? "点击切换至 1:1 原始大小" : "点击适配容器"}
+            onClick={() => {
+              if (zoomMode === "fit") {
+                setZoomMode("actual");
+                setScale(1);
+              } else {
+                setZoomMode("fit");
+              }
+            }}
+            className="h-6 min-w-[44px] rounded-[6px] border-0 bg-transparent px-1.5 text-center font-mono text-[11px] font-medium tabular-nums text-[var(--foreground,var(--gs-text-secondary))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
           >
             {zoomPct}%
-          </span>
+          </button>
           <IconActionButton
             icon="zoom-in"
             label="放大"
@@ -389,54 +419,13 @@ export function ImageViewerPane({
             testId="image-viewer-zoom-in"
             onClick={() => handleStepZoom("in")}
           />
-          <button
-            type="button"
-            data-testid="image-viewer-fit"
-            onClick={() => setZoomMode("fit")}
-            className={`h-6 rounded-[6px] px-1.5 text-[11px] font-medium transition ${
-              zoomMode === "fit"
-                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            }`}
-          >
-            适配
-          </button>
-          <button
-            type="button"
-            data-testid="image-viewer-actual"
-            onClick={() => {
-              setZoomMode("actual");
-              setScale(1);
-            }}
-            className={`h-6 rounded-[6px] px-1.5 font-mono text-[11px] font-medium transition ${
-              zoomMode === "actual"
-                ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            }`}
-          >
-            1:1
-          </button>
           <IconActionButton
             icon={backdrop === "dark" ? "moon" : backdrop === "light" ? "sun" : "layout-grid"}
             label={`底色：${backdrop === "checker" ? "棋盘" : backdrop === "dark" ? "深底" : "浅底"}（点击切换）`}
             size="sm"
+            testId="image-viewer-backdrop-toggle"
             onClick={cycleBackdrop}
           />
-          {payload.onSendToChat && (
-            <IconActionButton
-              icon="send"
-              label="发送到当前对话"
-              size="sm"
-              testId="image-viewer-send-to-chat"
-              onClick={() =>
-                payload.onSendToChat?.({
-                  src: resolvedSrc,
-                  title: displayName,
-                  sourcePath: displaySourcePath || payload.sourcePath,
-                })
-              }
-            />
-          )}
         </div>
       </div>
 

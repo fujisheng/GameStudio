@@ -4262,7 +4262,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     ).toBeInTheDocument();
     expect(within(reportView).getByText("docs/design/plan-td.md")).toBeInTheDocument();
 
-    await user.click(within(drawer).getByTestId("task-header-open-worker-job-run"));
+    expect(within(drawer).queryByTestId("task-header-open-worker-job-run")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-worker-job-run"));
     expect(await within(drawer).findByTestId("drawer-focused-worker-view")).toBeInTheDocument();
     expect(
       await within(drawer).findByText(/正在实现战斗状态机与波次生成/),
@@ -5780,7 +5782,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const inspector = await screen.findByTestId("mobile-hyperlink-sheet");
       expect(inspector).toBeInTheDocument();
 
-      await user.click(within(inspector).getByTestId("mobile-hyperlink-sheet-close-all"));
+      await user.click(within(inspector).getByTestId("mobile-hyperlink-sheet-more"));
+      await user.click(await within(inspector).findByTestId("mobile-hyperlink-more-close-all"));
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       });

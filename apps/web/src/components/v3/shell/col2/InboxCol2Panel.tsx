@@ -289,6 +289,14 @@ export function InboxCol2Panel({
     }
   };
 
+  const advanceSelectionAfterAction = (actedId: string) => {
+    if (inboxStore.selectedItemId !== actedId) return;
+    const nextCandidate =
+      filteredNeedsMe.find((entry) => entry.id !== actedId) ??
+      scopedSections.needs_me.find((entry) => entry.id !== actedId);
+    setSelectedInboxItemId(nextCandidate?.id ?? null);
+  };
+
   const handleQuickApprove = (item: TurnBasedInboxItem) => {
     const primaryOpt = item.options?.[0] ?? {
       label: item.sourceKind === "gate" || item.sourceKind === "org_proposal" || item.sourceKind === "evolution" ? "批准" : "确认处理",
@@ -300,6 +308,7 @@ export function InboxCol2Panel({
       void item.respond?.(primaryOpt.value, undefined);
       return;
     }
+    advanceSelectionAfterAction(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
@@ -314,13 +323,15 @@ export function InboxCol2Panel({
   };
 
   const handleQuickSnooze = (item: TurnBasedInboxItem) => {
+    const previousSelectedId = inboxStore.selectedItemId;
+    advanceSelectionAfterAction(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
         item,
         kind: "snooze",
         label: "已移至稍后",
-        previousSelectedId: inboxStore.selectedItemId,
+        previousSelectedId,
       },
       INBOX_UNDO_WINDOW_MS,
     );

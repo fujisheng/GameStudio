@@ -12,6 +12,7 @@ import {
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxContextTarget,
+  type InboxRunningJobLike,
   type TurnBasedInboxItem,
 } from "../../../lib/v3/inbox-sections";
 import {
@@ -327,6 +328,7 @@ export function TurnBasedInboxView({
       })),
       blockers: (safeInbox.blockers ?? []).map((b) => ({
         id: b.id,
+        taskId: b.taskId ?? null,
         projectId: b.projectId ?? null,
         projectName: b.projectName ?? null,
         taskTitle: b.taskTitle,
@@ -383,14 +385,23 @@ export function TurnBasedInboxView({
             refreshRuntimeAndDispatch?.(),
           ]);
         },
-        openBlocker: (projectId, blockerId) => {
-          if (projectId && rightDock) {
+        openBlocker: (projectId, blockerId, taskId) => {
+          const matchedBlocker = (safeInbox.blockers ?? []).find((b) => b.id === blockerId);
+          const resolvedTaskId = taskId ?? matchedBlocker?.taskId ?? null;
+          if (resolvedTaskId && rightDock) {
+            rightDock.openRightDockPane({
+              kind: "dag_task",
+              payload: { projectId: projectId ?? currentProjectId, taskId: resolvedTaskId },
+            });
+          } else if (projectId && rightDock) {
             rightDock.openRightDockPane({
               kind: "project_overview",
               payload: { projectId },
             });
           } else if (projectId && openProjectView) {
             openProjectView(projectId, "overview", { navigationMode: "drill" });
+          } else if (resolvedTaskId) {
+            openTaskInspector?.(resolvedTaskId);
           } else {
             openTaskInspector?.(blockerId);
           }
@@ -453,11 +464,35 @@ export function TurnBasedInboxView({
     return next;
   }, [pendingHiddenIdsExternal, pendingUndo, resolvedIds]);
 
+  const mergedRunningJobs = useMemo<InboxRunningJobLike[]>(() => {
+    const out: InboxRunningJobLike[] = [...runningJobs];
+    const seen = new Set(out.map((j) => j.id));
+    const byProj = studio?.dagByProject ?? {};
+    for (const [pid, state] of Object.entries(byProj)) {
+      const projName = projectNameById.get(pid) ?? "";
+      for (const task of state?.tasks ?? []) {
+        if (task.status === "in_progress" && !seen.has(task.id)) {
+          seen.add(task.id);
+          out.push({
+            id: task.id,
+            projectId: pid,
+            projectName: projName,
+            title: task.title,
+            status: "running",
+            updatedAt: task.updatedAt ?? 0,
+            createdAt: task.createdAt ?? 0,
+          });
+        }
+      }
+    }
+    return out;
+  }, [projectNameById, runningJobs, studio?.dagByProject]);
+
   const allSections = useMemo(
     () =>
       buildTurnBasedInbox({
         needsYouItems: combinedNeedsYouItems,
-        runningJobs,
+        runningJobs: mergedRunningJobs,
         assignedToMeItems: personalInbox.assignedToMeItems,
         recentReports,
         directorDigests: personalInbox.directorDigests,
@@ -469,11 +504,11 @@ export function TurnBasedInboxView({
     [
       combinedNeedsYouItems,
       hiddenPendingIds,
+      mergedRunningJobs,
       personalInbox.assignedToMeItems,
       personalInbox.directorDigests,
       projectNameById,
       recentReports,
-      runningJobs,
       snoozedIds,
       sortMode,
     ],
@@ -736,7 +771,9 @@ export function TurnBasedInboxView({
               testId="inbox-detail-open-dock-btn"
               onClick={() => handleOpenContext(selectedItem.contextTarget)}
             />
-            <RightDockUtilityCluster showDivider />
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
           </div>
         </header>
 
@@ -1028,28 +1065,9 @@ export function TurnBasedInboxView({
             loading={loading}
             onClick={handleRefresh}
           />
-          {personalInbox.directorDigests.length > 0 ? (
-            <InlineMenu
-              align="end"
-              trigger={(tp) => (
-                <IconActionButton
-                  {...tp}
-                  icon="more-horizontal"
-                  label="更多收件箱操作"
-                  testId="inbox-more-trigger"
-                />
-              )}
-              items={[
-                {
-                  id: "mark-read",
-                  label: "全部标为已读",
-                  icon: "check",
-                  onSelect: () => void handleMarkDigestsRead(),
-                },
-              ]}
-            />
-          ) : null}
-          <RightDockUtilityCluster showDivider />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
         </div>
       </header>
 

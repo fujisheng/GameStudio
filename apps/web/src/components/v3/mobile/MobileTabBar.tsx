@@ -113,7 +113,9 @@ export function MobileTabBar({
 
   const isBoardActive = studio
     ? activeStudioTab === "chat" &&
-      (projectViewMode === "overview" || projectViewMode === "board") &&
+      (projectViewMode === "overview" ||
+        projectViewMode === "board" ||
+        projectViewMode === "reports") &&
       !isMobileMeOverlayOpen &&
       !isMoreOverlayActive
     : activeTab === "project" && !isMoreOverlayActive;
@@ -160,7 +162,7 @@ export function MobileTabBar({
       return "studio_pages";
     }
     if (activeStudioTab === "chat") {
-      if (projectViewMode === "reports" || projectViewMode === "knowledge") return "docs";
+      if (projectViewMode === "knowledge") return "docs";
       if (projectViewMode === "team" || projectViewMode === "skills") return "team";
     }
     return null;
@@ -330,12 +332,21 @@ export function MobileTabBar({
       onSelectTab("overview");
       return;
     }
+    if (item === "reports") {
+      if (v3?.openWorkRollup) {
+        v3.openWorkRollup(targetProject.id);
+      } else {
+        studio.openTaskReport(null, targetProject.id, {
+          navigationMode: "peer",
+          target: "center",
+        });
+      }
+      return;
+    }
     const mode =
-      item === "docs" || item === "reports"
-        ? "reports"
-        : item === "wiki"
-          ? "knowledge"
-          : "team";
+      item === "docs" || item === "wiki"
+        ? "knowledge"
+        : "team";
     studio.openProjectView(targetProject.id, mode, { navigationMode: "peer" });
   };
 

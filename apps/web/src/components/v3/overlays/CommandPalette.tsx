@@ -747,6 +747,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             if (v3?.enterProjectBoard) {
               v3.enterProjectBoard(targetProjectId, {
                 view: "kanban",
+                itemId: hit.id,
                 navigationMode: "drill",
               });
             } else {
@@ -768,9 +769,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           };
           onOpenInDock = () => {
             if (typeof studio.openTaskReport === "function") {
-              studio.openTaskReport(taskId, targetProjectId, { navigationMode: "drill" });
+              studio.openTaskReport(taskId, targetProjectId, {
+                navigationMode: "drill",
+                target: "center",
+              });
+            } else if (v3?.openStandaloneReport) {
+              v3.openStandaloneReport(targetProjectId, taskId);
             } else {
-              studio.openProjectView(targetProjectId, "reports", { navigationMode: "drill" });
+              studio.openProjectView(targetProjectId, "board", { navigationMode: "drill" });
             }
             onClose();
           };

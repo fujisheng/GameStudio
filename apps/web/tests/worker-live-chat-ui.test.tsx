@@ -789,8 +789,10 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       await within(focusedWorker).findByTestId("worker-live-chat-panel"),
     ).toBeInTheDocument();
 
-    // Running job Report pane shows live Worker status + direct "进入实时会话" jump button instead of dead placeholder
-    await user.click(within(drawer).getByTestId("task-header-open-report-tkt-combat"));
+    // Running job Report pane (via ⋯ menu in compact RightDock) shows live Worker status + direct "进入实时会话" jump button
+    expect(within(drawer).queryByTestId("task-header-open-report-tkt-combat")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-report-tkt-combat"));
     expect(
       await within(drawer).findByTestId("report-jump-live-worker-chat"),
     ).toBeInTheDocument();

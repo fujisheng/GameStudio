@@ -199,6 +199,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     resetRightPanelWidth,
     openProjectView,
     openTaskReport,
+    openCreativeReport,
     openKnowledgeDoc,
     openWorkerLiveSession,
     openSettings,
@@ -278,6 +279,13 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         null;
       switch (detail.target) {
         case "board":
+          if (detail.planId && openCreativeReport) {
+            openCreativeReport(detail.planId, pid ?? undefined, {
+              mode: "fullpage",
+              navigationMode: "drill",
+            });
+            break;
+          }
           if (pid && v3?.enterProjectBoard) {
             v3.enterProjectBoard(pid, {
               view: detail.boardView ?? "kanban",
@@ -287,10 +295,10 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           } else if (pid) {
             openProjectView?.(pid, "board", { navigationMode: "drill" });
           }
-          if (pid && detail.itemId && typeof window !== "undefined") {
+          if (pid && (detail.itemId || detail.taskId) && typeof window !== "undefined") {
             window.dispatchEvent(
               new CustomEvent("gs:board-highlight-work-item", {
-                detail: { projectId: pid, itemId: detail.itemId },
+                detail: { projectId: pid, itemId: detail.itemId || detail.taskId },
               }),
             );
           }
@@ -371,7 +379,14 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
           setActiveTab?.("global_board", { navigationMode: "peer" });
           break;
         case "studio":
-          setActiveTab?.("studio", { navigationMode: "drill" });
+          if (detail.planId && openCreativeReport) {
+            openCreativeReport(detail.planId, pid ?? undefined, {
+              mode: "fullpage",
+              navigationMode: "drill",
+            });
+          } else {
+            setActiveTab?.("studio", { navigationMode: "drill" });
+          }
           break;
         case "external_url":
           if (detail.url) {
@@ -384,6 +399,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     return () => window.removeEventListener(RIGHT_DOCK_OPEN_MAIN_EVENT, handleOpenMain);
   }, [
     openKnowledgeDoc,
+    openCreativeReport,
     openProjectView,
     openSettings,
     openTaskReport,
@@ -710,6 +726,29 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     hasSecondaryDockActions &&
     hasWinCaptionInset &&
     (overflowTabs.length > 0 || compactInactiveTabs);
+  const foldRefreshIntoMore = Boolean(
+    !moveActionsToSubbar &&
+      hasTabs &&
+      resolvedRefresh &&
+      panelWidth < 460 &&
+      resolvedTabs.length >= 2,
+  );
+  const resolvedMoreMenuItems: MenuItem[] = foldRefreshIntoMore
+    ? [
+        {
+          id: "dock-refresh",
+          label: isRefreshing ? "刷新中…" : "刷新",
+          icon: "refresh" as const,
+          testId: "right-dock-refresh",
+          onSelect: () => {
+            void resolvedRefresh?.();
+          },
+        },
+        ...moreMenuItems.map((item, idx) =>
+          idx === 0 ? { ...item, dividerBefore: true } : item,
+        ),
+      ]
+    : moreMenuItems;
 
   const keepAliveTabs = resolvedTabs.filter(
     (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
@@ -985,7 +1024,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   onClick={() => resolvedOpenInMain.onClick()}
                 />
               ) : null}
-              {!moveActionsToSubbar && hasTabs && resolvedRefresh ? (
+              {!moveActionsToSubbar && !foldRefreshIntoMore && hasTabs && resolvedRefresh ? (
                 <IconActionButton
                   icon="refresh"
                   label="刷新"
@@ -994,7 +1033,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   onClick={() => void resolvedRefresh()}
                 />
               ) : null}
-              {!moveActionsToSubbar && hasTabs && moreMenuItems.length > 0 ? (
+              {!moveActionsToSubbar && hasTabs && resolvedMoreMenuItems.length > 0 ? (
                 <>
                   <IconActionButton
                     ref={moreBtnRef}
@@ -1008,7 +1047,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   />
                   <Menu
                     open={moreMenuOpen}
-                    items={moreMenuItems}
+                    items={resolvedMoreMenuItems}
                     anchorRef={moreBtnRef}
                     align="end"
                     ariaLabel="右侧栏更多操作"

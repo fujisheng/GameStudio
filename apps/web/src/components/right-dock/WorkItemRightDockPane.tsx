@@ -241,11 +241,12 @@ export function WorkItemDetailBody({
 
   useRegisterRightDockShell(layout === "dock" ? tabId : undefined, {
     openInMain: {
-      label: "在任务看板高亮",
+      label: "在主区打开工作项",
       onClick: () => {
         dispatchRightDockOpenMain({
           target: "board",
           projectId: payload.projectId,
+          boardView: "kanban",
           itemId: payload.itemId,
           tabId,
         });

@@ -66,7 +66,10 @@ import {
   resolveRenderScaleDescription,
 } from "../lib/plugins/builtin/unity-live-viewport";
 import { usePreviewFullscreen } from "../lib/preview-fullscreen";
-import { useOptionalRightDockActions } from "../lib/right-dock";
+import {
+  useOptionalRightDockActions,
+  type RightDockOverflowMenuItem,
+} from "../lib/right-dock";
 
 export interface ProjectPreviewViewProps {
   project: Project;
@@ -84,6 +87,7 @@ export interface ProjectPreviewViewProps {
   active?: boolean;
   wide?: boolean;
   initialMode?: string | null;
+  onRegisterOverflowItems?: (items: RightDockOverflowMenuItem[]) => void;
 }
 
 interface FloatingPos {
@@ -117,6 +121,7 @@ export function ProjectPreviewView({
   active = true,
   wide = false,
   initialMode = null,
+  onRegisterOverflowItems,
 }: ProjectPreviewViewProps) {
   const studio =
     typeof useOptionalStudio === "function" ? useOptionalStudio() : null;
@@ -824,8 +829,7 @@ export function ProjectPreviewView({
   );
 
   const canSwitchToFullWidth =
-    variant === "dock" &&
-    Boolean(onSwitchToFullWidth || studio?.openProjectView);
+    variant === "dock" && Boolean(onSwitchToFullWidth);
   const canSwitchToSideDock =
     variant === "page" &&
     Boolean(onSwitchToSideDock || openSideDock);
@@ -1076,6 +1080,143 @@ export function ProjectPreviewView({
         )
       : null;
 
+  const dockOverflowDelegated = Boolean(variant === "dock" && onRegisterOverflowItems);
+  const showDockStreamControlsBtn = Boolean(
+    dockOverflowDelegated && activePluginMatch?.plugin.providesModeSwitcher,
+  );
+  const showLocalOverflowTrigger = !dockOverflowDelegated || showDockStreamControlsBtn;
+
+  const latestOverflowActionsRef = useRef({
+    flipViewport: () => {
+      setViewportTouched(true);
+      setViewport((prev) => flipPreviewViewportOrientation(prev));
+    },
+    captureScreenshot: () => {
+      void handleCaptureScreenshot();
+    },
+    toggleSafeArea: () => {
+      setViewport((prev) => ({
+        ...prev,
+        showSafeArea: !prev.showSafeArea,
+      }));
+    },
+    reload: handleReload,
+    openReport: (jobId: string) => onOpenReport(jobId),
+    openPluginDock: (pluginId: string, payload: Record<string, unknown> | null | undefined) => {
+      studio?.openPluginDock?.(pluginId, payload);
+    },
+  });
+  latestOverflowActionsRef.current = {
+    flipViewport: () => {
+      setViewportTouched(true);
+      setViewport((prev) => flipPreviewViewportOrientation(prev));
+    },
+    captureScreenshot: () => {
+      void handleCaptureScreenshot();
+    },
+    toggleSafeArea: () => {
+      setViewport((prev) => ({
+        ...prev,
+        showSafeArea: !prev.showSafeArea,
+      }));
+    },
+    reload: handleReload,
+    openReport: (jobId: string) => onOpenReport(jobId),
+    openPluginDock: (pluginId: string, payload: Record<string, unknown> | null | undefined) => {
+      studio?.openPluginDock?.(pluginId, payload);
+    },
+  };
+
+  useEffect(() => {
+    if (!dockOverflowDelegated || !onRegisterOverflowItems) return;
+    const items: RightDockOverflowMenuItem[] = [];
+    if (activePluginMatch && canPreview) {
+      if (isCompactToolbar) {
+        items.push({
+          id: "flip-viewport",
+          label: "切换横竖屏",
+          icon: "smartphone",
+          disabled: viewport.profileId === "responsive",
+          testId: "preview-viewport-flip",
+          onSelect: () => latestOverflowActionsRef.current.flipViewport(),
+        });
+      }
+      items.push(
+        {
+          id: "capture-screenshot",
+          label: "截取当前画面",
+          icon: "camera",
+          disabled: capturingScreenshot,
+          testId: "preview-screenshot-btn",
+          onSelect: () => latestOverflowActionsRef.current.captureScreenshot(),
+        },
+        {
+          id: "safe-area",
+          label: viewport.showSafeArea ? "隐藏安全区参考线" : "安全区参考线",
+          icon: "sliders",
+          testId: "preview-safe-area-toggle",
+          onSelect: () => latestOverflowActionsRef.current.toggleSafeArea(),
+        },
+      );
+    }
+    items.push({
+      id: "reload-preview",
+      label: "重新加载",
+      icon: "refresh",
+      testId: "preview-reload-button",
+      onSelect: () => latestOverflowActionsRef.current.reload(),
+    });
+    if (activePluginMatch && canPreview && externalPreviewUrl) {
+      items.push({
+        id: "open-external",
+        label: "新窗口打开",
+        icon: "external-link",
+        testId: "preview-open-new-tab",
+        onSelect: () => {
+          window.open(externalPreviewUrl, "_blank", "noopener,noreferrer");
+        },
+      });
+    }
+    for (const { plugin } of activeToolActions) {
+      const action = plugin.previewToolbarAction!;
+      items.push({
+        id: `plugin-${plugin.id}`,
+        label: action.label,
+        icon: action.icon,
+        testId: action.testId,
+        onSelect: () => {
+          const payload = action.buildPayload
+            ? action.buildPayload({ externalPreviewUrl })
+            : null;
+          latestOverflowActionsRef.current.openPluginDock(plugin.id, payload);
+        },
+      });
+    }
+    if (latestJob) {
+      items.push({
+        id: "open-latest-report",
+        label: "最新报告",
+        icon: "file-text",
+        testId: "preview-open-latest-report",
+        onSelect: () => latestOverflowActionsRef.current.openReport(latestJob.id),
+      });
+    }
+    onRegisterOverflowItems(items);
+    return () => onRegisterOverflowItems([]);
+  }, [
+    activePluginMatch,
+    activeToolActions,
+    canPreview,
+    capturingScreenshot,
+    dockOverflowDelegated,
+    externalPreviewUrl,
+    isCompactToolbar,
+    latestJob?.id,
+    onRegisterOverflowItems,
+    viewport.profileId,
+    viewport.showSafeArea,
+  ]);
+
   const overflowMenuPortal =
     overflowMenuOpen && typeof document !== "undefined"
       ? createPortal(
@@ -1097,43 +1238,78 @@ export function ProjectPreviewView({
               className="empty:hidden space-y-1 pb-1 mb-1 gs-hairline-b"
             />
 
-            {activePluginMatch && canPreview && (
+            {!showDockStreamControlsBtn && activePluginMatch && canPreview && (
+              <>
+                {isCompactToolbar && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="preview-viewport-flip"
+                    disabled={viewport.profileId === "responsive"}
+                    onClick={() => {
+                      setViewportTouched(true);
+                      setViewport((prev) => flipPreviewViewportOrientation(prev));
+                      setOverflowMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45 transition"
+                  >
+                    <StudioIcon name="smartphone" size="xs" tone="muted" />
+                    <span className="truncate">切换横竖屏</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="preview-screenshot-btn"
+                  disabled={capturingScreenshot}
+                  onClick={() => {
+                    setOverflowMenuOpen(false);
+                    void handleCaptureScreenshot();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-45 transition"
+                >
+                  <StudioIcon name="camera" size="xs" tone="muted" />
+                  <span className="truncate">截取当前画面</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  data-testid="preview-safe-area-toggle"
+                  aria-checked={Boolean(viewport.showSafeArea)}
+                  aria-pressed={Boolean(viewport.showSafeArea)}
+                  onClick={() => {
+                    setViewport((prev) => ({
+                      ...prev,
+                      showSafeArea: !prev.showSafeArea,
+                    }));
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <StudioIcon name="sliders" size="xs" tone="muted" />
+                    <span className="truncate">安全区参考线</span>
+                  </span>
+                  {viewport.showSafeArea && (
+                    <StudioIcon name="check" size="xs" tone="primary" />
+                  )}
+                </button>
+              </>
+            )}
+
+            {!showDockStreamControlsBtn && (
               <button
                 type="button"
-                role="menuitemcheckbox"
-                data-testid="preview-safe-area-toggle"
-                aria-checked={Boolean(viewport.showSafeArea)}
-                aria-pressed={Boolean(viewport.showSafeArea)}
-                onClick={() => {
-                  setViewport((prev) => ({
-                    ...prev,
-                    showSafeArea: !prev.showSafeArea,
-                  }));
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
+                role="menuitem"
+                data-testid="preview-reload-button"
+                onClick={handleReload}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
               >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <StudioIcon name="sliders" size="xs" tone="muted" />
-                  <span className="truncate">安全区参考线</span>
-                </span>
-                {viewport.showSafeArea && (
-                  <StudioIcon name="check" size="xs" tone="primary" />
-                )}
+                <StudioIcon name="refresh" size="xs" spin={loading} tone="muted" />
+                <span className="truncate">重新加载</span>
               </button>
             )}
 
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="preview-reload-button"
-              onClick={handleReload}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] transition"
-            >
-              <StudioIcon name="refresh" size="xs" spin={loading} tone="muted" />
-              <span className="truncate">重新加载</span>
-            </button>
-
-            {activePluginMatch && canPreview && externalPreviewUrl && (
+            {!showDockStreamControlsBtn && activePluginMatch && canPreview && externalPreviewUrl && (
               <a
                 href={externalPreviewUrl}
                 target="_blank"
@@ -1148,7 +1324,7 @@ export function ProjectPreviewView({
               </a>
             )}
 
-            {activeToolActions.map(({ plugin }) => {
+            {!showDockStreamControlsBtn && activeToolActions.map(({ plugin }) => {
               const action = plugin.previewToolbarAction!;
               return (
                 <button
@@ -1172,7 +1348,7 @@ export function ProjectPreviewView({
               );
             })}
 
-            {latestJob && (
+            {!showDockStreamControlsBtn && latestJob && (
               <button
                 type="button"
                 role="menuitem"
@@ -1287,36 +1463,23 @@ export function ProjectPreviewView({
                 }
               />
 
-              <IconActionButton
-                icon="smartphone"
-                label="切换横竖屏"
-                testId="preview-viewport-flip"
-                disabled={viewport.profileId === "responsive"}
-                tooltip={
-                  viewport.profileId === "responsive"
-                    ? "选择固定设备或自定义分辨率后可切换横竖屏"
-                    : "切换横竖屏"
-                }
-                onClick={() => {
-                  setViewportTouched(true);
-                  setViewport((prev) => flipPreviewViewportOrientation(prev));
-                }}
-              />
-              <IconActionButton
-                icon="camera"
-                label="截取当前画面"
-                tooltip="截取当前画面"
-                testId="preview-screenshot-btn"
-                disabled={capturingScreenshot}
-                onClick={() => void handleCaptureScreenshot()}
-              />
-              <IconActionButton
-                icon="retry"
-                label="重启预览"
-                tooltip="重启预览"
-                testId="preview-restart-btn"
-                onClick={handleReload}
-              />
+              {!isCompactToolbar && (
+                <IconActionButton
+                  icon="smartphone"
+                  label="切换横竖屏"
+                  testId="preview-viewport-flip"
+                  disabled={viewport.profileId === "responsive"}
+                  tooltip={
+                    viewport.profileId === "responsive"
+                      ? "选择固定设备或自定义分辨率后可切换横竖屏"
+                      : "切换横竖屏"
+                  }
+                  onClick={() => {
+                    setViewportTouched(true);
+                    setViewport((prev) => flipPreviewViewportOrientation(prev));
+                  }}
+                />
+              )}
             </>
           )}
 
@@ -1354,20 +1517,26 @@ export function ProjectPreviewView({
             />
           )}
 
-          <IconActionButton
-            ref={overflowTriggerRef}
-            icon="more-horizontal"
-            label="更多预览选项"
-            testId="preview-overflow-menu-trigger"
-            aria-haspopup="menu"
-            aria-expanded={overflowMenuOpen}
-            active={overflowMenuOpen}
-            onClick={() => {
-              setDeviceMenuOpen(false);
-              setOverflowMenuOpen((prev) => !prev);
-            }}
-          />
-          {variant === "page" ? <RightDockUtilityCluster showDivider /> : null}
+          {showLocalOverflowTrigger ? (
+            <IconActionButton
+              ref={overflowTriggerRef}
+              icon={showDockStreamControlsBtn ? "sliders" : "more-horizontal"}
+              label={showDockStreamControlsBtn ? "流控制选项" : "更多预览选项"}
+              testId="preview-overflow-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={overflowMenuOpen}
+              active={overflowMenuOpen}
+              onClick={() => {
+                setDeviceMenuOpen(false);
+                setOverflowMenuOpen((prev) => !prev);
+              }}
+            />
+          ) : null}
+          {variant === "page" ? (
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
+          ) : null}
         </div>
       </div>
 

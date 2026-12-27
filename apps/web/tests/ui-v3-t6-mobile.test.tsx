@@ -269,7 +269,7 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
-      "文档（报告 · Wiki）",
+      "文档",
       "团队与能力",
       "内置浏览器",
       "执行轨迹与队列",
@@ -426,7 +426,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(popSpy).toHaveBeenCalledTimes(2);
 
     // Refresh & overflow collapse (keeping stack)
-    await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-refresh"));
+    await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
+    const refreshMenu = await within(sheet).findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(within(refreshMenu).getByTestId("mobile-hyperlink-sheet-refresh"));
     expect(refreshSpy).toHaveBeenCalledTimes(1);
 
     await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
@@ -434,7 +436,7 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     await user.click(within(moreMenu).getByTestId("mobile-hyperlink-more-collapse"));
     expect(collapseSpy).toHaveBeenCalledTimes(1);
 
-    // Rerender at level 1/1 -> verify ↗ promotes & closes ONLY this tab, then × closes all
+    // Rerender at level 1/1 -> verify ↗ promotes & closes ONLY this tab, then close-all in More menu closes all
     popSpy.mockClear();
     rerender(
       <MobileHyperlinkSheet
@@ -449,10 +451,13 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
       />,
     );
     expect(screen.getByTestId("mobile-hyperlink-sheet-stack-pill")).toHaveTextContent("(1/1)");
-    // Verify 44x44 touch targets and no bare ↗ icon outside More menu
+    // Verify 44x44 touch targets and <=3 header triggers (back, stack-pill, more); refresh & close-all live inside More menu
+    const header = screen.getByTestId("mobile-hyperlink-sheet-header");
+    expect(within(header).getAllByRole("button").length).toBeLessThanOrEqual(3);
     expect(screen.getByTestId("mobile-hyperlink-sheet-back").className).toContain("!h-[44px]");
     expect(screen.getByTestId("mobile-hyperlink-sheet-more").className).toContain("!h-[44px]");
-    expect(screen.getByTestId("mobile-hyperlink-sheet-close-all").className).toContain("!h-[44px]");
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-refresh")).toBeNull();
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-close-all")).toBeNull();
     expect(screen.queryByTestId("mobile-hyperlink-sheet-open-main")).toBeNull();
     await user.click(screen.getByTestId("mobile-hyperlink-sheet-more"));
     const promoteMenu = await screen.findByTestId("mobile-hyperlink-sheet-more-menu");
@@ -460,7 +465,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(openInMainSpy).toHaveBeenCalledTimes(1);
     expect(popSpy).toHaveBeenCalledWith("t-1");
 
-    await user.click(screen.getByTestId("mobile-hyperlink-sheet-close-all"));
+    await user.click(screen.getByTestId("mobile-hyperlink-sheet-more"));
+    const closeMenu = await screen.findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(within(closeMenu).getByTestId("mobile-hyperlink-more-close-all"));
     expect(closeAllSpy).toHaveBeenCalledTimes(1);
 
     rerender(

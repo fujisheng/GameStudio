@@ -870,19 +870,17 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
 
-    // 3+1 rail & Docs Col 2 keep labels clean with zero permanent numeric badges
-    await user.click(screen.getByTestId("rail-nav-docs"));
+    // 3+1 rail & pure Docs Col 2 keep labels clean with zero permanent numeric badges and no reports row
+    const docsNavBtn = screen.getByTestId("rail-nav-docs");
+    expect(docsNavBtn.getAttribute("title")).toMatch(/^文档(\s|\(|$)/);
+    expect(docsNavBtn.getAttribute("title")).not.toContain("报告 · Wiki");
+    await user.click(docsNavBtn);
     await screen.findByTestId("col2-docs-panel");
-    const tabExpectations: Array<{ testId: string; exactLabel: string; mode: string }> = [
-      { testId: "project-view-tab-reports", exactLabel: "任务报告", mode: "reports" },
-      { testId: "project-view-tab-kb", exactLabel: "Wiki 文档", mode: "knowledge" },
-    ];
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
-    for (const item of tabExpectations) {
-      const btn = within(sidebar).getByTestId(item.testId);
-      expect(btn).toBeInTheDocument();
-      expect(btn).not.toHaveTextContent(/\d+/);
-    }
+    expect(within(sidebar).queryByTestId("project-view-tab-reports")).toBeNull();
+    const kbBtn = within(sidebar).getByTestId("project-view-tab-kb");
+    expect(kbBtn).toBeInTheDocument();
+    expect(kbBtn).not.toHaveTextContent(/\d+/);
     await user.click(within(sidebar).getByTestId("project-view-tab-team"));
     expect(await within(sidebar).findByTestId("project-view-tab-skills")).toBeInTheDocument();
   });
@@ -951,15 +949,16 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("project-view-tab-board")).toBeInTheDocument();
     });
 
-    // Visiting board -> docs reports -> docs wiki -> comm supervisor keeps zero leftover error/numeric badges
+    // Visiting board (clears overview + reports) -> pure docs wiki -> comm supervisor keeps zero leftover error/numeric badges
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
-    await user.click(await within(sidebar).findByTestId("project-view-tab-reports"));
-    await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
+    expect(within(sidebar).queryByTestId("project-view-tab-reports")).toBeNull();
+    await user.click(await within(sidebar).findByTestId("project-view-tab-kb"));
     await user.click(within(sidebar).getByTestId("rail-nav-comm"));
     await user.click(await within(sidebar).findByTestId("v1-nav-supervisor"));
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));
     expect(within(sidebar).queryByTestId("project-view-unread-overview")).toBeNull();
+    expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
   });
 
   it("shows unread indicator for newly added project skill and clears after visiting 项目能力", async () => {
@@ -1021,8 +1020,10 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "true");
     });
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
+    // Clicking rail-nav-docs opens pure Wiki directly and immediately clears knowledge unread
     await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
     });
 
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));

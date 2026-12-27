@@ -326,9 +326,15 @@ describe("UI v3 P6-A right-dock host & panes", () => {
     );
 
     expect(screen.getByTestId("image-viewer-thumbs")).toBeTruthy();
-    const sendBtn = screen.getByTestId("image-viewer-send-to-chat");
-    fireEvent.click(sendBtn);
-    expect(onSendToChat).toHaveBeenCalledTimes(1);
+    const floatingBar = screen.getByTestId("image-viewer-floating-bar");
+    expect(floatingBar.className).toContain("hidden");
+    expect(floatingBar.className).toContain("sm:flex");
+    expect(floatingBar.querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByTestId("image-viewer-zoom-out")).toBeTruthy();
+    expect(screen.getByTestId("image-viewer-zoom-level")).toBeTruthy();
+    expect(screen.getByTestId("image-viewer-zoom-in")).toBeTruthy();
+    expect(screen.getByTestId("image-viewer-backdrop-toggle")).toBeTruthy();
+    expect(screen.queryByTestId("image-viewer-send-to-chat")).toBeNull();
     fireEvent.click(screen.getByTestId("image-viewer-thumb-1"));
     expect(updateTab).toHaveBeenCalled();
   });

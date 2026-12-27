@@ -17,7 +17,6 @@ import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { CommMemberPrefs, CommSelection } from "../../../lib/v3/workspace-state";
-import { MemberAvatar } from "../../MemberAvatar";
 import { AddMemberModal } from "../../team/AddMemberModal";
 import { StudioIcon } from "../../icons";
 import { CountBadge } from "../../ui/Badge";
@@ -111,10 +110,6 @@ export function MobileCommPage({
       }));
     }
   };
-
-  useEffect(() => {
-    onDetailChange?.(inDetail);
-  }, [inDetail, onDetailChange]);
 
   const commSelectionKey =
     commSelection.kind === "group"
@@ -314,6 +309,31 @@ export function MobileCommPage({
       ? enabledMembers.find((m) => m.memberId === commSelection.memberId) ?? null
       : null;
 
+  const isShowingDetail = Boolean(inDetail && (activeGroup || activeMember));
+
+  useEffect(() => {
+    onDetailChange?.(isShowingDetail);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("gs:mobile-comm-detail-change", {
+          detail: { inDetail: isShowingDetail },
+        }),
+      );
+    }
+  }, [isShowingDetail, onDetailChange]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("gs:mobile-comm-detail-change", {
+            detail: { inDetail: false },
+          }),
+        );
+      }
+    };
+  }, []);
+
   // Detail screen for active Group or 1v1 Member conversation
   if (inDetail && activeGroup) {
     return (
@@ -321,31 +341,14 @@ export function MobileCommPage({
         data-testid="mobile-comm-page"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
-        <div
-          data-testid="mobile-comm-detail-header"
-          className="gs-mob-sheet-head"
-        >
-          <button
-            type="button"
-            data-testid="mobile-comm-detail-back"
-            onClick={() => setInDetail(false)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-          >
-            <StudioIcon name="arrow-left" size="sm" />
-            <span>返回群聊</span>
-          </button>
-          <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-            # {activeGroup.title || "未命名群聊"}
-          </span>
-          <span className="w-12 shrink-0" aria-hidden="true" />
-        </div>
-
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazyGroupChatView
               projectId={projectId}
               thread={activeGroup}
               members={enabledMembers}
+              onBack={() => setInDetail(false)}
+              backLabel="返回群聊"
               onThreadUpdated={(updated) =>
                 onThreadsChange((prev) =>
                   prev.map((t) => (t.id === updated.id ? updated : t)),
@@ -370,42 +373,6 @@ export function MobileCommPage({
         data-testid="mobile-comm-page"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
-        <div
-          data-testid="mobile-comm-detail-header"
-          className="gs-mob-sheet-head"
-        >
-          <button
-            type="button"
-            data-testid="mobile-comm-detail-back"
-            onClick={() => setInDetail(false)}
-            className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-          >
-            <StudioIcon name="arrow-left" size="sm" />
-            <span>返回成员</span>
-          </button>
-          <div className="flex min-w-0 items-center gap-1.5">
-            <MemberAvatar
-              kind={activeMember.kind}
-              avatar={activeMember.avatar}
-              displayName={activeMember.displayName}
-              size="sm"
-            />
-            <span className="truncate text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-              {activeMember.displayName}
-            </span>
-          </div>
-          <button
-            type="button"
-            data-testid="mobile-comm-detail-profile-btn"
-            aria-label="查看成员资料"
-            title="查看成员资料"
-            onClick={() => handleOpenMemberProfile(activeMember, "profile")}
-            className="gs-mob-icon-btn"
-          >
-            <StudioIcon name="user" size="sm" strokeWidth={1.6} />
-          </button>
-        </div>
-
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazyMemberChatView
@@ -415,6 +382,8 @@ export function MobileCommPage({
               activeThreadId={
                 commSelection.kind === "member" ? commSelection.threadId : undefined
               }
+              onBack={() => setInDetail(false)}
+              backLabel="返回成员"
               onSelectSession={(threadId) =>
                 setCommSelection({
                   kind: "member",

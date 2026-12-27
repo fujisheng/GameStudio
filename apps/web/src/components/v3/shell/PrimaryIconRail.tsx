@@ -341,9 +341,10 @@ export function PrimaryIconRail({
       } else if (domain === "comm" && sidebarProjectId) {
         studio.openProjectView(sidebarProjectId, "comm", { navigationMode: "peer" });
       } else if (domain === "work" && sidebarProjectId) {
+        studio.markProjectSubviewSeen?.(sidebarProjectId, "reports");
         studio.openProjectView(sidebarProjectId, "overview", { navigationMode: "peer" });
       } else if (domain === "docs" && sidebarProjectId) {
-        studio.openProjectView(sidebarProjectId, "reports", { navigationMode: "peer" });
+        studio.openProjectView(sidebarProjectId, "knowledge", { navigationMode: "peer" });
       } else if (domain === "team" && sidebarProjectId) {
         studio.openProjectView(sidebarProjectId, "team", { navigationMode: "peer" });
       } else if (domain === "preview" && sidebarProjectId) {
@@ -429,16 +430,26 @@ export function PrimaryIconRail({
   };
 
   const workUnread = Boolean(
-    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "overview"),
+    sidebarProjectId &&
+      (studio?.isProjectSubviewUnread?.(sidebarProjectId, "overview") ||
+        studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports")),
   );
   const docsUnread = Boolean(
-    sidebarProjectId &&
-      (studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports") ||
-        studio?.isProjectSubviewUnread?.(sidebarProjectId, "knowledge")),
+    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "knowledge"),
   );
   const teamUnread = Boolean(
     sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "skills"),
   );
+
+  useEffect(() => {
+    if (
+      activeDomain === "work" &&
+      sidebarProjectId &&
+      studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports")
+    ) {
+      studio.markProjectSubviewSeen?.(sidebarProjectId, "reports");
+    }
+  }, [activeDomain, sidebarProjectId, studio]);
 
   const coreDomains: CoreDomainItemSpec[] = [
     {
@@ -475,7 +486,7 @@ export function PrimaryIconRail({
     {
       domain: "docs",
       label: "文档",
-      tooltip: "文档（报告 · Wiki）",
+      tooltip: "文档",
       shortcutKey: "4",
       icon: "book-open",
       testId: "rail-nav-docs",

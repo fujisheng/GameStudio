@@ -150,6 +150,7 @@ export function TaskReportRightDockPane({
         openTaskReport(taskId, projectId ?? undefined, {
           navigationMode: "drill",
           target: "center",
+          workItemId: structuredReport?.workItemId ?? undefined,
         });
         closeTab();
       },

@@ -373,6 +373,13 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     fireEvent.click(within(col2).getByTestId("col2-inbox-item-gate:gt-particle"));
     const detail = await screen.findByTestId("inbox-detail-canvas");
     expect(detail).toHaveAttribute("data-selected-item-id", "gate:gt-particle");
+    // C3-#9 & C3-#40: RightDockUtilityCluster is hidden on mobile (<lg) and duplicate inbox-more-trigger is removed
+    expect(within(detail).queryByTestId("inbox-more-trigger")).toBeNull();
+    const detailUtility = within(detail).queryByTestId("right-dock-utility-cluster");
+    if (detailUtility?.parentElement) {
+      expect(detailUtility.parentElement.className).toContain("hidden");
+      expect(detailUtility.parentElement.className).toContain("lg:inline-flex");
+    }
     expect(within(detail).getByTestId("inbox-detail-action-primary")).toHaveTextContent("批准");
     expect(within(detail).getByTestId("inbox-detail-action-secondary")).toHaveTextContent("驳回");
     expect(within(detail).getByTestId("inbox-detail-snooze-btn")).toHaveTextContent("稍后");
@@ -388,9 +395,13 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     fireEvent.click(screen.getByTestId("inbox-undo-button"));
     expect(screen.getByTestId("probe-badge")).toHaveTextContent("2");
 
-    // Quick [Check] approve -> commits after 2.5s
+    // Quick [Check] approve on selected item -> advances selection to remaining item (W4b-4) and commits after 2.5s
     fireEvent.click(within(col2).getByTestId("col2-inbox-quick-approve-gate:gt-particle"));
     expect(screen.getByTestId("probe-badge")).toHaveTextContent("1");
+    expect(screen.getByTestId("inbox-detail-canvas")).toHaveAttribute(
+      "data-selected-item-id",
+      "org_proposal:prop-gs",
+    );
     expect(respondA).not.toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(INBOX_UNDO_WINDOW_MS + 100);

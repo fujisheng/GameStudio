@@ -266,7 +266,6 @@ export function AppShell() {
     projectViewMode,
     setProjectViewMode,
     knowledgeMobilePane,
-    reportsMobilePane,
     capabilitiesMobilePane,
     exitMobileSubPane,
     focusedWorkerSessionJobId,
@@ -354,6 +353,7 @@ export function AppShell() {
   const [mobileMeOpen, setMobileMeOpen] = useState(false);
   const [mobileStudioPagesOpen, setMobileStudioPagesOpen] = useState(false);
   const [mobileExitHintVisible, setMobileExitHintVisible] = useState(false);
+  const [mobileCommInDetail, setMobileCommInDetail] = useState(false);
   const lastRootBackAtRef = useRef<number>(0);
   const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mobileEdgeTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -546,11 +546,9 @@ export function AppShell() {
     activeTab === "chat"
       ? projectViewMode === "knowledge"
         ? knowledgeMobilePane
-        : projectViewMode === "reports"
-          ? reportsMobilePane
-          : projectViewMode === "skills"
-            ? capabilitiesMobilePane
-            : "list"
+        : projectViewMode === "skills"
+          ? capabilitiesMobilePane
+          : "list"
       : activeTab === "capabilities"
         ? capabilitiesMobilePane
         : "list";
@@ -1064,7 +1062,7 @@ export function AppShell() {
         if (focusedWorkerSessionJobId) {
           return <ProjectDispatcherChatView />;
         }
-        if (projectViewMode === "overview" || projectViewMode === "board") {
+        if (projectViewMode === "overview" || projectViewMode === "board" || projectViewMode === "reports") {
           return <ProjectBoardHome />;
         }
         if (projectViewMode === "comm" || projectViewMode === "chat") {
@@ -1404,13 +1402,40 @@ export function AppShell() {
       activeMobileSubPane !== "reader" &&
       effectiveProject,
   );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onCommDetailChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ inDetail?: boolean }>).detail;
+      setMobileCommInDetail(Boolean(detail?.inDetail));
+    };
+    window.addEventListener("gs:mobile-comm-detail-change", onCommDetailChange);
+    return () => {
+      window.removeEventListener("gs:mobile-comm-detail-change", onCommDetailChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!(activeTab === "chat" && (projectViewMode === "comm" || projectViewMode === "chat"))) {
+      setMobileCommInDetail(false);
+    }
+  }, [activeTab, projectViewMode]);
+
   const hideMobileShellHeaderForReportReader = Boolean(
     isMobileViewport &&
       !mobileMeOpen &&
       !mobileStudioPagesOpen &&
       activeTab === "chat" &&
-      ((projectViewMode === "reports" && reportsMobilePane === "reader") ||
-        (projectViewMode === "knowledge" && knowledgeMobilePane === "reader")) &&
+      projectViewMode === "knowledge" &&
+      knowledgeMobilePane === "reader" &&
+      !inWorkerLiveSession,
+  );
+  const hideMobileShellHeaderForCommDetail = Boolean(
+    isMobileViewport &&
+      !mobileMeOpen &&
+      !mobileStudioPagesOpen &&
+      activeTab === "chat" &&
+      (projectViewMode === "comm" || projectViewMode === "chat") &&
+      mobileCommInDetail &&
       !inWorkerLiveSession,
   );
   const mobileMode: "board" | "comm" =
@@ -1625,7 +1650,7 @@ export function AppShell() {
         {isMobileViewport ? (
         <>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {!hideMobileShellHeaderForReportReader && (
+          {!hideMobileShellHeaderForReportReader && !hideMobileShellHeaderForCommDetail && (
           <MobileShellHeader
             projectHeaderProps={
               showMobileProjectHeader && effectiveProject
@@ -1646,7 +1671,10 @@ export function AppShell() {
                       if (executionDrawerOpen) closeExecutionDrawer();
                       setMobileDrawerOpen(true);
                     },
-                    onCreateWorkItem: () => requestBoardCreateWorkItem(effectiveProject.id),
+                    onCreateWorkItem:
+                      mobileMode === "board"
+                        ? () => requestBoardCreateWorkItem(effectiveProject.id)
+                        : undefined,
                     onToggleInspector: () =>
                       toggleExecutionDrawer(undefined, "project"),
                     mobileDrawerOpen,

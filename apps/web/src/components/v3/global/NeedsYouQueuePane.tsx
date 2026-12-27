@@ -1,6 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { NeedsYouQueuePanePayload, RightDockPaneRenderContext } from "../../../lib/right-dock";
-import type { NeedsYouItem } from "../../../lib/v3/needs-you";
+import {
+  usePendingHiddenInboxIds,
+  useSnoozedInboxIds,
+} from "../../../lib/v3/inbox-sections";
+import {
+  filterVisibleNeedsYouItems,
+  type NeedsYouItem,
+} from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { PresetAvatar } from "../avatar/PresetAvatar";
 import { Button } from "../../ui/Button";
@@ -31,18 +38,31 @@ const SOURCE_LABELS: Record<NeedsYouItem["source"], string> = {
 export function NeedsYouQueuePane({
   tab,
   openPane,
+  closeTab,
 }: Partial<RightDockPaneRenderContext<NeedsYouQueuePanePayload>>) {
   const v3 = useOptionalWorkspaceV3();
   const toast = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [freeTextById, setFreeTextById] = useState<Record<string, string>>({});
+  const snoozedIds = useSnoozedInboxIds();
+  const pendingHiddenIds = usePendingHiddenInboxIds();
 
-  const items = v3?.needsYouItems ?? [];
+  const items = useMemo(
+    () =>
+      filterVisibleNeedsYouItems(
+        v3?.visibleNeedsYouItems ?? v3?.needsYouItems ?? [],
+        { snoozedIds, pendingHiddenIds },
+      ),
+    [pendingHiddenIds, snoozedIds, v3?.needsYouItems, v3?.visibleNeedsYouItems],
+  );
 
   useRegisterRightDockShell(tab?.id, {
     openInMain: {
       label: "在收件箱打开全部待办",
-      onClick: () => dispatchRightDockOpenMain({ target: "triage" }),
+      onClick: () => {
+        dispatchRightDockOpenMain({ target: "triage" });
+        closeTab?.();
+      },
     },
     onRefresh: v3
       ? () => void Promise.allSettled([v3.refreshOverview(), v3.refreshOrgInbox()])
@@ -58,6 +78,15 @@ export function NeedsYouQueuePane({
         fromRightDock: true,
         title: item.title,
         payload: { projectId: item.projectId, itemId: item.rawEntityId },
+      });
+      return;
+    }
+    if (item.source === "blocker" && item.taskId) {
+      openPane({
+        kind: "dag_task",
+        fromRightDock: true,
+        title: item.title,
+        payload: { projectId: item.projectId, taskId: item.taskId },
       });
       return;
     }

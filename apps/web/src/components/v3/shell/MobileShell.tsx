@@ -38,7 +38,7 @@ function resolveMobileViewLabel(headerProps: MobileAppHeaderProps): string | nul
       case "chat":
         return "会话";
       case "reports":
-        return "任务报告";
+        return "工作";
       case "knowledge":
         return "Wiki";
       case "team":
@@ -126,12 +126,10 @@ export function MobileShellHeader({
   const isBoardView =
     headerProps.activeTab === "chat" &&
     (headerProps.projectViewMode === "overview" ||
-      headerProps.projectViewMode === "board");
-  const isCommOrTeamView =
-    headerProps.activeTab === "chat" &&
-    (headerProps.projectViewMode === "comm" ||
-      headerProps.projectViewMode === "chat" ||
-      headerProps.projectViewMode === "team");
+      headerProps.projectViewMode === "board" ||
+      headerProps.projectViewMode === "reports");
+  const isTeamView =
+    headerProps.activeTab === "chat" && headerProps.projectViewMode === "team";
   const isGlobalOverviewView =
     headerProps.activeTab === "global_board" ||
     headerProps.activeTab === "global_home";
@@ -144,7 +142,7 @@ export function MobileShellHeader({
     if (isBoardView && activeProject) {
       onCreateWorkItem = () => requestBoardCreateWorkItem(activeProject.id);
       createActionLabel = "新建任务";
-    } else if (isCommOrTeamView && headerProps.onOpenAddMember) {
+    } else if (isTeamView && headerProps.onOpenAddMember) {
       onCreateWorkItem = headerProps.onOpenAddMember;
       createActionLabel = "添加成员";
     } else if (isGlobalOverviewView && studio?.openCreateProjectModal) {
@@ -251,8 +249,7 @@ export function MobileShellOverlays({
     }
     if (
       drawerProps.activeTab === "chat" &&
-      (drawerProps.projectViewMode === "reports" ||
-        drawerProps.projectViewMode === "knowledge" ||
+      (drawerProps.projectViewMode === "knowledge" ||
         drawerProps.projectViewMode === "team" ||
         drawerProps.projectViewMode === "skills")
     ) {
