@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill, User } from "@gamestudio/protocol";
-import { ComposerModeSwitch } from "../src/components/composer/ComposerModeSwitch";
 import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import type {
@@ -691,142 +690,11 @@ describe("总控对话输入框极简改造（TDD）", () => {
     });
   });
 
-  describe("4. ComposerModeSwitch 纯符号开关与轻量微提示组件契约", () => {
-    it("单颗按钮仅以符号切换 auto/explore，按钮自身不包含任何可见文本", async () => {
-      const onChange = vi.fn();
-      const user = userEvent.setup();
-
-      const { rerender } = render(
-        <ComposerModeSwitch mode="auto" onChange={onChange} />,
-      );
-
-      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
-      expect(toggle).toHaveAttribute("role", "switch");
-      expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(toggle.textContent?.trim()).toBe("");
-      expect(toggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
-
-      await user.click(toggle);
-      expect(onChange).toHaveBeenCalledTimes(1);
-      expect(onChange).toHaveBeenCalledWith("explore");
-
-      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
-      expect(toggle).toHaveAttribute("aria-checked", "true");
-      expect(toggle.textContent?.trim()).toBe("");
-      expect(toggle.querySelector('svg[data-studio-icon="lightbulb"]')).not.toBeNull();
-
-      await user.click(toggle);
-      expect(onChange).toHaveBeenCalledTimes(2);
-      expect(onChange).toHaveBeenCalledWith("auto");
-    });
-
-    it("初始挂载不显示提示，仅在模式切换时弹出微提示并在超时后自动隐藏（连点重置计时器）", () => {
-      vi.useFakeTimers();
-      try {
-        const onChange = vi.fn();
-        const { rerender } = render(
-          <ComposerModeSwitch mode="auto" hintDurationMs={1200} onChange={onChange} />,
-        );
-
-        expect(screen.queryByTestId("dispatch-chat-mode-hint")).toBeNull();
-
-        // 外部 prop 变化至 explore -> 立即弹出「探索」微提示
-        rerender(
-          <ComposerModeSwitch mode="explore" hintDurationMs={1200} onChange={onChange} />,
-        );
-        const hint1 = screen.getByTestId("dispatch-chat-mode-hint");
-        expect(hint1).toHaveAttribute("data-mode", "explore");
-        expect(hint1).toHaveTextContent("探索");
-
-        // 800ms 时仍可见，此时切回 auto 应刷新计时器
-        act(() => {
-          vi.advanceTimersByTime(800);
-        });
-        expect(screen.getByTestId("dispatch-chat-mode-hint")).toBeInTheDocument();
-
-        rerender(
-          <ComposerModeSwitch mode="auto" hintDurationMs={1200} onChange={onChange} />,
-        );
-        const hint2 = screen.getByTestId("dispatch-chat-mode-hint");
-        expect(hint2).toHaveAttribute("data-mode", "auto");
-        expect(hint2).toHaveTextContent("自动");
-
-        // 再过 800ms（累计自上次切换 800ms < 1200ms）依然保留
-        act(() => {
-          vi.advanceTimersByTime(800);
-        });
-        expect(screen.getByTestId("dispatch-chat-mode-hint")).toHaveTextContent("自动");
-
-        // 满 1200ms 后自动消失
-        act(() => {
-          vi.advanceTimersByTime(450);
-        });
-        expect(screen.queryByTestId("dispatch-chat-mode-hint")).toBeNull();
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("disabled=true 时点击与方向键均不触发切换并标示 data-disabled", async () => {
-      const onChange = vi.fn();
-      const user = userEvent.setup();
-
-      render(<ComposerModeSwitch mode="auto" disabled onChange={onChange} />);
-
-      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
-      expect(toggle).toHaveAttribute("data-disabled", "true");
-      expect(toggle).toBeDisabled();
-
-      await user.click(toggle);
-      fireEvent.keyDown(toggle, { key: "ArrowRight" });
-      fireEvent.keyDown(toggle, { key: "End" });
-      expect(onChange).not.toHaveBeenCalled();
-    });
-
-    it("支持 ArrowLeft / ArrowRight / Home / End 键盘语义且同态按键不触发冗余回调", () => {
-      const onChange = vi.fn();
-      const { rerender } = render(
-        <ComposerModeSwitch mode="auto" onChange={onChange} />,
-      );
-
-      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
-      toggle.focus();
-      expect(document.activeElement).toBe(toggle);
-
-      // 已在 auto 态按 ArrowLeft/Home 不触发冗余回调
-      fireEvent.keyDown(toggle, { key: "ArrowLeft" });
-      fireEvent.keyDown(toggle, { key: "Home" });
-      expect(onChange).not.toHaveBeenCalled();
-
-      fireEvent.keyDown(toggle, { key: "ArrowRight" });
-      expect(onChange).toHaveBeenNthCalledWith(1, "explore");
-
-      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
-      // 已在 explore 态按 ArrowRight/End 不触发冗余回调
-      fireEvent.keyDown(toggle, { key: "ArrowRight" });
-      fireEvent.keyDown(toggle, { key: "End" });
-      expect(onChange).toHaveBeenCalledTimes(1);
-
-      fireEvent.keyDown(toggle, { key: "ArrowLeft" });
-      expect(onChange).toHaveBeenNthCalledWith(2, "auto");
-
-      rerender(<ComposerModeSwitch mode="auto" onChange={onChange} />);
-      fireEvent.keyDown(toggle, { key: "End" });
-      expect(onChange).toHaveBeenNthCalledWith(3, "explore");
-
-      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
-      fireEvent.keyDown(toggle, { key: "Home" });
-      expect(onChange).toHaveBeenNthCalledWith(4, "auto");
-    });
-
-    it("CSS 与组件源码契约：使用 --gs-* 变量实现符号开关与输入框双态边缘特效，无旧分段类名或硬编码色值", () => {
+  describe("4. Composer 模式 CSS 与双态边缘特效契约", () => {
+    it("CSS 源码契约：使用 --gs-* 变量实现符号开关与输入框双态边缘特效，无旧分段类名或硬编码色值", () => {
       const webRoot = path.resolve(__dirname, "..");
       const indexCss = fs.readFileSync(path.join(webRoot, "src/index.css"), "utf8");
       const mobileCss = fs.readFileSync(path.join(webRoot, "src/styles/mobile-app.css"), "utf8");
-      const switchSource = fs.readFileSync(
-        path.join(webRoot, "src/components/composer/ComposerModeSwitch.tsx"),
-        "utf8",
-      );
 
       expect(indexCss).toContain(".gs-composer-mode-btn");
       expect(indexCss).toContain(".gs-composer-mode-glyph");
@@ -858,9 +726,6 @@ describe("总控对话输入框极简改造（TDD）", () => {
       expect(modeCssSlice).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
 
       expect(mobileCss).toContain(':not([data-composer-mode="explore"])');
-      expect(switchSource).not.toContain("gs-badge-warning");
-      expect(switchSource).not.toContain("gs-callout-warning");
-      expect(switchSource).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     });
 
     it("探索模式契约：采用克制实色边框与清晰聚焦环，无流光 sheen、无 backdrop-filter、无 overflow 裁切、无硬编码色值且遵循减动效", () => {

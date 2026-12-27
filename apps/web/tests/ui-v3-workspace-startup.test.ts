@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MOBILE_HOME_MIGRATION_KEY } from "../src/lib/mobile-navigation";
 import {
+  ALL_PROJECTS_SCOPE_KEY,
   GLOBAL_FILTER_KEY,
   STARTUP_PREF_KEY,
   boardLastSubviewStorageKey,
@@ -10,6 +11,7 @@ import {
   deriveWorkspaceMode,
   normalizeLegacyProjectViewMode,
   parseStartupDeepLink,
+  readAllProjectsScope,
   readBoardLastSubview,
   readBoardView,
   readCommPrefs,
@@ -17,6 +19,7 @@ import {
   readGlobalFilter,
   readStartupPreference,
   resolveStartupLocation,
+  writeAllProjectsScope,
   writeBoardLastSubview,
   writeBoardView,
   writeCommPrefs,
@@ -290,5 +293,18 @@ describe("UI v3 workspace startup resolution", () => {
       reportId: "tkt-9",
       planId: null,
     });
+  });
+
+  it("persists isAllProjectsScope safely with default false", () => {
+    expect(ALL_PROJECTS_SCOPE_KEY).toBe("gamestudio_v8_all_projects_scope");
+    expect(readAllProjectsScope()).toBe(false);
+    writeAllProjectsScope(true);
+    expect(readAllProjectsScope()).toBe(true);
+    window.localStorage.setItem(ALL_PROJECTS_SCOPE_KEY, "1");
+    expect(readAllProjectsScope()).toBe(true);
+    writeAllProjectsScope(false);
+    expect(readAllProjectsScope()).toBe(false);
+    window.localStorage.setItem(ALL_PROJECTS_SCOPE_KEY, "invalid");
+    expect(readAllProjectsScope()).toBe(false);
   });
 });

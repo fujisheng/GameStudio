@@ -556,7 +556,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       path.resolve(__dirname, "../src/components/AppShell.tsx"),
       "utf8",
     );
-    expect(appShellSrc).toContain('if (projectViewMode === "overview" || projectViewMode === "board")');
+    expect(appShellSrc).toContain('if (projectViewMode === "overview" || projectViewMode === "board" || projectViewMode === "reports")');
 
     mockBoardState.boardView = "overview";
     renderBoardHome({ projectViewMode: "board" });

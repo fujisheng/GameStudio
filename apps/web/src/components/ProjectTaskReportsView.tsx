@@ -102,13 +102,6 @@ import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import {
   bumpDocsDataVersion,
-  resetDocsReportFilters,
-  setDocsReportSortBy,
-  setDocsReportSourceFilter,
-  setDocsReportStatusFilter,
-  setDocsReportTypeFilter,
-  setDocsSearchQuery,
-  syncDocsReportTargetFromCol3,
   useDocsCol2State,
 } from "../lib/v3/docs-col2-store";
 import { Button } from "./ui/Button";
@@ -320,35 +313,12 @@ export function ProjectTaskReportsView({
 
   const docsState = useDocsCol2State(projectId);
   const isLgDesktop = useIsLgDesktop();
-  const statusFilter: StatusFilterKey = docsState.reportStatusFilter;
-  const sourceFilter: SourceFilterKey = docsState.reportSourceFilter;
-  const reportTypeFilter: ReportTypeFilterKey = docsState.reportTypeFilter;
-  const sortBy: ReportsSortKey = docsState.reportSortBy;
-  const query = docsState.searchQuery;
-  const setStatusFilter = useCallback(
-    (next: StatusFilterKey) => setDocsReportStatusFilter(projectId, next),
-    [projectId],
-  );
-  const setSourceFilter = useCallback(
-    (next: SourceFilterKey) => setDocsReportSourceFilter(projectId, next),
-    [projectId],
-  );
-  const setReportTypeFilter = useCallback(
-    (next: ReportTypeFilterKey) => setDocsReportTypeFilter(projectId, next),
-    [projectId],
-  );
-  const setSortBy = useCallback(
-    (next: ReportsSortKey | ((cur: ReportsSortKey) => ReportsSortKey)) => {
-      const resolved =
-        typeof next === "function" ? next(docsState.reportSortBy) : next;
-      setDocsReportSortBy(projectId, resolved);
-    },
-    [docsState.reportSortBy, projectId],
-  );
-  const setQuery = useCallback(
-    (next: string) => setDocsSearchQuery(projectId, next),
-    [projectId],
-  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
+  const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>("all");
+  const [reportTypeFilter, setReportTypeFilter] =
+    useState<ReportTypeFilterKey>("all");
+  const [sortBy, setSortBy] = useState<ReportsSortKey>("updated_desc");
+  const [query, setQuery] = useState<string>("");
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -381,11 +351,8 @@ export function ProjectTaskReportsView({
       ? { kind: "creative_plan", planId: selectedCreativePlanId }
       : selectedTaskReportId
         ? { kind: "task", taskId: selectedTaskReportId }
-        : docsState.reportsSelectionNonce > 0
-          ? docsState.reportsTarget
-          : { kind: "rollup" },
+        : { kind: "rollup" },
   );
-  const lastHandledCol2SelectionNonceRef = useRef(docsState.reportsSelectionNonce);
   const lastSeenDataVersionRef = useRef(docsState.dataVersion);
   const [creativePlans, setCreativePlans] = useState<ExplorePlan[]>([]);
   const [expandedTicketsByPlanId, setExpandedTicketsByPlanId] = useState<
@@ -616,16 +583,18 @@ export function ProjectTaskReportsView({
       clearSelection();
       closeContextMenu();
       setDiffManifest(null);
-      lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
+      setStatusFilter("all");
+      setSourceFilter("all");
+      setReportTypeFilter("all");
+      setSortBy("updated_desc");
+      setQuery("");
       lastSeenDataVersionRef.current = docsState.dataVersion;
       setTarget(
         selectedCreativePlanId
           ? { kind: "creative_plan", planId: selectedCreativePlanId }
           : selectedTaskReportId
             ? { kind: "task", taskId: selectedTaskReportId }
-            : docsState.reportsSelectionNonce > 0
-              ? docsState.reportsTarget
-              : { kind: "rollup" },
+            : { kind: "rollup" },
       );
       if (!selectedTaskReportId && !selectedCreativePlanId) {
         setMobilePane("list");
@@ -636,8 +605,6 @@ export function ProjectTaskReportsView({
     selectedTaskReportId,
     selectedCreativePlanId,
     setMobilePane,
-    docsState.reportsSelectionNonce,
-    docsState.reportsTarget,
     docsState.dataVersion,
   ]);
 
@@ -752,7 +719,7 @@ export function ProjectTaskReportsView({
     return counts;
   }, [reports]);
 
-  // Refresh creative plans & reports when Col 2 / Wiki triggers a data change
+  // Refresh creative plans & reports when Wiki triggers a data change
   useEffect(() => {
     if (docsState.dataVersion === lastSeenDataVersionRef.current) {
       return;
@@ -761,51 +728,6 @@ export function ProjectTaskReportsView({
     getReportsRefresher().trigger();
     getCountsRefresher().trigger();
   }, [docsState.dataVersion, getReportsRefresher, getCountsRefresher]);
-
-  // Sync Col 3 target changes back to Col 2 store (without bumping selection nonce)
-  useEffect(() => {
-    syncDocsReportTargetFromCol3(projectId, target);
-  }, [projectId, target]);
-
-  // Apply explicit selections initiated from Col 2 DocsCol2Panel
-  useEffect(() => {
-    if (
-      docsState.reportsSelectionNonce ===
-      lastHandledCol2SelectionNonceRef.current
-    ) {
-      return;
-    }
-    lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
-    const nextTarget = docsState.reportsTarget;
-    if (nextTarget.kind === "task") {
-      const matched = dataRef.current?.reports.find(
-        (r) => r.taskId === nextTarget.taskId,
-      );
-      if (matched) {
-        markCompletedJobSeen?.(projectId, {
-          id: matched.taskId,
-          status: matched.status,
-          finishedAt: matched.finishedAt,
-          updatedAt: matched.updatedAt,
-        });
-      }
-    }
-    setTarget(nextTarget);
-    setEditing(false);
-    setMobileMetaExpanded(false);
-    setPreviewArtifactPath(null);
-    setAnnotatingArtifactPath(null);
-    setDrawerFocusAnnotationId(null);
-    clearSelection();
-    closeContextMenu();
-  }, [
-    clearSelection,
-    closeContextMenu,
-    docsState.reportsSelectionNonce,
-    docsState.reportsTarget,
-    markCompletedJobSeen,
-    projectId,
-  ]);
 
   // "/" 快捷聚焦任务报告搜索框（桌面 >=1024px 由 Col 2 DocsCol2Panel 统一接管）
   useEffect(() => {
@@ -1843,7 +1765,10 @@ export function ProjectTaskReportsView({
     (reportTypeFilter !== "all" ? 1 : 0);
   const hasFiltersActive = activeFilterCount > 0 || query.trim().length > 0;
   const resetReportFilters = () => {
-    resetDocsReportFilters(projectId);
+    setStatusFilter("all");
+    setSourceFilter("all");
+    setReportTypeFilter("all");
+    setSortBy("updated_desc");
   };
   const filterTriggerSummary = useMemo(() => {
     const parts: string[] = [];

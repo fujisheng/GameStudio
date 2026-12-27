@@ -641,39 +641,48 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
   });
 
   it("2. Task Reports (ProjectTaskReportsView): constrains rollup, report items, legacy items, and right detail headings/paths", async () => {
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId={MOCK_PROJECT.id} project={MOCK_PROJECT} onCollapse={() => {}} />
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    try {
+      render(
         <ProjectTaskReportsView
           projectId={MOCK_PROJECT.id}
           projectName={MOCK_PROJECT.name}
-        />
-      </div>,
-    );
+        />,
+      );
 
-    const root = await screen.findByTestId("project-task-reports-view");
-    expect(root.className).toContain("gs-split-pane");
-    expect(root.querySelector("aside")).toBeNull();
+      const root = await screen.findByTestId("project-task-reports-view");
+      expect(root.className).toContain("gs-split-pane");
+      const aside = root.querySelector("aside");
+      expect(aside).toBeTruthy();
+      expect(aside!.className).toContain("overflow-hidden");
+      expect(aside!.className).toContain("min-w-0");
 
-    const col2 = await screen.findByTestId("col2-docs-panel");
-    expect(col2.className).toContain("overflow-hidden");
-    expect(col2.className).toContain("min-w-0");
+      const reportBtn = await screen.findByTestId("task-report-item");
+      expect(reportBtn.className).toContain("items-stretch");
+      expect(reportBtn.className).toContain("min-w-0");
+      expect(reportBtn.className).toContain("max-w-full");
+      expect(reportBtn.className).toContain("overflow-hidden");
+      const reportTitleEl = within(reportBtn).getByText(LONG_TITLE);
+      expect(reportTitleEl.className).toContain("line-clamp-2");
+      expect(reportTitleEl.className).toContain("break-words");
 
-    const reportBtn = await screen.findByTestId("col2-docs-report-item");
-    expect(reportBtn.className).toContain("items-stretch");
-    expect(reportBtn.className).toContain("min-w-0");
-    expect(reportBtn.className).toContain("max-w-full");
-    expect(reportBtn.className).toContain("overflow-hidden");
-    const reportTitleEl = within(reportBtn).getByText(LONG_TITLE);
-    expect(reportTitleEl.className).toContain("line-clamp-2");
-    expect(reportTitleEl.className).toContain("break-words");
-
-    const legacySection = await screen.findByTestId("col2-docs-group-archives");
-    const legacyBtn = legacySection.querySelector("button[data-path]");
-    expect(legacyBtn).toBeTruthy();
-    expect(legacyBtn!.className).toContain("items-stretch");
-    expect(legacyBtn!.className).toContain("min-w-0");
-    expect(legacyBtn!.className).toContain("overflow-hidden");
+      const legacyBtn = aside!.querySelector('button[data-testid^="legacy-artifact-item-"]');
+      expect(legacyBtn).toBeTruthy();
+      expect(legacyBtn!.className).toContain("items-stretch");
+      expect(legacyBtn!.className).toContain("min-w-0");
+      expect(legacyBtn!.className).toContain("overflow-hidden");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("3. Capabilities (ProjectCapabilitiesView): uses gs-split-grid-pane, stretches buttons, and separates flex from truncate on subtitle", async () => {

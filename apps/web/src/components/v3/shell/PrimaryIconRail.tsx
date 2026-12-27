@@ -443,7 +443,9 @@ export function PrimaryIconRail({
 
   useEffect(() => {
     if (
-      activeDomain === "work" &&
+      (activeDomain === "work" ||
+        activeDomain === "tasks" ||
+        activeDomain === "board") &&
       sidebarProjectId &&
       studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports")
     ) {
@@ -947,7 +949,10 @@ export function PrimaryIconRail({
         }`}
       >
         {coreDomains.map((item) => {
-          const active = activeDomain === item.domain;
+          const active =
+            activeDomain === item.domain ||
+            (item.domain === "work" &&
+              (activeDomain === "tasks" || activeDomain === "board"));
           const shortcut = formatModKey(item.shortcutKey);
           const showBadge =
             item.domain === "inbox" && (item.badgeCount ?? 0) > 0;

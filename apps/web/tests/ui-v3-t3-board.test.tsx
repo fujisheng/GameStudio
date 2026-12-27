@@ -684,7 +684,6 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
       "components/v3/board/ProjectBoardHome.tsx",
       "components/v3/board/ProjectOverviewHome.tsx",
       "components/v3/board/BoardFilterPopover.tsx",
-      "components/v3/board/BoardFilterBar.tsx",
       "components/v3/board/BoardHeader.tsx",
       "components/v3/board/BoardDependencyView.tsx",
       "components/board/WorkItemCard.tsx",

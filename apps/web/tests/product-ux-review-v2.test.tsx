@@ -7,6 +7,8 @@ import { CapabilityCuiPalette } from "../src/components/CapabilityCuiPalette";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
+import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { StudioProvider } from "../src/lib/store";
 import type {
   DispatchMessage,
   ProjectDispatchState,
@@ -524,7 +526,6 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     });
 
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
 
     await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
@@ -703,7 +704,6 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     await user.click(await screen.findByTestId("project-switcher-item-p-3"));
     const sidebar = screen.getByTestId("desktop-sidebar");
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
-    await user.click(await within(sidebar).findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
   });
@@ -759,15 +759,16 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 1 条总控回复");
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
 
     expect(within(kbView).queryByTestId("wiki-governance-bar")).toBeNull();
     const menuTrigger = within(kbView).getByTestId("wiki-governance-menu-trigger");
     await user.click(menuTrigger);
-    expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
-    expect(screen.getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
-    expect(screen.getByTestId("wiki-governance-toggle")).toBeInTheDocument();
+    const popover = await screen.findByTestId("wiki-governance-menu-popover");
+    expect(within(popover).queryByTestId("wiki-structure-health-trigger")).toBeNull();
+    expect(within(popover).getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
+    // W3 puts the primary governance audit trigger in DocsCol2Panel Slot 1 when Col 2 is mounted
+    expect(within(screen.getByTestId("col2-domain-host")).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
   });
 
   it("P1-2B: slims ProjectCapabilitiesView header (hides 0-count categories, folds secondary filters & host doctor, removes redundant studio scope tab, prefers Chinese title)", async () => {
@@ -895,11 +896,12 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     });
 
     const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText("第 1 条总控回复");
     shouldFailReports = true;
-    await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
+    render(
+      <StudioProvider>
+        <ProjectTaskReportsView projectId={proj.id} projectName={proj.name} />
+      </StudioProvider>,
+    );
     const repView = await screen.findByTestId("project-task-reports-view");
 
     await waitFor(() => {

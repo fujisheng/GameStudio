@@ -823,6 +823,7 @@ export function ProjectKnowledgeBaseView({
 
   const historicalDocs = mobileGroupedDocs.historical;
   const showMobileLedgersStrip =
+    items.length > 0 &&
     (bucketFilter === "active" ||
       bucketFilter === "all" ||
       bucketFilter === "ledgers") &&

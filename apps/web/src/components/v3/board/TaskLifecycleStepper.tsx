@@ -113,11 +113,11 @@ export function TaskLifecycleStepper({
         ) : exceptionText ? (
           <span
             data-testid="stepper-exception-label"
-            className="inline-flex max-w-[240px] shrink-0 items-center gap-1.5 truncate text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]"
+            className="inline-flex max-w-[240px] shrink-0 items-center gap-1.5 overflow-hidden text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]"
             title={exceptionText}
           >
             <StatusDot tone={lifecycle.exception === "canceled" ? "neutral" : "danger"} size={6} />
-            <span className="truncate">{exceptionText}</span>
+            <span className="min-w-0 truncate">{exceptionText}</span>
           </span>
         ) : null}
       </div>

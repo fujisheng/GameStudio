@@ -113,6 +113,7 @@ export const GLOBAL_FILTER_KEY = "gamestudio_v3_global_filter";
 export const AUTOMATION_PROJECT_KEY = "gamestudio_v3_automation_project";
 export const ARCHIVED_PROJECTS_KEY = "gamestudio_archived_projects";
 export const PINNED_PROJECTS_KEY = "gamestudio_pinned_projects";
+export const ALL_PROJECTS_SCOPE_KEY = "gamestudio_v8_all_projects_scope";
 
 const VALID_STARTUP_PREFS: ReadonlySet<string> = new Set([
   "last_project_board",
@@ -576,6 +577,32 @@ export function writeAutomationProjectId(
     if (projectId.trim()) {
       s.setItem(AUTOMATION_PROJECT_KEY, projectId.trim());
     }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readAllProjectsScope(
+  storage?: Pick<Storage, "getItem"> | null,
+): boolean {
+  const s = storage ?? defaultStorage();
+  if (!s) return false;
+  try {
+    const raw = s.getItem(ALL_PROJECTS_SCOPE_KEY)?.trim().toLowerCase();
+    return raw === "true" || raw === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeAllProjectsScope(
+  enabled: boolean,
+  storage?: Pick<Storage, "setItem"> | null,
+): void {
+  const s = storage ?? defaultStorage();
+  if (!s) return;
+  try {
+    s.setItem(ALL_PROJECTS_SCOPE_KEY, enabled ? "true" : "false");
   } catch {
     // ignore storage errors
   }

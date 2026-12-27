@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import type { KnowledgeSortBy, TaskReportSource, TaskReportType } from "../api";
+import type { KnowledgeSortBy } from "../api";
 import {
   DEFAULT_WIKI_FILTERS,
   readPersistedDocsBucketFilter,
@@ -15,18 +15,6 @@ import {
 
 export type { DocsBucketFilter, DocsPurifiedSortKey };
 
-type CompatReportsStatusFilterKey = "all" | "done" | "active" | "attention";
-type CompatReportsSourceFilterKey = "all" | TaskReportSource;
-type CompatReportsTypeFilterKey = "all" | TaskReportType;
-type CompatReportsSortKey = "updated_desc" | "updated_asc" | "completeness_desc";
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export type DocsReportsActiveTarget =
-  | { kind: "rollup" }
-  | { kind: "task"; taskId: string }
-  | { kind: "legacy_artifact"; path: string }
-  | { kind: "creative_plan"; planId: string };
-
 export interface DocsCol2ProjectState {
   searchQuery: string;
   docsBucketFilter: DocsBucketFilter;
@@ -36,18 +24,6 @@ export interface DocsCol2ProjectState {
   wikiSelectionNonce: number;
   createWikiNonce: number;
   dataVersion: number;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportStatusFilter: CompatReportsStatusFilterKey;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportSourceFilter: CompatReportsSourceFilterKey;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportTypeFilter: CompatReportsTypeFilterKey;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportSortBy: CompatReportsSortKey;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportsTarget: DocsReportsActiveTarget;
-  /** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-  reportsSelectionNonce: number;
 }
 
 const EMPTY_PROJECT_STATE: DocsCol2ProjectState = Object.freeze({
@@ -59,12 +35,6 @@ const EMPTY_PROJECT_STATE: DocsCol2ProjectState = Object.freeze({
   wikiSelectionNonce: 0,
   createWikiNonce: 0,
   dataVersion: 0,
-  reportStatusFilter: "all",
-  reportSourceFilter: "all",
-  reportTypeFilter: "all",
-  reportSortBy: "updated_desc",
-  reportsTarget: Object.freeze({ kind: "rollup" }) as DocsReportsActiveTarget,
-  reportsSelectionNonce: 0,
 });
 
 const projectStates = new Map<string, DocsCol2ProjectState>();
@@ -98,13 +68,6 @@ function createInitialProjectState(projectId: string): DocsCol2ProjectState {
     wikiSelectionNonce: 0,
     createWikiNonce: 0,
     dataVersion: 0,
-    reportStatusFilter: "all",
-    reportSourceFilter: "all",
-    reportTypeFilter: "all",
-    reportSortBy:
-      wikiFilters.sortBy === "updated_asc" ? "updated_asc" : "updated_desc",
-    reportsTarget: { kind: "rollup" },
-    reportsSelectionNonce: 0,
   };
 }
 
@@ -142,22 +105,6 @@ function updateProjectState(
   }
   projectStates.set(projectId, next);
   emitProject(projectId);
-}
-
-function areTargetsEqual(
-  a: DocsReportsActiveTarget,
-  b: DocsReportsActiveTarget,
-): boolean {
-  if (a.kind !== b.kind) return false;
-  if (a.kind === "rollup") return true;
-  if (a.kind === "task" && b.kind === "task") return a.taskId === b.taskId;
-  if (a.kind === "legacy_artifact" && b.kind === "legacy_artifact") {
-    return a.path === b.path;
-  }
-  if (a.kind === "creative_plan" && b.kind === "creative_plan") {
-    return a.planId === b.planId;
-  }
-  return false;
 }
 
 function noopSubscribe(): () => void {
@@ -479,90 +426,4 @@ export function resetDocsCol2StoreForTest(): void {
   subscriberCountsByProject.clear();
   docsCol2MountedCount = 0;
   docsCol2MountedListeners.clear();
-}
-
-// =====================================================================
-// @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx.
-// Remove in Phase 2 once task reports are fully moved out of docs-col2-store.
-// =====================================================================
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function setDocsReportStatusFilter(
-  projectId: string | null | undefined,
-  reportStatusFilter: CompatReportsStatusFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportStatusFilter === reportStatusFilter
-      ? prev
-      : { ...prev, reportStatusFilter },
-  );
-}
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function setDocsReportSourceFilter(
-  projectId: string | null | undefined,
-  reportSourceFilter: CompatReportsSourceFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportSourceFilter === reportSourceFilter
-      ? prev
-      : { ...prev, reportSourceFilter },
-  );
-}
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function setDocsReportTypeFilter(
-  projectId: string | null | undefined,
-  reportTypeFilter: CompatReportsTypeFilterKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportTypeFilter === reportTypeFilter
-      ? prev
-      : { ...prev, reportTypeFilter },
-  );
-}
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function setDocsReportSortBy(
-  projectId: string | null | undefined,
-  reportSortBy: CompatReportsSortKey,
-): void {
-  updateProjectState(projectId, (prev) =>
-    prev.reportSortBy === reportSortBy ? prev : { ...prev, reportSortBy },
-  );
-}
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function resetDocsReportFilters(
-  projectId: string | null | undefined,
-): void {
-  updateProjectState(projectId, (prev) => {
-    if (
-      prev.reportStatusFilter === "all" &&
-      prev.reportSourceFilter === "all" &&
-      prev.reportTypeFilter === "all" &&
-      prev.reportSortBy === "updated_desc"
-    ) {
-      return prev;
-    }
-    return {
-      ...prev,
-      reportStatusFilter: "all",
-      reportSourceFilter: "all",
-      reportTypeFilter: "all",
-      reportSortBy: "updated_desc",
-    };
-  });
-}
-
-/** @deprecated Wave 1 compile-compat shim for W2-owned ProjectTaskReportsView.tsx; remove in Phase 2. */
-export function syncDocsReportTargetFromCol3(
-  projectId: string | null | undefined,
-  target: DocsReportsActiveTarget,
-): void {
-  updateProjectState(projectId, (prev) =>
-    areTargetsEqual(prev.reportsTarget, target)
-      ? prev
-      : { ...prev, reportsTarget: target },
-  );
 }

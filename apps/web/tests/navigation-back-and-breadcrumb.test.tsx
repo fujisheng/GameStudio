@@ -953,10 +953,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(screen.queryByTestId("project-view-tab-reports")).toBeNull();
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // Navigating back to project board overview explicitly via board-view-switcher-overview
+    // Navigating back to project board kanban directly (W2 removed legacy board-view-switcher-overview)
     await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(await screen.findByTestId("board-view-switcher-overview"));
-    await screen.findByTestId("project-overview-home");
+    await screen.findByTestId("project-task-kanban-board");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     await user.click(screen.getByTestId("v1-nav-all-projects"));
     await screen.findByTestId("global-overview-view");
@@ -1161,7 +1161,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(within(reopenSheet).getByTestId("mobile-hyperlink-sheet-more"));
     const reopenMoreMenu = await within(reopenSheet).findByTestId("mobile-hyperlink-sheet-more-menu");
     await user.click(await within(reopenMoreMenu).findByTestId("mobile-hyperlink-sheet-open-main"));
-    await screen.findByTestId("project-task-kanban-board");
+    await screen.findByTestId("work-standalone-report-view");
 
     fireEvent(window, new Event("focus"));
     await waitFor(() => {

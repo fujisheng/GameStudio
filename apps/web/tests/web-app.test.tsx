@@ -4273,10 +4273,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // 4b. Open Project Knowledge Base tab, filter Art category, and create a new doc
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
-    await user.click(await screen.findByTestId("col2-docs-advanced-filter-btn"));
-    await user.click(await screen.findByTestId("kb-filter-art"));
+    await user.click(await screen.findByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-art"));
     const artDocBtn = await screen.findByTestId("col2-docs-wiki-item");
     await user.click(artDocBtn);
     expect(
@@ -4285,7 +4284,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ),
     ).toBeInTheDocument();
 
-    await user.click(within(kbView).getByTestId("kb-new-doc-button"));
+    await user.click(await screen.findByTestId("col2-docs-add-btn"));
     const kbForm = await within(kbView).findByTestId("kb-create-form");
     await user.type(within(kbForm).getByTestId("kb-create-filename"), "qa-notes.md");
     await user.type(
@@ -4598,17 +4597,15 @@ describe("@gamestudio/web PWA & Workbench", () => {
     });
     await user.keyboard("{Control>}.{/Control}");
 
-    // 3. Knowledge base ledgers strip + canonical-only filter
+    // 3. Knowledge base ledgers strip + active-only filter (hides historical)
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
     const docsCol2 = await screen.findByTestId("col2-docs-panel");
     const histToggle = within(docsCol2).queryByTestId("col2-docs-wiki-historical-toggle");
     if (histToggle) await user.click(histToggle);
     expect(await within(docsCol2).findByText("历史废弃策划 v1")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("col2-docs-advanced-filter-btn"));
-    await user.click(await screen.findByTestId("kb-canonical-only-toggle"));
-    await user.keyboard("{Escape}");
+    await user.click(await screen.findByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-standards"));
     expect(within(kbView).queryByText("历史废弃策划 v1")).not.toBeInTheDocument();
     await user.click(within(kbView).getByTestId("wiki-governance-menu-trigger"));
     await user.click(await screen.findByTestId("kb-refresh-ledgers-button"));
@@ -5168,7 +5165,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // Open FrostTD Knowledge Base and verify its file renders
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbViewA = await screen.findByTestId("project-knowledge-base-view");
     expect(await within(kbViewA).findByText(/仅属于 FrostTD/)).toBeInTheDocument();
 
@@ -5178,7 +5174,6 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-bubble"));
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbViewB = await screen.findByTestId("project-knowledge-base-view");
     expect(await within(kbViewB).findByText(/仅属于 3DBubble/)).toBeInTheDocument();
 

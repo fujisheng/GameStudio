@@ -5,12 +5,9 @@ export { BoardHeader, type BoardHeaderProps } from "./BoardHeader";
 export { MilestoneSummaryCard, type MilestoneSummaryCardProps } from "./MilestoneSummaryCard";
 export { KeyTasksList, type KeyTasksListProps } from "./KeyTasksList";
 export {
-  BoardFilterBar,
   HighlightedText,
-  type BoardFilterBarProps,
   type HighlightedTextProps,
-  type LegacyBoardViewMode,
-} from "./BoardFilterBar";
+} from "../../ui/HighlightedText";
 export {
   BoardKanbanView,
   KANBAN_FIVE_COLUMNS,

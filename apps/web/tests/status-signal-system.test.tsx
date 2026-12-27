@@ -9,7 +9,6 @@ import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesVi
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
-import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
@@ -1104,7 +1103,7 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
       />,
     );
 
-    const doneCol = within(kanbanContainer).getByTestId("kanban-column-done");
+    const doneCol = within(kanbanContainer).getByTestId("kanban-column-completed");
     // Column header has no green dot
     expect(doneCol.querySelector("h2")!.parentElement!.querySelector(".gs-dot-success")).toBeNull();
     // Read done card has 0 green dots, unread done card has 1 static green dot
@@ -1128,18 +1127,29 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     cleanup();
 
     // B) Task Reports: read done report list & detail have 0 green dots
-    const { container: reportsContainer } = render(
-      <StudioProvider>
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-active" project={null} onCollapse={() => {}} />
-          <ProjectTaskReportsView projectId="proj-active" projectName="StarRunner" />
-        </div>
-      </StudioProvider>,
-    );
-    await waitFor(() => {
-      expect(within(reportsContainer).getByText("历史已完成任务报告")).toBeInTheDocument();
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
     });
-    expect(reportsContainer.querySelectorAll(".gs-dot-success").length).toBe(0);
+    try {
+      const { container: reportsContainer } = render(
+        <StudioProvider>
+          <ProjectTaskReportsView projectId="proj-active" projectName="StarRunner" />
+        </StudioProvider>,
+      );
+      await waitFor(() => {
+        expect(within(reportsContainer).getByText("历史已完成任务报告")).toBeInTheDocument();
+      });
+      expect(reportsContainer.querySelectorAll(".gs-dot-success").length).toBe(0);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
     cleanup();
 
     // C) Wiki: canonical docs & active section & toggle have 0 green dots

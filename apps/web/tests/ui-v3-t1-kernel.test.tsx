@@ -62,6 +62,7 @@ import { StudioContext, type StudioContextValue } from "../src/lib/store";
 import {
   WorkspaceV3Provider,
   deriveActiveDomain,
+  normalizeActiveDomainV5,
   useWorkspaceV3,
 } from "../src/lib/v3/workspace-context";
 
@@ -1191,5 +1192,143 @@ describe("v8 Wave 0 W4a · WorkspaceV3 routing & openBlocker fix", () => {
         payload: { projectId: PROJECT_1.id, taskId: "dag-task-1" },
       }),
     );
+  });
+});
+
+describe("v8 Wave 2A · Wave 2B thin state contract (tasks/board split & all-projects scope)", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("supports tasks/board ActiveDomainV5 compat, enterProjectTasks/enterProjectBoard Col 2 auto-collapse/restore, and domain-preserving scope switching", () => {
+    expect(normalizeActiveDomainV5("work")).toBe("tasks");
+    expect(normalizeActiveDomainV5("board")).toBe("board");
+    expect(normalizeActiveDomainV5("tasks")).toBe("tasks");
+    expect(deriveActiveDomain("chat", "reports")).toBe("work");
+    expect(deriveActiveDomain("chat", "board", "tasks")).toBe("tasks");
+    expect(deriveActiveDomain("chat", "board", "board")).toBe("board");
+
+    const openProjectView = vi.fn();
+    const setSelectedProjectId = vi.fn();
+    const setCol2Open = vi.fn();
+    const switchProjectPreservingView = vi.fn();
+    let currentTab: StudioContextValue["activeTab"] = "triage";
+    let currentViewMode: StudioContextValue["projectViewMode"] = "overview";
+    let currentCol2Open = true;
+
+    const makeDynamicStudio = () =>
+      makePartialStudio({
+        activeTab: currentTab,
+        projectViewMode: currentViewMode,
+        col2Open: currentCol2Open,
+        setCol2Open: (next: boolean | ((prev: boolean) => boolean)) => {
+          const resolved = typeof next === "function" ? next(currentCol2Open) : next;
+          currentCol2Open = resolved;
+          setCol2Open(resolved);
+        },
+        openProjectView: (pid, mode, opts) => {
+          currentTab = "chat";
+          currentViewMode = mode;
+          openProjectView(pid, mode, opts);
+        },
+        setSelectedProjectId,
+        switchProjectPreservingView,
+      });
+
+    let captured!: ReturnType<typeof useWorkspaceV3>;
+    function Probe() {
+      captured = useWorkspaceV3();
+      return null;
+    }
+
+    const { rerender } = render(
+      <StudioContext.Provider value={makeDynamicStudio()}>
+        <WorkspaceV3Provider>
+          <Probe />
+        </WorkspaceV3Provider>
+      </StudioContext.Provider>,
+    );
+
+    const sync = () =>
+      rerender(
+        <StudioContext.Provider value={makeDynamicStudio()}>
+          <WorkspaceV3Provider>
+            <Probe />
+          </WorkspaceV3Provider>
+        </StudioContext.Provider>,
+      );
+
+    // 1. selectAllProjectsScope in inbox preserves inbox domain
+    expect(captured.isAllProjectsScope).toBe(false);
+    expect(captured.activeDomain).toBe("inbox");
+    act(() => {
+      captured.selectAllProjectsScope();
+    });
+    expect(captured.isAllProjectsScope).toBe(true);
+    expect(captured.activeDomain).toBe("inbox");
+
+    // 2. selectSingleProjectScope in inbox keeps inbox activeTab & updates selectedProjectId
+    act(() => {
+      captured.selectSingleProjectScope(PROJECT_2.id);
+    });
+    expect(captured.isAllProjectsScope).toBe(false);
+    expect(captured.activeDomain).toBe("inbox");
+    expect(setSelectedProjectId).toHaveBeenCalledWith(PROJECT_2.id);
+
+    // 3. enterProjectBoard auto-collapses Col 2 and sets activeDomain = "board"
+    act(() => {
+      captured.enterProjectBoard(PROJECT_1.id, { view: "kanban" });
+    });
+    sync();
+    expect(captured.activeDomain).toBe("board");
+    expect(setCol2Open).toHaveBeenLastCalledWith(false);
+    expect(currentCol2Open).toBe(false);
+
+    // 4. selectAllProjectsScope while in board preserves board domain
+    act(() => {
+      captured.selectAllProjectsScope();
+    });
+    expect(captured.isAllProjectsScope).toBe(true);
+    expect(captured.activeDomain).toBe("board");
+
+    // 5. enterProjectTasks restores Col 2 and applies itemId + subTab
+    act(() => {
+      captured.enterProjectTasks(PROJECT_1.id, {
+        itemId: "wi-2b",
+        subTab: "report",
+      });
+    });
+    sync();
+    expect(captured.activeDomain).toBe("tasks");
+    expect(captured.selectedWorkItemId).toBe("wi-2b");
+    expect(captured.selectedWorkDetailSubTab).toBe("report");
+    expect(setCol2Open).toHaveBeenLastCalledWith(true);
+    expect(currentCol2Open).toBe(true);
+    expect(openProjectView).toHaveBeenCalledWith(PROJECT_1.id, "board", {
+      navigationMode: "drill",
+    });
+
+    // 6. selectAllProjectsScope preserves comm and team domains too
+    act(() => {
+      captured.setActiveDomain("comm", { projectId: PROJECT_1.id });
+    });
+    sync();
+    expect(captured.activeDomain).toBe("comm");
+    act(() => {
+      captured.selectAllProjectsScope();
+    });
+    expect(captured.isAllProjectsScope).toBe(true);
+    expect(captured.activeDomain).toBe("comm");
+
+    act(() => {
+      captured.setActiveDomain("team", { projectId: PROJECT_1.id });
+    });
+    sync();
+    expect(captured.activeDomain).toBe("team");
+    act(() => {
+      captured.selectAllProjectsScope();
+    });
+    expect(captured.isAllProjectsScope).toBe(true);
+    expect(captured.activeDomain).toBe("team");
   });
 });

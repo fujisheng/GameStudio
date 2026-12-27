@@ -208,6 +208,8 @@ export function Col2DomainHost({
           />
         );
       case "work":
+      case "tasks":
+      case "board":
         return <LazyWorkCol2Panel {...commonProps} />;
       case "docs":
         return <LazyDocsCol2Panel {...commonProps} />;

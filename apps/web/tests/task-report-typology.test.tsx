@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
-import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import {
   api,
@@ -542,131 +541,157 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
 
   it("1. renders rollup type chips & multi-domain highlights and filters list by reportType", async () => {
     const user = userEvent.setup();
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
-      </div>,
-    );
-
-    const rollup = await screen.findByTestId("task-reports-rollup-view");
-    expect(rollup).toHaveTextContent("冷青主锋配合琥珀高光残影");
-    expect(rollup).toHaveTextContent("Web Audio 合成器");
-    expect(rollup).toHaveTextContent("有条件放行");
-
-    // 通过 Col 2 单入口 ReportsFilterPopover 筛选出美术视听报告 (#35 StudioSelect)
-    await user.click(screen.getByTestId("col2-docs-advanced-filter-btn"));
-    const pop = await screen.findByTestId("reports-filter-popover");
-    await user.click(within(pop).getByTestId("reports-filter-type-select"));
-    await user.click(await screen.findByRole("option", { name: /美术与视听/ }));
-
-    await waitFor(() => {
-      const items = screen.getAllByTestId("col2-docs-report-item");
-      expect(items).toHaveLength(1);
-      expect(items[0]).toHaveTextContent("Boss 蓄力斩击粒子与打击音效");
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
     });
+    try {
+      render(
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      );
 
-    // 重置回全部类型
-    await user.click(within(pop).getByTestId("reports-filter-type-select"));
-    await user.click(await screen.findByRole("option", { name: /全部类型/ }));
-    await user.keyboard("{Escape}");
-    await waitFor(() => {
-      expect(screen.getAllByTestId("col2-docs-report-item")).toHaveLength(9);
-    });
+      const rollup = await screen.findByTestId("task-reports-rollup-view");
+      expect(rollup).toHaveTextContent("冷青主锋配合琥珀高光残影");
+      expect(rollup).toHaveTextContent("Web Audio 合成器");
+      expect(rollup).toHaveTextContent("有条件放行");
+
+      // 通过 ReportsFilterPopover 筛选出美术视听报告 (#35 StudioSelect)
+      await user.click(screen.getByTestId("reports-filter-trigger"));
+      const pop = await screen.findByTestId("reports-filter-popover");
+      await user.click(within(pop).getByTestId("reports-filter-type-select"));
+      await user.click(await screen.findByRole("option", { name: /美术与视听/ }));
+
+      await waitFor(() => {
+        const items = screen.getAllByTestId("task-report-item");
+        expect(items).toHaveLength(1);
+        expect(items[0]).toHaveTextContent("Boss 蓄力斩击粒子与打击音效");
+      });
+
+      // 重置回全部类型
+      await user.click(within(pop).getByTestId("reports-filter-type-select"));
+      await user.click(await screen.findByRole("option", { name: /全部类型/ }));
+      await user.keyboard("{Escape}");
+      await waitFor(() => {
+        expect(screen.getAllByTestId("task-report-item")).toHaveLength(9);
+      });
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("2. renders distinct industry-native layouts for all 8 report types without empty technical boilerplate", async () => {
     const user = userEvent.setup();
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
-      </div>,
-    );
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    try {
+      render(
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      );
 
-    const list = await screen.findByTestId("col2-docs-group-reports");
+      await screen.findAllByTestId("task-report-item");
+      const openReport = async (title: string) => {
+        const mobileTopBar = screen.queryByTestId("mobile-top-bar");
+        if (mobileTopBar) {
+          await user.click(within(mobileTopBar).getAllByRole("button")[0]!);
+        }
+        const aside = screen.getByTestId("project-task-reports-view").querySelector("aside")!;
+        await user.click(await within(aside).findByText(title));
+        return screen.findByTestId("task-report-detail-view");
+      };
 
-    // 2.1 美术与视听资产（有画廊置顶和规格表，且绝不渲染空白技术架构框）
-    await user.click(await within(list).findByText("Boss 蓄力斩击粒子与打击音效"));
-    let detail = await screen.findByTestId("task-report-detail-view");
-    expect(within(detail).getByTestId("task-report-type-badge")).toHaveTextContent("美术与视听资产");
-    expect(within(detail).getByTestId("typed-art-showcase")).toBeInTheDocument();
-    expect(within(detail).getByTestId("typed-art-specs-table")).toHaveTextContent("BossSlashVFX");
-    expect(detail).not.toHaveTextContent("整体架构设计");
-    expect(detail).not.toHaveTextContent("技术方案与选型理由");
+      // 2.1 美术与视听资产（有画廊置顶和规格表，且绝不渲染空白技术架构框）
+      let detail = await openReport("Boss 蓄力斩击粒子与打击音效");
+      expect(within(detail).getByTestId("task-report-type-badge")).toHaveTextContent("美术与视听资产");
+      expect(within(detail).getByTestId("typed-art-showcase")).toBeInTheDocument();
+      expect(within(detail).getByTestId("typed-art-specs-table")).toHaveTextContent("BossSlashVFX");
+      expect(detail).not.toHaveTextContent("整体架构设计");
+      expect(detail).not.toHaveTextContent("技术方案与选型理由");
 
-    // 2.2 缺陷排查与修复（现象 -> 根因 -> 修复三联卡）
-    await user.click(within(list).getByText("修复切换任务时编辑器草稿未清空的问题"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    const bugCard = within(detail).getByTestId("typed-bugfix-diagnosis");
-    expect(bugCard).toHaveTextContent("selectedTaskReportId 变更 effect 未清理本地 draft 状态");
-    expect(bugCard).toHaveTextContent("在切换回调与 taskId effect 双重重置 editing 与 draft");
+      // 2.2 缺陷排查与修复（现象 -> 根因 -> 修复三联卡）
+      detail = await openReport("修复切换任务时编辑器草稿未清空的问题");
+      const bugCard = within(detail).getByTestId("typed-bugfix-diagnosis");
+      expect(bugCard).toHaveTextContent("selectedTaskReportId 变更 effect 未清理本地 draft 状态");
+      expect(bugCard).toHaveTextContent("在切换回调与 taskId effect 双重重置 editing 与 draft");
 
-    // 2.3 界面与交互设计（改前/改后对比卡）
-    await user.click(within(list).getByText("任务报告详情首屏视觉与双主题打磨"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    const uiComp = within(detail).getByTestId("typed-ui-comparison");
-    expect(uiComp).toHaveTextContent("报告详情页头");
-    expect(uiComp).toHaveTextContent("统一标签全写五维且无类型图标");
-    expect(uiComp).toHaveTextContent("显示类型专属图标徽章与动态完整度");
+      // 2.3 界面与交互设计（改前/改后对比卡）
+      detail = await openReport("任务报告详情首屏视觉与双主题打磨");
+      const uiComp = within(detail).getByTestId("typed-ui-comparison");
+      expect(uiComp).toHaveTextContent("报告详情页头");
+      expect(uiComp).toHaveTextContent("统一标签全写五维且无类型图标");
+      expect(uiComp).toHaveTextContent("显示类型专属图标徽章与动态完整度");
 
-    // 2.4 玩法与系统策划（三态需求表）
-    await user.click(within(list).getByText("体力恢复与抽卡保底系统策划案"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    const designReqs = within(detail).getByTestId("typed-design-requirements");
-    expect(designReqs).toHaveTextContent("大小保底跨池继承");
-    expect(designReqs).toHaveTextContent("已锁定");
-    expect(detail).toHaveTextContent("周年庆限定池是否共享常规保底计数？");
+      // 2.4 玩法与系统策划（三态需求表）
+      detail = await openReport("体力恢复与抽卡保底系统策划案");
+      const designReqs = within(detail).getByTestId("typed-design-requirements");
+      expect(designReqs).toHaveTextContent("大小保底跨池继承");
+      expect(designReqs).toHaveTextContent("已锁定");
+      expect(detail).toHaveTextContent("周年庆限定池是否共享常规保底计数？");
 
-    // 2.5 调研与方案评估（推荐卡 + 横向对比矩阵 + 证据级别）
-    await user.click(within(list).getByText("Web 游戏打击音效技术方案调研"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    expect(within(detail).getByTestId("typed-research-recommendation")).toHaveTextContent(
-      "Web Audio 合成器",
-    );
-    const matrix = within(detail).getByTestId("typed-research-matrix");
-    expect(matrix).toHaveTextContent("推荐采用");
-    expect(matrix).toHaveTextContent("首包增大 15MB");
+      // 2.5 调研与方案评估（推荐卡 + 横向对比矩阵 + 证据级别）
+      detail = await openReport("Web 游戏打击音效技术方案调研");
+      expect(within(detail).getByTestId("typed-research-recommendation")).toHaveTextContent(
+        "Web Audio 合成器",
+      );
+      const matrix = within(detail).getByTestId("typed-research-matrix");
+      expect(matrix).toHaveTextContent("推荐采用");
+      expect(matrix).toHaveTextContent("首包增大 15MB");
 
-    // 2.6 QA 验收与质量审计（放行横幅 + 缺陷清单）
-    await user.click(within(list).getByText("v0.4.15 上线前实机盲审验收"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    expect(within(detail).getByTestId("typed-qa-verdict-banner")).toHaveTextContent("有条件放行");
-    expect(within(detail).getByTestId("typed-qa-defects")).toHaveTextContent("极窄视口下长英文路径按钮需折行");
+      // 2.6 QA 验收与质量审计（放行横幅 + 缺陷清单）
+      detail = await openReport("v0.4.15 上线前实机盲审验收");
+      expect(within(detail).getByTestId("typed-qa-verdict-banner")).toHaveTextContent("有条件放行");
+      expect(within(detail).getByTestId("typed-qa-defects")).toHaveTextContent("极窄视口下长英文路径按钮需折行");
 
-    // 2.7 发布运维与文档整理（产物表 + 回滚预案）
-    await user.click(within(list).getByText("v0.4.15 多平台构建发版与 Wiki 收口"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    expect(within(detail).getByTestId("typed-release-rollback")).toHaveTextContent(
-      "回滚局域网发布槽位",
-    );
-    expect(detail).toHaveTextContent("GameStudio-macOS-universal.dmg");
+      // 2.7 发布运维与文档整理（产物表 + 回滚预案）
+      detail = await openReport("v0.4.15 多平台构建发版与 Wiki 收口");
+      expect(within(detail).getByTestId("typed-release-rollback")).toHaveTextContent(
+        "回滚局域网发布槽位",
+      );
+      expect(detail).toHaveTextContent("GameStudio-macOS-universal.dmg");
 
-    // 2.8 功能与架构实现（经典五维 + Mermaid 架构图块）
-    await user.click(within(list).getByText("任务调度引擎多模型路由改造"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    expect(detail).toHaveTextContent("1. 采用的关键决策");
-    expect(detail).toHaveTextContent("3. 整体架构设计");
-    expect(detail).toHaveTextContent("TaskRouter");
+      // 2.8 功能与架构实现（经典五维 + Mermaid 架构图块）
+      detail = await openReport("任务调度引擎多模型路由改造");
+      expect(detail).toHaveTextContent("1. 采用的关键决策");
+      expect(detail).toHaveTextContent("3. 整体架构设计");
+      expect(detail).toHaveTextContent("TaskRouter");
 
-    // 2.9 缺省旧格式容错
-    await user.click(within(list).getByText("老版本未带类型字段的任务汇报"));
-    detail = await screen.findByTestId("task-report-detail-view");
-    expect(within(detail).getByTestId("task-report-type-badge")).toHaveTextContent("功能与架构实现");
+      // 2.9 缺省旧格式容错
+      detail = await openReport("老版本未带类型字段的任务汇报");
+      expect(within(detail).getByTestId("task-report-type-badge")).toHaveTextContent("功能与架构实现");
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("3. allows switching reportType in inline editor and saving domain-specific typedData", async () => {
     const user = userEvent.setup();
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-typology" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />
-      </div>,
-    );
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    try {
+      render(
+        <ProjectTaskReportsView projectId="proj-typology" projectName="TypologyGame" />,
+      );
 
-    await user.click(await screen.findByText("老版本未带类型字段的任务汇报"));
-    await user.click(screen.getByTestId("reports-header-more-btn"));
-    await user.click(await screen.findByTestId("task-report-edit-btn"));
+      await user.click(await screen.findByText("老版本未带类型字段的任务汇报"));
+      await user.click(screen.getByTestId("reports-header-more-btn"));
+      await user.click(await screen.findByTestId("task-report-edit-btn"));
     const form = await screen.findByTestId("task-report-editor-form");
 
     const typeSelect = within(form).getByTestId("task-report-edit-type-select");
@@ -694,6 +719,13 @@ describe("Typed Task Reports Frontend Experience (8 Domain Layouts, Filtering, E
         }),
       );
     });
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("4. differentiates InspectorTaskReportBody presentation for art, bugfix, and qa reports", () => {

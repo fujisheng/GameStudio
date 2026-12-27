@@ -875,12 +875,11 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     expect(docsNavBtn.getAttribute("title")).toMatch(/^文档(\s|\(|$)/);
     expect(docsNavBtn.getAttribute("title")).not.toContain("报告 · Wiki");
     await user.click(docsNavBtn);
-    await screen.findByTestId("col2-docs-panel");
+    const docsPanel = await screen.findByTestId("col2-docs-panel");
     expect(within(sidebar).queryByTestId("project-view-tab-preview")).toBeNull();
     expect(within(sidebar).queryByTestId("project-view-tab-reports")).toBeNull();
-    const kbBtn = within(sidebar).getByTestId("project-view-tab-kb");
-    expect(kbBtn).toBeInTheDocument();
-    expect(kbBtn).not.toHaveTextContent(/\d+/);
+    expect(within(sidebar).queryByTestId("project-view-tab-kb")).toBeNull();
+    expect(docsPanel).toBeInTheDocument();
     await user.click(within(sidebar).getByTestId("project-view-tab-team"));
     expect(await within(sidebar).findByTestId("project-view-tab-skills")).toBeInTheDocument();
   });
@@ -953,7 +952,6 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
     expect(within(sidebar).queryByTestId("project-view-tab-reports")).toBeNull();
-    await user.click(await within(sidebar).findByTestId("project-view-tab-kb"));
     await user.click(within(sidebar).getByTestId("rail-nav-comm"));
     await user.click(await within(sidebar).findByTestId("v1-nav-supervisor"));
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));
@@ -1023,7 +1021,6 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     // Clicking rail-nav-docs opens pure Wiki directly and immediately clears knowledge unread
     await waitFor(() => {
       expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "false");
-      expect(within(sidebar).getByTestId("project-view-tab-kb")).toHaveAttribute("data-unread", "false");
     });
 
     await user.click(within(sidebar).getByTestId("project-view-tab-board"));

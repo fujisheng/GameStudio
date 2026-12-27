@@ -17,7 +17,6 @@ import type {
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
-import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectWorkerLiveSessionView } from "../src/components/ProjectWorkerLiveSessionView";
 import { TaskReportFileDiffPanel } from "../src/components/TaskReportFileDiffPanel";
 import {
@@ -31,7 +30,8 @@ import {
   type WorkerLogEntry,
   type WorkerStreamEntry,
 } from "../src/lib/api";
-import { StudioProvider } from "../src/lib/store";
+import { useEffect } from "react";
+import { StudioProvider, useStudio } from "../src/lib/store";
 import {
   createCoalescedRefresher,
   isSameJsonSnapshot,
@@ -1229,21 +1229,24 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
       counts: [],
     });
 
+    function SelectReportOnMount({ taskId }: { taskId: string }) {
+      const { setSelectedTaskReportId } = useStudio();
+      useEffect(() => {
+        setSelectedTaskReportId(taskId);
+      }, [setSelectedTaskReportId, taskId]);
+      return null;
+    }
+
     const userEvt = userEvent.setup();
     render(
       <StudioProvider>
-        <div className="flex">
-          <DocsCol2Panel projectId={project.id} project={null} onCollapse={() => {}} />
-          <ProjectTaskReportsView
-            projectId={project.id}
-            projectName={project.name}
-          />
-        </div>
+        <SelectReportOnMount taskId={currentReport.taskId} />
+        <ProjectTaskReportsView
+          projectId={project.id}
+          projectName={project.name}
+        />
       </StudioProvider>,
     );
-
-    const taskItem = await screen.findByTestId("col2-docs-report-item");
-    await userEvt.click(taskItem);
 
     const detailArticle = await screen.findByTestId("task-report-detail-view");
     expect(

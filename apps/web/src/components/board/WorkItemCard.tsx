@@ -442,7 +442,7 @@ export function WorkItemCard({
         <div
           data-testid={`work-item-exception-line-${item.id}`}
           title={exceptionText}
-          className="flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]"
+          className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] font-medium leading-[15px] text-[var(--destructive,var(--gs-danger))]"
         >
           <span
             aria-hidden="true"

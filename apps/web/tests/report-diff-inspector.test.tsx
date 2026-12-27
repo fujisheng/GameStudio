@@ -594,12 +594,13 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Navigate to project Task Reports view via unified Docs domain
-    await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    await user.click(await screen.findByTestId("col2-docs-report-item"));
+    // Navigate to Work domain -> unlinked task report (standalone report view)
+    await user.click(await screen.findByTestId("project-view-tab-board"));
+    await user.click(await screen.findByTestId("col2-work-status-filter"));
+    await user.click(await screen.findByTestId("col2-work-status-opt-unlinked_reports"));
+    await user.click(await screen.findByTestId("col2-work-unlinked-report-job-diff-1"));
 
-    const detail = await screen.findByTestId("task-report-detail-view");
+    const detail = await screen.findByTestId("work-standalone-report-view");
     const filesToggle = await within(detail).findByTestId(
       "report-changed-files-toggle",
     );

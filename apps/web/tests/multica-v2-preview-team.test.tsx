@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import {
+  RightDockShellBridgeProvider,
+  useRightDockShellRegistry,
+} from "../src/components/right-dock/RightDockShellBridge";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUILTIN_STUDIO_PLUGIN_MANIFESTS,
@@ -450,30 +454,49 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
   it("2. GamePreviewRightDockPane renders side-by-side by default and switches to full-width main area", async () => {
     const closeTab = vi.fn();
     const updateTab = vi.fn();
+    function ShellOpenMainProbe({ tabId }: { tabId: string }) {
+      const reg = useRightDockShellRegistry()[tabId];
+      if (!reg?.openInMain) return null;
+      return (
+        <button
+          type="button"
+          data-testid={reg.openInMain.testId}
+          data-layout-target="page"
+          onClick={reg.openInMain.onClick}
+        >
+          {reg.openInMain.label}
+        </button>
+      );
+    }
+
     render(
-      <GamePreviewRightDockPane
-        tab={{
-          id: "tab-preview-1",
-          kind: "game_preview",
-          singletonKey: "game_preview",
-          title: "预览 · 霓虹冲刺",
-          payload: { projectId: SAMPLE_WEB_PROJECT.id, mode: null },
-          openedAt: NOW,
-        }}
-        payload={{ projectId: SAMPLE_WEB_PROJECT.id, mode: null }}
-        active={true}
-        wide={false}
-        openPane={mockOpenRightDockPane}
-        updateTab={updateTab}
-        closeTab={closeTab}
-        closeDock={vi.fn()}
-        toggleWide={vi.fn()}
-        isMobileViewport={false}
-      />,
+      <RightDockShellBridgeProvider>
+        <ShellOpenMainProbe tabId="tab-preview-1" />
+        <GamePreviewRightDockPane
+          tab={{
+            id: "tab-preview-1",
+            kind: "game_preview",
+            singletonKey: "game_preview",
+            title: "预览 · 霓虹冲刺",
+            payload: { projectId: SAMPLE_WEB_PROJECT.id, mode: null },
+            openedAt: NOW,
+          }}
+          payload={{ projectId: SAMPLE_WEB_PROJECT.id, mode: null }}
+          active={true}
+          wide={false}
+          openPane={mockOpenRightDockPane}
+          updateTab={updateTab}
+          closeTab={closeTab}
+          closeDock={vi.fn()}
+          toggleWide={vi.fn()}
+          isMobileViewport={false}
+        />
+      </RightDockShellBridgeProvider>,
     );
 
     const preview = await screen.findByTestId("project-preview-view");
     expect(preview).toHaveAttribute("data-preview-variant", "dock");
+    expect(within(preview).queryByTestId("preview-layout-mode-toggle")).toBeNull();
 
     const toggle = await screen.findByTestId("preview-layout-mode-toggle");
     expect(toggle).toHaveAttribute("data-layout-target", "page");

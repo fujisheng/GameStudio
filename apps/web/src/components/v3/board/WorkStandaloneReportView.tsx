@@ -371,6 +371,14 @@ export function WorkStandaloneReportView({
     });
   };
 
+  const liveDiffFilePath =
+    studio?.executionDrawerOpen &&
+    report &&
+    studio.selectedExecutionJobId === report.taskId
+      ? (studio.selectedExecutionDiffFilePath ?? null)
+      : null;
+  const effectiveActiveDiffPath = liveDiffFilePath ?? activeDiffPath;
+
   const handleOpenDiffInCol4 = (file: TaskReportDiffFileSummary) => {
     if (!report) return;
     setActiveDiffPath(file.path);
@@ -678,7 +686,7 @@ export function WorkStandaloneReportView({
                           reconciledChangedFiles={reconciledFiles}
                           diffManifest={diffManifest?.taskId === report.taskId ? diffManifest : null}
                           loadingDiffManifest={loadingDiff}
-                          activeDiffFilePath={activeDiffPath}
+                          activeDiffFilePath={effectiveActiveDiffPath}
                           onSelectChangedFile={handleOpenDiffInCol4}
                           imageLightboxItems={reportImageLightboxItems}
                           avArtifacts={reportArtifactPartitions.av}

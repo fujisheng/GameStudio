@@ -1788,7 +1788,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       expect(within(drawer).queryByTestId("right-dock-file-diff-pane")).toBeNull();
     });
     expect(
-      (await screen.findAllByTestId(/project-task-kanban-board|project-board-home|task-report-detail-view/)).length,
+      (await screen.findAllByTestId(/project-task-kanban-board|project-board-home|task-report-detail-view|work-standalone-report-view/)).length,
     ).toBeGreaterThan(0);
   });
 
@@ -1835,9 +1835,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Left sidebar navigation stays center-only
+    // Left sidebar navigation stays center-only (Docs lands directly on pure Wiki)
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("kb-doc-viewer");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
