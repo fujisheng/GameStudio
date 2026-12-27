@@ -339,4 +339,103 @@ describe("UI v3 mobile communication page (Orca bot tree)", () => {
       "未发出的草稿内容",
     );
   });
+
+  it("removes category group headers, enlarges avatars to 40px with bot badges, and places subtle always-tappable expand chevron on the right", async () => {
+    const idleBot: ProjectOrgMember = {
+      ...DESIGNER,
+      id: "pm-art",
+      memberId: "m-art",
+      slug: "art-chen",
+      displayName: "陈美术",
+      title: "主美",
+      avatar: { presetId: "b04", tone: "sand" },
+    } as unknown as ProjectOrgMember;
+    const humanLin: ProjectOrgMember = {
+      ...DESIGNER,
+      id: "pm-lin",
+      memberId: "m-lin",
+      slug: "lin-ce",
+      kind: "human",
+      displayName: "林策",
+      title: "协作成员",
+      avatar: { presetId: "h03", tone: "slate" },
+    } as unknown as ProjectOrgMember;
+    const runningDesignerJob = {
+      id: "job-mob-run",
+      projectId: "p-comm",
+      taskTitle: "移动端合批校验",
+      roleLabel: "策划",
+      ownerMemberId: DESIGNER.memberId,
+      status: "running",
+      createdAt: Date.now() - 60_000,
+      updatedAt: Date.now() - 10_000,
+      finishedAt: null,
+    } as unknown as WorkerJob;
+
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: "p-comm", status: "working" } as never,
+      messages: [],
+      jobs: [runningDesignerJob],
+      skills: [],
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <MobileCommPage
+          projectId="p-comm"
+          members={[DIRECTOR, DESIGNER, idleBot, humanLin]}
+          directorMember={DIRECTOR}
+          threads={[GROUP_THREAD, DM_THREAD_1]}
+          onThreadsChange={vi.fn()}
+          onOpenCreateGroup={vi.fn()}
+          supervisorChatSlot={<div data-testid="mock-supervisor-chat">主管对话区</div>}
+        />
+      </ToastProvider>,
+    );
+
+    const page = screen.getByTestId("mobile-comm-page");
+    expect(within(page).getByTestId("mobile-comm-group-channels")).toBeInTheDocument();
+    expect(within(page).getByTestId("mobile-comm-group-bots")).toBeInTheDocument();
+    expect(within(page).getByTestId("mobile-comm-group-humans")).toBeInTheDocument();
+
+    // No category headings rendered
+    expect(within(page).queryByText("机器人")).toBeNull();
+    expect(within(page).queryByText("协作成员")).toBeNull();
+    expect(within(page).queryByText("群聊")).toBeNull();
+
+    // Enlarged 40px avatars
+    const desRow = await screen.findByTestId(`comm-member-row-${DESIGNER.memberId}`);
+    const desAvatar = desRow.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
+    expect(desAvatar.className).toContain("h-[40px]");
+    expect(desAvatar.className).toContain("w-[40px]");
+
+    const linRow = await screen.findByTestId(`comm-member-row-${humanLin.memberId}`);
+    const linAvatar = linRow.querySelector('[data-avatar-kind="human"]') as HTMLElement;
+    expect(linAvatar.className).toContain("h-[40px]");
+    expect(linAvatar.className).toContain("w-[40px]");
+
+    // Bottom-left bot badge + bottom-right running ring on running bot; absent on human
+    const desBadge = within(desRow).getByTestId(`mobile-bot-identity-badge-${DESIGNER.memberId}`);
+    expect(desBadge.querySelector('svg[data-studio-icon="bot"]')).not.toBeNull();
+    expect(within(desRow).getByTestId(`mobile-bot-running-ring-${DESIGNER.memberId}`)).toBeInTheDocument();
+    expect(linRow.querySelector('[data-avatar-identity-badge="bot"]')).toBeNull();
+
+    // Right-side expand button on touch: follows avatar & stays visible/tappable (no opacity-0 / pointer-events-none)
+    const desExpandBtn = within(desRow).getByTestId(`comm-member-expand-${DESIGNER.memberId}`);
+    expect(Boolean(desAvatar.compareDocumentPosition(desExpandBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(desExpandBtn.className).not.toContain("opacity-0");
+    expect(desExpandBtn.className).not.toContain("pointer-events-none");
+    expect(desExpandBtn).toHaveAttribute("aria-expanded", "true");
+
+    // Idle bot (0 sessions, 0 workers) renders no expand button
+    expect(screen.queryByTestId(`comm-member-expand-${idleBot.memberId}`)).toBeNull();
+
+    // Toggling mobile expand button collapses/expands subtree
+    await user.click(desExpandBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId(`comm-member-sessions-${DESIGNER.memberId}`)).toBeNull();
+    });
+    expect(desExpandBtn).toHaveAttribute("aria-expanded", "false");
+  });
 });

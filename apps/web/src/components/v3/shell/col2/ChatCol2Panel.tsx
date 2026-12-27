@@ -34,18 +34,14 @@ import {
 } from "../../../../lib/v3/chat-bot-tree";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import type { CommMemberPrefs } from "../../../../lib/v3/workspace-state";
-import { MemberAvatar } from "../../../MemberAvatar";
 import { StudioIcon } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
 import { IconActionButton } from "../../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
+import { ChatMemberAvatar } from "../../comm/ChatMemberAvatar";
 import { useMemberContextMenu } from "../../comm/MemberContextMenu";
-import {
-  ContextualMasterListShell,
-  MasterListGroup,
-  MasterListRow,
-} from "../ContextualMasterListShell";
+import { ContextualMasterListShell } from "../ContextualMasterListShell";
 import type { ChatCol2PanelProps } from "./types";
 import "../../../../styles/v3/comm.css";
 
@@ -78,6 +74,7 @@ const LazyAddMemberModal = lazy(() =>
 interface BotRowShellProps {
   node: ChatBotTreeNode;
   isExpanded: boolean;
+  canExpand: boolean;
   isMainChatActive: boolean;
   isBotRowHighlighted: boolean;
   selectedThreadId?: string;
@@ -95,6 +92,7 @@ interface BotRowShellProps {
 function BotRowShell({
   node,
   isExpanded,
+  canExpand,
   isMainChatActive,
   isBotRowHighlighted,
   selectedThreadId,
@@ -111,7 +109,8 @@ function BotRowShell({
   const timeText = formatRelativeCommTime(node.latestActivityAt);
   const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
   const showUnreadDot = !node.muted && node.unreadCount > 0;
-  const hasChildren = true;
+  const hasMoreButton = Boolean(moreButtonProps && node.member);
+  const hasHoverActions = hasMoreButton || canExpand;
 
   return (
     <div className="space-y-0.5">
@@ -119,6 +118,7 @@ function BotRowShell({
         data-testid={node.isSupervisor ? "v1-nav-supervisor" : `comm-member-row-${node.botKey}`}
         data-bot-key={node.botKey}
         data-active={isMainChatActive ? "true" : "false"}
+        data-highlighted={isBotRowHighlighted ? "true" : "false"}
         data-pinned={node.pinned ? "true" : undefined}
         data-muted={node.muted ? "true" : undefined}
         data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
@@ -132,132 +132,124 @@ function BotRowShell({
             onSelectBotMain();
           }
         }}
-        className={`gs-comm-member-row group relative flex h-[48px] w-full cursor-pointer items-center gap-2 rounded-[8px] px-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+        className={`gs-comm-member-row group relative flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
           isBotRowHighlighted
             ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
             : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         }`}
       >
-        <button
-          type="button"
-          data-testid={
-            node.isSupervisor ? "col2-chat-supervisor-expand" : `comm-member-expand-${node.botKey}`
-          }
-          aria-expanded={isExpanded}
-          aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
-          onClick={(ev) => {
-            ev.stopPropagation();
-            onToggleExpand();
-          }}
-          className={`inline-flex h-5 w-4 shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground)] transition-opacity hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] ${
-            hasChildren || isExpanded
-              ? "opacity-75 group-hover:opacity-100"
-              : "opacity-0 group-hover:opacity-75 focus-visible:opacity-100"
-          }`}
-        >
-          <StudioIcon
-            name={isExpanded ? "chevron-down" : "chevron-right"}
-            size="xs"
-            aria-hidden
-          />
-        </button>
-
-        <span className="relative inline-flex shrink-0">
-          {node.member ? (
-            <MemberAvatar
-              kind={node.member.kind}
-              avatar={node.member.avatar}
-              displayName={node.member.displayName}
-              size="md"
-            />
-          ) : (
-            <MemberAvatar
-              kind="bot"
-              avatarId="b01"
-              displayName={node.displayName}
-              size="md"
-            />
-          )}
-          {node.hasRunningActivity ? (
-            <span
-              data-testid={`bot-running-ring-${node.botKey}`}
-              aria-label="运行中"
-              className="absolute -right-[2px] -bottom-[2px] inline-flex h-[12px] w-[12px] items-center justify-center rounded-full bg-[var(--sidebar,var(--gs-sidebar))] text-[var(--brand,var(--gs-accent))]"
-            >
-              <StudioIcon name="loader" size="xs" spin strokeWidth={2} className="!h-[9px] !w-[9px]" />
-            </span>
-          ) : null}
-        </span>
+        <ChatMemberAvatar
+          kind={node.member?.kind ?? "bot"}
+          avatar={node.member?.avatar}
+          avatarId={node.member ? undefined : "b01"}
+          displayName={node.displayName}
+          isBot={true}
+          size="lg"
+          hasRunningActivity={node.hasRunningActivity}
+          botBadgeTestId={`bot-identity-badge-${node.botKey}`}
+          runningRingTestId={`bot-running-ring-${node.botKey}`}
+        />
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
-                isMainChatActive ? "font-semibold" : "font-medium"
-              }`}
-            >
-              {node.displayName}
-            </span>
-            {node.pinned ? (
-              <StudioIcon
-                name="pin"
-                size="xs"
-                className="shrink-0 text-[var(--brand,var(--gs-accent))]"
-              />
-            ) : null}
-            {node.muted ? (
+          <div className="relative flex min-w-0 items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1">
               <span
-                className="shrink-0 text-[11px] text-[var(--muted-foreground)]"
-                title="已静音"
-              >
-                静音
-              </span>
-            ) : null}
-            {showPendingDot ? (
-              <StatusDot
-                tone="warning"
-                size={6}
-                testId="col2-chat-supervisor-pending-dot"
-              />
-            ) : null}
-          </div>
-          <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
-            {node.latestSummary}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 flex-col items-end justify-center gap-1 self-stretch py-1.5">
-          <div className="relative flex h-[20px] min-w-[34px] items-center justify-end">
-            {timeText ? (
-              <span
-                className={`font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] ${
-                  moreButtonProps
-                    ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0"
-                    : ""
+                className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                  isMainChatActive ? "font-semibold" : "font-medium"
                 }`}
               >
-                {timeText}
+                {node.displayName}
               </span>
-            ) : null}
-            {moreButtonProps && node.member ? (
-              <button
-                type="button"
-                data-testid={`comm-member-more-${node.member.memberId}`}
-                aria-label={`${node.displayName} 更多操作`}
-                {...moreButtonProps}
-                className="gs-comm-member-more absolute right-0 top-1/2 inline-flex h-[24px] w-[24px] -translate-y-1/2 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-              >
-                <StudioIcon name="more-horizontal" size="xs" />
-              </button>
+              {node.pinned ? (
+                <StudioIcon
+                  name="pin"
+                  size="xs"
+                  className="shrink-0 text-[var(--brand,var(--gs-accent))]"
+                />
+              ) : null}
+              {node.muted ? (
+                <span
+                  className="shrink-0 text-[11px] text-[var(--muted-foreground)]"
+                  title="已静音"
+                >
+                  静音
+                </span>
+              ) : null}
+              {showPendingDot ? (
+                <StatusDot
+                  tone="warning"
+                  size={6}
+                  testId="col2-chat-supervisor-pending-dot"
+                />
+              ) : null}
+            </div>
+
+            <div className="relative flex h-[22px] shrink-0 items-center justify-end">
+              {timeText ? (
+                <span
+                  data-testid={`comm-member-time-${node.botKey}`}
+                  className={`gs-comm-row-time font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] transition-opacity ${
+                    hasHoverActions
+                      ? "group-hover:opacity-0 group-focus-within:opacity-0"
+                      : ""
+                  }`}
+                >
+                  {timeText}
+                </span>
+              ) : null}
+              {hasHoverActions ? (
+                <div className="gs-comm-row-actions pointer-events-none absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-0.5 pl-1.5 group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+                  {hasMoreButton && node.member ? (
+                    <button
+                      type="button"
+                      data-testid={`comm-member-more-${node.member.memberId}`}
+                      aria-label={`${node.displayName} 更多操作`}
+                      {...moreButtonProps}
+                      className="gs-comm-member-more gs-comm-row-action-btn inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent hover:text-[var(--foreground)]"
+                    >
+                      <StudioIcon name="more-horizontal" size="xs" />
+                    </button>
+                  ) : null}
+                  {canExpand ? (
+                    <button
+                      type="button"
+                      data-testid={
+                        node.isSupervisor
+                          ? "col2-chat-supervisor-expand"
+                          : `comm-member-expand-${node.botKey}`
+                      }
+                      aria-expanded={isExpanded}
+                      aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        onToggleExpand();
+                      }}
+                      className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+                    >
+                      <StudioIcon
+                        name={isExpanded ? "chevron-down" : "chevron-right"}
+                        size="xs"
+                        aria-hidden
+                      />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+              {node.latestSummary}
+            </span>
+            {showUnreadDot ? (
+              <StatusDot
+                tone="accent"
+                size={6}
+                testId={`comm-member-unread-dot-${node.botKey}`}
+              />
             ) : null}
           </div>
-          {showUnreadDot ? (
-            <StatusDot
-              tone="accent"
-              size={6}
-              testId={`comm-member-unread-dot-${node.botKey}`}
-            />
-          ) : null}
         </div>
       </div>
 
@@ -268,7 +260,7 @@ function BotRowShell({
               ? "col2-chat-supervisor-children"
               : `comm-member-sessions-${node.botKey}`
           }
-          className="ml-[22px] space-y-0.5 pl-1.5 pt-0.5 pb-1"
+          className="ml-[18px] space-y-0.5 pl-1 pt-0.5 pb-1"
         >
           <button
             type="button"
@@ -864,6 +856,7 @@ export function ChatCol2Panel({
         searchPlaceholder="搜索机器人、群聊或 Worker…"
         searchValue={query}
         onSearchChange={setQuery}
+        listClassName="gap-0.5 py-1.5"
         headerActionsExtra={
           <>
             <IconActionButton
@@ -922,52 +915,76 @@ export function ChatCol2Panel({
         }
       >
         {sidebarModel.showGroupsSection ? (
-          <MasterListGroup
-            label="群聊"
-            count={sidebarModel.groups.length}
-            testId="col2-chat-group-channels"
+          <section
+            data-testid="col2-chat-group-channels"
+            className={`flex flex-col gap-0.5 ${
+              sidebarModel.showBotsSection || sidebarModel.showHumansSection
+                ? "mb-1 pb-1.5 gs-hairline-b"
+                : ""
+            }`}
           >
-            {sidebarModel.groups.map((group) => (
-              <MasterListRow
-                key={group.id}
-                testId={`v1-nav-group-${group.id}`}
-                active={
-                  inComm &&
-                  commSelection.kind === "group" &&
-                  commSelection.threadId === group.id
-                }
-                leading={
-                  <span className="inline-flex h-[16px] w-[16px] items-center justify-center font-mono text-[13px] text-[var(--muted-foreground)]">
+            {sidebarModel.groups.map((group) => {
+              const isGroupActive =
+                inComm &&
+                commSelection.kind === "group" &&
+                commSelection.threadId === group.id;
+              const groupTime = formatRelativeCommTime(group.updatedAt);
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  data-testid={`v1-nav-group-${group.id}`}
+                  data-active={isGroupActive ? "true" : "false"}
+                  aria-current={isGroupActive ? "page" : undefined}
+                  onClick={() => openGroup(group.id)}
+                  className={`flex h-[56px] w-full items-center gap-2.5 rounded-[8px] border-0 px-2 text-left transition-colors ${
+                    isGroupActive
+                      ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+                      : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
+                  >
                     #
                   </span>
-                }
-                title={group.title || "未命名群聊"}
-                meta={group.lastMessagePreview?.trim() || undefined}
-                trailing={
-                  (group.unreadCount ?? 0) > 0 ? (
-                    <StatusDot
-                      tone="accent"
-                      size={6}
-                      testId={`col2-chat-group-unread-dot-${group.id}`}
-                    />
-                  ) : group.updatedAt ? (
-                    <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
-                      {formatRelativeCommTime(group.updatedAt)}
-                    </span>
-                  ) : null
-                }
-                onClick={() => openGroup(group.id)}
-              />
-            ))}
-          </MasterListGroup>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center justify-between gap-1.5">
+                      <span
+                        className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                          isGroupActive ? "font-semibold" : "font-medium"
+                        }`}
+                      >
+                        {group.title || "未命名群聊"}
+                      </span>
+                      {groupTime ? (
+                        <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
+                          {groupTime}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+                        {group.lastMessagePreview?.trim() || "暂无消息"}
+                      </span>
+                      {(group.unreadCount ?? 0) > 0 ? (
+                        <StatusDot
+                          tone="accent"
+                          size={6}
+                          testId={`col2-chat-group-unread-dot-${group.id}`}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </section>
         ) : null}
 
         {sidebarModel.showBotsSection ? (
-          <MasterListGroup
-            label="机器人"
-            count={sidebarModel.botNodes.length}
-            testId="col2-chat-group-bots"
-          >
+          <section data-testid="col2-chat-group-bots" className="flex flex-col gap-0.5">
             {sidebarModel.botNodes.map((node) => {
               const isMainChatActive = node.isSupervisor
                 ? inComm && commSelection.kind === "supervisor"
@@ -992,7 +1009,9 @@ export function ChatCol2Panel({
                 hasRunningWorker: node.runningWorkerCount > 0,
                 forceExpandForSearch: node.forceExpandForSearch,
                 filterWorkersOnly: filter === "workers",
+                hasExpandableChildren: node.hasExpandableChildren,
               });
+              const canExpand = node.hasExpandableChildren || isExpanded;
               const isBotRowHighlighted = isMainChatActive && !isExpanded;
               const handleSelectMain = () => {
                 if (node.isSupervisor) {
@@ -1016,6 +1035,7 @@ export function ChatCol2Panel({
                     member={node.member}
                     prefs={prefs}
                     isExpanded={isExpanded}
+                    canExpand={canExpand}
                     isMainChatActive={isMainChatActive}
                     isBotRowHighlighted={isBotRowHighlighted}
                     selectedThreadId={matchedSelectedThreadId}
@@ -1047,6 +1067,7 @@ export function ChatCol2Panel({
                   key={node.botKey}
                   node={node}
                   isExpanded={isExpanded}
+                  canExpand={canExpand}
                   isMainChatActive={isMainChatActive}
                   isBotRowHighlighted={isBotRowHighlighted}
                   selectedThreadId={matchedSelectedThreadId}
@@ -1059,15 +1080,11 @@ export function ChatCol2Panel({
                 />
               );
             })}
-          </MasterListGroup>
+          </section>
         ) : null}
 
         {sidebarModel.showHumansSection ? (
-          <MasterListGroup
-            label="协作成员"
-            count={sidebarModel.humanMembers.length}
-            testId="col2-chat-group-humans"
-          >
+          <section data-testid="col2-chat-group-humans" className="flex flex-col gap-0.5">
             <Suspense fallback={null}>
               <LazyMemberSessionList
                 members={sidebarModel.humanMembers}
@@ -1083,6 +1100,7 @@ export function ChatCol2Panel({
                 }
                 memberPrefs={effectiveHumanPrefs}
                 unreadDisplay="dot"
+                layoutVariant="desktop"
                 onSelectMember={openMember}
                 onNewSession={(member) => void handleCreateMemberSession(member)}
                 onToggleExpand={(memberId, nextExpanded) =>
@@ -1102,7 +1120,7 @@ export function ChatCol2Panel({
                 onRemoveMember={(member) => setRemoveTarget(member)}
               />
             </Suspense>
-          </MasterListGroup>
+          </section>
         ) : null}
 
         {noSearchMatches ? (

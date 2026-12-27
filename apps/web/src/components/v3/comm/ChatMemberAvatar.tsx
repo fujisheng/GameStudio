@@ -1,0 +1,78 @@
+import { MemberAvatar, type MemberAvatarSize } from "../../MemberAvatar";
+import { StudioIcon } from "../../icons";
+
+export interface ChatMemberAvatarProps {
+  kind?: string | null;
+  avatar?: Record<string, unknown> | null;
+  avatarId?: string | null;
+  displayName?: string | null;
+  isBot: boolean;
+  size?: MemberAvatarSize;
+  hasRunningActivity?: boolean;
+  botBadgeTestId?: string;
+  runningRingTestId?: string;
+}
+
+/**
+ * Shared 40px chat sidebar avatar with:
+ * - Bottom-left neutral Bot identity badge (<StudioIcon name="bot" /> + cutout ring)
+ * - Bottom-right concentric running Worker ring (<StudioIcon name="loader" spin />)
+ * Strictly separated horizontally so the two corner badges never overlap.
+ */
+export function ChatMemberAvatar({
+  kind,
+  avatar,
+  avatarId,
+  displayName,
+  isBot,
+  size = "lg",
+  hasRunningActivity = false,
+  botBadgeTestId,
+  runningRingTestId,
+}: ChatMemberAvatarProps) {
+  return (
+    <span className="relative inline-flex shrink-0">
+      <MemberAvatar
+        kind={kind}
+        avatar={avatar}
+        avatarId={avatarId}
+        displayName={displayName}
+        size={size}
+        className={size === "lg" ? "!h-[40px] !w-[40px]" : ""}
+      />
+      {isBot ? (
+        <span
+          data-testid={botBadgeTestId}
+          data-avatar-identity-badge="bot"
+          aria-hidden="true"
+          className="gs-comm-avatar-cutout pointer-events-none absolute -left-[5px] -bottom-[4px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
+        >
+          <span className="gs-comm-avatar-badge gs-comm-avatar-bot-badge inline-flex h-[16px] w-[16px] items-center justify-center rounded-full">
+            <StudioIcon
+              name="bot"
+              size="xs"
+              strokeWidth={2.1}
+              className="!h-[10px] !w-[10px]"
+            />
+          </span>
+        </span>
+      ) : null}
+      {hasRunningActivity ? (
+        <span
+          data-testid={runningRingTestId}
+          aria-label="运行中"
+          className="gs-comm-avatar-cutout pointer-events-none absolute -right-[5px] -bottom-[4px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
+        >
+          <span className="gs-comm-avatar-badge gs-comm-avatar-running-ring inline-flex h-[16px] w-[16px] items-center justify-center rounded-full">
+            <StudioIcon
+              name="loader"
+              size="xs"
+              spin
+              strokeWidth={2.2}
+            />
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}

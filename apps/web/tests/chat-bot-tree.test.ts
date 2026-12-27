@@ -6,6 +6,7 @@ import {
   buildChatSidebarModel,
   formatRelativeCommTime,
   groupWorkersByParentBot,
+  hasBotExpandableSubtree,
   resolveBotNodeExpanded,
   resolveWorkerParentMemberId,
   sanitizeSupervisorPreview,
@@ -394,5 +395,78 @@ describe("chat-bot-tree pure helper", () => {
         filterWorkersOnly: false,
       }),
     ).toBe(true);
+    expect(
+      resolveBotNodeExpanded({
+        isActiveBot: true,
+        hasRunningWorker: false,
+        forceExpandForSearch: false,
+        filterWorkersOnly: false,
+        hasExpandableChildren: false,
+      }),
+    ).toBe(false);
+    expect(
+      resolveBotNodeExpanded({
+        isActiveBot: true,
+        hasRunningWorker: false,
+        forceExpandForSearch: false,
+        filterWorkersOnly: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("computes hasBotExpandableSubtree and hasExpandableChildren accurately", () => {
+    const idleArt = makeMember({
+      id: "pm-art",
+      memberId: "m-art",
+      slug: "art",
+      displayName: "Art",
+      title: "美术",
+    });
+
+    expect(hasBotExpandableSubtree({ isSupervisor: true, sessions: [], workers: [] })).toBe(true);
+    expect(
+      hasBotExpandableSubtree({
+        isSupervisor: false,
+        sessions: [makeThread({ id: "dm-1" })],
+        workers: [],
+      }),
+    ).toBe(true);
+    expect(
+      hasBotExpandableSubtree({
+        isSupervisor: false,
+        sessions: [],
+        workers: [
+          {
+            id: "w-1",
+            title: "worker",
+            roleLabel: "程序",
+            status: "done",
+            isRunning: false,
+            liveSummary: "",
+            activityTimestamp: NOW,
+            parentBotKey: idleArt.memberId,
+            attributedExplicitly: true,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(hasBotExpandableSubtree({ isSupervisor: false, sessions: [], workers: [] })).toBe(false);
+
+    const model = buildChatSidebarModel({
+      members: [DIRECTOR, KIRO, idleArt, OWNER],
+      threads: [
+        makeThread({ id: "home-1", kind: "home", title: "总控" }),
+        makeThread({ id: "dm-kiro", kind: "dm", title: "逻辑排查", participants: ["m-owner", "m-kiro"] }),
+      ],
+      jobs: [],
+      currentMemberId: "m-owner",
+      currentUserId: "u-owner",
+      now: NOW,
+    });
+
+    const byKey = Object.fromEntries(model.botNodes.map((n) => [n.botKey, n]));
+    expect(byKey[DIRECTOR.memberId]?.hasExpandableChildren).toBe(true);
+    expect(byKey[KIRO.memberId]?.hasExpandableChildren).toBe(true);
+    expect(byKey[idleArt.memberId]?.hasExpandableChildren).toBe(false);
   });
 });

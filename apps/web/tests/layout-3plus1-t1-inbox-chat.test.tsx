@@ -688,6 +688,166 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(await screen.findByTestId("col2-chat-group-unread-dot-grp-1")).toBeInTheDocument();
   });
 
+  it("ChatCol2Panel removes member group headings, enlarges avatars to 40px with bot identity badges, and reveals expand chevron on the right on hover", async () => {
+    const idleArt: ProjectOrgMember = {
+      ...KIRO,
+      id: "pm-art",
+      memberId: "m-art",
+      slug: "art",
+      displayName: "陈美术",
+      title: "主美",
+      avatar: { presetId: "b04", tone: "sand" },
+    };
+    const humanLin: ProjectOrgMember = {
+      ...KIRO,
+      id: "pm-lin",
+      memberId: "m-lin",
+      kind: "human",
+      slug: "lin",
+      displayName: "林策",
+      title: "协作成员",
+      avatar: { presetId: "h03", tone: "slate" },
+    };
+    const dmThread: OrgThreadV3 = {
+      id: "dm-kiro-polish",
+      projectId: PROJECT_A.id,
+      kind: "dm",
+      title: "粒子优化会话",
+      activeTurnStatus: "completed",
+      unreadCount: 0,
+      lastMessagePreview: "已完成合批",
+      ownerMemberId: null,
+      workItemId: null,
+      isPrivate: true,
+      participants: ["m-owner", KIRO.memberId],
+      version: 1,
+      createdByMemberId: "m-owner",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const grpThread: OrgThreadV3 = {
+      id: "grp-polish",
+      projectId: PROJECT_A.id,
+      kind: "channel",
+      title: "核心战斗频道",
+      unreadCount: 1,
+      lastMessagePreview: "今晚评审",
+      ownerMemberId: null,
+      workItemId: null,
+      isPrivate: false,
+      participants: ["m-owner", KIRO.memberId, humanLin.memberId],
+      version: 1,
+      createdByMemberId: "m-owner",
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    const runningJob = {
+      id: "job-kiro-run-polish",
+      projectId: PROJECT_A.id,
+      taskTitle: "粒子合批压测",
+      roleLabel: "程序",
+      ownerMemberId: KIRO.memberId,
+      status: "running",
+      createdAt: Date.now() - 60_000,
+      updatedAt: Date.now() - 10_000,
+      finishedAt: null,
+    } as unknown as WorkerJob;
+
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members: [DIRECTOR, KIRO, idleArt, humanLin],
+      orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
+      effectivePermissions: PERMS,
+    });
+    vi.spyOn(threadsApi, "listThreads").mockResolvedValue([grpThread, dmThread]);
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: PROJECT_A.id, status: "working" } as never,
+      messages: [],
+      jobs: [runningJob],
+      skills: [],
+    });
+
+    mockStudioRef.current = makeStudio({
+      activeTab: "chat",
+      projectViewMode: "comm",
+    });
+
+    render(
+      <StudioContext.Provider value={mockStudioRef.current}>
+        <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
+          <WorkspaceV3Provider>
+            <ChatCol2Panel
+              projectId={PROJECT_A.id}
+              project={PROJECT_A}
+              onCollapse={vi.fn()}
+              onOpenCreateGroup={vi.fn()}
+            />
+          </WorkspaceV3Provider>
+        </RightDockActionsContext.Provider>
+      </StudioContext.Provider>,
+    );
+
+    const panel = await screen.findByTestId("col2-chat-panel");
+    expect(await screen.findByTestId("col2-chat-group-bots")).toBeInTheDocument();
+    expect(await screen.findByTestId("col2-chat-group-humans")).toBeInTheDocument();
+    expect(await screen.findByTestId("col2-chat-group-channels")).toBeInTheDocument();
+
+    // No category group headings rendered inside Chat Col 2
+    expect(panel.querySelectorAll(".gs-v5-master-group-head")).toHaveLength(0);
+    expect(within(panel).queryByText("机器人")).toBeNull();
+    expect(within(panel).queryByText("协作成员")).toBeNull();
+    expect(within(panel).queryByText("群聊")).toBeNull();
+
+    // Enlarged 40px avatars on bot & human rows
+    const kiroRow = await screen.findByTestId(`comm-member-row-${KIRO.memberId}`);
+    const kiroAvatar = kiroRow.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
+    expect(kiroAvatar).not.toBeNull();
+    expect(kiroAvatar.className).toContain("h-[40px]");
+    expect(kiroAvatar.className).toContain("w-[40px]");
+
+    const linRow = await screen.findByTestId(`comm-member-row-${humanLin.memberId}`);
+    const linAvatar = linRow.querySelector('[data-avatar-kind="human"]') as HTMLElement;
+    expect(linAvatar).not.toBeNull();
+    expect(linAvatar.className).toContain("h-[40px]");
+    expect(linAvatar.className).toContain("w-[40px]");
+
+    // Bottom-left bot identity badge + bottom-right running ring on running bot; absent on human
+    const kiroBadge = within(kiroRow).getByTestId(`bot-identity-badge-${KIRO.memberId}`);
+    expect(kiroBadge.querySelector('svg[data-studio-icon="bot"]')).not.toBeNull();
+    expect(within(kiroRow).getByTestId(`bot-running-ring-${KIRO.memberId}`)).toBeInTheDocument();
+    expect(linRow.querySelector('[data-avatar-identity-badge="bot"]')).toBeNull();
+
+    // Expand button sits AFTER avatar in DOM order, hidden at rest, revealed on hover/focus-within
+    const kiroExpandBtn = within(kiroRow).getByTestId(`comm-member-expand-${KIRO.memberId}`);
+    expect(Boolean(kiroAvatar.compareDocumentPosition(kiroExpandBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    expect(kiroExpandBtn.className).toContain("opacity-0");
+    expect(kiroExpandBtn.className).toContain("pointer-events-none");
+    expect(kiroExpandBtn.className).toContain("group-hover:opacity-100");
+    expect(kiroExpandBtn.className).toContain("group-hover:pointer-events-auto");
+    expect(kiroExpandBtn.className).toContain("group-focus-within:opacity-100");
+    expect(kiroExpandBtn.className).toContain("group-focus-within:pointer-events-auto");
+    expect(kiroExpandBtn).toHaveAttribute("aria-expanded", "true");
+    expect(kiroExpandBtn.getAttribute("aria-label")).toContain("收起");
+
+    // Supervisor expand button follows avatar & toggles cleanly
+    const supRow = screen.getByTestId("v1-nav-supervisor");
+    const supAvatar = supRow.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
+    const supExpandBtn = within(supRow).getByTestId("col2-chat-supervisor-expand");
+    expect(Boolean(supAvatar.compareDocumentPosition(supExpandBtn) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+    // Idle peer bot (0 sessions, 0 workers) hides expand button
+    expect(screen.queryByTestId(`comm-member-expand-${idleArt.memberId}`)).toBeNull();
+
+    // Clicking expand toggles children cleanly and children container has zero left accent bar
+    const kiroChildren = screen.getByTestId(`comm-member-sessions-${KIRO.memberId}`);
+    expect(kiroChildren.className).not.toMatch(/\bborder-l-(?:[2-9]|\[)/);
+    fireEvent.click(kiroExpandBtn);
+    await waitFor(() => {
+      expect(screen.queryByTestId(`comm-member-sessions-${KIRO.memberId}`)).toBeNull();
+    });
+    expect(kiroExpandBtn).toHaveAttribute("aria-expanded", "false");
+    expect(kiroExpandBtn.getAttribute("aria-label")).toContain("展开");
+  });
+
   it("polishes SupervisorBriefCard, MemberChatView, GroupChatView, and ProjectWorkerLiveSessionView controls", async () => {
     vi.spyOn(api, "listOrgThreadMessages").mockResolvedValue({
       thread: { id: "t-1" } as never,
