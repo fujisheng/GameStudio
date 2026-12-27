@@ -3444,9 +3444,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
     // 默认深炭石墨主题，并在设置中心支持一键切换深浅主题与专业工程视图
     expect(document.documentElement.dataset.theme).toBe("dark");
     const settingsView = await openSettings(user, "appearance");
-    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    expect(within(settingsView).queryByTestId("theme-toggle-button")).toBeNull();
+    await user.click(within(settingsView).getByTestId("settings-theme-mode-light"));
     expect(document.documentElement.dataset.theme).toBe("light");
-    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    await user.click(within(settingsView).getByTestId("settings-theme-mode-dark"));
     expect(document.documentElement.dataset.theme).toBe("dark");
 
     // 1. 切到专业模式的游戏大厅并使用自然语言描述想做的游戏
@@ -3829,12 +3830,12 @@ describe("@gamestudio/web PWA & Workbench", () => {
       });
 
       const settingsView = await openSettings(user, "appearance");
-      await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+      await user.click(within(settingsView).getByTestId("settings-theme-mode-light"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "light",
         bgHex: "#efeff0",
       });
-      await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+      await user.click(within(settingsView).getByTestId("settings-theme-mode-dark"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
         bgHex: "#08080a",
@@ -5706,9 +5707,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(screen.getByTestId("settings-nav-updates")).toBeInTheDocument();
     expect(screen.getByTestId("settings-nav-account")).toBeInTheDocument();
 
-    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    await user.click(within(settingsView).getByTestId("settings-theme-mode-light"));
     expect(themeMeta?.getAttribute("content")).toBe("#efeff0");
-    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    await user.click(within(settingsView).getByTestId("settings-theme-mode-dark"));
     expect(themeMeta?.getAttribute("content")).toBe("#08080a");
 
     const appearanceCard = await within(settingsView).findByTestId(

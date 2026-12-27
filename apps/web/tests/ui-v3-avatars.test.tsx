@@ -342,7 +342,33 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
-  it("wires AvatarPicker wrapper to inline tone swatches and AvatarPickerModal", async () => {
+  it("hides disabled opposite-kind avatar grid when restrictToSubjectKind=true", () => {
+    const { rerender } = render(
+      <AvatarPickerModal
+        open={true}
+        subjectKind="human"
+        restrictToSubjectKind={true}
+        value={{ presetId: "h01", tone: "slate" }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("avatar-grid-bot")).toBeNull();
+    expect(screen.getByTestId("avatar-grid-human").querySelectorAll("button")).toHaveLength(12);
+
+    rerender(
+      <AvatarPickerModal
+        open={true}
+        subjectKind="bot"
+        restrictToSubjectKind={true}
+        value={{ presetId: "b01", tone: "slate" }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("avatar-grid-human")).toBeNull();
+    expect(screen.getByTestId("avatar-grid-bot").querySelectorAll("button")).toHaveLength(12);
+  });
+
+  it("wires compact AvatarPicker wrapper to AvatarPickerModal with restricted human presets", async () => {
     const user = userEvent.setup();
     let current = makeUser({ avatarId: "h01", avatarTone: "slate" });
     const updateSpy = vi.spyOn(api, "updateMe").mockImplementation(async (patch) => {
@@ -360,15 +386,15 @@ describe("UI v3 24 geometric preset avatars", () => {
     }
     render(<Wrapper />);
 
-    // Inline tone swatch update
-    await user.click(screen.getByTestId("avatar-picker-tone-sage"));
-    await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith({ avatarId: "h01", avatarTone: "sage" });
-    });
+    // Compact preview omits inline tone palette & 12-preset grid
+    expect(screen.queryByTestId("avatar-picker-tone-palette")).toBeNull();
+    expect(screen.queryByTestId("avatar-preset-grid")).toBeNull();
 
-    // Open full modal, pick h07 + dusk, apply
+    // Open modal (restricted to human presets), pick h07 + dusk, apply
     await user.click(screen.getByTestId("avatar-open-modal-button"));
     const modal = await screen.findByTestId("avatar-picker-modal");
+    expect(within(modal).queryByTestId("avatar-grid-bot")).toBeNull();
+    expect(within(modal).getByTestId("avatar-grid-human")).toBeInTheDocument();
     await user.click(within(modal).getByTestId("avatar-modal-preset-h07"));
     await user.click(within(modal).getByTestId("avatar-tone-dusk"));
     await user.click(within(modal).getByTestId("avatar-modal-apply-button"));

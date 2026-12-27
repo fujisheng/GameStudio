@@ -16,6 +16,8 @@ import {
   SettingsSwitch,
 } from "./settings/SettingsControls";
 import { Button } from "./ui/Button";
+import { IconActionButton } from "./ui/IconActionButton";
+import { useMenuTrigger, type MenuItem } from "./ui/Menu";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -617,6 +619,75 @@ export function UpdateDistributionSettingsCard({
         ? "手机端（Capacitor）"
         : "浏览器 / PWA";
 
+  const primaryRestartKind: "self_rebuild" | "restart_server" | "reload_ui" =
+    canSelfRebuild
+      ? "self_rebuild"
+      : canRestartServer && serverNeedsRestart
+        ? "restart_server"
+        : clientNeedsRefresh
+          ? "reload_ui"
+          : canRestartServer
+            ? "restart_server"
+            : "reload_ui";
+
+  const restartOverflowItems: MenuItem[] = [];
+  if (canSelfRebuild && primaryRestartKind !== "self_rebuild") {
+    restartOverflowItems.push({
+      id: "self_rebuild",
+      label: "一键构建并重启",
+      icon: "refresh",
+      disabled: rebuildingServer,
+      testId: "self-rebuild-restart-button",
+      onSelect: () => void handleSelfRebuildAndRestart(),
+    });
+  }
+  if (canRestartServer && primaryRestartKind !== "restart_server") {
+    restartOverflowItems.push({
+      id: "restart_server",
+      label: isLocalDesktopServer ? "重启本地服务端" : "重启服务端",
+      icon: "server",
+      disabled: restartingServer,
+      testId: "update-restart-server-button",
+      onSelect: () => void handleRestartServer("immediate"),
+    });
+  }
+  if (canRestartServer && activeContinuityTasks > 0 && !isLocalDesktopServer) {
+    restartOverflowItems.push({
+      id: "drain_restart_server",
+      label: "等当前任务完成后重启",
+      icon: "clock",
+      disabled: restartingServer,
+      testId: "update-drain-restart-server-button",
+      onSelect: () => void handleRestartServer("drain"),
+    });
+  }
+  if (primaryRestartKind !== "reload_ui") {
+    restartOverflowItems.push({
+      id: "reload_ui",
+      label: "重启客户端界面",
+      icon: "refresh",
+      disabled: reloadingClientUi,
+      testId: "update-reload-client-ui-button",
+      onSelect: () => void handleReloadClientUi(),
+    });
+  }
+  if (isDesktop) {
+    restartOverflowItems.push({
+      id: "relaunch_desktop",
+      label: "仅重启桌面窗口",
+      icon: "rotate-cw",
+      disabled: relaunchingClient,
+      testId: "update-relaunch-client-button",
+      onSelect: () => void handleRelaunchDesktopClient(),
+    });
+  }
+
+  const restartMenu = useMenuTrigger({
+    items: restartOverflowItems,
+    ariaLabel: "更多重启方式",
+    testId: "update-restart-more-menu",
+  });
+
   return (
     <div
       id="settings-updates-section"
@@ -646,32 +717,6 @@ export function UpdateDistributionSettingsCard({
             >
               {checking ? "检查中..." : "检查更新"}
             </Button>
-            {canSelfRebuild && (
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon="refresh"
-                loading={rebuildingServer}
-                testId="self-rebuild-restart-button"
-                title="一键构建并重启"
-                onClick={() => void handleSelfRebuildAndRestart()}
-              >
-                {rebuildingServer ? "构建中..." : "构建重启"}
-              </Button>
-            )}
-            {canRestartServer && serverNeedsRestart && !canSelfRebuild && (
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon="refresh"
-                loading={restartingServer}
-                testId="update-restart-server-highlight-button"
-                title={isLocalDesktopServer ? "重启本地服务端" : "重启服务端"}
-                onClick={() => void handleRestartServer("immediate")}
-              >
-                {restartingServer ? "重启中..." : "重启服务"}
-              </Button>
-            )}
             {checkOutcome?.status === "update_available" &&
               (isDesktop || isMobile) && (
                 <Button
@@ -753,44 +798,23 @@ export function UpdateDistributionSettingsCard({
           }
           className="flex flex-col sm:flex-row sm:!items-center"
         >
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              leadingIcon="refresh"
-              loading={reloadingClientUi}
-              testId="update-reload-client-ui-button"
-              onClick={() => void handleReloadClientUi()}
-            >
-              {reloadingClientUi ? "刷新界面中..." : "重启客户端界面"}
-            </Button>
-            {isDesktop && (
+          <div className="flex items-center gap-1 shrink-0">
+            {primaryRestartKind === "self_rebuild" && (
               <Button
-                variant="ghost"
+                variant="primary"
                 size="sm"
                 leadingIcon="refresh"
-                loading={relaunchingClient}
-                testId="update-relaunch-client-button"
-                onClick={() => void handleRelaunchDesktopClient()}
+                loading={rebuildingServer}
+                testId="self-rebuild-restart-button"
+                title="一键构建并重启"
+                onClick={() => void handleSelfRebuildAndRestart()}
               >
-                {relaunchingClient ? "重启窗口中..." : "仅重启桌面窗口"}
+                {rebuildingServer ? "构建中..." : "构建重启"}
               </Button>
             )}
-            {canRestartServer && activeContinuityTasks > 0 && !isLocalDesktopServer && (
+            {primaryRestartKind === "restart_server" && (
               <Button
-                variant="ghost"
-                size="sm"
-                leadingIcon="refresh"
-                loading={restartingServer}
-                testId="update-drain-restart-server-button"
-                onClick={() => void handleRestartServer("drain")}
-              >
-                {restartingServer ? "等待排空重启中..." : "等当前任务完成后重启"}
-              </Button>
-            )}
-            {canRestartServer && (
-              <Button
-                variant={serverNeedsRestart ? "secondary" : "ghost"}
+                variant={serverNeedsRestart ? "primary" : "ghost"}
                 size="sm"
                 leadingIcon="refresh"
                 loading={restartingServer}
@@ -798,15 +822,32 @@ export function UpdateDistributionSettingsCard({
                 title={isLocalDesktopServer ? "重启本地服务端" : "重启服务端"}
                 onClick={() => void handleRestartServer("immediate")}
               >
-                {restartingServer
-                  ? "重启中..."
-                  : serverNeedsRestart
-                    ? "重启服务"
-                    : isLocalDesktopServer
-                      ? "重启本地服务端"
-                      : "重启服务端"}
+                {restartingServer ? "重启中..." : "重启服务"}
               </Button>
             )}
+            {primaryRestartKind === "reload_ui" && (
+              <Button
+                variant={clientNeedsRefresh ? "primary" : "ghost"}
+                size="sm"
+                leadingIcon="refresh"
+                loading={reloadingClientUi}
+                testId="update-reload-client-ui-button"
+                title="重启客户端界面"
+                onClick={() => void handleReloadClientUi()}
+              >
+                {reloadingClientUi ? "刷新中..." : "刷新界面"}
+              </Button>
+            )}
+            {restartOverflowItems.length > 0 && (
+              <IconActionButton
+                {...restartMenu.moreButtonProps}
+                icon="more-horizontal"
+                size="sm"
+                label="更多重启方式"
+                testId="update-restart-more-button"
+              />
+            )}
+            {restartMenu.menu}
           </div>
         </SettingsRow>
 

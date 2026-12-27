@@ -264,10 +264,14 @@ describe("Owner UI polish & avatar system", () => {
     }
     render(<Wrapper />);
 
-    expect(screen.getByTestId("avatar-preset-grid").querySelectorAll("button")).toHaveLength(12);
+    expect(screen.queryByTestId("avatar-preset-grid")).toBeNull();
+    expect(screen.queryByTestId("avatar-picker-tone-palette")).toBeNull();
     expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
-    await user.click(screen.getByTestId("avatar-preset-h06"));
+    await user.click(screen.getByTestId("avatar-open-modal-button"));
+    const avatarModal = await screen.findByTestId("avatar-picker-modal");
+    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-h06"));
+    await user.click(within(avatarModal).getByTestId("avatar-modal-apply-button"));
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith({ avatarId: "h06", avatarTone: "iron" });
     });
@@ -331,7 +335,10 @@ describe("Owner UI polish & avatar system", () => {
     await user.click(await screen.findByRole("button", { name: /账户与安全/ }));
 
     expect(await screen.findByTestId("settings-avatar-card")).toBeInTheDocument();
-    await user.click(screen.getByTestId("avatar-preset-h04"));
+    await user.click(screen.getByTestId("avatar-open-modal-button"));
+    const avatarModal = await screen.findByTestId("avatar-picker-modal");
+    await user.click(within(avatarModal).getByTestId("avatar-modal-preset-h04"));
+    await user.click(within(avatarModal).getByTestId("avatar-modal-apply-button"));
 
     await waitFor(() => {
       expect(mock.calls.some((c) => c.method === "PATCH" && c.path === "/api/auth/me")).toBe(true);
