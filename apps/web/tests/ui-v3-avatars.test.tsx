@@ -17,6 +17,7 @@ import {
 } from "../src/lib/v3/avatar-presets";
 import { PresetAvatar } from "../src/components/v3/avatar/PresetAvatar";
 import { AvatarPickerModal } from "../src/components/v3/avatar/AvatarPickerModal";
+import { ChatMemberAvatar } from "../src/components/v3/comm/ChatMemberAvatar";
 import { UserAvatar } from "../src/components/UserAvatar";
 import { MemberAvatar } from "../src/components/MemberAvatar";
 import { AvatarPicker } from "../src/components/AvatarPicker";
@@ -113,17 +114,22 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(presetAvatarSrc).toContain("getAvatarToneCssVars");
   });
 
-  it("renders all 12 bot presets as rounded squares and all 12 human presets as circles with zero text glyphs", () => {
+  it("renders all 12 bot presets and all 12 human presets as circles with zero text glyphs", () => {
     for (const preset of V3_BOT_AVATAR_PRESETS) {
       const { unmount } = render(
         <PresetAvatar presetId={preset.id} size={36} testId={`avatar-${preset.id}`} />,
       );
       const el = screen.getByTestId(`avatar-${preset.id}`);
+      expect(el.className, `${preset.id} rounded-full`).toContain("rounded-full");
+      expect(el.className, `${preset.id} no rounded-[25%]`).not.toContain("rounded-[25%]");
+      expect(el).toHaveAttribute("data-avatar-shape", "circle");
       const svg = el.querySelector("svg");
       expect(svg, preset.id).not.toBeNull();
       const frame = svg!.querySelector('[data-avatar-frame="bot"]');
-      expect(frame, `${preset.id} bot frame rect`).not.toBeNull();
-      expect(Number(frame!.getAttribute("rx"))).toBeGreaterThan(0);
+      expect(frame, `${preset.id} bot frame circle`).not.toBeNull();
+      expect(frame!.tagName.toLowerCase()).toBe("circle");
+      expect(frame!.getAttribute("r")).toBe("19.5");
+      expect(svg!.querySelector("rect[data-avatar-frame]")).toBeNull();
       expect(svg!.querySelector('[data-avatar-frame="human"]')).toBeNull();
       expect(svg!.querySelector("text")).toBeNull();
       expect(svg!.textContent).toBe("");
@@ -136,10 +142,13 @@ describe("UI v3 24 geometric preset avatars", () => {
         <PresetAvatar presetId={preset.id} size={36} testId={`avatar-${preset.id}`} />,
       );
       const el = screen.getByTestId(`avatar-${preset.id}`);
+      expect(el.className, `${preset.id} rounded-full`).toContain("rounded-full");
+      expect(el).toHaveAttribute("data-avatar-shape", "circle");
       const svg = el.querySelector("svg");
       expect(svg, preset.id).not.toBeNull();
       const frame = svg!.querySelector('[data-avatar-frame="human"]');
       expect(frame, `${preset.id} human frame circle`).not.toBeNull();
+      expect(frame!.tagName.toLowerCase()).toBe("circle");
       expect(svg!.querySelector('[data-avatar-frame="bot"]')).toBeNull();
       expect(svg!.querySelector("text")).toBeNull();
       expect(svg!.textContent).toBe("");
@@ -183,7 +192,8 @@ describe("UI v3 24 geometric preset avatars", () => {
         .getByTestId("override-avatar")
         .querySelector('[data-avatar-frame="bot"]');
       expect(botFrame).not.toBeNull();
-      expect(botFrame?.getAttribute("rx")).toBe("10");
+      expect(botFrame?.tagName.toLowerCase()).toBe("circle");
+      expect(botFrame?.getAttribute("r")).toBe("19.5");
     }
 
     // Custom image takes priority, falls back to geometric SVG on error
@@ -241,21 +251,30 @@ describe("UI v3 24 geometric preset avatars", () => {
     const ua = screen.getByTestId("ua-test");
     expect(ua).toHaveAttribute("data-avatar-preset", "h04");
     expect(ua).toHaveAttribute("data-avatar-tone", "sage");
+    expect(ua).toHaveAttribute("data-avatar-shape", "circle");
+    expect(ua.className).toContain("rounded-full");
     expect(ua.querySelector('[data-avatar-frame="human"]')).not.toBeNull();
 
     const maBot = screen.getByTestId("ma-bot-test");
     expect(maBot).toHaveAttribute("data-avatar-kind", "bot");
     expect(maBot).toHaveAttribute("data-avatar-preset", "b08");
     expect(maBot).toHaveAttribute("data-avatar-tone", "dusk");
+    expect(maBot).toHaveAttribute("data-avatar-shape", "circle");
+    expect(maBot.className).toContain("rounded-full");
     expect(maBot.querySelector('[data-avatar-frame="bot"]')).not.toBeNull();
+    expect(maBot.querySelector('[data-avatar-frame="bot"]')?.tagName.toLowerCase()).toBe("circle");
     expect(maBot.querySelector(".bg-\\[var\\(--gs-status-running\\)\\]")).not.toBeNull();
 
     const maHuman = screen.getByTestId("ma-human-test");
     expect(maHuman).toHaveAttribute("data-avatar-kind", "human");
     expect(maHuman).toHaveAttribute("data-avatar-preset", "h03");
+    expect(maHuman).toHaveAttribute("data-avatar-shape", "circle");
+    expect(maHuman.className).toContain("rounded-full");
     expect(maHuman.querySelector('[data-avatar-frame="human"]')).not.toBeNull();
 
     const maCustom = screen.getByTestId("ma-custom-test");
+    expect(maCustom).toHaveAttribute("data-avatar-shape", "circle");
+    expect(maCustom.className).toContain("rounded-full");
     expect(maCustom.querySelector("img")).not.toBeNull();
   });
 
@@ -287,15 +306,15 @@ describe("UI v3 24 geometric preset avatars", () => {
       width: "88px",
       height: "88px",
     });
-    expect(within(dialog).getByText("脉冲（Bot · 方圆角）")).toBeInTheDocument();
+    expect(within(dialog).getByText("脉冲（Bot · 正圆）")).toBeInTheDocument();
     expect(within(dialog).getByText("应用对象：周程序")).toBeInTheDocument();
     expect(within(dialog).getByText("底色基调（低饱和中性）")).toBeInTheDocument();
-    expect(within(dialog).getByText("Bot 预设（12 款 · 圆角方形）")).toBeInTheDocument();
+    expect(within(dialog).getByText("Bot 预设（12 款 · 正圆形）")).toBeInTheDocument();
     expect(within(dialog).getByText("人类成员预设（12 款 · 正圆形）")).toBeInTheDocument();
     expect(within(dialog).getByTestId("avatar-grid-bot").querySelectorAll("button")).toHaveLength(12);
     expect(within(dialog).getByTestId("avatar-grid-human").querySelectorAll("button")).toHaveLength(12);
     expect(within(dialog).getByTestId("avatar-tone-palette").querySelectorAll("button")).toHaveLength(6);
-    expect(within(dialog).getByText("Bot 统一圆角方形，人类统一正圆")).toBeInTheDocument();
+    expect(within(dialog).getByText("Bot 与人类头像统一采用正圆形")).toBeInTheDocument();
     expect(within(dialog).getByText(/已选中：脉冲（冷岩灰 · Bot）/)).toBeInTheDocument();
 
     // Select preset b09 + tone dusk -> preview updates -> Apply invokes onChange
@@ -405,5 +424,50 @@ describe("UI v3 24 geometric preset avatars", () => {
     expect(screen.queryByTestId("avatar-picker-modal")).toBeNull();
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute("data-avatar-preset", "h07");
     expect(screen.getByTestId("avatar-picker-preview")).toHaveAttribute("data-avatar-tone", "dusk");
+  });
+
+  it("renders ChatMemberAvatar at 40px as a pure circle with snug circular corner badge coordinates", () => {
+    render(
+      <ChatMemberAvatar
+        kind="bot"
+        avatarId="b01"
+        displayName="星领"
+        isBot={true}
+        size="lg"
+        hasRunningActivity={true}
+        botBadgeTestId="chat-bot-badge"
+        runningRingTestId="chat-run-ring"
+      />,
+    );
+
+    const avatar = document.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
+    expect(avatar).not.toBeNull();
+    expect(avatar.className).toContain("!h-[40px]");
+    expect(avatar.className).toContain("!w-[40px]");
+    expect(avatar.className).toContain("rounded-full");
+    expect(avatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(avatar.querySelector('circle[data-avatar-frame="bot"]')).not.toBeNull();
+
+    const botBadge = screen.getByTestId("chat-bot-badge");
+    expect(botBadge.className).toContain("rounded-full");
+    expect(botBadge.className).toContain("-left-[2px]");
+    expect(botBadge.className).toContain("-bottom-[2px]");
+    expect(botBadge.className).toContain("h-[20px]");
+    expect(botBadge.className).toContain("w-[20px]");
+    const botInner = botBadge.querySelector("span") as HTMLElement;
+    expect(botInner.className).toContain("h-[16px]");
+    expect(botInner.className).toContain("w-[16px]");
+    expect(botInner.className).toContain("rounded-full");
+
+    const runRing = screen.getByTestId("chat-run-ring");
+    expect(runRing.className).toContain("rounded-full");
+    expect(runRing.className).toContain("-right-[2px]");
+    expect(runRing.className).toContain("-bottom-[2px]");
+    expect(runRing.className).toContain("h-[20px]");
+    expect(runRing.className).toContain("w-[20px]");
+    const runInner = runRing.querySelector("span") as HTMLElement;
+    expect(runInner.className).toContain("h-[16px]");
+    expect(runInner.className).toContain("w-[16px]");
+    expect(runInner.className).toContain("rounded-full");
   });
 });

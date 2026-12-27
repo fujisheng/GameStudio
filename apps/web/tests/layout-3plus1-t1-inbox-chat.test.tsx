@@ -799,18 +799,26 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(within(panel).queryByText("协作成员")).toBeNull();
     expect(within(panel).queryByText("群聊")).toBeNull();
 
-    // Enlarged 40px avatars on bot & human rows
+    // Enlarged 40px circular avatars on bot & human rows
     const kiroRow = await screen.findByTestId(`comm-member-row-${KIRO.memberId}`);
     const kiroAvatar = kiroRow.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
     expect(kiroAvatar).not.toBeNull();
     expect(kiroAvatar.className).toContain("h-[40px]");
     expect(kiroAvatar.className).toContain("w-[40px]");
+    expect(kiroAvatar.className).toContain("rounded-full");
+    expect(kiroAvatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(kiroAvatar.querySelector('circle[data-avatar-frame="bot"]')).not.toBeNull();
+    expect(kiroAvatar.querySelector('rect[data-avatar-frame]')).toBeNull();
 
     const linRow = await screen.findByTestId(`comm-member-row-${humanLin.memberId}`);
     const linAvatar = linRow.querySelector('[data-avatar-kind="human"]') as HTMLElement;
     expect(linAvatar).not.toBeNull();
     expect(linAvatar.className).toContain("h-[40px]");
     expect(linAvatar.className).toContain("w-[40px]");
+    expect(linAvatar.className).toContain("rounded-full");
+    expect(linAvatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(linAvatar.querySelector('circle[data-avatar-frame="human"]')).not.toBeNull();
+    expect(linAvatar.querySelector('rect[data-avatar-frame]')).toBeNull();
 
     // Bottom-left bot identity badge + bottom-right running ring on running bot; absent on human
     const kiroBadge = within(kiroRow).getByTestId(`bot-identity-badge-${KIRO.memberId}`);

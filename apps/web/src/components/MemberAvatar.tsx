@@ -90,9 +90,10 @@ export function MemberAvatar({
     <span
       data-testid={testId}
       data-avatar-kind={isBot ? "bot" : "human"}
+      data-avatar-shape="circle"
       data-avatar-preset={showCustom ? undefined : preset.id}
       data-avatar-tone={showCustom ? undefined : effectiveTone}
-      className={`relative inline-flex shrink-0 items-center justify-center select-none ${SIZE_CLASSES[size]} ${className}`.trim()}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full select-none ${SIZE_CLASSES[size]} ${className}`.trim()}
     >
       <PresetAvatar
         kind={isBot ? "bot" : "human"}

@@ -570,7 +570,7 @@ export function AddMemberModal({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                    选择头像预设（{blankKind === "bot" ? "12 款圆角方形" : "12 款正圆形"}）
+                    选择头像预设（12 款正圆形）
                   </div>
                   <Button
                     variant="ghost"

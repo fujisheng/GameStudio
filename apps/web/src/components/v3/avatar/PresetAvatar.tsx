@@ -164,7 +164,7 @@ export function PresetAvatar({
   const effectiveTone = resolveAvatarTone(preset, tone);
   const toneVars = getAvatarToneCssVars(effectiveTone);
   const showCustom = Boolean(imageUrl && !imgFailed);
-  const shapeClass = effectiveKind === "bot" ? "rounded-[25%]" : "rounded-full";
+  const shapeClass = "rounded-full";
   const ariaLabel = alt ? `${alt}（${preset.name}）` : preset.name;
   const frameStroke = active
     ? "var(--gs-accent)"
@@ -174,7 +174,7 @@ export function PresetAvatar({
     <span
       data-testid={testId}
       data-avatar-kind={showCustom ? "custom" : effectiveKind}
-      data-avatar-shape={effectiveKind === "bot" ? "rounded-square" : "circle"}
+      data-avatar-shape="circle"
       data-avatar-preset={showCustom ? undefined : preset.id}
       data-avatar-tone={showCustom ? undefined : effectiveTone}
       style={size !== undefined ? { width: size, height: size } : undefined}
@@ -201,31 +201,16 @@ export function PresetAvatar({
           aria-label={ariaLabel}
           className="block h-full w-full"
         >
-          {effectiveKind === "bot" ? (
-            <rect
-              data-avatar-frame="bot"
-              x={0.5}
-              y={0.5}
-              width={39}
-              height={39}
-              rx={10}
-              fill={toneVars.bg}
-              stroke={frameStroke}
-              strokeOpacity={active ? 0.72 : 0.7}
-              strokeWidth={active ? 1.5 : 1}
-            />
-          ) : (
-            <circle
-              data-avatar-frame="human"
-              cx={20}
-              cy={20}
-              r={19.5}
-              fill={toneVars.bg}
-              stroke={frameStroke}
-              strokeOpacity={active ? 0.72 : 0.7}
-              strokeWidth={active ? 1.5 : 1}
-            />
-          )}
+          <circle
+            data-avatar-frame={effectiveKind}
+            cx={20}
+            cy={20}
+            r={19.5}
+            fill={toneVars.bg}
+            stroke={frameStroke}
+            strokeOpacity={active ? 0.72 : 0.7}
+            strokeWidth={active ? 1.5 : 1}
+          />
           {preset.glyph.shapes.map((shape, index) =>
             renderGlyphShape(shape, index, toneVars),
           )}

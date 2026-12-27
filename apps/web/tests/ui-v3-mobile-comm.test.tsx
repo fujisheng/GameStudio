@@ -404,16 +404,24 @@ describe("UI v3 mobile communication page (Orca bot tree)", () => {
     expect(within(page).queryByText("协作成员")).toBeNull();
     expect(within(page).queryByText("群聊")).toBeNull();
 
-    // Enlarged 40px avatars
+    // Enlarged 40px circular avatars
     const desRow = await screen.findByTestId(`comm-member-row-${DESIGNER.memberId}`);
     const desAvatar = desRow.querySelector('[data-avatar-kind="bot"]') as HTMLElement;
     expect(desAvatar.className).toContain("h-[40px]");
     expect(desAvatar.className).toContain("w-[40px]");
+    expect(desAvatar.className).toContain("rounded-full");
+    expect(desAvatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(desAvatar.querySelector('circle[data-avatar-frame="bot"]')).not.toBeNull();
+    expect(desAvatar.querySelector('rect[data-avatar-frame]')).toBeNull();
 
     const linRow = await screen.findByTestId(`comm-member-row-${humanLin.memberId}`);
     const linAvatar = linRow.querySelector('[data-avatar-kind="human"]') as HTMLElement;
     expect(linAvatar.className).toContain("h-[40px]");
     expect(linAvatar.className).toContain("w-[40px]");
+    expect(linAvatar.className).toContain("rounded-full");
+    expect(linAvatar).toHaveAttribute("data-avatar-shape", "circle");
+    expect(linAvatar.querySelector('circle[data-avatar-frame="human"]')).not.toBeNull();
+    expect(linAvatar.querySelector('rect[data-avatar-frame]')).toBeNull();
 
     // Bottom-left bot badge + bottom-right running ring on running bot; absent on human
     const desBadge = within(desRow).getByTestId(`mobile-bot-identity-badge-${DESIGNER.memberId}`);
