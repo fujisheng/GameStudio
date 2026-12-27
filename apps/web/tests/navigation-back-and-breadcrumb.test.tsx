@@ -1051,6 +1051,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(screen.getByTestId("mobile-project-pill"));
     await user.click(await screen.findByTestId("mobile-project-sheet-item-proj-alpha"));
     await user.click(await screen.findByTestId("mobile-tab-comm"));
+    await user.click(await screen.findByTestId("mobile-comm-supervisor-row"));
     await screen.findByTestId("dispatch-chat-input");
 
     await user.click(screen.getByTestId("mobile-tab-more"));
@@ -1061,11 +1062,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     const mobileBackBtn = await screen.findByTestId("mobile-header-back");
     await user.click(mobileBackBtn);
-    await screen.findByTestId("dispatch-chat-input");
+    await screen.findByTestId("mobile-comm-supervisor-row");
 
     // Enter Tasks -> More -> Docs (pure Wiki) -> hardware back unwinds cleanly to global_home
     await user.click(await screen.findByTestId("mobile-tab-tasks"));
-    await screen.findByTestId(/project-overview-home|project-task-kanban-board/);
+    await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell|project-overview-home|project-task-kanban-board/);
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     await user.click(await screen.findByTestId("mobile-more-item-docs"));

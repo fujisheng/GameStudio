@@ -1097,7 +1097,9 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(navPreview).not.toHaveAttribute("data-dock-open");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps bell on Col 1 rail
+    // Switch to single project so Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps bell on Col 1 rail
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-one"));
     await user.click(screen.getByTestId("project-view-tab-team"));
     expect(await screen.findByTestId("project-view-tab-skills")).toBeInTheDocument();
     await user.click(screen.getByTestId("sidebar-collapse-button"));

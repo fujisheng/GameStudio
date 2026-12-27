@@ -1014,7 +1014,7 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
     await user.click(within(sidebar).getByTestId("rail-nav-comm"));
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
     await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "true");
+      expect(within(sidebar).getByTestId("rail-nav-tasks")).toHaveAttribute("data-unread", "true");
       expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "true");
     });
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
@@ -1023,9 +1023,9 @@ describe("Left sidebar project sub-navigation unread indicators (UI integration)
       expect(within(sidebar).getByTestId("rail-nav-docs")).toHaveAttribute("data-unread", "false");
     });
 
-    await user.click(within(sidebar).getByTestId("project-view-tab-board"));
+    await user.click(within(sidebar).getByTestId("rail-nav-tasks"));
     await waitFor(() => {
-      expect(within(sidebar).getByTestId("project-view-tab-board")).toHaveAttribute("data-unread", "false");
+      expect(within(sidebar).getByTestId("rail-nav-tasks")).toHaveAttribute("data-unread", "false");
     });
   });
 

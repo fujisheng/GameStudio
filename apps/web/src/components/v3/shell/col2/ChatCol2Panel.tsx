@@ -182,9 +182,9 @@ function BotRowShell({
             <span
               data-testid={`bot-running-ring-${node.botKey}`}
               aria-label="运行中"
-              className="absolute -right-[3px] -bottom-[3px] inline-flex h-[14px] w-[14px] items-center justify-center rounded-full bg-[var(--sidebar,var(--gs-sidebar))] text-[var(--brand,var(--gs-accent))]"
+              className="absolute -right-[2px] -bottom-[2px] inline-flex h-[12px] w-[12px] items-center justify-center rounded-full bg-[var(--sidebar,var(--gs-sidebar))] text-[var(--brand,var(--gs-accent))]"
             >
-              <StudioIcon name="loader" size={11} spin strokeWidth={2} />
+              <StudioIcon name="loader" size="xs" spin strokeWidth={2} className="!h-[9px] !w-[9px]" />
             </span>
           ) : null}
         </span>
@@ -281,7 +281,7 @@ function BotRowShell({
                 : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             }`}
           >
-            <StudioIcon name="home" size={13} className="shrink-0 opacity-75" />
+            <StudioIcon name="home" size="xs" className="shrink-0 opacity-75" />
             <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">主聊天</span>
             {node.isSupervisor && node.homeThread?.updatedAt ? (
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
@@ -310,7 +310,7 @@ function BotRowShell({
                     : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                 }`}
               >
-                <StudioIcon name="message" size={13} className="shrink-0 opacity-75" />
+                <StudioIcon name="message" size="xs" className="shrink-0 opacity-75" />
                 <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
                   {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
                 </span>
@@ -325,7 +325,7 @@ function BotRowShell({
                     aria-label="运行中"
                     className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
                   >
-                    <StudioIcon name="loader" size={12} spin strokeWidth={1.8} />
+                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
                   </span>
                 ) : sessionTime ? (
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
@@ -354,7 +354,7 @@ function BotRowShell({
                     : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
                 }`}
               >
-                <StudioIcon name="cpu" size={13} className="shrink-0 opacity-75" />
+                <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" />
                 <span
                   className="min-w-0 flex-1 truncate text-[12px] leading-[17px]"
                   title={worker.liveSummary ? `${worker.title} · ${worker.liveSummary}` : worker.title}
@@ -367,7 +367,7 @@ function BotRowShell({
                     aria-label="运行中"
                     className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
                   >
-                    <StudioIcon name="loader" size={12} spin strokeWidth={1.8} />
+                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
                   </span>
                 ) : workerTime ? (
                   <span

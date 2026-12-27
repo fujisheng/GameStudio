@@ -5779,7 +5779,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
-      expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+      expect(await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
       const projectHeader = await screen.findByTestId("mobile-project-header");
       expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
 

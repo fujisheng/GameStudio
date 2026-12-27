@@ -469,7 +469,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
         "aria-label",
         "切换项目：深渊棋局",
       );
-      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-work-panel")).toBeInTheDocument();
     });
     // Now only the active project (B) has pending items, so other-project dot disappears
     expect(screen.queryByTestId("project-switcher-other-pending-dot")).toBeNull();

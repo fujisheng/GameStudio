@@ -940,7 +940,9 @@ export function ProjectBoardHome() {
               任务
             </h1>
           </div>
-          <RightDockUtilityCluster showDivider className="ml-0.5" />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider className="ml-0.5" />
+          </div>
         </header>
         <div className="flex min-h-0 flex-1 items-center justify-center p-6">
           {loading ? (
@@ -1335,7 +1337,9 @@ export function ProjectBoardHome() {
             新建
           </Button>
 
-          <RightDockUtilityCluster showDivider className="ml-0.5" />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider className="ml-0.5" />
+          </div>
         </div>
       </header>
 

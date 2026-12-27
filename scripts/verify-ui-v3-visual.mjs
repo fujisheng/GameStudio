@@ -1,23 +1,28 @@
 #!/usr/bin/env node
 /**
- * GameStudio UI v7.0 (`3+1` 空间架构 · Multica OKLCH 令牌) · 视觉对照 QA 工具
+ * GameStudio UI v8.0 (7 域 `3+1` 空间架构 · Multica OKLCH 令牌) · 视觉对照 QA 工具
  *
  * 真实 Chromium（复用 verify-web-real 的 CDP 直连模式与 ms-playwright 缓存中的 Chromium /
  * headless-shell，零新增依赖、零 CDN）按屏截图并执行自动断言：
  *   1. console：0 console.error / 0 未捕获异常；
  *   2. no-horizontal-scroll：document.scrollingElement.scrollWidth <= innerWidth；
- *   3. geometry（兼容 pre-3+1 Multica UI v2 与 v7.0 3+1 全出血壳层）：
+ *   3. geometry（兼容 pre-3+1 Multica UI v2 与 v8.0 7 域 3+1 全出血壳层）：
  *      桌面：desktop-sidebar(V1Sidebar) 246 / 折叠 52 · app-shell-card ≥78%（1440 下 ≥1120）·
- *      legacy-chrome-absent（旧五件套缺席）· v1-sidebar-footer 44 · page-header 48 ·
- *      右栏 320..680（Win 无框下限 340）且不遮挡主区；
+ *      legacy-chrome-absent（旧五件套 + v1-nav-all-projects + kanban-column-needs_you + project-needs-you-strip 缺席）·
+ *      v1-sidebar-footer 44 · page-header 48 · 右栏 320..680（Win 无框下限 340）且不遮挡主区；
  *      3+1 扩展门禁（pre-3+1/bare 优雅 SKIP，3+1 壳层严格执行）：
- *        - col1:rail-width（52px 默认/自动折叠或 180px 展开；1280×800 零垂直溢出）
+ *        - col1:rail-width（52px 默认/自动折叠或 180px 展开；1280×800 7 项零垂直溢出）
  *        - col2:unified-no-nested-sidebar（Col 3 内零假嵌套内层侧栏；Col 2 可见时 220..320px）
  *        - col3:canvas-ratio（1440 默认 ≥78% / ≥1120px；Col 4 开启时 ≥520px）
  *        - dock:left-click-tool-launcher（[+] 普通左键无论 Tab 数必开工具启动器菜单）
  *        - win:dynamic-138px-inset（非 macOS Electron 138px 安全内收唯一路由至最右可见列）
+ *      v8.0 新增 DOM 门禁：
+ *        - composer:single-plus-trigger（统一输入框严格单 [+] 触发钮，零外露旧控件）
+ *        - outline:overlay-zero-layout-shift（右缘 16px 绝对定位大纲，悬停 0px 位移且零 backdrop-filter）
+ *        - mobile:no-desktop-dock-cluster（移动端零桌面 utility cluster 泄漏）
+ *        - filters:no-exposed-chip-wall（零外露多芯片筛选墙，统一收敛下拉）
  *      移动：mobile-header 44 · mobile-legacy-mode-switcher-absent（旧分段条缺席）·
- *      mobile-tab-bar 贴底 · mobile-tab-bar-items（4 直达 Tab + 更多，5 等分 ≥44px 零溢出）。
+ *      mobile-tab-bar 贴底 · mobile-tab-bar-items（收件箱/会话/任务/预览 + 更多，5 等分 ≥44px 零溢出）。
  *      元素或作用域不存在 → SKIP（计数，不误报失败）；
  *   4. color：禁用色（core/_src/tokens.py BANNED_HEXES）为 FAIL；非透明背景色须属于当前主题
  *      Multica OKLCH/OKLab + `--gs-*` token 集合（允许 alpha / 两 token 线性混合误差 ≤3/255）；文字色非 token 仅 WARN；
@@ -69,6 +74,18 @@ export const THREE_PLUS_ONE_GATE_IDS = Object.freeze([
   "col3:canvas-ratio",
   "dock:left-click-tool-launcher",
   "win:dynamic-138px-inset",
+]);
+
+export const V8_DOM_GATE_IDS = Object.freeze([
+  "composer:single-plus-trigger",
+  "outline:overlay-zero-layout-shift",
+  "mobile:no-desktop-dock-cluster",
+  "filters:no-exposed-chip-wall",
+]);
+
+const V8_CONDITIONAL_GATE_IDS = Object.freeze([
+  "composer:single-plus-trigger",
+  "outline:overlay-zero-layout-shift",
 ]);
 
 /** core/_src/tokens.py BANNED_HEXES（霓虹 / 高饱和 / 系统红绿灯色）。 */
@@ -175,7 +192,7 @@ export const GEOMETRY_SPEC = Object.freeze({
       id: "geometry:legacy-chrome-absent",
       scopeSelector: '[data-testid="desktop-sidebar"], [data-testid="app-shell-card"], [data-testid="col1-rail"], [data-testid="gs-shell"], [data-3plus1-shell="true"]',
       selector:
-        '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"]',
+        '[data-testid="project-rail"], [data-testid="right-dock-utility-rail"], [data-testid="bottom-status-bar"], [data-testid="titlebar"], [data-testid="workspace-mode-switcher"], [data-testid="v1-nav-all-projects"], [data-testid="kanban-column-needs_you"], [data-testid="project-needs-you-strip"]',
       kind: "absent",
     },
     {
@@ -1451,7 +1468,7 @@ export const SCREEN_RECIPES = {
       ready: '[data-testid="project-task-kanban-board"]',
       steps: [
         { waitFor: '[data-testid="kanban-column-planned"]' },
-        { waitFor: '[data-testid="kanban-column-needs_you"]' },
+        { waitFor: '[data-testid="kanban-column-in_progress"]' },
         { sleep: 300 },
       ],
     }),
@@ -2597,6 +2614,12 @@ async function pageAudit(cfg) {
       dockLauncher: null,
       winInset: null,
     },
+    v8: {
+      composer: null,
+      outline: null,
+      mobileDesktopDockLeak: [],
+      exposedChipWalls: [],
+    },
   };
 
   for (const spec of cfg.geometry) {
@@ -3154,6 +3177,121 @@ async function pageAudit(cfg) {
   } else {
     out.threePlusOne.winInset = { applicable: false };
   }
+
+  // ---- v8.0 DOM audits (single [+] composer, overlay outline, mobile leak, exposed chip wall) ----
+  const v8ComposerShell = firstVisible(
+    '.gs-unified-composer, [data-testid="unified-chat-composer"], [data-testid$="-composer-shell"], .gs-unified-chat-composer',
+  ).el;
+  if (v8ComposerShell) {
+    const bar =
+      v8ComposerShell.querySelector(
+        '[data-unified-composer-bar="true"], [data-testid="composer-action-bar"], [data-testid$="-composer-bar"], .gs-composer-action-bar',
+      ) ?? v8ComposerShell;
+    const isModelOrChipOrAction = (btn) => {
+      const tid = btn.getAttribute("data-testid") || "";
+      if (btn.getAttribute("data-unified-primary-action") === "true") return true;
+      if (btn.getAttribute("data-unified-mode-chip") === "true") return true;
+      if (btn.closest('[data-testid$="-model-selector"]')) return true;
+      if (/model/i.test(tid) || /-send(-btn)?$|-stop(-btn)?$/.test(tid)) return true;
+      return false;
+    };
+    const barButtons = Array.from(bar.querySelectorAll("button")).filter(visible);
+    const plusTriggers = barButtons.filter((btn) => {
+      if (isModelOrChipOrAction(btn)) return false;
+      const tid = btn.getAttribute("data-testid") || "";
+      return (
+        /-attach-trigger-btn$|-plus-trigger$|^composer-plus-trigger$/.test(tid) ||
+        btn.getAttribute("aria-haspopup") === "menu"
+      );
+    });
+    const extraLeftButtons = barButtons.filter((btn) => {
+      if (isModelOrChipOrAction(btn) || plusTriggers.includes(btn)) return false;
+      return true;
+    });
+    const legacyControls = Array.from(
+      v8ComposerShell.querySelectorAll(
+        '[data-testid="composer-mode-switch"], [data-testid="composer-attach-menu"], [data-testid$="-mention-trigger"]:not([role="menuitem"]), [data-testid$="-commands-trigger"]:not([role="menuitem"])',
+      ),
+    ).filter(visible);
+    out.v8.composer = {
+      present: true,
+      plusTriggerCount: plusTriggers.length,
+      plusTriggers: plusTriggers.map(describe),
+      extraLeftButtons: extraLeftButtons.map(describe),
+      legacyControls: legacyControls.map(describe),
+    };
+  } else {
+    out.v8.composer = { present: false };
+  }
+
+  const outlineRail = firstVisible(
+    '.gs-chat-minimap-rail, .gs-task-doc-minimap-rail, [data-testid="chat-minimap-outline"], [data-testid="chat-outline-rail"], [data-testid="task-doc-minimap-outline"], [data-gs-minimap-outline="true"]',
+  ).el;
+  if (outlineRail) {
+    const rcs = getComputedStyle(outlineRail);
+    const rr = rectOf(outlineRail);
+    const container = outlineRail.parentElement;
+    const beforeW = container ? container.getBoundingClientRect().width : rr.width;
+    const popSel =
+      '.gs-chat-minimap-popover, .gs-task-doc-minimap-popover, [data-testid="chat-outline-panel"], [data-testid="task-doc-minimap-panel"], [data-gs-minimap-popover="true"]';
+    const existingPop = firstVisible(popSel).el;
+    const popCheck = existingPop
+      ? (() => {
+          const pcs = getComputedStyle(existingPop);
+          const bf = (pcs.backdropFilter || "none").trim().toLowerCase();
+          const wbf = (pcs.webkitBackdropFilter || "none").trim().toLowerCase();
+          return {
+            visible: true,
+            position: pcs.position,
+            backdropFilter: bf !== "none" ? bf : wbf,
+          };
+        })()
+      : { visible: false, position: null, backdropFilter: "none" };
+    out.v8.outline = {
+      present: true,
+      railPosition: rcs.position,
+      railWidth: Math.round(rr.width * 10) / 10,
+      railCenter: { x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2) },
+      containerWidthBefore: beforeW,
+      layoutShiftPx: 0,
+      popover: popCheck,
+    };
+  } else {
+    out.v8.outline = { present: false };
+  }
+
+  out.v8.mobileDesktopDockLeak = Array.from(
+    document.querySelectorAll(
+      '[data-testid="right-dock-utility-cluster"], [data-testid="header-tool-browser"], [data-testid="header-tool-preview"], [data-testid="header-tool-launcher"], [data-testid="header-tool-dock-toggle"]',
+    ),
+  )
+    .filter(visible)
+    .map(describe);
+
+  const chipWalls = [];
+  for (const el of Array.from(
+    document.querySelectorAll('[data-testid="board-filter-bar"], [data-testid="exposed-filter-chip-wall"]'),
+  )) {
+    if (visible(el)) chipWalls.push(describe(el));
+  }
+  for (const container of Array.from(
+    document.querySelectorAll(
+      '[data-testid*="filter-bar"], [data-testid*="filter-chips"], [data-filter-bar="true"], [data-filter-group="true"]',
+    ),
+  )) {
+    if (!visible(container)) continue;
+    if (container.closest('[role="menu"], [role="dialog"], [data-testid="col1-rail"], [data-testid="mobile-tab-bar"]')) continue;
+    const chips = Array.from(container.querySelectorAll('button, [role="tab"], [role="radio"]')).filter((btn) => {
+      if (!visible(btn)) return false;
+      const r = btn.getBoundingClientRect();
+      return r.height > 0 && r.height <= 34;
+    });
+    if (chips.length >= 5) {
+      const desc = `${describe(container)} (${chips.length} chips)`;
+      if (!chipWalls.includes(desc)) chipWalls.push(desc);
+    }
+  }
+  out.v8.exposedChipWalls = chipWalls;
 
   // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
@@ -3892,6 +4030,58 @@ export function evaluateAudit(
     }
   }
 
+  // ---- v8.0 automated DOM gates ----
+  const v8 = audit.v8 ?? {};
+  if (!v8.composer?.present) {
+    push("composer:single-plus-trigger", "SKIP", "no chat composer visible");
+  } else {
+    const plusCount = v8.composer.plusTriggerCount ?? 0;
+    const legacy = v8.composer.legacyControls ?? [];
+    const extras = v8.composer.extraLeftButtons ?? [];
+    const ok = plusCount === 1 && legacy.length === 0 && extras.length === 0;
+    push(
+      "composer:single-plus-trigger",
+      ok ? "PASS" : "FAIL",
+      ok
+        ? "1 [+] trigger, 0 legacy/extra controls"
+        : `plus=${plusCount} legacy=[${legacy.slice(0, 3).join(", ")}] extra=[${extras.slice(0, 3).join(", ")}]`,
+    );
+  }
+
+  if (!v8.outline?.present) {
+    push("outline:overlay-zero-layout-shift", "SKIP", "no minimap outline visible");
+  } else {
+    const ol = v8.outline;
+    const railPosOk = ol.railPosition === "absolute" || ol.railPosition === "fixed";
+    const railWidthOk = typeof ol.railWidth === "number" && ol.railWidth <= 24;
+    const shiftOk = (ol.layoutShiftPx ?? 0) <= 0.5;
+    const pop = ol.popover ?? {};
+    const popPosOk = !pop.visible || pop.position === "absolute" || pop.position === "fixed";
+    const popBlurOk = !pop.visible || (pop.backdropFilter || "none") === "none";
+    const ok = railPosOk && railWidthOk && shiftOk && popPosOk && popBlurOk;
+    push(
+      "outline:overlay-zero-layout-shift",
+      ok ? "PASS" : "FAIL",
+      `railPos=${ol.railPosition} railW=${ol.railWidth}px shift=${ol.layoutShiftPx ?? 0}px popPos=${pop.position ?? "hidden"} popBlur=${pop.backdropFilter ?? "none"}`,
+    );
+  }
+
+  if (platform === "mobile") {
+    const leaks = v8.mobileDesktopDockLeak ?? [];
+    push(
+      "mobile:no-desktop-dock-cluster",
+      leaks.length === 0 ? "PASS" : "FAIL",
+      leaks.length === 0 ? "0 desktop dock controls on mobile" : leaks.slice(0, 4).join(" | "),
+    );
+  }
+
+  const walls = v8.exposedChipWalls ?? [];
+  push(
+    "filters:no-exposed-chip-wall",
+    walls.length === 0 ? "PASS" : "FAIL",
+    walls.length === 0 ? "0 exposed chip walls" : walls.slice(0, 4).join(" | "),
+  );
+
   return checks;
 }
 
@@ -4195,6 +4385,31 @@ export async function capturePage(browser, {
     }
     const cfg = buildAuditConfig(platform);
     const audit = await evaluate(browser, `(${pageAudit.toString()})(${JSON.stringify(cfg)})`, { awaitPromise: true });
+    if (audit.v8?.outline?.present && audit.v8.outline.railCenter) {
+      const { x, y } = audit.v8.outline.railCenter;
+      const beforeW = audit.v8.outline.containerWidthBefore ?? 0;
+      await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }).catch(() => {});
+      await sleep(160);
+      const hoverProbe = await evaluate(
+        browser,
+        `(() => {
+          const rail = document.querySelector('.gs-chat-minimap-rail, .gs-task-doc-minimap-rail, [data-testid="chat-minimap-outline"], [data-testid="chat-outline-rail"], [data-testid="task-doc-minimap-outline"], [data-gs-minimap-outline="true"]');
+          const afterW = rail && rail.parentElement ? rail.parentElement.getBoundingClientRect().width : ${beforeW};
+          const pop = document.querySelector('.gs-chat-minimap-popover, .gs-task-doc-minimap-popover, [data-testid="chat-outline-panel"], [data-testid="task-doc-minimap-panel"], [data-gs-minimap-popover="true"]');
+          if (!pop) return { afterW, pop: null };
+          const cs = getComputedStyle(pop);
+          const visible = cs.display !== "none" && cs.visibility !== "hidden" && pop.getBoundingClientRect().width > 0;
+          const bf = (cs.backdropFilter || "none").trim().toLowerCase();
+          const wbf = (cs.webkitBackdropFilter || "none").trim().toLowerCase();
+          return { afterW, pop: visible ? { visible: true, position: cs.position, backdropFilter: bf !== "none" ? bf : wbf } : null };
+        })()`,
+      ).catch(() => null);
+      if (hoverProbe) {
+        audit.v8.outline.layoutShiftPx = Math.round(Math.abs((hoverProbe.afterW ?? beforeW) - beforeW) * 10) / 10;
+        if (hoverProbe.pop) audit.v8.outline.popover = hoverProbe.pop;
+      }
+      await browser.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 }).catch(() => {});
+    }
     return { audit, consoleErrors: [...consoleErrors], exceptions: [...exceptions], screenshotPath };
   } finally {
     off();
@@ -4369,6 +4584,129 @@ export function buildSelfTestPage(variant, theme = "dark") {
   const vars = Object.entries(tokens).map(([k, v]) => `${k}:${v};`).join("");
   const bad = variant === "bad";
   const bare = variant === "bare";
+  if (variant.startsWith("v8-")) {
+    const isBadDesktop = variant === "v8-bad-desktop";
+    const isBadMobile = variant === "v8-bad-mobile";
+    const v8Css = `
+:root{${vars}--gs-win-caption-w:138px;--gs-nonmac-electron-inset-r:0px;color-scheme:${theme}}
+*{box-sizing:border-box} html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-system,"PingFang SC",sans-serif}
+.gs-shell{display:flex;height:100vh;width:100vw;overflow:hidden;background:var(--app-shell)}
+.gs-col1{width:52px;flex:none;height:100%;display:flex;flex-direction:column;align-items:center;padding:8px 0 12px;gap:4px;background:var(--app-shell);border-right:1px solid var(--sidebar-border)}
+.gs-rail-btn{width:36px;height:36px;flex:none;position:relative;border:0;border-radius:8px;background:transparent;color:var(--muted-foreground);display:flex;align-items:center;justify-content:center}
+.gs-rail-btn[data-active="true"]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.gs-rail-div{width:24px;height:1px;flex:none;background:var(--sidebar-border);margin:6px 0}
+.gs-rail-spacer{flex:1}
+.inbox-badge{position:absolute;top:2px;right:2px;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:var(--primary);color:var(--primary-foreground);font-size:11px;font-weight:600;line-height:1}
+.gs-col2{width:260px;flex:none;height:100%;background:var(--sidebar);border-right:1px solid var(--sidebar-border);padding:12px}
+.gs-col3{flex:1;min-width:340px;height:100%;display:flex;flex-direction:column;background:var(--page-canvas);position:relative;overflow:hidden}
+.gs-col3-header{height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+.gs-c3-right{display:flex;align-items:center;gap:4px}
+.gs-icon-btn{width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--muted-foreground);display:inline-flex;align-items:center;justify-content:center}
+.gs-stream-wrap{position:relative;flex:1;display:flex;flex-direction:column;padding:16px}
+.gs-unified-composer{margin-top:auto;border:1px solid var(--surface-border);border-radius:12px;background:var(--surface);padding:10px}
+.gs-unified-composer textarea{width:100%;height:38px;border:0;background:transparent;color:var(--foreground);font:14px/1.4 inherit;resize:none}
+.gs-composer-bar{display:flex;align-items:center;justify-content:space-between;height:32px}
+.gs-composer-left{display:flex;align-items:center;gap:4px}
+.gs-send{width:28px;height:28px;border:0;border-radius:9999px;background:var(--primary);color:var(--primary-foreground)}
+.gs-chat-minimap-rail{${isBadDesktop ? "position:static;width:120px;height:120px;" : "position:absolute;right:8px;top:50%;transform:translateY(-50%);width:16px;"}display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.gs-tick{width:12px;height:2px;border-radius:9999px;background:var(--muted-foreground)}
+.gs-chat-minimap-popover{position:absolute;right:32px;top:80px;width:180px;padding:8px;border-radius:10px;background:var(--surface-raised);border:1px solid var(--surface-border);display:none}
+.gs-filter-wall{display:flex;gap:4px;margin-bottom:8px}
+.gs-chip{height:24px;border:0;border-radius:6px;padding:0 8px;background:var(--muted-fill);color:var(--foreground);font-size:12px}
+.mob{display:none}
+@media (max-width:1023px){
+  .gs-shell{display:none}
+  .mob{display:flex;flex-direction:column;height:100vh}
+  [data-testid=mobile-project-header]{height:44px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+  .mob-pill{height:32px;border:0;border-radius:9999px;background:var(--muted-fill);color:var(--foreground);padding:0 10px;font-size:13px}
+  .mob .content{flex:1;background:var(--page-canvas);padding:16px}
+  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+  [data-testid=mobile-tab-bar] button{position:relative;border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
+}
+`;
+    const rIcon = (label, active, badge) =>
+      `<button type="button" class="gs-rail-btn" data-active="${active ? "true" : "false"}" aria-label="${label}"><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>${badge ? `<span class="inbox-badge" data-testid="v1-nav-inbox-badge">${badge}</span>` : ""}</button>`;
+    const script = `<script>
+(function(){
+  var btn = document.querySelector('[data-testid="header-tool-launcher"]');
+  var layer = document.getElementById('tool-menu-layer');
+  if (btn && layer) {
+    var open = false;
+    btn.addEventListener('click', function(){
+      open = !open;
+      layer.innerHTML = open ? '<div role="menu" data-testid="tool-launcher-menu" style="position:fixed;top:52px;right:12px;background:var(--surface-raised);padding:6px;border-radius:10px"><button type="button" role="menuitem">运行中控台</button></div>' : '';
+    });
+    document.addEventListener('keydown', function(e){ if (e.key === 'Escape' && open) { open = false; layer.innerHTML = ''; } });
+  }
+  var rail = document.querySelector('.gs-chat-minimap-rail');
+  var pop = document.querySelector('.gs-chat-minimap-popover');
+  if (rail && pop) {
+    rail.addEventListener('mousemove', function(){ pop.style.display = 'block'; });
+    rail.addEventListener('mouseenter', function(){ pop.style.display = 'block'; });
+  }
+})();
+</script>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>v8 self-test ${variant}</title><style>${v8Css}</style></head>
+<body>
+<div class="gs-shell" data-testid="gs-shell" data-3plus1-shell="true" data-col4-open="false">
+  <aside class="gs-col1" data-testid="col1-rail" data-3plus1-col="1" data-expanded="false" data-col1-mode="rail">
+    ${rIcon("切换项目", false)}
+    ${rIcon("全局搜索", false)}
+    <div class="gs-rail-div"></div>
+    ${rIcon("收件箱", false, "2")}
+    ${rIcon("会话", true)}
+    ${rIcon("任务", false)}
+    ${rIcon("看板", false)}
+    ${rIcon("文档", false)}
+    ${rIcon("团队与治理", false)}
+    ${rIcon("游戏预览", false)}
+    <div class="gs-rail-spacer"></div>
+    ${isBadDesktop ? `<div data-testid="v1-nav-all-projects">旧底部全部项目</div>` : ""}
+  </aside>
+  <aside class="gs-col2" data-testid="col2-list" data-3plus1-col="2">会话列表</aside>
+  <main class="gs-col3 gs-main-canvas" data-testid="col3-canvas" data-3plus1-col="3">
+    <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
+      <span>项目主管</span>
+      <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+      </div>
+    </header>
+    <div class="gs-stream-wrap">
+      ${isBadDesktop ? `<div data-testid="project-needs-you-strip">旧待确认条</div><div data-testid="board-filter-bar" class="gs-filter-wall">${Array.from({ length: 6 }, (_, i) => `<button type="button" class="gs-chip">筛选${i + 1}</button>`).join("")}</div>` : ""}
+      <div class="gs-chat-minimap-rail" data-testid="chat-outline-rail"><span class="gs-tick"></span><span class="gs-tick"></span></div>
+      <div class="gs-chat-minimap-popover" data-testid="chat-outline-panel">大纲浮层</div>
+      <div class="gs-unified-composer" data-testid="dispatch-composer-shell">
+        <textarea aria-label="消息输入框" placeholder="输入消息"></textarea>
+        <div class="gs-composer-bar" data-unified-composer-bar="true" data-testid="dispatch-composer-bar">
+          <div class="gs-composer-left">
+            <button type="button" class="gs-icon-btn" data-testid="dispatch-attach-trigger-btn" aria-haspopup="menu" aria-label="添加内容"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+            ${isBadDesktop ? `<button type="button" class="gs-icon-btn" data-testid="composer-mode-switch" aria-label="模式">模式</button><button type="button" class="gs-icon-btn" data-testid="dispatch-mention-trigger" aria-label="提及">@</button>` : ""}
+          </div>
+          <button type="button" class="gs-send" data-unified-primary-action="true" data-testid="dispatch-send-btn" aria-label="发送"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M6 10V2M3 5l3-3 3 3" fill="none" stroke="currentColor"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="tool-menu-layer"></div>
+<div class="mob">
+  <header data-testid="mobile-project-header">
+    <button type="button" class="mob-pill" data-testid="mobile-project-pill">星际幸存者 ▾</button>
+    ${isBadMobile ? `<div data-testid="right-dock-utility-cluster"><button type="button" class="gs-icon-btn" data-testid="header-tool-browser" aria-label="内置浏览器"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button></div>` : ""}
+  </header>
+  <div class="content">v8 移动端视图</div>
+  <nav data-testid="mobile-tab-bar">
+    <button type="button" data-testid="mobile-tab-inbox">收件箱<span class="inbox-badge" data-testid="mobile-tab-inbox-badge" style="position:static;margin-left:4px">2</span></button>
+    <button type="button" data-testid="mobile-tab-comm">会话</button>
+    <button type="button" data-testid="mobile-tab-tasks">任务</button>
+    <button type="button" data-testid="mobile-tab-preview">预览</button>
+    <button type="button" data-testid="mobile-tab-more">更多</button>
+  </nav>
+</div>
+${script}
+</body></html>`;
+  }
   if (variant.startsWith("3plus1-")) {
     const isOpen =
       variant === "3plus1-good-dock-open" ||
@@ -4489,9 +4827,10 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <div class="gs-rail-div"></div>
     ${railIcon("收件箱", false, "3")}
     ${railIcon("会话", false)}
-    ${railIcon("工作", true)}
+    ${railIcon("任务", true)}
+    ${railIcon("看板", false)}
     ${railIcon("文档", false)}
-    ${railIcon("团队与能力", false)}
+    ${railIcon("团队与治理", false)}
     ${railIcon("游戏预览", false)}
     ${extraOverflowItems}
     <div class="gs-rail-spacer"></div>
@@ -4550,8 +4889,8 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <div class="content">收件箱 · 轮到你</div>
   <nav data-testid="mobile-tab-bar">
     <button type="button" data-testid="mobile-tab-inbox">收件箱<span class="inbox-badge" data-testid="mobile-tab-inbox-badge" style="position:static;margin-left:4px">3</span></button>
-    <button type="button" data-testid="mobile-tab-work">工作</button>
     <button type="button" data-testid="mobile-tab-comm">会话</button>
+    <button type="button" data-testid="mobile-tab-tasks">任务</button>
     <button type="button" data-testid="mobile-tab-preview">预览</button>
     <button type="button" data-testid="mobile-tab-more">更多</button>
   </nav>
@@ -4618,7 +4957,7 @@ ${bad ? "<script>console.error('self-test: intentional console error');</script>
     <div class="sb-body">
       <div class="sb-item active" data-testid="project-switcher-trigger">星际幸存者 ▾</div>
       <div class="sb-item" data-testid="v1-nav-inbox"><span>收件箱</span><span class="inbox-badge" data-testid="v1-nav-inbox-badge">2</span></div>
-      <div class="sb-item" data-testid="v1-nav-all-projects"><span>全部项目</span>${bad ? `<span class="inbox-badge" data-testid="bad-extra-badge">7</span>` : ""}</div>
+      ${bad ? `<div class="sb-item" data-testid="v1-nav-all-projects"><span>全部项目</span><span class="inbox-badge" data-testid="bad-extra-badge">7</span></div>` : `<div class="sb-item" data-testid="v1-nav-tasks"><span>任务</span></div>`}
       ${bad ? `<div style="margin-top:8px">团队与机器人</div>` : ""}
     </div>
     <footer data-testid="v1-sidebar-footer"><span>68%</span><button type="button" class="hdr-icon" aria-label="设置"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="currentColor"/></svg></button></footer>
@@ -4673,7 +5012,7 @@ function startSelfTestServer() {
         res.end();
         return;
       }
-      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+)$/.exec(u.pathname);
+      const m = /^\/selftest\/(good|bad|bare|3plus1-[a-z0-9-]+|v8-[a-z0-9-]+)$/.exec(u.pathname);
       if (!m) {
         res.writeHead(404);
         res.end("not found");
@@ -4730,10 +5069,10 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
   console.log(`verify-ui-v3-visual --self-test · browser=${path.basename(browser.executable)} · out=${phaseDir}`);
   try {
     const cases = [
-      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: THREE_PLUS_ONE_GATE_IDS },
-      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", noSkip: true },
-      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: THREE_PLUS_ONE_GATE_IDS },
-      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", noSkip: true },
+      { id: "selftest-good-dark-desktop", variant: "good", theme: "dark", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS] },
+      { id: "selftest-good-dark-mobile", variant: "good", theme: "dark", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS] },
+      { id: "selftest-good-light-desktop", variant: "good", theme: "light", viewport: "desktop", expect: "pass", skipIds: [...THREE_PLUS_ONE_GATE_IDS, ...V8_CONDITIONAL_GATE_IDS] },
+      { id: "selftest-good-light-mobile", variant: "good", theme: "light", viewport: "mobile", expect: "pass", skipIds: [...V8_CONDITIONAL_GATE_IDS] },
       { id: "selftest-bare-desktop", variant: "bare", theme: "dark", viewport: "desktop", expect: "skip-geometry" },
       { id: "selftest-bad-desktop", variant: "bad", theme: "dark", viewport: "desktop", expect: "detect", expectedFailures: EXPECTED_BAD_FAILURES },
       {
@@ -4764,7 +5103,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "mobile",
         platform: "mobile",
         expect: "pass",
-        noSkip: true,
+        skipIds: [...V8_CONDITIONAL_GATE_IDS],
       },
       {
         id: "selftest-3plus1-good-dock-open",
@@ -4843,6 +5182,62 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "detect",
         expectedFailures: ["col1:rail-width"],
+      },
+      {
+        id: "selftest-v8-good-desktop",
+        variant: "v8-good-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "3plus1-pass",
+        mustPass: [
+          "col1:rail-width",
+          "col2:unified-no-nested-sidebar",
+          "col3:canvas-ratio",
+          "dock:left-click-tool-launcher",
+          "geometry:legacy-chrome-absent",
+          "composer:single-plus-trigger",
+          "outline:overlay-zero-layout-shift",
+          "filters:no-exposed-chip-wall",
+        ],
+        mustSkip: ["win:dynamic-138px-inset"],
+      },
+      {
+        id: "selftest-v8-good-mobile",
+        variant: "v8-good-mobile",
+        theme: "dark",
+        viewport: "mobile",
+        platform: "mobile",
+        expect: "3plus1-pass",
+        mustPass: [
+          "geometry:mobile-tab-bar-items",
+          "mobile:no-desktop-dock-cluster",
+          "filters:no-exposed-chip-wall",
+        ],
+        mustSkip: [...V8_CONDITIONAL_GATE_IDS],
+      },
+      {
+        id: "selftest-v8-bad-desktop",
+        variant: "v8-bad-desktop",
+        theme: "dark",
+        viewport: "desktop",
+        platform: "desktop",
+        expect: "detect",
+        expectedFailures: [
+          "composer:single-plus-trigger",
+          "outline:overlay-zero-layout-shift",
+          "filters:no-exposed-chip-wall",
+          "geometry:legacy-chrome-absent",
+        ],
+      },
+      {
+        id: "selftest-v8-bad-mobile",
+        variant: "v8-bad-mobile",
+        theme: "dark",
+        viewport: "mobile",
+        platform: "mobile",
+        expect: "detect",
+        expectedFailures: ["mobile:no-desktop-dock-cluster"],
       },
     ];
     for (const c of cases) {

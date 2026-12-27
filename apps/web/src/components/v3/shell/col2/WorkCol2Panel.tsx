@@ -738,17 +738,20 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                       </span>
                       <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                          {derived.needsYou ? (
+                            <StatusDot tone="warning" size={5} />
+                          ) : derived.exception === "blocked" || derived.exception === "failed" ? (
+                            <StatusDot tone="danger" size={5} />
+                          ) : null}
                           <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
                             {prio.label}
                           </span>
                           <span className="shrink-0 font-mono tabular-nums">
                             {formatWorkItemKey(item)}
                           </span>
-                          {derived.needsYou ? (
-                            <StatusDot tone="warning" size={5} />
-                          ) : derived.exception === "blocked" || derived.exception === "failed" ? (
-                            <StatusDot tone="danger" size={5} />
-                          ) : null}
+                          <span aria-hidden="true" className="shrink-0 opacity-60">
+                            ·
+                          </span>
                           <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {assigneeShort}
                           </span>
@@ -820,6 +823,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                               <span className="flex min-w-0 flex-1 items-center gap-1.5">
                                 <span className="shrink-0 font-mono tabular-nums">
                                   {formatWorkItemKey(child)}
+                                </span>
+                                <span aria-hidden="true" className="shrink-0 opacity-60">
+                                  ·
                                 </span>
                                 <span className="min-w-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]">
                                   {resolveAssigneeShortName(child)}

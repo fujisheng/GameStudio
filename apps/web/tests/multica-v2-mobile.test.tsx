@@ -728,7 +728,7 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-tasks"));
-    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    expect(await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell/)).toBeInTheDocument();
 
     await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
     expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();

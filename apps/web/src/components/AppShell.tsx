@@ -1405,7 +1405,7 @@ export function AppShell() {
                       v3?.selectSingleProjectScope(proj.id);
                       openProjectView(proj.id, "knowledge", { navigationMode: "peer" });
                     }}
-                    className="gs-squircle flex flex-col gap-2 rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                    className="gs-squircle flex flex-col items-stretch overflow-hidden gap-2 rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
                   >
                     <div className="flex items-center gap-2.5">
                       <span

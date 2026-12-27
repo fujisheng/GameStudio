@@ -500,14 +500,15 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       render(<App />);
 
       // Initial load succeeds and shows real chat content + pending decision badge
+      await user.click(await screen.findByTestId("mobile-comm-supervisor-row"));
       expect(
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
 
       // Switch to mobile Inbox tab via Bottom-Sheet -> All Projects -> 收件箱 tab (scope preserves activeDomain)
-      await user.click(screen.getByTestId("mobile-project-pill"));
-      await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
       await user.click(await screen.findByTestId("mobile-tab-inbox"));
+      await user.click(await screen.findByTestId("mobile-project-pill"));
+      await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
       expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
       // Simulate transient network failures on reconnect (e.g. /api/dispatch/overview fails while waking up)
@@ -790,15 +791,18 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       const user = userEvent.setup();
 
       const firstRender = render(<App />);
+      await user.click(await screen.findByTestId("mobile-comm-supervisor-row"));
       expect(
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
 
-      // Switch to second project via mobile Bottom-Sheet project switcher
-      await user.click(screen.getByTestId("mobile-project-pill"));
+      // Switch to second project via mobile Bottom-Sheet project switcher and stay on comm
+      await user.click(await screen.findByTestId("mobile-tab-inbox"));
+      await user.click(await screen.findByTestId("mobile-project-pill"));
       await user.click(
         await screen.findByTestId(`mobile-project-sheet-item-${TEST_PROJECT_2.id}`),
       );
+      await user.click(await screen.findByTestId("mobile-tab-comm"));
       await waitFor(() => {
         expect(
           controls.calls.includes(`/api/projects/${TEST_PROJECT_2.id}/dispatch`),

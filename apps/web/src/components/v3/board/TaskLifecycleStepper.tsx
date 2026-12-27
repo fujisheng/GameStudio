@@ -54,7 +54,7 @@ export function TaskLifecycleStepper({
       data-variant={variant}
       className="gs-lifecycle-stepper gs-v3-no-scrollbar"
     >
-      <nav aria-label="任务生命周期进度" className="flex min-w-0 items-center gap-1">
+      <nav aria-label="任务生命周期进度" className="flex min-w-0 flex-wrap sm:flex-nowrap items-center gap-x-1 gap-y-1">
         {STEPS.map((step, idx) => {
           const isCompleted =
             idx < activeIdx || (lifecycle.stage === "completed" && idx === 4 && lifecycle.exception !== "canceled");

@@ -464,8 +464,8 @@ describe("MobileNavDrawer & Mobile Components", () => {
     const mobileFilter = screen.getByTestId("kanban-mobile-lane-filter");
     expect(mobileFilter.className).toContain("md:hidden");
     await user.click(within(mobileFilter).getByTestId("kanban-mobile-lane-executing"));
-    expect(screen.getByTestId("kanban-column-executing").className).not.toContain("hidden md:block");
-    expect(screen.getByTestId("kanban-column-completed").className).toContain("hidden md:block");
+    expect(screen.getByTestId("kanban-column-executing").className).not.toContain("hidden md:flex");
+    expect(screen.getByTestId("kanban-column-completed").className).toContain("hidden md:flex");
   });
 });
 
@@ -687,7 +687,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     const sheet = await screen.findByTestId("mobile-project-sheet");
     expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-1"));
-    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    expect(await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     });

@@ -131,6 +131,13 @@ export function MobileProjectHeader({
     isAllScope && viewLabel === "全部项目" ? null : viewLabel;
   const handleSearch =
     onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
+  const isMobileCommListView = Boolean(
+    !showBackButton &&
+      ((studio?.activeTab === "chat" &&
+        (studio.projectViewMode === "comm" || studio.projectViewMode === "chat")) ||
+        viewLabel === "会话"),
+  );
+  const showSearchButton = Boolean(handleSearch && !isMobileCommListView);
 
   const badgeInitial = resolvedProject
     ? getMobileProjectInitial(resolvedProject)
@@ -233,7 +240,7 @@ export function MobileProjectHeader({
             />
           ) : null}
 
-          {handleSearch ? (
+          {showSearchButton ? (
             <button
               type="button"
               data-testid="mobile-header-search-btn"
@@ -241,7 +248,7 @@ export function MobileProjectHeader({
               title="搜索"
               onClick={() => {
                 void triggerHapticFeedback("light");
-                handleSearch();
+                handleSearch?.();
               }}
               className="gs-mob-icon-btn"
             >

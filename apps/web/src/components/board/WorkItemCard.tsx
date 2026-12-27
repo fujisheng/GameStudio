@@ -382,12 +382,8 @@ export function WorkItemCard({
           onOpen(item.id);
         }
       }}
-      className="inline-flex shrink-0 items-center gap-1 rounded border-0 bg-transparent p-0 text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))] hover:underline"
+      className="inline-flex shrink-0 items-center rounded border-0 bg-transparent p-0 text-[11px] font-medium leading-[15px] text-[var(--warning,var(--gs-warning))] hover:underline"
     >
-      <span
-        aria-hidden="true"
-        className="h-1.5 w-1.5 rounded-full bg-[var(--warning,var(--gs-warning))]"
-      />
       <span>待拍板</span>
     </button>
   ) : activeJobCount > 0 ? (
@@ -409,7 +405,7 @@ export function WorkItemCard({
     </span>
   ) : focusItem ? (
     <span className="shrink-0 text-[11px] font-medium leading-[15px] text-[var(--brand,var(--gs-accent-text))]">
-      · 重点
+      重点
     </span>
   ) : null;
 
@@ -461,7 +457,17 @@ export function WorkItemCard({
           <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {formatWorkItemKey(item)}
           </span>
-          {semanticText}
+          {semanticText ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              >
+                ·
+              </span>
+              {semanticText}
+            </>
+          ) : null}
         </div>
       </div>
 

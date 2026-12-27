@@ -281,13 +281,18 @@ export function ProjectSwitcherPopover({
                   {totalNeedsYou}
                 </span>
               ) : null}
-              {effectiveAllScope ? (
-                <StudioIcon
-                  name="check"
-                  size="xs"
-                  className="shrink-0 text-[var(--brand)]"
-                />
-              ) : null}
+              <span
+                aria-hidden={!effectiveAllScope}
+                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+              >
+                {effectiveAllScope ? (
+                  <StudioIcon
+                    name="check"
+                    size="xs"
+                    className="text-[var(--brand)]"
+                  />
+                ) : null}
+              </span>
             </button>
             {filteredProjects.length > 0 ? (
               <div className="gs-v2-switcher-sep" aria-hidden="true" />
@@ -356,13 +361,18 @@ export function ProjectSwitcherPopover({
                     {needsCount}
                   </span>
                 ) : null}
-                {isSelected ? (
-                  <StudioIcon
-                    name="check"
-                    size="xs"
-                    className="shrink-0 text-[var(--brand)]"
-                  />
-                ) : null}
+                <span
+                  aria-hidden={!isSelected}
+                  className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+                >
+                  {isSelected ? (
+                    <StudioIcon
+                      name="check"
+                      size="xs"
+                      className="text-[var(--brand)]"
+                    />
+                  ) : null}
+                </span>
               </button>
             );
           })

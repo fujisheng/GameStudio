@@ -791,8 +791,8 @@ function BrowserWorkspaceDesktop({
       const canvas = canvasRef.current;
       if (!canvas) return { x: 0, y: 0 };
       const rect = canvas.getBoundingClientRect();
-      const vpW = status?.viewport.width ?? 1280;
-      const vpH = status?.viewport.height ?? 800;
+      const vpW = status?.viewport?.width ?? 1280;
+      const vpH = status?.viewport?.height ?? 800;
       const x = Math.max(
         0,
         Math.min(vpW, ((e.clientX - rect.left) / Math.max(1, rect.width)) * vpW),
@@ -803,7 +803,7 @@ function BrowserWorkspaceDesktop({
       );
       return { x: Math.round(x), y: Math.round(y) };
     },
-    [status?.viewport.width, status?.viewport.height],
+    [status?.viewport?.width, status?.viewport?.height],
   );
 
   const handleCanvasMouseDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {

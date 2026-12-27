@@ -583,7 +583,7 @@ export function WorkItemDetailCanvas({
     // Backward-compatible fallback for single-ticket items/mocks without explicit linkedReports
     if (map.size === 0) {
       const fallbackId =
-        detail?.linkedTickets[0]?.id ??
+        detail?.linkedTickets?.[0]?.id ??
         linkedJobsForItem[0]?.id ??
         currentItem?.legacyTaskId ??
         null;
@@ -1590,8 +1590,8 @@ export function WorkItemDetailCanvas({
     Boolean(explorePlan),
     reconciledDiffFiles.length,
     normalizedDescriptionMd.length,
-    detail?.checklists.length ?? 0,
-    detail?.events.length ?? 0,
+    detail?.checklists?.length ?? 0,
+    detail?.events?.length ?? 0,
   ].join(":");
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
@@ -1706,7 +1706,9 @@ export function WorkItemDetailCanvas({
             ariaLabel="工作项操作菜单"
             testId="work-detail-more-menu"
           />
-          <RightDockUtilityCluster showDivider className="ml-0.5" />
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider className="ml-0.5" />
+          </div>
         </div>
       </header>
 
@@ -2393,7 +2395,7 @@ export function WorkItemDetailCanvas({
                     <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                       开始 / 截止
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <IsoDateField
                         label="开始日期"
                         value={currentItem.startAt}
@@ -2647,7 +2649,7 @@ export function WorkItemDetailCanvas({
                     </div>
                   )}
 
-                  {(detail?.dependencies.length ?? 0) + (detail?.dependents.length ?? 0) > 0 ? (
+                  {(detail?.dependencies?.length ?? 0) + (detail?.dependents?.length ?? 0) > 0 ? (
                     <div className="pt-2">
                       <div className="mb-1 text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         前后置依赖
@@ -3380,10 +3382,10 @@ export function WorkItemDetailCanvas({
                 ) : null}
 
                 {/* Work item lifecycle events */}
-                {(detail?.events.length ?? 0) > 0 ? (
+                {(detail?.events?.length ?? 0) > 0 ? (
                   <section className="gs-hairline-t space-y-2 pt-4">
                     <h2 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                      流转日志 ({detail?.events.length ?? 0})
+                      流转日志 ({detail?.events?.length ?? 0})
                     </h2>
                     <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
                       {(detail?.events ?? [])

@@ -960,8 +960,8 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(focusedView).toBeInTheDocument();
     await user.keyboard("{Control>}.{/Control}");
 
-    // (c) Project Work Rollup: opens cleanly via Work domain Col 2 without duplicating counts
-    await user.click(within(sidebar).getByTestId("project-view-tab-board"));
+    // (c) Project Work Rollup: opens cleanly via Tasks domain Col 2 without duplicating counts
+    await user.click(within(sidebar).getByTestId("rail-nav-tasks"));
     await user.click(await within(sidebar).findByTestId("col2-work-status-filter"));
     await user.click(await screen.findByTestId("col2-work-status-opt-unlinked_reports"));
     await user.click(await within(sidebar).findByTestId("col2-work-rollup-btn"));

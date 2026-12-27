@@ -706,7 +706,7 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     expect(screen.getByTestId("mobile-needs-you-page")).toBeTruthy();
     expect(screen.getByTestId("turn-based-inbox-view")).toBeTruthy();
     expect(screen.getByTestId("triage-empty-state")).toHaveTextContent(
-      "当前范围内没有待办或运行中事项",
+      "当前范围内没有符合筛选条件的汇报或待办",
     );
     unmount();
 
