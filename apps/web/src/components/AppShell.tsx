@@ -2544,8 +2544,8 @@ export function AppShell() {
                   <IconActionButton
                     icon="panel-right-open"
                     size="md"
-                    label="停靠右侧栏"
-                    tooltip="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                    label="停靠辅助面板"
+                    tooltip="将实时会话停靠至辅助面板，与总控对话或看板并排对照"
                     testId="worker-canvas-dock-right"
                     data-tauri-drag-region="false"
                     onClick={() => {
@@ -2726,8 +2726,8 @@ export function AppShell() {
                   <IconActionButton
                     icon="panel-right-open"
                     size="md"
-                    label="停靠右侧栏"
-                    tooltip="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                    label="停靠辅助面板"
+                    tooltip="将实时会话停靠至辅助面板，与总控对话或看板并排对照"
                     testId="worker-canvas-dock-right"
                     data-tauri-drag-region="false"
                     onClick={() => {

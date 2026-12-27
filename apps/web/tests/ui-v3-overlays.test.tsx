@@ -321,7 +321,7 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
 
     const dialog = screen.getByTestId("stale-server-recovery-dialog");
     expect(dialog.textContent).toContain("输入草稿已自动保存在本地");
-    expect(dialog.textContent).toContain("右侧栏已打开标签页状态已保留");
+    expect(dialog.textContent).toContain("辅助面板已打开标签页状态已保留");
     expect(dialog.textContent).toContain("build-104");
 
     fireEvent.click(screen.getByTestId("stale-server-recovery-primary"));

@@ -38,7 +38,7 @@ export function PluginRightDockPane({
   if (!activeEntry || !activeEntry.plugin.rightDockPanel) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-center text-xs gs-text-muted bg-[var(--page-canvas,var(--gs-surface))]">
-        插件 {payload.pluginId} 未安装、未启用或未注册右侧栏面板。
+        插件 {payload.pluginId} 未安装、未启用或未注册辅助面板。
       </div>
     );
   }

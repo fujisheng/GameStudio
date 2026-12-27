@@ -842,6 +842,6 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
       />,
     );
     const canvas = await screen.findByTestId("worker-live-session-canvas");
-    expect(within(canvas).getByRole("button", { name: "停靠右侧栏" })).toBeInTheDocument();
+    expect(within(canvas).getByRole("button", { name: "停靠辅助面板" })).toBeInTheDocument();
   });
 });

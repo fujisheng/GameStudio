@@ -304,7 +304,7 @@ export function ProjectPulseCard({
               },
               {
                 id: "overview",
-                label: "右栏打开项目概览",
+                label: "辅助面板打开运行中控台",
                 icon: "grid-overview",
                 onSelect: () =>
                   (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({
@@ -314,7 +314,7 @@ export function ProjectPulseCard({
               },
               {
                 id: "preview",
-                label: "右栏打开游戏预览",
+                label: "辅助面板打开游戏预览",
                 icon: "gamepad",
                 onSelect: () =>
                   (rightDock?.openRightDockPane ?? studio?.openRightDockPane)?.({

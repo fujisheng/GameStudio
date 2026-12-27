@@ -10,6 +10,7 @@ import {
   type CSSProperties,
 } from "react";
 import { PluginErrorBoundary } from "../../lib/markdown-plugins";
+import { formatRightDockShortcut } from "../../lib/platform-shortcuts";
 import { triggerHapticFeedback, isWindowsElectronRuntime } from "../../lib/runtime";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
 import {
@@ -47,6 +48,7 @@ import {
   useRightDockShellRegistry,
   type RightDockOpenMainEventDetail,
 } from "./RightDockShellBridge";
+import { RightDockToolRail } from "./RightDockToolRail";
 
 const LazyRightDockEmptyState = lazy(() =>
   import("../v3/dock/RightDockEmptyState").then((m) => ({
@@ -625,7 +627,8 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     );
   }
 
-  if (!presence.mounted) {
+  const isSuspended = !presence.mounted && hasTabs;
+  if (!presence.mounted && !hasTabs) {
     return null;
   }
 
@@ -760,34 +763,42 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
   return (
     <>
       <aside
-        id="execution-inspector-drawer"
-        data-testid="execution-inspector-drawer"
-        data-right-dock="true"
-        data-3plus1-col="4"
-        data-docked="true"
+        id={presence.mounted ? "execution-inspector-drawer" : undefined}
+        data-testid={presence.mounted ? "execution-inspector-drawer" : "right-dock-suspended-host"}
+        data-right-dock={presence.mounted ? "true" : undefined}
+        data-3plus1-col={presence.mounted ? "4" : undefined}
+        data-docked={presence.mounted ? "true" : undefined}
         data-inspector-scope={inspectorScope}
         data-active-pane-kind={effectiveTab?.kind ?? ""}
-        data-motion-state={presence.phase}
+        data-motion-state={presence.mounted ? presence.phase : "suspended"}
         data-resizing={isResizing ? "true" : "false"}
-        aria-label={activeDef?.ariaLabel ?? "右侧自适应详情栏"}
+        hidden={isSuspended || undefined}
+        aria-hidden={isSuspended || undefined}
+        aria-label={presence.mounted ? (activeDef?.ariaLabel ?? "辅助面板") : undefined}
         style={
-          {
-            "--gs-right-panel-w": `${panelWidth}px`,
-          } as CSSProperties
+          presence.mounted
+            ? ({
+                "--gs-right-panel-w": `${panelWidth}px`,
+              } as CSSProperties)
+            : undefined
         }
-        className={`gs-execution-drawer lg:relative flex h-full lg:h-full w-[var(--gs-right-panel-w)] shrink-0 flex-col gs-surface ${
-          inShellCard
-            ? "my-0 mr-0 max-h-none rounded-none lg:rounded-none border-l lg:border-l border-[var(--border)] bg-[var(--page-canvas)] shadow-none"
-            : isWindowsElectron
-              ? "mt-0 mb-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset))] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
-              : "my-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset)*2)] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
-        }`}
+        className={
+          isSuspended
+            ? "hidden"
+            : `gs-execution-drawer lg:relative flex h-full lg:h-full w-[var(--gs-right-panel-w)] shrink-0 flex-col gs-surface ${
+                inShellCard
+                  ? "my-0 mr-0 max-h-none rounded-none lg:rounded-none border-l lg:border-l border-[var(--border)] bg-[var(--page-canvas)] shadow-none"
+                  : isWindowsElectron
+                    ? "mt-0 mb-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset))] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+                    : "my-[var(--gs-shell-inset)] h-[calc(100%-var(--gs-shell-inset)*2)] mr-[var(--gs-shell-inset)] max-h-none rounded-[var(--gs-shell-radius)] gs-desktop-dock"
+              }`
+        }
       >
-        {resolvedOpen && (
+        {presence.mounted && resolvedOpen && (
           <PanelResizeHandle
             side="right"
             testId="right-panel-resize-handle"
-            ariaLabel="调整右侧栏宽度"
+            ariaLabel="调整辅助面板宽度"
             width={panelWidth}
             minWidth={minRightWidth}
             maxWidth={resolvedMaxAllowed}
@@ -803,6 +814,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
 
         <div className="flex h-full w-full min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
           {/* Unified 48px single-layer shell header aligned flush with center PageHeader */}
+          {presence.mounted ? (
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
@@ -811,12 +823,12 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
             <div
               ref={tabListRef}
               role="tablist"
-              aria-label="右侧栏已打开标签页"
+              aria-label="辅助面板已打开标签页"
               className="flex flex-1 min-w-0 items-center gap-1 overflow-hidden py-0.5"
             >
               {!hasTabs ? (
                 <span className="truncate px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  右侧查看器
+                  辅助面板
                 </span>
               ) : (
                 <>
@@ -829,8 +841,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     const collapseToIconOnly = compactInactiveTabs && !isActive;
                     const tabMaxWidthClass =
                       visibleTabs.length <= 2 ? "max-w-[200px]" : "max-w-[148px]";
-                    const showCloseAtRest =
-                      !collapseToIconOnly && isActive && resolvedTabs.length > 1;
+                    const showCloseAtRest = !collapseToIconOnly && isActive;
                     return (
                       <div
                         key={tab.id}
@@ -1050,7 +1061,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     items={resolvedMoreMenuItems}
                     anchorRef={moreBtnRef}
                     align="end"
-                    ariaLabel="右侧栏更多操作"
+                    ariaLabel="辅助面板更多操作"
                     testId="right-dock-more-menu"
                     onClose={() => setMoreMenuOpen(false)}
                     ignoreOutsideRefs={[moreBtnRef]}
@@ -1059,9 +1070,9 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
               ) : null}
               <IconActionButton
                 icon="panel-right-close"
-                label="收起右侧栏"
-                tooltip="收起右侧栏"
-                shortcut="Esc"
+                label="收起辅助面板"
+                tooltip="收起辅助面板"
+                shortcut={formatRightDockShortcut()}
                 testId={hasTabs ? "right-dock-close-btn" : "right-dock-empty-close"}
                 onClick={() => {
                   void triggerHapticFeedback("light");
@@ -1070,8 +1081,9 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
               />
             </div>
           </div>
+          ) : null}
 
-          {moveActionsToSubbar ? (
+          {presence.mounted && moveActionsToSubbar ? (
             <div
               data-testid="right-dock-win-subbar"
               className="flex h-[32px] shrink-0 items-center justify-end gap-0.5 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))] px-2.5"
@@ -1114,7 +1126,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     items={moreMenuItems}
                     anchorRef={moreBtnRef}
                     align="end"
-                    ariaLabel="右侧栏更多操作"
+                    ariaLabel="辅助面板更多操作"
                     testId="right-dock-more-menu"
                     onClose={() => setMoreMenuOpen(false)}
                     ignoreOutsideRefs={[moreBtnRef]}
@@ -1124,14 +1136,15 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
             </div>
           ) : null}
 
-          {/* Pane content stage */}
+          {/* Scheme A body: flex-1 pane stage + attached 36px pure independent tool rail */}
+          <div className="flex flex-1 min-h-0 min-w-0 flex-row overflow-hidden">
           <div
             className={`relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))] ${
               isResizing ? "pointer-events-none select-none" : ""
             }`}
           >
             {/* Empty state quick-open launcher */}
-            {!hasTabs && (
+            {presence.mounted && !hasTabs && (
               <Suspense fallback={null}>
                 <LazyRightDockEmptyState
                   projectId={scopeInfo.projectId ?? null}
@@ -1185,7 +1198,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   <RightDockPaneSlot
                     tab={effectiveTab}
                     def={activeDef}
-                    isActive={true}
+                    isActive={resolvedOpen}
                     wide={rightDockWide}
                     isMobileViewport={isMobileViewport}
                     openRightDockPane={handleOpenPane}
@@ -1196,11 +1209,22 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                   />
                 ) : (
                   <div className="flex flex-1 items-center justify-center p-6 text-center text-xs gs-text-muted">
-                    未找到已注册的右侧栏面板类型：{effectiveTab.kind}
+                    未找到已注册的辅助面板类型：{effectiveTab.kind}
                   </div>
                 )}
               </div>
             )}
+          </div>
+          {presence.mounted ? (
+            <RightDockToolRail
+              tabs={resolvedTabs}
+              activeTab={effectiveTab}
+              projectId={scopeInfo.projectId ?? null}
+              projectName={scopeInfo.project?.name ?? null}
+              onOpenPane={handleOpenPane}
+              onActivateTab={handleActivateTab}
+            />
+          ) : null}
           </div>
         </div>
       </aside>

@@ -809,7 +809,7 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders 3 icons, status dots, empty-dock utility popover (7 built-ins + dynamic plugin), and toggles dock when tabs exist", async () => {
+  it("renders collapsed single toggle with 5px neutral dot, hides when expanded, and exposes A-class + custom plugin tools on 36px RightDockToolRail", async () => {
     const user = userEvent.setup();
     defaultStudioToolPluginRegistry.register({
       id: "test.t1-utility",
@@ -821,7 +821,7 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
         testId: "utility-custom",
         label: "自定义工具",
         icon: "wrench",
-        paneKind: "plugin",
+        paneKind: "t1_custom",
       },
     });
     const customPluginRecord: StudioPluginRecord = {
@@ -850,7 +850,7 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
             label: "自定义工具",
             icon: "wrench",
             priority: 10,
-            paneKind: "plugin",
+            paneKind: "t1_custom",
             keepAlive: false,
           },
           previewToolbarAction: false,
@@ -888,39 +888,20 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
         </StudioContext.Provider>,
       );
 
-      // Only inline cluster mounts; shell-fallback hides automatically
+      // Only inline cluster mounts; shell-fallback hides automatically; strictly 1 toggle button
       expect(screen.getAllByTestId("right-dock-utility-cluster")).toHaveLength(1);
-      expect(screen.getByTestId("header-tool-browser")).toBeInTheDocument();
-      expect(screen.getByTestId("header-tool-preview")).toBeInTheDocument();
-      expect(screen.getByTestId("header-tool-add-pane")).toBeInTheDocument();
+      expect(screen.queryByTestId("header-tool-browser")).toBeNull();
+      expect(screen.queryByTestId("header-tool-preview")).toBeNull();
+      expect(screen.queryByTestId("header-tool-add-pane")).toBeNull();
       expect(screen.getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
+      await user.click(screen.getByTestId("header-tool-dock-toggle"));
+      expect(openRightDock).toHaveBeenCalledTimes(1);
 
-      // Empty dock -> clicking [+] opens quick-pick popover with all 7 built-in + custom plugin
-      await user.click(screen.getByTestId("header-tool-add-pane"));
-      const pop = await screen.findByTestId("right-dock-utility-popover");
-      for (const tid of [
-        "utility-menu-browser",
-        "utility-menu-preview",
-        "utility-menu-connectors",
-        "utility-menu-trace",
-        "utility-menu-overview",
-        "utility-menu-global-queue",
-        "utility-menu-needs-you",
-        "utility-menu-plugin-t1-custom",
-      ]) {
-        expect(within(pop).getByTestId(tid), tid).toBeInTheDocument();
-      }
-      expect(within(pop).getByTestId("utility-menu-overview")).toHaveTextContent("运行中控台");
-      await user.click(within(pop).getByTestId("utility-menu-connectors"));
-      expect(openRightDockPane).toHaveBeenCalledWith({
-        kind: "connectors",
-        payload: {},
-      });
-
-      // With active browser tab + handoff warning badge -> amber dot, [+] STILL opens menu, [◫] toggles dock
+      // Expanded state with active browser + background preview -> hides Col 3 toggle and shows 36px tool rail with custom plugin
       act(() => {
         setPluginUtilityBadge(BUILTIN_BROWSER_PLUGIN_ID, { count: 1, tone: "warning" });
       });
+      const { RightDockToolRail } = await import("../src/components/right-dock");
       rerender(
         <StudioContext.Provider
           value={makePartialStudio({
@@ -954,24 +935,53 @@ describe("Track 1 · RightDockUtilityCluster & Markdown Interception", () => {
             closeRightDock,
           })}
         >
-          <RightDockUtilityCluster />
+          <HeaderUtilityClusterProvider>
+            <RightDockUtilityCluster />
+          </HeaderUtilityClusterProvider>
+          <RightDockToolRail
+            tabs={[
+              {
+                id: "b1",
+                kind: "browser",
+                singletonKey: "browser:default",
+                payload: {},
+                openedAt: NOW,
+              },
+              {
+                id: "p1",
+                kind: "game_preview",
+                singletonKey: "game_preview",
+                payload: { projectId: PROJECT_1.id },
+                openedAt: NOW,
+              },
+            ]}
+            activeTab={{
+              id: "b1",
+              kind: "browser",
+              singletonKey: "browser:default",
+              payload: {},
+              openedAt: NOW,
+            }}
+            projectId={PROJECT_1.id}
+            projectName={PROJECT_1.name}
+            onOpenPane={openRightDockPane}
+            onActivateTab={vi.fn()}
+          />
         </StudioContext.Provider>,
       );
 
-      expect(screen.getByTestId("header-tool-browser-dot")).toHaveAttribute(
-        "data-dot-tone",
-        "warning",
-      );
-      expect(screen.getByTestId("header-tool-preview-dot")).toHaveAttribute(
-        "data-dot-tone",
-        "success",
-      );
-      await user.click(screen.getByTestId("header-tool-add-pane"));
-      expect(await screen.findByTestId("right-dock-utility-popover")).toBeInTheDocument();
-      expect(closeRightDock).not.toHaveBeenCalled();
-
-      await user.click(screen.getByTestId("header-tool-dock-toggle"));
-      expect(closeRightDock).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("header-tool-dock-toggle")).toBeNull();
+      const rail = screen.getByTestId("right-dock-tool-rail");
+      expect(within(rail).getByTestId("right-dock-tool-rail-browser")).toHaveAttribute("data-active", "true");
+      expect(within(rail).getByTestId("right-dock-tool-rail-preview")).toBeInTheDocument();
+      expect(within(rail).getByTestId("right-dock-tool-rail-connectors")).toBeInTheDocument();
+      expect(within(rail).getByTestId("right-dock-tool-rail-plugin-t1-custom")).toBeInTheDocument();
+      expect(within(rail).queryByTestId("right-dock-tool-rail-trace")).toBeNull();
+      await user.click(within(rail).getByTestId("right-dock-tool-rail-connectors"));
+      expect(openRightDockPane).toHaveBeenCalledWith({
+        kind: "connectors",
+        payload: {},
+      });
     } finally {
       defaultStudioToolPluginRegistry.unregister("test.t1-utility");
     }
@@ -1117,7 +1127,7 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(within(palette).getByTestId("palette-item-dock-browser")).toBeInTheDocument();
     expect(within(palette).getByTestId("palette-item-action-notifications")).toBeInTheDocument();
     expect(within(palette).getByTestId("palette-item-dock-connectors")).toBeInTheDocument();
-    expect(within(palette).getByTestId("palette-item-dock-trace")).toBeInTheDocument();
+    expect(within(palette).queryByTestId("palette-item-dock-trace")).toBeNull();
     expect(within(palette).queryByTestId("palette-item-board")).toBeNull();
     expect(within(palette).queryByTestId("palette-item-chats")).toBeNull();
     expect(within(palette).queryByTestId("palette-item-dashboard")).toBeNull();

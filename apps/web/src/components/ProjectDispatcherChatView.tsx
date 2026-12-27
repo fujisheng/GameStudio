@@ -3370,7 +3370,7 @@ export function ProjectDispatcherChatView({
                                   data-testid={`outcome-open-preview-${msg.id}`}
                                   data-navigation-kind="drawer"
                                   data-right-dock-preview-link="true"
-                                  title="在右侧栏打开游戏预览"
+                                  title="在辅助面板打开游戏预览"
                                   onClick={(e) => {
                                     if (
                                       e.metaKey ||

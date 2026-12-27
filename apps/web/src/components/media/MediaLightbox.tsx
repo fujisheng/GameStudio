@@ -629,12 +629,12 @@ export function MediaLightbox({
               <button
                 type="button"
                 data-testid="media-lightbox-open-dock"
-                title="在右侧栏打开图片"
+                title="在辅助面板打开图片"
                 onClick={() => onOpenInRightDock(activeItem)}
                 className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
               >
                 <StudioIcon name="panel-right-open" size="xs" />
-                <span className="hidden sm:inline">在右侧栏打开</span>
+                <span className="hidden sm:inline">在辅助面板打开</span>
               </button>
             )}
             {extraActions?.(activeItem)}

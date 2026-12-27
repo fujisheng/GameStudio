@@ -707,8 +707,8 @@ export function ProjectBoardListView({
                                 {onOpenInDock ? (
                                   <button
                                     type="button"
-                                    aria-label="在右侧栏打开"
-                                    title="在右侧栏打开"
+                                    aria-label="在辅助面板打开"
+                                    title="在辅助面板打开"
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onOpenInDock(item.id);

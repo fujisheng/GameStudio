@@ -1229,9 +1229,8 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     await user.keyboard("{Control>}.{/Control}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Opening Project Overview Mode displays ONLY current task (NOT stuck in single-task mode)
-    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
-    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
+    // Opening Project Overview Mode via supervisor context trigger displays ONLY current task (NOT stuck in single-task mode)
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

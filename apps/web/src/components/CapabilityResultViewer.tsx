@@ -127,7 +127,7 @@ export function CapabilityResultViewer({
               testId="pin-capability-result-btn"
               onClick={onPinToInspector}
             >
-              右侧栏预览
+              辅助面板预览
             </Button>
           )}
         </div>

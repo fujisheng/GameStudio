@@ -538,7 +538,7 @@ export function TaskReportTypedBody({
                     data-card-selected={cardSelected ? "true" : "false"}
                     title={
                       isMarkdownDoc
-                        ? `${art.path}（点击在右栏打开文档）`
+                        ? `${art.path}（点击在辅助面板打开文档）`
                         : art.path
                     }
                     data-active={selected ? "true" : "false"}

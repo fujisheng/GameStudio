@@ -572,7 +572,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     fireEvent.click(searchBtn);
     await waitFor(() => {
       const palette = screen.getByTestId("command-palette-dialog");
-      expect(palette.textContent).toMatch(/Ctrl\+Enter\s*右侧栏打开/);
+      expect(palette.textContent).toMatch(/Ctrl\+Enter\s*在辅助面板打开/);
     });
   });
 });

@@ -294,7 +294,7 @@ export function OrgMessageCard({
                 onClick={() => openDiff(taskId, filePath)}
                 className="gs-comm-link"
               >
-                在右栏看完整 Diff ›
+                在辅助面板看完整 Diff ›
               </Button>
             ) : taskId ? (
               <Button

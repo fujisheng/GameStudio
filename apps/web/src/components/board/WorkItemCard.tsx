@@ -300,7 +300,7 @@ export function WorkItemCard({
       ? [
           {
             id: "open-dock",
-            label: "在右侧栏打开",
+            label: "在辅助面板打开",
             icon: "panel-right-open" as const,
             testId: `work-item-open-dock-${item.id}`,
             onSelect: () => onOpenInDock(item.id),

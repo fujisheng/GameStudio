@@ -1527,7 +1527,7 @@ export function TurnBasedInboxView({
                                   },
                                   {
                                     id: "open-context",
-                                    label: "在右栏对照",
+                                    label: "在辅助面板对照",
                                     icon: "external-link",
                                     onSelect: () => handleOpenContext(item.contextTarget),
                                   },

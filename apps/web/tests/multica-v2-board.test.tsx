@@ -395,14 +395,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(screen.queryByTestId("board-overview-create-btn")).toBeNull();
     expect(within(header).queryByTestId("board-header-preview-btn")).toBeNull();
 
-    // Header utility cluster preview icon opens right dock game_preview pane
-    await user.click(within(header).getByTestId("header-tool-preview"));
-    expect(openRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "game_preview",
-        payload: expect.objectContaining({ projectId: PROJECT.id }),
-      }),
-    );
+    // Collapsed Col 3 header renders single [◫] toggle (opens auxiliary panel)
+    await user.click(within(header).getByTestId("header-tool-dock-toggle"));
 
     // Header create button opens WorkItemCreateModal
     await user.click(within(header).getByTestId("board-header-create-btn"));

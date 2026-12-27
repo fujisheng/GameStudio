@@ -440,9 +440,9 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
 
     // No duplicate preview button; RightDockUtilityCluster present
     expect(within(header).queryByTestId("board-header-preview-btn")).toBeNull();
-    expect(within(header).getByTestId("header-tool-browser")).toBeTruthy();
-    expect(within(header).getByTestId("header-tool-preview")).toBeTruthy();
-    expect(within(header).getByTestId("header-tool-add-pane")).toBeTruthy();
+    expect(within(header).queryByTestId("header-tool-browser")).toBeNull();
+    expect(within(header).queryByTestId("header-tool-preview")).toBeNull();
+    expect(within(header).queryByTestId("header-tool-add-pane")).toBeNull();
     expect(within(header).getByTestId("header-tool-dock-toggle")).toBeTruthy();
 
     // Unique short primary CTA: 新建

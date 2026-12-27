@@ -491,7 +491,7 @@ export function WorkStandaloneReportView({
           },
           {
             id: "open-worker-dock",
-            label: "在右栏打开执行会话",
+            label: "在辅助面板打开执行会话",
             icon: "terminal",
             dividerBefore: true,
             onSelect: () =>
@@ -504,7 +504,7 @@ export function WorkStandaloneReportView({
             ? [
                 {
                   id: "open-diff-dock",
-                  label: "在右栏对比 Diff",
+                  label: "在辅助面板对比 Diff",
                   icon: "file-diff" as const,
                   onSelect: () => handleOpenDiffInCol4(reconciledFiles[0]!),
                 },

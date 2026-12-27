@@ -641,10 +641,9 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
       expect(drawer).toHaveAttribute("data-motion-state", "entered");
     });
 
-    // RightDock opens cleanly on demand (empty state quick-open -> add trace tab)
+    // RightDock opens cleanly on demand (empty state quick-open -> add connectors tab via 36px attached rail)
     expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("header-tool-add-pane"));
-    await user.click(await screen.findByTestId("utility-menu-trace"));
+    await user.click(await within(drawer).findByTestId("right-dock-tool-rail-connectors"));
     const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
     expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(1);
     await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));

@@ -14,7 +14,7 @@
  *        - col1:rail-width（52px 默认/自动折叠或 180px 展开；1280×800 7 项零垂直溢出）
  *        - col2:unified-no-nested-sidebar（Col 3 内零假嵌套内层侧栏；Col 2 可见时 220..320px）
  *        - col3:canvas-ratio（1440 默认 ≥78% / ≥1120px；Col 4 开启时 ≥520px）
- *        - dock:left-click-tool-launcher（[+] 普通左键无论 Tab 数必开工具启动器菜单）
+ *        - dock:scheme-a-single-toggle-and-rail（收起态单 [◫] 无旧 3 按钮与方向文案；展开态隐藏 Col 3 切换钮 + 48px 顶栏下方最右 36px 纯 A 类独立工具轨）
  *        - win:dynamic-138px-inset（非 macOS Electron 138px 安全内收唯一路由至最右可见列）
  *      v8.0 新增 DOM 门禁：
  *        - composer:single-plus-trigger（统一输入框严格单 [+] 触发钮，零外露旧控件）
@@ -72,7 +72,7 @@ export const THREE_PLUS_ONE_GATE_IDS = Object.freeze([
   "col1:rail-width",
   "col2:unified-no-nested-sidebar",
   "col3:canvas-ratio",
-  "dock:left-click-tool-launcher",
+  "dock:scheme-a-single-toggle-and-rail",
   "win:dynamic-138px-inset",
 ]);
 
@@ -137,6 +137,7 @@ export const STATIC_GATE_PATTERNS = Object.freeze({
   leftAccentBorderTw: /\bborder-l-(?:[2-9]|\[[2-9](?:\.\d+)?px\]|\[1\.[5-9]\d*px\])\b/g,
   leftAccentBorderCss: /border-left\s*:\s*(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\b/g,
   leftInsetBarCss: /inset\s+(?:1\.[5-9]\d*|[2-9](?:\.\d+)?|[1-9]\d+(?:\.\d+)?)px\s+0(?:px)?\s+0(?:px)?\b/g,
+  directionalDockCopy: /展开右侧(?:栏)?|收起右侧栏|右侧查看器/g,
 });
 
 export const CHAT_COMPOSER_SCENES = Object.freeze([
@@ -1065,9 +1066,11 @@ export const SCREEN_RECIPES = {
               }
             : {}),
         },
-        ready: '[data-testid="header-tool-preview"], [data-testid="v1-nav-preview"]',
+        ready: '[data-testid="header-tool-dock-toggle"], [data-testid="v1-nav-preview"]',
         steps: [
-          { click: '[data-testid="header-tool-preview"]' },
+          { click: '[data-testid="header-tool-dock-toggle"]' },
+          { waitFor: '[data-testid="right-dock-tool-rail-preview"]', timeoutMs: 8000 },
+          { click: '[data-testid="right-dock-tool-rail-preview"]' },
           { waitFor: '[data-testid="right-dock-game-preview-pane"]', timeoutMs: 8000 },
           { waitFor: '[data-testid="preview-idle-start-screen"], [data-testid="project-preview-view"]', timeoutMs: 8000 },
           { sleep: 400 },
@@ -1111,13 +1114,13 @@ export const SCREEN_RECIPES = {
       },
       "ext-dock-trace": {
         path: "/",
-        localStorage: { gamestudio_v3_startup: "global_overview" },
-        ready: '[data-testid="v1-sidebar-search-trigger"]',
+        localStorage: { gamestudio_v3_startup: "last_location", gamestudio_active_tab: "chat", gamestudio_project_view: "comm" },
+        ready: '[data-testid="supervisor-open-overview-dock"]',
         steps: [
-          { click: '[data-testid="v1-sidebar-search-trigger"]' },
-          { waitFor: '[data-testid="palette-item-dock-trace"]' },
-          { click: '[data-testid="palette-item-dock-trace"]' },
+          { click: '[data-testid="supervisor-open-overview-dock"]' },
           { waitFor: '[data-testid="execution-inspector-drawer"]' },
+          { click: '[data-testid="right-dock-more-menu-trigger"]' },
+          { waitFor: '[role="menuitem"]' },
           { sleep: 350 },
         ],
         settleMs: 500,
@@ -1190,12 +1193,12 @@ export const SCREEN_RECIPES = {
           { waitFor: '[data-testid="palette-item-global-needs-you"]' },
           { click: '[data-testid="palette-item-global-needs-you"]' },
           { click: '[data-testid="v1-sidebar-search-trigger"]' },
-          { waitFor: '[data-testid="palette-item-dock-trace"]' },
-          { click: '[data-testid="palette-item-dock-trace"]' },
-          { click: '[data-testid="v1-sidebar-search-trigger"]' },
           { waitFor: '[data-testid="palette-item-dock-connectors"]' },
           { click: '[data-testid="palette-item-dock-connectors"]' },
-          { click: '[data-testid="header-tool-preview"]' },
+          { waitFor: '[data-testid="right-dock-tool-rail-preview"]' },
+          { click: '[data-testid="right-dock-tool-rail-preview"]' },
+          { waitFor: '[data-testid="right-dock-tool-rail-browser"]' },
+          { click: '[data-testid="right-dock-tool-rail-browser"]' },
           { waitFor: '[data-testid="right-dock-tab-overflow-trigger"], [data-testid="right-dock-wide-toggle"]' },
           { sleep: 250 },
         ],
@@ -2641,7 +2644,7 @@ async function pageAudit(cfg) {
       col1: null,
       col2: null,
       col3: null,
-      dockLauncher: null,
+      dockSchemeA: null,
       winInset: null,
     },
     v8: {
@@ -3311,7 +3314,7 @@ async function pageAudit(cfg) {
 
   out.v8.mobileDesktopDockLeak = Array.from(
     document.querySelectorAll(
-      '[data-testid="right-dock-utility-cluster"], [data-testid="header-tool-browser"], [data-testid="header-tool-preview"], [data-testid="header-tool-launcher"], [data-testid="header-tool-dock-toggle"]',
+      '[data-testid="right-dock-utility-cluster"], [data-testid="right-dock-tool-rail"], [data-testid="header-tool-browser"], [data-testid="header-tool-preview"], [data-testid="header-tool-launcher"], [data-testid="header-tool-add-pane"], [data-testid="header-tool-dock-toggle"]',
     ),
   )
     .filter(visible)
@@ -3822,81 +3825,91 @@ async function pageAudit(cfg) {
     out.r3.switcherFooter = { present: false };
   }
 
-  // ---- v7.0 interactive [+] tool launcher probe (runs last so static reads stay clean) ----
+  // ---- R4 Scheme A static DOM audit (single toggle collapsed + 36px A-class tool rail expanded) ----
   const isThreePlusOneShell = Boolean(col1El || col3CanvasEl || shellEl);
   if (isThreePlusOneShell) {
-    const tabEls = Array.from(
+    const legacyHeaderBtns = Array.from(
       document.querySelectorAll(
-        '[data-testid="col4-dock"] [role="tab"], [data-testid="col4-dock"] .gs-dock-tab, [data-testid="right-dock-tab-bar"] [role="tab"], [data-testid^="right-dock-tab-"]',
+        '[data-testid="header-tool-browser"], [data-testid="header-tool-preview"], [data-testid="header-tool-add-pane"], [data-testid="header-tool-launcher"]',
       ),
+    )
+      .filter(visible)
+      .map(describe);
+    const col3ToggleEls = Array.from(
+      document.querySelectorAll('[data-testid="header-tool-dock-toggle"]'),
     ).filter(visible);
-    const launcherBtn = firstVisible('[data-testid="header-tool-launcher"], [data-testid="right-dock-tool-launcher"], [data-testid="header-tool-add-pane"]').el;
-    if (!launcherBtn) {
-      const hasLegacyCluster = Boolean(
-        firstVisible('[data-testid="right-dock-utility-cluster"], [data-testid="header-tool-dock-menu"]').el,
-      );
-      out.threePlusOne.dockLauncher = hasLegacyCluster
-        ? { present: true, missingLauncherButton: true, opened: false, menuItemCount: 0, tabsCount: tabEls.length }
-        : { present: false };
-    } else {
-      const attrTabs = Number(launcherBtn.getAttribute("data-dock-tabs-count") || 0);
-      const tabsCount = tabEls.length > 0 ? tabEls.length : Number.isFinite(attrTabs) ? attrTabs : 0;
-      const MENU_SEL =
-        '[data-testid="tool-launcher-menu"], [data-testid="right-dock-utility-popover"], [data-testid="right-dock-tool-launcher-menu"]';
-      const waitFrames = async () => {
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        await new Promise((r) => setTimeout(r, 30));
-      };
-      let menuEl = firstVisible(MENU_SEL).el;
-      let triggeredClick = false;
-      if (!menuEl) {
-        triggeredClick = true;
-        launcherBtn.dispatchEvent(
-          new MouseEvent("click", {
-            bubbles: true,
-            cancelable: true,
-            button: 0,
-            altKey: false,
-            ctrlKey: false,
-            metaKey: false,
-            shiftKey: false,
-          }),
-        );
-        await waitFrames();
-        menuEl = firstVisible(MENU_SEL).el;
-      }
-      const opened = Boolean(menuEl);
-      const menuItemCount = menuEl
-        ? Array.from(menuEl.querySelectorAll('button, [role="menuitem"], a')).filter(visible).length
-        : 0;
-      if (triggeredClick && menuEl) {
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-        await new Promise((r) => requestAnimationFrame(r));
-        if (firstVisible(MENU_SEL).el) {
-          launcherBtn.dispatchEvent(
-            new MouseEvent("click", {
-              bubbles: true,
-              cancelable: true,
-              button: 0,
-              altKey: false,
-              ctrlKey: false,
-              metaKey: false,
-              shiftKey: false,
-            }),
-          );
-          await new Promise((r) => requestAnimationFrame(r));
+    const col3ToggleHasDigits = col3ToggleEls.some((el) => /\d/.test((el.textContent || "").trim()));
+    const railEl = firstVisible('[data-testid="right-dock-tool-rail"]').el;
+    const railRect = railEl ? rectOf(railEl) : null;
+    const col4Rect = col4El ? rectOf(col4El) : null;
+    const col4HdrEl = col4El
+      ? firstVisible('[data-testid="right-dock-tab-bar"], [data-testid="col4-header"], .gs-v5-col4-header, .gs-col4-header').el
+      : null;
+    const col4HdrRect = col4HdrEl ? rectOf(col4HdrEl) : null;
+    const col4HdrHasLauncher = Boolean(
+      col4HdrEl &&
+        Array.from(
+          col4HdrEl.querySelectorAll(
+            '[data-testid="header-tool-add-pane"], [data-testid="header-tool-launcher"], [data-testid="right-dock-tool-launcher"]',
+          ),
+        ).some(visible),
+    );
+    const ALLOWED_A_CLASS_KINDS = new Set(["browser", "game_preview", "connectors"]);
+    const BANNED_B_CLASS_RE = /trace|project_overview|global_queue|needs_you_queue|执行轨迹|运行中控台|全局队列|待我拍板/i;
+    const railButtons = railEl
+      ? Array.from(railEl.querySelectorAll('button, [role="button"]')).filter(visible)
+      : [];
+    const railKinds = railButtons.map((btn) => ({
+      kind: btn.getAttribute("data-tool-kind") || "",
+      label: btn.getAttribute("aria-label") || (btn.textContent || "").trim(),
+      testId: btn.getAttribute("data-testid") || "",
+    }));
+    const railBadKinds = railKinds.filter(
+      (item) =>
+        (item.kind && !ALLOWED_A_CLASS_KINDS.has(item.kind) && !item.testId.includes("-plugin-")) ||
+        BANNED_B_CLASS_RE.test(`${item.kind} ${item.label} ${item.testId}`),
+    );
+    const emptyEl = firstVisible('[data-testid="right-dock-empty"]').el;
+    const emptyBadCards = emptyEl
+      ? Array.from(
+          emptyEl.querySelectorAll(
+            '[data-testid="right-dock-empty-open-trace"], [data-testid="right-dock-empty-open-overview"], [data-testid="right-dock-empty-open-queue"], [data-testid="right-dock-empty-open-needs-you"]',
+          ),
+        )
+          .filter(visible)
+          .map(describe)
+      : [];
+    const DIRECTIONAL_RE = /展开右侧|展开右侧栏|收起右侧栏|右侧栏|右栏/;
+    const directionalHits = [];
+    for (const el of [...col3ToggleEls, ...(col4El ? [col4El] : []), ...(railEl ? [railEl] : []), ...(emptyEl ? [emptyEl] : [])]) {
+      const aria = el.getAttribute("aria-label") || "";
+      if (DIRECTIONAL_RE.test(aria)) directionalHits.push(`aria="${aria}" @ ${describe(el)}`);
+      for (const b of Array.from(el.querySelectorAll('button, [role="tablist"]')).filter(visible)) {
+        const ba = b.getAttribute("aria-label") || "";
+        const bt = b.getAttribute("title") || "";
+        if (DIRECTIONAL_RE.test(ba) || DIRECTIONAL_RE.test(bt)) {
+          directionalHits.push(`"${ba || bt}" @ ${describe(b)}`);
         }
       }
-      out.threePlusOne.dockLauncher = {
-        present: true,
-        missingLauncherButton: false,
-        opened,
-        menuItemCount,
-        tabsCount,
-      };
     }
+    out.threePlusOne.dockSchemeA = {
+      present: true,
+      col4Open,
+      legacyHeaderBtns,
+      col3ToggleCount: col3ToggleEls.length,
+      col3ToggleHasDigits,
+      railVisible: Boolean(railEl),
+      railWidth: railRect ? railRect.width : null,
+      railTopBelowHeader: Boolean(railRect && col4HdrRect && railRect.top >= col4HdrRect.bottom - 1),
+      railFlushRight: Boolean(railRect && col4Rect && Math.abs(railRect.right - col4Rect.right) <= 2),
+      railCount: railButtons.length,
+      railBadKinds,
+      col4HdrHasLauncher,
+      emptyBadCards,
+      directionalHits,
+    };
   } else {
-    out.threePlusOne.dockLauncher = { present: false };
+    out.threePlusOne.dockSchemeA = { present: false };
   }
 
   probe.remove();
@@ -3952,6 +3965,7 @@ export function auditStaticSourceText(content, filePath = "<memory>") {
     STATIC_GATE_PATTERNS.leftAccentBorderCss,
   );
   pushMatches(content, "style:no-left-inset-bar", STATIC_GATE_PATTERNS.leftInsetBarCss);
+  pushMatches(content, "copy:no-directional-dock-label", STATIC_GATE_PATTERNS.directionalDockCopy);
   if (!BANNED_HEX_ALLOWLIST.has(normalizedPath)) {
     pushMatches(content, "color:banned-hex", BANNED_HEX_RE);
   }
@@ -4514,17 +4528,49 @@ export function evaluateAudit(
       );
     }
 
-    // 4. dock:left-click-tool-launcher
-    if (!geometry || !tpo.dockLauncher?.present) {
-      push("dock:left-click-tool-launcher", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 tool launcher not present");
-    } else if (tpo.dockLauncher.missingLauncherButton) {
-      push("dock:left-click-tool-launcher", "FAIL", `missing [data-testid="header-tool-launcher"] (tabs=${tpo.dockLauncher.tabsCount})`);
+    // 4. dock:scheme-a-single-toggle-and-rail
+    if (!geometry || !tpo.dockSchemeA?.present) {
+      push("dock:scheme-a-single-toggle-and-rail", "SKIP", !geometry ? "geometry disabled by recipe" : "3+1 shell not present");
     } else {
-      const ok = Boolean(tpo.dockLauncher.opened && (tpo.dockLauncher.menuItemCount ?? 0) >= 1);
+      const ds = tpo.dockSchemeA;
+      const issues = [];
+      if ((ds.legacyHeaderBtns ?? []).length > 0) {
+        issues.push(`legacy=[${ds.legacyHeaderBtns.slice(0, 4).join(",")}]`);
+      }
+      if ((ds.directionalHits ?? []).length > 0) {
+        issues.push(`directional=[${ds.directionalHits.slice(0, 3).join(" | ")}]`);
+      }
+      if (!ds.col4Open) {
+        if (ds.col3ToggleCount !== 1) issues.push(`collapsed toggleCount=${ds.col3ToggleCount} (expect 1)`);
+        if (ds.col3ToggleHasDigits) issues.push("toggle contains numeric badge");
+        if (ds.railVisible) issues.push("tool rail leaked while collapsed");
+      } else {
+        if (ds.col3ToggleCount !== 0) issues.push(`expanded duplicate col3ToggleCount=${ds.col3ToggleCount}`);
+        if (ds.col4HdrHasLauncher) issues.push("col4 header has duplicate + launcher");
+        if (!ds.railVisible) {
+          issues.push("missing right-dock-tool-rail");
+        } else {
+          if (ds.railWidth === null || Math.abs(ds.railWidth - 36) > 2) {
+            issues.push(`railW=${ds.railWidth} (expect 36±2)`);
+          }
+          if (!ds.railTopBelowHeader) issues.push("rail not below 48px col4 header");
+          if (!ds.railFlushRight) issues.push("rail not flush to col4 right edge");
+          if ((ds.railBadKinds ?? []).length > 0) {
+            issues.push(`railBadKinds=[${ds.railBadKinds.map((k) => k.kind || k.label).join(",")}]`);
+          }
+        }
+        if ((ds.emptyBadCards ?? []).length > 0) {
+          issues.push(`emptyBadCards=[${ds.emptyBadCards.join(",")}]`);
+        }
+      }
       push(
-        "dock:left-click-tool-launcher",
-        ok ? "PASS" : "FAIL",
-        `opened=${Boolean(tpo.dockLauncher.opened)} items=${tpo.dockLauncher.menuItemCount ?? 0} tabs=${tpo.dockLauncher.tabsCount ?? 0}`,
+        "dock:scheme-a-single-toggle-and-rail",
+        issues.length === 0 ? "PASS" : "FAIL",
+        issues.length === 0
+          ? ds.col4Open
+            ? `expanded rail=${ds.railWidth}px (${ds.railCount} A-class tools), below header, 0 legacy/directional`
+            : "collapsed single toggle, 0 legacy/digits/rail/directional"
+          : issues.join(" | "),
       );
     }
 
@@ -5430,7 +5476,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
       <span>全部项目 · 团队与治理</span>
       <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
       </div>
     </header>
     <div style="padding:16px">R3 夹具</div>
@@ -5443,7 +5489,6 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   <button type="button" class="gs-row-btn" role="menuitem" data-testid="project-switcher-create-project">新建项目</button>
 </div>
 <div id="tool-menu-layer"></div>
-${r3Script}
 </body></html>`;
   }
   if (variant.startsWith("r2-")) {
@@ -5539,7 +5584,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
       <span>全部项目 · 会话</span>
       <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
       </div>
     </header>
     <div style="padding:16px" data-testid="all-projects-comm-view">全局态会话视图</div>
@@ -5651,7 +5696,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
       <span>R1 Self Test</span>
       <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
       </div>
     </header>
     <div class="gs-board" data-testid="project-task-kanban-board">
@@ -5757,7 +5802,7 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
     <header class="gs-col3-header" data-testid="col3-header" data-v2-page-header="true">
       <span>项目主管</span>
       <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="打开辅助面板"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
       </div>
     </header>
     <div class="gs-stream-wrap">
@@ -5856,7 +5901,9 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 .gs-col4-header-override{${col4PrCss}}
 .gs-dock-tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:1;overflow:hidden}
 .gs-dock-tab{height:28px;padding:0 8px;border:0;border-radius:6px;background:var(--surface-selected);color:var(--foreground);font-size:12px;white-space:nowrap}
-.gs-col4-body{flex:1;padding:12px;font-size:13px;color:var(--muted-foreground)}
+.gs-col4-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:row;overflow:hidden}
+.gs-col4-body{flex:1;min-width:0;padding:12px;font-size:13px;color:var(--muted-foreground)}
+.gs-col4-rail{width:36px;flex:none;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 0;background:var(--page-canvas);border-left:1px solid var(--border)}
 .gs-popover{position:fixed;top:52px;right:16px;width:200px;background:var(--surface-raised);border:1px solid var(--surface-border);border-radius:12px;padding:6px;display:flex;flex-direction:column;gap:2px;z-index:50}
 .gs-popover button{height:30px;border:0;border-radius:6px;background:transparent;color:var(--foreground);font-size:13px;text-align:left;padding:0 10px}
 .mob{display:none}
@@ -5942,10 +5989,16 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
       <span>#1215 / 气泡弹射物理轨迹回放校准</span>
       <div class="gs-c3-right" data-testid="right-dock-utility-cluster">
         <button type="button" class="gs-cta" data-variant="primary">审阅</button>
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-browser" aria-label="内置浏览器"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button>
+        ${
+          isBadClosed
+            ? `<button type="button" class="gs-icon-btn" data-testid="header-tool-browser" aria-label="内置浏览器"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button>
         <button type="button" class="gs-icon-btn" data-testid="header-tool-preview" aria-label="伴随预览"><svg width="14" height="14" viewBox="0 0 14 14"><polygon points="4,3 11,7 4,11" fill="currentColor"/></svg></button>
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板" data-dock-tabs-count="${isOpen ? "2" : "0"}"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6"/></svg></button>
-        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="展开或收起右侧栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板" data-dock-tabs-count="0"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor" stroke-width="1.6"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="展开右侧栏"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>`
+            : !isOpen || isBadOpen
+              ? `<button type="button" class="gs-icon-btn" data-testid="header-tool-dock-toggle" aria-label="${isBadOpen ? "展开右侧栏" : "打开辅助面板"}"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2" width="10" height="10" fill="none" stroke="currentColor"/></svg></button>`
+              : ""
+        }
       </div>
     </header>
     <div class="gs-col3-body">
@@ -5959,10 +6012,24 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
         <button type="button" role="tab" class="gs-dock-tab" data-testid="right-dock-tab-diff">Physics.cs</button>
         <button type="button" role="tab" class="gs-dock-tab" data-testid="right-dock-tab-doc">spec.md</button>
       </div>
+      ${isBadOpen ? `<button type="button" class="gs-icon-btn" data-testid="header-tool-launcher" aria-label="添加工具面板"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M7 2v10M2 7h10" stroke="currentColor"/></svg></button>` : ""}
       <button type="button" class="gs-icon-btn" aria-label="在主画布打开"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M4 10l6-6M6 4h4v4" fill="none" stroke="currentColor"/></svg></button>
-      <button type="button" class="gs-icon-btn" aria-label="关闭右侧栏"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor"/></svg></button>
+      <button type="button" class="gs-icon-btn" aria-label="${isBadOpen ? "收起右侧栏" : "收起辅助面板"}"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor"/></svg></button>
     </div>
-    <div class="gs-col4-body">RightDock 伴随面板（运行中控台 / Diff / 文档）</div>
+    <div class="gs-col4-stage">
+      <div class="gs-col4-body">辅助面板（Diff / 文档 / 内置浏览器）</div>
+      ${
+        isBadOpen
+          ? `<div class="gs-col4-rail" data-testid="right-dock-tool-rail" style="width:44px">
+        <button type="button" class="gs-icon-btn" data-testid="right-dock-tool-rail-trace" data-tool-kind="trace" aria-label="执行轨迹"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button>
+      </div>`
+          : `<div class="gs-col4-rail" data-testid="right-dock-tool-rail" role="toolbar" aria-orientation="vertical" aria-label="快捷工具">
+        <button type="button" class="gs-icon-btn" data-testid="right-dock-tool-rail-browser" data-tool-kind="browser" aria-label="内置浏览器"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="right-dock-tool-rail-preview" data-tool-kind="game_preview" aria-label="游戏预览"><svg width="14" height="14" viewBox="0 0 14 14"><polygon points="4,3 11,7 4,11" fill="currentColor"/></svg></button>
+        <button type="button" class="gs-icon-btn" data-testid="right-dock-tool-rail-connectors" data-tool-kind="connectors" aria-label="连接器"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M4 7h6" stroke="currentColor"/></svg></button>
+      </div>`
+      }
+    </div>
   </aside>
 </div>
 <div id="tool-menu-layer"></div>
@@ -6171,7 +6238,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         platform: "desktop",
         expect: "3plus1-pass",
         expectColdStartDockClosed: true,
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "dock:cold-start-closed"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail", "dock:cold-start-closed"],
         mustSkip: ["win:dynamic-138px-inset"],
       },
       {
@@ -6181,7 +6248,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "desktopCompact",
         platform: "desktop",
         expect: "3plus1-pass",
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail"],
         mustSkip: ["win:dynamic-138px-inset"],
       },
       {
@@ -6200,7 +6267,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "desktop",
         platform: "desktop",
         expect: "3plus1-pass",
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "geometry:right-dock"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail", "geometry:right-dock"],
         mustSkip: ["win:dynamic-138px-inset"],
       },
       {
@@ -6210,7 +6277,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "desktop",
         platform: "desktop",
         expect: "3plus1-pass",
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail"],
         mustSkip: ["win:dynamic-138px-inset"],
       },
       {
@@ -6220,7 +6287,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "desktop",
         platform: "desktop",
         expect: "3plus1-pass",
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "win:dynamic-138px-inset"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail", "win:dynamic-138px-inset"],
         mustSkip: [],
       },
       {
@@ -6230,7 +6297,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         viewport: "desktop",
         platform: "desktop",
         expect: "3plus1-pass",
-        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:left-click-tool-launcher", "win:dynamic-138px-inset"],
+        mustPass: ["col1:rail-width", "col2:unified-no-nested-sidebar", "col3:canvas-ratio", "dock:scheme-a-single-toggle-and-rail", "win:dynamic-138px-inset"],
         mustSkip: [],
       },
       {
@@ -6244,7 +6311,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "col1:rail-width",
           "col2:unified-no-nested-sidebar",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "win:dynamic-138px-inset",
         ],
       },
@@ -6258,7 +6325,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         expectedFailures: [
           "col1:rail-width",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "win:dynamic-138px-inset",
         ],
       },
@@ -6282,7 +6349,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
           "col1:rail-width",
           "col2:unified-no-nested-sidebar",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "geometry:legacy-chrome-absent",
           "composer:single-plus-trigger",
           "outline:overlay-zero-layout-shift",
@@ -6337,7 +6404,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         mustPass: [
           "col1:rail-width",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "geometry:legacy-chrome-absent",
           ...R1_POLISH_DOM_GATE_IDS,
         ],
@@ -6365,7 +6432,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         mustPass: [
           "col1:rail-width",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "geometry:legacy-chrome-absent",
           "rail:minimal-top-collapse-single-avatar",
           ...R2_POLISH_DOM_GATE_IDS,
@@ -6391,7 +6458,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
         mustPass: [
           "col1:rail-width",
           "col3:canvas-ratio",
-          "dock:left-click-tool-launcher",
+          "dock:scheme-a-single-toggle-and-rail",
           "geometry:legacy-chrome-absent",
           ...R3_POLISH_DOM_GATE_IDS,
         ],
@@ -6492,6 +6559,7 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
     const staticCheckboxOk = auditStaticSourceText(".gs-checkbox:checked::after { border-left: 1.75px solid var(--gs-accent-fg); }");
     const staticBad = auditStaticSourceText(".x{font-size:11.5px;font-size:10px;backdrop-filter:blur(4px);color:#38bdf8;}");
     const staticLeftBarBad = auditStaticSourceText('className="border-l-2" border-left: 2px solid red; box-shadow: inset 2px 0 0 var(--brand);');
+    const staticDirectionalBad = auditStaticSourceText('aria-label="展开右侧栏" title="收起右侧栏" text="右侧查看器"');
     const leftBarRules = new Set(staticLeftBarBad.hits.map((h) => h.rule));
     if (
       !staticOk.ok ||
@@ -6499,6 +6567,8 @@ async function runSelfTest({ outDir, skipSeed, port, dataDir, username, password
       staticBad.ok ||
       staticBad.hits.length < 4 ||
       staticLeftBarBad.ok ||
+      staticDirectionalBad.ok ||
+      !staticDirectionalBad.hits.some((h) => h.rule === "copy:no-directional-dock-label") ||
       !leftBarRules.has("style:no-left-accent-border-tw") ||
       !leftBarRules.has("style:no-left-accent-border-css") ||
       !leftBarRules.has("style:no-left-inset-bar")

@@ -37,7 +37,7 @@ export function buildMemberContextMenuItems({
     {
       id: "profile",
       label: "设置资料与人设",
-      shortcut: "在右栏打开",
+      shortcut: "辅助面板",
       icon: "user-cog",
       testId: "member-menu-profile",
       onSelect: () => onOpenProfile("profile"),

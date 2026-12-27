@@ -4,7 +4,7 @@ import { StudioTooltip, type StudioTooltipPlacement } from "./StudioTooltip";
 
 export type IconActionButtonSize = "md" | "sm";
 export type IconActionButtonTone = "default" | "danger" | "accent";
-export type IconActionDotTone = "brand" | "success" | "warning" | "danger";
+export type IconActionDotTone = "brand" | "success" | "warning" | "danger" | "neutral";
 
 export interface IconActionButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "aria-label"> {
@@ -20,8 +20,9 @@ export interface IconActionButtonProps
   tone?: IconActionButtonTone;
   active?: boolean;
   loading?: boolean;
-  /** Optional 6px status indicator dot (never a numeric badge). */
+  /** Optional status indicator dot (never a numeric badge). */
   dotTone?: IconActionDotTone | null;
+  dotSize?: 5 | 6;
   dotPulse?: boolean;
   dotTestId?: string;
   testId?: string;
@@ -37,6 +38,7 @@ const DOT_BG_CLASS: Record<IconActionDotTone, string> = {
   success: "bg-[var(--success,var(--gs-success))]",
   warning: "bg-[var(--warning,var(--gs-warning))]",
   danger: "bg-[var(--destructive,var(--gs-danger))]",
+  neutral: "bg-[var(--muted-foreground,var(--gs-text-muted))]",
 };
 
 /**
@@ -59,6 +61,7 @@ export const IconActionButton = forwardRef<HTMLButtonElement, IconActionButtonPr
       active = false,
       loading = false,
       dotTone = null,
+      dotSize = 6,
       dotPulse = false,
       dotTestId,
       testId,
@@ -82,7 +85,7 @@ export const IconActionButton = forwardRef<HTMLButtonElement, IconActionButtonPr
         data-tone={tone}
         data-size={size}
         disabled={isDisabled}
-        className={`gs-icon-action-btn inline-flex shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-50 ${SIZE_CLASS[size]} ${className}`.trim()}
+        className={`gs-icon-action-btn relative inline-flex shrink-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-50 ${SIZE_CLASS[size]} ${className}`.trim()}
         {...rest}
       >
         <StudioIcon
@@ -97,7 +100,9 @@ export const IconActionButton = forwardRef<HTMLButtonElement, IconActionButtonPr
             data-testid={dotTestId}
             data-dot-tone={dotTone}
             aria-hidden="true"
-            className={`pointer-events-none absolute top-[4px] right-[4px] h-1.5 w-1.5 rounded-full ${DOT_BG_CLASS[dotTone]} ${
+            className={`pointer-events-none absolute top-[4px] right-[4px] ${
+              dotSize === 5 ? "h-[5px] w-[5px]" : "h-1.5 w-1.5"
+            } rounded-full ${DOT_BG_CLASS[dotTone]} ${
               dotPulse ? "gs-dot-breathe" : ""
             }`.trim()}
           />

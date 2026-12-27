@@ -1836,7 +1836,7 @@ export function ProjectTaskReportsView({
         },
         {
           id: "open-worker-dock",
-          label: "右栏对比会话",
+          label: "辅助面板对比会话",
           icon: "terminal",
           dividerBefore: true,
           testId: "task-report-open-worker-dock",
@@ -3356,7 +3356,7 @@ export function ProjectTaskReportsView({
                   <button
                     type="button"
                     data-testid="task-report-meta-open-task"
-                    title="在右侧栏打开关联任务会话"
+                    title="在辅助面板打开关联任务会话"
                     onClick={() =>
                       handleOpenWorkerInRightDock(
                         activeReport.taskId,

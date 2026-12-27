@@ -915,9 +915,8 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
-    // 2. Opening Project Overview Mode displays ONLY current task (cap-2) and excludes historical cap-1 tasks
-    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
-    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
+    // 2. Opening Project Overview Mode via supervisor context button displays ONLY current task (cap-2) and excludes historical cap-1 tasks
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
     const overviewDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(overviewDrawer).toHaveAttribute("data-inspector-scope", "project");
     const workerCards = within(overviewDrawer).getAllByTestId(/^drawer-worker-card-/);
@@ -940,9 +939,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(activeReportPane).queryByTestId("report-job-pill-job-oldest")).toBeNull();
     expect(activeReportPane).toHaveTextContent("最新一轮成品视觉验收（最新）");
 
-    // 3. Opening「协作轨迹」pane lists steps strictly newest -> oldest (#3 -> #2 -> #1)
-    window.dispatchEvent(new CustomEvent("gs:v3-open-empty-dock"));
-    await user.click(await screen.findByTestId("right-dock-empty-open-trace"));
+    // 3. Opening「协作轨迹」pane from project_overview overflow menu lists steps strictly newest -> oldest (#3 -> #2 -> #1)
+    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    const overviewForTrace = await screen.findByTestId("execution-inspector-drawer");
+    await user.click(within(overviewForTrace).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByRole("menuitem", { name: "协作轨迹" }));
     const traceView = await within(overviewDrawer).findByTestId("execution-trace-view");
     const timeline = within(traceView).getByTestId("trace-steps-timeline");
     const stepItems = within(timeline).getAllByTestId(/^trace-step-item-/);
