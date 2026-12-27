@@ -46,6 +46,7 @@ import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
+import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
@@ -311,6 +312,48 @@ export function MemberChatView({
     }, 1800);
   }, []);
 
+  const titleMenuItems: MenuItem[] = [
+    {
+      id: "profile",
+      label: "查看成员档案",
+      icon: "user-cog",
+      testId: "member-chat-menu-profile",
+      onSelect: openProfile,
+    },
+    {
+      id: "new-session",
+      label: "新建会话",
+      icon: "message-square-plus",
+      disabled: creatingSession,
+      testId: "member-chat-menu-new-session",
+      onSelect: () => void handleCreateSession(),
+    },
+    {
+      id: "search",
+      label: searchOpen ? "收起搜索" : "搜索会话消息",
+      icon: "search",
+      testId: "member-chat-menu-search",
+      onSelect: () => setSearchOpen((v) => !v),
+    },
+    ...(outlineTurnItems.length >= 2
+      ? [
+          {
+            id: "outline",
+            label: "会话大纲",
+            icon: "chat-outline" as const,
+            testId: "member-chat-menu-outline",
+            onSelect: () => setMobileOutlineOpen(true),
+          },
+        ]
+      : []),
+  ];
+
+  const titleMenu = useMenuTrigger({
+    items: titleMenuItems,
+    ariaLabel: `${member.displayName} 会话菜单`,
+    testId: "member-chat-title-menu",
+  });
+
   const subtitle = `${member.title || (isBot ? "AI 伙伴" : "协作成员")}${
     activeThread ? ` · ${activeThread.title}` : ""
   }`;
@@ -327,9 +370,10 @@ export function MemberChatView({
         leading={
           <button
             type="button"
+            data-testid="member-chat-leading-profile-btn"
             aria-label={`查看 ${member.displayName} 资料`}
             onClick={openProfile}
-            className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+            className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
           >
             <MemberAvatar
               kind={member.kind}
@@ -346,47 +390,23 @@ export function MemberChatView({
             />
           </button>
         }
-        title={member.displayName}
-        subtitle={subtitle}
-        actions={
-          <>
-            <IconActionButton
-              icon="message-square-plus"
-              size="md"
-              label="新建会话"
-              loading={creatingSession}
-              testId="member-chat-new-session-btn"
-              onClick={() => void handleCreateSession()}
+        title={
+          <button
+            type="button"
+            data-testid="member-chat-title-trigger"
+            aria-label={`${member.displayName} 会话操作`}
+            {...titleMenu.moreButtonProps}
+            className="inline-flex h-[28px] max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+          >
+            <span className="truncate">{member.displayName}</span>
+            <StudioIcon
+              name="chevron-down"
+              size="xs"
+              className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
             />
-            <IconActionButton
-              icon="search"
-              size="md"
-              label="搜索会话消息"
-              active={searchOpen}
-              testId="member-chat-search-toggle"
-              onClick={() => setSearchOpen((v) => !v)}
-            />
-            <IconActionButton
-              icon="user-cog"
-              size="md"
-              label="成员档案"
-              tooltip="成员档案"
-              testId="member-chat-open-profile-btn"
-              onClick={openProfile}
-            />
-            {outlineTurnItems.length >= 2 ? (
-              <IconActionButton
-                icon="chat-outline"
-                size="md"
-                label="会话大纲"
-                tooltip={false}
-                testId="chat-outline-mobile-trigger"
-                className="sm:hidden"
-                onClick={() => setMobileOutlineOpen(true)}
-              />
-            ) : null}
-          </>
+          </button>
         }
+        subtitle={subtitle}
         belowHeader={
           searchOpen ? (
             <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
@@ -631,6 +651,7 @@ export function MemberChatView({
           },
         }}
       />
+      {titleMenu.menu}
     </div>
   );
 }

@@ -90,7 +90,7 @@ const TAB_SHORT_LABEL: Readonly<Record<StudioTab, string>> = {
   dashboard: "游戏大厅",
   studio: "创作工作台",
   inbox: "待我拍板",
-  discussions: "方案讨论室",
+  discussions: "全局调度",
   board: "研发看板",
   chats: "AI 会话",
   capabilities: "通用能力库",

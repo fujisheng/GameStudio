@@ -77,7 +77,6 @@ import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { StatusDot } from "../../ui/StatusDot";
 import { StudioTooltip } from "../../ui/StudioTooltip";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import {
   setWorkCol2SelectedItemId,
   setWorkDetailSubTab,
@@ -265,7 +264,7 @@ export function ProjectBoardHome({
   const isExplicitBoardDomain = forceDomain
     ? forceDomain === "board"
     : activeDomain === "board";
-  const col2Open = studio?.col2Open ?? true;
+  const col2Open = !isExplicitBoardDomain && (studio?.col2Open ?? true);
   const workCol2State = useWorkCol2State(projectId);
   const selectedWorkItemId = isAllScope
     ? (inlineState.taskTarget?.itemId ?? null)
@@ -1197,7 +1196,7 @@ export function ProjectBoardHome({
             className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+              
               <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
                 跨项目任务
               </h1>
@@ -1318,7 +1317,7 @@ export function ProjectBoardHome({
           className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
         >
           <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            
             <div
               role="tablist"
               aria-label="跨项目看板视图切换"
@@ -1802,7 +1801,7 @@ export function ProjectBoardHome({
           className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            
             <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
               任务
             </h1>
@@ -2004,7 +2003,7 @@ export function ProjectBoardHome({
         className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
       >
         <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          
           <div
             role="tablist"
             aria-label="看板视图切换"

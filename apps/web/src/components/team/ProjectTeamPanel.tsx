@@ -30,7 +30,6 @@ import { RightDockUtilityCluster } from "../right-dock";
 import { ProjectTurnsCostTrendPanel } from "../v3/pages";
 import { InlineMenu } from "../v3/pages/PageHeader";
 import { DeleteProjectConfirmDialog } from "../v3/projects/DeleteProjectConfirmDialog";
-import { Col2RestoreTrigger } from "../v3/shell/Col2DomainHost";
 import { AddMemberModal } from "./AddMemberModal";
 import { OrgAutomationsPanel } from "./OrgAutomationsPanel";
 import { OrgCostAndGuardrailsPanel } from "./OrgCostAndGuardrailsPanel";
@@ -332,7 +331,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
         className="gs-v2-team-header min-h-[48px] lg:h-[48px] shrink-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 py-1.5 lg:py-0"
       >
         <div className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          
           <div className="flex shrink-0 items-center gap-1.5 min-w-0">
             {projectName ? (
               <>

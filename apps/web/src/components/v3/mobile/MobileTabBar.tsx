@@ -220,9 +220,7 @@ export function MobileTabBar({
     if (studio) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
-        const commTab =
-          allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
-        studio.setActiveTab(commTab, { navigationMode: "peer" });
+        studio.setActiveTab("global_chat", { navigationMode: "peer" });
       } else if (targetProject) {
         if (v3) {
           v3.enterProjectComm(targetProject.id, { navigationMode: "peer" });

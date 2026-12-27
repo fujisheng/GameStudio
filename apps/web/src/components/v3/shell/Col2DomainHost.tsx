@@ -2,9 +2,7 @@ import {
   Suspense,
   createContext,
   useCallback,
-  useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -43,10 +41,8 @@ import {
   type GlobalTeamSubView,
   type WorkspaceScope,
 } from "../../../lib/v3/workspace-scope";
-import { formatCol2ToggleShortcut } from "../../../lib/platform-shortcuts";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { StudioIcon, type StudioIconName } from "../../icons";
-import { IconActionButton } from "../../ui/IconActionButton";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
 import {
   ContextualMasterListShell,
@@ -204,7 +200,7 @@ function GlobalBoardCol2Panel({
   onCollapse,
 }: {
   projects: ReadonlyArray<Project>;
-  onCollapse: () => void;
+  onCollapse?: () => void;
 }) {
   const studio = useOptionalStudio();
   const subView = useAllProjectsSubView();
@@ -308,7 +304,7 @@ function GlobalBoardCol2Panel({
 function GlobalTeamCol2Panel({
   onCollapse,
 }: {
-  onCollapse: () => void;
+  onCollapse?: () => void;
 }) {
   const studio = useOptionalStudio();
   const subView = useAllProjectsSubView();
@@ -559,6 +555,19 @@ export function Col2RestoreSlotProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function isFullWidthNoCol2View(params: {
+  creatorStudioOpen: boolean;
+  activeTab: StudioTab;
+  isAllScope: boolean;
+  activeDomain: ActiveDomainV5;
+}): boolean {
+  return (
+    params.creatorStudioOpen ||
+    params.activeTab === "studio" ||
+    (!params.isAllScope && params.activeDomain === "board")
+  );
+}
+
 export function Col2RestoreFallbackMarker({
   children,
   className = "",
@@ -566,20 +575,8 @@ export function Col2RestoreFallbackMarker({
   children: ReactNode;
   className?: string;
 }) {
-  const claimCtx = useContext(Col2RestoreClaimContext);
-  const studio = useOptionalStudio();
-  const creatorStudioOpen = useCreatorStudioOpen();
-  const col2Open = studio?.col2Open ?? true;
-  const fallbackActive =
-    !col2Open &&
-    !claimCtx?.hasInlineRestore &&
-    !creatorStudioOpen &&
-    studio?.activeTab !== "studio";
   return (
-    <div
-      data-col2-restore-fallback={fallbackActive ? "true" : "false"}
-      className={className}
-    >
+    <div data-col2-restore-fallback="false" className={className}>
       {children}
     </div>
   );
@@ -591,47 +588,10 @@ export interface Col2RestoreTriggerProps {
 }
 
 /**
- * Displays the [◧] restore trigger at the far left of Col 3 header whenever Col 2 is collapsed.
- * Coordinates inline PageHeader/WorkspaceOutlet instances with AppShell's shell-fallback slot.
+ * R5: Col 2 is non-collapsible; restore trigger is permanently disabled.
  */
-export function Col2RestoreTrigger({
-  slotMode = "inline",
-  className = "",
-}: Col2RestoreTriggerProps) {
-  const claimCtx = useContext(Col2RestoreClaimContext);
-  const studio = useOptionalStudio();
-  const creatorStudioOpen = useCreatorStudioOpen();
-  const col2Open = studio?.col2Open ?? true;
-
-  useLayoutEffect(() => {
-    if (slotMode !== "inline" || !claimCtx || col2Open || creatorStudioOpen || studio?.activeTab === "studio") return;
-    return claimCtx.registerInline();
-  }, [claimCtx, col2Open, creatorStudioOpen, slotMode, studio?.activeTab]);
-
-  if (col2Open || creatorStudioOpen || studio?.activeTab === "studio") return null;
-  if (slotMode === "shell-fallback" && claimCtx?.hasInlineRestore) return null;
-
-  const cleanClassName = className
-    .split(/\s+/)
-    .filter((tok) => tok && tok !== "hidden" && tok !== "lg:inline-flex")
-    .join(" ");
-
-  return (
-    <span
-      className={`hidden lg:inline-flex shrink-0 items-center gap-1.5 ${cleanClassName}`.trim()}
-    >
-      <IconActionButton
-        icon="panel-left-open"
-        label="展开列表栏"
-        tooltip="展开列表栏"
-        shortcut={formatCol2ToggleShortcut()}
-        testId="col3-restore-col2-btn"
-        tooltipPlacement="bottom"
-        onClick={() => studio?.setCol2Open(true)}
-      />
-      <span aria-hidden="true" className="gs-header-utility-divider" />
-    </span>
-  );
+export function Col2RestoreTrigger(_props: Col2RestoreTriggerProps) {
+  return null;
 }
 
 export interface Col2DomainHostProps {
@@ -664,7 +624,20 @@ export function Col2DomainHost({
   const creatorStudioOpen = useCreatorStudioOpen();
   const isMacDesktop = isMacDesktopPlatform();
 
-  if (!studio || !studio.col2Open || creatorStudioOpen || studio.activeTab === "studio") {
+  const activeDomain: ActiveDomainV5 =
+    v3?.activeDomain ??
+    deriveActiveDomain(studio?.activeTab ?? "global_board", studio?.projectViewMode ?? "overview");
+  const isAllScope = Boolean(v3?.isAllProjectsScope);
+
+  if (
+    !studio ||
+    isFullWidthNoCol2View({
+      creatorStudioOpen,
+      activeTab: studio.activeTab,
+      isAllScope,
+      activeDomain,
+    })
+  ) {
     return null;
   }
 
@@ -676,16 +649,11 @@ export function Col2DomainHost({
       : projects[0] ?? null;
   const projectId = project?.id ?? null;
 
-  const activeDomain: ActiveDomainV5 =
-    v3?.activeDomain ??
-    deriveActiveDomain(studio.activeTab, studio.projectViewMode);
-  const isAllScope = Boolean(v3?.isAllProjectsScope);
   const effectiveDomain = isAllScope
     ? resolveRailDomain(activeDomain, studio.activeTab)
     : activeDomain;
 
-  const handleCollapse = () => studio.setCol2Open(false);
-  const commonProps = { projectId, project, onCollapse: handleCollapse };
+  const commonProps = { projectId, project };
 
   const renderPanel = () => {
     const scope: WorkspaceScope = isAllScope
@@ -694,15 +662,15 @@ export function Col2DomainHost({
     if (isAllScope && effectiveDomain !== "settings" && effectiveDomain !== "inbox") {
       switch (effectiveDomain) {
         case "comm":
-          return <LazyGlobalCommCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <LazyGlobalCommCol2Panel projects={projects} />;
         case "tasks":
           return <LazyWorkCol2Panel {...commonProps} scope={scope} />;
         case "board":
-          return <GlobalBoardCol2Panel projects={projects} onCollapse={handleCollapse} />;
+          return <GlobalBoardCol2Panel projects={projects} />;
         case "docs":
           return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
         case "team":
-          return <GlobalTeamCol2Panel onCollapse={handleCollapse} />;
+          return <GlobalTeamCol2Panel />;
         case "preview":
           return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
       }
@@ -761,18 +729,20 @@ export function Col2DomainHost({
       data-mac-inset={isMacDesktop ? "true" : "false"}
       aria-label="上下文列表栏"
       style={{ "--gs-v5-col2-w": `${studio.effectiveCol2Width}px` } as CSSProperties}
-      className="gs-v5-col2 relative flex h-full shrink-0 flex-col min-h-0 overflow-hidden"
+      className="gs-v5-col2 relative flex h-full shrink-0 flex-col min-h-0 overflow-visible"
     >
-      {isMacDesktop ? (
-        <div
-          data-testid="col2-mac-traffic-light-inset"
-          data-tauri-drag-region
-          className="h-[var(--gs-mac-traffic-light-inset,36px)] w-full shrink-0"
-        />
-      ) : null}
-      <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
-        {renderPanel()}
-      </Suspense>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {isMacDesktop ? (
+          <div
+            data-testid="col2-mac-traffic-light-inset"
+            data-tauri-drag-region
+            className="h-[var(--gs-mac-traffic-light-inset,36px)] w-full shrink-0"
+          />
+        ) : null}
+        <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+          {renderPanel()}
+        </Suspense>
+      </div>
       <PanelResizeHandle
         side="left"
         testId="left-sidebar-resize-handle"

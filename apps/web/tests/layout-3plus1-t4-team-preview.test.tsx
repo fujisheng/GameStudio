@@ -477,7 +477,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     expect(within(panel).getByText("团队与治理")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-add-member")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-skills-shortcut")).toBeInTheDocument();
-    expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("sidebar-collapse-button")).toBeNull();
     expect(within(panel).getByTestId("col2-search-input")).toBeInTheDocument();
 
     expect(within(panel).getByTestId("col2-team-group-collab")).toHaveTextContent("团队协作");
@@ -521,8 +521,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
 
     fireEvent.click(screen.getByTestId("col2-team-add-member"));
     expect(onOpenAddMember).toHaveBeenCalledWith(SAMPLE_PROJECT.id);
-    fireEvent.click(screen.getByTestId("sidebar-collapse-button"));
-    expect(onCollapse).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
   });
 
   it("2. Drills TeamCol2Panel in-place for capabilities and removes fake nested gs-split-grid on desktop", async () => {

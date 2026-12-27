@@ -99,7 +99,6 @@ const LazyTaskReportTypedEditor = lazyWithRetry(() =>
 );
 import { ReportsFilterPopover, type ReportsSortKey } from "./ReportsFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
-import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import {
   bumpDocsDataVersion,
   useDocsCol2State,
@@ -1936,9 +1935,6 @@ export function ProjectTaskReportsView({
         className="gs-v2-page-header gs-v2-rw-page-header gs-v5-col3-header hidden lg:flex"
       >
         <div className="gs-v2-rw-crumb min-w-0">
-          {hasRightDockUtilityCluster && (
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-          )}
           {target.kind === "rollup" ? (
             <span className="gs-v2-rw-crumb-title">任务报告</span>
           ) : (

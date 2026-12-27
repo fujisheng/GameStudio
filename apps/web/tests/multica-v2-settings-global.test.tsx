@@ -466,13 +466,14 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
       expect(screen.getByTestId("supervisor-report-view")).toBeInTheDocument();
     });
 
-    // Expanding Col 1 (52px -> 180px) reveals full scope label text inside trigger
-    fireEvent.click(screen.getByTestId("rail-expand-toggle"));
+    // R5: Expanding Col 1 (52px -> 180px) via double-click on drag handle reveals full scope label text inside trigger
+    expect(screen.queryByTestId("rail-expand-toggle")).toBeNull();
+    fireEvent.doubleClick(screen.getByTestId("col1-resize-handle"));
     await waitFor(() => {
       expect(screen.getByTestId("primary-icon-rail")).toHaveAttribute("data-col1-mode", "expanded");
       expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("全部项目");
     });
-    fireEvent.click(screen.getByTestId("rail-expand-toggle"));
+    fireEvent.doubleClick(screen.getByTestId("col1-resize-handle"));
 
     // Return to global overview, click pulse card body -> stays in All Projects scope and opens cross-project board inline
     fireEvent.click(screen.getByTestId("project-view-tab-board"));

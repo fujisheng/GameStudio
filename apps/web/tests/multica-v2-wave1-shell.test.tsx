@@ -504,13 +504,12 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
     expect(await screen.findByTestId("col2-team-panel")).toBeInTheDocument();
     expect(screen.getByTestId("project-view-tab-skills")).toBeInTheDocument();
 
-    // Collapse Col 2 and restore via Col 3 [◧]
-    fireEvent.click(screen.getByTestId("sidebar-collapse-button"));
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
+    // R5: Col 2 is non-collapsible (only resizable) and Col 1 rail stays pinned
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
+    expect(screen.queryByTestId("col3-restore-col2-btn")).toBeNull();
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
+    expect(screen.getByTestId("left-sidebar-resize-handle")).toBeInTheDocument();
     expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
-
-    fireEvent.click(await screen.findByTestId("col3-restore-col2-btn"));
-    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
   });
 
   it("switches smoothly into V1SettingsSidebar with zero double sidebar and returns cleanly to workspace", async () => {

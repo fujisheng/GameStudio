@@ -449,17 +449,17 @@ describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
     expect(c1280.col1Width + c1280.col2Width + c1280.col3Width + c1280.col4Width).toBe(1280);
     expect(c1280.col3Width).toBeGreaterThanOrEqual(MIN_COL3_COMFORT_WIDTH);
 
-    // 1024 narrow desktop + Col 4 360: auto-collapses Col 2 -> 52 + 0 + 612 + 360
+    // 1024 narrow desktop + Col 4 360: Col 2 stays visible (non-collapsible, min 220px), Col 4 shrinks to protect Col 3
     const n1024 = resolveSpatialLayoutV5({
       viewportWidth: 1024,
       state: setCol4OpenState({ ...base, col4DesiredWidth: 360 }, true),
     });
     expect(n1024.col1Width).toBe(COL1_RAIL_WIDTH);
-    expect(n1024.col2Width).toBe(0);
-    expect(n1024.col2AutoCollapsed).toBe(true);
-    expect(n1024.col4Width).toBe(360);
-    expect(n1024.col3Width).toBe(612);
-    expect(n1024.appliedTiers).toContain(4);
+    expect(n1024.col2EffectiveOpen).toBe(true);
+    expect(n1024.col2Width).toBe(MIN_COL2_WIDTH);
+    expect(n1024.col2AutoCollapsed).toBe(false);
+    expect(n1024.col1Width + n1024.col2Width + n1024.col3Width + n1024.col4Width).toBe(1024);
+    expect(n1024.col3Width).toBeGreaterThanOrEqual(MIN_COL3_HARD_FLOOR);
 
     // Windows frameless enforces min Col 4 = 340px
     const win1024 = resolveSpatialLayoutV5({
@@ -499,7 +499,7 @@ describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
     expect(afterDockClose.col1AutoCollapsed).toBe(false);
   });
 
-  it("persists preferences in localStorage and always forces col4Open false on cold start", () => {
+  it("persists width preferences in localStorage, ignores col2UserPrefOpen:false, and always forces col4Open false on cold start", () => {
     const memory = new Map<string, string>();
     const storage = {
       getItem: (k: string) => memory.get(k) ?? null,
@@ -517,14 +517,21 @@ describe("3+1 SpatialLayoutStateV5 & Overflow Priority Cascade", () => {
     writePersistedSpatialLayoutV5(next, storage);
     expect(memory.has(SPATIAL_LAYOUT_V5_STORAGE_KEY)).toBe(true);
 
-    const restored = readPersistedSpatialLayoutV5(storage);
-    expect(restored.col1UserPrefExpanded).toBe(true);
-    expect(restored.col1Mode).toBe("expanded");
-    expect(restored.col2UserPrefOpen).toBe(false);
-    expect(restored.col2Open).toBe(false);
-    expect(restored.col2DesiredWidth).toBe(288);
-    expect(restored.col4DesiredWidth).toBe(440);
-    expect(restored.col4Open).toBe(false);
+    // Without explicit default mode key, cold start stays on 52px rail; Col 2 ignores collapse
+    const restoredDefault = readPersistedSpatialLayoutV5(storage);
+    expect(restoredDefault.col1UserPrefExpanded).toBe(false);
+    expect(restoredDefault.col1Mode).toBe("rail");
+    expect(restoredDefault.col2UserPrefOpen).toBe(true);
+    expect(restoredDefault.col2Open).toBe(true);
+    expect(restoredDefault.col2DesiredWidth).toBe(288);
+    expect(restoredDefault.col4DesiredWidth).toBe(440);
+    expect(restoredDefault.col4Open).toBe(false);
+
+    // Setting explicit cold-start default key expands Col 1
+    memory.set("gamestudio_col1_default_mode", "expanded");
+    const restoredExpanded = readPersistedSpatialLayoutV5(storage);
+    expect(restoredExpanded.col1UserPrefExpanded).toBe(true);
+    expect(restoredExpanded.col1Mode).toBe("expanded");
   });
 
   it("formats and matches ⌘B/Ctrl+B and ⌘⇧\\/Ctrl+Shift+\\ shortcuts", () => {
@@ -715,9 +722,10 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
       "team",
       "preview",
     ]);
-    // Zone A hosts top collapse/expand toggle; Zone C holds ONLY the clean single Owner avatar
+    // R5: Zone A has NO rail-expand-toggle button (replaced by right-edge drag handle); Zone C holds ONLY single Owner avatar
     const zoneA = within(rail).getByTestId("primary-rail-zone-a");
-    expect(within(zoneA).getByTestId("rail-expand-toggle")).toBeInTheDocument();
+    expect(within(zoneA).queryByTestId("rail-expand-toggle")).toBeNull();
+    expect(within(rail).getByTestId("col1-resize-handle")).toBeInTheDocument();
     const zoneC = within(rail).getByTestId("primary-rail-zone-c");
     expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(within(zoneC).queryByTestId("rail-expand-toggle")).toBeNull();
@@ -828,19 +836,14 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     fireEvent.keyDown(window, { key: ",", code: "Comma", metaKey: true });
     expect(await screen.findByTestId("col2-settings-panel")).toBeInTheDocument();
 
-    // Col 2 collapse via [◧] and restore via Col 3 [◧]
-    await user.click(screen.getByTestId("sidebar-collapse-button"));
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
-    const restoreBtn = await screen.findByTestId("col3-restore-col2-btn");
-    await user.click(restoreBtn);
-    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
-
-    // ⌘B toggles Col 2, ⌘⇧\ toggles Col 1 rail <-> expanded
+    // R5: Col 2 has NO collapse/restore button and ignores ⌘B; only resize handle remains
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
+    expect(screen.queryByTestId("col3-restore-col2-btn")).toBeNull();
+    expect(screen.getByTestId("left-sidebar-resize-handle")).toBeInTheDocument();
     fireEvent.keyDown(window, { key: "b", metaKey: true });
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
-    fireEvent.keyDown(window, { key: "b", metaKey: true });
-    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
 
+    // ⌘⇧\ toggles Col 1 rail <-> expanded
     expect(rail).toHaveAttribute("data-col1-mode", "rail");
     fireEvent.keyDown(window, { key: "|", code: "Backslash", metaKey: true, shiftKey: true });
     expect(screen.getByTestId("primary-icon-rail")).toHaveAttribute("data-col1-mode", "expanded");
@@ -976,7 +979,7 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     await waitFor(() => {
       expect(screen.queryByTestId("account-menu-popover")).toBeNull();
     });
-    await user.click(within(rail).getByTestId("rail-expand-toggle"));
+    fireEvent.doubleClick(within(rail).getByTestId("col1-resize-handle"));
     expect(rail).toHaveAttribute("data-col1-mode", "expanded");
 
     triggerRect = {

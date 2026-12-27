@@ -974,10 +974,11 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const docsCol2Initial = await within(sidebar).findByTestId("col2-docs-panel");
     expect(docsCol2Initial).toBeInTheDocument();
 
-    // (b) Right Execution Inspector (project overview via supervisor context trigger): no complementary "近 4/6 条已完成" and no duplicate "执行中"
+    // (b) Right Execution Inspector (project overview via Ctrl+. toggle): no complementary "近 4/6 条已完成" and no duplicate "执行中"
     await user.click(within(sidebar).getByTestId("rail-nav-comm"));
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     const activeWorkerCard = await within(drawer).findByTestId("drawer-worker-card-job-active-1");
     expect(within(drawer).queryByTestId("drawer-toggle-all-history")).toBeNull();
@@ -1008,26 +1009,21 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
-    // (e) Project Capabilities: Col 2 hosts single filter trigger while open; collapsed Col 2 moves it to Col 3 header
+    // (e) Project Capabilities: R5 keeps Col 2 permanently open, so Col 2 hosts the single filter trigger
     await user.click(within(sidebar).getByTestId("project-view-tab-team"));
     await user.click(await within(sidebar).findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
     expect(within(capView).queryByTestId("capabilities-filter-trigger")).toBeNull();
-    await user.click(within(sidebar).getByTestId("sidebar-collapse-button"));
-    await user.click(await within(capView).findByTestId("capabilities-filter-trigger"));
-    const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");
-    expect(scopeToggle).toHaveTextContent("仅项目专属");
-    expect(scopeToggle).not.toHaveTextContent("+1");
-    await user.click(scopeToggle);
-    const activeScopeToggle = within(capView).getByTestId("cap-scope-filter-project");
-    expect(activeScopeToggle).toHaveTextContent("含通用能力");
-    expect(activeScopeToggle).not.toHaveTextContent("(2)");
+    expect(within(sidebar).queryByTestId("sidebar-collapse-button")).toBeNull();
+    expect(screen.queryByTestId("col3-restore-col2-btn")).toBeNull();
+    await user.click(within(sidebar).getByTestId("col2-cap-scope-toggle"));
+    expect(await screen.findByTestId("col2-cap-filter-menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     await user.click(within(capView).getByTestId("capabilities-header-more"));
     await user.click(await screen.findByTestId("capabilities-doctor-menu-item"));
     const doctorStrip = await within(capView).findByTestId("capability-doctor-strip");
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
-    await user.click(screen.getByTestId("col3-restore-col2-btn"));
 
     // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
     await user.click(screen.getByTestId("account-menu-trigger"));

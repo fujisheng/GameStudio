@@ -72,7 +72,6 @@ import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 import { StudioSelect } from "../../ui/StudioSelect";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import { TaskLifecycleStepper } from "./TaskLifecycleStepper";
 import "../../../styles/work-detail-v5.css";
 
@@ -1649,7 +1648,7 @@ export function WorkItemDetailCanvas({
         className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          
           {!hideBackToBoard ? (
             <>
               <button

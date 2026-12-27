@@ -667,10 +667,10 @@ describe("Wave 2 T2 — WorkCol2Panel, WorkItemDetailCanvas, ProjectBoardHome & 
     // Title is "全部任务" (IssueStudio master list)
     expect(screen.getByTestId("col2-work-panel").textContent).toContain("全部任务");
 
-    // Header actions: create + collapse (duplicate Col 2 filter popover removed per #14)
+    // Header actions: create only (R5: Col 2 non-collapsible; duplicate Col 2 filter popover removed per #14)
     expect(screen.getByTestId("col2-work-create-btn")).toBeInTheDocument();
     expect(screen.queryByTestId("col2-work-filter-popover-btn")).toBeNull();
-    expect(screen.getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
 
     // Focus chip wall removed per #1 P0; single status dropdown replaces it
     expect(screen.queryByTestId("col2-work-focus-all")).toBeNull();

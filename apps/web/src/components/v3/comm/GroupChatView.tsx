@@ -58,7 +58,6 @@ import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
@@ -142,10 +141,11 @@ export function GroupChatView({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMentionIdx, setActiveMentionIdx] = useState(0);
 
-  const [editOpen, setEditOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [editTitle, setEditTitle] = useState(thread.title);
   const [editDesc, setEditDesc] = useState(thread.description ?? "");
   const [editBusy, setEditBusy] = useState(false);
+  const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
 
@@ -351,11 +351,45 @@ export function GroupChatView({
       });
       onThreadUpdated?.(updated);
       notifyCommThreadsChanged(projectId);
-      setEditOpen(false);
+      setInfoOpen(false);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setEditBusy(false);
+    }
+  };
+
+  const handleAddParticipant = async (memberId: string) => {
+    if (memberBusyId) return;
+    setMemberBusyId(memberId);
+    setEditError(null);
+    try {
+      const updated = await updateThread(projectId, thread.id, {
+        addParticipants: [memberId],
+      });
+      onThreadUpdated?.(updated);
+      notifyCommThreadsChanged(projectId);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "添加成员失败");
+    } finally {
+      setMemberBusyId(null);
+    }
+  };
+
+  const handleRemoveParticipant = async (memberId: string) => {
+    if (memberBusyId || (thread.participants?.length ?? 0) <= 1) return;
+    setMemberBusyId(memberId);
+    setEditError(null);
+    try {
+      const updated = await updateThread(projectId, thread.id, {
+        removeParticipants: [memberId],
+      });
+      onThreadUpdated?.(updated);
+      notifyCommThreadsChanged(projectId);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : "移除成员失败");
+    } finally {
+      setMemberBusyId(null);
     }
   };
 
@@ -401,57 +435,28 @@ export function GroupChatView({
     }, 1800);
   }, []);
 
-  const settingsItems: MenuItem[] = [
-    {
-      id: "edit",
-      label: "编辑名称与说明",
-      icon: "edit",
-      testId: "group-menu-edit",
-      onSelect: () => {
-        setEditTitle(thread.title);
-        setEditDesc(thread.description ?? "");
-        setEditError(null);
-        setEditOpen(true);
-      },
-    },
-    {
-      id: "toggle-mention",
-      label: mentionOnly ? "切换为「自动响应」" : "切换为「仅 @ 提及」",
-      icon: "bell",
-      checked: mentionOnly,
-      testId: "group-menu-toggle-mention",
-      onSelect: () => void handleToggleMentionOnly(),
-    },
-    ...(outlineTurnItems.length >= 2
-      ? [
-          {
-            id: "outline",
-            label: "会话大纲",
-            icon: "chat-outline" as StudioIconName,
-            testId: "group-menu-outline",
-            onSelect: () => setMobileOutlineOpen(true),
-          },
-        ]
-      : []),
-    {
-      id: "archive",
-      label: "归档群聊",
-      icon: "archive",
-      tone: "danger",
-      dividerBefore: true,
-      testId: "group-menu-archive",
-      onSelect: () => setArchiveOpen(true),
-    },
-  ];
-
-  const settingsMenu = useMenuTrigger({
-    items: settingsItems,
-    ariaLabel: "群聊设置菜单",
-    testId: "group-settings-menu",
-  });
-
   const currentMsgTypeMeta =
     MSG_TYPE_OPTIONS.find((opt) => opt.value === msgType) ?? MSG_TYPE_OPTIONS[0]!;
+
+  const participantIdSet = useMemo(
+    () => new Set(thread.participants ?? []),
+    [thread.participants],
+  );
+  const participantMembers = useMemo(
+    () => members.filter((m) => participantIdSet.has(m.memberId)),
+    [members, participantIdSet],
+  );
+  const addableMembers = useMemo(
+    () => members.filter((m) => m.enabled !== false && !participantIdSet.has(m.memberId)),
+    [members, participantIdSet],
+  );
+
+  const openGroupInfo = () => {
+    setEditTitle(thread.title);
+    setEditDesc(thread.description ?? "");
+    setEditError(null);
+    setInfoOpen(true);
+  };
 
   const subtitle = `${thread.participants?.length ?? 0} 成员 · ${
     mentionOnly ? "仅 @ 触发" : "自动响应"
@@ -476,34 +481,23 @@ export function GroupChatView({
             #
           </span>
         }
-        title={thread.title}
-        subtitle={subtitle}
-        actions={
-          <>
-            <IconActionButton
-              icon="search"
-              size="md"
-              label="搜索群消息"
-              active={searchOpen}
-              testId="group-search-toggle"
-              onClick={() => setSearchOpen((v) => !v)}
+        title={
+          <button
+            type="button"
+            data-testid="group-info-trigger"
+            aria-label={`群信息与成员：${thread.title}`}
+            onClick={openGroupInfo}
+            className="inline-flex h-[28px] max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+          >
+            <span className="truncate">{thread.title}</span>
+            <StudioIcon
+              name="chevron-down"
+              size="xs"
+              className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
             />
-            <IconActionButton
-              icon="layers"
-              size="md"
-              label="线程与任务"
-              testId="group-open-thread-dock-btn"
-              onClick={() => openThreadDock(null)}
-            />
-            <IconActionButton
-              icon="more-horizontal"
-              size="md"
-              label="群聊设置"
-              testId="group-settings-trigger"
-              {...settingsMenu.moreButtonProps}
-            />
-          </>
+          </button>
         }
+        subtitle={subtitle}
         belowHeader={
           searchOpen ? (
             <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
@@ -948,47 +942,205 @@ export function GroupChatView({
         }}
       />
 
-      {settingsMenu.menu}
-
       <Dialog
-        open={editOpen}
+        open={infoOpen}
         onClose={() => {
-          if (!editBusy) setEditOpen(false);
+          if (!editBusy) setInfoOpen(false);
         }}
-        title="编辑群聊信息"
+        title="群聊信息与成员"
         size="sm"
-        testId="group-edit-dialog"
+        testId="group-info-dialog"
         footer={
           <>
-            <Button variant="ghost" disabled={editBusy} onClick={() => setEditOpen(false)}>
-              取消
+            <Button
+              variant="ghost"
+              disabled={editBusy}
+              onClick={() => setInfoOpen(false)}
+            >
+              关闭
             </Button>
-            <Button variant="primary" loading={editBusy} onClick={() => void handleSaveEdit()}>
+            <Button
+              variant="primary"
+              loading={editBusy}
+              testId="group-info-save-btn"
+              onClick={() => void handleSaveEdit()}
+            >
               保存
             </Button>
           </>
         }
       >
-        <div className="space-y-3 text-xs">
-          <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-[var(--foreground)]">群聊名称</span>
-            <input
-              type="text"
-              value={editTitle}
-              maxLength={125}
-              onChange={(e) => setEditTitle(e.target.value)}
-              className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[12px] font-medium text-[var(--foreground)]">群说明</span>
-            <input
-              type="text"
-              value={editDesc}
-              onChange={(e) => setEditDesc(e.target.value)}
-              className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
-            />
-          </label>
+        <div className="space-y-4 text-xs">
+          <div className="space-y-2.5">
+            <label className="block space-y-1">
+              <span className="text-[12px] font-medium text-[var(--foreground)]">群聊名称</span>
+              <input
+                type="text"
+                value={editTitle}
+                maxLength={125}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[12px] font-medium text-[var(--foreground)]">群说明</span>
+              <input
+                type="text"
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-2.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-[var(--brand)]"
+              />
+            </label>
+          </div>
+
+          <div
+            data-testid="group-info-members-section"
+            className="space-y-2 gs-hairline-t pt-3"
+          >
+            <div className="flex items-center justify-between text-[12px] font-medium text-[var(--foreground)]">
+              <span>当前成员</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {participantMembers.length}
+              </span>
+            </div>
+            <div className="max-h-[168px] space-y-1 overflow-y-auto">
+              {participantMembers.map((m) => (
+                <div
+                  key={m.memberId}
+                  className="flex h-[36px] items-center justify-between gap-2 rounded-[8px] px-2 hover:bg-[var(--surface-hover)]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInfoOpen(false);
+                      openMemberProfile(m.memberId, m.displayName);
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent text-left"
+                  >
+                    <MemberAvatar
+                      kind={m.kind}
+                      avatar={m.avatar}
+                      displayName={m.displayName}
+                      size="sm"
+                    />
+                    <span className="truncate text-[12px] font-medium text-[var(--foreground)]">
+                      {m.displayName}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid={`group-member-remove-${m.memberId}`}
+                    disabled={memberBusyId !== null || participantMembers.length <= 1}
+                    onClick={() => void handleRemoveParticipant(m.memberId)}
+                    className="inline-flex h-[24px] shrink-0 items-center rounded-[6px] border-0 bg-transparent px-2 text-[11px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-selected)] hover:text-[var(--destructive)] disabled:opacity-40"
+                  >
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {addableMembers.length > 0 ? (
+              <div className="space-y-1 pt-2">
+                <div className="text-[11px] font-medium text-[var(--muted-foreground)]">
+                  可添加成员
+                </div>
+                <div className="max-h-[132px] space-y-1 overflow-y-auto">
+                  {addableMembers.map((m) => (
+                    <div
+                      key={m.memberId}
+                      className="flex h-[34px] items-center justify-between gap-2 rounded-[8px] px-2 hover:bg-[var(--surface-hover)]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <MemberAvatar
+                          kind={m.kind}
+                          avatar={m.avatar}
+                          displayName={m.displayName}
+                          size="sm"
+                        />
+                        <span className="truncate text-[12px] text-[var(--foreground)]">
+                          {m.displayName}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid={`group-member-add-${m.memberId}`}
+                        disabled={memberBusyId !== null}
+                        onClick={() => void handleAddParticipant(m.memberId)}
+                        className="inline-flex h-[24px] shrink-0 items-center rounded-[6px] border-0 bg-transparent px-2 text-[11px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-selected)] disabled:opacity-40"
+                      >
+                        添加
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 gs-hairline-t pt-3">
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="bell"
+              testId="group-info-toggle-mention"
+              onClick={() => void handleToggleMentionOnly()}
+            >
+              {mentionOnly ? "仅 @ 触发" : "自动响应"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="search"
+              testId="group-info-search-btn"
+              onClick={() => {
+                setInfoOpen(false);
+                setSearchOpen((v) => !v);
+              }}
+            >
+              搜索消息
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="layers"
+              testId="group-info-threads-btn"
+              onClick={() => {
+                setInfoOpen(false);
+                openThreadDock(null);
+              }}
+            >
+              线程与任务
+            </Button>
+            {outlineTurnItems.length >= 2 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                leadingIcon="chat-outline"
+                testId="group-info-outline-btn"
+                onClick={() => {
+                  setInfoOpen(false);
+                  setMobileOutlineOpen(true);
+                }}
+              >
+                会话大纲
+              </Button>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="archive"
+              testId="group-info-archive-btn"
+              className="ml-auto text-[var(--destructive)]"
+              onClick={() => {
+                setInfoOpen(false);
+                setArchiveOpen(true);
+              }}
+            >
+              归档群聊
+            </Button>
+          </div>
+
           {editError ? (
             <div role="alert" className="text-[11px] text-[var(--destructive)]">
               {editError}

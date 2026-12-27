@@ -27,7 +27,6 @@ import { MarkdownContent } from "../../MarkdownContent";
 import { RightDockUtilityCluster } from "../../right-dock";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot } from "../../ui/StatusDot";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 
 interface DiscussionExcerpt {
   id: string;
@@ -441,7 +440,7 @@ export function InboxInlineDecisionPane({
         className="gs-v2-inbox-header h-[48px]"
       >
         <div className="gs-v2-inbox-header-left min-w-0">
-          <Col2RestoreTrigger slotMode="inline" />
+          
           <IconActionButton
             icon="arrow-left"
             size="md"

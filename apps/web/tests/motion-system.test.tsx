@@ -600,15 +600,11 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
       expect(popover).toHaveAttribute("data-motion-state", "entered");
     });
 
-    // Cmd/Ctrl+B collapses Col 2
-    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(sidebar).toHaveAttribute("data-collapsed", "true");
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
-
-    // Cmd/Ctrl+B restores Col 2
+    // R5: Cmd/Ctrl+B no longer collapses Col 2 (stays pinned & mounted)
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
     expect(sidebar).toHaveAttribute("data-collapsed", "false");
-    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
 
     // Project switcher switches cleanly to proj-frosttd and renders board header
     await user.click(await screen.findByTestId("project-switcher-trigger"));

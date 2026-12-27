@@ -10,22 +10,16 @@ import {
   subscribeCommThreadsChanged,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
-import { DISCUSSION_STATUS_LABELS, formatTimeShort } from "../../../lib/format";
 import { useOptionalStudio } from "../../../lib/store";
 import {
   buildChatSidebarModel,
   formatRelativeCommTime,
 } from "../../../lib/v3/chat-bot-tree";
-import {
-  registerStudioCol2Host,
-  requestOpenCreateDiscussion,
-} from "../../../lib/v3/studio-col2-store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import {
   setAllProjectsCommSubView,
   setGlobalCommTarget,
   useAllProjectsInlineState,
-  useAllProjectsSubView,
 } from "../../../lib/v3/workspace-scope";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
@@ -78,7 +72,6 @@ export function GlobalCommCol2Panel({
 }: GlobalCommCol2PanelProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
-  const subView = useAllProjectsSubView();
   const inlineState = useAllProjectsInlineState();
   const [query, setQuery] = useState("");
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
@@ -96,17 +89,7 @@ export function GlobalCommCol2Panel({
     [dispatchVersions, orgMembersVersions, orgMessagesVersions, orgTurnsVersions],
   );
 
-  const discussions = studio?.discussions ?? [];
-  const canDiscuss = studio?.can?.("discuss") ?? false;
   const commTarget = inlineState.commTarget;
-  const isDiscussions =
-    commTarget.kind === "discussions" ||
-    (commTarget.kind === "global_chat" && subView.comm === "discussions");
-
-  useEffect(() => {
-    if (!isDiscussions) return;
-    return registerStudioCol2Host();
-  }, [isDiscussions]);
 
   const loadProjectSlice = useCallback(async (projectId: string, versionKeyOverride?: string) => {
     if (!projectId) return;
@@ -210,12 +193,6 @@ export function GlobalCommCol2Panel({
     }
   }, [loadProjectSlice, projects, q, slicesByProject]);
 
-  const filteredDiscussions = useMemo(() => {
-    const sorted = [...discussions].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    if (!q) return sorted;
-    return sorted.filter((disc) => disc.title.toLowerCase().includes(q));
-  }, [discussions, q]);
-
   const toggleExpandProject = (projectId: string) => {
     const nextExpanded = !expandedProjectIds[projectId];
     setExpandedProjectIds((prev) => ({ ...prev, [projectId]: nextExpanded }));
@@ -235,13 +212,6 @@ export function GlobalCommCol2Panel({
     setGlobalCommTarget({ kind: "global_chat" });
     setAllProjectsCommSubView("global_chat");
     studio?.setActiveTab("global_chat", { navigationMode: "peer" });
-    onSelectInlineItem?.();
-  };
-
-  const handleOpenDiscussions = () => {
-    setGlobalCommTarget({ kind: "discussions" });
-    setAllProjectsCommSubView("discussions");
-    studio?.setActiveTab("discussions", { navigationMode: "peer" });
     onSelectInlineItem?.();
   };
 
@@ -360,81 +330,17 @@ export function GlobalCommCol2Panel({
       searchPlaceholder="搜索会话、项目、成员或群聊..."
       searchValue={query}
       onSearchChange={setQuery}
-      headerActions={
-        isDiscussions && canDiscuss
-          ? [
-              {
-                id: "create-discussion",
-                icon: "plus",
-                label: "新建讨论",
-                testId: "col2-discussions-create",
-                onClick: () => requestOpenCreateDiscussion(),
-              },
-            ]
-          : []
-      }
     >
       <MasterListGroup label="全局会话" testId="col2-global-comm-group">
         <MasterListRow
           testId="col2-studio-tool-global_chat"
-          active={commTarget.kind === "global_chat" && !isDiscussions}
+          active={commTarget.kind === "global_chat"}
           leading={<StudioIcon name="sparkles" size="sm" className="text-[var(--muted-foreground)]" />}
           title="全局调度"
           meta="跨项目总管对话"
           onClick={handleOpenGlobalChat}
         />
-        <MasterListRow
-          testId="col2-studio-tool-discussions"
-          active={isDiscussions}
-          leading={<StudioIcon name="lightbulb" size="sm" className="text-[var(--muted-foreground)]" />}
-          title="方案讨论室"
-          meta="跨成员方案讨论"
-          trailing={
-            discussions.length > 0 ? (
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {discussions.length}
-              </span>
-            ) : undefined
-          }
-          onClick={handleOpenDiscussions}
-        />
       </MasterListGroup>
-
-      {isDiscussions ? (
-        <MasterListGroup
-          label="讨论列表"
-          count={filteredDiscussions.length}
-          testId="col2-studio-discussions-list"
-        >
-          {filteredDiscussions.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-[var(--faint-foreground)]">
-              暂无匹配的方案讨论
-            </div>
-          ) : (
-            filteredDiscussions.map((disc) => {
-              const projName = disc.projectId
-                ? projects.find((p) => p.id === disc.projectId)?.name ?? "项目"
-                : "跨项目脑暴";
-              const statusLabel = disc.activeRunId
-                ? "思考中"
-                : DISCUSSION_STATUS_LABELS[disc.status];
-              return (
-                <MasterListRow
-                  key={disc.id}
-                  testId={`col2-discussion-item-${disc.id}`}
-                  active={studio?.selectedDiscussionId === disc.id}
-                  title={disc.title}
-                  meta={`${statusLabel} · ${projName} · ${formatTimeShort(disc.updatedAt)}`}
-                  onClick={() => {
-                    studio?.setSelectedDiscussionId(disc.id);
-                    onSelectInlineItem?.();
-                  }}
-                />
-              );
-            })
-          )}
-        </MasterListGroup>
-      ) : null}
 
       <MasterListGroup
         label="项目会话"

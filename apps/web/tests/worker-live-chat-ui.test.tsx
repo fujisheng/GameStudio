@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -864,8 +864,12 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     await user.click(screen.getByTestId("worker-breadcrumb-project"));
 
     expect(screen.queryByTestId("progress-capsule-cap-live-1")).toBeNull();
-    const overviewBtn = await screen.findByTestId("supervisor-open-overview-dock");
-    await user.click(overviewBtn);
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const palette = await screen.findByTestId("command-palette-dialog");
+    const projBoardItem = await within(palette).findByTestId("palette-item-proj-board-proj-worker-chat");
+    fireEvent.mouseEnter(projBoardItem);
+    fireEvent.keyDown(within(palette).getByRole("textbox"), { key: "Enter", ctrlKey: true });
     const reopenedDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(reopenedDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

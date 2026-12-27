@@ -201,8 +201,8 @@ describe("MemberSessionList & MemberChatView (1v1 multi-sessions)", () => {
       "保留这段压测笔记",
     );
 
-    // Open profile right dock
-    fireEvent.click(screen.getByTestId("member-chat-open-profile-btn"));
+    // Open profile right dock via leading avatar button
+    fireEvent.click(screen.getByTestId("member-chat-leading-profile-btn"));
     expect(openRightDockPane).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "member_profile",
@@ -214,8 +214,9 @@ describe("MemberSessionList & MemberChatView (1v1 multi-sessions)", () => {
       }),
     );
 
-    // Create new session
-    fireEvent.click(screen.getByTestId("member-chat-new-session-btn"));
+    // Create new session via title menu
+    fireEvent.click(screen.getByTestId("member-chat-title-trigger"));
+    fireEvent.click(await screen.findByTestId("member-chat-menu-new-session"));
     await waitFor(() => {
       expect(onSessionCreated).toHaveBeenCalled();
       expect(onSelectSession).toHaveBeenCalledWith("dm-new");

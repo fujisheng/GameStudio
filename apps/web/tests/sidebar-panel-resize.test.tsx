@@ -615,13 +615,9 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(leftGrip).toHaveAttribute("data-visible", "false");
     expect(col2.style.getPropertyValue("--gs-v5-col2-w")).toBe("306px");
 
-    // Collapsing hides Col 2 and resize handle; expanding preserves 306px
+    // R5: Ctrl+B no longer collapses Col 2; width 306px and resize handle stay mounted
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
-    expect(screen.queryByTestId("left-sidebar-resize-handle")).toBeNull();
-
-    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    const reopened = await screen.findByTestId("col2-domain-host");
+    const reopened = screen.getByTestId("col2-domain-host");
     expect(reopened.style.getPropertyValue("--gs-v5-col2-w")).toBe("306px");
     expect(screen.getByTestId("left-sidebar-resize-handle")).toBeInTheDocument();
   });
@@ -692,19 +688,16 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("400px");
     fireEvent.keyDown(rightHandle, { key: "End" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("568px");
-    // Collapse Col 2 (Ctrl+B) -> Col 4 max expands to 680px and End reaches 680px
+    // R5: Col 2 ignores Ctrl+B (stays open), so Col 4 max remains 568px
     fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(screen.queryByTestId("col2-domain-host")).toBeNull();
-    expect(rightHandle).toHaveAttribute("aria-valuemax", "680");
+    expect(screen.getByTestId("col2-domain-host")).toBeInTheDocument();
+    expect(rightHandle).toHaveAttribute("aria-valuemax", "568");
     fireEvent.keyDown(rightHandle, { key: "End" });
-    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("680px");
+    expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("568px");
     fireEvent.keyDown(rightHandle, { key: "Home" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("320px");
     fireEvent.keyDown(rightHandle, { key: "Enter" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("400px");
-    // Restore Col 2 before closing RightDock
-    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
-    expect(await screen.findByTestId("col2-domain-host")).toBeInTheDocument();
 
     // Unified UI v3 exposes only the single shell close button (right-dock-close-btn)
     const nonTabCloseButtons = within(drawer)

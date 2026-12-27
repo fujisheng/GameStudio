@@ -5,7 +5,6 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { formatCol2ToggleShortcut } from "../../../lib/platform-shortcuts";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -64,8 +63,8 @@ export function ContextualMasterListShell({
   count,
   headerActions = [],
   headerActionsExtra,
-  onCollapse,
-  collapseTestId = "sidebar-collapse-button",
+  onCollapse: _onCollapse,
+  collapseTestId: _collapseTestId = "sidebar-collapse-button",
   searchPlaceholder,
   searchValue,
   onSearchChange,
@@ -165,18 +164,6 @@ export function ContextualMasterListShell({
             />
           ))}
           {headerActionsExtra}
-          {onCollapse ? (
-            <IconActionButton
-              icon="panel-left-close"
-              label="收起列表栏"
-              tooltip="收起列表栏"
-              shortcut={formatCol2ToggleShortcut()}
-              testId={collapseTestId}
-              data-col2-collapse="true"
-              tooltipPlacement="bottom"
-              onClick={onCollapse}
-            />
-          ) : null}
         </div>
       </div>
 

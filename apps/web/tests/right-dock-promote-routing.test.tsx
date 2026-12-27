@@ -204,13 +204,13 @@ describe("HF-03 & P1-R2-01 RightDock promote routing after visiting Board", () =
 
     render(<Harness onReady={(a) => (apiRef = a)} />);
 
-    // Step 1: Visit Board (sets internal workEntryDomain = "board" and auto-collapses Col 2)
+    // Step 1: Visit Board (R5: Board uses full-width layout declaratively; store col2Open stays true)
     act(() => {
       apiRef.getV3().enterProjectBoard(PROJECT.id, { view: "kanban" });
     });
     await waitFor(() => {
       expect(apiRef.getV3().activeDomain).toBe("board");
-      expect(apiRef.getCol2Open()).toBe(false);
+      expect(apiRef.getCol2Open()).toBe(true);
     });
 
     // Step 2: Switch to Docs while workEntryDomain stays "board"
@@ -219,7 +219,7 @@ describe("HF-03 & P1-R2-01 RightDock promote routing after visiting Board", () =
     });
     await waitFor(() => {
       expect(apiRef.getV3().activeDomain).toBe("docs");
-      expect(apiRef.getCol2Open()).toBe(false);
+      expect(apiRef.getCol2Open()).toBe(true);
     });
 
     // Step 3a: Promote linked task_report -> tasks domain, report tab, Col 2 restored
@@ -246,7 +246,7 @@ describe("HF-03 & P1-R2-01 RightDock promote routing after visiting Board", () =
     });
     await waitFor(() => {
       expect(apiRef.getV3().activeDomain).toBe("board");
-      expect(apiRef.getCol2Open()).toBe(false);
+      expect(apiRef.getCol2Open()).toBe(true);
     });
     act(() => {
       apiRef.switchToDocs();
@@ -273,7 +273,7 @@ describe("HF-03 & P1-R2-01 RightDock promote routing after visiting Board", () =
     });
     await waitFor(() => {
       expect(apiRef.getV3().activeDomain).toBe("board");
-      expect(apiRef.getCol2Open()).toBe(false);
+      expect(apiRef.getCol2Open()).toBe(true);
     });
     act(() => {
       apiRef.switchToDocs();
@@ -330,7 +330,10 @@ describe("HF-03 & P1-R2-01 RightDock promote routing after visiting Board", () =
     act(() => {
       apiRef.getV3().enterProjectBoard(PROJECT.id, { view: "kanban" });
     });
-    await waitFor(() => expect(apiRef.getCol2Open()).toBe(false));
+    await waitFor(() => {
+      expect(apiRef.getV3().activeDomain).toBe("board");
+      expect(apiRef.getCol2Open()).toBe(true);
+    });
 
     act(() => {
       apiRef.switchToDocs();

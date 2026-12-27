@@ -4,7 +4,6 @@ import { IconActionButton } from "./ui/IconActionButton";
 import { RightDockUtilityCluster } from "./right-dock/RightDockUtilityCluster";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
-import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import {
   api,
   ApiError,
@@ -639,7 +638,7 @@ export function ProjectWorkerLiveSessionView({
         data-v3-title-row="true"
         className="gs-v2-page-header gs-hairline-b flex h-[44px] lg:h-[48px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3 lg:px-4"
       >
-        <Col2RestoreTrigger slotMode="inline" />
+        
         {navigationBackTarget?.activeTab === "global_board" && goBackNavigation && (
           <button
             type="button"

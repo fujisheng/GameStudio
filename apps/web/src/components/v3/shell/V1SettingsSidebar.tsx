@@ -4,7 +4,7 @@ import {
   normalizeSettingsSection,
 } from "../../../lib/settings-catalog";
 import { useOptionalStudio } from "../../../lib/store";
-import { formatBackShortcut, formatModKey } from "../../../lib/platform-shortcuts";
+import { formatBackShortcut } from "../../../lib/platform-shortcuts";
 import { StudioIcon } from "../../icons";
 
 export interface V1SettingsSidebarProps {
@@ -25,8 +25,6 @@ export function V1SettingsSidebar({
   collapsed,
   searchQuery,
   onSearchQueryChange,
-  onExpandSidebar,
-  onCollapseSidebar,
 }: V1SettingsSidebarProps) {
   const studio = useOptionalStudio();
   if (!studio) return null;
@@ -60,16 +58,6 @@ export function V1SettingsSidebar({
         data-collapsed="true"
         className="flex min-h-0 flex-1 flex-col items-center gap-1.5 px-1.5 py-2"
       >
-        <button
-          type="button"
-          data-testid="workspace-expand-sidebar"
-          aria-label="展开侧边栏"
-          title={`展开侧边栏 (${formatModKey("B")})`}
-          onClick={onExpandSidebar}
-          className="gs-v2-rail-btn"
-        >
-          <StudioIcon name="panel-left-open" size="sm" />
-        </button>
         <button
           type="button"
           data-testid="settings-back-to-workspace"
@@ -136,16 +124,6 @@ export function V1SettingsSidebar({
         >
           <StudioIcon name="chevron-left" size="xs" className="shrink-0" />
           <span className="truncate">返回工作区</span>
-        </button>
-        <button
-          type="button"
-          data-testid="sidebar-collapse-button"
-          aria-label="收起侧边栏"
-          title={`收起侧边栏 (${formatModKey("B")})`}
-          onClick={onCollapseSidebar}
-          className="gs-v2-sb-icon-btn"
-        >
-          <StudioIcon name="panel-left-close" size="xs" />
         </button>
       </div>
 

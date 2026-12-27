@@ -1728,8 +1728,13 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       "已连接",
     );
 
-    // Open project overview via context trigger -> open worker 1 as right-dock tab while center stays intact
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    // R5: Open project overview via CommandPalette Ctrl+Enter -> open worker 1 as right-dock tab while center stays intact
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const palette = await screen.findByTestId("command-palette-dialog");
+    const projBoardItem = await within(palette).findByTestId("palette-item-proj-board-proj-alpha");
+    fireEvent.mouseEnter(projBoardItem);
+    fireEvent.keyDown(within(palette).getByRole("textbox"), { key: "Enter", ctrlKey: true });
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
     await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));
@@ -1799,7 +1804,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     render(<App />);
 
     await screen.findByTestId("project-dispatcher-chat-view");
-    await user.click(await screen.findByTestId("supervisor-open-overview-dock"));
+    expect(screen.queryByTestId("supervisor-open-overview-dock")).toBeNull();
+    await user.keyboard("{Control>}.{/Control}");
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
     await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));

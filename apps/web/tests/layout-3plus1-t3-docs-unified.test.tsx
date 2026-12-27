@@ -493,7 +493,7 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(within(panel).getByText("文档")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-docs-add-btn")).toBeInTheDocument();
     expect(within(panel).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
-    expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("sidebar-collapse-button")).toBeNull();
 
     // No duplicate bucket filter dropdown, dual-layer [sliders] button, or task report / rollup / creative / archive groups
     expect(within(panel).queryByTestId("col2-docs-filter-toggle")).toBeNull();

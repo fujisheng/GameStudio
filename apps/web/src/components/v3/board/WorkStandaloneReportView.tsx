@@ -35,7 +35,6 @@ import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { Col2RestoreTrigger } from "../shell/Col2DomainHost";
 import "../../../styles/work-detail-v5.css";
 
 const LazyTaskReportTypedEditor = lazyWithRetry(() =>
@@ -524,7 +523,7 @@ export function WorkStandaloneReportView({
           className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            
             {!hideBackToBoard ? (
               <>
                 <button
@@ -795,7 +794,7 @@ export function WorkStandaloneReportView({
           className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+            
             {!hideBackToBoard ? (
               <>
                 <button
@@ -1091,7 +1090,7 @@ export function WorkStandaloneReportView({
         className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-2 px-4"
       >
         <div className="flex min-w-0 items-center gap-2">
-          <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
+          
           {!hideBackToBoard ? (
             <>
               <button

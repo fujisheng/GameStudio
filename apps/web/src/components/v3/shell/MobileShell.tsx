@@ -53,7 +53,7 @@ function resolveMobileViewLabel(headerProps: MobileAppHeaderProps): string | nul
   }
   const tabLabels: Partial<Record<MobileAppHeaderProps["activeTab"], string>> = {
     global_chat: "全局调度",
-    discussions: "讨论室",
+    discussions: "全局调度",
     workflows: "工作流",
     studio: "创作",
     nodes: "节点",

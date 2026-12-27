@@ -91,31 +91,36 @@ export function useAllProjectsInlineState(): AllProjectsInlineSnapshot {
 }
 
 export function setGlobalCommTarget(commTarget: GlobalCommInlineTarget): void {
+  const normalized: GlobalCommInlineTarget =
+    (commTarget.kind as string) === "discussions" ||
+    (commTarget.kind as string) === "global_discussions"
+      ? { kind: "global_chat" }
+      : commTarget;
   const prev = inlineState.commTarget;
   if (
-    prev.kind === commTarget.kind &&
+    prev.kind === normalized.kind &&
     (prev.kind === "global_chat" ||
       prev.kind === "discussions" ||
       (prev.kind === "project_supervisor" &&
-        commTarget.kind === "project_supervisor" &&
-        prev.projectId === commTarget.projectId) ||
+        normalized.kind === "project_supervisor" &&
+        prev.projectId === normalized.projectId) ||
       (prev.kind === "project_member" &&
-        commTarget.kind === "project_member" &&
-        prev.projectId === commTarget.projectId &&
-        prev.memberId === commTarget.memberId &&
-        prev.threadId === commTarget.threadId) ||
+        normalized.kind === "project_member" &&
+        prev.projectId === normalized.projectId &&
+        prev.memberId === normalized.memberId &&
+        prev.threadId === normalized.threadId) ||
       (prev.kind === "project_group" &&
-        commTarget.kind === "project_group" &&
-        prev.projectId === commTarget.projectId &&
-        prev.threadId === commTarget.threadId) ||
+        normalized.kind === "project_group" &&
+        prev.projectId === normalized.projectId &&
+        prev.threadId === normalized.threadId) ||
       (prev.kind === "project_worker" &&
-        commTarget.kind === "project_worker" &&
-        prev.projectId === commTarget.projectId &&
-        prev.jobId === commTarget.jobId))
+        normalized.kind === "project_worker" &&
+        prev.projectId === normalized.projectId &&
+        prev.jobId === normalized.jobId))
   ) {
     return;
   }
-  emitInlineState({ commTarget });
+  emitInlineState({ commTarget: normalized });
 }
 
 export function setGlobalTaskTarget(taskTarget: GlobalTaskTarget | null): void {
@@ -238,8 +243,12 @@ export function useAllProjectsSubView(): AllProjectsSubViewSnapshot {
 }
 
 export function setAllProjectsCommSubView(comm: GlobalCommSubView): void {
-  if (allProjectsSubViewState.comm === comm) return;
-  emitAllProjectsSubView({ comm });
+  const normalized: GlobalCommSubView =
+    (comm as string) === "discussions" || (comm as string) === "global_discussions"
+      ? "global_chat"
+      : comm;
+  if (allProjectsSubViewState.comm === normalized) return;
+  emitAllProjectsSubView({ comm: normalized });
 }
 
 export function setAllProjectsBoardSubView(board: GlobalBoardSubView): void {
@@ -248,8 +257,12 @@ export function setAllProjectsBoardSubView(board: GlobalBoardSubView): void {
 }
 
 export function setAllProjectsTeamSubView(team: GlobalTeamSubView): void {
-  if (allProjectsSubViewState.team === team) return;
-  emitAllProjectsSubView({ team });
+  const normalized: GlobalTeamSubView =
+    (team as string) === "discussions" || (team as string) === "global_discussions"
+      ? "member_templates"
+      : team;
+  if (allProjectsSubViewState.team === normalized) return;
+  emitAllProjectsSubView({ team: normalized });
 }
 
 export function resetAllProjectsSubViewState(): void {

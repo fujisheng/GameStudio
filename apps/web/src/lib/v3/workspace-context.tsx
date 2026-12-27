@@ -343,6 +343,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     [currentProjectId, isAllProjectsScope],
   );
   const col2AutoCollapsedForBoardRef = useRef<boolean>(false);
+  void col2AutoCollapsedForBoardRef;
   const [teamSubViewState, setTeamSubViewState] = useState<TeamSubViewV5>("members");
   const [commSelByProject, setCommSelByProject] = useState<
     Record<string, CommSelection>
@@ -562,7 +563,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const pendingWorkRouteTarget = studio?.pendingWorkRouteTarget ?? null;
   const clearPendingWorkRouteTarget = studio?.clearPendingWorkRouteTarget;
-  const studioSetCol2Open = studio?.setCol2Open;
   const studioSetSelectedCreativePlanId = studio?.setSelectedCreativePlanId;
   const lastAppliedWorkRouteNonceRef = useRef<number>(0);
   useEffect(() => {
@@ -599,10 +599,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         }
       }
       setWorkEntryDomain("tasks");
-      if (col2AutoCollapsedForBoardRef.current) {
-        col2AutoCollapsedForBoardRef.current = false;
-        studioSetCol2Open?.(true);
-      }
     }
     if (pendingWorkRouteTarget.workItemId) {
       setSelectedWorkItemId(pendingWorkRouteTarget.workItemId);
@@ -646,7 +642,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   }, [
     clearPendingWorkRouteTarget,
     pendingWorkRouteTarget,
-    studioSetCol2Open,
     studioSetSelectedCreativePlanId,
   ]);
 
@@ -667,10 +662,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         setGlobalTaskTarget(null);
       }
       setWorkEntryDomain("tasks");
-      if (col2AutoCollapsedForBoardRef.current) {
-        col2AutoCollapsedForBoardRef.current = false;
-        studio?.setCol2Open?.(true);
-      }
       setSelectedWorkItemId(null);
       setStandaloneWorkView(null);
       setSelectedStandaloneReportId(taskId);
@@ -689,10 +680,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         setGlobalTaskTarget(null);
       }
       setWorkEntryDomain("tasks");
-      if (col2AutoCollapsedForBoardRef.current) {
-        col2AutoCollapsedForBoardRef.current = false;
-        studio?.setCol2Open?.(true);
-      }
       setSelectedWorkItemId(null);
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("rollup");
@@ -711,10 +698,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         setGlobalTaskTarget(null);
       }
       setWorkEntryDomain("tasks");
-      if (col2AutoCollapsedForBoardRef.current) {
-        col2AutoCollapsedForBoardRef.current = false;
-        studio?.setCol2Open?.(true);
-      }
       setSelectedWorkItemId(null);
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("creative_plan");
@@ -726,11 +709,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   );
 
   const restoreCol2IfAutoCollapsed = useCallback(() => {
-    if (col2AutoCollapsedForBoardRef.current) {
-      col2AutoCollapsedForBoardRef.current = false;
-      studio?.setCol2Open?.(true);
-    }
-  }, [studio]);
+    // R5: Col 2 is declaratively hidden only on full-width single-project board/creator studio.
+  }, []);
 
   const enterProjectTasks = useCallback(
     (projectId: string, options?: EnterProjectTasksOptions) => {
@@ -916,11 +896,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         setSelectedStandaloneReportId(null);
         setStandaloneWorkView(null);
         setWorkCol2SelectedItemId(projectId, null);
-        const shouldCollapseCol2 = options?.autoCollapseCol2 ?? true;
-        if (shouldCollapseCol2 && studio.col2Open !== false) {
-          col2AutoCollapsedForBoardRef.current = true;
-          studio.setCol2Open?.(false);
-        }
       }
       const nextViewMode: ProjectViewMode = hasDetailTarget
         ? "board"

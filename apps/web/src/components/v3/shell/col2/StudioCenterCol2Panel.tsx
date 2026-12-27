@@ -2,23 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { CapabilityCategory, Skill } from "@gamestudio/protocol";
 import {
   CAPABILITY_CATEGORY_LABELS,
-  DISCUSSION_STATUS_LABELS,
-  formatTimeShort,
 } from "../../../../lib/format";
 import { useOptionalStudio } from "../../../../lib/store";
 import {
   registerStudioCol2Host,
-  requestOpenCreateDiscussion,
   setStudioCapabilitiesCategory,
   setStudioCapabilitiesDrilledIn,
   setStudioCapabilitiesScope,
   setStudioCapabilitiesSearch,
   setStudioCapabilitiesSelectedSkillId,
-  setStudioDiscussionFilter,
-  setStudioDiscussionSearch,
-  setStudioDiscussionsDrilledIn,
   useStudioCol2Store,
-  type StudioDiscussionFilter,
 } from "../../../../lib/v3/studio-col2-store";
 import {
   useOptionalWorkspaceV3,
@@ -50,7 +43,6 @@ const COLLAB_TOOLS: ReadonlyArray<StudioToolItemSpec> = [
   { id: "overview", label: "全部项目总览", desc: "跨项目脉冲与待拍板", icon: "grid-overview" },
   { id: "global_chat", label: "全局调度", desc: "跨项目总管对话", icon: "sparkles" },
   { id: "studio", label: "创意工作室", desc: "立项与创意方案", icon: "wand" },
-  { id: "discussions", label: "方案讨论室", desc: "跨成员方案讨论", icon: "lightbulb" },
 ];
 
 const PLATFORM_TOOLS: ReadonlyArray<StudioToolItemSpec> = [
@@ -75,16 +67,6 @@ const GLOBAL_FILTER_OPTIONS: ReadonlyArray<{
   { value: "attention", label: "需关注" },
   { value: "running", label: "运行中" },
   { value: "needs_you", label: "待我拍板" },
-];
-
-const DISCUSSION_FILTER_OPTIONS: ReadonlyArray<{
-  value: StudioDiscussionFilter;
-  label: string;
-}> = [
-  { value: "all", label: "全部讨论" },
-  { value: "active", label: "进行中" },
-  { value: "running", label: "AI 回复中" },
-  { value: "promoted", label: "已转化" },
 ];
 
 const CAPABILITY_CATEGORY_ORDER: ReadonlyArray<CapabilityCategory> = [
@@ -143,10 +125,8 @@ export function StudioCenterCol2Panel({
   const col2State = useStudioCol2Store();
   const [query, setQuery] = useState("");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [discFilterMenuOpen, setDiscFilterMenuOpen] = useState(false);
   const [capFilterMenuOpen, setCapFilterMenuOpen] = useState(false);
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
-  const discFilterBtnRef = useRef<HTMLButtonElement | null>(null);
   const capFilterBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -154,13 +134,9 @@ export function StudioCenterCol2Panel({
   }, []);
 
   const projects = studio?.projects ?? [];
-  const discussions = studio?.discussions ?? [];
   const allSkills = studio?.skills ?? [];
-  const selectedProjectId = studio?.selectedProjectId ?? "all";
-  const selectedDiscussionId = studio?.selectedDiscussionId ?? null;
   const attentionById = v3?.projectAttentionById ?? {};
   const canManageUsers = studio?.can?.("user_manage") ?? false;
-  const canDiscuss = studio?.can?.("discuss") ?? false;
   const activeTool: StudioToolV5 = v3?.studioTool ?? "overview";
   const globalFilter: GlobalOverviewFilter = v3?.globalFilter ?? "all";
 
@@ -170,17 +146,11 @@ export function StudioCenterCol2Panel({
     if (!didInitRef.current) {
       didInitRef.current = true;
       prevToolRef.current = activeTool;
-      setStudioDiscussionsDrilledIn(activeTool === "discussions");
       setStudioCapabilitiesDrilledIn(activeTool === "capabilities");
       return;
     }
     const prev = prevToolRef.current;
     prevToolRef.current = activeTool;
-    if (activeTool === "discussions" && prev !== "discussions") {
-      setStudioDiscussionsDrilledIn(true);
-    } else if (activeTool !== "discussions" && prev === "discussions") {
-      setStudioDiscussionsDrilledIn(false);
-    }
     if (activeTool === "capabilities" && prev !== "capabilities") {
       setStudioCapabilitiesDrilledIn(true);
     } else if (activeTool !== "capabilities" && prev === "capabilities") {
@@ -188,8 +158,6 @@ export function StudioCenterCol2Panel({
     }
   }, [activeTool]);
 
-  const showDiscussionsDrillDown =
-    activeTool === "discussions" && col2State.discussionsDrilledIn;
   const showCapabilitiesDrillDown =
     activeTool === "capabilities" && col2State.capabilitiesDrilledIn;
 
@@ -271,54 +239,6 @@ export function StudioCenterCol2Panel({
     filteredStudioSkills[0]?.id ??
     null;
 
-  const projectScopedDiscussions = useMemo(() => {
-    const base =
-      selectedProjectId === "all"
-        ? discussions
-        : discussions.filter(
-            (d) => d.projectId === selectedProjectId || d.projectId === null,
-          );
-    return [...base].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-  }, [discussions, selectedProjectId]);
-
-  const filteredDiscussions = useMemo(() => {
-    const dq = col2State.discussionSearch.trim().toLowerCase();
-    return projectScopedDiscussions.filter((disc) => {
-      if (col2State.discussionFilter === "running" && !disc.activeRunId) {
-        return false;
-      }
-      if (
-        col2State.discussionFilter === "promoted" &&
-        !disc.promotedTaskId &&
-        !disc.promotedWorkflowRunId
-      ) {
-        return false;
-      }
-      if (
-        col2State.discussionFilter === "active" &&
-        (disc.promotedTaskId || disc.promotedWorkflowRunId)
-      ) {
-        return false;
-      }
-      if (!dq) return true;
-      const projName = disc.projectId
-        ? projects.find((p) => p.id === disc.projectId)?.name ?? ""
-        : "跨项目脑暴";
-      return `${disc.title} ${projName}`.toLowerCase().includes(dq);
-    });
-  }, [
-    col2State.discussionFilter,
-    col2State.discussionSearch,
-    projectScopedDiscussions,
-    projects,
-  ]);
-
-  const activeDiscussionId =
-    selectedDiscussionId &&
-    projectScopedDiscussions.some((d) => d.id === selectedDiscussionId)
-      ? selectedDiscussionId
-      : (projectScopedDiscussions[0]?.id ?? null);
-
   const q = query.trim().toLowerCase();
 
   const visibleCollabTools = useMemo(
@@ -350,7 +270,6 @@ export function StudioCenterCol2Panel({
     visibleCollabTools.length + visiblePlatformTools.length;
 
   const selectTool = (tool: StudioToolV5) => {
-    setStudioDiscussionsDrilledIn(tool === "discussions");
     setStudioCapabilitiesDrilledIn(tool === "capabilities");
     if (v3?.setStudioTool) {
       v3.setStudioTool(tool);
@@ -538,140 +457,6 @@ export function StudioCenterCol2Panel({
     );
   }
 
-  if (showDiscussionsDrillDown) {
-    const activeDiscFilterLabel =
-      DISCUSSION_FILTER_OPTIONS.find(
-        (opt) => opt.value === col2State.discussionFilter,
-      )?.label ?? "全部讨论";
-
-    return (
-      <div
-        data-col2-mode="discussions"
-        className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
-      >
-        <ContextualMasterListShell
-          testId="col2-studio-panel"
-          title="方案讨论室"
-          count={filteredDiscussions.length}
-          onCollapse={onCollapse}
-          searchPlaceholder="搜索讨论主题或项目..."
-          searchValue={col2State.discussionSearch}
-          onSearchChange={setStudioDiscussionSearch}
-          headerActions={
-            canDiscuss
-              ? [
-                  {
-                    id: "create-discussion",
-                    icon: "plus",
-                    label: "新建讨论",
-                    testId: "col2-discussions-create",
-                    onClick: () => requestOpenCreateDiscussion(),
-                  },
-                ]
-              : []
-          }
-          subStripSlot={
-            <button
-              type="button"
-              data-testid="col2-studio-discussions-back"
-              onClick={() => setStudioDiscussionsDrilledIn(false)}
-              className="inline-flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-            >
-              <StudioIcon name="arrow-left" size="xs" />
-              <span>返回工作室中心</span>
-            </button>
-          }
-          filterSlot={
-            <>
-              <FilterTrigger
-                ref={discFilterBtnRef}
-                label={activeDiscFilterLabel}
-                active={col2State.discussionFilter !== "all"}
-                open={discFilterMenuOpen}
-                testId="col2-discussions-filter-toggle"
-                onClear={
-                  col2State.discussionFilter !== "all"
-                    ? () => setStudioDiscussionFilter("all")
-                    : undefined
-                }
-                onClick={() => setDiscFilterMenuOpen((v) => !v)}
-              />
-              <Menu
-                open={discFilterMenuOpen}
-                anchorRef={discFilterBtnRef}
-                align="start"
-                ariaLabel="筛选讨论列表"
-                testId="col2-discussions-filter-menu"
-                onClose={() => setDiscFilterMenuOpen(false)}
-                ignoreOutsideRefs={[discFilterBtnRef]}
-                items={DISCUSSION_FILTER_OPTIONS.map((opt) => ({
-                  id: opt.value,
-                  label: opt.label,
-                  checked: col2State.discussionFilter === opt.value,
-                  testId: `col2-discussions-filter-option-${opt.value}`,
-                  onSelect: () => {
-                    setStudioDiscussionFilter(opt.value);
-                    setDiscFilterMenuOpen(false);
-                  },
-                }))}
-              />
-            </>
-          }
-          sortSlot={
-            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
-              最近更新
-              <StudioIcon name="arrow-down" size="xs" />
-            </span>
-          }
-        >
-          <MasterListGroup
-            label="讨论列表"
-            count={filteredDiscussions.length}
-            testId="col2-studio-discussions-list"
-          >
-            {filteredDiscussions.length === 0 ? (
-              <div className="px-2.5 py-4 text-center text-[12px] text-[var(--faint-foreground)]">
-                暂无匹配的方案讨论
-              </div>
-            ) : (
-              filteredDiscussions.map((disc) => {
-                const projName = disc.projectId
-                  ? projects.find((p) => p.id === disc.projectId)?.name ?? "项目"
-                  : "跨项目脑暴";
-                const statusLabel = disc.activeRunId
-                  ? "思考中"
-                  : DISCUSSION_STATUS_LABELS[disc.status];
-                return (
-                  <MasterListRow
-                    key={disc.id}
-                    testId={`col2-discussion-item-${disc.id}`}
-                    active={activeDiscussionId === disc.id}
-                    title={disc.title}
-                    meta={
-                      <>
-                        {disc.activeRunId ? (
-                          <StatusDot tone="success" size={5} pulse />
-                        ) : null}
-                        <span className="shrink-0">{statusLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="min-w-0 truncate">{projName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="shrink-0 tabular-nums">
-                          {formatTimeShort(disc.updatedAt)}
-                        </span>
-                      </>
-                    }
-                    onClick={() => studio?.setSelectedDiscussionId(disc.id)}
-                  />
-                );
-              })
-            )}
-          </MasterListGroup>
-        </ContextualMasterListShell>
-      </div>
-    );
-  }
-
   const activeGlobalFilterLabel =
     GLOBAL_FILTER_OPTIONS.find((opt) => opt.value === globalFilter)?.label ??
     "全部视图";
@@ -760,15 +545,6 @@ export function StudioCenterCol2Panel({
               tool.id === "overview" ? (
                 <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
                   {projects.length}
-                </span>
-              ) : tool.id === "discussions" ? (
-                <span className="inline-flex items-center gap-0.5 text-[var(--faint-foreground)]">
-                  {projectScopedDiscussions.length > 0 ? (
-                    <span className="font-mono text-[11px] tabular-nums">
-                      {projectScopedDiscussions.length}
-                    </span>
-                  ) : null}
-                  <StudioIcon name="chevron-right" size="xs" />
                 </span>
               ) : undefined
             }

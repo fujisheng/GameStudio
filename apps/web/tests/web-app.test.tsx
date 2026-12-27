@@ -3422,7 +3422,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(screen.queryByTestId("create-project-modal")).toBeNull();
     });
 
-    // 2. 开启专业模式，切回 FrostTD 并打开方案讨论室查看 Markdown 表格渲染并一键启动工作流
+    // 2. 开启专业模式，切回全部项目会话确认「方案讨论室」已移除且「全局调度」完整保留
     await toggleProModeViaSettings(user);
     await user.click(screen.getByTestId("settings-back-to-workspace"));
     await user.click(await screen.findByTestId("project-switcher-trigger"));
@@ -3430,25 +3430,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("rail-nav-comm"));
-    await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
-    expect(await screen.findByText("减速幅度")).toBeInTheDocument();
-    expect(screen.getByText("冻结 1.5s")).toBeInTheDocument();
-
-    await user.click(screen.getByTestId("promote-workflow-button"));
-    const wfModal = await screen.findByTestId("launch-workflow-modal");
-    await user.click(
-      within(wfModal).getByRole("button", { name: "立即启动" }),
-    );
-
-    await waitFor(() => {
-      const wfCall = state.calls.find(
-        (c) => c.method === "POST" && c.path === "/api/workflows/runs",
-      );
-      expect(wfCall?.body).toMatchObject({
-        sourceDiscussionId: "disc-1",
-        title: "冰霜减速塔机制定稿讨论",
-      });
-    });
+    expect(screen.queryByTestId("col2-studio-tool-discussions")).toBeNull();
+    expect(await screen.findByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
   });
 
   it("11. walks a zero-experience creator from Lobby idea -> 5-stage Creator Studio -> mid-flight revision -> live playable sandbox preview and theme toggle", async () => {
@@ -4874,10 +4857,10 @@ describe("@gamestudio/web PWA & Workbench", () => {
     ).toHaveTextContent("编写塔防策划案");
     await within(dockedPanel).findByTestId("drawer-task-report-view");
 
-    // 2. 折叠与重新展开当前项目侧栏（3+1 Col 2 折叠与恢复）
-    await user.click(screen.getByTestId("sidebar-collapse-button"));
-    expect(await screen.findByTestId("col3-restore-col2-btn")).toBeInTheDocument();
-    await user.click(screen.getByTestId("col3-restore-col2-btn"));
+    // 2. R5: 当前项目第二栏不可折叠，仅保留拖拽调宽
+    expect(screen.queryByTestId("sidebar-collapse-button")).toBeNull();
+    expect(screen.queryByTestId("col3-restore-col2-btn")).toBeNull();
+    expect(screen.getByTestId("left-sidebar-resize-handle")).toBeInTheDocument();
     expect(screen.getByTestId("project-switcher-trigger")).toBeInTheDocument();
 
     // 3. 切换至另一个项目并直达它的「看板」视图

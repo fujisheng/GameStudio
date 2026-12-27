@@ -1,7 +1,9 @@
 export const SPATIAL_LAYOUT_V5_STORAGE_KEY = "gamestudio_spatial_layout_v5";
+export const COL1_DEFAULT_MODE_STORAGE_KEY = "gamestudio_col1_default_mode";
 
 export const COL1_RAIL_WIDTH = 52;
 export const COL1_EXPANDED_WIDTH = 180;
+export const COL1_DRAG_TOGGLE_THRESHOLD = 116;
 export const COL1_AUTO_COLLAPSE_VIEWPORT_MAX = 1680;
 
 export const MIN_COL2_WIDTH = 220;
@@ -80,8 +82,42 @@ export function clampCol4Width(width: number, isWinFrameless = false): number {
 interface PersistedSpatialLayoutV5 {
   col1UserPrefExpanded?: boolean;
   col2UserPrefOpen?: boolean;
+  col2Collapsed?: boolean;
   col2DesiredWidth?: number;
   col4DesiredWidth?: number;
+}
+
+export function readCol1DefaultMode(
+  storage?: Pick<Storage, "getItem"> | null,
+): Col1Mode {
+  try {
+    const target =
+      storage ??
+      (typeof window !== "undefined" ? window.localStorage : undefined);
+    return target?.getItem(COL1_DEFAULT_MODE_STORAGE_KEY) === "expanded"
+      ? "expanded"
+      : "rail";
+  } catch {
+    return "rail";
+  }
+}
+
+export function writeCol1DefaultMode(
+  mode: Col1Mode,
+  storage?: Pick<Storage, "setItem"> | null,
+): void {
+  try {
+    const target =
+      storage ??
+      (typeof window !== "undefined" ? window.localStorage : undefined);
+    if (!target) return;
+    target.setItem(
+      COL1_DEFAULT_MODE_STORAGE_KEY,
+      mode === "expanded" ? "expanded" : "rail",
+    );
+  } catch {
+    // ignore storage quota/privacy errors
+  }
 }
 
 export function readPersistedSpatialLayoutV5(
@@ -91,8 +127,14 @@ export function readPersistedSpatialLayoutV5(
   const defaultCol4 = isWinFrameless
     ? DEFAULT_COL4_WIN_FRAMELESS_WIDTH
     : DEFAULT_COL4_WIDTH;
+  const col1DefaultMode = readCol1DefaultMode(storage);
+  const col1UserPrefExpanded = col1DefaultMode === "expanded";
   const fallbackState: SpatialLayoutStateV5 = {
     ...DEFAULT_SPATIAL_LAYOUT_V5,
+    col1Mode: col1DefaultMode,
+    col1UserPrefExpanded,
+    col2Open: true,
+    col2UserPrefOpen: true,
     col4DesiredWidth: defaultCol4,
   };
   try {
@@ -107,11 +149,7 @@ export function readPersistedSpatialLayoutV5(
     if (!parsed || typeof parsed !== "object") {
       return fallbackState;
     }
-    const col1UserPrefExpanded = Boolean(parsed.col1UserPrefExpanded);
-    const col2UserPrefOpen =
-      typeof parsed.col2UserPrefOpen === "boolean"
-        ? parsed.col2UserPrefOpen
-        : true;
+    // R5: ignore any historical col2UserPrefOpen:false / col2Collapsed:true
     const col2DesiredWidth = clampCol2Width(
       typeof parsed.col2DesiredWidth === "number"
         ? parsed.col2DesiredWidth
@@ -124,10 +162,10 @@ export function readPersistedSpatialLayoutV5(
       isWinFrameless,
     );
     return {
-      col1Mode: col1UserPrefExpanded ? "expanded" : "rail",
+      col1Mode: col1DefaultMode,
       col1UserPrefExpanded,
-      col2Open: col2UserPrefOpen,
-      col2UserPrefOpen,
+      col2Open: true,
+      col2UserPrefOpen: true,
       col2DesiredWidth,
       // Cold start strictly forces RightDock closed
       col4Open: false,
@@ -147,9 +185,10 @@ export function writePersistedSpatialLayoutV5(
       storage ??
       (typeof window !== "undefined" ? window.localStorage : undefined);
     if (!target) return;
+    // R5: never overwrite COL1_DEFAULT_MODE_STORAGE_KEY on runtime drag/toggle;
+    // Col 2 is always non-collapsible.
     const payload: PersistedSpatialLayoutV5 = {
-      col1UserPrefExpanded: Boolean(state.col1UserPrefExpanded),
-      col2UserPrefOpen: Boolean(state.col2UserPrefOpen),
+      col2UserPrefOpen: true,
       col2DesiredWidth: clampCol2Width(state.col2DesiredWidth),
       col4DesiredWidth: clampCol4Width(state.col4DesiredWidth, false),
     };
@@ -178,19 +217,19 @@ export function toggleCol1UserExpanded(
 
 export function setCol2UserOpen(
   state: SpatialLayoutStateV5,
-  open: boolean,
+  _open: boolean,
 ): SpatialLayoutStateV5 {
   return {
     ...state,
-    col2UserPrefOpen: open,
-    col2Open: open,
+    col2UserPrefOpen: true,
+    col2Open: true,
   };
 }
 
 export function toggleCol2UserOpen(
   state: SpatialLayoutStateV5,
 ): SpatialLayoutStateV5 {
-  return setCol2UserOpen(state, !state.col2UserPrefOpen);
+  return setCol2UserOpen(state, true);
 }
 
 export function setCol2WidthPref(
@@ -263,16 +302,16 @@ export function resolveSpatialLayoutV5({
 
   const vw = Math.floor(viewportWidth);
   const wantCol1Expanded = Boolean(state.col1UserPrefExpanded);
-  const wantCol2Open = Boolean(state.col2UserPrefOpen);
   const col4Open = Boolean(state.col4Open);
   const minCol4 = isWinFrameless ? MIN_COL4_WIN_FRAMELESS_WIDTH : MIN_COL4_WIDTH;
 
   let col1Width = wantCol1Expanded ? COL1_EXPANDED_WIDTH : COL1_RAIL_WIDTH;
   let col1AutoCollapsed = false;
 
-  let col2Open = wantCol2Open;
-  let col2Width = col2Open ? clampCol2Width(state.col2DesiredWidth) : 0;
-  let col2AutoCollapsed = false;
+  // R5: Col 2 is non-collapsible on desktop viewports; only resizable within 220..320px
+  const col2Open = true;
+  let col2Width = clampCol2Width(state.col2DesiredWidth);
+  const col2AutoCollapsed = false;
 
   const defaultCol4ForPlatform = isWinFrameless
     ? DEFAULT_COL4_WIN_FRAMELESS_WIDTH
@@ -315,21 +354,6 @@ export function resolveSpatialLayoutV5({
     const needed = MIN_COL3_COMFORT_WIDTH - remaining();
     col4Width = Math.max(minCol4, col4Width - needed);
     appliedTiers.push(3);
-  }
-
-  // Tier 4: Auto-collapse Col 2 -> 0px if Col 3 is still < 520px
-  if (remaining() < MIN_COL3_COMFORT_WIDTH && col2Open) {
-    col2Open = false;
-    col2Width = 0;
-    col2AutoCollapsed = true;
-    appliedTiers.push(4);
-    // Once Col 2 yields 220px+, allow Col 4 to keep desired width up to comfort cap
-    if (col4Open && col4Width < desiredCol4) {
-      col4Width = Math.min(
-        desiredCol4,
-        Math.max(minCol4, vw - col1Width - MIN_COL3_COMFORT_WIDTH),
-      );
-    }
   }
 
   // Tier 5: Hard floor protection (340px) if viewport is still ultra-narrow

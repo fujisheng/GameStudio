@@ -439,7 +439,7 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(within(panel).getByRole("heading", { name: "团队与治理" })).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-studio-create-project")).toBeInTheDocument();
     expect(within(panel).queryByTestId("col2-studio-list-filter")).toBeNull();
-    expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("sidebar-collapse-button")).toBeNull();
     expect(within(panel).getByTestId("col2-search-input")).toBeInTheDocument();
 
     // Strictly 1 governance group (5 tools: member_templates, capabilities, workflows, nodes, users), zero collab duplicates
@@ -492,7 +492,7 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(within(panel).queryByTestId("col2-studio-tool-users")).toBeNull();
   });
 
-  it("expands Discussions list inline in Global Comm Col 2 with zero gs-discussions-grid, opens create modal from Col 2 [+], and switches back cleanly", async () => {
+  it("removes 方案讨论室 from Global Comm Col 2 while preserving 全局调度", async () => {
     const user = userEvent.setup();
     installT5Fetch(ADMIN_USER);
     renderApp();
@@ -500,34 +500,14 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
     await user.click(await screen.findByTestId("rail-nav-comm"));
-    await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
-
-    const discussionsView = await screen.findByTestId("discussions-view");
-    expect(discussionsView.querySelector(".gs-discussions-grid")).toBeNull();
-    expect(within(discussionsView).getByTestId("discussions-workspace-layout")).toBeInTheDocument();
 
     const col2 = await screen.findByTestId("col2-global-comm-panel");
-    expect(await within(col2).findByTestId("col2-discussion-item-disc-1")).toBeInTheDocument();
-    expect(within(col2).getByTestId("col2-discussion-item-disc-2")).toBeInTheDocument();
-
-    // Selecting disc-2 updates Col 3 header title
-    await user.click(within(col2).getByTestId("col2-discussion-item-disc-2"));
-    await waitFor(() => {
-      expect(within(discussionsView).getByTestId("discussions-page-header")).toHaveTextContent(
-        "跨项目着色器预热方案",
-      );
-    });
-
-    // Col 2 [+] opens Create Discussion dialog
-    await user.click(within(col2).getByTestId("col2-discussions-create"));
-    expect(await screen.findByRole("dialog", { name: "新建方案讨论室" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "取消" }));
-
-    // Switching back to 全局调度 closes inline discussions list
+    expect(within(col2).queryByTestId("col2-studio-tool-discussions")).toBeNull();
+    expect(within(col2).queryByTestId("col2-studio-discussions-list")).toBeNull();
+    expect(within(col2).queryByText("方案讨论室")).toBeNull();
+    expect(within(col2).getByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
     await user.click(within(col2).getByTestId("col2-studio-tool-global_chat"));
-    await waitFor(() => {
-      expect(within(col2).queryByTestId("col2-studio-discussions-list")).toBeNull();
-    });
+    expect(await screen.findByTestId("all-projects-comm-view")).toBeInTheDocument();
   });
 
   it("pins Col 1 in Settings, runs live search in Col 2, renders CLI cross-links, and jumps from dispatch to project config", async () => {
