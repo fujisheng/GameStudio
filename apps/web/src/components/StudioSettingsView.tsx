@@ -2115,6 +2115,8 @@ export function StudioSettingsView({
                       testId="settings-row-rail-default-mode"
                       label="左侧导航栏默认状态"
                       hint="启动时按此默认状态显示；日常拖拽右侧分隔线仅影响当前窗口"
+                      help={UI_HELP_COPY.railDefaultMode}
+                      helpTestId="settings-help-rail-default-mode"
                       className="hidden lg:flex"
                     >
                       <StudioSelect

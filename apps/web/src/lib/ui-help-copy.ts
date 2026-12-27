@@ -9,6 +9,7 @@ export type HelpCopyKey =
   | "workspaceIsolation"
   | "resourceLock"
   | "proViews"
+  | "railDefaultMode"
   | "sendShortcut"
   | "outputLanguage"
   | "dispatchPreset"
@@ -111,6 +112,10 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   proViews: {
     title: "专业工程视图",
     body: "开启后在全局导航显示任务流图（DAG）、Runner 工具台、Workflows 与 RBAC 管理入口。",
+  },
+  railDefaultMode: {
+    title: "左侧导航栏默认状态",
+    body: "设置冷启动时最左侧域导航栏默认收起为 52px 图标轨，或展开为 180px 文字轨；日常拖拽右缘或双击仅临时调整当前窗口，不会覆盖此默认值。",
   },
   sendShortcut: {
     title: "发送消息快捷键",

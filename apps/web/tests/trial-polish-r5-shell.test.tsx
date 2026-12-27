@@ -37,6 +37,7 @@ import {
   writePersistedSpatialLayoutV5,
 } from "../src/lib/spatial-layout-v5";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
+import { UI_HELP_COPY } from "../src/lib/ui-help-copy";
 import {
   getAllProjectsInlineState,
   getAllProjectsSubViewSnapshot,
@@ -800,5 +801,44 @@ describe("R5 Shell Drag, Header Clean & Discussions Removal", () => {
       expect(screen.queryByTestId("col2-domain-host")).toBeNull();
     });
     expect(screen.queryByTestId("col3-restore-col2-btn")).toBeNull();
+  });
+
+  it("P2 polish: omits divider on shell-fallback RightDockUtilityCluster in global_chat and shows help icon on settings-row-rail-default-mode", async () => {
+    installAppFetch();
+    const user = userEvent.setup();
+
+    render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>,
+    );
+
+    const rail = await screen.findByTestId("primary-icon-rail");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("rail-nav-comm"));
+    const col2 = await screen.findByTestId("col2-global-comm-panel");
+    await user.click(within(col2).getByTestId("col2-studio-tool-global_chat"));
+
+    await waitFor(() => {
+      const fallback = document.querySelector(
+        '[data-testid="right-dock-utility-cluster"][data-slot-mode="shell-fallback"]',
+      );
+      expect(fallback).not.toBeNull();
+      expect(within(fallback as HTMLElement).getByTestId("header-tool-dock-toggle")).toBeInTheDocument();
+    });
+    const fallbackEl = document.querySelector(
+      '[data-testid="right-dock-utility-cluster"][data-slot-mode="shell-fallback"]',
+    );
+    expect(fallbackEl?.querySelector(".gs-header-utility-divider")).toBeNull();
+
+    await user.click(within(rail).getByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
+    const railDefaultRow = await screen.findByTestId("settings-row-rail-default-mode");
+    const helpBtn = within(railDefaultRow).getByTestId("settings-help-rail-default-mode");
+    expect(helpBtn).toBeInTheDocument();
+    await user.click(helpBtn);
+    const helpCopyKey = "railDefaultMode" as keyof typeof UI_HELP_COPY;
+    expect(await screen.findByText(UI_HELP_COPY[helpCopyKey].body)).toBeInTheDocument();
   });
 });

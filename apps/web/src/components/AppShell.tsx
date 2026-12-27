@@ -2777,6 +2777,7 @@ export function AppShell() {
           <div className="gs-v3-shell-utility-fallback pointer-events-none absolute top-0 right-3 z-20 hidden lg:flex h-[48px] items-center">
             <RightDockUtilityCluster
               slotMode="shell-fallback"
+              showDivider={false}
               className="pointer-events-auto"
             />
           </div>
