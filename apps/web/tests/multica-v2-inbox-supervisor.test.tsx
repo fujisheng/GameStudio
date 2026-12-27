@@ -386,20 +386,22 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
 
     const counts = countTurnBasedInbox(sections);
     expect(counts).toEqual({
-      needsMe: 6,
-      working: 1,
-      updates: 2,
-      waiting: 3,
+      needsMe: 5,
+      updates: 3,
+      alerts: 4,
       total: 12,
     });
-    expect(sections.waiting[0]?.id).toBe("gate:gt-1");
-    expect(sections.waiting[0]?.isSnoozed).toBe(true);
+    expect(sections.updates.some((u) => u.id === "task_done:job-done")).toBe(true);
+    expect(sections.alerts.some((entry) => entry.id === "gate:gt-1" && entry.isSnoozed)).toBe(true);
     expect(
-      sections.waiting.some(
+      sections.alerts.some(
         (entry) =>
           entry.id === "waiting_wi:wi-blocked-board" &&
           entry.summary === "等待发行方提供签名证书",
       ),
+    ).toBe(true);
+    expect(
+      sections.alerts.some((entry) => entry.id === "blocker:bl-1"),
     ).toBe(true);
     const reportUpdate = sections.updates.find((u) => u.sourceKind === "recent_report");
     expect(reportUpdate?.diffTarget?.kind).toBe("file_diff");
@@ -408,10 +410,9 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     const scoped = filterTurnBasedInboxByScope(sections, "current_project", "p-star");
     const scopedCounts = countTurnBasedInbox(scoped);
     expect(scopedCounts).toEqual({
-      needsMe: 5,
-      working: 1,
-      updates: 2,
-      waiting: 0,
+      needsMe: 4,
+      updates: 3,
+      alerts: 1,
       total: 8,
     });
   });
@@ -546,36 +547,32 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     rerender(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
 
-    // Clicking title / running row / report row opens RightDock
-    fireEvent.click(screen.getByTestId("inbox-open-context-work_item:wi-star"));
-    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "work_item",
-        payload: { projectId: "p-star", itemId: "wi-star" },
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("inbox-item-running_job:job-live-1"));
-    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "worker_session",
-        payload: { projectId: "p-star", jobId: "job-live-1" },
-      }),
-    );
-    fireEvent.click(await screen.findByTestId("inbox-open-update-report:rep-live-1"));
-    expect(mockOpenRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "task_report",
-        payload: { projectId: "p-star", taskId: "rep-live-1" },
-      }),
-    );
+    // Clicking title / report row opens inline Col 3 full context / report (NOT jumping straight to RightDock)
+    expect(screen.queryByTestId("inbox-item-running_job:job-live-1")).toBeNull();
+    expect(screen.queryByTestId("inbox-section-working")).toBeNull();
+    expect(screen.queryByTestId("inbox-section-alerts")).toBeNull();
 
-    // Snooze & 1-click restore
+    fireEvent.click(screen.getByTestId("inbox-open-context-work_item:wi-star"));
+    expect(await screen.findByTestId("inbox-detail-canvas")).toHaveAttribute(
+      "data-selected-item-id",
+      "work_item:wi-star",
+    );
+    fireEvent.click(screen.getByTestId("inbox-detail-back-btn"));
+
+    fireEvent.click(await screen.findByTestId("inbox-open-update-report:rep-live-1"));
+    expect(await screen.findByTestId("inbox-detail-canvas")).toHaveAttribute(
+      "data-selected-item-id",
+      "report:rep-live-1",
+    );
+    fireEvent.click(screen.getByTestId("inbox-detail-back-btn"));
+
+    // Snooze & 1-click restore (moves into alerts section while snoozed, hides section when empty again)
     fireEvent.click(screen.getByTestId("inbox-snooze-org_proposal:prop-rogue"));
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("1");
-    expect(screen.getByTestId("inbox-count-waiting")).toHaveTextContent("1");
+    expect(screen.getByTestId("inbox-count-alerts")).toHaveTextContent("1");
     fireEvent.click(screen.getByTestId("inbox-restore-org_proposal:prop-rogue"));
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
-    expect(screen.getByTestId("inbox-count-waiting")).toHaveTextContent("0");
+    expect(screen.queryByTestId("inbox-section-alerts")).toBeNull();
 
     // Action -> Undo within 2.5s cancels backend call & restores item
     vi.useFakeTimers();

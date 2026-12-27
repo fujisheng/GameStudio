@@ -761,7 +761,10 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
         expect(answerSpy).toHaveBeenCalledWith("p-star", "wi-101", { choice: "采用方案 A" }),
       { timeout: 4500 },
     );
-    expect(await screen.findByTestId("triage-recent-resolved")).toBeTruthy();
+    expect(await screen.findByTestId("triage-empty-state")).toHaveTextContent("收件箱已清空");
+    await user.click(screen.getByTestId("inbox-filter-trigger"));
+    await user.click(await screen.findByTestId("inbox-category-read_history"));
+    expect(await screen.findByTestId("inbox-read-item-work_item:wi-101")).toBeTruthy();
   });
 
   it("9. ProjectKnowledgeBaseView wraps code blocks in EmbeddedScrollRegion and CreateProjectModal defaults to starter-solo on idea tab", async () => {

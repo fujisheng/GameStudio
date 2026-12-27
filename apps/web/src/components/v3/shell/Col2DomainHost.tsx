@@ -67,8 +67,8 @@ export type InboxCategoryFilter =
   | "all"
   | "decisions"
   | "deliveries"
-  | "blockers"
-  | "resolved";
+  | "alerts"
+  | "read_history";
 
 export interface AllProjectsSubViewSnapshot {
   comm: GlobalCommSubView;

@@ -109,6 +109,12 @@
   padding: 18px 24px 72px;
 }
 
+.gs-v2-inbox-wrap-centered {
+  min-height: 100%;
+  justify-content: center;
+  padding-bottom: 48px;
+}
+
 .gs-v2-ib-sec-head {
   display: flex;
   align-items: center;
@@ -303,6 +309,14 @@ html[data-theme="dark"] .gs-v2-ib-dot-run {
 
 .gs-v2-ib-dot-info {
   background-color: var(--info, var(--gs-info));
+}
+
+.gs-v2-ib-dot-success {
+  background-color: var(--success, var(--gs-success));
+}
+
+.gs-v2-ib-dot-danger {
+  background-color: var(--destructive, var(--gs-danger));
 }
 
 .gs-v2-ib-dot-faint {
@@ -542,22 +556,86 @@ html[data-theme="dark"] .gs-v2-ib-dot-run {
 .gs-v2-ib-detail {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 14px 24px 32px;
 }
 
 @media (max-width: 820px) {
   .gs-v2-ib-detail {
-    padding: 20px 16px 56px;
+    padding: 16px 16px 40px;
   }
 }
 
 .gs-v2-ib-detail-card {
-  padding: 18px 20px;
+  padding: 14px 16px;
   border-radius: 12px;
   background-color: var(--surface, var(--gs-surface-elevated));
   box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+}
+
+.gs-v2-ib-detail-report {
+  max-width: 840px;
+}
+
+.gs-v2-ib-detail-wide {
+  max-width: 1060px;
+}
+
+.gs-v2-ib-subcard {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--border, var(--gs-border));
+}
+
+.gs-v2-ib-excerpt {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+}
+
+.gs-v2-ib-excerpt[data-trigger="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-active));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
+}
+
+.gs-v2-ib-option-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text));
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 110ms ease, box-shadow 110ms ease;
+}
+
+.gs-v2-ib-option-card:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-v2-ib-option-card[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-active));
+  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--brand, var(--gs-accent));
+}
+
+.gs-v2-ib-option-radio {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  border-radius: 9999px;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow: inset 0 0 0 1px var(--input-border, var(--gs-border));
+}
+
+.gs-v2-ib-option-radio[data-active="true"] {
+  box-shadow: inset 0 0 0 4px var(--primary, var(--gs-accent));
 }

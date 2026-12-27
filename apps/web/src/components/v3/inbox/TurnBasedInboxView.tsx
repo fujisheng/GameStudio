@@ -1,24 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type ProjectDispatchThread } from "../../../lib/api";
+import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
 import {
+  buildReadHistoryItems,
   buildTurnBasedInbox,
+  computeNextSelectedInboxId,
   countTurnBasedInbox,
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
   removePendingHiddenInboxId,
+  stripInlineMarkdownPreview,
+  useInboxReadIds,
+  useInboxReadRecords,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxContextTarget,
-  type InboxRunningJobLike,
   type InboxScope,
   type TurnBasedInboxItem,
 } from "../../../lib/v3/inbox-sections";
 import {
   reconcileResolvedIds,
   registerInboxCol3Mount,
+  restoreReadInboxItem,
   restoreSnoozedInboxItem,
   scheduleInboxUndoAction,
   setInboxError,
@@ -50,16 +56,28 @@ import {
 } from "../shell/Col2DomainHost";
 import "../../../styles/v3/inbox.css";
 
+const LazyInboxInlineReportPane = lazyWithRetry(() =>
+  import("./InboxInlineReportPane").then((m) => ({
+    default: m.InboxInlineReportPane,
+  })),
+);
+
+const LazyInboxInlineDecisionPane = lazyWithRetry(() =>
+  import("./InboxInlineDecisionPane").then((m) => ({
+    default: m.InboxInlineDecisionPane,
+  })),
+);
+
 const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{
   id: InboxCategoryFilter;
   label: string;
   shortLabel: string;
 }> = [
-  { id: "all", label: "全部汇报与待办", shortLabel: "全部类别" },
+  { id: "all", label: "全部未读", shortLabel: "全部未读" },
   { id: "decisions", label: "待我拍板 / 确认", shortLabel: "待拍板" },
-  { id: "deliveries", label: "任务完成与新交付", shortLabel: "新交付" },
-  { id: "blockers", label: "关键阻塞与异常", shortLabel: "阻塞异常" },
-  { id: "resolved", label: "已处理", shortLabel: "已处理" },
+  { id: "deliveries", label: "已完成交付", shortLabel: "已完成交付" },
+  { id: "alerts", label: "异常与失败提醒", shortLabel: "异常提醒" },
+  { id: "read_history", label: "已读历史", shortLabel: "已读历史" },
 ];
 
 export interface TurnBasedInboxViewProps {
@@ -80,10 +98,10 @@ function formatRelativeClock(ts: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
   if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 60) return `${diffMin}分钟前`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
-  return `${Math.floor(diffHr / 24)} 天前`;
+  if (diffHr < 24) return `${diffHr}小时前`;
+  return `${Math.floor(diffHr / 24)}天前`;
 }
 
 function openInboxContextInDock(
@@ -164,19 +182,6 @@ function getDefaultPrimaryLabel(item: TurnBasedInboxItem): string {
   return "确认处理";
 }
 
-function getSectionLabel(section: TurnBasedInboxItem["section"]): string {
-  switch (section) {
-    case "needs_me":
-      return "轮到你";
-    case "working":
-      return "推进中";
-    case "updates":
-      return "新交付";
-    case "waiting":
-      return "稍后";
-  }
-}
-
 function matchesSearchAndSource(
   item: TurnBasedInboxItem,
   queryLower: string,
@@ -209,8 +214,10 @@ export function TurnBasedInboxView({
   const markDecisionResolved = studio?.markDecisionResolved;
   const refreshRuntimeAndDispatch = studio?.refreshRuntimeAndDispatch;
   const refreshInbox = studio?.refreshInbox;
+  const refreshChats = studio?.refreshChats;
   const openProjectView = studio?.openProjectView;
   const openTaskInspector = studio?.openTaskInspector;
+  const openKnowledgeDoc = studio?.openKnowledgeDoc;
 
   const currentProjectId =
     selectedProjectId && selectedProjectId !== "all"
@@ -233,6 +240,8 @@ export function TurnBasedInboxView({
 
   const snoozedIds = useSnoozedInboxIds();
   const pendingHiddenIdsExternal = usePendingHiddenInboxIds();
+  const readIds = useInboxReadIds();
+  const readRecords = useInboxReadRecords();
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -250,7 +259,7 @@ export function TurnBasedInboxView({
     try {
       const [orgRes, boardRes] = await Promise.all([
         typeof api.getPersonalOrgInbox === "function"
-          ? api.getPersonalOrgInbox().catch(() => null)
+          ? api.getPersonalOrgInbox(false).catch(() => null)
           : Promise.resolve(null),
         typeof api.getGlobalDispatchBoard === "function"
           ? api.getGlobalDispatchBoard({ limit: 30 }).catch(() => null)
@@ -285,11 +294,46 @@ export function TurnBasedInboxView({
     }
   }, [studio]);
 
+  const loadReadHistoryData = useCallback(async () => {
+    if (!mountedRef.current || !studio) return;
+    if (typeof api.getPersonalOrgInbox !== "function") return;
+    try {
+      const orgRes = await api.getPersonalOrgInbox(true).catch(() => null);
+      if (!mountedRef.current || !orgRes || typeof orgRes !== "object") return;
+      syncInboxRemoteData({
+        readHistoryOrgDeliveries: Array.isArray(orgRes.deliveries) ? orgRes.deliveries : [],
+        readHistoryOrgDigests: Array.isArray(orgRes.directorDigests) ? orgRes.directorDigests : [],
+        readHistoryLoaded: true,
+      });
+    } catch {
+      // ignore transient error
+    }
+  }, [studio]);
+
   useEffect(() => {
     void loadInboxData();
   }, [loadInboxData, orgInboxVersion, globalBoardVersion]);
 
-  const { personalInbox, runningJobs, recentReports, sortMode, searchQuery, sourceFilter, selectedItemId, resolvedIds, recentResolved, pendingUndo, loading, error } = inboxStore;
+  useEffect(() => {
+    if (categoryFilter !== "read_history") return;
+    void loadReadHistoryData();
+  }, [categoryFilter, loadReadHistoryData, orgInboxVersion]);
+
+  const {
+    personalInbox,
+    runningJobs,
+    recentReports,
+    readHistoryOrgDeliveries,
+    readHistoryOrgDigests,
+    sortMode,
+    searchQuery,
+    sourceFilter,
+    selectedItemId,
+    resolvedIds,
+    pendingUndo,
+    loading,
+    error,
+  } = inboxStore;
 
   const effectiveScope: InboxScope =
     v3?.isAllProjectsScope !== undefined
@@ -318,6 +362,8 @@ export function TurnBasedInboxView({
         prompt: dm.question,
         options: dm.options,
         createdAt: dm.createdAt,
+        mergeConflictBrief: (dm.mergeConflictBrief ?? null) as Record<string, unknown> | null,
+        conflictingFiles: dm.conflictingFiles,
       })),
       orgInbox: {
         needsYouItems: personalInbox.needsYouItems.map((wi) => ({
@@ -340,17 +386,28 @@ export function TurnBasedInboxView({
         projectName:
           ev.projectName ||
           (ev.projectId ? projectNameById.get(ev.projectId) : undefined),
+        sourceJobId: ev.sourceJobId ?? null,
         title: ev.title,
         summary: ev.rationaleMd,
         rationale: ev.rationaleMd,
+        proposalKind: ev.proposalKind,
+        triggerKind: ev.triggerKind,
+        verificationStatus: ev.verificationStatus,
+        verificationLog: ev.verificationLog,
+        targetRef: ev.targetRef,
+        slug: ev.slug,
         createdAt: ev.createdAt,
       })),
       gates: (safeInbox.gates ?? []).map((g) => ({
         id: g.id,
         projectId: g.projectId ?? null,
         projectName: g.projectName ?? null,
+        taskId: g.taskId ?? null,
         taskTitle: g.taskTitle ?? null,
-        summary: g.title,
+        summary: g.summaryMd || g.title,
+        gateType: g.gateType ?? null,
+        onApprove: g.onApprove ?? null,
+        artifactIds: g.artifactIds,
         createdAt: g.createdAt,
       })),
       blockers: (safeInbox.blockers ?? []).map((b) => ({
@@ -360,6 +417,8 @@ export function TurnBasedInboxView({
         projectName: b.projectName ?? null,
         taskTitle: b.taskTitle,
         reason: b.detailMd || b.title || "任务已阻塞",
+        category: b.category ?? null,
+        suggestedOptions: b.suggestedOptions,
         createdAt: b.createdAt,
       })),
       handlers: {
@@ -437,6 +496,7 @@ export function TurnBasedInboxView({
     });
   }, [
     bumpWorkItemsVersion,
+    currentProjectId,
     dispatchOverview,
     inbox,
     loadInboxData,
@@ -491,51 +551,36 @@ export function TurnBasedInboxView({
     return next;
   }, [pendingHiddenIdsExternal, pendingUndo, resolvedIds]);
 
-  const mergedRunningJobs = useMemo<InboxRunningJobLike[]>(() => {
-    const out: InboxRunningJobLike[] = [...runningJobs];
-    const seen = new Set(out.map((j) => j.id));
-    const byProj = studio?.dagByProject ?? {};
-    for (const [pid, state] of Object.entries(byProj)) {
-      const projName = projectNameById.get(pid) ?? "";
-      for (const task of state?.tasks ?? []) {
-        if (task.status === "in_progress" && !seen.has(task.id)) {
-          seen.add(task.id);
-          out.push({
-            id: task.id,
-            projectId: pid,
-            projectName: projName,
-            title: task.title,
-            status: "running",
-            updatedAt: task.updatedAt ?? 0,
-            createdAt: task.createdAt ?? 0,
-          });
-        }
-      }
-    }
-    return out;
-  }, [projectNameById, runningJobs, studio?.dagByProject]);
+  const hiddenOrReadSet = useMemo(() => {
+    const next = new Set<string>(hiddenPendingIds);
+    for (const id of readIds) next.add(id);
+    for (const id of snoozedIds) next.add(id);
+    return next;
+  }, [hiddenPendingIds, readIds, snoozedIds]);
 
   const allSections = useMemo(
     () =>
       buildTurnBasedInbox({
         needsYouItems: combinedNeedsYouItems,
-        runningJobs: mergedRunningJobs,
+        boardTasks: runningJobs,
         assignedToMeItems: personalInbox.assignedToMeItems,
         recentReports,
         directorDigests: personalInbox.directorDigests,
         projectNameById,
         snoozedIds,
         hiddenPendingIds,
+        readIds,
         sortMode,
       }),
     [
       combinedNeedsYouItems,
       hiddenPendingIds,
-      mergedRunningJobs,
       personalInbox.assignedToMeItems,
       personalInbox.directorDigests,
       projectNameById,
+      readIds,
       recentReports,
+      runningJobs,
       snoozedIds,
       sortMode,
     ],
@@ -547,104 +592,155 @@ export function TurnBasedInboxView({
   );
 
   const queryLower = searchQuery.trim().toLowerCase();
-  const filteredScopedSections = useMemo(() => {
-    const needsMeBase = scopedSections.needs_me.filter((item) =>
-      matchesSearchAndSource(item, queryLower, sourceFilter),
-    );
-    const waitingBase = scopedSections.waiting.filter((item) =>
-      matchesSearchAndSource(item, queryLower, sourceFilter),
-    );
-    return {
-      needs_me:
-        categoryFilter === "blockers"
-          ? needsMeBase.filter(
-              (item) => item.sourceKind === "blocker" || item.sourceKind === "gate",
-            )
-          : needsMeBase,
-      working: scopedSections.working.filter((item) =>
+  const filteredScopedSections = useMemo(
+    () => ({
+      needs_me: scopedSections.needs_me.filter((item) =>
         matchesSearchAndSource(item, queryLower, sourceFilter),
       ),
       updates: scopedSections.updates.filter((item) =>
         matchesSearchAndSource(item, queryLower, sourceFilter),
       ),
-      waiting:
-        categoryFilter === "blockers"
-          ? waitingBase.filter((item) => !item.isSnoozed)
-          : waitingBase,
-    };
-  }, [categoryFilter, queryLower, scopedSections, sourceFilter]);
+      alerts: scopedSections.alerts.filter((item) =>
+        matchesSearchAndSource(item, queryLower, sourceFilter),
+      ),
+    }),
+    [queryLower, scopedSections, sourceFilter],
+  );
 
-  const scopedRecentResolved = useMemo(() => {
-    if (effectiveScope === "current_project" && currentProject?.name) {
-      return recentResolved.filter((entry) => entry.projectName === currentProject.name);
-    }
-    return recentResolved;
-  }, [currentProject?.name, effectiveScope, recentResolved]);
+  const readHistoryItems = useMemo(() => {
+    const merged = buildReadHistoryItems({
+      localRecords: readRecords,
+      serverReadDeliveries: readHistoryOrgDeliveries,
+      serverReadDigests: readHistoryOrgDigests,
+      projectNameById,
+    });
+    const scoped =
+      effectiveScope === "current_project" && currentProjectId
+        ? merged.filter((item) => item.projectId === currentProjectId)
+        : merged;
+    return scoped.filter((item) =>
+      matchesSearchAndSource(item, queryLower, sourceFilter),
+    );
+  }, [
+    currentProjectId,
+    effectiveScope,
+    projectNameById,
+    queryLower,
+    readHistoryOrgDeliveries,
+    readHistoryOrgDigests,
+    readRecords,
+    sourceFilter,
+  ]);
 
-  const showNeedsMe =
-    categoryFilter === "all" || categoryFilter === "decisions" || categoryFilter === "blockers";
-  const showWorking = categoryFilter === "all";
+  const showNeedsMe = categoryFilter === "all" || categoryFilter === "decisions";
   const showUpdates = categoryFilter === "all" || categoryFilter === "deliveries";
-  const showWaiting = categoryFilter === "all" || categoryFilter === "blockers";
-  const showRecent =
-    categoryFilter === "resolved" || (categoryFilter === "all" && scopedRecentResolved.length > 0);
+  const showAlerts = categoryFilter === "all" || categoryFilter === "alerts";
+  const showReadHistory = categoryFilter === "read_history";
 
   const scopedCounts = useMemo(
     () => countTurnBasedInbox(filteredScopedSections),
     [filteredScopedSections],
   );
-  const totalScoped =
-    (showNeedsMe ? scopedCounts.needsMe : 0) +
-    (showWorking ? scopedCounts.working : 0) +
-    (showUpdates ? scopedCounts.updates : 0) +
-    (showWaiting ? scopedCounts.waiting : 0) +
-    (categoryFilter === "resolved" ? scopedRecentResolved.length : 0);
 
   const richProjectFilter =
     effectiveScope === "current_project" ? (currentProjectId ?? "all") : "all";
-  const hasRichGateOrBlockerCards = useMemo(() => {
+  const hasRichGateCards = useMemo(() => {
     if (!studio || !showNeedsMe) return false;
-    const snoozedSet = new Set(snoozedIds);
     const matchesScope = (pid: string | null | undefined) =>
       richProjectFilter === "all" || pid === richProjectFilter;
-    const hasGate = (inbox?.gates ?? []).some(
-      (g) => matchesScope(g.projectId) && !snoozedSet.has(`gate:${g.id}`),
+    return (inbox?.gates ?? []).some(
+      (g) => matchesScope(g.projectId) && !hiddenOrReadSet.has(`gate:${g.id}`),
     );
-    const hasBlocker = (inbox?.blockers ?? []).some(
-      (b) => matchesScope(b.projectId) && !snoozedSet.has(`blocker:${b.id}`),
+  }, [hiddenOrReadSet, inbox?.gates, richProjectFilter, showNeedsMe, studio]);
+
+  const hasRichBlockerCards = useMemo(() => {
+    if (!studio || !showAlerts) return false;
+    const matchesScope = (pid: string | null | undefined) =>
+      richProjectFilter === "all" || pid === richProjectFilter;
+    return (inbox?.blockers ?? []).some(
+      (b) => matchesScope(b.projectId) && !hiddenOrReadSet.has(`blocker:${b.id}`),
     );
-    return hasGate || hasBlocker;
-  }, [inbox?.blockers, inbox?.gates, richProjectFilter, showNeedsMe, snoozedIds, studio]);
+  }, [hiddenOrReadSet, inbox?.blockers, richProjectFilter, showAlerts, studio]);
 
   const visibleNeedsMeItems = useMemo(
     () =>
-      hasRichGateOrBlockerCards
-        ? filteredScopedSections.needs_me.filter(
-            (item) => item.sourceKind !== "gate" && item.sourceKind !== "blocker",
-          )
+      hasRichGateCards
+        ? filteredScopedSections.needs_me.filter((item) => item.sourceKind !== "gate")
         : filteredScopedSections.needs_me,
-    [filteredScopedSections.needs_me, hasRichGateOrBlockerCards],
+    [filteredScopedSections.needs_me, hasRichGateCards],
+  );
+
+  const visibleAlertItems = useMemo(
+    () =>
+      hasRichBlockerCards
+        ? filteredScopedSections.alerts.filter((item) => item.sourceKind !== "blocker")
+        : filteredScopedSections.alerts,
+    [filteredScopedSections.alerts, hasRichBlockerCards],
+  );
+
+  const totalVisibleInSectionView =
+    (showNeedsMe ? (visibleNeedsMeItems.length + (hasRichGateCards ? 1 : 0)) : 0) +
+    (showUpdates ? filteredScopedSections.updates.length : 0) +
+    (showAlerts ? (visibleAlertItems.length + (hasRichBlockerCards ? 1 : 0)) : 0) +
+    (showReadHistory ? readHistoryItems.length : 0);
+
+  const allScopedActiveItems = useMemo(
+    () => [
+      ...scopedSections.needs_me,
+      ...scopedSections.updates,
+      ...scopedSections.alerts,
+    ],
+    [scopedSections.alerts, scopedSections.needs_me, scopedSections.updates],
+  );
+
+  const orderedActiveIds = useMemo(
+    () => [
+      ...(showNeedsMe ? filteredScopedSections.needs_me.map((i) => i.id) : []),
+      ...(showUpdates ? filteredScopedSections.updates.map((i) => i.id) : []),
+      ...(showAlerts ? filteredScopedSections.alerts.map((i) => i.id) : []),
+    ],
+    [
+      filteredScopedSections.alerts,
+      filteredScopedSections.needs_me,
+      filteredScopedSections.updates,
+      showAlerts,
+      showNeedsMe,
+      showUpdates,
+    ],
   );
 
   const selectedItem = useMemo<TurnBasedInboxItem | null>(() => {
     if (!selectedItemId) return null;
+    if (showReadHistory) {
+      return readHistoryItems.find((entry) => entry.id === selectedItemId) ?? null;
+    }
     const pool = [
       ...scopedSections.needs_me,
-      ...scopedSections.working,
       ...scopedSections.updates,
-      ...scopedSections.waiting,
+      ...scopedSections.alerts,
       ...allSections.needs_me,
-      ...allSections.working,
       ...allSections.updates,
-      ...allSections.waiting,
+      ...allSections.alerts,
+      ...readHistoryItems,
     ];
     return pool.find((entry) => entry.id === selectedItemId) ?? null;
-  }, [allSections, scopedSections, selectedItemId]);
+  }, [allSections, readHistoryItems, scopedSections, selectedItemId, showReadHistory]);
 
-  const advanceSelectionAfterAction = (actedId: string) => {
-    if (selectedItemId !== actedId) return;
-    const nextCandidate = scopedSections.needs_me.find((entry) => entry.id !== actedId);
-    setSelectedInboxItemId(nextCandidate?.id ?? null);
+  // Clear stale selection if the item disappeared outside our own advance handler
+  useEffect(() => {
+    if (!selectedItemId) return;
+    if (selectedItem) return;
+    setSelectedInboxItemId(null);
+  }, [selectedItem, selectedItemId]);
+
+  const advanceSelectionAfterRemoval = (removedId: string) => {
+    if (selectedItemId !== removedId) return;
+    const nextId = computeNextSelectedInboxId(
+      orderedActiveIds,
+      new Set([removedId]),
+      selectedItemId,
+    );
+    setSelectedInboxItemId(nextId);
   };
 
   const handleTriggerAction = (
@@ -659,7 +755,7 @@ export function TurnBasedInboxView({
       void item.respond?.(choice, draft || undefined);
       return;
     }
-    advanceSelectionAfterAction(item.id);
+    advanceSelectionAfterRemoval(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
@@ -684,7 +780,7 @@ export function TurnBasedInboxView({
 
   const handleSnooze = (item: TurnBasedInboxItem) => {
     const previousSelectedId = selectedItemId;
-    advanceSelectionAfterAction(item.id);
+    advanceSelectionAfterRemoval(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
@@ -697,9 +793,73 @@ export function TurnBasedInboxView({
     );
   };
 
+  const handleMarkItemRead = (item: TurnBasedInboxItem, label = "已读") => {
+    const previousSelectedId = selectedItemId;
+    advanceSelectionAfterRemoval(item.id);
+    scheduleInboxUndoAction(
+      {
+        id: item.id,
+        item,
+        kind: "mark_read",
+        label,
+        previousSelectedId,
+        onCommitted: async () => {
+          await Promise.allSettled([loadInboxData(), v3?.refreshOrgInbox?.()]);
+        },
+      },
+      undoWindowMs,
+    );
+  };
+
+  const handleMarkItemUnread = (item: TurnBasedInboxItem) => {
+    restoreReadInboxItem(item.id);
+  };
+
+  const handleMarkAllRead = () => {
+    if (allScopedActiveItems.length === 0) return;
+    const previousSelectedId = selectedItemId;
+    setSelectedInboxItemId(null);
+    scheduleInboxUndoAction(
+      {
+        id: `mark-all-${Date.now()}`,
+        item: allScopedActiveItems[0]!,
+        items: allScopedActiveItems,
+        kind: "mark_all_read",
+        label: `已将 ${allScopedActiveItems.length} 项标为已读`,
+        projectIdScope: effectiveScope === "current_project" ? (currentProjectId ?? null) : null,
+        previousSelectedId,
+        onCommitted: async () => {
+          await Promise.allSettled([
+            loadInboxData(),
+            v3?.refreshOrgInbox?.(),
+            v3?.refreshOverview?.(),
+          ]);
+        },
+      },
+      undoWindowMs,
+    );
+  };
+
   const handleRestoreSnoozed = useCallback((itemId: string) => {
     restoreSnoozedInboxItem(itemId);
   }, []);
+
+  const handleResolveBlocker = async (blockerId: string, resolutionNote: string) => {
+    try {
+      await api.resolveBlocker(blockerId, {
+        resolutionNote,
+        resolvedByMemberId: studio?.producerMemberId ?? undefined,
+      });
+      advanceSelectionAfterRemoval(`blocker:${blockerId}`);
+      await Promise.allSettled([
+        refreshInbox?.(),
+        refreshChats?.(),
+        v3?.refreshOverview?.(),
+      ]);
+    } catch (err) {
+      setInboxError(err instanceof Error ? err.message : "标记阻塞解决失败");
+    }
+  };
 
   const handleOpenContext = (target: InboxContextTarget) => {
     if (rightDock) {
@@ -715,21 +875,48 @@ export function TurnBasedInboxView({
     }
   };
 
-  const handleMarkDigestsRead = async () => {
-    if (typeof api.markAllOrgDeliveriesRead !== "function") return;
-    try {
-      await api.markAllOrgDeliveriesRead(
-        effectiveScope === "current_project" ? (currentProjectId ?? undefined) : undefined,
-      );
-      await Promise.allSettled([loadInboxData(), v3?.refreshOrgInbox?.()]);
-    } catch (err) {
-      setInboxError(err instanceof Error ? err.message : "标记已读失败");
+  const handleOpenInTasks = (
+    projectId: string,
+    workItemId: string | null,
+    taskId: string | null,
+  ) => {
+    if (workItemId && v3?.enterProjectTasks) {
+      v3.enterProjectTasks(projectId, {
+        navigationMode: "drill",
+        itemId: workItemId,
+        subTab: "report",
+      });
+      return;
     }
+    if (taskId && v3?.openStandaloneReport) {
+      v3.openStandaloneReport(projectId, taskId);
+      return;
+    }
+    if (taskId && studio?.openTaskReport) {
+      studio.openTaskReport(taskId, projectId, {
+        navigationMode: "drill",
+        target: "center",
+      });
+      return;
+    }
+    openProjectView?.(projectId, "board", { navigationMode: "drill" });
+  };
+
+  const handleOpenKnowledgeDoc = (projectId: string, docPath: string) => {
+    if (rightDock) {
+      rightDock.openRightDockPane({
+        kind: "knowledge_doc",
+        payload: { projectId, path: docPath },
+      });
+      return;
+    }
+    openKnowledgeDoc?.(docPath, projectId, { target: "right_dock" });
   };
 
   const handleRefresh = () => {
     void Promise.allSettled([
       loadInboxData(),
+      categoryFilter === "read_history" ? loadReadHistoryData() : Promise.resolve(),
       v3?.refreshOverview?.(),
       v3?.refreshOrgInbox?.(),
       refreshRuntimeAndDispatch?.(),
@@ -743,8 +930,20 @@ export function TurnBasedInboxView({
         ? currentProject.name
         : "当前项目";
   const activeCategoryShortLabel =
-    INBOX_CATEGORY_OPTIONS.find((opt) => opt.id === categoryFilter)?.shortLabel ?? "全部类别";
+    INBOX_CATEGORY_OPTIONS.find((opt) => opt.id === categoryFilter)?.shortLabel ?? "全部未读";
   const isCol2Open = inboxStore.col2MountCount > 0;
+
+  const renderToastText = () => {
+    if (!pendingUndo) return "";
+    if (pendingUndo.kind === "snooze") return `已暂缓「${pendingUndo.item.title}」`;
+    if (pendingUndo.kind === "mark_all_read") {
+      return `已将 ${pendingUndo.items?.length ?? 0} 项标为已读`;
+    }
+    if (pendingUndo.kind === "mark_read") {
+      return `已${pendingUndo.label || "标为已读"} · ${pendingUndo.item.title}`;
+    }
+    return `已选择「${pendingUndo.label}」· ${pendingUndo.item.title}`;
+  };
 
   const renderUndoToast = () =>
     pendingUndo ? (
@@ -754,11 +953,7 @@ export function TurnBasedInboxView({
         data-testid="inbox-undo-toast"
         className="gs-v2-ib-toast"
       >
-        <span className="truncate">
-          {pendingUndo.kind === "snooze"
-            ? `已暂缓「${pendingUndo.item.title}」`
-            : `已选择「${pendingUndo.label}」· ${pendingUndo.item.title}`}
-        </span>
+        <span className="truncate">{renderToastText()}</span>
         <button
           type="button"
           data-testid="inbox-undo-button"
@@ -771,325 +966,106 @@ export function TurnBasedInboxView({
     ) : null;
 
   if (selectedItem) {
-    const options = selectedItem.options ?? [];
-    const primaryOpt = options[0] ?? {
-      label: getDefaultPrimaryLabel(selectedItem),
-      value: "confirm",
-      tone: "primary" as const,
-    };
-    const otherOpts = options.slice(1);
-    const isNeedsMe = selectedItem.section === "needs_me";
-    const supportsReply =
-      selectedItem.sourceKind === "work_item" ||
-      selectedItem.sourceKind === "dispatch_decision" ||
-      selectedItem.sourceKind === "org_message" ||
-      selectedItem.sourceKind === "org_proposal";
-    const detailDraft = replyDrafts[selectedItem.id] ?? "";
-    const priorityText = selectedItem.priority ? selectedItem.priority.toUpperCase() : null;
+    const gateRecord =
+      selectedItem.sourceKind === "gate"
+        ? (inbox?.gates ?? []).find((g) => g.id === selectedItem.rawEntityId) ?? null
+        : null;
+    const blockerRecord =
+      selectedItem.sourceKind === "blocker"
+        ? (inbox?.blockers ?? []).find((b) => b.id === selectedItem.rawEntityId) ?? null
+        : null;
+    const evolutionRecord =
+      selectedItem.sourceKind === "evolution"
+        ? (dispatchOverview?.pendingEvolutions ?? []).find(
+            (ev) => ev.id === selectedItem.rawEntityId,
+          ) ?? null
+        : null;
+    const memberProposalRecord =
+      selectedItem.sourceKind === "org_proposal"
+        ? (personalInbox.pendingMemberProposals ?? []).find(
+            (p) => p.id === selectedItem.rawEntityId,
+          ) ?? null
+        : null;
 
     return (
-      <div data-testid="turn-based-inbox-view" className="gs-v2-inbox-page">
-        <header
-          data-testid="inbox-page-header"
-          data-v2-page-header="true"
-          data-v3-title-row="true"
-          className="gs-v2-inbox-header h-[48px]"
-        >
-          <div className="gs-v2-inbox-header-left min-w-0">
-            <Col2RestoreTrigger slotMode="inline" />
-            <IconActionButton
-              icon="arrow-left"
-              size="md"
-              label="返回收件箱列表"
-              tooltip="返回收件箱列表"
-              testId="inbox-detail-back-btn"
-              onClick={() => setSelectedInboxItemId(null)}
-            />
-            <span className="hidden shrink-0 text-[13px] text-[var(--muted-foreground)] sm:inline">
-              收件箱
-            </span>
-            <span
-              aria-hidden="true"
-              className="hidden shrink-0 text-[13px] text-[var(--faint-foreground)] sm:inline"
+      <>
+        <Suspense
+          fallback={
+            <div
+              data-testid="turn-based-inbox-view"
+              className="gs-v2-inbox-page items-center justify-center text-[12px] text-[var(--muted-foreground)]"
             >
-              /
-            </span>
-            <h1 className="min-w-0 truncate">{selectedItem.title}</h1>
-          </div>
-
-          <div className="gs-v2-inbox-header-right gap-1">
-            <IconActionButton
-              icon="external-link"
-              size="md"
-              label="在右侧栏对照打开"
-              tooltip="在右侧栏对照打开"
-              testId="inbox-detail-open-dock-btn"
-              onClick={() => handleOpenContext(selectedItem.contextTarget)}
-            />
-            <div className="hidden lg:inline-flex items-center">
-              <RightDockUtilityCluster showDivider />
+              正在加载详情…
             </div>
-          </div>
-        </header>
-
-        <div className="gs-v2-inbox-scroll">
-          <article
-            data-testid="inbox-detail-canvas"
-            data-selected-item-id={selectedItem.id}
-            className="gs-v2-ib-detail"
-          >
-            {error ? (
-              <div
-                role="alert"
-                data-testid="inbox-error-banner"
-                className="gs-callout gs-callout-danger rounded-[10px] px-3 py-2 text-[12px]"
-              >
-                {error}
-              </div>
-            ) : null}
-
-            <div className="gs-v2-ib-meta">
-              <StatusDot
-                tone={
-                  selectedItem.section === "needs_me"
-                    ? "warning"
-                    : selectedItem.section === "working"
-                      ? "accent"
-                      : selectedItem.section === "updates"
-                        ? "info"
-                        : "neutral"
+          }
+        >
+          {selectedItem.section === "updates" ? (
+            <LazyInboxInlineReportPane
+              item={selectedItem}
+              error={error}
+              onBack={() => setSelectedInboxItemId(null)}
+              onMarkRead={(it) => handleMarkItemRead(it, "已读")}
+              onMarkUnread={handleMarkItemUnread}
+              onOpenInTasks={handleOpenInTasks}
+              onOpenContext={handleOpenContext}
+              onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
+              onOpenImageLightbox={(imgItem, gallery) => {
+                rightDock?.openRightDockPane({
+                  kind: "image_viewer",
+                  singletonKey: `image:${imgItem.sourcePath ?? imgItem.id}`,
+                  title: imgItem.title || imgItem.alt || "图片预览",
+                  payload: {
+                    src: imgItem.src,
+                    rawSrc: imgItem.src,
+                    alt: imgItem.alt,
+                    title: imgItem.title,
+                    sourcePath: imgItem.sourcePath,
+                    sourceLabel: imgItem.sourceLabel,
+                    gallery,
+                  },
+                });
+              }}
+              onOpenExternalPreview={(href, pid) => {
+                if (!rightDock?.openExternalLink?.(href, "report")) {
+                  handleOpenContext({
+                    kind: "game_preview",
+                    projectId: pid,
+                    title: `预览 · ${selectedItem.projectName}`,
+                  });
                 }
-                size={6}
-                pulse={selectedItem.section === "working"}
-              />
-              <span>{getSectionLabel(selectedItem.section)}</span>
-              <span aria-hidden="true" className="text-[var(--muted-foreground)]">·</span>
-              <span>{selectedItem.projectName}</span>
-            </div>
-
-            <h2 className="m-0 text-[20px] font-semibold leading-[28px] text-[var(--foreground)]">
-              {selectedItem.title}
-            </h2>
-
-            <div className="gs-v2-ib-detail-card gs-squircle">
-              <p className="m-0 whitespace-pre-wrap text-[14px] leading-[22px] text-[var(--foreground)]">
-                {selectedItem.summary || "点击右上角可在右侧栏对照查看关联上下文。"}
-              </p>
-              <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2.5 pt-3.5 gs-hairline-t text-[12px] sm:grid-cols-4">
-                <div className="space-y-0.5">
-                  <dt className="text-[11px] text-[var(--muted-foreground)]">所属项目</dt>
-                  <dd className="m-0 truncate font-medium text-[var(--foreground)]">{selectedItem.projectName}</dd>
-                </div>
-                <div className="space-y-0.5">
-                  <dt className="text-[11px] text-[var(--muted-foreground)]">来源类型</dt>
-                  <dd className="m-0 truncate font-medium text-[var(--foreground)]">{selectedItem.sourceLabel}</dd>
-                </div>
-                <div className="space-y-0.5">
-                  <dt className="text-[11px] text-[var(--muted-foreground)]">编号 / 优先级</dt>
-                  <dd className="m-0 truncate font-mono font-medium tabular-nums text-[var(--foreground)]">
-                    {[normalizeWorkItemKey(selectedItem.itemKey), priorityText].filter(Boolean).join(" · ") || "—"}
-                  </dd>
-                </div>
-                <div className="space-y-0.5">
-                  <dt className="text-[11px] text-[var(--muted-foreground)]">更新时间</dt>
-                  <dd className="m-0 truncate font-medium tabular-nums text-[var(--foreground)]">
-                    {selectedItem.timestamp > 0 ? formatRelativeClock(selectedItem.timestamp) : "刚刚"}
-                  </dd>
-                </div>
-              </dl>
-              <div
-                data-testid="inbox-detail-references"
-                className="mt-3.5 flex flex-wrap items-center gap-1.5 pt-3 gs-hairline-t"
-              >
-                <span className="mr-1 text-[11px] text-[var(--muted-foreground)]">
-                  关联引用
-                </span>
-                <button
-                  type="button"
-                  data-testid="inbox-detail-ref-context"
-                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
-                  className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-                >
-                  <StudioIcon name="external-link" size="xs" />
-                  <span>
-                    {selectedItem.contextTarget.kind === "task_report"
-                      ? "打开完整报告"
-                      : selectedItem.contextTarget.kind === "worker_session"
-                        ? "打开执行会话"
-                        : "打开关联上下文"}
-                  </span>
-                </button>
-                {selectedItem.diffTarget ? (
-                  <button
-                    type="button"
-                    data-testid="inbox-detail-ref-diff"
-                    onClick={() => handleOpenContext(selectedItem.diffTarget!)}
-                    className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                  >
-                    <StudioIcon name="file-diff" size="xs" />
-                    <span>代码 Diff</span>
-                  </button>
-                ) : null}
-                {selectedItem.previewTarget ? (
-                  <button
-                    type="button"
-                    data-testid="inbox-detail-ref-preview"
-                    onClick={() => handleOpenContext(selectedItem.previewTarget!)}
-                    className="inline-flex h-[26px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                  >
-                    <StudioIcon name="gamepad" size="xs" />
-                    <span>伴随预览</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-
-            {isNeedsMe ? (
-              <div className="flex flex-col gap-3">
-                {supportsReply ? (
-                  <textarea
-                    rows={2}
-                    data-testid="inbox-detail-reply-input"
-                    value={detailDraft}
-                    onChange={(ev) =>
-                      setReplyDrafts((prev) => ({
-                        ...prev,
-                        [selectedItem.id]: ev.target.value,
-                      }))
-                    }
-                    placeholder="补充说明或拍板理由（可选）…"
-                    className="gs-v2-ib-reply-textarea !px-5 w-full"
-                  />
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-variant="primary"
-                    data-testid="inbox-detail-action-primary"
-                    onClick={() =>
-                      handleTriggerAction(selectedItem, primaryOpt.value, primaryOpt.label)
-                    }
-                    className={`gs-v2-ib-btn h-[28px] px-3 text-[12px] ${
-                      primaryOpt.tone === "danger"
-                        ? "gs-v2-ib-btn-danger"
-                        : "gs-v2-ib-btn-pri"
-                    }`}
-                  >
-                    {primaryOpt.label}
-                  </button>
-
-                  {otherOpts.map((opt, idx) => (
-                    <button
-                      key={`${opt.value}-${idx}`}
-                      type="button"
-                      data-testid={
-                        idx === 0
-                          ? "inbox-detail-action-secondary"
-                          : `inbox-detail-action-${opt.value}`
-                      }
-                      onClick={() => handleTriggerAction(selectedItem, opt.value, opt.label)}
-                      className={`gs-v2-ib-btn h-[28px] px-3 text-[12px] ${
-                        opt.tone === "danger"
-                          ? "gs-v2-ib-btn-danger"
-                          : "gs-v2-ib-btn-ghost-plain"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-
-                  <button
-                    type="button"
-                    data-testid="inbox-detail-snooze-btn"
-                    onClick={() => handleSnooze(selectedItem)}
-                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
-                  >
-                    <StudioIcon name="clock" size="xs" />
-                    <span>稍后</span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
-            {selectedItem.section === "working" ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  data-variant="primary"
-                  data-testid="inbox-detail-open-working-context"
-                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
-                  className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
-                >
-                  {selectedItem.contextTarget.kind === "worker_session"
-                    ? "在右侧栏查看会话"
-                    : "在右侧栏查看工单"}
-                </button>
-              </div>
-            ) : null}
-
-            {selectedItem.section === "updates" ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  data-variant="primary"
-                  data-testid="inbox-detail-open-update-context"
-                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
-                  className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
-                >
-                  在右侧栏查看报告
-                </button>
-                {selectedItem.diffTarget ? (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenContext(selectedItem.diffTarget!)}
-                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
-                  >
-                    <StudioIcon name="file-diff" size="xs" />
-                    <span>查看 Diff</span>
-                  </button>
-                ) : null}
-                {selectedItem.previewTarget ? (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenContext(selectedItem.previewTarget!)}
-                    className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
-                  >
-                    <StudioIcon name="gamepad" size="xs" />
-                    <span>伴随预览</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {selectedItem.section === "waiting" ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {selectedItem.isSnoozed ? (
-                  <button
-                    type="button"
-                    data-variant="primary"
-                    data-testid="inbox-detail-restore-btn"
-                    onClick={() => handleRestoreSnoozed(selectedItem.id)}
-                    className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
-                  >
-                    恢复至待处理
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => handleOpenContext(selectedItem.contextTarget)}
-                  className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2.5 text-[12px]"
-                >
-                  <StudioIcon name="external-link" size="xs" />
-                  <span>查看详情</span>
-                </button>
-              </div>
-            ) : null}
-          </article>
-        </div>
-
+              }}
+            />
+          ) : (
+            <LazyInboxInlineDecisionPane
+              item={selectedItem}
+              error={error}
+              draft={replyDrafts[selectedItem.id] ?? ""}
+              onDraftChange={(next) =>
+                setReplyDrafts((prev) => ({
+                  ...prev,
+                  [selectedItem.id]: next,
+                }))
+              }
+              gateRecord={gateRecord}
+              blockerRecord={blockerRecord}
+              evolutionRecord={evolutionRecord}
+              memberProposalRecord={memberProposalRecord}
+              producerMemberId={studio?.producerMemberId ?? null}
+              onBack={() => setSelectedInboxItemId(null)}
+              onTriggerAction={handleTriggerAction}
+              onSnooze={handleSnooze}
+              onRestoreSnoozed={handleRestoreSnoozed}
+              onMarkRead={handleMarkItemRead}
+              onMarkUnread={handleMarkItemUnread}
+              onResolveBlocker={handleResolveBlocker}
+              onOpenContext={handleOpenContext}
+              onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
+              onOpenInTasks={handleOpenInTasks}
+            />
+          )}
+        </Suspense>
         {renderUndoToast()}
-      </div>
+      </>
     );
   }
 
@@ -1160,6 +1136,17 @@ export function TurnBasedInboxView({
         </div>
 
         <div className="gs-v2-inbox-header-right gap-1">
+          {!isCol2Open && allScopedActiveItems.length > 0 && !showReadHistory ? (
+            <button
+              type="button"
+              data-testid="inbox-mark-all-read-btn"
+              onClick={handleMarkAllRead}
+              className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2 text-[12px]"
+            >
+              <StudioIcon name="check-check" size="xs" />
+              <span>全部标为已读</span>
+            </button>
+          ) : null}
           <IconActionButton
             icon="refresh"
             label="刷新收件箱"
@@ -1174,7 +1161,9 @@ export function TurnBasedInboxView({
       </header>
 
       <div className="gs-v2-inbox-scroll">
-        <div className="gs-v2-inbox-wrap">
+        <div
+          className={`gs-v2-inbox-wrap${totalVisibleInSectionView === 0 ? " gs-v2-inbox-wrap-centered" : ""}`}
+        >
           {error ? (
             <div
               role="alert"
@@ -1185,503 +1174,516 @@ export function TurnBasedInboxView({
             </div>
           ) : null}
 
-          {totalScoped === 0 && !hasRichGateOrBlockerCards ? (
+          {totalVisibleInSectionView === 0 ? (
             <div
               data-testid="triage-empty-state"
-              className="flex flex-col items-center justify-center gap-2.5 py-20 text-center"
+              className="flex flex-col items-center justify-center gap-2.5 py-8 text-center"
             >
-              <StudioIcon name="check-circle" size="md" tone="muted" />
+              <StudioIcon
+                name={showReadHistory ? "history" : "check-circle"}
+                size="md"
+                tone="muted"
+              />
               <div className="text-[14px] font-semibold text-[var(--foreground)]">
                 {effectiveScope === "current_project" && !currentProjectId
                   ? "请先选择项目"
-                  : effectiveScope === "current_project" && currentProject
-                    ? `${currentProject.name} 暂无待办`
-                    : categoryFilter === "resolved"
-                      ? "暂无已处理事项"
-                      : "待办已全部处理"}
+                  : showReadHistory
+                    ? "暂无已读历史"
+                    : effectiveScope === "current_project" && currentProject
+                      ? `${currentProject.name} · 收件箱已清空`
+                      : "收件箱已清空"}
               </div>
               <p className="m-0 max-w-[360px] text-[12px] leading-[18px] text-[var(--muted-foreground)]">
                 {effectiveScope === "current_project" && !currentProjectId
                   ? "在左上角切换项目，或选择「全部项目」查看跨项目待办"
-                  : effectiveScope === "current_project" && allSections.needs_me.length > 0
-                    ? `其余项目仍有 ${allSections.needs_me.length} 项待拍板`
-                    : "当前范围内没有符合筛选条件的汇报或待办"}
+                  : showReadHistory
+                    ? "标为已读或已处理的拍板与交付报告会自动归档至此"
+                    : effectiveScope === "current_project" && allSections.needs_me.length > 0
+                      ? `其余项目仍有 ${allSections.needs_me.length} 项待拍板`
+                      : "待拍板决策、已完成交付与异常提醒到达后会出现在这里"}
               </p>
-              {effectiveScope === "current_project" &&
-              allSections.needs_me.length > 0 &&
-              v3?.selectAllProjectsScope ? (
-                <button
-                  type="button"
-                  data-testid="inbox-empty-view-all-btn"
-                  onClick={() => v3.selectAllProjectsScope()}
-                  className="gs-v2-ib-btn gs-v2-ib-btn-pri mt-1 h-[30px] px-3.5 text-[12px]"
-                >
-                  查看全部项目
-                </button>
-              ) : null}
-            </div>
-          ) : (
-            <>
-          {/* Section 1: 轮到你 */}
-          {showNeedsMe ? (
-          <section data-testid="inbox-section-needs-me" aria-label="轮到你">
-            <div className="gs-v2-ib-sec-head">
-              <span className="gs-v2-ib-sec-title">
-                <span className="gs-v2-ib-dot gs-v2-ib-dot-warn" aria-hidden="true" />
-                <span>{categoryFilter === "blockers" ? "关键阻塞与门禁" : "轮到你"}</span>
-                <span className="tabular-nums" data-testid="inbox-count-needs-me">
-                  {scopedCounts.needsMe}
-                </span>
-              </span>
-              {scopedCounts.needsMe > 0 ? (
-                <span className="gs-v2-ib-sec-hint">拍板后支持 2.5 秒撤销</span>
-              ) : null}
-            </div>
-
-            {hasRichGateOrBlockerCards ? (
-              <div
-                data-testid="inbox-rich-cards-slot"
-                className="mb-2.5 flex flex-col gap-2.5"
-              >
-                <InboxCardsView compact projectIdOverride={richProjectFilter} />
-              </div>
-            ) : null}
-
-            {visibleNeedsMeItems.length === 0 && !hasRichGateOrBlockerCards ? (
-              <div
-                data-testid="triage-empty-state"
-                className="gs-v2-ib-list-box"
-              >
-                <div className="gs-v2-ib-empty">当前范围内没有待拍板事项</div>
-              </div>
-            ) : (
-              visibleNeedsMeItems.map((item, idx) => {
-                const options = item.options ?? [];
-                const primaryOpt = options[0] ?? {
-                  label: getDefaultPrimaryLabel(item),
-                  value: "confirm",
-                  tone: "primary" as const,
-                };
-                const secondaryOpt = options[1] ?? null;
-                const isDispatch = item.sourceKind === "dispatch_decision";
-                const isWorkItem = item.sourceKind === "work_item";
-                const replyVisible = isDispatch || Boolean(expandedReplyIds[item.id]);
-                const draft = replyDrafts[item.id] ?? "";
-
-                return (
-                  <div
-                    key={item.id}
-                    data-testid={`inbox-item-${item.id}`}
-                    data-source={item.sourceKind}
-                    className="gs-v2-ib-card gs-squircle"
-                  >
-                    <div
-                      data-testid={
-                        isDispatch
-                          ? `triage-decision-${item.rawEntityId}`
-                          : isWorkItem
-                            ? `triage-work-item-${item.rawEntityId}`
-                            : undefined
-                      }
-                      className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"
-                    >
-                      <div className="gs-v2-ib-card-body">
-                        <div className="gs-v2-ib-meta">
-                          <StatusDot tone="warning" size={6} />
-                          <span>{item.projectName}</span>
-                          {item.itemKey ? (
-                            <>
-                              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
-                              <span className="font-mono tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                                {normalizeWorkItemKey(item.itemKey)}
-                              </span>
-                            </>
-                          ) : null}
-                          <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
-                          <span>{item.sourceLabel}</span>
-                          {item.timestamp > 0 ? (
-                            <>
-                              <span aria-hidden="true" className="text-[var(--faint-foreground,var(--gs-text-subtle))]">·</span>
-                              <span className="tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                                {formatRelativeClock(item.timestamp)}
-                              </span>
-                            </>
-                          ) : null}
-                        </div>
-
-                        <button
-                          type="button"
-                          data-testid={`inbox-open-context-${item.id}`}
-                          onClick={() => handleOpenContext(item.contextTarget)}
-                          className="gs-v2-ib-title-btn"
-                        >
-                          {item.title}
-                        </button>
-
-                        {item.summary ? (
-                          <p className="gs-v2-ib-sub">{item.summary}</p>
-                        ) : null}
-
-                        {replyVisible ? (
-                          <form
-                            className="gs-v2-ib-reply-row"
-                            onSubmit={(ev) => {
-                              ev.preventDefault();
-                              if (!draft.trim()) return;
-                              handleTriggerAction(item, "", "已发送回复", draft);
-                            }}
-                          >
-                            <input
-                              type="text"
-                              data-testid={
-                                isDispatch
-                                  ? `decision-input-${item.rawEntityId}`
-                                  : `inbox-reply-input-${item.id}`
-                              }
-                              value={draft}
-                              onChange={(ev) =>
-                                setReplyDrafts((prev) => ({
-                                  ...prev,
-                                  [item.id]: ev.target.value,
-                                }))
-                              }
-                              placeholder="补充说明或直接回复…"
-                              className="gs-v2-ib-reply-input"
-                            />
-                            <button
-                              type="submit"
-                              data-variant="primary"
-                              data-testid={
-                                isDispatch
-                                  ? `decision-submit-${item.rawEntityId}`
-                                  : `inbox-reply-submit-${item.id}`
-                              }
-                              disabled={!draft.trim()}
-                              className="gs-v2-ib-btn gs-v2-ib-btn-pri"
-                            >
-                              发送
-                            </button>
-                          </form>
-                        ) : null}
-                      </div>
-
-                      <div className="gs-v2-ib-actions">
-                        <button
-                          type="button"
-                          data-testid={`inbox-action-primary-${item.id}`}
-                          onClick={() =>
-                            handleTriggerAction(item, primaryOpt.value, primaryOpt.label)
-                          }
-                          className={`gs-v2-ib-btn ${
-                            primaryOpt.tone === "danger"
-                              ? "gs-v2-ib-btn-danger"
-                              : idx === 0
-                                ? "gs-v2-ib-btn-pri"
-                                : "gs-v2-ib-btn-soft-pri"
-                          }`}
-                        >
-                          {primaryOpt.label}
-                        </button>
-                        {secondaryOpt ? (
-                          <button
-                            type="button"
-                            data-testid={`inbox-action-secondary-${item.id}`}
-                            onClick={() =>
-                              handleTriggerAction(
-                                item,
-                                secondaryOpt.value,
-                                secondaryOpt.label,
-                              )
-                            }
-                            className={`gs-v2-ib-btn ${
-                              secondaryOpt.tone === "danger"
-                                ? "gs-v2-ib-btn-danger"
-                                : idx > 0
-                                  ? "gs-v2-ib-btn-soft-pri"
-                                  : "gs-v2-ib-btn-ghost-plain"
-                            }`}
-                          >
-                            {secondaryOpt.label}
-                          </button>
-                        ) : null}
-                        <IconActionButton
-                          icon="clock"
-                          label="稍后处理"
-                          testId={`inbox-snooze-${item.id}`}
-                          onClick={() => handleSnooze(item)}
-                        />
-                        {(isWorkItem && !replyVisible) || options.length > 2 ? (
-                          <InlineMenu
-                            align="end"
-                            trigger={(tp) => (
-                              <IconActionButton
-                                {...tp}
-                                icon="more-horizontal"
-                                label="更多动作"
-                                testId={`inbox-more-${item.id}`}
-                              />
-                            )}
-                            items={[
-                              ...options.slice(2).map((extra) => ({
-                                id: extra.value,
-                                label: extra.label,
-                                tone: extra.tone === "danger" ? ("danger" as const) : ("default" as const),
-                                onSelect: () => handleTriggerAction(item, extra.value, extra.label),
-                              })),
-                              ...(isWorkItem && !replyVisible
-                                ? [
-                                    {
-                                      id: "expand-reply",
-                                      label: "补充说明",
-                                      icon: "message" as const,
-                                      testId: `inbox-expand-reply-${item.id}`,
-                                      onSelect: () =>
-                                        setExpandedReplyIds((prev) => ({
-                                          ...prev,
-                                          [item.id]: true,
-                                        })),
-                                    },
-                                  ]
-                                : []),
-                              {
-                                id: "open-context",
-                                label: "查看详情",
-                                icon: "external-link",
-                                onSelect: () => handleOpenContext(item.contextTarget),
-                              },
-                            ]}
-                          />
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </section>
-          ) : null}
-
-          {/* Section 2: 推进中 */}
-          {showWorking ? (
-          <section data-testid="inbox-section-working" aria-label="推进中">
-            <div className="gs-v2-ib-sec-head">
-              <span className="gs-v2-ib-sec-title">
-                <span className="gs-v2-ib-dot gs-v2-ib-dot-run gs-v2-ib-pulse" aria-hidden="true" />
-                <span>推进中</span>
-                <span className="tabular-nums" data-testid="inbox-count-working">
-                  {scopedCounts.working}
-                </span>
-              </span>
-            </div>
-            <div className="gs-v2-ib-list-box">
-              {filteredScopedSections.working.length === 0 ? (
-                <div className="gs-v2-ib-empty">暂无运行中任务</div>
-              ) : (
-                filteredScopedSections.working.map((item) => (
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+                {effectiveScope === "current_project" &&
+                allSections.needs_me.length > 0 &&
+                v3?.selectAllProjectsScope ? (
                   <button
-                    key={item.id}
                     type="button"
-                    data-testid={`inbox-item-${item.id}`}
-                    onClick={() => handleOpenContext(item.contextTarget)}
-                    className="gs-v2-ib-row gs-v2-ib-row-click"
+                    data-testid="inbox-empty-view-all-btn"
+                    onClick={() => v3.selectAllProjectsScope()}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-pri h-[28px] px-3 text-[12px]"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <span
-                        className="gs-v2-ib-dot gs-v2-ib-dot-run gs-v2-ib-pulse"
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
-                          {item.title}
-                        </div>
-                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {item.projectName} · {item.summary.replace(/\bitem:(\d+)\b/g, "WI-$1")}
-                        </div>
-                      </div>
-                    </div>
-                    {item.itemKey ? (
-                      <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {normalizeWorkItemKey(item.itemKey)}
-                      </span>
-                    ) : null}
+                    查看全部项目
                   </button>
-                ))
-              )}
+                ) : null}
+                {!showReadHistory && readRecords.length > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="inbox-empty-view-history-btn"
+                    onClick={() => setInboxCategoryFilter("read_history")}
+                    className="gs-v2-ib-btn gs-v2-ib-btn-soft-pri h-[28px] px-3 text-[12px]"
+                  >
+                    <StudioIcon name="history" size="xs" />
+                    <span>查看已读历史</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
-          </section>
-          ) : null}
-
-          {/* Section 3: 新交付 */}
-          {showUpdates ? (
-          <section data-testid="inbox-section-updates" aria-label="新交付">
-            <div className="gs-v2-ib-sec-head">
-              <span className="gs-v2-ib-sec-title">
-                <span className="gs-v2-ib-dot gs-v2-ib-dot-info" aria-hidden="true" />
-                <span>新交付</span>
-                <span className="tabular-nums" data-testid="inbox-count-updates">
-                  {scopedCounts.updates}
+          ) : showReadHistory ? (
+            <section data-testid="inbox-section-read-history" aria-label="已读历史">
+              <div className="gs-v2-ib-sec-head">
+                <span className="gs-v2-ib-sec-title">
+                  <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
+                  <span>已读历史</span>
+                  <span className="tabular-nums" data-testid="inbox-count-read-history">
+                    {readHistoryItems.length}
+                  </span>
                 </span>
-              </span>
-              {personalInbox.directorDigests.length > 0 ? (
-                <button
-                  type="button"
-                  data-testid="inbox-mark-digests-read"
-                  onClick={() => void handleMarkDigestsRead()}
-                  className="gs-v2-ib-btn gs-v2-ib-btn-plain"
-                >
-                  全部标为已读
-                </button>
-              ) : null}
-            </div>
-            <div className="gs-v2-ib-list-box">
-              {filteredScopedSections.updates.length === 0 ? (
-                <div className="gs-v2-ib-empty">暂无新交付报告或构建</div>
-              ) : (
-                filteredScopedSections.updates.map((item) => (
+              </div>
+              <div className="gs-v2-ib-list-box">
+                {readHistoryItems.map((item) => (
                   <div
                     key={item.id}
-                    data-testid={`inbox-item-${item.id}`}
+                    data-testid={`inbox-read-item-${item.id}`}
                     className="gs-v2-ib-row gs-v2-ib-row-click"
                   >
                     <button
                       type="button"
-                      data-testid={`inbox-open-update-${item.id}`}
-                      onClick={() => handleOpenContext(item.contextTarget)}
-                      className="gs-v2-ib-row-main"
-                    >
-                      <span className="gs-v2-ib-dot gs-v2-ib-dot-info" aria-hidden="true" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
-                          {item.title}
-                        </div>
-                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {item.projectName} · {item.summary.replace(/\bitem:(\d+)\b/g, "WI-$1")}
-                        </div>
-                      </div>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {item.diffTarget ? (
-                        <IconActionButton
-                          icon="file-diff"
-                          label="查看 Diff"
-                          testId={`inbox-open-diff-${item.id}`}
-                          onClick={() => handleOpenContext(item.diffTarget!)}
-                        />
-                      ) : null}
-                      {item.previewTarget ? (
-                        <IconActionButton
-                          icon="gamepad"
-                          label="预览"
-                          testId={`inbox-open-preview-${item.id}`}
-                          onClick={() => handleOpenContext(item.previewTarget!)}
-                        />
-                      ) : null}
-                      {item.timestamp > 0 ? (
-                        <span className="ml-0.5 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {formatRelativeClock(item.timestamp)}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </section>
-          ) : null}
-
-          {/* Section 4: 稍后 */}
-          {showWaiting ? (
-          <section data-testid="inbox-section-waiting" aria-label="稍后">
-            <div className="gs-v2-ib-sec-head">
-              <span className="gs-v2-ib-sec-title">
-                <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
-                <span>{categoryFilter === "blockers" ? "阻塞等待" : "稍后"}</span>
-                <span className="tabular-nums" data-testid="inbox-count-waiting">
-                  {scopedCounts.waiting}
-                </span>
-              </span>
-            </div>
-            <div className="gs-v2-ib-list-box">
-              {filteredScopedSections.waiting.length === 0 ? (
-                <div className="gs-v2-ib-empty">暂无暂缓或等待前置的事项</div>
-              ) : (
-                filteredScopedSections.waiting.map((item) => (
-                  <div
-                    key={item.id}
-                    data-testid={`inbox-item-${item.id}`}
-                    className="gs-v2-ib-row"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleOpenContext(item.contextTarget)}
+                      onClick={() => setSelectedInboxItemId(item.id)}
                       className="gs-v2-ib-row-main"
                     >
                       <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--muted-foreground)]">
                           {item.title}
                         </div>
-                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {item.projectName} · {item.isSnoozed ? "已暂缓" : item.sourceLabel}
-                          {item.summary ? ` · ${item.summary}` : ""}
+                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground)]">
+                          {item.projectName} · {item.sourceLabel} · {item.readActionLabel ?? "已读"}
                         </div>
                       </div>
                     </button>
                     <div className="flex shrink-0 items-center gap-1">
-                      {item.isSnoozed ? (
-                        <IconActionButton
-                          icon="undo"
-                          label="恢复至待处理"
-                          testId={`inbox-restore-${item.id}`}
-                          onClick={() => handleRestoreSnoozed(item.id)}
-                        />
-                      ) : (
-                        <IconActionButton
-                          icon="eye"
-                          label="查看详情"
-                          testId={`inbox-view-waiting-${item.id}`}
-                          onClick={() => handleOpenContext(item.contextTarget)}
-                        />
-                      )}
+                      <IconActionButton
+                        icon="undo"
+                        label="标为未读"
+                        tooltip="标为未读"
+                        testId={`inbox-mark-unread-${item.id}`}
+                        onClick={() => handleMarkItemUnread(item)}
+                      />
+                      {item.readAt ? (
+                        <span className="ml-0.5 text-[11px] tabular-nums text-[var(--muted-foreground)]">
+                          {formatRelativeClock(item.readAt)}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
-                ))
-              )}
-            </div>
-          </section>
-          ) : null}
-            </>
-          )}
-
-          {showRecent ? (
-            <section data-testid="triage-recent-resolved" aria-label="已处理">
-              <div className="gs-v2-ib-sec-head">
-                <span className="gs-v2-ib-sec-title">
-                  <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
-                  <span>已处理</span>
-                  <span className="tabular-nums">{scopedRecentResolved.length}</span>
-                </span>
-              </div>
-              <div className="gs-v2-ib-list-box">
-                {scopedRecentResolved.length === 0 ? (
-                  <div className="gs-v2-ib-empty">暂无已处理事项</div>
-                ) : (
-                  scopedRecentResolved.map((entry) => (
-                    <div key={entry.id} className="gs-v2-ib-row">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {entry.title}
-                        </div>
-                        <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {entry.projectName} · {entry.label}
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
+                ))}
               </div>
             </section>
-          ) : null}
+          ) : (
+            <>
+              {/* Section 1: 待我拍板 / 确认 (only rendered when non-empty) */}
+              {showNeedsMe && (visibleNeedsMeItems.length > 0 || hasRichGateCards) ? (
+                <section data-testid="inbox-section-needs-me" aria-label="待我拍板">
+                  <div className="gs-v2-ib-sec-head">
+                    <span className="gs-v2-ib-sec-title">
+                      <span className="gs-v2-ib-dot gs-v2-ib-dot-warn" aria-hidden="true" />
+                      <span>待我拍板</span>
+                      <span className="tabular-nums" data-testid="inbox-count-needs-me">
+                        {scopedCounts.needsMe}
+                      </span>
+                    </span>
+                    <span className="gs-v2-ib-sec-hint">点击查看完整决策上下文</span>
+                  </div>
+
+                  {hasRichGateCards ? (
+                    <div
+                      data-testid="inbox-rich-cards-slot"
+                      className="mb-2.5 flex flex-col gap-2.5"
+                    >
+                      <InboxCardsView
+                        compact
+                        only="gates"
+                        hiddenIds={hiddenOrReadSet}
+                        projectIdOverride={richProjectFilter}
+                      />
+                    </div>
+                  ) : null}
+
+                  {visibleNeedsMeItems.map((item, idx) => {
+                    const options = item.options ?? [];
+                    const primaryOpt = options[0] ?? {
+                      label: getDefaultPrimaryLabel(item),
+                      value: "confirm",
+                      tone: "primary" as const,
+                    };
+                    const secondaryOpt = options[1] ?? null;
+                    const isDispatch = item.sourceKind === "dispatch_decision";
+                    const isWorkItem = item.sourceKind === "work_item";
+                    const replyVisible = isDispatch || Boolean(expandedReplyIds[item.id]);
+                    const draft = replyDrafts[item.id] ?? "";
+
+                    return (
+                      <div
+                        key={item.id}
+                        data-testid={`inbox-item-${item.id}`}
+                        data-source={item.sourceKind}
+                        className="gs-v2-ib-card gs-squircle"
+                      >
+                        <div
+                          data-testid={
+                            isDispatch
+                              ? `triage-decision-${item.rawEntityId}`
+                              : isWorkItem
+                                ? `triage-work-item-${item.rawEntityId}`
+                                : undefined
+                          }
+                          className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"
+                        >
+                          <div className="gs-v2-ib-card-body">
+                            <div className="gs-v2-ib-meta">
+                              <StatusDot tone="warning" size={6} />
+                              <span>{item.projectName}</span>
+                              {item.itemKey ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="font-mono tabular-nums text-[var(--muted-foreground)]">
+                                    {normalizeWorkItemKey(item.itemKey)}
+                                  </span>
+                                </>
+                              ) : null}
+                              <span aria-hidden="true" className="opacity-50">·</span>
+                              <span>{item.sourceLabel}</span>
+                              {item.authorName ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span>{item.authorName}</span>
+                                </>
+                              ) : null}
+                              {item.timestamp > 0 ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="tabular-nums text-[var(--muted-foreground)]">
+                                    {formatRelativeClock(item.timestamp)}
+                                  </span>
+                                </>
+                              ) : null}
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid={`inbox-open-context-${item.id}`}
+                              onClick={() => setSelectedInboxItemId(item.id)}
+                              className="gs-v2-ib-title-btn"
+                            >
+                              {item.title}
+                            </button>
+
+                            {item.summary ? (
+                              <p className="gs-v2-ib-sub">{stripInlineMarkdownPreview(item.summary)}</p>
+                            ) : null}
+
+                            {replyVisible ? (
+                              <form
+                                className="gs-v2-ib-reply-row"
+                                onSubmit={(ev) => {
+                                  ev.preventDefault();
+                                  if (!draft.trim()) return;
+                                  handleTriggerAction(item, "", "已发送回复", draft);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  data-testid={
+                                    isDispatch
+                                      ? `decision-input-${item.rawEntityId}`
+                                      : `inbox-reply-input-${item.id}`
+                                  }
+                                  value={draft}
+                                  onChange={(ev) =>
+                                    setReplyDrafts((prev) => ({
+                                      ...prev,
+                                      [item.id]: ev.target.value,
+                                    }))
+                                  }
+                                  placeholder="补充说明或直接回复…"
+                                  className="gs-v2-ib-reply-input"
+                                />
+                                <button
+                                  type="submit"
+                                  data-variant="primary"
+                                  data-testid={
+                                    isDispatch
+                                      ? `decision-submit-${item.rawEntityId}`
+                                      : `inbox-reply-submit-${item.id}`
+                                  }
+                                  disabled={!draft.trim()}
+                                  className="gs-v2-ib-btn gs-v2-ib-btn-pri"
+                                >
+                                  发送
+                                </button>
+                              </form>
+                            ) : null}
+                          </div>
+
+                          <div className="gs-v2-ib-actions">
+                            <button
+                              type="button"
+                              data-testid={`inbox-action-primary-${item.id}`}
+                              onClick={() =>
+                                handleTriggerAction(item, primaryOpt.value, primaryOpt.label)
+                              }
+                              className={`gs-v2-ib-btn ${
+                                primaryOpt.tone === "danger"
+                                  ? "gs-v2-ib-btn-danger"
+                                  : idx === 0
+                                    ? "gs-v2-ib-btn-pri"
+                                    : "gs-v2-ib-btn-soft-pri"
+                              }`}
+                            >
+                              {primaryOpt.label}
+                            </button>
+                            {secondaryOpt ? (
+                              <button
+                                type="button"
+                                data-testid={`inbox-action-secondary-${item.id}`}
+                                onClick={() =>
+                                  handleTriggerAction(
+                                    item,
+                                    secondaryOpt.value,
+                                    secondaryOpt.label,
+                                  )
+                                }
+                                className={`gs-v2-ib-btn ${
+                                  secondaryOpt.tone === "danger"
+                                    ? "gs-v2-ib-btn-danger"
+                                    : "gs-v2-ib-btn-soft-pri"
+                                }`}
+                              >
+                                {secondaryOpt.label}
+                              </button>
+                            ) : null}
+                            <IconActionButton
+                              icon="clock"
+                              label="稍后处理"
+                              testId={`inbox-snooze-${item.id}`}
+                              onClick={() => handleSnooze(item)}
+                            />
+                            {(isWorkItem && !replyVisible) || options.length > 2 ? (
+                              <InlineMenu
+                                align="end"
+                                trigger={(tp) => (
+                                  <IconActionButton
+                                    {...tp}
+                                    icon="more-horizontal"
+                                    label="更多动作"
+                                    testId={`inbox-more-${item.id}`}
+                                  />
+                                )}
+                                items={[
+                                  ...options.slice(2).map((extra) => ({
+                                    id: extra.value,
+                                    label: extra.label,
+                                    tone: extra.tone === "danger" ? ("danger" as const) : ("default" as const),
+                                    onSelect: () => handleTriggerAction(item, extra.value, extra.label),
+                                  })),
+                                  ...(isWorkItem && !replyVisible
+                                    ? [
+                                        {
+                                          id: "expand-reply",
+                                          label: "补充说明",
+                                          icon: "message" as const,
+                                          testId: `inbox-expand-reply-${item.id}`,
+                                          onSelect: () =>
+                                            setExpandedReplyIds((prev) => ({
+                                              ...prev,
+                                              [item.id]: true,
+                                            })),
+                                        },
+                                      ]
+                                    : []),
+                                  {
+                                    id: "open-inline",
+                                    label: "查看完整上下文",
+                                    icon: "file-text" as const,
+                                    onSelect: () => setSelectedInboxItemId(item.id),
+                                  },
+                                  {
+                                    id: "open-context",
+                                    label: "在右栏对照",
+                                    icon: "external-link",
+                                    onSelect: () => handleOpenContext(item.contextTarget),
+                                  },
+                                ]}
+                              />
+                            ) : null}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              ) : null}
+
+              {/* Section 2: 已完成交付 (only rendered when non-empty) */}
+              {showUpdates && filteredScopedSections.updates.length > 0 ? (
+                <section data-testid="inbox-section-updates" aria-label="已完成交付">
+                  <div className="gs-v2-ib-sec-head">
+                    <span className="gs-v2-ib-sec-title">
+                      <span className="gs-v2-ib-dot gs-v2-ib-dot-success" aria-hidden="true" />
+                      <span>已完成交付</span>
+                      <span className="tabular-nums" data-testid="inbox-count-updates">
+                        {scopedCounts.updates}
+                      </span>
+                    </span>
+                    <span className="gs-v2-ib-sec-hint">点击查看完整交付报告</span>
+                  </div>
+                  <div className="gs-v2-ib-list-box">
+                    {filteredScopedSections.updates.map((item) => (
+                      <div
+                        key={item.id}
+                        data-testid={`inbox-item-${item.id}`}
+                        className="gs-v2-ib-row gs-v2-ib-row-click"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`inbox-open-update-${item.id}`}
+                          onClick={() => setSelectedInboxItemId(item.id)}
+                          className="gs-v2-ib-row-main"
+                        >
+                          <span className="gs-v2-ib-dot gs-v2-ib-dot-success" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                              {item.title}
+                            </div>
+                            <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {item.projectName} · {stripInlineMarkdownPreview(item.summary)}
+                            </div>
+                          </div>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {item.diffTarget ? (
+                            <IconActionButton
+                              icon="file-diff"
+                              label="查看 Diff"
+                              testId={`inbox-open-diff-${item.id}`}
+                              onClick={() => handleOpenContext(item.diffTarget!)}
+                            />
+                          ) : null}
+                          {item.previewTarget ? (
+                            <IconActionButton
+                              icon="gamepad"
+                              label="预览"
+                              testId={`inbox-open-preview-${item.id}`}
+                              onClick={() => handleOpenContext(item.previewTarget!)}
+                            />
+                          ) : null}
+                          <button
+                            type="button"
+                            data-testid={`inbox-mark-read-${item.id}`}
+                            aria-label="标为已读"
+                            onClick={() => handleMarkItemRead(item, "已读")}
+                            className="gs-v2-ib-btn gs-v2-ib-btn-soft-pri h-[24px] px-2 text-[11px]"
+                          >
+                            <StudioIcon name="check" size="xs" />
+                            <span>标为已读</span>
+                          </button>
+                          {item.timestamp > 0 ? (
+                            <span className="ml-0.5 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {formatRelativeClock(item.timestamp)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+
+              {/* Section 3: 异常与失败提醒 (only rendered when non-empty) */}
+              {showAlerts && (visibleAlertItems.length > 0 || hasRichBlockerCards) ? (
+                <section data-testid="inbox-section-alerts" aria-label="异常提醒">
+                  <div className="gs-v2-ib-sec-head">
+                    <span className="gs-v2-ib-sec-title">
+                      <span className="gs-v2-ib-dot gs-v2-ib-dot-danger" aria-hidden="true" />
+                      <span>异常提醒</span>
+                      <span className="tabular-nums" data-testid="inbox-count-alerts">
+                        {scopedCounts.alerts}
+                      </span>
+                    </span>
+                  </div>
+
+                  {hasRichBlockerCards ? (
+                    <div
+                      data-testid="inbox-rich-blockers-slot"
+                      className="mb-2.5 flex flex-col gap-2.5"
+                    >
+                      <InboxCardsView
+                        compact
+                        only="blockers"
+                        hiddenIds={hiddenOrReadSet}
+                        projectIdOverride={richProjectFilter}
+                      />
+                    </div>
+                  ) : null}
+
+                  {visibleAlertItems.length > 0 ? (
+                    <div className="gs-v2-ib-list-box">
+                      {visibleAlertItems.map((item) => (
+                        <div
+                          key={item.id}
+                          data-testid={`inbox-item-${item.id}`}
+                          className="gs-v2-ib-row gs-v2-ib-row-click"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedInboxItemId(item.id)}
+                            className="gs-v2-ib-row-main"
+                          >
+                            <span
+                              className={`gs-v2-ib-dot ${
+                                item.isSnoozed ? "gs-v2-ib-dot-faint" : "gs-v2-ib-dot-danger"
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                                {item.title}
+                              </div>
+                              <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {item.projectName} · {item.isSnoozed ? "已暂缓" : item.sourceLabel}
+                                {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
+                              </div>
+                            </div>
+                          </button>
+                          <div className="flex shrink-0 items-center gap-1">
+                            {item.isSnoozed ? (
+                              <IconActionButton
+                                icon="undo"
+                                label="恢复至待处理"
+                                testId={`inbox-restore-${item.id}`}
+                                onClick={() => handleRestoreSnoozed(item.id)}
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid={`inbox-mark-read-${item.id}`}
+                                aria-label="已知晓"
+                                onClick={() => handleMarkItemRead(item, "已知晓")}
+                                className="gs-v2-ib-btn gs-v2-ib-btn-soft-pri h-[24px] px-2 text-[11px]"
+                              >
+                                <StudioIcon name="check" size="xs" />
+                                <span>已知晓</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </section>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
 

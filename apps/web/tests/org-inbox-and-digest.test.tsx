@@ -153,8 +153,10 @@ describe("QuickTriageView @/inbox, DirectorDigestCard & OrgThreadsPanel", () => 
       timeout: 4500,
     });
 
-    fireEvent.click(screen.getByTestId("inbox-mark-digests-read"));
-    await waitFor(() => expect(markAllSpy).toHaveBeenCalled());
+    fireEvent.click(screen.getByTestId("inbox-mark-all-read-btn"));
+    await waitFor(() => expect(markAllSpy).toHaveBeenCalled(), {
+      timeout: 4500,
+    });
   });
 
   it("renders DirectorDigestCard sections and supports manual inbox delivery", async () => {
