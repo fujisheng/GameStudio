@@ -315,6 +315,13 @@ export interface ChatBotTreeNode {
   pinned: boolean;
   muted: boolean;
   forceExpandForSearch: boolean;
+  hasExpandableChildren: boolean;
+}
+
+export function hasBotExpandableSubtree(
+  node: Pick<ChatBotTreeNode, "isSupervisor" | "sessions" | "workers">,
+): boolean {
+  return node.isSupervisor || node.sessions.length > 0 || node.workers.length > 0;
 }
 
 export interface BuildChatSidebarModelInput {
@@ -511,6 +518,9 @@ export function buildChatSidebarModel({
         "AI 成员";
     }
 
+    const hasExpandableChildren =
+      isSupervisor || visibleSessions.length > 0 || visibleWorkers.length > 0;
+
     return {
       botKey,
       isSupervisor,
@@ -527,6 +537,7 @@ export function buildChatSidebarModel({
       pinned: Boolean(prefs.pinned),
       muted: Boolean(prefs.muted),
       forceExpandForSearch,
+      hasExpandableChildren,
     };
   };
 
@@ -613,6 +624,7 @@ export interface ResolveBotNodeExpandedOptions {
   hasRunningWorker: boolean;
   forceExpandForSearch: boolean;
   filterWorkersOnly: boolean;
+  hasExpandableChildren?: boolean;
 }
 
 export function resolveBotNodeExpanded({
@@ -621,7 +633,9 @@ export function resolveBotNodeExpanded({
   hasRunningWorker,
   forceExpandForSearch,
   filterWorkersOnly,
+  hasExpandableChildren = true,
 }: ResolveBotNodeExpandedOptions): boolean {
+  if (!hasExpandableChildren) return false;
   if (forceExpandForSearch) return true;
   if (typeof explicitExpanded === "boolean") return explicitExpanded;
   return isActiveBot || hasRunningWorker || filterWorkersOnly;

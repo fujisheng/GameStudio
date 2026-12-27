@@ -15,8 +15,114 @@
   color: var(--gs-text-secondary);
 }
 
+.gs-comm-avatar-cutout {
+  background-color: var(--sidebar, var(--gs-sidebar));
+}
+
+.gs-comm-member-row:hover .gs-comm-avatar-cutout {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-comm-member-row[data-highlighted="true"] .gs-comm-avatar-cutout,
+.gs-comm-member-row[data-highlighted="true"]:hover .gs-comm-avatar-cutout {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+}
+
+.gs-comm-member-row-mobile .gs-comm-avatar-cutout {
+  background-color: var(--page-canvas, var(--gs-bg));
+}
+
+.gs-comm-member-row-mobile:hover .gs-comm-avatar-cutout {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-comm-member-row-mobile[data-highlighted="true"] .gs-comm-avatar-cutout,
+.gs-comm-member-row-mobile[data-highlighted="true"]:hover .gs-comm-avatar-cutout {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+}
+
+.gs-comm-avatar-badge {
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  border: var(--gs-ring-w, 1px) solid var(--input-border, var(--gs-border-strong));
+}
+
+html[data-theme="dark"] .gs-comm-member-row[data-highlighted="true"] .gs-comm-avatar-badge,
+html[data-theme="dark"] .gs-comm-member-row-mobile[data-highlighted="true"] .gs-comm-avatar-badge {
+  background-color: color-mix(in oklab, var(--surface-raised, var(--gs-surface-elevated)) 82%, var(--foreground, var(--gs-text)) 12%);
+}
+
+.gs-comm-avatar-bot-badge {
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 78%, var(--muted-foreground, var(--gs-text-muted)));
+}
+
+.gs-comm-avatar-running-ring {
+  color: var(--brand, var(--gs-accent));
+}
+
+html[data-theme="dark"] .gs-comm-avatar-running-ring {
+  color: var(--info, var(--brand, var(--gs-accent)));
+}
+
+.gs-comm-row-actions {
+  pointer-events: none;
+  background: transparent;
+}
+
+.gs-comm-member-row:hover .gs-comm-row-actions,
+.gs-comm-member-row:focus-within .gs-comm-row-actions,
+.gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-actions {
+  pointer-events: auto;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--surface-hover, var(--gs-surface-hover)) 8px,
+    var(--surface-hover, var(--gs-surface-hover))
+  );
+}
+
+.gs-comm-member-row[data-highlighted="true"]:hover .gs-comm-row-actions,
+.gs-comm-member-row[data-highlighted="true"]:focus-within .gs-comm-row-actions,
+.gs-comm-member-row[data-highlighted="true"]:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-actions {
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--surface-selected, var(--gs-sidebar-active)) 8px,
+    var(--surface-selected, var(--gs-sidebar-active))
+  );
+}
+
+.gs-comm-member-row:hover .gs-comm-row-time,
+.gs-comm-member-row:focus-within .gs-comm-row-time,
+.gs-comm-member-row:has(.gs-comm-member-more[aria-expanded="true"]) .gs-comm-row-time {
+  opacity: 0;
+}
+
+.gs-comm-row-expand {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.gs-comm-member-row:hover .gs-comm-row-expand,
+.gs-comm-member-row:focus-within .gs-comm-row-expand {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gs-comm-row-action-btn {
+  border: 0;
+  box-shadow: none;
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 78%, var(--muted-foreground, var(--gs-text-muted)));
+}
+
+.gs-comm-row-action-btn:hover {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 10%, transparent);
+  color: var(--foreground, var(--gs-text-strong));
+}
+
 .gs-comm-member-more {
   opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms ease;
 }
 
@@ -24,6 +130,7 @@
 .gs-comm-member-row:focus-within .gs-comm-member-more,
 .gs-comm-member-more[aria-expanded="true"] {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .gs-comm-mention,

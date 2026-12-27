@@ -32,11 +32,11 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { CommMemberPrefs, CommSelection } from "../../../lib/v3/workspace-state";
 import { AddMemberModal } from "../../team/AddMemberModal";
-import { MemberAvatar } from "../../MemberAvatar";
 import { StudioIcon } from "../../icons";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { StatusDot } from "../../ui/StatusDot";
+import { ChatMemberAvatar } from "../comm/ChatMemberAvatar";
 import { useMemberContextMenu } from "../comm/MemberContextMenu";
 import { MemberSessionList } from "../comm/MemberSessionList";
 
@@ -70,6 +70,7 @@ export interface MobileCommPageProps {
 interface MobileBotRowShellProps {
   node: ChatBotTreeNode;
   isExpanded: boolean;
+  canExpand: boolean;
   isMainChatActive: boolean;
   isBotRowHighlighted: boolean;
   selectedThreadId?: string;
@@ -87,6 +88,7 @@ interface MobileBotRowShellProps {
 function MobileBotRowShell({
   node,
   isExpanded,
+  canExpand,
   isMainChatActive,
   isBotRowHighlighted,
   selectedThreadId,
@@ -112,6 +114,7 @@ function MobileBotRowShell({
         }
         data-bot-key={node.botKey}
         data-active={isMainChatActive ? "true" : "false"}
+        data-highlighted={isBotRowHighlighted ? "true" : "false"}
         data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
         role="button"
         tabIndex={0}
@@ -123,65 +126,28 @@ function MobileBotRowShell({
             onSelectBotMain();
           }
         }}
-        className={`flex min-h-[54px] w-full cursor-pointer items-center gap-2 rounded-[10px] px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
+        className={`gs-comm-member-row-mobile flex min-h-[60px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
           isBotRowHighlighted
             ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
             : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         }`}
       >
-        <button
-          type="button"
-          data-testid={
-            node.isSupervisor
-              ? "mobile-comm-supervisor-expand"
-              : `comm-member-expand-${node.botKey}`
-          }
-          aria-expanded={isExpanded}
-          aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
-          onClick={(ev) => {
-            ev.stopPropagation();
-            onToggleExpand();
-          }}
-          className="inline-flex h-8 w-6 shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-        >
-          <StudioIcon
-            name={isExpanded ? "chevron-down" : "chevron-right"}
-            size="xs"
-            aria-hidden
-          />
-        </button>
-
-        <span className="relative inline-flex shrink-0">
-          {node.member ? (
-            <MemberAvatar
-              kind={node.member.kind}
-              avatar={node.member.avatar}
-              displayName={node.member.displayName}
-              size="md"
-            />
-          ) : (
-            <MemberAvatar
-              kind="bot"
-              avatarId="b01"
-              displayName={node.displayName}
-              size="md"
-            />
-          )}
-          {node.hasRunningActivity ? (
-            <span
-              data-testid={`mobile-bot-running-ring-${node.botKey}`}
-              aria-label="运行中"
-              className="absolute -right-[3px] -bottom-[3px] inline-flex h-[14px] w-[14px] items-center justify-center rounded-full bg-[var(--page-canvas,var(--gs-bg))] text-[var(--brand,var(--gs-accent))]"
-            >
-              <StudioIcon name="loader" size="xs" spin strokeWidth={2} />
-            </span>
-          ) : null}
-        </span>
+        <ChatMemberAvatar
+          kind={node.member?.kind ?? "bot"}
+          avatar={node.member?.avatar}
+          avatarId={node.member ? undefined : "b01"}
+          displayName={node.displayName}
+          isBot={true}
+          size="lg"
+          hasRunningActivity={node.hasRunningActivity}
+          botBadgeTestId={`mobile-bot-identity-badge-${node.botKey}`}
+          runningRingTestId={`mobile-bot-running-ring-${node.botKey}`}
+        />
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span
-              className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+              className={`truncate text-[14px] leading-[20px] text-[var(--foreground)] ${
                 isMainChatActive ? "font-semibold" : "font-medium"
               }`}
             >
@@ -213,31 +179,58 @@ function MobileBotRowShell({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <div className="flex flex-col items-end gap-1">
-            {timeText ? (
-              <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
-                {timeText}
-              </span>
-            ) : null}
-            {showUnreadDot ? (
-              <StatusDot
-                tone="accent"
-                size={6}
-                testId={`comm-member-unread-dot-${node.botKey}`}
-              />
-            ) : null}
-          </div>
+          {timeText || showUnreadDot ? (
+            <div className="flex flex-col items-end justify-center gap-1 pr-0.5">
+              {timeText ? (
+                <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
+                  {timeText}
+                </span>
+              ) : null}
+              {showUnreadDot ? (
+                <StatusDot
+                  tone="accent"
+                  size={6}
+                  testId={`comm-member-unread-dot-${node.botKey}`}
+                />
+              ) : null}
+            </div>
+          ) : null}
           {moreButtonProps && node.member ? (
             <button
               type="button"
               data-testid={`comm-member-more-${node.member.memberId}`}
               aria-label={`${node.displayName} 更多操作`}
               {...moreButtonProps}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              className="inline-flex h-[32px] w-[28px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
               <StudioIcon name="more-horizontal" size="sm" />
             </button>
           ) : null}
+          {canExpand ? (
+            <button
+              type="button"
+              data-testid={
+                node.isSupervisor
+                  ? "mobile-comm-supervisor-expand"
+                  : `comm-member-expand-${node.botKey}`
+              }
+              aria-expanded={isExpanded}
+              aria-label={isExpanded ? `收起 ${node.displayName}` : `展开 ${node.displayName}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onToggleExpand();
+              }}
+              className="inline-flex h-[36px] w-[32px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <StudioIcon
+                name={isExpanded ? "chevron-down" : "chevron-right"}
+                size="sm"
+                aria-hidden
+              />
+            </button>
+          ) : (
+            <span aria-hidden="true" className="inline-block h-[36px] w-[32px] shrink-0" />
+          )}
         </div>
       </div>
 
@@ -248,7 +241,7 @@ function MobileBotRowShell({
               ? "mobile-comm-supervisor-children"
               : `comm-member-sessions-${node.botKey}`
           }
-          className="ml-[28px] space-y-0.5 pl-1.5 pt-0.5 pb-1.5"
+          className="ml-[20px] space-y-0.5 pl-1 pt-0.5 pb-1.5"
         >
           <button
             type="button"
@@ -906,157 +899,123 @@ export function MobileCommPage({
         />
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 py-2.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2">
         {sidebarModel.showGroupsSection ? (
-          <section data-testid="mobile-comm-group-channels" className="space-y-1">
-            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
-              <span>群聊</span>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {sidebarModel.groups.length}
-              </span>
-            </div>
-            <div className="space-y-0.5">
-              {sidebarModel.groups.map((group) => (
-                <button
-                  key={group.id}
-                  type="button"
-                  data-testid={`comm-group-row-${group.id}`}
-                  onClick={() => {
-                    setCommSelection({ kind: "group", threadId: group.id });
-                    setInDetail(true);
-                  }}
-                  className="flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          <section
+            data-testid="mobile-comm-group-channels"
+            className={`space-y-0.5 ${
+              sidebarModel.showBotsSection || sidebarModel.showHumansSection
+                ? "mb-0.5 pb-1.5 gs-hairline-b"
+                : ""
+            }`}
+          >
+            {sidebarModel.groups.map((group) => (
+              <button
+                key={group.id}
+                type="button"
+                data-testid={`comm-group-row-${group.id}`}
+                onClick={() => {
+                  setCommSelection({ kind: "group", threadId: group.id });
+                  setInDetail(true);
+                }}
+                className="flex min-h-[60px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
                 >
-                  <span
-                    aria-hidden="true"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[13px] font-semibold text-[var(--muted-foreground)]"
-                  >
-                    #
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13px] font-semibold text-[var(--foreground)]">
-                        {group.title || "未命名群聊"}
-                      </span>
-                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                  #
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground)]">
+                    {group.title || "未命名群聊"}
+                  </div>
+                  <div className="mt-0.5 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+                    {group.lastMessagePreview?.trim() ||
+                      group.description?.trim() ||
+                      "暂无消息"}
+                  </div>
+                </div>
+                {group.updatedAt || (group.unreadCount ?? 0) > 0 ? (
+                  <div className="flex shrink-0 flex-col items-end justify-center gap-1 pr-0.5">
+                    {group.updatedAt ? (
+                      <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
                         {formatRelativeCommTime(group.updatedAt)}
                       </span>
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] text-[var(--muted-foreground)]">
-                        {group.lastMessagePreview?.trim() ||
-                          group.description?.trim() ||
-                          "暂无消息"}
-                      </span>
-                      {(group.unreadCount ?? 0) > 0 ? (
-                        <StatusDot
-                          tone="accent"
-                          size={6}
-                          testId={`mobile-comm-group-unread-dot-${group.id}`}
-                        />
-                      ) : null}
-                    </div>
+                    ) : null}
+                    {(group.unreadCount ?? 0) > 0 ? (
+                      <StatusDot
+                        tone="accent"
+                        size={6}
+                        testId={`mobile-comm-group-unread-dot-${group.id}`}
+                      />
+                    ) : null}
                   </div>
-                </button>
-              ))}
-            </div>
+                ) : null}
+              </button>
+            ))}
           </section>
         ) : null}
 
         {sidebarModel.showBotsSection ? (
-          <section data-testid="mobile-comm-group-bots" className="space-y-1">
-            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
-              <span>机器人</span>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {sidebarModel.botNodes.length}
-              </span>
-            </div>
-            <div className="space-y-0.5">
-              {sidebarModel.botNodes.map((node) => {
-                const isMainChatActive = node.isSupervisor
-                  ? commSelection.kind === "supervisor"
-                  : commSelection.kind === "member" &&
-                    commSelection.memberId === node.botKey;
-                const matchedSelectedThreadId =
-                  !node.isSupervisor &&
-                  isMainChatActive &&
-                  commSelection.kind === "member" &&
-                  commSelection.threadId &&
-                  node.sessions.some((s) => s.id === commSelection.threadId)
-                    ? commSelection.threadId
-                    : undefined;
-                const hasActiveChildWorker =
-                  Boolean(focusedWorkerJobId) &&
-                  node.workers.some((w) => w.id === focusedWorkerJobId);
-                const prefs = commMemberPrefs[node.botKey] ?? {};
-                const isExpanded = resolveBotNodeExpanded({
-                  explicitExpanded: prefs.expanded,
-                  isActiveBot: isMainChatActive || hasActiveChildWorker,
-                  hasRunningWorker: node.runningWorkerCount > 0,
-                  forceExpandForSearch: node.forceExpandForSearch,
-                  filterWorkersOnly: false,
-                });
-                const isBotRowHighlighted = isMainChatActive && !isExpanded;
-                const handleSelectMain = () => {
-                  if (node.isSupervisor) {
-                    setCommSelection({ kind: "supervisor" });
-                    setInDetail(true);
-                  } else {
-                    setCommSelection({ kind: "member", memberId: node.botKey });
-                    setInDetail(true);
-                  }
-                };
-                const handleSelectSession = (threadId: string) => {
-                  setCommSelection({
-                    kind: "member",
-                    memberId: node.botKey,
-                    threadId,
-                  });
+          <section data-testid="mobile-comm-group-bots" className="space-y-0.5">
+            {sidebarModel.botNodes.map((node) => {
+              const isMainChatActive = node.isSupervisor
+                ? commSelection.kind === "supervisor"
+                : commSelection.kind === "member" &&
+                  commSelection.memberId === node.botKey;
+              const matchedSelectedThreadId =
+                !node.isSupervisor &&
+                isMainChatActive &&
+                commSelection.kind === "member" &&
+                commSelection.threadId &&
+                node.sessions.some((s) => s.id === commSelection.threadId)
+                  ? commSelection.threadId
+                  : undefined;
+              const hasActiveChildWorker =
+                Boolean(focusedWorkerJobId) &&
+                node.workers.some((w) => w.id === focusedWorkerJobId);
+              const prefs = commMemberPrefs[node.botKey] ?? {};
+              const isExpanded = resolveBotNodeExpanded({
+                explicitExpanded: prefs.expanded,
+                isActiveBot: isMainChatActive || hasActiveChildWorker,
+                hasRunningWorker: node.runningWorkerCount > 0,
+                forceExpandForSearch: node.forceExpandForSearch,
+                filterWorkersOnly: false,
+                hasExpandableChildren: node.hasExpandableChildren,
+              });
+              const canExpand = node.hasExpandableChildren || isExpanded;
+              const isBotRowHighlighted = isMainChatActive && !isExpanded;
+              const handleSelectMain = () => {
+                if (node.isSupervisor) {
+                  setCommSelection({ kind: "supervisor" });
                   setInDetail(true);
-                };
-                const handleToggle = () => {
-                  updateCommMemberPref(node.botKey, { expanded: !isExpanded });
-                };
-
-                if (node.member) {
-                  return (
-                    <MobileBotTreeNodeWithMenu
-                      key={node.botKey}
-                      node={node}
-                      member={node.member}
-                      prefs={prefs}
-                      isExpanded={isExpanded}
-                      isMainChatActive={isMainChatActive}
-                      isBotRowHighlighted={isBotRowHighlighted}
-                      selectedThreadId={matchedSelectedThreadId}
-                      focusedWorkerJobId={focusedWorkerJobId}
-                      projectNeedsYouCount={projectNeedsYouCount}
-                      onSelectBotMain={handleSelectMain}
-                      onSelectSession={handleSelectSession}
-                      onSelectWorker={handleOpenWorker}
-                      onToggleExpand={handleToggle}
-                      onOpenProfile={handleOpenMemberProfile}
-                      onOpenAvatarPicker={(member) => {
-                        setAvatarError(null);
-                        setAvatarTarget(member);
-                      }}
-                      onNewSession={(member) => void handleCreateMemberSession(member)}
-                      onTogglePin={(memberId, nextPinned) =>
-                        updateCommMemberPref(memberId, { pinned: nextPinned })
-                      }
-                      onToggleMute={(memberId, nextMuted) =>
-                        updateCommMemberPref(memberId, { muted: nextMuted })
-                      }
-                      onRemoveMember={(member) => setRemoveTarget(member)}
-                    />
-                  );
+                } else {
+                  setCommSelection({ kind: "member", memberId: node.botKey });
+                  setInDetail(true);
                 }
+              };
+              const handleSelectSession = (threadId: string) => {
+                setCommSelection({
+                  kind: "member",
+                  memberId: node.botKey,
+                  threadId,
+                });
+                setInDetail(true);
+              };
+              const handleToggle = () => {
+                updateCommMemberPref(node.botKey, { expanded: !isExpanded });
+              };
 
+              if (node.member) {
                 return (
-                  <MobileBotRowShell
+                  <MobileBotTreeNodeWithMenu
                     key={node.botKey}
                     node={node}
+                    member={node.member}
+                    prefs={prefs}
                     isExpanded={isExpanded}
+                    canExpand={canExpand}
                     isMainChatActive={isMainChatActive}
                     isBotRowHighlighted={isBotRowHighlighted}
                     selectedThreadId={matchedSelectedThreadId}
@@ -1066,21 +1025,46 @@ export function MobileCommPage({
                     onSelectSession={handleSelectSession}
                     onSelectWorker={handleOpenWorker}
                     onToggleExpand={handleToggle}
+                    onOpenProfile={handleOpenMemberProfile}
+                    onOpenAvatarPicker={(member) => {
+                      setAvatarError(null);
+                      setAvatarTarget(member);
+                    }}
+                    onNewSession={(member) => void handleCreateMemberSession(member)}
+                    onTogglePin={(memberId, nextPinned) =>
+                      updateCommMemberPref(memberId, { pinned: nextPinned })
+                    }
+                    onToggleMute={(memberId, nextMuted) =>
+                      updateCommMemberPref(memberId, { muted: nextMuted })
+                    }
+                    onRemoveMember={(member) => setRemoveTarget(member)}
                   />
                 );
-              })}
-            </div>
+              }
+
+              return (
+                <MobileBotRowShell
+                  key={node.botKey}
+                  node={node}
+                  isExpanded={isExpanded}
+                  canExpand={canExpand}
+                  isMainChatActive={isMainChatActive}
+                  isBotRowHighlighted={isBotRowHighlighted}
+                  selectedThreadId={matchedSelectedThreadId}
+                  focusedWorkerJobId={focusedWorkerJobId}
+                  projectNeedsYouCount={projectNeedsYouCount}
+                  onSelectBotMain={handleSelectMain}
+                  onSelectSession={handleSelectSession}
+                  onSelectWorker={handleOpenWorker}
+                  onToggleExpand={handleToggle}
+                />
+              );
+            })}
           </section>
         ) : null}
 
         {sidebarModel.showHumansSection ? (
-          <section data-testid="mobile-comm-group-humans" className="space-y-1">
-            <div className="flex items-center gap-1.5 px-2 text-[12px] font-medium text-[var(--muted-foreground)]">
-              <span>协作成员</span>
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {sidebarModel.humanMembers.length}
-              </span>
-            </div>
+          <section data-testid="mobile-comm-group-humans" className="space-y-0.5">
             <MemberSessionList
               members={sidebarModel.humanMembers}
               threadsByMemberId={sidebarModel.threadsByMemberId}
@@ -1092,6 +1076,7 @@ export function MobileCommPage({
               }
               memberPrefs={effectiveHumanPrefs}
               unreadDisplay="dot"
+              layoutVariant="mobile"
               onSelectMember={(memberId, threadId) => {
                 setCommSelection({ kind: "member", memberId, threadId });
                 setInDetail(true);
