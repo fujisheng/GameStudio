@@ -182,8 +182,9 @@ export function MobileProjectHeader({
           >
             <span
               data-testid="mobile-project-pill-badge"
+              data-avatar-shape="circle"
               aria-hidden="true"
-              className={`gs-mob-proj-badge ${
+              className={`gs-mob-proj-badge rounded-full ${
                 effectiveProjectId
                   ? getMobileProjectBadgeTone(effectiveProjectId)
                   : "gs-mob-badge-brand"

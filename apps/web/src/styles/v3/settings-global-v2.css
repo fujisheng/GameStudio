@@ -278,3 +278,203 @@
 .gs-p5-no-resize {
   resize: none;
 }
+
+/* =====================================================================
+ * 5. Game Creator Studio (Quiet Editorial Split)
+ * ===================================================================== */
+
+.gs-creator-workspace {
+  container-type: inline-size;
+  container-name: gs-creator-workspace;
+  min-width: 0;
+  min-height: 0;
+  background-color: var(--page-canvas, var(--gs-surface));
+}
+
+.gs-creator-split {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.gs-creator-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 420px;
+  background-color: var(--sidebar, var(--gs-surface-subtle));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+html[data-theme="dark"] .gs-creator-rail {
+  background-color: color-mix(in oklab, var(--app-shell, var(--gs-bg)) 55%, var(--sidebar, var(--gs-surface-subtle)));
+}
+
+.gs-creator-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 480px;
+  background-color: var(--page-canvas, var(--gs-surface));
+}
+
+@container gs-creator-workspace (min-width: 860px) {
+  .gs-creator-split {
+    display: grid;
+    grid-template-columns: clamp(320px, 34%, 400px) minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .gs-creator-rail {
+    min-height: 0;
+    overflow: hidden;
+    border-bottom: 0;
+    border-right: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  }
+
+  .gs-creator-stage {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
+.gs-creator-composer {
+  border: 0;
+  border-radius: var(--radius-card, 12px);
+  background-color: var(--page-canvas, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--input-border, var(--gs-border)),
+    var(--surface-shadow, none);
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.gs-creator-composer:hover:not(:focus-within) {
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) color-mix(in oklab, var(--foreground, var(--gs-text)) 18%, transparent),
+    var(--surface-shadow, none);
+}
+
+.gs-creator-composer:focus-within {
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--brand, var(--gs-ring)) 55%, transparent),
+    0 0 0 3px var(--brand-soft, var(--gs-accent-soft));
+}
+
+.gs-creator-editor {
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow: inset 0 0 0 var(--gs-ring-w, 1px) var(--input-border, var(--gs-border));
+  transition: box-shadow 120ms ease;
+}
+
+.gs-creator-editor:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--brand, var(--gs-ring));
+}
+
+.gs-creator-prose {
+  font-size: 14px;
+  line-height: 24px;
+  color: var(--foreground, var(--gs-text));
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.gs-creator-prose h1 {
+  margin-top: 0;
+  margin-bottom: 10px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-creator-prose h2 {
+  margin-top: 18px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-creator-prose h3 {
+  margin-top: 14px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-creator-prose p,
+.gs-creator-prose ul,
+.gs-creator-prose ol {
+  margin-top: 0;
+  margin-bottom: 9px;
+}
+
+.gs-creator-prose blockquote {
+  margin: 10px 0;
+  border-left: 0;
+  border-radius: 8px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  padding: 8px 14px;
+  color: var(--muted-foreground, var(--gs-text-secondary));
+}
+
+.gs-creator-prose table {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.gs-creator-prose th {
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-creator-prose td {
+  padding: 7px 10px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  vertical-align: top;
+}
+
+.gs-creator-prose hr {
+  margin: 16px 0;
+  border: 0;
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-creator-scroll-fade {
+  position: relative;
+}
+
+.gs-creator-scroll-fade::after {
+  content: "";
+  pointer-events: none;
+  position: sticky;
+  display: block;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  margin-top: -20px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--page-canvas, var(--gs-surface))
+  );
+}

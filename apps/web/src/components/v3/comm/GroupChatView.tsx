@@ -469,7 +469,9 @@ export function GroupChatView({
         leading={
           <span
             aria-hidden="true"
-            className="inline-flex h-[20px] w-[20px] -mr-1 shrink-0 items-center justify-center rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+            data-testid="group-chat-header-avatar"
+            data-avatar-shape="circle"
+            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
           >
             #
           </span>
@@ -653,14 +655,14 @@ export function GroupChatView({
                   data-testid={`group-msg-avatar-${msg.id}`}
                   disabled={!msg.authorMemberId}
                   onClick={() => openMemberProfile(msg.authorMemberId, author.displayName)}
-                  className="mt-0.5 shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] disabled:cursor-default"
+                  className="mt-0.5 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] disabled:cursor-default"
                 >
                   <MemberAvatar
                     kind={author.kind}
                     avatarId={author.avatarId}
                     avatarUrl={author.avatarUrl}
                     displayName={author.displayName}
-                    size="sm"
+                    size="md"
                     status={isBot ? "idle" : null}
                   />
                 </button>

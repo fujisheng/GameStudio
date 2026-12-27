@@ -445,7 +445,8 @@ export function CommSidebar({
                 >
                   <span
                     aria-hidden="true"
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[13px] font-semibold ${
+                    data-avatar-shape="circle"
+                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[13px] font-semibold ${
                       isSelected
                         ? "text-[var(--gs-accent-text,var(--gs-accent))]"
                         : "text-[var(--gs-text-secondary)]"

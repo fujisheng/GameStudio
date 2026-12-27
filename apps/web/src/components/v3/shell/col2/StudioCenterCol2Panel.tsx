@@ -834,7 +834,8 @@ export function StudioCenterCol2Panel({
                   <span
                     aria-hidden="true"
                     data-initial={getProjectMonogram(proj)}
-                    className={`gs-v2-proj-badge !h-[22px] !w-[22px] !text-[11px] !rounded-[6px] ${getProjectBadgeToneClass(proj.id)}`}
+                    data-avatar-shape="circle"
+                    className={`gs-v2-proj-badge !h-[22px] !w-[22px] !text-[11px] !rounded-full ${getProjectBadgeToneClass(proj.id)}`}
                   />
                 }
                 title={proj.name}

@@ -289,7 +289,7 @@ export function MobileAppHeader({
                       void triggerHapticFeedback("light");
                       onOpenDirectorProfile();
                     }}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] hover:bg-[var(--gs-surface-hover)] active:scale-95 transition"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--gs-surface-hover)] active:scale-95 transition"
                   >
                     <MemberAvatar
                       kind={directorMember.kind}
