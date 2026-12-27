@@ -112,11 +112,13 @@ export function MobileProjectHeader({
   const isMobileListOnlyView = Boolean(
     (studio?.activeTab === "chat" &&
       (studio.projectViewMode === "knowledge" ||
+        studio.projectViewMode === "board" ||
         studio.projectViewMode === "team" ||
         studio.projectViewMode === "skills" ||
         studio.projectViewMode === "preview")) ||
       viewLabel === "Wiki" ||
       viewLabel === "文档" ||
+      viewLabel === "任务" ||
       viewLabel === "团队" ||
       viewLabel === "能力" ||
       viewLabel === "预览",

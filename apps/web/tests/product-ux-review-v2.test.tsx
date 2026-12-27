@@ -1077,7 +1077,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(within(sheet).getByTestId("mobile-project-sheet-create-project")).toBeInTheDocument();
 
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-p-mob"));
-    expect(await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
+    expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");

@@ -118,6 +118,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const statusBtnRef = useRef<HTMLButtonElement | null>(null);
   const sortBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastAutoExpandedRef = useRef<string>("");
+  const lastAutoExpandedPlanIdRef = useRef<string>("");
 
   const workItemsVersion = studio?.workItemsVersionByProject?.[safeProjectId] ?? 0;
   const dispatchVersion = studio?.dispatchVersionByProject?.[safeProjectId] ?? 0;
@@ -451,8 +452,27 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     );
   }, [draftPlans, filterState.searchQuery]);
 
-  const selectedWorkItemId = v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null;
+  const standaloneWorkView = v3?.standaloneWorkView ?? null;
   const selectedStandaloneReportId = v3?.selectedStandaloneReportId ?? null;
+  const activeCreativePlanId =
+    standaloneWorkView === "creative_plan"
+      ? (studio?.selectedCreativePlanId ?? null)
+      : null;
+  const selectedWorkItemId =
+    selectedStandaloneReportId || standaloneWorkView
+      ? null
+      : (v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null);
+
+  // Auto-expand 方案草案 once when a creative plan becomes active (respects manual collapse afterward)
+  useEffect(() => {
+    if (!activeCreativePlanId) {
+      lastAutoExpandedPlanIdRef.current = "";
+      return;
+    }
+    if (lastAutoExpandedPlanIdRef.current === activeCreativePlanId) return;
+    lastAutoExpandedPlanIdRef.current = activeCreativePlanId;
+    setPlansOpen(true);
+  }, [activeCreativePlanId]);
 
   // Auto-expand parent row once when a child WorkItem becomes selected (respects manual collapse afterward)
   useEffect(() => {
@@ -1016,6 +1036,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
               <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
                 <button
                   type="button"
+                  data-testid="col2-work-explore-plans-toggle"
                   aria-expanded={plansOpen}
                   onClick={() => setPlansOpen((v) => !v)}
                   className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
@@ -1033,22 +1054,27 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
               </div>
               {plansOpen ? (
                 <div className="flex flex-col gap-0.5">
-                  {filteredDraftPlans.map((plan) => (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      data-testid={`col2-work-explore-plan-${plan.id}`}
-                      onClick={() => v3?.openStandaloneCreativePlan?.(safeProjectId, plan.id)}
-                      className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
-                    >
-                      <span className="truncate text-[12px] leading-[17px]">
-                        {plan.title}
-                      </span>
-                      <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
-                        ExplorePlan · {plan.status}
-                      </span>
-                    </button>
-                  ))}
+                  {filteredDraftPlans.map((plan) => {
+                    const planActive = activeCreativePlanId === plan.id;
+                    return (
+                      <button
+                        key={plan.id}
+                        type="button"
+                        data-testid={`col2-work-explore-plan-${plan.id}`}
+                        data-active={planActive ? "true" : "false"}
+                        aria-current={planActive ? "page" : undefined}
+                        onClick={() => v3?.openStandaloneCreativePlan?.(safeProjectId, plan.id)}
+                        className="gs-v5-master-row flex w-full flex-col items-stretch overflow-hidden gap-0.5 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                      >
+                        <span className="truncate text-[12px] leading-[17px]">
+                          {plan.title}
+                        </span>
+                        <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                          ExplorePlan · {plan.status}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               ) : null}
             </section>

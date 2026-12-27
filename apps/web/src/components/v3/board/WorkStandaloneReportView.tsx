@@ -56,6 +56,9 @@ export interface WorkStandaloneReportViewProps {
   jobs: ReadonlyArray<WorkerJob>;
   standaloneReportId: string | null;
   standaloneWorkView: StandaloneWorkView;
+  hideBackToBoard?: boolean;
+  backLabel?: string;
+  backTestId?: string;
   onBackToBoard: () => void;
   onOpenWorkItem: (itemId: string, subTab?: WorkDetailSubTab) => void;
   onOpenStandaloneReport: (taskId: string) => void;
@@ -106,6 +109,9 @@ export function WorkStandaloneReportView({
   jobs,
   standaloneReportId,
   standaloneWorkView,
+  hideBackToBoard = false,
+  backLabel = "返回看板",
+  backTestId,
   onBackToBoard,
   onOpenWorkItem,
   onOpenStandaloneReport,
@@ -519,16 +525,20 @@ export function WorkStandaloneReportView({
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-            <button
-              type="button"
-              data-testid="standalone-back-to-board"
-              onClick={onBackToBoard}
-              className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              <StudioIcon name="arrow-left" size="xs" aria-hidden />
-              <span>返回看板</span>
-            </button>
-            <span aria-hidden="true" className="gs-header-utility-divider" />
+            {!hideBackToBoard ? (
+              <>
+                <button
+                  type="button"
+                  data-testid={backTestId ?? "standalone-back-to-board"}
+                  onClick={onBackToBoard}
+                  className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="arrow-left" size="xs" aria-hidden />
+                  <span>{backLabel}</span>
+                </button>
+                <span aria-hidden="true" className="gs-header-utility-divider" />
+              </>
+            ) : null}
             <span className="shrink-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
               未关联报告
             </span>
@@ -786,15 +796,20 @@ export function WorkStandaloneReportView({
         >
           <div className="flex min-w-0 items-center gap-2">
             <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-            <button
-              type="button"
-              onClick={onBackToBoard}
-              className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              <StudioIcon name="arrow-left" size="xs" aria-hidden />
-              <span>返回看板</span>
-            </button>
-            <span aria-hidden="true" className="gs-header-utility-divider" />
+            {!hideBackToBoard ? (
+              <>
+                <button
+                  type="button"
+                  data-testid={backTestId ?? "work-rollup-back-btn"}
+                  onClick={onBackToBoard}
+                  className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="arrow-left" size="xs" aria-hidden />
+                  <span>{backLabel}</span>
+                </button>
+                <span aria-hidden="true" className="gs-header-utility-divider" />
+              </>
+            ) : null}
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               项目交付汇总
             </h1>
@@ -1077,15 +1092,20 @@ export function WorkStandaloneReportView({
       >
         <div className="flex min-w-0 items-center gap-2">
           <Col2RestoreTrigger slotMode="inline" className="hidden lg:inline-flex" />
-          <button
-            type="button"
-            onClick={onBackToBoard}
-            className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
-          >
-            <StudioIcon name="arrow-left" size="xs" aria-hidden />
-            <span>返回看板</span>
-          </button>
-          <span aria-hidden="true" className="gs-header-utility-divider" />
+          {!hideBackToBoard ? (
+            <>
+              <button
+                type="button"
+                data-testid={backTestId ?? "work-standalone-back-btn"}
+                onClick={onBackToBoard}
+                className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <StudioIcon name="arrow-left" size="xs" aria-hidden />
+                <span>{backLabel}</span>
+              </button>
+              <span aria-hidden="true" className="gs-header-utility-divider" />
+            </>
+          ) : null}
           <span className="shrink-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
             方案草案
           </span>
@@ -1116,7 +1136,7 @@ export function WorkStandaloneReportView({
             icon="lightbulb"
             title="未找到方案草案"
             description="该方案可能已展开或被移除。"
-            primaryAction={{ label: "返回看板", onClick: onBackToBoard }}
+            primaryAction={{ label: backLabel, onClick: onBackToBoard }}
           />
         ) : (
           <Suspense fallback={<div className="py-8 text-center text-[12px] gs-text-muted">加载方案面板…</div>}>

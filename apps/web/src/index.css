@@ -958,8 +958,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
     transform: scale(1);
   }
   50% {
-    opacity: 0.42;
-    transform: scale(0.92);
+    opacity: 0.92;
+    transform: scale(0.84);
   }
 }
 

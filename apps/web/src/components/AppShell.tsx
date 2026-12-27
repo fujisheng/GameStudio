@@ -27,6 +27,7 @@ import {
   isElectronRuntime,
   isLocalLoopbackServerUrl,
   isDesktopRuntime,
+  isMacDesktopPlatform,
   isWindowsElectronRuntime,
   isNativeAppRuntime,
   minimizeOrExitMobileApp,
@@ -417,6 +418,7 @@ export function AppShell() {
     hasEverConnectedWsRef.current = true;
   }
   const isWindowsElectron = isWindowsElectronRuntime();
+  const isMacDesktop = isMacDesktopPlatform();
   useEffect(() => {
     if (activeTab !== "settings" && settingsSearchQuery) {
       setSettingsSearchQuery("");
@@ -2142,10 +2144,23 @@ export function AppShell() {
     activeTab === "nodes" ||
     activeTab === "board";
 
+  const primaryProjectDomainWithOwnHeader =
+    activeTab === "chat" &&
+    (projectViewMode === "board" ||
+      projectViewMode === "overview" ||
+      projectViewMode === "knowledge" ||
+      projectViewMode === "reports" ||
+      projectViewMode === "comm" ||
+      projectViewMode === "chat" ||
+      projectViewMode === "team" ||
+      projectViewMode === "skills" ||
+      projectViewMode === "preview");
+
   const desktopBackButton =
     navigationBackTarget &&
     activeTab !== "settings" &&
     !legacyToolTabWithOwnHeader &&
+    !primaryProjectDomainWithOwnHeader &&
     !inWorkerLiveSession ? (
     <div className="hidden lg:flex h-8 shrink-0 items-center gap-2 px-4 gs-hairline-b bg-[var(--page-canvas,var(--gs-surface))]">
       <button
@@ -2230,6 +2245,7 @@ export function AppShell() {
         data-col1-mode={col1Mode}
         data-col2-open={col2Open ? "true" : "false"}
         data-col4-open={rightDockOpen ? "true" : "false"}
+        data-mac-inset={isMacDesktop ? "true" : "false"}
         className="gs-v5-shell flex min-h-0 min-w-0 flex-1 overflow-hidden"
       >
         {!isMobileViewport ? (

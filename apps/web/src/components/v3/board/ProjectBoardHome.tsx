@@ -91,6 +91,12 @@ const WorkItemCreateModal = lazyWithRetry(() =>
   })),
 );
 
+const LazyWorkCol2Panel = lazyWithRetry(() =>
+  import("../shell/col2/WorkCol2Panel").then((m) => ({
+    default: m.WorkCol2Panel,
+  })),
+);
+
 const ProjectTaskKanbanBoard = lazyWithRetry(() =>
   import("../../ProjectTaskKanbanBoard").then((m) => ({
     default: m.ProjectTaskKanbanBoard,
@@ -161,6 +167,16 @@ export function ProjectBoardHome() {
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setIsMobileViewport(window.innerWidth < 1024);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
   const [searchExpanded, setSearchExpanded] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [milestonePopoverOpen, setMilestonePopoverOpen] = useState(false);
@@ -564,6 +580,7 @@ export function ProjectBoardHome() {
 
   useEffect(() => {
     if (
+      isMobileViewport ||
       !isTasksDomain ||
       !projectId ||
       selectedWorkItemId ||
@@ -577,6 +594,7 @@ export function ProjectBoardHome() {
     setWorkCol2SelectedItemId(projectId, firstActiveTaskId);
   }, [
     firstActiveTaskId,
+    isMobileViewport,
     isTasksDomain,
     projectId,
     selectedStandaloneReportId,
@@ -589,7 +607,9 @@ export function ProjectBoardHome() {
     ? null
     : isTasksDomain
       ? selectedWorkItemId ??
-        (!selectedStandaloneReportId && !standaloneWorkView ? firstActiveTaskId : null)
+        (!isMobileViewport && !selectedStandaloneReportId && !standaloneWorkView
+          ? firstActiveTaskId
+          : null)
       : selectedWorkItemId;
   const orgBoardEnabled =
     studio?.orgFeatureFlags?.org_work_items_board_v1 !== false &&
@@ -893,6 +913,9 @@ export function ProjectBoardHome() {
               jobs={jobs}
               standaloneReportId={selectedStandaloneReportId}
               standaloneWorkView={standaloneWorkView}
+              hideBackToBoard={!isMobileViewport && col2Open}
+              backLabel={isMobileViewport ? "返回任务" : "返回任务列表"}
+              backTestId={isMobileViewport ? "mobile-task-detail-back" : undefined}
               onBackToBoard={handleBackToBoard}
               onOpenWorkItem={handleOpenWorkItem}
               onOpenStandaloneReport={(taskId) => v3?.openStandaloneReport?.(project.id, taskId)}
@@ -914,10 +937,26 @@ export function ProjectBoardHome() {
               workItems={workItems}
               jobs={jobs}
               projectMembers={projectMembers}
-              hideBackToBoard={true}
+              hideBackToBoard={!isMobileViewport}
+              backLabel={isMobileViewport ? "返回任务" : "返回看板"}
+              backTestId={isMobileViewport ? "mobile-task-detail-back" : "work-detail-back-to-board"}
               onBackToBoard={handleBackToBoard}
               onRefreshBoard={loadData}
             />
+          </Suspense>
+          {renderCreateModal()}
+        </div>
+      );
+    }
+
+    if (isMobileViewport) {
+      return (
+        <div
+          data-testid="mobile-tasks-list-view"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+            <LazyWorkCol2Panel projectId={project.id} project={project} />
           </Suspense>
           {renderCreateModal()}
         </div>

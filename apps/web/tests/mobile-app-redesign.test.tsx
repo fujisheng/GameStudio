@@ -687,7 +687,7 @@ describe("Mobile Redesign Integration in App (Global Home Landing, Zero Bottom N
     const sheet = await screen.findByTestId("mobile-project-sheet");
     expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-1"));
-    expect(await screen.findByTestId(/work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
+    expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
     });

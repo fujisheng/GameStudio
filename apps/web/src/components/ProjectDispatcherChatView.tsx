@@ -4430,7 +4430,7 @@ export function ProjectDispatcherChatView({
                   modeOption: {
                     kind: "toggle",
                     label: "探索模式（只读方案）",
-                    description: "先梳理方案与创意报告，定稿后再拆单执行",
+                    description: "先梳理方案与创意报告，定稿后拆单",
                     shortcutHint: "Shift+Tab",
                     icon: "lightbulb",
                     active: isExplore,

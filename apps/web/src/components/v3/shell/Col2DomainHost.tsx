@@ -36,6 +36,7 @@ import {
   type ActiveDomainV5,
 } from "../../../lib/v3/workspace-context";
 import { formatCol2ToggleShortcut } from "../../../lib/platform-shortcuts";
+import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
@@ -1193,6 +1194,7 @@ export function Col2DomainHost({
 }: Col2DomainHostProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const isMacDesktop = isMacDesktopPlatform();
 
   if (!studio || !studio.col2Open) {
     return null;
@@ -1285,10 +1287,18 @@ export function Col2DomainHost({
       data-3plus1-col="2"
       data-domain={effectiveDomain}
       data-resizing={isResizing ? "true" : "false"}
+      data-mac-inset={isMacDesktop ? "true" : "false"}
       aria-label="上下文列表栏"
       style={{ "--gs-v5-col2-w": `${studio.effectiveCol2Width}px` } as CSSProperties}
       className="gs-v5-col2 relative flex h-full shrink-0 flex-col min-h-0 overflow-hidden"
     >
+      {isMacDesktop ? (
+        <div
+          data-testid="col2-mac-traffic-light-inset"
+          data-tauri-drag-region
+          className="h-[var(--gs-mac-traffic-light-inset,36px)] w-full shrink-0"
+        />
+      ) : null}
       <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
         {renderPanel()}
       </Suspense>

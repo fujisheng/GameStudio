@@ -189,7 +189,12 @@ export function MobileTabBar({
         v3.setActiveDomain("tasks");
       } else if (targetProject) {
         if (v3?.enterProjectTasks) {
-          v3.enterProjectTasks(targetProject.id, { navigationMode: "peer" });
+          v3.enterProjectTasks(targetProject.id, {
+            navigationMode: "peer",
+            itemId: null,
+            standaloneReportId: null,
+            standaloneWorkView: null,
+          });
         } else {
           studio.openProjectView(targetProject.id, "board", {
             navigationMode: "peer",

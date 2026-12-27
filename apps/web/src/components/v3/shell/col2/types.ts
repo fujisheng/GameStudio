@@ -12,7 +12,9 @@ export interface ChatCol2PanelProps extends Col2SlotCommonProps {
   onOpenCreateGroup?: () => void;
 }
 
-export type WorkCol2PanelProps = Col2SlotCommonProps;
+export type WorkCol2PanelProps = Omit<Col2SlotCommonProps, "onCollapse"> & {
+  onCollapse?: () => void;
+};
 
 export type DocsCol2PanelProps = Col2SlotCommonProps;
 

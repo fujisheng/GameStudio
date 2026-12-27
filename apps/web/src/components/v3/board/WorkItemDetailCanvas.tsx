@@ -98,6 +98,8 @@ export interface WorkItemDetailCanvasProps {
   jobs: ReadonlyArray<WorkerJob>;
   projectMembers: ReadonlyArray<ProjectOrgMember>;
   hideBackToBoard?: boolean;
+  backLabel?: string;
+  backTestId?: string;
   onBackToBoard: () => void;
   onRefreshBoard: () => Promise<void> | void;
 }
@@ -316,6 +318,8 @@ export function WorkItemDetailCanvas({
   jobs,
   projectMembers,
   hideBackToBoard = false,
+  backLabel = "返回看板",
+  backTestId = "work-detail-back-to-board",
   onBackToBoard,
   onRefreshBoard,
 }: WorkItemDetailCanvasProps) {
@@ -1634,14 +1638,14 @@ export function WorkItemDetailCanvas({
             <>
               <button
                 type="button"
-                data-testid="work-detail-back-to-board"
+                data-testid={backTestId}
                 onClick={onBackToBoard}
-                className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                className="inline-flex h-[28px] shrink-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 sm:px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
               >
                 <StudioIcon name="arrow-left" size="xs" strokeWidth={1.6} aria-hidden />
-                <span>返回看板</span>
+                <span>{backLabel}</span>
               </button>
-              <span aria-hidden="true" className="gs-header-utility-divider" />
+              <span aria-hidden="true" className="hidden sm:inline-flex gs-header-utility-divider" />
             </>
           ) : null}
           <StatusDot
@@ -1649,10 +1653,19 @@ export function WorkItemDetailCanvas({
             size={7}
             pulse={derivedLifecycle?.stage === "executing" && derivedLifecycle.exception === "none"}
           />
-          <span className="shrink-0 font-mono text-[13px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <span
+            className={`${
+              !hideBackToBoard ? "hidden sm:inline " : ""
+            }shrink-0 font-mono text-[13px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]`}
+          >
             {currentItem ? formatWorkItemKey(currentItem) : "—"}
           </span>
-          <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+          <span
+            aria-hidden="true"
+            className={`${
+              !hideBackToBoard ? "hidden sm:inline " : ""
+            }shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]`}
+          >
             /
           </span>
           <h1 className="min-w-0 truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
@@ -2150,7 +2163,7 @@ export function WorkItemDetailCanvas({
                 primaryAction={
                   hideBackToBoard
                     ? undefined
-                    : { label: "返回看板", onClick: onBackToBoard }
+                    : { label: backLabel, onClick: onBackToBoard }
                 }
               />
             ) : activeSubTab === "overview" ? (

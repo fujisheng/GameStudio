@@ -1249,6 +1249,19 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     expect(indexCss).toContain(".gs-dot-breathe");
     expect(indexCss).toContain("--gs-nav-unread-dot: var(--gs-success)");
 
+    // P1-R2-02 guard: every opacity inside @keyframes gsDotBreathe must stay >= 0.85 (>= 0.90)
+    // so light-mode amber dots never dip below WCAG 3.0:1 non-text contrast at animation trough.
+    const breatheStart = indexCss.indexOf("@keyframes gsDotBreathe");
+    const breatheBlock = indexCss.slice(breatheStart, indexCss.indexOf(".gs-dot-breathe", breatheStart));
+    const opacities = Array.from(breatheBlock.matchAll(/opacity\s*:\s*([0-9.]+)/g)).map((m) =>
+      Number.parseFloat(m[1]),
+    );
+    expect(opacities.length).toBeGreaterThanOrEqual(2);
+    for (const op of opacities) {
+      expect(op).toBeGreaterThanOrEqual(0.85);
+      expect(op).toBeGreaterThanOrEqual(0.9);
+    }
+
     const mediaReducedIdx = indexCss.indexOf("@media (prefers-reduced-motion: reduce)");
     const mediaReducedBlock = indexCss.slice(mediaReducedIdx, mediaReducedIdx + 700);
     expect(mediaReducedBlock).toContain(".gs-dot-breathe");
