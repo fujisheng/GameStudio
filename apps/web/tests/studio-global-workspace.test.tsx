@@ -669,11 +669,14 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
       expect(resolvedGlobalDecisions.length).toBe(1);
     });
 
-    // Select @StarRunner and @DungeonCraft and send cross-project instruction
-    await user.click(within(globalChat).getByTestId("global-chat-mention-trigger"));
+    // Select @StarRunner and @DungeonCraft via [+] -> 指定目标项目 and send cross-project instruction
+    await user.click(within(globalChat).getByTestId("global-attach-trigger-btn"));
+    await user.click(await screen.findByTestId("global-chat-mention-trigger"));
     const popover = await screen.findByTestId("global-project-mention-popover");
     await user.click(within(popover).getByTestId("global-mention-option-proj-alpha"));
     await user.click(within(popover).getByTestId("global-mention-option-proj-beta"));
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
     const input = within(globalChat).getByTestId("global-dispatch-chat-input");
     await user.type(input, "同步运行一次跨项目验证");
     await user.click(within(globalChat).getByTestId("global-dispatch-send-btn"));

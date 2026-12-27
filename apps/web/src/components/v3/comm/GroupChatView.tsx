@@ -36,7 +36,12 @@ import {
 } from "../../../lib/use-composer-images";
 import { MemberAvatar } from "../../MemberAvatar";
 import { MarkdownContent } from "../../MarkdownContent";
+import { ChatTurnMinimapOutline } from "../../chat/ChatTurnMinimapOutline";
 import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
+import {
+  fromOrgMessages,
+  useChatOutlineScrollSpy,
+} from "../../../lib/chat-outline";
 import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
@@ -129,8 +134,9 @@ export function GroupChatView({
   const [draft, setDraft] = useState(() => readCommDraft(projectId, draftScope));
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [msgType, setMsgType] = useState<"chat" | "question" | "status" | "handoff">("chat");
-  const [msgTypeMenuOpen, setMsgTypeMenuOpen] = useState(false);
   const [sending, setSending] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -144,8 +150,16 @@ export function GroupChatView({
   const [archiveOpen, setArchiveOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
-  const msgTypeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const {
     pendingAttachments,
@@ -345,6 +359,48 @@ export function GroupChatView({
     }
   };
 
+  const currentMemberId = studio?.currentMemberId ?? null;
+  const currentUserId = studio?.user?.id ?? null;
+
+  const outlineTurnItems = useMemo(
+    () =>
+      fromOrgMessages(rootMessages, {
+        currentMemberId,
+        currentUserId,
+        mode: "group",
+      }),
+    [rootMessages, currentMemberId, currentUserId],
+  );
+  const outlineIdSet = useMemo(
+    () => new Set(outlineTurnItems.map((it) => it.id)),
+    [outlineTurnItems],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollRef,
+    items: outlineTurnItems,
+    enabled: outlineTurnItems.length >= 2,
+    pinnedId: highlightedMsgId,
+  });
+  const handleSelectOutlineTurn = useCallback((turnId: string) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(turnId)
+        : turnId.replace(/["\\]/g, "\\$&");
+    const target = container.querySelector<HTMLElement>(
+      `[data-outline-turn-id="${escaped}"]`,
+    );
+    target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(turnId);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMsgId((cur) => (cur === turnId ? null : cur));
+    }, 1800);
+  }, []);
+
   const settingsItems: MenuItem[] = [
     {
       id: "edit",
@@ -366,6 +422,17 @@ export function GroupChatView({
       testId: "group-menu-toggle-mention",
       onSelect: () => void handleToggleMentionOnly(),
     },
+    ...(outlineTurnItems.length >= 2
+      ? [
+          {
+            id: "outline",
+            label: "会话大纲",
+            icon: "chat-outline" as StudioIconName,
+            testId: "group-menu-outline",
+            onSelect: () => setMobileOutlineOpen(true),
+          },
+        ]
+      : []),
     {
       id: "archive",
       label: "归档群聊",
@@ -383,24 +450,8 @@ export function GroupChatView({
     testId: "group-settings-menu",
   });
 
-  const msgTypeItems: MenuItem[] = MSG_TYPE_OPTIONS.map((opt) => ({
-    id: opt.value,
-    label: opt.label,
-    description: opt.description,
-    icon: opt.icon,
-    checked: msgType === opt.value,
-    testId: `group-msg-type-${opt.value}`,
-    onSelect: () => {
-      setMsgType(opt.value);
-      setMsgTypeMenuOpen(false);
-    },
-  }));
-
   const currentMsgTypeMeta =
     MSG_TYPE_OPTIONS.find((opt) => opt.value === msgType) ?? MSG_TYPE_OPTIONS[0]!;
-
-  const currentMemberId = studio?.currentMemberId ?? null;
-  const currentUserId = studio?.user?.id ?? null;
 
   const subtitle = `${thread.participants?.length ?? 0} 成员 · ${
     mentionOnly ? "仅 @ 触发" : "自动响应"
@@ -477,7 +528,21 @@ export function GroupChatView({
         }
       />
 
-      <UnifiedMessageStream variant="canvas">
+      <UnifiedMessageStream
+        variant="canvas"
+        scrollRef={scrollRef}
+        overlays={
+          <ChatTurnMinimapOutline
+            items={outlineTurnItems}
+            activeId={activeOutlineId}
+            highlightedId={highlightedMsgId}
+            onSelectTurn={handleSelectOutlineTurn}
+            mobileOpen={mobileOutlineOpen}
+            onMobileOpenChange={setMobileOutlineOpen}
+            hideDefaultMobileTrigger
+          />
+        }
+      >
         {loading && messages.length === 0 ? (
           <SkeletonGroup label="正在加载群聊消息">
             <SkeletonText lines={5} />
@@ -525,7 +590,11 @@ export function GroupChatView({
                 <div
                   key={msg.id}
                   data-testid={`group-msg-${msg.id}`}
-                  className="group flex flex-col items-end gap-1"
+                  data-outline-turn-id={outlineIdSet.has(msg.id) ? msg.id : undefined}
+                  data-outline-role={outlineIdSet.has(msg.id) ? "user" : undefined}
+                  className={`group flex flex-col items-end gap-1 transition ${
+                    highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
+                  }`}
                 >
                   <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
                     <ChatAutolinkText text={msg.bodyMd} />
@@ -572,7 +641,11 @@ export function GroupChatView({
               <div
                 key={msg.id}
                 data-testid={`group-msg-${msg.id}`}
-                className="group flex items-start gap-2.5"
+                data-outline-turn-id={outlineIdSet.has(msg.id) ? msg.id : undefined}
+                data-outline-role={outlineIdSet.has(msg.id) ? "milestone" : undefined}
+                className={`group flex items-start gap-2.5 transition ${
+                  highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
+                }`}
               >
                 <button
                   type="button"
@@ -807,9 +880,7 @@ export function GroupChatView({
           },
           mention: {
             label: "提及成员",
-            triggerTestId: "group-quick-mention-btn",
-            buttonRef: mentionBtnRef,
-            active: mentionSuggestions.length > 0 && mentionMatch !== null,
+            menuItemTestId: "group-quick-mention-btn",
             onTrigger: () => {
               updateDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`);
               textareaRef.current?.focus();
@@ -853,76 +924,25 @@ export function GroupChatView({
               </ComposerPopoverAnchor>
             ),
           },
-          modeControl: (
-            <>
-              <IconActionButton
-                ref={msgTypeBtnRef}
-                icon={currentMsgTypeMeta.icon}
-                size="md"
-                label={`消息类型：${currentMsgTypeMeta.label}`}
-                tooltip={`消息类型：${currentMsgTypeMeta.shortLabel}`}
-                tooltipPlacement="top"
-                active={msgTypeMenuOpen || msgType !== "chat"}
-                dotTone={msgType !== "chat" ? "brand" : null}
-                testId="group-msg-type-trigger"
-                onClick={() => setMsgTypeMenuOpen((v) => !v)}
-              />
-              <ComposerPopoverAnchor
-                open={msgTypeMenuOpen}
-                anchorRef={msgTypeBtnRef}
-                onClose={() => setMsgTypeMenuOpen(false)}
-                width={236}
-                maxHeight={260}
-                align="start"
-                role="menu"
-                ariaLabel="选择消息类型"
-                testId="group-msg-type-menu"
-              >
-                <div className="space-y-0.5 p-1">
-                  {msgTypeItems.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={Boolean(item.checked)}
-                      data-testid={item.testId}
-                      onClick={item.onSelect}
-                      className={`flex w-full items-center gap-2.5 rounded-[8px] px-2.5 py-2 text-left transition-colors ${
-                        item.checked
-                          ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                          : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                      }`}
-                    >
-                      {item.icon ? (
-                        <StudioIcon
-                          name={item.icon}
-                          size="sm"
-                          className="shrink-0 text-[var(--muted-foreground)]"
-                        />
-                      ) : null}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] font-medium leading-[16px]">
-                          {item.label}
-                        </span>
-                        {item.description ? (
-                          <span className="block truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
-                            {item.description}
-                          </span>
-                        ) : null}
-                      </span>
-                      {item.checked ? (
-                        <StudioIcon
-                          name="check"
-                          size="xs"
-                          className="shrink-0 text-[var(--foreground)]"
-                        />
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              </ComposerPopoverAnchor>
-            </>
-          ),
+          modeOption: {
+            kind: "radio_submenu",
+            label: "消息类型",
+            icon: currentMsgTypeMeta.icon,
+            value: msgType,
+            defaultValue: "chat",
+            submenuTriggerTestId: "group-msg-type-trigger",
+            chipTestId: "group-mode-chip",
+            options: MSG_TYPE_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+              shortLabel: opt.shortLabel,
+              description: opt.description,
+              icon: opt.icon,
+              testId: `group-msg-type-${opt.value}`,
+            })),
+            onChange: (next) =>
+              setMsgType(next as "chat" | "question" | "status" | "handoff"),
+          },
         }}
       />
 

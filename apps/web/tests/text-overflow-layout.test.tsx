@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { fireEvent, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill } from "@gamestudio/protocol";
-import { ChatOutlineNav } from "../src/components/ChatOutlineNav";
+import { ChatTurnMinimapOutline } from "../src/components/chat/ChatTurnMinimapOutline";
 import { ChatsView } from "../src/components/ChatsView";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
@@ -779,26 +779,33 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
 
     cleanup();
 
-    // ChatOutlineNav
+    // ChatTurnMinimapOutline
     render(
-      <ChatOutlineNav
+      <ChatTurnMinimapOutline
         items={[
           {
             id: "m1",
             turnIndex: 1,
+            role: "user",
             createdAt: 1_700_000_000_000,
             preview: LONG_TITLE,
+            loaded: true,
+          },
+          {
+            id: "m2",
+            turnIndex: 2,
+            role: "user",
+            createdAt: 1_700_000_060_000,
+            preview: "第二轮",
+            loaded: true,
           },
         ]}
-        loadedMessageIds={new Set(["m1"])}
-        activeMessageId="m1"
-        highlightedMessageId={null}
-        jumpingMessageId={null}
-        variant="desktop"
-        onSelectItem={vi.fn()}
-        onCollapse={vi.fn()}
+        activeId="m1"
+        onSelectTurn={vi.fn()}
       />,
     );
+    const minimap = screen.getByTestId("chat-turn-minimap-outline");
+    fireEvent.focus(within(minimap).getByTestId("chat-outline-tick-m1"));
     const panel = screen.getByTestId("chat-outline-panel");
     expect(panel.className).toContain("overflow-hidden");
     expect(screen.getByText(LONG_TITLE).className).toContain(

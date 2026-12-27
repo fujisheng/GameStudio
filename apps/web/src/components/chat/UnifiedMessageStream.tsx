@@ -45,7 +45,7 @@ export function UnifiedMessageStream({
   const isCanvas = variant === "canvas";
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="gs-message-stream-host relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
         ref={scrollRef}
         data-testid={testId}

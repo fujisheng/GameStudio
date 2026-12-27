@@ -16,9 +16,7 @@ import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { MarkdownContent } from "../MarkdownContent";
 import { ComposerPopoverAnchor } from "../chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "../chat/UnifiedChatComposer";
-import { StudioIcon } from "../icons";
 import { IconActionButton } from "../ui/IconActionButton";
-import { Menu, type MenuItem } from "../ui/Menu";
 import { StudioSelect } from "../ui/StudioSelect";
 import { OrgMessageCard } from "../v3/comm/OrgMessageCard";
 
@@ -56,7 +54,6 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
   const [selectedThreadId, setSelectedThreadId] = useState<string>("");
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [msgType, setMsgType] = useState<"chat" | "question" | "status" | "handoff">("chat");
-  const [msgTypeMenuOpen, setMsgTypeMenuOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [newChannelTitle, setNewChannelTitle] = useState("");
   const [newThreadKind, setNewThreadKind] = useState<"channel" | "dm">("channel");
@@ -65,7 +62,6 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
   const [error, setError] = useState<string | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const msgTypeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const version = orgMessagesVersionByProject?.[projectId] ?? 0;
 
@@ -192,18 +188,6 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
     }
     v3.setWorkspaceMode("comm");
   };
-
-  const msgTypeItems: MenuItem[] = MSG_TYPE_OPTIONS.map((opt) => ({
-    id: opt.value,
-    label: opt.label,
-    checked: msgType === opt.value,
-    onSelect: () => {
-      setMsgType(opt.value);
-      setMsgTypeMenuOpen(false);
-    },
-  }));
-  const currentMsgTypeMeta =
-    MSG_TYPE_OPTIONS.find((opt) => opt.value === msgType) ?? MSG_TYPE_OPTIONS[0]!;
 
   return (
     <div
@@ -441,7 +425,6 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
           ),
           mention: {
             label: "提及成员",
-            active: mentionSuggestions.length > 0 && mentionMatch !== null,
             onTrigger: () => {
               setDraft((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`);
               textareaRef.current?.focus();
@@ -479,40 +462,20 @@ export function OrgThreadsPanel({ projectId, members }: OrgThreadsPanelProps) {
               </ComposerPopoverAnchor>
             ),
           },
-          modeControl: (
-            <>
-              {msgType === "chat" ? (
-                <IconActionButton
-                  ref={msgTypeBtnRef}
-                  icon="message"
-                  size="md"
-                  label="消息类型：对话"
-                  tooltip="消息类型"
-                  tooltipPlacement="top"
-                  active={msgTypeMenuOpen}
-                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
-                />
-              ) : (
-                <button
-                  ref={msgTypeBtnRef}
-                  type="button"
-                  aria-label={`消息类型：${currentMsgTypeMeta.label}`}
-                  onClick={() => setMsgTypeMenuOpen((v) => !v)}
-                  className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-[var(--surface-selected)] px-2 text-[12px] font-medium text-[var(--foreground)]"
-                >
-                  <span>{currentMsgTypeMeta.shortLabel}</span>
-                  <StudioIcon name="chevron-down" size="xs" />
-                </button>
-              )}
-              <Menu
-                open={msgTypeMenuOpen}
-                items={msgTypeItems}
-                anchorRef={msgTypeBtnRef}
-                ariaLabel="选择消息类型"
-                onClose={() => setMsgTypeMenuOpen(false)}
-              />
-            </>
-          ),
+          modeOption: {
+            kind: "radio_submenu",
+            label: "消息类型",
+            icon: "message",
+            value: msgType,
+            defaultValue: "chat",
+            options: MSG_TYPE_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+              shortLabel: opt.shortLabel,
+            })),
+            onChange: (next) =>
+              setMsgType(next as "chat" | "question" | "status" | "handoff"),
+          },
         }}
       />
     </div>

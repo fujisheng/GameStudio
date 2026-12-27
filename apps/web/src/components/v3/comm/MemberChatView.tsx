@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   isBotMemberKind,
@@ -28,6 +28,11 @@ import {
 } from "../../../lib/use-composer-images";
 import { MemberAvatar } from "../../MemberAvatar";
 import { MarkdownContent } from "../../MarkdownContent";
+import {
+  fromOrgMessages,
+  useChatOutlineScrollSpy,
+} from "../../../lib/chat-outline";
+import { ChatTurnMinimapOutline } from "../../chat/ChatTurnMinimapOutline";
 import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
@@ -93,6 +98,18 @@ export function MemberChatView({
   const [creatingSession, setCreatingSession] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const {
     pendingAttachments,
@@ -247,6 +264,41 @@ export function MemberChatView({
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
 
+  const outlineTurnItems = useMemo(
+    () =>
+      fromOrgMessages(visibleMessages, {
+        currentMemberId,
+        currentUserId,
+        mode: "dm",
+      }),
+    [visibleMessages, currentMemberId, currentUserId],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollRef,
+    items: outlineTurnItems,
+    enabled: outlineTurnItems.length >= 2,
+    pinnedId: highlightedMsgId,
+  });
+  const handleSelectOutlineTurn = useCallback((turnId: string) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(turnId)
+        : turnId.replace(/["\\]/g, "\\$&");
+    const target = container.querySelector<HTMLElement>(
+      `[data-outline-turn-id="${escaped}"]`,
+    );
+    target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(turnId);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMsgId((cur) => (cur === turnId ? null : cur));
+    }, 1800);
+  }, []);
+
   const subtitle = `${member.title || (isBot ? "AI 伙伴" : "协作成员")}${
     activeThread ? ` · ${activeThread.title}` : ""
   }`;
@@ -310,6 +362,17 @@ export function MemberChatView({
               testId="member-chat-open-profile-btn"
               onClick={openProfile}
             />
+            {outlineTurnItems.length >= 2 ? (
+              <IconActionButton
+                icon="chat-outline"
+                size="md"
+                label="会话大纲"
+                tooltip={false}
+                testId="chat-outline-mobile-trigger"
+                className="sm:hidden"
+                onClick={() => setMobileOutlineOpen(true)}
+              />
+            ) : null}
           </>
         }
         belowHeader={
@@ -337,7 +400,21 @@ export function MemberChatView({
         }
       />
 
-      <UnifiedMessageStream variant="canvas">
+      <UnifiedMessageStream
+        variant="canvas"
+        scrollRef={scrollRef}
+        overlays={
+          <ChatTurnMinimapOutline
+            items={outlineTurnItems}
+            activeId={activeOutlineId}
+            highlightedId={highlightedMsgId}
+            onSelectTurn={handleSelectOutlineTurn}
+            mobileOpen={mobileOutlineOpen}
+            onMobileOpenChange={setMobileOutlineOpen}
+            hideDefaultMobileTrigger
+          />
+        }
+      >
         {loading && messages.length === 0 ? (
           <SkeletonGroup label="正在加载私聊消息">
             <SkeletonText lines={4} />
@@ -376,7 +453,11 @@ export function MemberChatView({
                 <div
                   key={msg.id}
                   data-testid={`dm-msg-${msg.id}`}
-                  className="flex flex-col items-end gap-1"
+                  data-outline-turn-id={msg.id}
+                  data-outline-role="user"
+                  className={`flex flex-col items-end gap-1 transition ${
+                    highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
+                  }`}
                 >
                   <div className={`${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]`}>
                     <ChatAutolinkText text={msg.bodyMd} />

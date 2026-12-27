@@ -271,12 +271,9 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
 
     const menu = await screen.findByTestId("worker-attach-menu");
     expect(within(menu).getByTestId("worker-attach-image-item")).toHaveTextContent("上传图片");
-    expect(within(menu).getByTestId("worker-attach-link-item")).toHaveTextContent("添加链接");
-    expect(within(menu).queryByTestId("worker-slash-trigger-btn")).toBeNull();
-    expect(within(shell).getByTestId("worker-slash-trigger-btn")).toHaveAttribute(
-      "aria-label",
-      "能力指令",
-    );
+    expect(within(menu).getByTestId("worker-attach-link-item")).toHaveTextContent("添加参考链接");
+    expect(within(shell).queryByTestId("worker-slash-trigger-btn")).toBeNull();
+    expect(within(menu).getByTestId("worker-slash-trigger-btn")).toHaveTextContent("能力指令");
 
     // 1. 添加链接并仅附带链接发送
     await user.click(within(menu).getByTestId("worker-attach-link-item"));
@@ -309,8 +306,9 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     await waitFor(() => expect(onSendWithQuotes).toHaveBeenCalledTimes(2));
     expect(onSendWithQuotes.mock.calls[1]?.[0]?.attachmentIds).toEqual(["datt-worker-1"]);
 
-    // 3. 底部操作条 L1 能力指令按钮打开斜杠面板并填入指令
-    await user.click(within(shell).getByTestId("worker-slash-trigger-btn"));
+    // 3. [+] 菜单内的能力指令入口打开斜杠面板并填入指令
+    await user.click(plusBtn);
+    await user.click(await screen.findByTestId("worker-slash-trigger-btn"));
     const palette = await within(shell).findByTestId("cui-slash-palette");
     await user.click(within(palette).getByTestId("cui-slash-item-gs-web-rapid-prototype"));
     await user.click(within(shell).getByRole("button", { name: "填入对话指令" }));
@@ -362,8 +360,8 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
     expect(modelTrigger).toHaveTextContent("DeepSeek R2");
     expect(modelTrigger.className).not.toContain("gs-badge");
 
-    const effortTrigger = screen.getByTestId("worker-effort-switcher-trigger");
-    expect(effortTrigger).toBeInTheDocument();
+    // 独立推理强度触发器已合并入模型弹出面板底部行
+    expect(screen.queryByTestId("worker-effort-switcher-trigger")).toBeNull();
 
     // 点击展开 Portal 浮层（位于 document.body，不被抽屉 overflow-hidden 裁切）
     await user.click(modelTrigger);
@@ -391,11 +389,11 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
       "已无损热切换",
     );
 
-    // 点击推理档位触发器切换档位
-    await user.click(effortTrigger);
-    const effortMenu = await screen.findByTestId("worker-effort-switcher-menu");
-    expect(effortMenu.parentElement).toBe(document.body);
-    await user.click(within(effortMenu).getByRole("option", { name: /High/i }));
+    // 在模型弹出面板底部行切换推理档位
+    await user.click(modelTrigger);
+    const reopenedMenu = await screen.findByTestId("worker-model-switcher-menu");
+    const effortSection = within(reopenedMenu).getByTestId("worker-model-effort-section");
+    await user.click(within(effortSection).getByRole("option", { name: /High/i }));
     await waitFor(() => {
       expect(onSwitch).toHaveBeenLastCalledWith({
         providerId: "opencode2",
@@ -404,7 +402,7 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
       });
     });
 
-    // 合入中 / 已合入禁止切换
+    // 合入中 / 已合入（canSwitch=false）隐藏模型切换器
     rerender(
       <WorkerLiveChatPanel
         projectId="proj-1"
@@ -437,7 +435,7 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
         }}
       />,
     );
-    expect(screen.getByTestId("worker-model-switcher-trigger")).toBeDisabled();
+    expect(screen.queryByTestId("worker-model-switcher-trigger")).toBeNull();
   });
 
   it("在用户消息气泡中回显附带图片缩略图并支持点击灯箱预览", async () => {
@@ -698,9 +696,9 @@ describe("子 Worker 会话输入框与总控输入框 Codex 风格统一 (TDD)"
       />,
     );
 
-    // 1. 元信息栏不再渲染独立分隔圆点元素，杜绝移动端换行出现行首孤立圆点
-    const metaFooter = screen.getByTestId("worker-session-meta-footer");
-    const standaloneDots = Array.from(metaFooter.querySelectorAll("span")).filter(
+    // 1. 顶部状态条不再渲染独立分隔圆点元素，杜绝移动端换行出现行首孤立圆点
+    const statusStrip = screen.getByTestId("worker-session-status-strip");
+    const standaloneDots = Array.from(statusStrip.querySelectorAll("span")).filter(
       (s) => s.textContent?.trim() === "·",
     );
     expect(standaloneDots).toHaveLength(0);

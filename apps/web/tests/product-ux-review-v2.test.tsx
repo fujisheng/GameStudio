@@ -391,7 +391,9 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     expect(within(composer).queryByText(/默认模型/)).toBeNull();
     expect(within(composer).queryByText(/总控就绪/)).toBeNull();
 
-    expect(screen.getByTestId("chat-outline-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
+    expect(screen.getByTestId("chat-turn-minimap-outline")).toBeInTheDocument();
+    expect(composer.querySelectorAll('[data-unified-plus-trigger="true"]')).toHaveLength(1);
 
     const textarea = within(composer).getByTestId("dispatch-chat-input");
     expect(textarea.getAttribute("placeholder")).not.toContain("Shift+Enter");
@@ -439,7 +441,7 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     unmount();
   });
 
-  it("P0-2: collapses ChatOutlineNav by default, lists turns newest-first, and enforces mutual exclusion with ExecutionInspectorDrawer", async () => {
+  it("P0-2: renders ChatTurnMinimapOutline as zero-layout-shift overlay, lists turns chronologically, and coexists cleanly with ExecutionInspectorDrawer", async () => {
     const proj = makeProject("p-outline", "outline-proj", "OutlineProj");
     installFetchMock({
       projects: [proj],
@@ -452,25 +454,21 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await screen.findByText("第 6 条总控回复");
 
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
 
-    await user.click(screen.getByTestId("chat-outline-toggle"));
+    const minimap = screen.getByTestId("chat-turn-minimap-outline");
+    expect(minimap.className).toContain("gs-chat-minimap-rail");
+    fireEvent.focus(within(minimap).getAllByRole("button")[0]!);
     const outlinePanel = await screen.findByTestId("chat-outline-panel");
     const outlineButtons = within(outlinePanel)
       .getAllByRole("button")
       .filter((b) => b.getAttribute("data-testid")?.startsWith("chat-outline-item-"));
-    expect(outlineButtons[0]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-6`);
+    expect(outlineButtons[0]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-1`);
+    expect(outlineButtons[outlineButtons.length - 1]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-6`);
 
     await user.keyboard("{Control>}.{/Control}");
     await screen.findByTestId("execution-inspector-drawer");
-    await waitFor(() => {
-      expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
-    });
-
-    await user.click(screen.getByTestId("chat-outline-toggle"));
-    await screen.findByTestId("chat-outline-panel");
-    await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    });
+    expect(screen.getByTestId("chat-turn-minimap-outline")).toBeInTheDocument();
   });
 
   it("P0-4: resets projectViewMode on openProjectChat and isolates composer draftText per project", async () => {

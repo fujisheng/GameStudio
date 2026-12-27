@@ -2750,6 +2750,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // Send interrupt mode message
     await user.type(composer, "立刻停止当前改动，改用方案 B");
+    await user.click(screen.getByTestId("task-chat-plus-trigger-btn"));
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: /立即中断转向/ }));
     await user.click(screen.getByRole("button", { name: "立即中断转向" }));
 
     await waitFor(() => {

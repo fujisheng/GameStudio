@@ -553,15 +553,15 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     await waitFor(() => expect(steerCalls).toHaveLength(1));
     expect(steerCalls[0]!.body.message).toBe("主按钮保持黑色中性");
 
-    // 3. Composer mode toggle via Shift+Tab -> sends mode="explore"
+    // 3. Composer mode toggle via Shift+Tab -> shows mode chip & sends mode="explore"
     const textarea = screen.getByTestId("dispatch-chat-input");
-    const modeToggle = screen.getByTestId("dispatch-chat-mode-toggle");
-    expect(modeToggle).toHaveAttribute("aria-checked", "false");
-    expect(modeToggle).toHaveAttribute("data-mode", "auto");
+    const composerShell = screen.getByTestId("dispatch-composer-shell");
+    expect(composerShell).toHaveAttribute("data-composer-mode", "auto");
+    expect(screen.queryByTestId("dispatch-mode-chip")).toBeNull();
     textarea.focus();
     await user.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(modeToggle).toHaveAttribute("aria-checked", "true");
-    expect(modeToggle).toHaveAttribute("data-mode", "explore");
+    expect(composerShell).toHaveAttribute("data-composer-mode", "explore");
+    expect(screen.getByTestId("dispatch-mode-chip")).toHaveTextContent("探索");
 
     await user.type(textarea, "先盘一下导出方案");
     await user.click(screen.getByTestId("dispatch-chat-send"));

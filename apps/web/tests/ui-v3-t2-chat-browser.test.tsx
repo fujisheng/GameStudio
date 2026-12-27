@@ -328,8 +328,10 @@ describe("Unified UI v3 Track 2: Unified Chat & Builtin Browser", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     expect(onSend).toHaveBeenCalledTimes(1);
 
-    // Attachment menu -> add link + mention + commands
-    await user.click(screen.getByTestId("t2-test-attach-trigger-btn"));
+    // Resting bar has strictly 1 [+] trigger; attachments, mention & commands open from [+]
+    expect(bar.querySelectorAll('[data-unified-plus-trigger="true"]')).toHaveLength(1);
+    const plusBtn = screen.getByTestId("t2-test-plus-trigger-btn");
+    await user.click(plusBtn);
     await user.click(await screen.findByTestId("t2-test-attach-link-item"));
     const linkForm = await screen.findByTestId("t2-test-link-form");
     await user.type(within(linkForm).getByTestId("dispatch-link-url-input"), "example.com/a");
@@ -338,10 +340,12 @@ describe("Unified UI v3 Track 2: Unified Chat & Builtin Browser", () => {
       expect.objectContaining({ url: "https://example.com/a" }),
     );
 
-    await user.click(screen.getByTestId("t2-test-mention-trigger-btn"));
+    await user.click(plusBtn);
+    await user.click(await screen.findByTestId("t2-test-mention-menu-item"));
     expect(onMention).toHaveBeenCalledTimes(1);
 
-    await user.click(screen.getByTestId("t2-test-slash-trigger-btn"));
+    await user.click(plusBtn);
+    await user.click(await screen.findByTestId("t2-test-slash-menu-item"));
     expect(onCommands).toHaveBeenCalledTimes(1);
 
     // mod_enter shortcut ignores bare Enter

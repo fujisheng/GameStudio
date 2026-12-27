@@ -747,19 +747,22 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     render(<App />);
 
     await screen.findByText(longMessages[71]!.contentMd);
-    // Outline is collapsed by default (P0-2) and opens on demand
+    // Input box no longer contains chat-outline-toggle; right-edge minimap opens on hover/focus
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
-    await user.click(screen.getByTestId("chat-outline-toggle"));
+    const minimap = screen.getByTestId("chat-turn-minimap-outline");
+    fireEvent.focus(within(minimap).getAllByRole("button")[0]!);
     const outlinePanel = await screen.findByTestId("chat-outline-panel");
     const userMessages = longMessages.filter((m) => m.role === "user");
     expect(userMessages).toHaveLength(24);
 
-    // Every creator turn appears in the outline, even unloaded turn #1
+    // Every creator turn appears in strict chronological order (#1 -> #24), even unloaded turn #1
     const firstTurn = userMessages[0]!;
     const inWindowTurn = userMessages[19]!; // index 58 -> inside latest 30 (43..72)
-    expect(
-      within(outlinePanel).getByTestId(`chat-outline-item-${firstTurn.id}`),
-    ).toBeInTheDocument();
+    const renderedOutlineBtns = within(outlinePanel)
+      .getAllByRole("button")
+      .filter((b) => b.getAttribute("data-testid")?.startsWith("chat-outline-item-"));
+    expect(renderedOutlineBtns[0]).toHaveAttribute("data-testid", `chat-outline-item-${firstTurn.id}`);
     expect(
       within(outlinePanel).getByTestId(`chat-outline-item-${inWindowTurn.id}`),
     ).toBeInTheDocument();
@@ -789,9 +792,11 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     );
     expect(targetNode).toHaveAttribute("data-highlighted", "true");
 
-    // Click unloaded historical turn #1: fetches aroundMessageId, highlights turn #1, shows jump-to-latest
+    // Click unloaded historical turn #1: re-open directory (clicking previous item closed it), fetches aroundMessageId, highlights turn #1, shows jump-to-latest
+    fireEvent.focus(within(minimap).getAllByRole("button")[0]!);
+    const reopenedPanel = await screen.findByTestId("chat-outline-panel");
     await user.click(
-      within(outlinePanel).getByTestId(`chat-outline-item-${firstTurn.id}`),
+      within(reopenedPanel).getByTestId(`chat-outline-item-${firstTurn.id}`),
     );
     await waitFor(() => {
       expect(
@@ -834,16 +839,13 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     const desktopRender = render(<App />);
 
     await screen.findByText(singleMsgs[0]!.contentMd);
-    // Critical: single user turn must NOT auto-expand desktop outline panel or duplicate text
+    // Critical: single user turn renders 0 outline DOM and no composer outline toggle
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
+    expect(screen.queryByTestId("chat-turn-minimap-outline")).toBeNull();
     expect(screen.getAllByText(singleMsgs[0]!.contentMd)).toHaveLength(1);
-    const toggleBtn = screen.getByTestId("chat-outline-toggle");
-    expect(toggleBtn).toHaveTextContent("1");
 
-    await user.click(toggleBtn);
-    expect(await screen.findByTestId("chat-outline-panel")).toBeInTheDocument();
-
-    // Test mobile viewport (390px): multi-turn starts collapsed and opens in-flow panel
+    // Test mobile viewport (390px): multi-turn uses bottom Sheet trigger
     desktopRender.unmount();
     vi.restoreAllMocks();
     Object.defineProperty(window, "innerWidth", {
@@ -866,7 +868,7 @@ describe("Chat auto-scroll to latest, long-session pagination & session outline 
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
     expect(screen.queryByTestId("chat-outline-mobile-panel")).toBeNull();
 
-    await user.click(screen.getByTestId("chat-outline-toggle"));
+    await user.click(screen.getByTestId("chat-outline-mobile-trigger"));
     const mobilePanel = await screen.findByTestId("chat-outline-mobile-panel");
     const mobTurn1 = mobMsgs.find((m) => m.role === "user")!;
     await user.click(

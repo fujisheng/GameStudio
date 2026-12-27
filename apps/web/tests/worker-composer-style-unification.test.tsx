@@ -262,9 +262,9 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(
       within(shell).queryByTestId("drawer-steer-interrupt-toggle"),
     ).toBeNull();
-    const metaFooter = within(shell).getByTestId("worker-session-meta-footer");
-    expect(metaFooter).toHaveTextContent("opencode2 · Gemini 4 Neon");
-    expect(metaFooter).toHaveTextContent("已用 12s");
+    const statusStrip = screen.getByTestId("worker-session-status-strip");
+    expect(statusStrip).toHaveTextContent("opencode2 · Gemini 4 Neon");
+    expect(statusStrip).toHaveTextContent("已用 12s");
 
     const sendBtn = within(shell).getByTestId("drawer-steer-send");
     expect(sendBtn.className).toContain("gs-unified-send-btn");
@@ -402,11 +402,14 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(textarea.className).toContain("bg-transparent");
     expect(textarea.className).not.toContain("gs-input");
 
-    const interruptBtn = within(shell).getByRole("button", {
+    const plusBtn = within(shell).getByTestId("task-chat-plus-trigger-btn");
+    expect(within(shell).queryByRole("button", { name: /立即中断转向/ })).toBeNull();
+    await userEvent.click(plusBtn);
+    const interruptItem = await screen.findByRole("menuitemcheckbox", {
       name: /立即中断转向/,
     });
-    expect(interruptBtn.className).not.toContain("gs-callout-warning");
-    expect(interruptBtn.tagName).toBe("BUTTON");
+    expect(interruptItem.className).not.toContain("gs-callout-warning");
+    expect(interruptItem.tagName).toBe("BUTTON");
   });
 
   it("unifies StudioGlobalDispatcherChatView composer into borderless floating .gs-composer rounded-xl card", async () => {
