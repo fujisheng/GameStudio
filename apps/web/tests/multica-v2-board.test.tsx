@@ -435,7 +435,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     await waitFor(() => {
       expect(screen.getByTestId("board-list-view")).toBeTruthy();
     });
-    expect(screen.getByTestId("board-list-view").className).toContain("gs-v2-board-surface");
+    expect(screen.getByTestId("board-list-view").className).toContain("gs-board-list-fullbleed");
+    expect(screen.getByTestId("board-list-view").className).not.toContain("gs-v2-board-surface");
     expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
     expect(screen.getByTestId("board-list-view").textContent).not.toContain("武器合成公式拍板");
 
@@ -541,7 +542,7 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(await screen.findByTestId("kanban-archived-panel")).toBeTruthy();
   });
 
-  it("renders list, gantt, and dependency views with Multica surface classes", async () => {
+  it("renders list, gantt, and dependency views full-bleed without nested outer card shells", async () => {
     const user = userEvent.setup();
     renderBoardHome();
     await waitFor(() => {
@@ -550,11 +551,13 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
 
     await user.click(screen.getByTestId("board-view-switcher-list"));
     const listView = await screen.findByTestId("board-list-view");
-    expect(listView.className).toContain("gs-v2-board-surface");
+    expect(listView.className).toContain("gs-board-list-fullbleed");
+    expect(listView.className).not.toContain("gs-v2-board-surface");
 
     await user.click(screen.getByTestId("board-view-switcher-gantt"));
     const ganttView = await screen.findByTestId("board-gantt-view");
-    expect(ganttView.className).toContain("gs-v2-board-surface");
+    expect(ganttView.className).toContain("gs-board-gantt-fullbleed");
+    expect(ganttView.className).not.toContain("gs-v2-board-surface");
 
     await user.click(screen.getByTestId("board-view-switcher-dependency"));
     const depView = await screen.findByTestId("board-dependency-view");

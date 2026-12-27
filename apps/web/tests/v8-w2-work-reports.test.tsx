@@ -164,7 +164,8 @@ describe("v8 Track W2 — Pure 4-col Kanban, Strip, Milestone, Col2, Detail & St
     cleanup();
   });
 
-  it("D1: renders pure 4-column BoardKanbanView (zero needs_you column), pins needs_you/blocked items at top of executing, and folds completed beyond 6", () => {
+  it("D1: renders pure 4-column BoardKanbanView (zero needs_you column), pins needs_you/blocked items at top of executing, shows top-5 completed newest-first with expand/collapse, and hides completed when 0", async () => {
+    const user = userEvent.setup();
     const items: WorkItem[] = [
       makeItem({ id: "wi-b", number: 1, title: "需求待办", status: "planned" }),
       makeItem({
@@ -203,11 +204,13 @@ describe("v8 Track W2 — Pure 4-col Kanban, Strip, Milestone, Col2, Detail & St
           title: `完成项 ${idx}`,
           status: "done",
           progressPct: 100,
+          updatedAt: NOW - (8 - idx) * 1000,
+          completedAt: NOW - (8 - idx) * 1000,
         }),
       ),
     ];
 
-    render(
+    const { rerender } = render(
       <BoardKanbanView
         workItems={items}
         jobs={[]}
@@ -228,9 +231,35 @@ describe("v8 Track W2 — Pure 4-col Kanban, Strip, Milestone, Col2, Detail & St
     expect(execCards[0]).toHaveAttribute("data-testid", "kanban-work-item-card-wi-e-ny");
     expect(execCards[1]).toHaveAttribute("data-testid", "kanban-work-item-card-wi-e-normal");
 
-    // Completed column collapses beyond DONE_COLLAPSE_COUNT = 6
+    // Completed column shows top 5 newest items directly + frameless expand-more / collapse toggle
     const doneCol = screen.getByTestId("kanban-column-completed");
-    expect(within(doneCol).getAllByTestId(/^kanban-work-item-card-/).length).toBeLessThanOrEqual(6);
+    const initialDoneCards = within(doneCol).getAllByTestId(/^kanban-work-item-card-/);
+    expect(initialDoneCards.length).toBe(5);
+    expect(initialDoneCards[0]).toHaveAttribute("data-testid", "kanban-work-item-card-wi-d-7");
+    expect(within(doneCol).getByTestId("kanban-done-expand-button")).toHaveTextContent(
+      "展开查看更多（还有 3 项）",
+    );
+    await user.click(within(doneCol).getByTestId("kanban-done-expand-button"));
+    expect(within(doneCol).getAllByTestId(/^kanban-work-item-card-/).length).toBe(8);
+    expect(within(doneCol).getByTestId("kanban-done-collapse-button")).toHaveTextContent(
+      "收起（仅显示前 5 项）",
+    );
+    await user.click(within(doneCol).getByTestId("kanban-done-collapse-button"));
+    expect(within(doneCol).getAllByTestId(/^kanban-work-item-card-/).length).toBe(5);
+
+    // Zero completed items hides the completed column completely and switches to 3-column layout
+    rerender(
+      <BoardKanbanView
+        workItems={items.filter((i) => i.status !== "done")}
+        jobs={[]}
+        dagTasks={[]}
+        onOpenWorkItem={vi.fn()}
+        onOpenJob={vi.fn()}
+        onOpenDagTask={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("kanban-column-completed")).toBeNull();
+    expect(document.querySelector('[data-kanban-cols="3"]')).not.toBeNull();
   });
 
   it("D1 WorkItemCard: displays amber dot 待拍板, exception line, report indicator, and Cmd+Click routes to onOpenInDock", async () => {

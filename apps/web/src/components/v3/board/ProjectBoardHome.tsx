@@ -1465,15 +1465,21 @@ export function ProjectBoardHome() {
 
       <div
         className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden ${
-          effectiveBoardView === "kanban" || effectiveBoardView === "dependency"
+          effectiveBoardView === "kanban" ||
+          effectiveBoardView === "dependency" ||
+          effectiveBoardView === "gantt"
             ? "overflow-y-auto md:overflow-y-hidden"
             : "overflow-y-auto"
         }`}
       >
         <div
           data-board-view={effectiveBoardView}
-          className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col px-3 lg:px-4 ${
-            effectiveBoardView === "kanban" ? "pt-2.5 pb-0 lg:pt-3 lg:pb-0" : "py-2.5 lg:py-3"
+          className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col ${
+            effectiveBoardView === "list" ||
+            effectiveBoardView === "gantt" ||
+            effectiveBoardView === "dependency"
+              ? "p-0"
+              : "px-3 pt-2.5 pb-0 lg:px-4 lg:pt-3 lg:pb-0"
           }`}
         >
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>

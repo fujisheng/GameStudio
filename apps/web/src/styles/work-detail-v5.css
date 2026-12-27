@@ -100,6 +100,25 @@
  * 1.1 Pure 4-Column Lifecycle Kanban (zero needs_you column, zero h-scroll)
  * ===================================================================== */
 
+@container (min-width: 720px) {
+  .gs-v2-board-scroll[data-kanban-cols="3"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(220px, 1fr));
+    grid-template-rows: minmax(0, 1fr);
+    gap: 10px;
+    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 2px 0 10px;
+  }
+
+  .gs-v2-board-scroll[data-kanban-cols="3"] > .gs-v2-board-column {
+    width: auto;
+    min-width: 0;
+    flex: initial;
+  }
+}
+
 @container (min-width: 960px) {
   .gs-v2-board-scroll[data-kanban-cols="4"] {
     display: grid;
@@ -110,10 +129,6 @@
     overflow-x: auto;
     overflow-y: hidden;
     padding: 2px 0 10px;
-  }
-
-  .gs-v2-board-scroll[data-kanban-cols="4"][data-done-folded="true"] {
-    grid-template-columns: repeat(3, minmax(224px, 1fr)) minmax(200px, 232px);
   }
 
   .gs-v2-board-scroll[data-kanban-cols="4"][data-all-completed="true"] {
@@ -642,4 +657,76 @@ html[data-theme="dark"] .gs-work-detail-inline-submit:disabled {
 .gs-work-card-hover-actions[data-open="true"] {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* =====================================================================
+ * 6. Full-bleed seamless Gantt (no nested card box, edge-mounted controls)
+ * ===================================================================== */
+
+.gs-board-gantt-fullbleed {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  background-color: var(--page-canvas, var(--gs-surface));
+}
+
+.gs-gantt-left-rail {
+  width: 292px;
+  flex-shrink: 0;
+}
+
+@container (max-width: 960px) {
+  .gs-gantt-left-rail {
+    width: 260px;
+  }
+}
+
+@container (max-width: 720px) {
+  .gs-gantt-left-rail {
+    width: 228px;
+  }
+}
+
+.gs-gantt-edge-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.gs-gantt-zoom-btn,
+.gs-gantt-today-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background-color: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-gantt-zoom-btn:hover,
+.gs-gantt-today-btn:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-gantt-zoom-btn[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-sidebar-active));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
 }

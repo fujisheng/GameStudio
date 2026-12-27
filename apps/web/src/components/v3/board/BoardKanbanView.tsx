@@ -238,7 +238,24 @@ export interface BoardKanbanViewProps {
 }
 
 const DONE_VIRTUAL_THRESHOLD = 18;
-const DONE_COLLAPSE_COUNT = 6;
+const DONE_PREVIEW_LIMIT = 5;
+
+type CompletedPreviewEntry =
+  | { kind: "work_item"; ts: number; item: WorkItem }
+  | { kind: "job"; ts: number; job: WorkerJob }
+  | { kind: "dag"; ts: number; task: Task };
+
+function getWorkItemRecency(item: WorkItem): number {
+  return item.completedAt ?? item.updatedAt ?? item.createdAt ?? 0;
+}
+
+function getJobRecency(job: WorkerJob): number {
+  return job.finishedAt ?? job.updatedAt ?? job.createdAt ?? 0;
+}
+
+function getDagTaskRecency(task: Task): number {
+  return task.updatedAt ?? task.createdAt ?? 0;
+}
 
 export function BoardKanbanView({
   workItems,
@@ -338,8 +355,25 @@ export function BoardKanbanView({
       buckets.reviewing.workItems,
       linkedJobsByWorkItemId,
     );
+    buckets.completed.workItems.sort((a, b) => getWorkItemRecency(b) - getWorkItemRecency(a));
+    buckets.completed.jobs.sort((a, b) => getJobRecency(b) - getJobRecency(a));
+    buckets.completed.dagTasks.sort((a, b) => getDagTaskRecency(b) - getDagTaskRecency(a));
     return buckets;
   }, [dagTasks, expandLinkedTickets, jobs, linkedIds, linkedJobsByWorkItemId, workItems]);
+
+  const completedTotalCount =
+    columns.completed.workItems.length +
+    columns.completed.jobs.length +
+    columns.completed.dagTasks.length;
+  const visibleColumns = useMemo(
+    () =>
+      completedTotalCount > 0
+        ? KANBAN_LIFECYCLE_COLUMNS
+        : KANBAN_LIFECYCLE_COLUMNS.filter((col) => col.key !== "completed"),
+    [completedTotalCount],
+  );
+  const effectiveMobileLane: "all" | KanbanLifecycleColumnKey =
+    mobileLane === "completed" && completedTotalCount === 0 ? "all" : mobileLane;
 
   const handleDrop = (col: KanbanLifecycleColumnDef) => {
     setDragOverCol(null);
@@ -366,11 +400,11 @@ export function BoardKanbanView({
         testId="kanban-mobile-lane-filter"
         ariaLabel="移动端看板列筛选"
         className="overflow-x-auto pb-0.5 md:hidden"
-        value={mobileLane}
+        value={effectiveMobileLane}
         onChange={setMobileLane}
         items={[
           { value: "all", label: "全部列" },
-          ...KANBAN_LIFECYCLE_COLUMNS.map((col) => ({
+          ...visibleColumns.map((col) => ({
             value: col.key,
             label: col.title,
             count:
@@ -390,32 +424,54 @@ export function BoardKanbanView({
       <div
         ref={scrollTrackRef}
         onScroll={syncScrollEdges}
-        data-kanban-cols="4"
+        data-kanban-cols={completedTotalCount > 0 ? "4" : "3"}
         className="gs-v2-board-scroll min-h-0 flex-1"
       >
-        {KANBAN_LIFECYCLE_COLUMNS.map((col) => {
-          if (mobileLane !== "all" && mobileLane !== col.key) return null;
+        {visibleColumns.map((col) => {
+          if (effectiveMobileLane !== "all" && effectiveMobileLane !== col.key) return null;
           const bucket = columns[col.key];
           const totalCount =
             bucket.workItems.length + bucket.jobs.length + bucket.dagTasks.length;
           const isDone = col.key === "completed";
-          const shouldFoldDone = isDone && !doneExpanded && totalCount > DONE_COLLAPSE_COUNT;
-          const visibleWorkItems = shouldFoldDone
-            ? bucket.workItems.slice(0, DONE_COLLAPSE_COUNT)
-            : bucket.workItems;
-          const remainingAfterWi = Math.max(0, DONE_COLLAPSE_COUNT - visibleWorkItems.length);
-          const visibleJobs = shouldFoldDone
-            ? bucket.jobs.slice(0, remainingAfterWi)
-            : bucket.jobs;
-          const remainingAfterJobs = Math.max(0, remainingAfterWi - visibleJobs.length);
-          const visibleDagTasks = shouldFoldDone
-            ? bucket.dagTasks.slice(0, remainingAfterJobs)
-            : bucket.dagTasks;
-          const hiddenCount = Math.max(
-            0,
-            totalCount - visibleWorkItems.length - visibleJobs.length - visibleDagTasks.length,
-          );
+          const shouldSliceDone = isDone && !doneExpanded && totalCount > DONE_PREVIEW_LIMIT;
+          const hiddenCount = shouldSliceDone ? totalCount - DONE_PREVIEW_LIMIT : 0;
           const useVirtualContainer = isDone && doneExpanded && totalCount > DONE_VIRTUAL_THRESHOLD;
+          const previewEntries: CompletedPreviewEntry[] = shouldSliceDone
+            ? [
+                ...bucket.workItems.map((item) => ({
+                  kind: "work_item" as const,
+                  ts: getWorkItemRecency(item),
+                  item,
+                })),
+                ...bucket.jobs.map((job) => ({
+                  kind: "job" as const,
+                  ts: getJobRecency(job),
+                  job,
+                })),
+                ...bucket.dagTasks.map((task) => ({
+                  kind: "dag" as const,
+                  ts: getDagTaskRecency(task),
+                  task,
+                })),
+              ]
+                .sort((a, b) => b.ts - a.ts)
+                .slice(0, DONE_PREVIEW_LIMIT)
+            : [];
+          const visibleWorkItems = shouldSliceDone
+            ? previewEntries
+                .filter((e): e is Extract<CompletedPreviewEntry, { kind: "work_item" }> => e.kind === "work_item")
+                .map((e) => e.item)
+            : bucket.workItems;
+          const visibleJobs = shouldSliceDone
+            ? previewEntries
+                .filter((e): e is Extract<CompletedPreviewEntry, { kind: "job" }> => e.kind === "job")
+                .map((e) => e.job)
+            : bucket.jobs;
+          const visibleDagTasks = shouldSliceDone
+            ? previewEntries
+                .filter((e): e is Extract<CompletedPreviewEntry, { kind: "dag" }> => e.kind === "dag")
+                .map((e) => e.task)
+            : bucket.dagTasks;
 
           return (
             <section
@@ -559,21 +615,26 @@ export function BoardKanbanView({
                   </button>
                 ))}
 
-                {shouldFoldDone && hiddenCount > 0 ? (
-                  <div
-                    data-testid="kanban-done-folded-summary"
-                    className="mt-1 flex items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--gs-border)] px-2.5 py-2 text-[11px] text-[var(--gs-text-muted)]"
+                {shouldSliceDone && hiddenCount > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="kanban-done-expand-button"
+                    onClick={() => setDoneExpanded(true)}
+                    className="mt-0.5 inline-flex h-[28px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
-                    <span>另有 {hiddenCount} 项已完成</span>
-                    <button
-                      type="button"
-                      data-testid="kanban-done-expand-button"
-                      onClick={() => setDoneExpanded(true)}
-                      className="font-medium text-[var(--gs-accent-text,var(--gs-accent))] hover:underline"
-                    >
-                      展开全部
-                    </button>
-                  </div>
+                    <StudioIcon name="chevron-down" size="xs" aria-hidden />
+                    <span className="tabular-nums">展开查看更多（还有 {hiddenCount} 项）</span>
+                  </button>
+                ) : isDone && doneExpanded && totalCount > DONE_PREVIEW_LIMIT ? (
+                  <button
+                    type="button"
+                    data-testid="kanban-done-collapse-button"
+                    onClick={() => setDoneExpanded(false)}
+                    className="mt-0.5 inline-flex h-[28px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    <StudioIcon name="chevron-down" size="xs" className="rotate-180" aria-hidden />
+                    <span>收起（仅显示前 {DONE_PREVIEW_LIMIT} 项）</span>
+                  </button>
                 ) : null}
               </div>
             </section>

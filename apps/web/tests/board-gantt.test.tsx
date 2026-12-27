@@ -198,4 +198,68 @@ describe("gantt-layout & ProjectBoardGanttView", () => {
     expect(screen.getByTestId("gantt-mobile-agenda")).toBeTruthy();
     Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true });
   });
+
+  it("renders full-bleed hosted Gantt with edge zoom/today controls and hides empty unscheduled tray", () => {
+    const base = Date.UTC(2026, 5, 1, 0, 0, 0);
+    const timeline: BoardTimelineResponse = {
+      projectId: "p-1",
+      nowMs: base + 2 * DAY_MS,
+      rangeStartAt: base - 2 * DAY_MS,
+      rangeEndAt: base + 14 * DAY_MS,
+      rows: [
+        {
+          id: "wi-1",
+          kind: "work_item",
+          number: 1,
+          title: "核心战斗原型",
+          itemType: "feature",
+          status: "in_progress",
+          priority: "p1",
+          phaseName: "M1",
+          parentItemId: null,
+          owner: null,
+          assignee: null,
+          startAt: base,
+          dueAt: base + 4 * DAY_MS,
+          actualStartAt: null,
+          completedAt: null,
+          barSource: "explicit",
+          isMilestone: false,
+          progressPct: 40,
+          healthFlags: [],
+          version: 1,
+          canEditSchedule: true,
+          executions: [],
+        },
+      ],
+      unscheduledRows: [],
+      links: [],
+    };
+    const onZoomChange = vi.fn();
+
+    render(
+      <ProjectBoardGanttView
+        projectId="p-1"
+        timeline={timeline}
+        hostedInPageHeader
+        onZoomChange={onZoomChange}
+        onRefresh={vi.fn()}
+        onOpenWorkItem={vi.fn()}
+      />,
+    );
+
+    const view = screen.getByTestId("board-gantt-view");
+    expect(view.className).toContain("gs-board-gantt-fullbleed");
+    expect(view.className).not.toContain("gs-v2-board-surface");
+    expect(view.className).not.toContain("gs-squircle");
+
+    const edgeBar = screen.getByTestId("gantt-floating-microbar");
+    expect(edgeBar.textContent).toContain("日");
+    expect(edgeBar.textContent).toContain("周");
+    expect(edgeBar.textContent).toContain("月");
+    expect(edgeBar.textContent).toContain("今天");
+    fireEvent.click(screen.getByRole("tab", { name: "日" }));
+    expect(onZoomChange).toHaveBeenCalledWith("day");
+    expect(screen.queryByTestId("gantt-unscheduled-tray-toggle")).toBeNull();
+  });
 });

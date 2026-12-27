@@ -300,6 +300,8 @@
 @media (min-width: 768px) {
   /* Bridge non-editable ProjectTaskKanbanBoard wrappers into full-height flex chain */
   .gs-board-view-host[data-board-view="kanban"] > .gs-kanban-container,
+  .gs-board-view-host[data-board-view="list"] > .gs-kanban-container,
+  .gs-board-view-host[data-board-view="gantt"] > .gs-kanban-container,
   .gs-board-view-host[data-board-view="dependency"] > .gs-kanban-container {
     display: flex;
     flex-direction: column;
@@ -377,10 +379,6 @@
     overflow-x: auto;
     overflow-y: hidden;
     padding: 2px 0 6px;
-  }
-
-  .gs-v2-board-scroll[data-done-folded="true"] {
-    grid-template-columns: repeat(4, minmax(244px, 1fr)) minmax(196px, 212px);
   }
 
   .gs-v2-board-scroll[data-all-completed="true"] {
@@ -479,9 +477,35 @@
   background: var(--surface-hover, var(--gs-surface-hover));
 }
 
-/* Container-aware ProjectBoardListView for narrow Col 3 (e.g. 1280x800 + RightDock 360px) */
+/* Container-aware full-bleed Linear-style ProjectBoardListView */
 .gs-board-list-wrap {
   container-type: inline-size;
+}
+
+.gs-board-list-fullbleed {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--page-canvas, var(--gs-surface));
+}
+
+.gs-board-list-group-row,
+.gs-board-list-group-head {
+  background: color-mix(in oklab, var(--muted-fill, var(--gs-surface-subtle)) 52%, var(--page-canvas, var(--gs-surface)));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-bl-status-select {
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+
+.gs-bl-status-select:hover,
+.gs-bl-status-select:focus-visible {
+  background: var(--surface-hover, var(--gs-surface-hover)) !important;
 }
 
 .gs-board-list-table {
@@ -489,7 +513,7 @@
   min-width: 0;
 }
 
-@container (max-width: 859px) {
+@container (max-width: 920px) {
   .gs-bl-phase-tag {
     display: none;
   }
@@ -511,23 +535,27 @@
   }
 
   .gs-bl-col-key {
-    width: 60px;
+    width: 68px;
+  }
+
+  .gs-bl-col-title {
+    min-width: 160px;
   }
 
   .gs-bl-col-status {
-    width: 108px;
+    width: 128px;
   }
 
   .gs-bl-col-priority {
-    width: 52px;
+    width: 56px;
   }
 
   .gs-bl-col-assignee {
-    width: 92px;
+    width: 104px;
   }
 
   .gs-bl-col-progress {
-    width: 88px;
+    width: 108px;
   }
 }
 
@@ -537,11 +565,11 @@
   }
 
   .gs-bl-col-status {
-    width: 120px;
+    width: 132px;
   }
 
   .gs-bl-col-assignee {
-    width: 108px;
+    width: 112px;
   }
 }
 
@@ -562,12 +590,15 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 460px;
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
   border: 0;
-  border-radius: var(--radius-card, 12px);
-  background: var(--surface, var(--gs-surface));
-  box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)), var(--surface-shadow, none);
+  border-radius: 0;
+  background: var(--page-canvas, var(--gs-surface));
+  box-shadow: none;
 }
 
 .gs-v3-dep-node {

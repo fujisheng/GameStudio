@@ -10,6 +10,7 @@ import { useOptionalStudio } from "../../../../lib/store";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import {
+  clearAllBoardFilters,
   requestBoardCreateWorkItem,
   setBoardSearchQuery,
   useBoardFilterState,
@@ -570,18 +571,45 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
 
   const visibleGroups = GROUP_META.filter((group) => {
     if (statusFilter === "unlinked_reports") return false;
-    if (statusFilter === "active") return group.key !== "completed";
-    if (statusFilter === "backlog") return group.key === "backlog";
-    if (statusFilter === "executing") return group.key === "executing";
-    if (statusFilter === "reviewing") return group.key === "reviewing";
-    if (statusFilter === "completed") return group.key === "completed";
-    return true;
+    if (statusFilter === "active" && group.key === "completed") return false;
+    if (statusFilter === "backlog" && group.key !== "backlog") return false;
+    if (statusFilter === "executing" && group.key !== "executing") return false;
+    if (statusFilter === "reviewing" && group.key !== "reviewing") return false;
+    if (statusFilter === "completed" && group.key !== "completed") return false;
+    return grouped[group.key].length > 0;
   });
 
-  const showUnlinkedSection =
-    statusFilter === "unlinked_reports" || filteredUnlinkedReports.length > 0;
+  const showUnlinkedSection = filteredUnlinkedReports.length > 0;
   const showDraftPlansSection =
     statusFilter !== "unlinked_reports" && filteredDraftPlans.length > 0;
+  const hasAnyContent =
+    visibleGroups.length > 0 || showUnlinkedSection || showDraftPlansSection;
+
+  const hasActiveSearchOrFilters =
+    Boolean(filterState.searchQuery.trim()) ||
+    filterState.lifecycleFilter !== "all" ||
+    filterState.stageFilter !== "all" ||
+    filterState.priorityFilter !== "all" ||
+    filterState.phaseFilter !== "all" ||
+    filterState.memberFilter !== "all" ||
+    filterState.milestoneOnly;
+
+  const handleResetEmptyFilters = () => {
+    if (!safeProjectId) return;
+    setBoardSearchQuery(safeProjectId, "");
+    clearAllBoardFilters(safeProjectId);
+    const hasNonCompleted = activeWorkItems.some(
+      (item) =>
+        deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id)).stage !==
+        "completed",
+    );
+    setWorkCol2StatusFilter(
+      safeProjectId,
+      statusFilter !== "unlinked_reports" && !hasNonCompleted && activeWorkItems.length > 0
+        ? "all"
+        : "active",
+    );
+  };
 
   return (
     <ContextualMasterListShell
@@ -665,16 +693,83 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         </>
       }
     >
-      {/* 4 lifecycle status groups */}
+      {/* Empty state (zero empty group headers rendered) */}
+      {!hasAnyContent ? (
+        <div
+          data-testid="col2-work-empty"
+          className="flex flex-1 flex-col items-center justify-center gap-2 px-4 pb-20 pt-8 text-center"
+        >
+          <span
+            aria-hidden="true"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            <StudioIcon
+              name={
+                statusFilter === "unlinked_reports"
+                  ? "file-text"
+                  : activeWorkItems.length === 0
+                    ? "layers"
+                    : "filter"
+              }
+              size="sm"
+            />
+          </span>
+          <div className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+            {statusFilter === "unlinked_reports"
+              ? "暂无未关联任务报告"
+              : activeWorkItems.length === 0
+                ? "暂无任务"
+                : statusFilter === "active" && !hasActiveSearchOrFilters
+                  ? "暂无进行中任务"
+                  : "无匹配任务"}
+          </div>
+          <p className="max-w-[200px] text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+            {statusFilter === "unlinked_reports"
+              ? "当前项目没有未关联到工作项的独立报告"
+              : activeWorkItems.length === 0
+                ? "新建任务或在对话中下发需求"
+                : "调整筛选条件或清空搜索"}
+          </p>
+          {statusFilter === "unlinked_reports" ? (
+            <button
+              type="button"
+              data-testid="col2-work-empty-reset-btn"
+              onClick={handleResetEmptyFilters}
+              className="mt-1 inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <span>查看任务</span>
+            </button>
+          ) : activeWorkItems.length === 0 ? (
+            <button
+              type="button"
+              data-testid="col2-work-empty-create-btn"
+              disabled={!safeProjectId}
+              onClick={() => {
+                if (safeProjectId) requestBoardCreateWorkItem(safeProjectId);
+              }}
+              className="mt-1 inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
+            >
+              <StudioIcon name="plus" size="xs" aria-hidden />
+              <span>新建任务</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="col2-work-empty-reset-btn"
+              onClick={handleResetEmptyFilters}
+              className="mt-1 inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <span>重置筛选</span>
+            </button>
+          )}
+        </div>
+      ) : null}
+
+      {/* Non-empty lifecycle status groups */}
       {visibleGroups.map((group) => {
         const items = grouped[group.key];
         const renderItems = () =>
-          items.length === 0 ? (
-            <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              暂无条目
-            </div>
-          ) : (
-            items.map((item) => {
+          items.map((item) => {
               const isActive = selectedWorkItemId === item.id;
               const prio = getPriorityMeta(item.priority);
               const assigneeShort = resolveAssigneeShortName(item);
@@ -908,8 +1003,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                   ) : null}
                 </div>
               );
-            })
-          );
+            });
 
         if (group.key === "completed") {
           return (
@@ -963,7 +1057,11 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
 
       {/* Bottom collapsible sections: 0 lost reports & D4 draft ExplorePlans */}
       {(showUnlinkedSection || showDraftPlansSection) ? (
-        <div className="gs-hairline-t mt-2 flex flex-col gap-1 pt-2">
+        <div
+          className={`flex flex-col gap-1 ${
+            visibleGroups.length > 0 ? "gs-hairline-t mt-2 pt-2" : ""
+          }`}
+        >
           {showUnlinkedSection ? (
             <section data-testid="col2-work-unlinked-reports" className="flex flex-col gap-0.5">
               <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
