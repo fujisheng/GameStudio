@@ -2,8 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectOrgMember } from "@gamestudio/protocol";
+import { api, type WorkerJob } from "../src/lib/api";
 import type { OrgThreadV3 } from "../src/lib/api-v3/threads";
 import { writeCommDraft, readCommDraft } from "../src/lib/api-v3/threads";
+import { StudioContext, type StudioContextValue } from "../src/lib/store";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { MobileCommPage } from "../src/components/v3/mobile/MobileCommPage";
 
@@ -83,7 +85,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-describe("UI v3 mobile communication page", () => {
+describe("UI v3 mobile communication page (Orca bot tree)", () => {
   const originalWidth = window.innerWidth;
 
   beforeEach(() => {
@@ -125,7 +127,7 @@ describe("UI v3 mobile communication page", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders supervisor tab by default, group empty state + create group modal, and active group drill-down", async () => {
+  it("hides empty groups section, exposes create menu, and preserves single-back GroupChatView & Supervisor drill-down", async () => {
     const user = userEvent.setup();
     const onOpenCreateGroup = vi.fn();
 
@@ -144,20 +146,18 @@ describe("UI v3 mobile communication page", () => {
     );
 
     expect(screen.getByTestId("mobile-comm-page")).toBeInTheDocument();
-    const subtabs = screen.getByTestId("mobile-comm-subtabs");
-    expect(within(subtabs).getByTestId("mobile-comm-tab-supervisor")).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(await screen.findByTestId("supervisor-report-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-comm-group-channels")).toBeNull();
+    expect(screen.queryByTestId("comm-group-empty-state")).toBeNull();
+    expect(screen.queryByTestId("mobile-comm-group-humans")).toBeNull();
+    expect(screen.getByTestId("mobile-comm-group-bots")).toBeInTheDocument();
 
-    // Switch to groups -> empty state -> create group
-    await user.click(within(subtabs).getByTestId("mobile-comm-tab-groups"));
-    expect(await screen.findByTestId("comm-group-empty-state")).toBeInTheDocument();
-    await user.click(screen.getByTestId("comm-empty-create-group-btn"));
+    // [+] menu offers both 添加成员 & 新建群聊
+    await user.click(screen.getByTestId("mobile-comm-add-menu-trigger"));
+    expect(await screen.findByTestId("mobile-comm-add-member-btn")).toHaveTextContent("添加成员");
+    await user.click(screen.getByTestId("mobile-comm-create-group-btn"));
     expect(onOpenCreateGroup).toHaveBeenCalledTimes(1);
 
-    // Rerender with an active group thread -> drill into GroupChatView & back
+    // Rerender with an active group thread -> 群聊 section appears & single-back drill-down works
     rerender(
       <ToastProvider>
         <MobileCommPage
@@ -171,6 +171,9 @@ describe("UI v3 mobile communication page", () => {
         />
       </ToastProvider>,
     );
+
+    expect(screen.getByTestId("mobile-comm-group-channels")).toBeInTheDocument();
+    expect(screen.getByTestId(`mobile-comm-group-unread-dot-${GROUP_THREAD.id}`)).toBeInTheDocument();
 
     const detailEvents: boolean[] = [];
     const onDetailEvent = (ev: Event) => {
@@ -186,37 +189,131 @@ describe("UI v3 mobile communication page", () => {
       await user.click(await screen.findByTestId("unified-chat-header-back"));
       expect(screen.getByTestId(`comm-group-row-${GROUP_THREAD.id}`)).toBeInTheDocument();
       expect(detailEvents.at(-1)).toBe(false);
+
+      // Supervisor 主聊天 drill-down uses single UnifiedChatHeader back bar
+      if (!screen.queryByTestId(`mobile-comm-bot-main-${DIRECTOR.memberId}`)) {
+        await user.click(screen.getByTestId("mobile-comm-supervisor-expand"));
+      }
+      await user.click(screen.getByTestId(`mobile-comm-bot-main-${DIRECTOR.memberId}`));
+      expect(await screen.findByTestId("supervisor-report-view")).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-comm-detail-header")).toBeNull();
+      expect(detailEvents.at(-1)).toBe(true);
+
+      await user.click(await screen.findByTestId("unified-chat-header-back"));
+      expect(screen.getByTestId("mobile-comm-group-bots")).toBeInTheDocument();
+      expect(detailEvents.at(-1)).toBe(false);
     } finally {
       window.removeEventListener("gs:mobile-comm-detail-change", onDetailEvent);
     }
   });
 
-  it("supports member multi-session expand, more ActionSheet, avatar picker sheet, add member, and draft persistence", async () => {
+  it("nests child workers under parent/supervisor bots, supports ActionSheet, avatar picker, add member, and draft persistence", async () => {
     const user = userEvent.setup();
+    const openWorkerLiveSession = vi.fn();
     writeCommDraft("p-comm", `dm:${DESIGNER.memberId}:${DM_THREAD_1.id}`, "未发出的草稿内容");
 
+    const runningDesignerJob = {
+      id: "job-des-run",
+      projectId: "p-comm",
+      taskTitle: "战斗公式压测",
+      roleLabel: "策划",
+      ownerMemberId: DESIGNER.memberId,
+      status: "running",
+      createdAt: Date.now() - 2 * 60_000,
+      updatedAt: Date.now() - 30_000,
+      finishedAt: null,
+    } as unknown as WorkerJob;
+    const doneDesignerJob = {
+      id: "job-des-done",
+      projectId: "p-comm",
+      taskTitle: "旧数值校验",
+      roleLabel: "策划",
+      ownerMemberId: DESIGNER.memberId,
+      status: "done",
+      createdAt: Date.now() - 25 * 60_000,
+      updatedAt: Date.now() - 19 * 60_000,
+      finishedAt: Date.now() - 19 * 60_000,
+    } as unknown as WorkerJob;
+    const orphanSupJob = {
+      id: "job-sup-orphan",
+      projectId: "p-comm",
+      taskTitle: "孤立任务兜底",
+      roleLabel: "程序",
+      ownerMemberId: null,
+      status: "done",
+      createdAt: Date.now() - 12 * 60_000,
+      updatedAt: Date.now() - 2 * 60_000,
+      finishedAt: Date.now() - 2 * 60_000,
+    } as unknown as WorkerJob;
+
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: "p-comm", status: "working" } as never,
+      messages: [],
+      jobs: [doneDesignerJob, runningDesignerJob, orphanSupJob],
+      skills: [],
+    });
+
+    const mockStudio = {
+      projects: [{ id: "p-comm", name: "星际幸存者" }],
+      currentMemberId: "m-owner",
+      user: { id: "u-owner" },
+      dispatchVersionByProject: {},
+      liveWorkerActivityByTicketId: {},
+      dagByProject: {},
+      focusedWorkerSessionJobId: null,
+      openWorkerLiveSession,
+      bumpOrgMembersVersion: vi.fn(),
+    } as unknown as StudioContextValue;
+
     render(
-      <ToastProvider>
-        <MobileCommPage
-          projectId="p-comm"
-          members={[DIRECTOR, DESIGNER]}
-          directorMember={DIRECTOR}
-          threads={[DM_THREAD_1]}
-          onThreadsChange={vi.fn()}
-          onOpenCreateGroup={vi.fn()}
-          supervisorChatSlot={<div data-testid="mock-supervisor-chat">主管对话区</div>}
-        />
-      </ToastProvider>,
+      <StudioContext.Provider value={mockStudio}>
+        <ToastProvider>
+          <MobileCommPage
+            projectId="p-comm"
+            members={[DIRECTOR, DESIGNER]}
+            directorMember={DIRECTOR}
+            threads={[DM_THREAD_1]}
+            onThreadsChange={vi.fn()}
+            onOpenCreateGroup={vi.fn()}
+            supervisorChatSlot={<div data-testid="mock-supervisor-chat">主管对话区</div>}
+          />
+        </ToastProvider>
+      </StudioContext.Provider>,
     );
 
-    await user.click(screen.getByTestId("mobile-comm-tab-members"));
-    expect(await screen.findByTestId("comm-member-session-list")).toBeInTheDocument();
+    // Designer auto-expands with running ring + 主聊天 + DM session + running worker pinned before done worker
+    expect(await screen.findByTestId(`mobile-bot-running-ring-${DESIGNER.memberId}`)).toBeInTheDocument();
+    const desChildren = await screen.findByTestId(`comm-member-sessions-${DESIGNER.memberId}`);
+    expect(within(desChildren).getByTestId(`mobile-comm-bot-main-${DESIGNER.memberId}`)).toHaveTextContent("主聊天");
+    expect(within(desChildren).getByTestId(`comm-session-row-${DM_THREAD_1.id}`)).toBeInTheDocument();
+    const desWorkerIds = within(desChildren)
+      .getAllByTestId(/^mobile-comm-worker-job-/)
+      .map((el) => el.getAttribute("data-testid"));
+    expect(desWorkerIds).toEqual([
+      "mobile-comm-worker-job-des-run",
+      "mobile-comm-worker-job-des-done",
+    ]);
+    expect(within(desChildren).getByTestId("mobile-comm-worker-spinner-job-des-run")).toBeInTheDocument();
+    expect(within(desChildren).getByTestId("mobile-comm-worker-time-job-des-done")).toHaveTextContent("19分钟");
 
-    // Expand member sessions
-    await user.click(screen.getByTestId(`comm-member-expand-${DESIGNER.memberId}`));
-    expect(await screen.findByTestId(`comm-session-row-${DM_THREAD_1.id}`)).toBeInTheDocument();
+    // Orphaned worker falls back under Supervisor Bot
+    const supChildren = await screen.findByTestId("mobile-comm-supervisor-children");
+    expect(within(supChildren).getByTestId("mobile-comm-worker-job-sup-orphan")).toHaveAttribute(
+      "data-parent-bot-id",
+      DIRECTOR.memberId,
+    );
+    expect(within(supChildren).getByTestId("mobile-comm-worker-time-job-sup-orphan")).toHaveTextContent("2分钟");
 
-    // Open mobile ActionSheet via more button
+    // Tap running worker -> opens live worker session
+    await user.click(within(desChildren).getByTestId("mobile-comm-worker-job-des-run"));
+    expect(openWorkerLiveSession).toHaveBeenCalledWith("job-des-run", {
+      projectId: "p-comm",
+      returnView: "comm",
+      replace: false,
+      target: "center",
+    });
+
+    // Open mobile ActionSheet via more button -> avatar picker
     await user.click(screen.getByTestId(`comm-member-more-${DESIGNER.memberId}`));
     const sheet = await screen.findByRole("dialog");
     expect(sheet).toBeInTheDocument();
@@ -227,14 +324,17 @@ describe("UI v3 mobile communication page", () => {
       expect(screen.queryByTestId("avatar-picker-modal")).toBeNull();
     });
 
-    // Open add member modal
-    await user.click(screen.getByTestId("mobile-comm-add-member-btn"));
+    // Open add member modal from [+] menu
+    await user.click(screen.getByTestId("mobile-comm-add-menu-trigger"));
+    await user.click(await screen.findByTestId("mobile-comm-add-member-btn"));
     expect(await screen.findByTestId("add-member-modal")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
 
-    // Enter DM chat and verify draft preserved
+    // Enter DM chat and verify draft preserved & single back header
     await user.click(screen.getByTestId(`comm-session-row-${DM_THREAD_1.id}`));
     expect(await screen.findByTestId("member-chat-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-comm-detail-header")).toBeNull();
+    expect(await screen.findByTestId("unified-chat-header-back")).toBeInTheDocument();
     expect(readCommDraft("p-comm", `dm:${DESIGNER.memberId}:${DM_THREAD_1.id}`)).toBe(
       "未发出的草稿内容",
     );

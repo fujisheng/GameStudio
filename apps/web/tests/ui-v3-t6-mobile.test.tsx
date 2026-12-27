@@ -501,8 +501,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const bar = screen.getByTestId("mobile-comm-control-bar");
     expect(bar.className).toContain("gs-mob-control-bar");
-    await user.click(screen.getByTestId("mobile-comm-tab-groups"));
-    expect(within(bar).getByTestId("mobile-comm-create-group-btn")).toHaveAttribute("aria-label", "新建群聊");
+    await user.click(within(bar).getByTestId("mobile-comm-add-menu-trigger"));
+    expect(await screen.findByTestId("mobile-comm-create-group-btn")).toHaveTextContent("新建群聊");
+    expect(screen.getByTestId("mobile-comm-add-member-btn")).toHaveTextContent("添加成员");
   });
 
   it("passes all static hygiene gates on Track 6 files and validates the 6 new gates in verify-ui-v3-visual.mjs", () => {
