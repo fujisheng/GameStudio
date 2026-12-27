@@ -1,5 +1,8 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { MarkdownPluginMetadataSchema } from "@gamestudio/protocol";
+import {
+  MarkdownPluginMetadataSchema,
+  type StudioPluginRecord,
+} from "@gamestudio/protocol";
 import type {
   MarkdownBlockRenderProps,
   MarkdownBlockquoteRenderProps,
@@ -11,7 +14,18 @@ import type {
   MarkdownRendererPlugin,
 } from "./types";
 
-const STORAGE_KEY = "gamestudio_markdown_plugins_v1";
+export const MARKDOWN_PLUGINS_STORAGE_KEY = "gamestudio_markdown_plugins_v1";
+const STORAGE_KEY = MARKDOWN_PLUGINS_STORAGE_KEY;
+
+export interface MarkdownPluginMigrationPatch {
+  pluginId: string;
+  enabled: boolean;
+}
+
+export type MarkdownPluginSyncSourceRecord = Pick<
+  StudioPluginRecord,
+  "manifest" | "installed" | "enabled"
+>;
 
 interface RegistryOptions {
   persistStorageKey?: string | null;
@@ -181,6 +195,65 @@ export class MarkdownPluginRegistry {
     this.notify();
   }
 
+  /**
+   * 接收外部（服务端 studio_plugins）启停状态映射并同步至内存注册表。
+   * 不写入 localStorage，以保留旧本地覆盖值供一次性迁移流程读取后清理。
+   */
+  syncExternalEnabledStates(
+    states: Readonly<Record<string, boolean>> | null | undefined,
+  ): boolean {
+    if (!states || typeof states !== "object" || Array.isArray(states)) {
+      return false;
+    }
+
+    const next: Record<string, boolean> = { ...this.enabledOverrides };
+    let overridesChanged = false;
+
+    for (const [pluginId, enabled] of Object.entries(states)) {
+      if (typeof enabled !== "boolean") continue;
+      const plugin = this.plugins.get(pluginId);
+      if (plugin) {
+        const defaultVal = plugin.defaultEnabled !== false;
+        if (enabled === defaultVal) {
+          if (pluginId in next) {
+            delete next[pluginId];
+            overridesChanged = true;
+          }
+        } else if (next[pluginId] !== enabled) {
+          next[pluginId] = enabled;
+          overridesChanged = true;
+        }
+      } else if (next[pluginId] !== enabled) {
+        next[pluginId] = enabled;
+        overridesChanged = true;
+      }
+    }
+
+    if (!overridesChanged) {
+      return false;
+    }
+
+    const prevEnabledById = new Map<string, boolean>();
+    for (const item of this.cachedSnapshot) {
+      prevEnabledById.set(item.plugin.id, item.enabled);
+    }
+
+    this.enabledOverrides = next;
+
+    let snapshotChanged = false;
+    for (const pluginId of this.plugins.keys()) {
+      if (prevEnabledById.get(pluginId) !== this.isEnabled(pluginId)) {
+        snapshotChanged = true;
+        break;
+      }
+    }
+
+    if (snapshotChanged) {
+      this.notify();
+    }
+    return true;
+  }
+
   getActivePlugins(): MarkdownRendererPlugin[] {
     return this.listPlugins().filter((p) => this.isEnabled(p.id));
   }
@@ -307,6 +380,113 @@ export class MarkdownPluginRegistry {
     }
     return null;
   }
+}
+
+/** 从服务端插件记录中提取全部 markdown_renderer 的有效启停映射（installed && enabled） */
+export function extractMarkdownPluginEnabledStates(
+  records: ReadonlyArray<MarkdownPluginSyncSourceRecord> | null | undefined,
+): Record<string, boolean> {
+  if (!records || records.length === 0) {
+    return {};
+  }
+  const out: Record<string, boolean> = {};
+  for (const rec of records) {
+    if (rec.manifest?.kind !== "markdown_renderer") continue;
+    out[rec.manifest.id] = Boolean(rec.installed && rec.enabled);
+  }
+  return out;
+}
+
+/** 比对旧本地覆盖开关与服务端记录，仅输出需要一次性迁移的 PATCH 列表 */
+export function computeLegacyMarkdownPluginMigrations(
+  legacyOverrides: Readonly<Record<string, boolean>> | null | undefined,
+  serverRecords: ReadonlyArray<MarkdownPluginSyncSourceRecord> | null | undefined,
+): MarkdownPluginMigrationPatch[] {
+  if (!legacyOverrides || !serverRecords || serverRecords.length === 0) {
+    return [];
+  }
+  const patches: MarkdownPluginMigrationPatch[] = [];
+  for (const rec of serverRecords) {
+    if (rec.manifest?.kind !== "markdown_renderer") continue;
+    const pluginId = rec.manifest.id;
+    const legacyVal = legacyOverrides[pluginId];
+    if (typeof legacyVal !== "boolean") continue;
+    const defaultVal = rec.manifest.defaultEnabled !== false;
+    if (legacyVal === defaultVal) continue;
+    const serverVal = Boolean(rec.installed && rec.enabled);
+    if (serverVal === legacyVal) continue;
+    patches.push({ pluginId, enabled: legacyVal });
+  }
+  return patches;
+}
+
+/** 安全读取旧 localStorage（gamestudio_markdown_plugins_v1）中的布尔覆盖开关 */
+export function readLegacyMarkdownPluginOverrides(
+  storageKey: string = MARKDOWN_PLUGINS_STORAGE_KEY,
+  storage?: Pick<Storage, "getItem"> | null,
+): Record<string, boolean> {
+  const target =
+    storage !== undefined
+      ? storage
+      : typeof window !== "undefined"
+        ? window.localStorage
+        : null;
+  if (!target || !storageKey) {
+    return {};
+  }
+  try {
+    const raw = target.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "boolean") {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** 安全清理旧 localStorage（gamestudio_markdown_plugins_v1）开关记录 */
+export function clearLegacyMarkdownPluginOverrides(
+  storageKey: string = MARKDOWN_PLUGINS_STORAGE_KEY,
+  storage?: Pick<Storage, "removeItem"> | null,
+): void {
+  const target =
+    storage !== undefined
+      ? storage
+      : typeof window !== "undefined"
+        ? window.localStorage
+        : null;
+  if (!target || !storageKey) {
+    return;
+  }
+  try {
+    target.removeItem(storageKey);
+  } catch {
+    // 忽略受限环境下的存储异常
+  }
+}
+
+/** 读取旧本地覆盖项并计算待上云的一次性迁移补丁列表 */
+export function collectPendingLegacyMarkdownPluginMigrations(
+  serverRecords: ReadonlyArray<MarkdownPluginSyncSourceRecord> | null | undefined,
+  options?: {
+    storageKey?: string;
+    storage?: Pick<Storage, "getItem"> | null;
+  },
+): MarkdownPluginMigrationPatch[] {
+  const legacyOverrides = readLegacyMarkdownPluginOverrides(
+    options?.storageKey ?? MARKDOWN_PLUGINS_STORAGE_KEY,
+    options?.storage,
+  );
+  return computeLegacyMarkdownPluginMigrations(legacyOverrides, serverRecords);
 }
 
 export function createMarkdownPluginRegistry(options?: {
