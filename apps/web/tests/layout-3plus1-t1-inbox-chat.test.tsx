@@ -674,15 +674,16 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
         />
       </RightDockActionsContext.Provider>,
     );
-    const msgTypeBtn = screen.getByTestId("group-msg-type-trigger");
-    expect(msgTypeBtn.textContent?.trim()).toBe("");
-    fireEvent.click(msgTypeBtn);
+    // 3. GroupChatView: message type moved into [+] submenu + active resettable chip
+    const plusBtn = screen.getByTestId("group-chat-plus-trigger-btn");
+    expect(screen.queryByTestId("group-msg-type-trigger")).toBeNull();
+    fireEvent.click(plusBtn);
+    fireEvent.click(await screen.findByTestId("group-msg-type-trigger"));
     fireEvent.click(await screen.findByTestId("group-msg-type-question"));
-    expect(screen.getByTestId("group-msg-type-trigger").textContent?.trim()).toBe("");
-    expect(screen.getByTestId("group-msg-type-trigger")).toHaveAttribute(
-      "aria-label",
-      "消息类型：提问",
-    );
+    const modeChip = screen.getByTestId("group-mode-chip");
+    expect(modeChip).toHaveTextContent("提问");
+    fireEvent.click(modeChip);
+    expect(screen.queryByTestId("group-mode-chip")).toBeNull();
     u3();
 
     // 4. ProjectWorkerLiveSessionView: iconized 增量续跑 (play)

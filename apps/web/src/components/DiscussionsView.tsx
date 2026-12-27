@@ -1,12 +1,17 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type FormEvent,
+  type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { StudioIcon } from "./icons";
 import type {
   Discussion,
@@ -29,19 +34,148 @@ import { useStudioCol2Store } from "../lib/v3/studio-col2-store";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import {
+  fromDiscussionMessages,
+  useChatOutlineScrollSpy,
+} from "../lib/chat-outline";
+import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
-import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "./chat/UnifiedChatHeader";
-import { UNIFIED_USER_BUBBLE_CLASS } from "./chat/UnifiedMessageStream";
+import {
+  UNIFIED_USER_BUBBLE_CLASS,
+  UnifiedMessageStream,
+} from "./chat/UnifiedMessageStream";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { EmptyState } from "./ui/EmptyState";
+import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import "../styles/v3/settings-global-v2.css";
+
+function DownwardModalPopover({
+  open,
+  anchorRef,
+  onClose,
+  width = 288,
+  maxHeight = 260,
+  ariaLabel,
+  testId,
+  children,
+}: {
+  open: boolean;
+  anchorRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+  width?: number;
+  maxHeight?: number;
+  ariaLabel: string;
+  testId?: string;
+  children: ReactNode;
+}) {
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const [style, setStyle] = useState<CSSProperties>({
+    position: "fixed",
+    left: 8,
+    top: 80,
+    width,
+    maxHeight,
+    zIndex: 90,
+  });
+
+  const syncPosition = useCallback(() => {
+    const anchor = anchorRef.current;
+    if (!anchor || typeof window === "undefined") return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const targetWidth = Math.min(width, Math.max(192, vw - 16));
+    const left = Math.max(8, Math.min(rect.left, vw - targetWidth - 8));
+    const spaceBelow = vh - rect.bottom - 14;
+    const spaceAbove = rect.top - 14;
+
+    if (spaceBelow >= 160 || spaceBelow >= spaceAbove) {
+      setStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + 6),
+        width: targetWidth,
+        maxHeight: Math.max(140, Math.min(maxHeight, spaceBelow)),
+        zIndex: 90,
+        transformOrigin: "top left",
+      });
+    } else {
+      setStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, vh - rect.top + 6),
+        width: targetWidth,
+        maxHeight: Math.max(140, Math.min(maxHeight, spaceAbove)),
+        zIndex: 90,
+        transformOrigin: "bottom left",
+      });
+    }
+  }, [anchorRef, maxHeight, width]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    syncPosition();
+  }, [open, syncPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        popoverRef.current?.contains(target) ||
+        anchorRef.current?.contains(target)
+      ) {
+        return;
+      }
+      onCloseRef.current();
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    const handleReposition = () => syncPosition();
+
+    document.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleReposition);
+    window.addEventListener("scroll", handleReposition, true);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, true);
+    };
+  }, [anchorRef, open, syncPosition]);
+
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      ref={popoverRef}
+      role="dialog"
+      aria-label={ariaLabel}
+      data-testid={testId}
+      style={style}
+      className="gs-ring-hairline-menu overflow-hidden rounded-[12px] bg-[var(--surface-raised,var(--gs-surface-elevated))] p-1.5 shadow-[var(--menu-shadow,var(--gs-shadow-floating))]"
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}
 
 export function DiscussionsView() {
   const {
@@ -106,11 +240,68 @@ export function DiscussionsView() {
     index: number;
   } | null>(null);
 
-  const [capPopoverOpen, setCapPopoverOpen] = useState(false);
+  const [createCapPopoverOpen, setCreateCapPopoverOpen] = useState(false);
+  const [createCapQuery, setCreateCapQuery] = useState("");
   const [agentMenuOpen, setAgentMenuOpen] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const capBtnRef = useRef<HTMLButtonElement | null>(null);
+  const createCapTriggerRef = useRef<HTMLButtonElement | null>(null);
   const agentBtnRef = useRef<HTMLButtonElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const outlineTurnItems = useMemo(
+    () => fromDiscussionMessages(detail?.messages ?? []),
+    [detail?.messages],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollRef,
+    items: outlineTurnItems,
+    enabled: outlineTurnItems.length >= 2,
+    pinnedId: highlightedMsgId,
+  });
+  const handleSelectOutlineTurn = useCallback((turnId: string) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(turnId)
+        : turnId.replace(/["\\]/g, "\\$&");
+    const target = container.querySelector<HTMLElement>(
+      `[data-outline-turn-id="${escaped}"]`,
+    );
+    target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(turnId);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMsgId((cur) => (cur === turnId ? null : cur));
+    }, 1800);
+  }, []);
+
+  const filteredCreateSkills = useMemo(() => {
+    const needle = createCapQuery.trim().toLowerCase();
+    if (!needle) return skills;
+    return skills.filter((sk) => sk.name.toLowerCase().includes(needle));
+  }, [createCapQuery, skills]);
+
+  const selectedCreateCapSummary = useMemo(() => {
+    if (newCapIds.length === 0) return "";
+    const names = newCapIds
+      .map((id) => skills.find((s) => s.id === id)?.name)
+      .filter((n): n is string => Boolean(n));
+    return names.join("、");
+  }, [newCapIds, skills]);
 
   const filteredDiscussions = useMemo(
     () =>
@@ -531,6 +722,17 @@ export function DiscussionsView() {
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {outlineTurnItems.length >= 2 ? (
+                      <IconActionButton
+                        icon="chat-outline"
+                        size="md"
+                        label="会话大纲"
+                        tooltip={false}
+                        testId="chat-outline-mobile-trigger"
+                        className="sm:hidden"
+                        onClick={() => setMobileOutlineOpen(true)}
+                      />
+                    ) : null}
                     <button
                       ref={agentBtnRef}
                       type="button"
@@ -573,8 +775,22 @@ export function DiscussionsView() {
                 </div>
 
                 {/* 消息滚动区 */}
-                <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-5">
-                  <div className="mx-auto w-full max-w-[760px] space-y-4">
+                <UnifiedMessageStream
+                  variant="canvas"
+                  scrollRef={scrollRef}
+                  columnClassName="space-y-4"
+                  overlays={
+                    <ChatTurnMinimapOutline
+                      items={outlineTurnItems}
+                      activeId={activeOutlineId}
+                      highlightedId={highlightedMsgId}
+                      onSelectTurn={handleSelectOutlineTurn}
+                      mobileOpen={mobileOutlineOpen}
+                      onMobileOpenChange={setMobileOutlineOpen}
+                      hideDefaultMobileTrigger
+                    />
+                  }
+                >
                   {activeDiscussion.topicMd && (
                     <div className="rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-3 text-xs">
                       <div className="mb-1.5 text-[11px] font-medium text-[var(--muted-foreground)]">
@@ -594,16 +810,21 @@ export function DiscussionsView() {
                     const isHuman = msg.senderKind === "human";
                     const isSystem = msg.senderKind === "system";
                     const toolsExpanded = Boolean(expandedTools[msg.id]);
+                    const rowBaseClass = isHuman
+                      ? "flex flex-col items-end gap-1"
+                      : isSystem
+                        ? "rounded-[10px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-3.5 py-2.5"
+                        : "space-y-1.5";
+                    const rowClassName =
+                      highlightedMsgId === msg.id
+                        ? `${rowBaseClass} gs-message-jump-highlight`
+                        : rowBaseClass;
                     return (
                       <div
                         key={msg.id}
-                        className={
-                          isHuman
-                            ? "flex flex-col items-end gap-1"
-                            : isSystem
-                              ? "rounded-[10px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-3.5 py-2.5"
-                              : "space-y-1.5"
-                        }
+                        data-outline-turn-id={isHuman ? msg.id : undefined}
+                        data-outline-role={isHuman ? "user" : undefined}
+                        className={rowClassName}
                       >
                         <div className={isHuman ? `${UNIFIED_USER_BUBBLE_CLASS} max-w-[86%] sm:max-w-[78%]` : "min-w-0"}>
                           {!isHuman && (
@@ -766,8 +987,7 @@ export function DiscussionsView() {
                       )}
                     </div>
                   )}
-                  </div>
-                </div>
+                </UnifiedMessageStream>
 
                 <UnifiedChatComposer
                   variant="canvas"
@@ -852,77 +1072,38 @@ export function DiscussionsView() {
                     },
                     commands: {
                       label: "挂载能力包",
-                      open: capPopoverOpen,
-                      buttonRef: capBtnRef,
-                      onToggle: () => setCapPopoverOpen((v) => !v),
-                      popoverNode: (
-                        <ComposerPopoverAnchor
-                          open={capPopoverOpen}
-                          anchorRef={capBtnRef}
-                          onClose={() => setCapPopoverOpen(false)}
-                          width={260}
-                          maxHeight={240}
-                          role="dialog"
-                          ariaLabel="挂载能力包"
-                          testId="discussion-capabilities-popover"
-                        >
-                          <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
-                            挂载能力包（{activeDiscussion.capabilityIds.length}）
-                          </div>
-                          {skills.length === 0 ? (
-                            <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
-                              暂无可用能力包
-                            </div>
-                          ) : (
-                            skills.map((sk) => {
-                              const active = activeDiscussion.capabilityIds.includes(sk.id);
-                              return (
-                                <button
-                                  key={sk.id}
-                                  type="button"
-                                  disabled={!canDiscuss}
-                                  onClick={() => void handleToggleCapability(sk.id)}
-                                  className="flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--surface-hover)]"
-                                >
-                                  <span className="truncate font-medium text-[var(--foreground)]">
-                                    {sk.name}
-                                  </span>
-                                  {active ? (
-                                    <StudioIcon name="check" size="xs" className="shrink-0 text-[var(--brand)]" />
-                                  ) : null}
-                                </button>
-                              );
-                            })
-                          )}
-                        </ComposerPopoverAnchor>
-                      ),
+                      hasSelection: activeDiscussion.capabilityIds.length > 0,
+                      selectedCount: activeDiscussion.capabilityIds.length,
+                      onToggle: () => undefined,
+                      multiSelect: {
+                        title: `挂载能力包（${activeDiscussion.capabilityIds.length}）`,
+                        emptyLabel: "暂无可用能力包",
+                        searchable: true,
+                        searchPlaceholder: "搜索能力包…",
+                        selectedIds: activeDiscussion.capabilityIds,
+                        options: skills.map((sk) => ({
+                          id: sk.id,
+                          label: sk.name,
+                          disabled: !canDiscuss,
+                        })),
+                        onToggle: (id) => void handleToggleCapability(id),
+                        subviewTestId: "discussion-capabilities-popover",
+                      },
                     },
-                    modeControl: (
-                      <IconActionButton
-                        icon={activeDiscussion.mode === "editable" ? "edit" : "eye"}
-                        size="md"
-                        active={activeDiscussion.mode === "editable"}
-                        disabled={!canDiscuss}
-                        label={
-                          activeDiscussion.mode === "editable"
-                            ? "当前允许直接改文件，点击切回只读方案模式"
-                            : "当前只读方案模式，点击允许直接改文件"
-                        }
-                        tooltip={
-                          activeDiscussion.mode === "editable"
-                            ? "可编辑模式"
-                            : "只读方案模式"
-                        }
-                        tooltipPlacement="top"
-                        onClick={() =>
-                          void handleModeChange(
-                            activeDiscussion.mode === "editable"
-                              ? "readonly_plan"
-                              : "editable",
-                          )
-                        }
-                      />
-                    ),
+                    modeOption: {
+                      kind: "toggle",
+                      label: "允许直接改文件",
+                      description: "关闭时仅只读调研并输出方案",
+                      icon: "edit",
+                      active: activeDiscussion.mode === "editable",
+                      activeChipLabel: "可改文件",
+                      resetLabel: "切回只读方案模式",
+                      tone: "warning",
+                      disabled: !canDiscuss,
+                      chipTestId: "discussion-mode-chip",
+                      onChange: (next) =>
+                        void handleModeChange(next ? "editable" : "readonly_plan"),
+                    },
                   }}
                 />
               </>
@@ -1161,35 +1342,96 @@ export function DiscussionsView() {
               </div>
             </div>
 
-            <div>
-              <div className="text-[11px] gs-text-muted mb-1.5">
+            <div className="space-y-1.5">
+              <div className="text-[11px] gs-text-muted">
                 初始挂载能力包（讨论过程中随时可切换）
               </div>
-              <div className="flex flex-wrap gap-1">
-                {skills.map((sk) => {
-                  const active = newCapIds.includes(sk.id);
-                  return (
-                    <button
-                      key={sk.id}
-                      type="button"
-                      onClick={() =>
-                        setNewCapIds((prev) =>
-                          active
-                            ? prev.filter((id) => id !== sk.id)
-                            : [...prev, sk.id],
-                        )
-                      }
-                      className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                        active
-                          ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
-                          : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                      }`}
-                    >
-                      {sk.name}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterTrigger
+                  ref={createCapTriggerRef}
+                  icon="sparkles"
+                  label="选择能力包"
+                  activeCount={newCapIds.length}
+                  open={createCapPopoverOpen}
+                  testId="discussion-create-capabilities-trigger"
+                  onClear={() => setNewCapIds([])}
+                  onClick={() => {
+                    setCreateCapQuery("");
+                    setCreateCapPopoverOpen((v) => !v);
+                  }}
+                />
+                {selectedCreateCapSummary ? (
+                  <span
+                    data-testid="discussion-create-capabilities-summary"
+                    className="min-w-0 flex-1 truncate text-[11px] gs-text-muted"
+                  >
+                    {selectedCreateCapSummary}
+                  </span>
+                ) : null}
               </div>
+              <DownwardModalPopover
+                open={createCapPopoverOpen}
+                anchorRef={createCapTriggerRef}
+                onClose={() => setCreateCapPopoverOpen(false)}
+                width={288}
+                maxHeight={260}
+                ariaLabel="选择初始挂载能力包"
+                testId="discussion-create-capabilities-popover"
+              >
+                <div className="space-y-1.5 p-1">
+                  {skills.length >= 6 ? (
+                    <input
+                      type="text"
+                      value={createCapQuery}
+                      onChange={(e) => setCreateCapQuery(e.target.value)}
+                      placeholder="搜索能力包…"
+                      aria-label="搜索能力包"
+                      className="gs-ring-hairline h-7 w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
+                    />
+                  ) : null}
+                  <div className="max-h-[200px] space-y-0.5 overflow-y-auto gs-scroll-pane">
+                    {filteredCreateSkills.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
+                        {skills.length === 0 ? "暂无可用能力包" : "未匹配到能力包"}
+                      </div>
+                    ) : (
+                      filteredCreateSkills.map((sk) => {
+                        const active = newCapIds.includes(sk.id);
+                        return (
+                          <button
+                            key={sk.id}
+                            type="button"
+                            data-testid={`discussion-create-cap-option-${sk.id}`}
+                            onClick={() =>
+                              setNewCapIds((prev) =>
+                                active
+                                  ? prev.filter((id) => id !== sk.id)
+                                  : [...prev, sk.id],
+                              )
+                            }
+                            className={`flex w-full items-center gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] transition ${
+                              active
+                                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground)]"
+                                : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              readOnly
+                              tabIndex={-1}
+                              checked={active}
+                              className="gs-checkbox pointer-events-none"
+                            />
+                            <span className="min-w-0 truncate font-medium">
+                              {sk.name}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </DownwardModalPopover>
             </div>
 
             <label className="block space-y-1">

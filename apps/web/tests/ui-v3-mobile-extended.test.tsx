@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   OrgGraphResponse,
@@ -558,9 +558,10 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
       />,
     );
     fireEvent.click(screen.getByTestId("worker-model-switcher-trigger"));
-    expect(screen.getByTestId("worker-model-switcher-menu").getAttribute("data-presentation")).toBe("sheet");
-    fireEvent.click(screen.getByTestId("worker-effort-switcher-trigger"));
-    expect(screen.getByTestId("worker-effort-switcher-menu").getAttribute("data-presentation")).toBe("sheet");
+    const modelMenu = screen.getByTestId("worker-model-switcher-menu");
+    expect(modelMenu.getAttribute("data-presentation")).toBe("sheet");
+    expect(screen.queryByTestId("worker-effort-switcher-trigger")).toBeNull();
+    expect(within(modelMenu).getByTestId("worker-model-effort-section")).toBeInTheDocument();
   });
 
   it("renders NotificationCenter sheet + push banner, ConfirmDialog alert, ConnectionBanner, and CapabilityCuiPalette", () => {

@@ -760,9 +760,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     expect(within(canvasView).queryByTestId("drawer-steer-interrupt-toggle")).toBeNull();
     expect(within(canvasView).queryByRole("button", { name: "刷新" })).toBeNull();
 
-    const composerShell = within(canvasView).getByTestId("worker-chat-composer-shell");
-    const metaFooter = within(composerShell).getByTestId("worker-session-meta-footer");
-    expect(metaFooter).toHaveTextContent("opencode2");
+    const statusStrip = within(canvasView).getByTestId("worker-session-status-strip");
+    expect(statusStrip).toHaveTextContent("opencode2");
 
     await user.type(
       within(canvasView).getByTestId("drawer-steer-input"),

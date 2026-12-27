@@ -459,3 +459,75 @@ html[data-theme="dark"] .gs-v2-digest-key {
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border-strong)),
     var(--menu-shadow, var(--gs-shadow-floating));
 }
+
+/* v8 Track A+B · 单 [+] 触发器旋转反馈与右缘刻度条会话大纲 */
+.gs-composer-plus-trigger svg[data-studio-icon="plus"] {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gs-composer-plus-trigger[data-open="true"] svg[data-studio-icon="plus"] {
+  transform: rotate(45deg);
+}
+
+.gs-composer-plus-trigger [data-dot-tone] {
+  width: 5px;
+  height: 5px;
+}
+
+.gs-message-stream-host {
+  container-type: inline-size;
+}
+
+.gs-chat-minimap-rail {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  max-height: min(56%, 360px);
+  z-index: 25;
+}
+
+.gs-chat-minimap-popover {
+  position: absolute;
+  right: 34px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 268px;
+  max-height: min(64vh, 420px, calc(100% - 16px));
+  z-index: 30;
+}
+
+.gs-chat-minimap-tick {
+  transition:
+    width 140ms ease,
+    opacity 140ms ease,
+    background-color 140ms ease;
+}
+
+@container (max-width: 839px) {
+  .gs-chat-minimap-rail {
+    right: 4px;
+  }
+
+  .gs-chat-minimap-popover {
+    right: 24px;
+  }
+}
+
+.gs-chat-outline-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 48px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gs-composer-plus-trigger svg[data-studio-icon="plus"],
+  .gs-chat-minimap-tick {
+    transition: none;
+  }
+}
+
+html[data-reduced-motion="true"] .gs-composer-plus-trigger svg[data-studio-icon="plus"],
+html[data-reduced-motion="true"] .gs-chat-minimap-tick {
+  transition: none;
+}

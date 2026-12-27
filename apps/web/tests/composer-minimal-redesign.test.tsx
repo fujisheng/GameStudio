@@ -448,16 +448,19 @@ describe("总控对话输入框极简改造（TDD）", () => {
       expect(within(shell).queryByTestId("dispatch-image-upload-btn")).toBeNull();
 
       const plusBtn = within(shell).getByTestId("dispatch-attach-trigger-btn");
+      expect(plusBtn.querySelector('svg[data-studio-icon="plus"]')).not.toBeNull();
+      expect(within(shell).queryByTestId("cui-slash-trigger-btn")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-chat-mode-control")).toBeNull();
+      expect(within(shell).queryByTestId("chat-outline-toggle")).toBeNull();
       await user.click(plusBtn);
 
       const menu = await screen.findByTestId("dispatch-attach-menu");
       const imageItem = within(menu).getByTestId("dispatch-attach-image-item");
       const linkItem = within(menu).getByTestId("dispatch-attach-link-item");
-      expect(within(menu).queryByTestId("cui-slash-trigger-btn")).toBeNull();
-      const slashTrigger = within(shell).getByTestId("cui-slash-trigger-btn");
+      const slashTrigger = within(menu).getByTestId("cui-slash-trigger-btn");
       expect(imageItem).toHaveTextContent("上传图片");
-      expect(linkItem).toHaveTextContent("添加链接");
-      expect(slashTrigger).toHaveAttribute("aria-label", "能力指令");
+      expect(linkItem).toHaveTextContent("添加参考链接");
+      expect(slashTrigger).toHaveTextContent("能力指令");
 
       // 点上传图片会触发隐藏 file input 点击
       const hiddenFileInput = within(shell).getByTestId("dispatch-image-input") as HTMLInputElement;
@@ -497,8 +500,9 @@ describe("总控对话输入框极简改造（TDD）", () => {
       await user.click(screen.getByTestId("remove-pending-link"));
       expect(screen.queryByTestId("dispatch-pending-links")).toBeNull();
 
-      // 底部操作条 L1 能力指令按钮可正常打开斜杠面板
-      await user.click(within(shell).getByTestId("cui-slash-trigger-btn"));
+      // [+] 菜单内的能力指令入口可正常打开斜杠面板
+      await user.click(plusBtn);
+      await user.click(await screen.findByTestId("cui-slash-trigger-btn"));
       expect(await screen.findByTestId("cui-slash-palette")).toBeInTheDocument();
 
       // Escape 可关闭加号菜单
@@ -508,7 +512,7 @@ describe("总控对话输入框极简改造（TDD）", () => {
       expect(screen.queryByTestId("dispatch-attach-menu")).toBeNull();
     });
 
-    it("纯符号模式开关位于发送按钮旁、切换附带轻量提示且同步输入框双态边缘特效", async () => {
+    it("默认态左侧仅常驻唯一 [+] 按钮，探索模式收进 [+] 且支持轻标签一键复位与 Shift+Tab 切换", async () => {
       const { projectSentBodies } = setupHarness();
       const user = userEvent.setup();
 
@@ -520,52 +524,38 @@ describe("总控对话输入框极简改造（TDD）", () => {
 
       const shell = await screen.findByTestId("dispatch-composer-shell");
       const sendBtn = within(shell).getByTestId("dispatch-chat-send");
-      const modeControl = within(shell).getByTestId("dispatch-chat-mode-control");
-      const modeToggle = within(modeControl).getByTestId("dispatch-chat-mode-toggle");
-
-      // v3 统一规格：纯符号微开关位于左侧 L1 操作组，发送按钮固定右侧 28×28 圆形
       const bar = within(shell).getByTestId("dispatch-composer-bar");
-      expect(bar.contains(modeControl)).toBe(true);
-      expect(bar.contains(sendBtn)).toBe(true);
-      expect(modeControl.parentElement).not.toBe(sendBtn.parentElement);
+      const plusBtn = within(shell).getByTestId("dispatch-attach-trigger-btn");
 
-      // 移除旧的分段胶囊与文字按钮，保持 28×28 无框纯符号微开关 + 28×28 圆形发送
+      // v8 极简规格：静息默认态左侧仅 1 枚 [+]，零外露模式开关 / 芯片 / 大纲钮
+      expect(bar.querySelectorAll('[data-unified-plus-trigger="true"]')).toHaveLength(1);
+      expect(within(shell).queryByTestId("dispatch-chat-mode-control")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-chat-mode-toggle")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-mode-chip")).toBeNull();
+      expect(within(shell).queryByTestId("chat-outline-toggle")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-auto")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-explore")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-thumb")).toBeNull();
       expect(within(shell).queryByTestId("dispatch-chat-mode-switch")).toBeNull();
 
-      expect(modeToggle.tagName).toBe("BUTTON");
-      expect(modeToggle).toHaveAttribute("role", "switch");
-      expect(modeToggle.className.split(/\s+/)).toContain("h-7");
-      expect(modeToggle.className.split(/\s+/)).toContain("w-7");
       expect(sendBtn.className.split(/\s+/)).toContain("gs-unified-send-btn");
-
-      // 开关按钮与发送按钮均无常驻文字
-      expect(modeToggle.textContent?.trim()).toBe("");
       expect(sendBtn.textContent?.trim()).toBe("");
       expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
       expect(sendBtn.getAttribute("aria-label")).toBeTruthy();
 
-      // 初始为 auto 状态：闪电符号、不显示提示胶囊、输入框边缘处于 auto 态且无脉冲
-      expect(modeToggle).toHaveAttribute("data-mode", "auto");
-      expect(modeToggle).toHaveAttribute("aria-checked", "false");
-      expect(modeToggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
-      expect(within(modeControl).queryByTestId("dispatch-chat-mode-hint")).toBeNull();
+      // 初始为 auto 状态
       expect(shell).toHaveAttribute("data-composer-mode", "auto");
       expect(shell).not.toHaveAttribute("data-composer-mode-pulse");
 
-      // 点击切换至 explore：灯泡符号、轻提示出现「探索」、输入框切换 explore 边缘与脉冲态，发送携带 mode="explore"
-      await user.click(modeToggle);
-      expect(modeToggle).toHaveAttribute("data-mode", "explore");
-      expect(modeToggle).toHaveAttribute("aria-checked", "true");
-      expect(modeToggle.textContent?.trim()).toBe("");
-      expect(modeToggle.querySelector('svg[data-studio-icon="lightbulb"]')).not.toBeNull();
+      // 通过 [+] 菜单切换至 explore：浮现轻状态片「探索 ×」，边缘切至 explore，发送携带 mode="explore"
+      await user.click(plusBtn);
+      const modeMenuItem = await screen.findByTestId("dispatch-chat-mode-toggle");
+      expect(modeMenuItem).toHaveAttribute("role", "menuitemcheckbox");
+      expect(modeMenuItem).toHaveAttribute("aria-checked", "false");
+      await user.click(modeMenuItem);
 
-      const exploreHint = within(modeControl).getByTestId("dispatch-chat-mode-hint");
-      expect(exploreHint).toHaveAttribute("data-mode", "explore");
-      expect(exploreHint).toHaveTextContent("探索");
-
+      const modeChip = within(shell).getByTestId("dispatch-mode-chip");
+      expect(modeChip).toHaveTextContent("探索");
       expect(shell).toHaveAttribute("data-composer-mode", "explore");
       expect(shell).toHaveAttribute("data-composer-mode-pulse", "explore");
 
@@ -576,25 +566,16 @@ describe("总控对话输入框极简改造（TDD）", () => {
       await waitFor(() => expect(projectSentBodies).toHaveLength(1));
       expect(projectSentBodies[0]!.mode).toBe("explore");
 
-      // 再次点击切回 auto：恢复闪电符号、轻提示「自动」、输入框恢复 auto 并触发 auto 脉冲
-      await user.click(modeToggle);
-      expect(modeToggle).toHaveAttribute("data-mode", "auto");
-      expect(modeToggle).toHaveAttribute("aria-checked", "false");
-      expect(modeToggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
-
-      const autoHint = within(modeControl).getByTestId("dispatch-chat-mode-hint");
-      expect(autoHint).toHaveAttribute("data-mode", "auto");
-      expect(autoHint).toHaveTextContent("自动");
-
+      // 点击轻状态片一键复位为 auto 并立刻消失
+      await user.click(modeChip);
+      expect(within(shell).queryByTestId("dispatch-mode-chip")).toBeNull();
       expect(shell).toHaveAttribute("data-composer-mode", "auto");
       expect(shell).toHaveAttribute("data-composer-mode-pulse", "auto");
 
-      // 在输入框按 Shift+Tab 同样同步开关符号、微提示与输入框边缘态
+      // 在输入框按 Shift+Tab 同样同步模式状态片与边缘态
       textarea.focus();
       await user.keyboard("{Shift>}{Tab}{/Shift}");
-      expect(modeToggle).toHaveAttribute("data-mode", "explore");
-      expect(modeToggle).toHaveAttribute("aria-checked", "true");
-      expect(within(modeControl).getByTestId("dispatch-chat-mode-hint")).toHaveTextContent("探索");
+      expect(within(shell).getByTestId("dispatch-mode-chip")).toHaveTextContent("探索");
       expect(shell).toHaveAttribute("data-composer-mode", "explore");
     });
 
@@ -668,7 +649,7 @@ describe("总控对话输入框极简改造（TDD）", () => {
       await user.click(plusBtn);
       const menu = await screen.findByTestId("global-attach-menu");
       expect(within(menu).getByTestId("global-attach-image-item")).toHaveTextContent("上传图片");
-      expect(within(menu).getByTestId("global-attach-link-item")).toHaveTextContent("添加链接");
+      expect(within(menu).getByTestId("global-attach-link-item")).toHaveTextContent("添加参考链接");
 
       // 添加链接并仅链接发送
       await user.click(within(menu).getByTestId("global-attach-link-item"));

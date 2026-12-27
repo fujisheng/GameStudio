@@ -470,7 +470,6 @@ export function ThreadRepliesPane({
               ) : null,
               mention: {
                 label: "提及成员",
-                active: mentionSuggestions.length > 0 && mentionMatch !== null,
                 onTrigger: () => {
                   setReplyDraft(
                     (prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`,

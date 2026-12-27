@@ -12,7 +12,6 @@ import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
 import "../styles/v3/settings-global-v2.css";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
-import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { Button } from "./ui/Button";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -20,7 +19,11 @@ import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import { ChatOutlineNav } from "./ChatOutlineNav";
+import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
+import {
+  fromDispatchOutline,
+  useChatOutlineScrollSpy,
+} from "../lib/chat-outline";
 import { isNearScrollBottom } from "../lib/chat-pagination";
 import {
   classifyChatMessageSpacing,
@@ -168,7 +171,6 @@ export function StudioGlobalDispatcherChatView({
     bumpGlobalDispatchVersion,
     pendingGlobalMentionProjectIds,
     setPendingGlobalMentionProjectIds,
-    executionDrawerOpen,
     openRightDockPane,
     openExecutionDrawer,
     openWorkerLiveSession,
@@ -207,7 +209,6 @@ export function StudioGlobalDispatcherChatView({
 
   const [text, setText] = useState("");
   const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
-  const [mentionPopoverOpen, setMentionPopoverOpen] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     DispatchAttachment[]
   >([]);
@@ -239,8 +240,6 @@ export function StudioGlobalDispatcherChatView({
     {},
   );
 
-  const [outlineExpanded, setOutlineExpanded] = useState(false);
-  const [activeOutlineId, setActiveOutlineId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightboxState, setLightboxState] = useState<{
@@ -255,7 +254,6 @@ export function StudioGlobalDispatcherChatView({
   ]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   const messageElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sendControllerRef = useRef<AbortController | null>(null);
@@ -406,7 +404,6 @@ export function StudioGlobalDispatcherChatView({
       setPendingAttachments([]);
       setPendingLinks([]);
       setPendingQuotes([]);
-      setMentionPopoverOpen(false);
     }
 
     setSending(true);
@@ -588,7 +585,6 @@ export function StudioGlobalDispatcherChatView({
   };
 
   const handleSelectOutlineItem = (messageId: string) => {
-    setActiveOutlineId(messageId);
     setHighlightedMsgId(messageId);
     const el = messageElRefs.current.get(messageId);
     el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
@@ -785,6 +781,32 @@ export function StudioGlobalDispatcherChatView({
     () => new Set(messages.map((m) => m.id)),
     [messages],
   );
+  const effectiveOutlineItems = useMemo<DispatchOutlineItem[]>(() => {
+    if (outlineItems.length > 0) return outlineItems;
+    let turnIndex = 0;
+    const derived: DispatchOutlineItem[] = [];
+    for (const msg of messages) {
+      if (msg.role !== "user") continue;
+      turnIndex += 1;
+      derived.push({
+        id: msg.id,
+        turnIndex,
+        preview: msg.contentMd.trim() || "(空消息)",
+        createdAt: msg.createdAt,
+      });
+    }
+    return derived;
+  }, [outlineItems, messages]);
+  const outlineTurnItems = useMemo(
+    () => fromDispatchOutline(effectiveOutlineItems, loadedMessageIds),
+    [effectiveOutlineItems, loadedMessageIds],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollRef,
+    items: outlineTurnItems,
+    enabled: outlineTurnItems.length >= 2,
+    pinnedId: highlightedMsgId,
+  });
 
   const persistedTrackedUserMsg = useMemo(
     () => hasMatchingPersistedUserMessage(messages, pendingTurn),
@@ -902,7 +924,7 @@ export function StudioGlobalDispatcherChatView({
     >
       {/* 主对话滚动流 + 底部吸底输入框 */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
+        <div className="gs-message-stream-host relative flex flex-1 min-w-0 min-h-0 flex-col">
           <div
             ref={featherScrollRef}
             data-testid="global-chat-scroll-container"
@@ -1079,6 +1101,8 @@ export function StudioGlobalDispatcherChatView({
                           else messageElRefs.current.delete(msg.id);
                         }}
                         data-testid={`global-msg-${msg.id}`}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
                         data-quote-target-kind="user_message"
@@ -1203,6 +1227,8 @@ export function StudioGlobalDispatcherChatView({
                           else messageElRefs.current.delete(msg.id);
                         }}
                         data-testid={`global-msg-${msg.id}`}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
                         data-quote-target-kind={
@@ -1601,6 +1627,8 @@ export function StudioGlobalDispatcherChatView({
                           else messageElRefs.current.delete(msg.id);
                         }}
                         data-testid={`global-msg-${msg.id}`}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
                         data-quote-target-kind="error_card"
@@ -1948,6 +1976,9 @@ export function StudioGlobalDispatcherChatView({
                 );
               })()}
             </div>
+            {outlineTurnItems.length >= 2 ? (
+              <div className="h-12 shrink-0 sm:hidden" aria-hidden="true" />
+            ) : null}
           </div>
 
           <ChatQuoteSelectionToolbar
@@ -1974,6 +2005,13 @@ export function StudioGlobalDispatcherChatView({
             ariaLabel="回到底部"
             title="回到底部"
             onClick={() => scrollToBottom("smooth")}
+          />
+
+          <ChatTurnMinimapOutline
+            items={outlineTurnItems}
+            activeId={activeOutlineId}
+            highlightedId={highlightedMsgId}
+            onSelectTurn={handleSelectOutlineItem}
           />
         </div>
 
@@ -2137,78 +2175,25 @@ export function StudioGlobalDispatcherChatView({
               ),
             },
             mention: {
-              label:
-                selectedTargetIds.length > 0
-                  ? `已选 ${selectedTargetIds.length} 个项目`
-                  : "指定目标项目",
-              triggerTestId: "global-chat-mention-trigger",
-              buttonRef: mentionBtnRef,
-              active: mentionPopoverOpen,
+              label: "指定目标项目",
               hasSelection: selectedTargetIds.length > 0,
-              onTrigger: () => setMentionPopoverOpen((prev) => !prev),
-              popoverNode: (
-                <ComposerPopoverAnchor
-                  open={mentionPopoverOpen}
-                  anchorRef={mentionBtnRef}
-                  onClose={() => setMentionPopoverOpen(false)}
-                  width={312}
-                  maxHeight={260}
-                  role="dialog"
-                  ariaLabel="选择要调度的目标项目"
-                  testId="global-project-mention-popover"
-                >
-                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground)]">
-                    <span>选择目标项目（可多选）</span>
-                    {selectedTargetIds.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTargetIds([])}
-                        className="text-[11px] hover:underline"
-                      >
-                        清空
-                      </button>
-                    )}
-                  </div>
-                  <div className="space-y-0.5">
-                    {projects.length === 0 ? (
-                      <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
-                        暂无项目
-                      </div>
-                    ) : (
-                      projects.map((p) => {
-                        const active = selectedTargetIds.includes(p.id);
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            data-testid={`global-mention-option-${p.id}`}
-                            onClick={() => toggleTargetProject(p.id)}
-                            className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-[12px] transition ${
-                              active
-                                ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground)]"
-                                : "text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-2">
-                              <input
-                                type="checkbox"
-                                readOnly
-                                tabIndex={-1}
-                                checked={active}
-                                className="gs-checkbox pointer-events-none"
-                              />
-                              <span className="truncate font-medium">{p.name}</span>
-                            </div>
-                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground)] uppercase">
-                              {p.engineType}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </ComposerPopoverAnchor>
-              ),
+              selectedCount: selectedTargetIds.length,
+              menuItemTestId: "global-chat-mention-trigger",
+              onTrigger: () => undefined,
+              multiSelect: {
+                title: "选择目标项目（可多选）",
+                emptyLabel: "暂无项目",
+                selectedIds: selectedTargetIds,
+                options: projects.map((p) => ({
+                  id: p.id,
+                  label: p.name,
+                  meta: p.engineType.toUpperCase(),
+                  testId: `global-mention-option-${p.id}`,
+                })),
+                onToggle: toggleTargetProject,
+                onClear: () => setSelectedTargetIds([]),
+                subviewTestId: "global-project-mention-popover",
+              },
             },
             statusHint:
               !shouldShowStatusCard &&
@@ -2229,22 +2214,6 @@ export function StudioGlobalDispatcherChatView({
         />
       </div>
 
-      {/* 右缘极简目录条（仅桌面端展示，默认收起，与右侧详情抽屉互斥） */}
-      {!executionDrawerOpen && outlineItems.length > 0 && (
-        <div className="hidden lg:flex shrink-0 min-h-0">
-          <ChatOutlineNav
-            items={outlineItems}
-            loadedMessageIds={loadedMessageIds}
-            activeMessageId={activeOutlineId}
-            highlightedMessageId={highlightedMsgId}
-            jumpingMessageId={null}
-            variant={outlineExpanded ? "desktop" : "desktop-rail"}
-            onSelectItem={handleSelectOutlineItem}
-            onCollapse={() => setOutlineExpanded(false)}
-            onExpand={() => setOutlineExpanded(true)}
-          />
-        </div>
-      )}
       {lightboxState && (
         <MediaLightbox
           open
