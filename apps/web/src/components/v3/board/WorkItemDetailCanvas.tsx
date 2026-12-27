@@ -52,6 +52,8 @@ import {
   type WorkDetailSubTab,
 } from "../../../lib/v3/work-col2-store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { clearProjectOverviewCache } from "../../../lib/v3/use-project-overview-data";
+import { invalidateScopedWorkItemsCache } from "../../../lib/v3/use-scoped-work-items";
 import { setGlobalPreviewProjectId } from "../../../lib/v3/workspace-scope";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
 import { MemberMicroBadge, PriorityMicroText } from "../../board/WorkItemCard";
@@ -456,24 +458,30 @@ export function WorkItemDetailCanvas({
     }
   }, [itemId, project.id]);
 
+  const prevItemKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    setDetail(null);
-    setSelectedReportId(null);
-    setStructuredReport(null);
-    setEditingReport(false);
-    setSaveReportError(null);
-    setSelectedTicketId(null);
-    setDiffManifest(null);
-    setSelectedDiffPath(null);
-    setExecutionTrace(null);
-    setSelectedPlanId(null);
-    setExplorePlan(null);
-    setExpandedPlanTickets([]);
-    setPreviewArtifactPath(null);
-    setReviewPanelOpen(false);
-    setPendingStatus(null);
+    const itemKey = `${project.id}::${itemId}`;
+    const isSameItem = prevItemKeyRef.current === itemKey;
+    prevItemKeyRef.current = itemKey;
+    if (!isSameItem) {
+      setDetail(null);
+      setSelectedReportId(null);
+      setStructuredReport(null);
+      setEditingReport(false);
+      setSaveReportError(null);
+      setSelectedTicketId(null);
+      setDiffManifest(null);
+      setSelectedDiffPath(null);
+      setExecutionTrace(null);
+      setSelectedPlanId(null);
+      setExplorePlan(null);
+      setExpandedPlanTickets([]);
+      setPreviewArtifactPath(null);
+      setReviewPanelOpen(false);
+      setPendingStatus(null);
+    }
     void loadDetail();
-  }, [loadDetail, workItemsVersion]);
+  }, [itemId, loadDetail, project.id, workItemsVersion]);
 
   const traceTicketList = useMemo(() => {
     const byId = new Map<
@@ -1108,9 +1116,13 @@ export function WorkItemDetailCanvas({
   );
 
   const notifyChanged = useCallback(() => {
+    clearProjectOverviewCache(project.id);
+    invalidateScopedWorkItemsCache(project.id);
     studio?.bumpWorkItemsVersion?.(project.id);
     void onRefreshBoard();
-  }, [onRefreshBoard, project.id, studio]);
+    void v3?.refreshOverview?.();
+    void v3?.refreshOrgInbox?.();
+  }, [onRefreshBoard, project.id, studio, v3]);
 
   const handleTransition = async (
     toStatus: WorkItemStatus,
@@ -2793,6 +2805,7 @@ export function WorkItemDetailCanvas({
                             .addWorkItemComment(project.id, itemId, commentInput.trim())
                             .then(() => {
                               setCommentInput("");
+                              notifyChanged();
                               return loadDetail();
                             });
                         }
@@ -2816,6 +2829,7 @@ export function WorkItemDetailCanvas({
                           .addWorkItemComment(project.id, itemId, commentInput.trim())
                           .then(() => {
                             setCommentInput("");
+                            notifyChanged();
                             return loadDetail();
                           })
                       }

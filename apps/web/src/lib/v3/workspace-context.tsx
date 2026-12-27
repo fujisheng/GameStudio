@@ -9,8 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  OrgInboxMessageItem,
   StudioOverview,
   StudioOverviewFilter,
+  WorkItem,
 } from "@gamestudio/protocol";
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
@@ -35,6 +37,7 @@ import {
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "./inbox-sections";
+import { selectDocsWikiPath } from "./docs-col2-store";
 import { useInboxCol2Store } from "./inbox-col2-store";
 import {
   setAllProjectsBoardSubView,
@@ -1198,19 +1201,30 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const readInboxIds = useInboxReadIds();
   const inboxCol2 = useInboxCol2Store();
   const suppressedInboxIdSet = useMemo(() => {
-    if (snoozedIds.length === 0 && pendingHiddenIds.length === 0 && readInboxIds.length === 0) {
+    const resolvedIds = inboxCol2.resolvedIds ?? [];
+    if (
+      snoozedIds.length === 0 &&
+      pendingHiddenIds.length === 0 &&
+      readInboxIds.length === 0 &&
+      resolvedIds.length === 0
+    ) {
       return new Set<string>();
     }
-    return new Set<string>([...snoozedIds, ...pendingHiddenIds, ...readInboxIds]);
-  }, [pendingHiddenIds, readInboxIds, snoozedIds]);
+    return new Set<string>([
+      ...snoozedIds,
+      ...pendingHiddenIds,
+      ...readInboxIds,
+      ...resolvedIds,
+    ]);
+  }, [inboxCol2.resolvedIds, pendingHiddenIds, readInboxIds, snoozedIds]);
 
-  const combinedHiddenIds = useMemo(
-    () =>
-      readInboxIds.length === 0
-        ? pendingHiddenIds
-        : [...pendingHiddenIds, ...readInboxIds],
-    [pendingHiddenIds, readInboxIds],
-  );
+  const combinedHiddenIds = useMemo(() => {
+    const resolvedIds = inboxCol2.resolvedIds ?? [];
+    if (readInboxIds.length === 0 && resolvedIds.length === 0) {
+      return pendingHiddenIds;
+    }
+    return [...pendingHiddenIds, ...readInboxIds, ...resolvedIds];
+  }, [inboxCol2.resolvedIds, pendingHiddenIds, readInboxIds]);
 
   const suppressedActiveCount = useMemo(() => {
     if (suppressedInboxIdSet.size === 0) return 0;
@@ -1239,22 +1253,46 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   );
 
   const extraInboxUnreadCount = useMemo(() => {
+    const inboxViewsUnmounted =
+      inboxCol2.col2MountCount === 0 && inboxCol2.col3MountCount === 0;
+    const rawOrgInbox = orgInbox as
+      | (OrgInboxLike & {
+          directorDigests?: ReadonlyArray<OrgInboxMessageItem>;
+          assignedToMeItems?: ReadonlyArray<WorkItem>;
+        })
+      | null;
+    const fallbackDigests =
+      inboxViewsUnmounted && Array.isArray(rawOrgInbox?.directorDigests)
+        ? rawOrgInbox.directorDigests
+        : [];
+    const fallbackAssigned =
+      inboxViewsUnmounted && Array.isArray(rawOrgInbox?.assignedToMeItems)
+        ? rawOrgInbox.assignedToMeItems
+        : [];
+    const directorDigests =
+      inboxCol2.personalInbox.directorDigests.length > 0
+        ? inboxCol2.personalInbox.directorDigests
+        : fallbackDigests;
+    const assignedToMeItems =
+      inboxCol2.personalInbox.assignedToMeItems.length > 0
+        ? inboxCol2.personalInbox.assignedToMeItems
+        : fallbackAssigned;
     if (
       inboxCol2.recentReports.length === 0 &&
       inboxCol2.runningJobs.length === 0 &&
-      inboxCol2.personalInbox.directorDigests.length === 0 &&
-      inboxCol2.personalInbox.assignedToMeItems.length === 0
+      directorDigests.length === 0 &&
+      assignedToMeItems.length === 0
     ) {
       return 0;
     }
     const extraSections = buildTurnBasedInbox({
       needsYouItems: [],
       boardTasks: inboxCol2.runningJobs,
-      assignedToMeItems: inboxCol2.personalInbox.assignedToMeItems,
+      assignedToMeItems,
       recentReports: inboxCol2.recentReports,
-      directorDigests: inboxCol2.personalInbox.directorDigests,
+      directorDigests,
       snoozedIds,
-      hiddenPendingIds: pendingHiddenIds,
+      hiddenPendingIds: combinedHiddenIds,
       readIds: readInboxIds,
     });
     const extraAlerts = extraSections.alerts.filter(
@@ -1262,11 +1300,14 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     ).length;
     return extraSections.updates.length + extraAlerts;
   }, [
+    combinedHiddenIds,
+    inboxCol2.col2MountCount,
+    inboxCol2.col3MountCount,
     inboxCol2.personalInbox.assignedToMeItems,
     inboxCol2.personalInbox.directorDigests,
     inboxCol2.recentReports,
     inboxCol2.runningJobs,
-    pendingHiddenIds,
+    orgInbox,
     readInboxIds,
     snoozedIds,
   ]);
@@ -1377,6 +1418,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     const targetPid = currentProjectId || projectsRef.current[0]?.id || "";
     if (targetPid) {
       setGlobalDocTarget({ projectId: targetPid, path: studioKnowledgePath });
+      selectDocsWikiPath(targetPid, studioKnowledgePath);
     }
   }, [
     currentProjectId,

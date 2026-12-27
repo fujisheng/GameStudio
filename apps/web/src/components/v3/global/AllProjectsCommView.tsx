@@ -1,10 +1,10 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isBotMemberKind,
   type Project,
   type ProjectOrgMember,
 } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
+import { api, type WorkerJob } from "../../../lib/api";
 import {
   listThreads,
   subscribeCommThreadsChanged,
@@ -46,6 +46,11 @@ const GroupChatView = lazyWithRetry(() =>
     default: m.GroupChatView,
   })),
 );
+const ProjectWorkerLiveSessionView = lazyWithRetry(() =>
+  import("../../ProjectWorkerLiveSessionView").then((m) => ({
+    default: m.ProjectWorkerLiveSessionView,
+  })),
+);
 
 export interface AllProjectsCommViewProps {
   projects: ReadonlyArray<Project>;
@@ -69,13 +74,23 @@ export function AllProjectsCommView({
   const activeProjectId =
     commTarget.kind === "project_supervisor" ||
     commTarget.kind === "project_member" ||
-    commTarget.kind === "project_group"
+    commTarget.kind === "project_group" ||
+    commTarget.kind === "project_worker"
       ? commTarget.projectId
       : null;
 
-  const [members, setMembers] = useState<ProjectOrgMember[]>([]);
-  const [threads, setThreads] = useState<OrgThreadV3[]>([]);
-  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const [dataByProject, setDataByProject] = useState<
+    Record<
+      string,
+      {
+        members: ProjectOrgMember[];
+        threads: OrgThreadV3[];
+        jobs: WorkerJob[];
+        loaded: boolean;
+      }
+    >
+  >({});
+  const reqSeqByProjectRef = useRef<Record<string, number>>({});
 
   const membersVersion = activeProjectId
     ? studio?.orgMembersVersionByProject?.[activeProjectId] ?? 0
@@ -83,29 +98,53 @@ export function AllProjectsCommView({
   const messagesVersion = activeProjectId
     ? studio?.orgMessagesVersionByProject?.[activeProjectId] ?? 0
     : 0;
+  const turnsVersion = activeProjectId
+    ? studio?.orgTurnsVersionByProject?.[activeProjectId] ?? 0
+    : 0;
+  const dispatchVersion = activeProjectId
+    ? studio?.dispatchVersionByProject?.[activeProjectId] ?? 0
+    : 0;
 
   const loadTargetProjectData = useCallback(async () => {
     if (!activeProjectId) return;
-    try {
-      const [memRes, threadList] = await Promise.all([
-        typeof api.listProjectOrgMembers === "function"
-          ? api
-              .listProjectOrgMembers(activeProjectId)
-              .catch(() => ({ members: [] as ProjectOrgMember[] }))
-          : Promise.resolve({ members: [] as ProjectOrgMember[] }),
-        listThreads(activeProjectId).catch(() => [] as OrgThreadV3[]),
-      ]);
-      setMembers(Array.isArray(memRes?.members) ? memRes.members : []);
-      setThreads(Array.isArray(threadList) ? threadList : []);
-    } finally {
-      setLoadedProjectId(activeProjectId);
-    }
+    const seq = (reqSeqByProjectRef.current[activeProjectId] ?? 0) + 1;
+    reqSeqByProjectRef.current[activeProjectId] = seq;
+    const [memRes, threadList, dispatchRes] = await Promise.all([
+      typeof api.listProjectOrgMembers === "function"
+        ? api
+            .listProjectOrgMembers(activeProjectId)
+            .catch(() => ({ members: [] as ProjectOrgMember[] }))
+        : Promise.resolve({ members: [] as ProjectOrgMember[] }),
+      listThreads(activeProjectId).catch(() => [] as OrgThreadV3[]),
+      typeof api.getProjectDispatch === "function"
+        ? api
+            .getProjectDispatch(activeProjectId, { messageLimit: 1 })
+            .catch(() => ({ jobs: [] as WorkerJob[] }))
+        : Promise.resolve({ jobs: [] as WorkerJob[] }),
+    ]);
+    if (reqSeqByProjectRef.current[activeProjectId] !== seq) return;
+    setDataByProject((prev) => ({
+      ...prev,
+      [activeProjectId]: {
+        members: Array.isArray(memRes?.members) ? memRes.members : [],
+        threads: Array.isArray(threadList) ? threadList : [],
+        jobs: Array.isArray(dispatchRes?.jobs) ? dispatchRes.jobs : [],
+        loaded: true,
+      },
+    }));
   }, [activeProjectId]);
 
   useEffect(() => {
     if (!activeProjectId) return;
     void loadTargetProjectData();
-  }, [activeProjectId, loadTargetProjectData, membersVersion, messagesVersion]);
+  }, [
+    activeProjectId,
+    loadTargetProjectData,
+    membersVersion,
+    messagesVersion,
+    turnsVersion,
+    dispatchVersion,
+  ]);
 
   useEffect(() => {
     if (!activeProjectId) return;
@@ -115,6 +154,34 @@ export function AllProjectsCommView({
       }
     });
   }, [activeProjectId, loadTargetProjectData]);
+
+  const activeSlice = activeProjectId ? dataByProject[activeProjectId] : undefined;
+  const loadedProjectId = activeSlice?.loaded ? activeProjectId : null;
+  const members = activeSlice?.members ?? [];
+  const threads = activeSlice?.threads ?? [];
+  const jobs = activeSlice?.jobs ?? [];
+
+  const updateActiveThreads = useCallback(
+    (updater: (prev: OrgThreadV3[]) => OrgThreadV3[]) => {
+      if (!activeProjectId) return;
+      setDataByProject((prev) => {
+        const cur = prev[activeProjectId] ?? {
+          members: [],
+          threads: [],
+          jobs: [],
+          loaded: true,
+        };
+        return {
+          ...prev,
+          [activeProjectId]: {
+            ...cur,
+            threads: updater(cur.threads),
+          },
+        };
+      });
+    },
+    [activeProjectId],
+  );
 
   const enabledMembers = useMemo(
     () => members.filter((m) => m.enabled),
@@ -155,6 +222,20 @@ export function AllProjectsCommView({
       );
     }
 
+    if (commTarget.kind === "project_worker") {
+      const targetProj = projects.find((p) => p.id === commTarget.projectId);
+      return (
+        <ProjectWorkerLiveSessionView
+          key={`wrk:${commTarget.projectId}:${commTarget.jobId}`}
+          projectId={commTarget.projectId}
+          projectName={targetProj?.name}
+          jobId={commTarget.jobId}
+          jobs={loadedProjectId === commTarget.projectId ? jobs : []}
+          onRefreshDispatch={() => void loadTargetProjectData()}
+        />
+      );
+    }
+
     if (commTarget.kind === "project_member") {
       if (loadedProjectId !== commTarget.projectId) {
         return (
@@ -179,6 +260,17 @@ export function AllProjectsCommView({
               }}
             />
           </div>
+        );
+      }
+      if (!commTarget.threadId && directorMember && targetMember.memberId === directorMember.memberId) {
+        return (
+          <SupervisorReportView
+            key={`sup:${commTarget.projectId}`}
+            projectId={commTarget.projectId}
+            directorMember={directorMember}
+            onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
+            backLabel="项目会话"
+          />
         );
       }
       const memberSessions = threads
@@ -206,7 +298,7 @@ export function AllProjectsCommView({
             })
           }
           onSessionCreated={(created) => {
-            setThreads((prev) => [
+            updateActiveThreads((prev) => [
               created,
               ...prev.filter((t) => t.id !== created.id),
             ]);
@@ -257,12 +349,12 @@ export function AllProjectsCommView({
           thread={groupThread}
           members={enabledMembers}
           onThreadUpdated={(updated) => {
-            setThreads((prev) =>
+            updateActiveThreads((prev) =>
               prev.map((t) => (t.id === updated.id ? updated : t)),
             );
           }}
           onThreadArchived={() => {
-            setThreads((prev) => prev.filter((t) => t.id !== groupThread.id));
+            updateActiveThreads((prev) => prev.filter((t) => t.id !== groupThread.id));
             setGlobalCommTarget({
               kind: "project_supervisor",
               projectId: commTarget.projectId,

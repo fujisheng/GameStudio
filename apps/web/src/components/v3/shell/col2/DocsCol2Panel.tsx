@@ -161,6 +161,7 @@ function AllProjectsDocsCol2View({
 }) {
   const studio = useOptionalStudio();
   const inlineState = useAllProjectsInlineState();
+  const activeDocsState = useDocsCol2State(inlineState.docTarget?.projectId ?? "");
   const projects = studio?.projects ?? [];
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<DocsPurifiedSortKey>("recommended");
@@ -191,6 +192,9 @@ function AllProjectsDocsCol2View({
         const res = await api.getProjectKnowledge(p.id);
         if (res) {
           setCachedKnowledgeListing(p.id, res);
+          if (typeof res.counts?.all === "number") {
+            studio?.setProjectKnowledgeCount?.(p.id, res.counts.all);
+          }
           return { pid: p.id, res };
         }
         return null;
@@ -211,7 +215,7 @@ function AllProjectsDocsCol2View({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectIdsKey, dispatchKey]);
+  }, [projectIdsKey, dispatchKey, activeDocsState.dataVersion]);
 
   const q = query.trim().toLowerCase();
 

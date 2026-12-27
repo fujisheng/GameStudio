@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../../lib/api";
 import {
   getWorkerStatusLabel,
@@ -46,12 +46,17 @@ function mapStatusTone(
   return "neutral";
 }
 
+const hydrateSeqByProject = new Map<string, number>();
+
 async function hydratePreviewArtifactsForProject(projectId: string): Promise<{
   shots: PreviewArtifactShot[];
   reports: PreviewBuildReportItem[];
 } | null> {
   if (!projectId || typeof api.getProjectDispatch !== "function") return null;
+  const seq = (hydrateSeqByProject.get(projectId) ?? 0) + 1;
+  hydrateSeqByProject.set(projectId, seq);
   const dispatchState = await api.getProjectDispatch(projectId);
+  if (hydrateSeqByProject.get(projectId) !== seq) return null;
   if (!dispatchState) return null;
   const sortedJobs = sortJobsNewestFirst(dispatchState.jobs ?? []);
   const shots: PreviewArtifactShot[] = [];
@@ -124,28 +129,64 @@ function AllProjectsPreviewCol2View({
   const [query, setQuery] = useState("");
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
   const [artifactsByProject, setArtifactsByProject] = useState<
-    Record<string, { shots: PreviewArtifactShot[]; reports: PreviewBuildReportItem[]; loaded: boolean }>
+    Record<string, { shots: PreviewArtifactShot[]; reports: PreviewBuildReportItem[]; loaded: boolean; version: number }>
   >({});
+  const reqSeqByProjectRef = useRef<Record<string, number>>({});
+  const dispatchVersionsRef = useRef(studio?.dispatchVersionByProject);
+  dispatchVersionsRef.current = studio?.dispatchVersionByProject;
+  const dispatchVersions = studio?.dispatchVersionByProject;
 
-  const loadProjectArtifacts = (pid: string) => {
+  const loadProjectArtifacts = useCallback((pid: string, targetVersion?: number) => {
+    const seq = (reqSeqByProjectRef.current[pid] ?? 0) + 1;
+    reqSeqByProjectRef.current[pid] = seq;
+    const ver = targetVersion ?? dispatchVersionsRef.current?.[pid] ?? 0;
     void hydratePreviewArtifactsForProject(pid)
       .then((res) => {
+        if (reqSeqByProjectRef.current[pid] !== seq || !res) return;
         setArtifactsByProject((prev) => ({
           ...prev,
           [pid]: {
-            shots: res?.shots ?? [],
-            reports: res?.reports ?? [],
+            shots: res.shots,
+            reports: res.reports,
             loaded: true,
+            version: ver,
           },
         }));
       })
       .catch(() => {
+        if (reqSeqByProjectRef.current[pid] !== seq) return;
         setArtifactsByProject((prev) => ({
           ...prev,
-          [pid]: { shots: [], reports: [], loaded: true },
+          [pid]: { shots: [], reports: [], loaded: true, version: ver },
         }));
       });
-  };
+  }, []);
+
+  const activePreviewPid = inlineState.previewProjectId ?? null;
+  const activePreviewVersionKey = useMemo(() => {
+    const ids = new Set<string>(
+      Object.keys(expandedProjectIds).filter((pid) => expandedProjectIds[pid]),
+    );
+    if (activePreviewPid) ids.add(activePreviewPid);
+    return Array.from(ids)
+      .map((pid) => `${pid}:${dispatchVersions?.[pid] ?? 0}`)
+      .join("|");
+  }, [activePreviewPid, dispatchVersions, expandedProjectIds]);
+
+  useEffect(() => {
+    if (!activePreviewVersionKey) return;
+    const pairs = activePreviewVersionKey.split("|");
+    for (const pair of pairs) {
+      const idx = pair.lastIndexOf(":");
+      const pid = idx >= 0 ? pair.slice(0, idx) : pair;
+      const ver = idx >= 0 ? Number(pair.slice(idx + 1)) || 0 : 0;
+      const existing = artifactsByProject[pid];
+      if (!existing?.loaded || existing.version !== ver) {
+        loadProjectArtifacts(pid, ver);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePreviewVersionKey, loadProjectArtifacts]);
 
   const q = query.trim().toLowerCase();
   const filteredProjects = useMemo(
@@ -198,7 +239,7 @@ function AllProjectsPreviewCol2View({
               >
                 <span
                   aria-hidden="true"
-                  className={`gs-v2-proj-badge !h-[24px] !w-[24px] shrink-0 !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                  className={`gs-v2-proj-badge !h-[24px] !w-[24px] shrink-0 !rounded-full !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
                 >
                   {getProjectInitial(proj)}
                 </span>
@@ -277,7 +318,7 @@ function AllProjectsPreviewCol2View({
                             setGlobalPreviewProjectId(proj.id);
                             studio?.openRightDockPane?.({
                               kind: "image_viewer",
-                              singletonKey: `image:${shot.sourcePath ?? shot.id}`,
+                              singletonKey: `image:${proj.id}:${shot.sourcePath ?? shot.id}`,
                               title: shot.title,
                               payload: {
                                 src: shot.src,
@@ -309,7 +350,7 @@ function AllProjectsPreviewCol2View({
                             setGlobalPreviewProjectId(proj.id);
                             studio?.openRightDockPane?.({
                               kind: "task_report",
-                              singletonKey: `report:${rep.id}`,
+                              singletonKey: `report:${proj.id}:${rep.id}`,
                               title: rep.title,
                               payload: { projectId: proj.id, taskId: rep.id },
                             });
@@ -355,26 +396,29 @@ function ProjectPreviewCol2View({
 }: PreviewCol2PanelProps) {
   const studio = useOptionalStudio();
   const previewState = usePreviewCol2ProjectState(projectId);
+  const dispatchVersion = projectId ? (studio?.dispatchVersionByProject?.[projectId] ?? 0) : 0;
+  const lastHydratedVersionRef = useRef<{ projectId: string; version: number } | null>(null);
   const [query, setQuery] = useState("");
 
-  // Hydrate QA screenshots and build reports even if Col 3 hasn't published yet.
+  // Hydrate QA screenshots and build reports even if Col 3 hasn't published yet,
+  // and re-hydrate whenever dispatchVersion advances for this project.
   useEffect(() => {
     if (!projectId || typeof api.getProjectDispatch !== "function") return;
-    if (
+    const hasArtifacts =
       previewState.screenshots.length > 0 ||
-      previewState.buildReports.length > 0
-    ) {
+      previewState.buildReports.length > 0;
+    const alreadyHydratedVersion =
+      lastHydratedVersionRef.current?.projectId === projectId &&
+      lastHydratedVersionRef.current?.version === dispatchVersion;
+    if (hasArtifacts && alreadyHydratedVersion) {
       return;
     }
-    let cancelled = false;
+    lastHydratedVersionRef.current = { projectId, version: dispatchVersion };
     void hydratePreviewArtifactsForProject(projectId).catch(() => {
       // ignore optional hydration errors
     });
-    return () => {
-      cancelled = true;
-      void cancelled;
-    };
   }, [
+    dispatchVersion,
     previewState.buildReports.length,
     previewState.screenshots.length,
     projectId,

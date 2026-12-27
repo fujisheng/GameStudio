@@ -143,20 +143,27 @@ export function MemberChatView({
     writeCommDraft(projectId, draftScope, next);
   };
 
+  const reqSeqRef = useRef(0);
   const loadMessages = useCallback(async () => {
     if (!activeThread) {
+      reqSeqRef.current += 1;
       setMessages([]);
       setLoading(false);
       return;
     }
+    const seq = ++reqSeqRef.current;
     setError(null);
     try {
       const res = await api.listOrgThreadMessages(projectId, activeThread.id);
+      if (reqSeqRef.current !== seq) return;
       setMessages(res.messages ?? []);
     } catch (err) {
+      if (reqSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "加载会话消息失败");
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
   }, [activeThread, projectId]);
 
@@ -243,6 +250,7 @@ export function MemberChatView({
         onSessionCreated?.(targetThread);
         onSelectSession?.(targetThread.id);
       }
+      const sendSeq = reqSeqRef.current;
       await api.postOrgThreadMessage(projectId, targetThread.id, {
         msgType: "chat",
         subject: "",
@@ -252,7 +260,11 @@ export function MemberChatView({
       setPendingLinks([]);
       clearPendingAttachments();
       notifyCommThreadsChanged(projectId);
+      studio?.bumpOrgMessagesVersion?.(projectId);
+      if (reqSeqRef.current !== sendSeq) return;
+      const reloadSeq = ++reqSeqRef.current;
       const res = await api.listOrgThreadMessages(projectId, targetThread.id);
+      if (reqSeqRef.current !== reloadSeq) return;
       setMessages(res.messages ?? []);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "发送失败，草稿已保留");
