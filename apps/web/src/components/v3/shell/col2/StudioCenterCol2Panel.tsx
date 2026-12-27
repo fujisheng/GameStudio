@@ -27,7 +27,6 @@ import {
 import type { GlobalOverviewFilter } from "../../../../lib/v3/workspace-state";
 import { StudioIcon, type StudioIconName } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
-import { IconActionButton } from "../../../ui/IconActionButton";
 import { Menu } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 import { getProjectBadgeToneClass } from "../ProjectSwitcherPopover";
@@ -145,8 +144,10 @@ export function StudioCenterCol2Panel({
   const [query, setQuery] = useState("");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [discFilterMenuOpen, setDiscFilterMenuOpen] = useState(false);
+  const [capFilterMenuOpen, setCapFilterMenuOpen] = useState(false);
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
   const discFilterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const capFilterBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return registerStudioCol2Host();
@@ -361,6 +362,18 @@ export function StudioCenterCol2Panel({
   };
 
   if (showCapabilitiesDrillDown) {
+    const isCapFilterActive =
+      col2State.capabilitiesScope !== "studio" ||
+      col2State.capabilitiesCategory !== "all";
+    const capFilterLabel =
+      col2State.capabilitiesCategory === "all"
+        ? col2State.capabilitiesScope === "all"
+          ? "全部能力"
+          : "仅通用能力"
+        : col2State.capabilitiesScope === "all"
+          ? `全部 · ${CAPABILITY_CATEGORY_LABELS[col2State.capabilitiesCategory]}`
+          : CAPABILITY_CATEGORY_LABELS[col2State.capabilitiesCategory];
+
     return (
       <div
         data-col2-mode="capabilities"
@@ -386,18 +399,76 @@ export function StudioCenterCol2Panel({
             </button>
           }
           filterSlot={
-            <FilterTrigger
-              label={
-                col2State.capabilitiesScope === "all" ? "全部能力" : "仅通用能力"
-              }
-              active={col2State.capabilitiesScope !== "studio"}
-              testId="col2-studio-cap-scope-toggle"
-              onClick={() =>
-                setStudioCapabilitiesScope(
-                  col2State.capabilitiesScope === "all" ? "studio" : "all",
-                )
-              }
-            />
+            <>
+              <FilterTrigger
+                ref={capFilterBtnRef}
+                label={capFilterLabel}
+                active={isCapFilterActive}
+                open={capFilterMenuOpen}
+                testId="col2-studio-cap-scope-toggle"
+                onClear={
+                  isCapFilterActive
+                    ? () => {
+                        setStudioCapabilitiesScope("studio");
+                        setStudioCapabilitiesCategory("all");
+                      }
+                    : undefined
+                }
+                onClick={() => setCapFilterMenuOpen((v) => !v)}
+              />
+              <Menu
+                open={capFilterMenuOpen}
+                anchorRef={capFilterBtnRef}
+                ignoreOutsideRefs={[capFilterBtnRef]}
+                align="start"
+                ariaLabel="筛选能力范围与分类"
+                testId="col2-studio-cap-filter-menu"
+                onClose={() => setCapFilterMenuOpen(false)}
+                items={[
+                  {
+                    id: "scope-studio",
+                    label: `仅通用能力 (${studioOnlySkillsCount})`,
+                    checked: col2State.capabilitiesScope === "studio",
+                    testId: "col2-studio-cap-scope-studio",
+                    onSelect: () => {
+                      setStudioCapabilitiesScope("studio");
+                      setCapFilterMenuOpen(false);
+                    },
+                  },
+                  {
+                    id: "scope-all",
+                    label: `全部能力 (${allSkills.length})`,
+                    checked: col2State.capabilitiesScope === "all",
+                    testId: "col2-studio-cap-scope-all",
+                    onSelect: () => {
+                      setStudioCapabilitiesScope("all");
+                      setCapFilterMenuOpen(false);
+                    },
+                  },
+                  {
+                    id: "cat-all",
+                    label: `全部分类 (${scopeFilteredStudioSkills.length})`,
+                    checked: col2State.capabilitiesCategory === "all",
+                    dividerBefore: true,
+                    testId: "col2-studio-cap-category-all",
+                    onSelect: () => {
+                      setStudioCapabilitiesCategory("all");
+                      setCapFilterMenuOpen(false);
+                    },
+                  },
+                  ...visibleStudioCategories.map((cat) => ({
+                    id: `cat-${cat}`,
+                    label: `${CAPABILITY_CATEGORY_LABELS[cat]} (${studioCategoryCounts[cat] ?? 0})`,
+                    checked: col2State.capabilitiesCategory === cat,
+                    testId: `col2-studio-cap-category-${cat}`,
+                    onSelect: () => {
+                      setStudioCapabilitiesCategory(cat);
+                      setCapFilterMenuOpen(false);
+                    },
+                  })),
+                ]}
+              />
+            </>
           }
           sortSlot={
             <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
@@ -405,51 +476,6 @@ export function StudioCenterCol2Panel({
             </span>
           }
         >
-          <MasterListGroup
-            label="能力分类"
-            testId="col2-studio-cap-group-categories"
-          >
-            <MasterListRow
-              testId="col2-studio-cap-category-all"
-              active={col2State.capabilitiesCategory === "all"}
-              leading={
-                <StudioIcon
-                  name="layers"
-                  size="sm"
-                  className="text-[var(--muted-foreground)]"
-                />
-              }
-              title="全部"
-              trailing={
-                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                  {scopeFilteredStudioSkills.length}
-                </span>
-              }
-              onClick={() => setStudioCapabilitiesCategory("all")}
-            />
-            {visibleStudioCategories.map((cat) => (
-              <MasterListRow
-                key={cat}
-                testId={`col2-studio-cap-category-${cat}`}
-                active={col2State.capabilitiesCategory === cat}
-                leading={
-                  <StudioIcon
-                    name="blocks"
-                    size="sm"
-                    className="text-[var(--muted-foreground)]"
-                  />
-                }
-                title={CAPABILITY_CATEGORY_LABELS[cat]}
-                trailing={
-                  <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                    {studioCategoryCounts[cat] ?? 0}
-                  </span>
-                }
-                onClick={() => setStudioCapabilitiesCategory(cat)}
-              />
-            ))}
-          </MasterListGroup>
-
           <MasterListGroup
             label="能力清单"
             count={filteredStudioSkills.length}
@@ -544,23 +570,36 @@ export function StudioCenterCol2Panel({
                 ]
               : []
           }
-          headerActionsExtra={
+          subStripSlot={
+            <button
+              type="button"
+              data-testid="col2-studio-discussions-back"
+              onClick={() => setStudioDiscussionsDrilledIn(false)}
+              className="inline-flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <StudioIcon name="arrow-left" size="xs" />
+              <span>返回工作室中心</span>
+            </button>
+          }
+          filterSlot={
             <>
-              <IconActionButton
+              <FilterTrigger
                 ref={discFilterBtnRef}
-                icon="list-filter"
-                label="筛选讨论"
-                testId="col2-discussions-filter-btn"
+                label={activeDiscFilterLabel}
                 active={col2State.discussionFilter !== "all"}
-                tooltipPlacement="bottom"
-                aria-haspopup="menu"
-                aria-expanded={discFilterMenuOpen}
+                open={discFilterMenuOpen}
+                testId="col2-discussions-filter-toggle"
+                onClear={
+                  col2State.discussionFilter !== "all"
+                    ? () => setStudioDiscussionFilter("all")
+                    : undefined
+                }
                 onClick={() => setDiscFilterMenuOpen((v) => !v)}
               />
               <Menu
                 open={discFilterMenuOpen}
                 anchorRef={discFilterBtnRef}
-                align="end"
+                align="start"
                 ariaLabel="筛选讨论列表"
                 testId="col2-discussions-filter-menu"
                 onClose={() => setDiscFilterMenuOpen(false)}
@@ -577,25 +616,6 @@ export function StudioCenterCol2Panel({
                 }))}
               />
             </>
-          }
-          subStripSlot={
-            <button
-              type="button"
-              data-testid="col2-studio-discussions-back"
-              onClick={() => setStudioDiscussionsDrilledIn(false)}
-              className="inline-flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-            >
-              <StudioIcon name="arrow-left" size="xs" />
-              <span>返回工作室中心</span>
-            </button>
-          }
-          filterSlot={
-            <FilterTrigger
-              label={activeDiscFilterLabel}
-              active={col2State.discussionFilter !== "all"}
-              testId="col2-discussions-filter-toggle"
-              onClick={() => setDiscFilterMenuOpen((v) => !v)}
-            />
           }
           sortSlot={
             <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
@@ -677,23 +697,23 @@ export function StudioCenterCol2Panel({
             ]
           : []
       }
-      headerActionsExtra={
+      filterSlot={
         <>
-          <IconActionButton
+          <FilterTrigger
             ref={filterBtnRef}
-            icon="list-filter"
-            label="筛选全局视图"
-            testId="col2-studio-list-filter"
+            label={activeGlobalFilterLabel}
             active={globalFilter !== "all"}
-            tooltipPlacement="bottom"
-            aria-haspopup="menu"
-            aria-expanded={filterMenuOpen}
+            open={filterMenuOpen}
+            testId="col2-studio-filter-toggle"
+            onClear={
+              globalFilter !== "all" ? () => v3?.setGlobalFilter("all") : undefined
+            }
             onClick={() => setFilterMenuOpen((v) => !v)}
           />
           <Menu
             open={filterMenuOpen}
             anchorRef={filterBtnRef}
-            align="end"
+            align="start"
             ariaLabel="筛选全部项目视图"
             testId="col2-studio-filter-menu"
             onClose={() => setFilterMenuOpen(false)}
@@ -710,14 +730,6 @@ export function StudioCenterCol2Panel({
             }))}
           />
         </>
-      }
-      filterSlot={
-        <FilterTrigger
-          label={activeGlobalFilterLabel}
-          active={globalFilter !== "all"}
-          testId="col2-studio-filter-toggle"
-          onClick={() => setFilterMenuOpen((v) => !v)}
-        />
       }
       sortSlot={
         <span className="inline-flex items-center gap-1 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">

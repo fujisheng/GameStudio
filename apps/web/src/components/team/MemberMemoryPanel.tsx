@@ -8,9 +8,10 @@ import { api } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { formatMemoryFreshnessLabel } from "../../lib/org-labels";
 import { Button } from "../ui/Button";
-import { QuietTabs } from "../ui/QuietTabs";
+import { FilterTrigger } from "../ui/FilterTrigger";
+import { IconActionButton } from "../ui/IconActionButton";
 import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
-import { StudioSelect } from "../ui/StudioSelect";
+import { InlineMenu } from "../v3/pages/PageHeader";
 import "../../styles/v3/preview-team-v2.css";
 
 interface MemberMemoryPanelProps {
@@ -28,6 +29,12 @@ const STATE_FILTER_OPTIONS = [
   ["pinned", "已置顶"],
   ["superseded", "已替代"],
   ["forgotten", "已遗忘"],
+] as const;
+
+const SCOPE_FILTER_OPTIONS = [
+  ["all", "全部范围"],
+  ["project", "本项目"],
+  ["studio_shared", "跨项目共享"],
 ] as const;
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -239,91 +246,140 @@ export function MemberMemoryPanel({
       )}
 
       {/* Filters & global actions */}
-      <QuietTabs
-        variant="underline"
-        height="compact"
-        ariaLabel="记忆状态筛选"
-        value={stateFilter}
-        onChange={setStateFilter}
-        items={STATE_FILTER_OPTIONS.map(([id, label]) => ({
-          value: id,
-          label,
-          testId: `memory-filter-${id}`,
-        }))}
-        className="overflow-x-auto border-b border-[var(--border,var(--gs-border))]"
-      />
+      {(() => {
+        const isFilterActive = stateFilter !== "active" || scopeFilter !== "all";
+        const currentStateLabel =
+          STATE_FILTER_OPTIONS.find(([id]) => id === stateFilter)?.[1] ?? "活跃全部";
+        const currentScopeLabel =
+          SCOPE_FILTER_OPTIONS.find(([id]) => id === scopeFilter)?.[1] ?? "全部范围";
+        const filterLabel = !isFilterActive
+          ? "筛选"
+          : stateFilter !== "active" && scopeFilter !== "all"
+            ? `${currentStateLabel} · ${currentScopeLabel}`
+            : stateFilter !== "active"
+              ? currentStateLabel
+              : currentScopeLabel;
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        <div className="w-[108px] shrink-0">
-          <StudioSelect
-            ariaLabel="记忆作用域"
-            size="sm"
-            value={scopeFilter}
-            onChange={setScopeFilter}
-            options={[
-              { value: "all", label: "全部范围" },
-              { value: "project", label: "本项目" },
-              { value: "studio_shared", label: "跨项目共享" },
-            ]}
-          />
-        </div>
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索交互偏好 / 槽位 / 来源…"
-          className="gs-v2-input h-[28px] min-w-[140px] flex-1"
-        />
-        {canReview && (
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="memory-compact-btn"
-            disabled={busy}
-            onClick={() =>
-              void runAction(
-                async () => {
-                  const res = await api.compactMemberMemory(projectId, memberId);
-                  setNotice(
-                    `整理完成：去重 ${res.dedupedCount} · 标旧 ${res.archivedStaleCount} · 提案 ${res.proposalsCreated.length}`,
-                  );
-                },
-              )
-            }
-          >
-            立即整理
-          </Button>
-        )}
-        {canAdmin && (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              testId="memory-export-btn"
-              disabled={busy}
-              onClick={() =>
-                void runAction(async () => {
-                  const bundle = await api.exportMemberMemory(projectId, memberId);
-                  if (navigator.clipboard?.writeText) {
-                    await navigator.clipboard.writeText(JSON.stringify(bundle, null, 2)).catch(() => undefined);
+        return (
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索交互偏好 / 槽位 / 来源…"
+              className="gs-v2-input h-[28px] min-w-0 flex-1"
+            />
+            <InlineMenu
+              align="end"
+              ariaLabel="筛选交互偏好"
+              testId="memory-filter-menu"
+              minWidth={184}
+              trigger={(tp) => (
+                <FilterTrigger
+                  {...tp}
+                  label={filterLabel}
+                  active={isFilterActive}
+                  testId="memory-filter-trigger"
+                  className="max-w-[144px]"
+                  onClear={
+                    isFilterActive
+                      ? () => {
+                          setStateFilter("active");
+                          setScopeFilter("all");
+                        }
+                      : undefined
                   }
-                  setNotice(`已导出 ${bundle.facts.length} 条记忆 JSON`);
-                })
-              }
-            >
-              导出
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              testId="memory-import-toggle"
-              onClick={() => setImportOpen((v) => !v)}
-            >
-              导入
-            </Button>
-          </>
-        )}
-      </div>
+                  clearTestId="memory-filter-clear"
+                  clearAriaLabel="重置记忆筛选"
+                />
+              )}
+              items={[
+                ...STATE_FILTER_OPTIONS.map(([id, label]) => ({
+                  id: `state-${id}`,
+                  label,
+                  checked: stateFilter === id,
+                  testId: `memory-filter-${id}`,
+                  onSelect: () => setStateFilter(id),
+                })),
+                ...SCOPE_FILTER_OPTIONS.map(([id, label], idx) => ({
+                  id: `scope-${id}`,
+                  label,
+                  checked: scopeFilter === id,
+                  dividerBefore: idx === 0,
+                  testId: `memory-scope-${id}`,
+                  onSelect: () => setScopeFilter(id),
+                })),
+              ]}
+            />
+            {(canReview || canAdmin) && (
+              <InlineMenu
+                align="end"
+                ariaLabel="更多记忆操作"
+                testId="memory-actions-menu"
+                trigger={(tp) => (
+                  <IconActionButton
+                    {...tp}
+                    icon="more-horizontal"
+                    size="md"
+                    label="更多偏好操作"
+                    tooltip="整理、导出与导入"
+                    testId="memory-actions-more"
+                  />
+                )}
+                items={[
+                  ...(canReview
+                    ? [
+                        {
+                          id: "compact",
+                          label: "立即整理",
+                          icon: "sparkles" as const,
+                          disabled: busy,
+                          testId: "memory-compact-btn",
+                          onSelect: () =>
+                            void runAction(async () => {
+                              const res = await api.compactMemberMemory(projectId, memberId);
+                              setNotice(
+                                `整理完成：去重 ${res.dedupedCount} · 标旧 ${res.archivedStaleCount} · 提案 ${res.proposalsCreated.length}`,
+                              );
+                            }),
+                        },
+                      ]
+                    : []),
+                  ...(canAdmin
+                    ? [
+                        {
+                          id: "export",
+                          label: "导出 JSON",
+                          icon: "download" as const,
+                          disabled: busy,
+                          dividerBefore: canReview,
+                          testId: "memory-export-btn",
+                          onSelect: () =>
+                            void runAction(async () => {
+                              const bundle = await api.exportMemberMemory(projectId, memberId);
+                              if (navigator.clipboard?.writeText) {
+                                await navigator.clipboard
+                                  .writeText(JSON.stringify(bundle, null, 2))
+                                  .catch(() => undefined);
+                              }
+                              setNotice(`已导出 ${bundle.facts.length} 条记忆 JSON`);
+                            }),
+                        },
+                        {
+                          id: "import",
+                          label: importOpen ? "收起导入" : "导入 JSON",
+                          icon: "file-up" as const,
+                          testId: "memory-import-toggle",
+                          onSelect: () => setImportOpen((v) => !v),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
+          </div>
+        );
+      })()}
 
       {importOpen && canAdmin && (
         <div className="space-y-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
@@ -498,8 +554,8 @@ export function MemberMemoryPanel({
                     </div>
                   </div>
 
-                  {(canReview || canAdmin) && (
-                    <div className="flex flex-wrap items-center gap-1 pl-3.5 pt-0.5">
+                  {!isEditing && (canReview || canAdmin) && (
+                    <div className="flex items-center justify-end gap-1 pl-3.5 pt-0.5">
                       {effState === "forgotten" ? (
                         canAdmin && (
                           <Button
@@ -538,47 +594,69 @@ export function MemberMemoryPanel({
                             >
                               确认有效
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => {
-                                setEditingId(fact.id);
-                                setEditText(fact.text);
-                              }}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              testId={`memory-pin-${fact.id}`}
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(async () => {
-                                  await api.pinMemberMemoryFact(projectId, memberId, fact.id, !fact.pinned);
-                                })
-                              }
-                            >
-                              {fact.pinned ? "取消置顶" : "置顶"}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              testId={`memory-forget-${fact.id}`}
-                              disabled={busy}
-                              onClick={() =>
-                                void runAction(
-                                  async () => {
-                                    await api.forgetMemberMemoryFact(projectId, memberId, fact.id);
+                            <InlineMenu
+                              align="end"
+                              ariaLabel="偏好条目操作"
+                              testId={`memory-fact-menu-${fact.id}`}
+                              trigger={(tp) => (
+                                <IconActionButton
+                                  {...tp}
+                                  icon="more-horizontal"
+                                  size="sm"
+                                  label="更多条目操作"
+                                  testId={`memory-fact-more-${fact.id}`}
+                                />
+                              )}
+                              items={[
+                                {
+                                  id: "edit",
+                                  label: "编辑",
+                                  icon: "edit",
+                                  disabled: busy,
+                                  testId: `memory-edit-${fact.id}`,
+                                  onSelect: () => {
+                                    setEditingId(fact.id);
+                                    setEditText(fact.text);
                                   },
-                                  "已遗忘并写入防复活墓碑",
-                                )
-                              }
-                              className="text-[var(--destructive,var(--gs-danger))] hover:enabled:bg-[var(--destructive-soft,var(--gs-danger-soft))] hover:enabled:text-[var(--destructive,var(--gs-danger))]"
-                            >
-                              遗忘
-                            </Button>
+                                },
+                                {
+                                  id: "pin",
+                                  label: fact.pinned ? "取消置顶" : "置顶",
+                                  icon: "pin",
+                                  disabled: busy,
+                                  testId: `memory-pin-${fact.id}`,
+                                  onSelect: () =>
+                                    void runAction(async () => {
+                                      await api.pinMemberMemoryFact(
+                                        projectId,
+                                        memberId,
+                                        fact.id,
+                                        !fact.pinned,
+                                      );
+                                    }),
+                                },
+                                {
+                                  id: "forget",
+                                  label: "遗忘",
+                                  icon: "trash",
+                                  tone: "danger",
+                                  dividerBefore: true,
+                                  disabled: busy,
+                                  testId: `memory-forget-${fact.id}`,
+                                  onSelect: () =>
+                                    void runAction(
+                                      async () => {
+                                        await api.forgetMemberMemoryFact(
+                                          projectId,
+                                          memberId,
+                                          fact.id,
+                                        );
+                                      },
+                                      "已遗忘并写入防复活墓碑",
+                                    ),
+                                },
+                              ]}
+                            />
                           </>
                         )
                       )}

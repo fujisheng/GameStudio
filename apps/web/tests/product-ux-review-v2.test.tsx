@@ -850,7 +850,8 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     expect(within(capView).queryByTestId("cap-category-filter-config")).toBeNull();
     expect(within(capView).queryByTestId("capability-doctor-strip")).toBeNull();
     expect(within(capView).getByTestId("capabilities-filter-trigger")).toBeInTheDocument();
-    expect(within(capView).getByTestId("capabilities-doctor-pill")).toBeInTheDocument();
+    expect(within(capView).queryByTestId("capabilities-doctor-pill")).toBeNull();
+    expect(within(capView).getByTestId("capabilities-header-more")).toBeInTheDocument();
 
     const card = await screen.findByTestId("col2-cap-item-gamestudio-ui-design");
     expect(within(card).getByText("GameStudio UI 设计与视觉规范")).toBeInTheDocument();

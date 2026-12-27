@@ -990,7 +990,8 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(activeScopeToggle).toHaveTextContent("含通用能力");
     expect(activeScopeToggle).not.toHaveTextContent("(2)");
 
-    await user.click(within(capView).getByTestId("capabilities-doctor-pill"));
+    await user.click(within(capView).getByTestId("capabilities-header-more"));
+    await user.click(await screen.findByTestId("capabilities-doctor-menu-item"));
     const doctorStrip = await within(capView).findByTestId("capability-doctor-strip");
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
 

@@ -1,5 +1,15 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { StudioIcon } from "./icons";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from "react";
+import { createPortal } from "react-dom";
+import { StudioIcon, type StudioIconName } from "./icons";
 import type {
   GateType,
   TaskPriority,
@@ -17,8 +27,10 @@ import { useStudio } from "../lib/store";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { EmptyState } from "./ui/EmptyState";
+import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
 import { QuietTabs } from "./ui/QuietTabs";
+import { useOverlayLayer, useTopLayerEscape } from "./ui/Sheet";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
@@ -231,6 +243,246 @@ export function LaunchWorkflowModal() {
           )}
       </form>
     </Dialog>
+  );
+}
+
+interface StageMultiSelectItem {
+  id: string;
+  label: string;
+  searchText?: string;
+}
+
+function StageMultiSelectPopover({
+  label,
+  icon,
+  items,
+  selectedIds,
+  onToggle,
+  onClear,
+  disabled = false,
+  searchPlaceholder,
+  emptyLabel,
+  ariaLabel,
+  testId,
+  popoverTestId,
+}: {
+  label: string;
+  icon: StudioIconName;
+  items: ReadonlyArray<StageMultiSelectItem>;
+  selectedIds: ReadonlyArray<string>;
+  onToggle: (id: string) => void;
+  onClear: () => void;
+  disabled?: boolean;
+  searchPlaceholder: string;
+  emptyLabel: string;
+  ariaLabel: string;
+  testId: string;
+  popoverTestId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const [posStyle, setPosStyle] = useState<CSSProperties>({
+    position: "fixed",
+    left: 8,
+    top: 8,
+    width: 280,
+    maxHeight: 280,
+    zIndex: 90,
+  });
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+  }, []);
+
+  const isTop = useOverlayLayer(open, "popover");
+  useTopLayerEscape(open, isTop, close);
+
+  const syncPosition = useCallback(() => {
+    const anchor = triggerRef.current;
+    if (!anchor || typeof window === "undefined") return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const width = Math.min(280, Math.max(220, vw - 16));
+    const maxHeight = 280;
+    const left = Math.max(8, Math.min(rect.left, vw - width - 8));
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    if (spaceBelow >= 180 || spaceBelow >= spaceAbove) {
+      setPosStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + 4),
+        width,
+        maxHeight: Math.max(140, Math.min(maxHeight, spaceBelow)),
+        zIndex: 90,
+      });
+    } else {
+      setPosStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, vh - rect.top + 4),
+        width,
+        maxHeight: Math.max(140, Math.min(maxHeight, spaceAbove)),
+        zIndex: 90,
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    syncPosition();
+    window.addEventListener("resize", syncPosition);
+    window.addEventListener("scroll", syncPosition, true);
+    return () => {
+      window.removeEventListener("resize", syncPosition);
+      window.removeEventListener("scroll", syncPosition, true);
+    };
+  }, [open, syncPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target)) return;
+      if (popoverRef.current?.contains(target)) return;
+      close();
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => window.removeEventListener("mousedown", onMouseDown, true);
+  }, [close, open]);
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((item) =>
+      `${item.label} ${item.searchText ?? ""}`.toLowerCase().includes(q),
+    );
+  }, [items, query]);
+
+  const selectedPreview = useMemo(() => {
+    if (selectedIds.length === 0) return "";
+    const labelMap = new Map(items.map((it) => [it.id, it.label]));
+    const names = selectedIds
+      .map((id) => labelMap.get(id) ?? id)
+      .filter(Boolean);
+    if (names.length <= 2) return names.join("、");
+    return `${names.slice(0, 2).join("、")} 等 ${names.length} 项`;
+  }, [items, selectedIds]);
+
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <FilterTrigger
+        ref={triggerRef}
+        label={label}
+        icon={icon}
+        activeCount={selectedIds.length}
+        open={open}
+        disabled={disabled}
+        testId={testId}
+        onClear={selectedIds.length > 0 ? onClear : undefined}
+        onClick={() => setOpen((v) => !v)}
+      />
+      {selectedPreview ? (
+        <span
+          title={selectedPreview}
+          className="min-w-0 truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+        >
+          {selectedPreview}
+        </span>
+      ) : null}
+      {open && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              ref={popoverRef}
+              role="dialog"
+              aria-label={ariaLabel}
+              data-testid={popoverTestId}
+              style={{
+                ...posStyle,
+                boxShadow: "var(--gs-shadow-popover, var(--gs-shadow-floating))",
+              }}
+              onClick={(ev) => ev.stopPropagation()}
+              className="flex flex-col rounded-[10px] border border-[var(--gs-border-strong)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-1.5 text-[12px] text-[var(--gs-text)]"
+            >
+              <div className="mb-1 flex h-[28px] shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2">
+                <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+                <input
+                  type="text"
+                  data-testid={`${testId}-search`}
+                  aria-label={searchPlaceholder}
+                  placeholder={searchPlaceholder}
+                  value={query}
+                  onChange={(ev) => setQuery(ev.target.value)}
+                  className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
+                />
+                {query ? (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => setQuery("")}
+                    className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                ) : null}
+              </div>
+              <div className="mb-1 flex shrink-0 items-center justify-between px-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span className="tabular-nums">
+                  已选 {selectedIds.length} / {items.length}
+                </span>
+                {selectedIds.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={onClear}
+                    className="border-0 bg-transparent px-1 py-0.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
+                  >
+                    清空
+                  </button>
+                ) : null}
+              </div>
+              <div className="max-h-[190px] overflow-y-auto overscroll-contain">
+                {filteredItems.length === 0 ? (
+                  <div className="px-2 py-3 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {emptyLabel}
+                  </div>
+                ) : (
+                  filteredItems.map((item) => {
+                    const active = selectedIds.includes(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={active}
+                        data-testid={`${testId}-opt-${item.id}`}
+                        onClick={() => onToggle(item.id)}
+                        className="flex h-[30px] w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 text-left text-[12px] text-[var(--foreground,var(--gs-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                      >
+                        <span className="inline-flex w-3.5 shrink-0 items-center justify-center">
+                          {active ? (
+                            <StudioIcon
+                              name="check"
+                              size="xs"
+                              className="text-[var(--brand,var(--gs-accent))]"
+                            />
+                          ) : null}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </div>
   );
 }
 
@@ -883,55 +1135,45 @@ export function WorkflowsView() {
                       className="gs-input w-full rounded-[7px] px-2.5 py-1.5 text-[var(--foreground,var(--gs-text))]"
                     />
 
-                    <div>
-                      <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mb-1">
-                        组合能力包（可多选，自动合成锁与规范）
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        {skills.map((sk) => {
-                          const active = st.capabilityIds.includes(sk.id);
-                          return (
-                            <button
-                              key={sk.id}
-                              type="button"
-                              onClick={() => toggleStageCap(idx, sk.id)}
-                              className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                                active
-                                  ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
-                                  : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                              }`}
-                            >
-                              {sk.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          前置依赖:
-                        </span>
-                        {stages
-                          .filter((_, i) => i !== idx)
-                          .map((other) => {
-                            const dep = st.dependsOn.includes(other.key);
-                            return (
-                              <button
-                                key={other.key}
-                                type="button"
-                                onClick={() => toggleStageDep(idx, other.key)}
-                                className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                                  dep
-                                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
-                                    : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                                }`}
-                              >
-                                {other.name}
-                              </button>
-                            );
-                          })}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <StageMultiSelectPopover
+                          label="能力包"
+                          icon="blocks"
+                          items={skills.map((sk) => ({
+                            id: sk.id,
+                            label: sk.name,
+                            searchText: `${sk.name} ${sk.slug} ${sk.description ?? ""}`,
+                          }))}
+                          selectedIds={st.capabilityIds}
+                          onToggle={(capId) => toggleStageCap(idx, capId)}
+                          onClear={() => updateStage(idx, { capabilityIds: [] })}
+                          searchPlaceholder="搜索能力包名称或 slug…"
+                          emptyLabel="暂无匹配能力包"
+                          ariaLabel="选择阶段能力包"
+                          testId={`workflow-stage-caps-trigger-${idx}`}
+                          popoverTestId={`workflow-stage-caps-popover-${idx}`}
+                        />
+                        <StageMultiSelectPopover
+                          label="前置依赖"
+                          icon="git-branch"
+                          items={stages
+                            .filter((_, i) => i !== idx)
+                            .map((other) => ({
+                              id: other.key,
+                              label: other.name,
+                              searchText: `${other.name} ${other.key}`,
+                            }))}
+                          selectedIds={st.dependsOn}
+                          onToggle={(depKey) => toggleStageDep(idx, depKey)}
+                          onClear={() => updateStage(idx, { dependsOn: [] })}
+                          disabled={stages.length <= 1}
+                          searchPlaceholder="搜索前置阶段…"
+                          emptyLabel="暂无其他阶段"
+                          ariaLabel="选择前置依赖阶段"
+                          testId={`workflow-stage-deps-trigger-${idx}`}
+                          popoverTestId={`workflow-stage-deps-popover-${idx}`}
+                        />
                       </div>
 
                       <div className="flex items-center gap-2">

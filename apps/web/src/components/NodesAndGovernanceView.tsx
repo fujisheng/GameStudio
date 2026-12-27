@@ -772,24 +772,18 @@ export function NodesAndGovernanceView() {
                       {r.os} · {r.arch} · 并发上限 {r.maxConcurrentRuns} ·
                       最近心跳 {formatTimeShort(r.lastHeartbeatAt)}
                     </div>
-                    <div className="flex flex-wrap gap-1">
-                      {r.installedAgents.map((ag) => (
-                        <span
-                          key={ag}
-                          className="rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                    {(() => {
+                      const tags = [...r.installedAgents, ...r.capabilities].filter(Boolean);
+                      if (tags.length === 0) return null;
+                      return (
+                        <div
+                          data-testid={`runner-tags-${r.id}`}
+                          className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-secondary))] break-words"
                         >
-                          {ag}
-                        </span>
-                      ))}
-                      {r.capabilities.map((cap) => (
-                        <span
-                          key={cap}
-                          className="rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
-                        >
-                          {cap}
-                        </span>
-                      ))}
-                    </div>
+                          {tags.join(" · ")}
+                        </div>
+                      );
+                    })()}
                     {Object.keys(r.resourcePools).length > 0 && (
                       <div className="space-y-1.5 pt-1">
                         <div className="text-[11px] gs-text-muted">
@@ -1035,16 +1029,7 @@ export function NodesAndGovernanceView() {
                         {p.baseBranch}
                       </p>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        variant="ghost"
-                        size="md"
-                        onClick={() =>
-                          void handleToggleProjectStatus(p.id, p.status)
-                        }
-                      >
-                        {p.status === "paused" ? "恢复活跃" : "暂停调度"}
-                      </Button>
+                    <div className="flex shrink-0 items-center gap-1">
                       <Button
                         variant="secondary"
                         size="md"
@@ -1052,43 +1037,66 @@ export function NodesAndGovernanceView() {
                       >
                         {expanded ? "收起绑定与编制" : "配置目录与成员"}
                       </Button>
-                      {pendingDeleteProjectId === p.id ? (
-                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 py-1">
-                          <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            仅移除工作台登记并自动备份，不删本地文件
-                          </span>
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            testId={`project-delete-confirm-${p.slug}`}
-                            loading={deletingProjectId === p.id}
-                            onClick={() => void handleDeleteProject(p)}
-                          >
-                            {deletingProjectId === p.id ? "移除中..." : "确认移除"}
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={deletingProjectId === p.id}
-                            onClick={() => setPendingDeleteProjectId(null)}
-                          >
-                            取消
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button
-                          variant="ghost"
-                          size="md"
-                          leadingIcon="trash"
-                          testId={`project-delete-trigger-${p.slug}`}
-                          onClick={() => setPendingDeleteProjectId(p.id)}
-                          className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
-                        >
-                          移除项目
-                        </Button>
-                      )}
+                      <InlineMenu
+                        align="end"
+                        ariaLabel={`管理项目 ${p.name}`}
+                        testId={`project-menu-${p.slug}`}
+                        trigger={(tp) => (
+                          <IconActionButton
+                            {...tp}
+                            icon="more-horizontal"
+                            label={`更多项目操作 ${p.name}`}
+                            testId={`project-more-${p.slug}`}
+                          />
+                        )}
+                        items={[
+                          {
+                            id: "toggle-status",
+                            label: p.status === "paused" ? "恢复活跃" : "暂停调度",
+                            icon: p.status === "paused" ? "play" : "pause",
+                            testId: `project-toggle-status-${p.slug}`,
+                            onSelect: () => void handleToggleProjectStatus(p.id, p.status),
+                          },
+                          {
+                            id: "delete",
+                            label: "移除项目",
+                            icon: "trash",
+                            tone: "danger",
+                            dividerBefore: true,
+                            testId: `project-delete-trigger-${p.slug}`,
+                            onSelect: () => setPendingDeleteProjectId(p.id),
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
+
+                  {pendingDeleteProjectId === p.id && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2">
+                      <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        仅移除工作台登记并自动备份，不删本地文件
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          testId={`project-delete-confirm-${p.slug}`}
+                          loading={deletingProjectId === p.id}
+                          onClick={() => void handleDeleteProject(p)}
+                        >
+                          {deletingProjectId === p.id ? "移除中..." : "确认移除"}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={deletingProjectId === p.id}
+                          onClick={() => setPendingDeleteProjectId(null)}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {expanded && (
                     <div className="grid gap-4 pt-3 border-t border-[var(--gs-border)] md:grid-cols-2">

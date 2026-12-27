@@ -400,19 +400,6 @@ export function MemberTemplatesView({ embedded = false }: { embedded?: boolean }
                         />
                       )}
                       items={[
-                        ...(!tpl.isArchived && projects.length > 0
-                          ? [
-                              {
-                                id: "add",
-                                label: "添加到项目",
-                                icon: "plus" as const,
-                                onSelect: () => {
-                                  setAddTargetTpl(tpl);
-                                  setCustomInstanceName(tpl.name);
-                                },
-                              },
-                            ]
-                          : []),
                         {
                           id: "clone",
                           label: "克隆模板",

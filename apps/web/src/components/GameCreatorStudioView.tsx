@@ -1,12 +1,15 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type FormEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
 import "../styles/v3/settings-global-v2.css";
@@ -45,10 +48,11 @@ import { Dialog } from "./ui/Dialog";
 import { EmptyState } from "./ui/EmptyState";
 import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
+import { useOverlayLayer, useTopLayerEscape } from "./ui/Sheet";
 import { StatusDot } from "./ui/StatusDot";
 import { StudioSelect } from "./ui/StudioSelect";
 import { RightDockUtilityCluster } from "./right-dock";
-import { InlineMenu, PageHeader } from "./v3/pages/PageHeader";
+import { PageHeader } from "./v3/pages/PageHeader";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 
 type StagePanelTab = "concept" | "specs" | "tasks" | "executing" | "preview";
@@ -193,7 +197,82 @@ export function GameCreatorStudioView() {
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false);
   const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
-  const [moreSkillsOpen, setMoreSkillsOpen] = useState(false);
+  const [skillsPopoverOpen, setSkillsPopoverOpen] = useState(false);
+  const [skillSearch, setSkillSearch] = useState("");
+  const skillsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const skillsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const [skillsPopoverStyle, setSkillsPopoverStyle] = useState<CSSProperties>({
+    position: "fixed",
+    left: 8,
+    top: 8,
+    width: 300,
+    maxHeight: 340,
+    zIndex: 90,
+  });
+
+  const closeSkillsPopover = useCallback(() => {
+    setSkillsPopoverOpen(false);
+    setSkillSearch("");
+  }, []);
+
+  const isSkillsPopoverTop = useOverlayLayer(skillsPopoverOpen, "popover");
+  useTopLayerEscape(skillsPopoverOpen, isSkillsPopoverTop, closeSkillsPopover);
+
+  const syncSkillsPopoverPosition = useCallback(() => {
+    const anchor = skillsTriggerRef.current;
+    if (!anchor || typeof window === "undefined") return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1440;
+    const vh = window.innerHeight || 900;
+    const width = Math.min(300, Math.max(240, vw - 16));
+    const maxHeight = 340;
+    const left = Math.max(8, Math.min(rect.left, vw - width - 8));
+    const spaceBelow = vh - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    if (spaceBelow >= 200 || spaceBelow >= spaceAbove) {
+      setSkillsPopoverStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + 4),
+        width,
+        maxHeight: Math.max(160, Math.min(maxHeight, spaceBelow)),
+        zIndex: 90,
+      });
+    } else {
+      setSkillsPopoverStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, vh - rect.top + 4),
+        width,
+        maxHeight: Math.max(160, Math.min(maxHeight, spaceAbove)),
+        zIndex: 90,
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!skillsPopoverOpen) return;
+    syncSkillsPopoverPosition();
+    window.addEventListener("resize", syncSkillsPopoverPosition);
+    window.addEventListener("scroll", syncSkillsPopoverPosition, true);
+    return () => {
+      window.removeEventListener("resize", syncSkillsPopoverPosition);
+      window.removeEventListener("scroll", syncSkillsPopoverPosition, true);
+    };
+  }, [skillsPopoverOpen, syncSkillsPopoverPosition]);
+
+  useEffect(() => {
+    if (!skillsPopoverOpen) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (skillsTriggerRef.current?.contains(target)) return;
+      if (skillsPopoverRef.current?.contains(target)) return;
+      closeSkillsPopover();
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    return () => window.removeEventListener("mousedown", onMouseDown, true);
+  }, [closeSkillsPopover, skillsPopoverOpen]);
 
   // 文档编辑态
   const [editingDocKey, setEditingDocKey] = useState<BlueprintDocKey | null>(
@@ -834,80 +913,153 @@ export function GameCreatorStudioView() {
             )}
           </div>
 
-          {/* 折叠后的本步能力菜单 */}
-          {activeDiscussion && (
-            <div className="gs-hairline-b px-3 py-1.5 flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-              <InlineMenu
-                align="start"
-                trigger={(tp) => (
-                  <FilterTrigger
-                    {...tp}
-                    label="本步能力"
-                    activeCount={activeDiscussion.capabilityIds.length}
-                    testId="creator-skills-filter-trigger"
-                  />
-                )}
-                items={[
-                  ...QUICK_CAPSULE_DEFS.map((cap) => {
-                    const matching = skills.filter(
-                      (sk) =>
-                        cap.categories.includes(sk.category ?? "general") &&
-                        (sk.scope === "studio" || sk.projectId === activeProject.id),
-                    );
-                    const enabled =
-                      matching.length > 0 &&
-                      matching.some((s) =>
-                        activeDiscussion.capabilityIds.includes(s.id),
-                      );
-                    return {
-                      id: cap.id,
-                      label: cap.label,
-                      checked: enabled,
-                      disabled: !canDiscuss || matching.length === 0,
-                      onSelect: () => void handleToggleCapsule(cap.categories),
-                    };
-                  }),
-                  {
-                    id: "toggle-all-skills",
-                    label: moreSkillsOpen ? "收起全部技能" : "展开全部技能",
-                    dividerBefore: true,
-                    onSelect: () => setMoreSkillsOpen((v) => !v),
-                  },
-                ]}
-              />
-              </div>
-              {moreSkillsOpen && (
-                <div className="flex flex-wrap gap-1.5 pt-0.5 pb-1">
-                  {skills
-                    .filter(
-                      (sk) =>
-                        sk.scope === "studio" ||
-                        sk.projectId === activeProject.id,
+          {/* 折叠后的本步能力可搜索浮层（不推挤下方消息流） */}
+          {activeDiscussion && (() => {
+            const availableSkills = skills.filter(
+              (sk) => sk.scope === "studio" || sk.projectId === activeProject.id,
+            );
+            const sq = skillSearch.trim().toLowerCase();
+            const filteredSkills = sq
+              ? availableSkills.filter((sk) =>
+                  `${sk.name} ${sk.slug} ${sk.category ?? ""} ${sk.description ?? ""}`
+                    .toLowerCase()
+                    .includes(sq),
+                )
+              : availableSkills;
+
+            return (
+              <div className="gs-hairline-b px-3 py-1.5 flex items-center justify-between gap-2">
+                <FilterTrigger
+                  ref={skillsTriggerRef}
+                  label="本步能力"
+                  activeCount={activeDiscussion.capabilityIds.length}
+                  open={skillsPopoverOpen}
+                  testId="creator-skills-filter-trigger"
+                  onClick={() => setSkillsPopoverOpen((v) => !v)}
+                />
+                {skillsPopoverOpen && typeof document !== "undefined"
+                  ? createPortal(
+                      <div
+                        ref={skillsPopoverRef}
+                        role="dialog"
+                        aria-label="配置本步能力"
+                        data-testid="creator-skills-popover"
+                        style={{
+                          ...skillsPopoverStyle,
+                          boxShadow:
+                            "var(--gs-shadow-popover, var(--gs-shadow-floating))",
+                        }}
+                        className="flex flex-col rounded-[10px] border border-[var(--gs-border-strong)] bg-[var(--gs-card,var(--gs-surface-elevated))] p-1.5 text-[12px] text-[var(--gs-text)]"
+                      >
+                        <div className="mb-1.5 flex h-[28px] shrink-0 items-center gap-1.5 rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2">
+                          <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+                          <input
+                            type="text"
+                            data-testid="creator-skills-search"
+                            aria-label="搜索技能"
+                            placeholder="搜索技能名称或分类…"
+                            value={skillSearch}
+                            onChange={(ev) => setSkillSearch(ev.target.value)}
+                            className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          />
+                          {skillSearch ? (
+                            <button
+                              type="button"
+                              aria-label="清空搜索"
+                              onClick={() => setSkillSearch("")}
+                              className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
+                            >
+                              <StudioIcon name="close" size="xs" />
+                            </button>
+                          ) : null}
+                        </div>
+                        {!sq ? (
+                          <>
+                            <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              快捷能力组合
+                            </div>
+                            <div className="space-y-0.5 pb-1">
+                              {QUICK_CAPSULE_DEFS.map((cap) => {
+                                const matching = availableSkills.filter((sk) =>
+                                  cap.categories.includes(sk.category ?? "general"),
+                                );
+                                const enabled =
+                                  matching.length > 0 &&
+                                  matching.some((s) =>
+                                    activeDiscussion.capabilityIds.includes(s.id),
+                                  );
+                                const isDisabled = !canDiscuss || matching.length === 0;
+                                return (
+                                  <button
+                                    key={cap.id}
+                                    type="button"
+                                    role="menuitemcheckbox"
+                                    aria-checked={enabled}
+                                    disabled={isDisabled}
+                                    onClick={() => void handleToggleCapsule(cap.categories)}
+                                    className="flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 text-left text-[12px] text-[var(--foreground,var(--gs-text))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:cursor-not-allowed disabled:opacity-45"
+                                  >
+                                    <span className="inline-flex w-3.5 shrink-0 items-center justify-center">
+                                      {enabled ? (
+                                        <StudioIcon
+                                          name="check"
+                                          size="xs"
+                                          className="text-[var(--brand,var(--gs-accent))]"
+                                        />
+                                      ) : null}
+                                    </span>
+                                    <span className="min-w-0 flex-1 truncate">{cap.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div role="separator" className="mx-1 my-1 h-px bg-[var(--gs-border)]" />
+                          </>
+                        ) : null}
+                        <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                          全部技能 ({activeDiscussion.capabilityIds.length}/{availableSkills.length})
+                        </div>
+                        <div className="max-h-[210px] overflow-y-auto overscroll-contain">
+                          {filteredSkills.length === 0 ? (
+                            <div className="px-2 py-3 text-center text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              暂无匹配技能
+                            </div>
+                          ) : (
+                            filteredSkills.map((sk) => {
+                              const active = activeDiscussion.capabilityIds.includes(sk.id);
+                              return (
+                                <button
+                                  key={sk.id}
+                                  type="button"
+                                  role="menuitemcheckbox"
+                                  aria-checked={active}
+                                  disabled={!canDiscuss}
+                                  data-testid={`creator-skill-option-${sk.slug}`}
+                                  onClick={() => void handleToggleSingleSkill(sk.id)}
+                                  className="flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 bg-transparent px-2 text-left text-[12px] text-[var(--foreground,var(--gs-text))] transition-colors hover:enabled:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:cursor-not-allowed disabled:opacity-45"
+                                >
+                                  <span className="inline-flex w-3.5 shrink-0 items-center justify-center">
+                                    {active ? (
+                                      <StudioIcon
+                                        name="check"
+                                        size="xs"
+                                        className="text-[var(--brand,var(--gs-accent))]"
+                                      />
+                                    ) : null}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate">{sk.name}</span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>,
+                      document.body,
                     )
-                    .map((sk) => {
-                      const active = activeDiscussion.capabilityIds.includes(
-                        sk.id,
-                      );
-                      return (
-                        <button
-                          key={sk.id}
-                          type="button"
-                          onClick={() => void handleToggleSingleSkill(sk.id)}
-                          className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                            active
-                              ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
-                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                          }`}
-                        >
-                          {sk.name}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
-            </div>
-          )}
+                  : null}
+              </div>
+            );
+          })()}
 
           {/* 对话消息流 */}
           <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-4 space-y-3">

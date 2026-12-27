@@ -88,6 +88,7 @@ describe("NodesAndGovernanceView safe project removal", () => {
     const user = userEvent.setup();
     render(<NodesAndGovernanceView />);
 
+    await user.click(await screen.findByTestId("project-more-tower-defense-2"));
     const triggerBtn = await screen.findByTestId("project-delete-trigger-tower-defense-2");
     await user.click(triggerBtn);
 
@@ -105,7 +106,8 @@ describe("NodesAndGovernanceView safe project removal", () => {
     ).not.toBeInTheDocument();
 
     // Re-open and confirm removal
-    await user.click(screen.getByTestId("project-delete-trigger-tower-defense-2"));
+    await user.click(screen.getByTestId("project-more-tower-defense-2"));
+    await user.click(await screen.findByTestId("project-delete-trigger-tower-defense-2"));
     await user.click(screen.getByTestId("project-delete-confirm-tower-defense-2"));
 
     await waitFor(() => {
@@ -118,7 +120,8 @@ describe("NodesAndGovernanceView safe project removal", () => {
     ).toBeInTheDocument();
 
     // Active project rejection surfaces readable error alert
-    await user.click(screen.getByTestId("project-delete-trigger-gamestudio"));
+    await user.click(screen.getByTestId("project-more-gamestudio"));
+    await user.click(await screen.findByTestId("project-delete-trigger-gamestudio"));
     await user.click(screen.getByTestId("project-delete-confirm-gamestudio"));
 
     const alert = await screen.findByRole("alert");

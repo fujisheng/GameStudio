@@ -428,9 +428,14 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     const panel = await screen.findByTestId("col2-studio-panel");
     expect(within(panel).getByRole("heading", { name: "工作室中心" })).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-studio-create-project")).toBeInTheDocument();
-    expect(within(panel).getByTestId("col2-studio-list-filter")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("col2-studio-list-filter")).toBeNull();
+    expect(within(panel).getByTestId("col2-studio-filter-toggle")).toBeInTheDocument();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-search-input")).toBeInTheDocument();
+
+    await user.click(within(panel).getByTestId("col2-studio-filter-toggle"));
+    expect(await screen.findByTestId("col2-studio-filter-menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     // Strictly 2 groups when search is empty (4 collab + 5 platform = 9 tools)
     const collabGroup = within(panel).getByTestId("col2-studio-group-collab");
@@ -445,6 +450,10 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     await user.click(capsRow);
     const capsBack = await screen.findByTestId("col2-studio-capabilities-back");
     expect(capsBack).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-studio-cap-group-categories")).toBeNull();
+    await user.click(screen.getByTestId("col2-studio-cap-scope-toggle"));
+    expect(await screen.findByTestId("col2-studio-cap-filter-menu")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
     const capsView = await screen.findByTestId("project-capabilities-view");
     expect(capsView.querySelector(".gs-split-grid")).toBeNull();
     expect(capsView.querySelector(".gs-wiki-sidebar")).toBeNull();
@@ -490,6 +499,8 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
 
     const col2 = await screen.findByTestId("col2-studio-panel");
     expect(within(col2).getByTestId("col2-studio-discussions-back")).toBeInTheDocument();
+    expect(within(col2).queryByTestId("col2-discussions-filter-btn")).toBeNull();
+    expect(within(col2).getByTestId("col2-discussions-filter-toggle")).toBeInTheDocument();
     expect(await within(col2).findByTestId("col2-discussion-item-disc-1")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-discussion-item-disc-2")).toBeInTheDocument();
 

@@ -223,14 +223,18 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
       expect(screen.getByTestId("memory-error-banner").textContent).toContain("密钥");
     });
 
-    // Verify, pin, forget
+    // Verify, pin, forget (pin & forget live inside per-row ⋯ menu)
     fireEvent.click(screen.getByTestId("memory-verify-mfact-1"));
     await waitFor(() => expect(verifySpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1"));
 
-    fireEvent.click(screen.getByTestId("memory-pin-mfact-1"));
+    expect(screen.queryByTestId("memory-pin-mfact-1")).toBeNull();
+    expect(screen.queryByTestId("memory-forget-mfact-1")).toBeNull();
+    fireEvent.click(screen.getByTestId("memory-fact-more-mfact-1"));
+    fireEvent.click(await screen.findByTestId("memory-pin-mfact-1"));
     await waitFor(() => expect(pinSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1", true));
 
-    fireEvent.click(screen.getByTestId("memory-forget-mfact-1"));
+    fireEvent.click(screen.getByTestId("memory-fact-more-mfact-1"));
+    fireEvent.click(await screen.findByTestId("memory-forget-mfact-1"));
     await waitFor(() => expect(forgetSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mfact-1"));
 
     // Approve OD-7 compaction proposal
@@ -239,15 +243,19 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
       expect(decideSpy).toHaveBeenCalledWith("p-1", "bot-dir", "mprop-1", "approved"),
     );
 
-    // Export
-    fireEvent.click(screen.getByTestId("memory-export-btn"));
+    // Export (inside toolbar ⋯ menu)
+    expect(screen.queryByTestId("memory-export-btn")).toBeNull();
+    fireEvent.click(screen.getByTestId("memory-actions-more"));
+    fireEvent.click(await screen.findByTestId("memory-export-btn"));
     await waitFor(() => expect(exportSpy).toHaveBeenCalledWith("p-1", "bot-dir"));
 
-    // Switch to forgotten filter & restore (filter row migrated to QuietTabs)
-    const forgottenTab = screen.getByTestId("memory-filter-forgotten");
-    expect(forgottenTab.getAttribute("role")).toBe("tab");
+    // Switch to forgotten filter via grouped FilterTrigger dropdown (no QuietTabs wall)
+    expect(screen.getByTestId("member-memory-panel").querySelectorAll('[role="tab"]')).toHaveLength(0);
     expect(screen.getByTestId("member-memory-panel").querySelectorAll('button.border-\\[var\\(--gs-border\\)\\]')).toHaveLength(0);
-    fireEvent.click(forgottenTab);
+    fireEvent.click(screen.getByTestId("memory-filter-trigger"));
+    const forgottenItem = await screen.findByTestId("memory-filter-forgotten");
+    expect(forgottenItem.getAttribute("role")).toBe("menuitem");
+    fireEvent.click(forgottenItem);
     await waitFor(() => {
       expect(listSpy).toHaveBeenCalledWith("p-1", "bot-dir", expect.objectContaining({ state: "forgotten" }));
       expect(screen.getByTestId("memory-restore-mfact-f")).toBeTruthy();

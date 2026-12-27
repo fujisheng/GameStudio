@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../../../lib/api";
 import {
   getWorkerStatusLabel,
@@ -23,6 +23,7 @@ import {
 } from "../../../../lib/v3/preview-col2-store";
 import { StudioIcon, type StudioIconName } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
+import { Menu } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 import {
   ContextualMasterListShell,
@@ -30,6 +31,16 @@ import {
   MasterListRow,
 } from "../ContextualMasterListShell";
 import type { PreviewCol2PanelProps } from "./types";
+
+const PREVIEW_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
+  value: "all" | "web" | "unity" | "custom";
+  label: string;
+}> = [
+  { value: "all", label: "全部源" },
+  { value: "web", label: "Web" },
+  { value: "unity", label: "Unity" },
+  { value: "custom", label: "Custom" },
+];
 
 const PREVIEW_SOURCES: ReadonlyArray<{
   id: PreviewSourceId;
@@ -132,6 +143,8 @@ export function PreviewCol2Panel({
   const [sourceFilter, setSourceFilter] = useState<
     "all" | "web" | "unity" | "custom"
   >("all");
+  const [sourceFilterMenuOpen, setSourceFilterMenuOpen] = useState(false);
+  const sourceFilterTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Hydrate QA screenshots and build reports even if Col 3 hasn't published yet.
   useEffect(() => {
@@ -287,29 +300,41 @@ export function PreviewCol2Panel({
         },
       ]}
       filterSlot={
-        <FilterTrigger
-          label={
-            sourceFilter === "all"
-              ? "全部源"
-              : sourceFilter === "web"
-                ? "Web"
-                : sourceFilter === "unity"
-                  ? "Unity"
-                  : "Custom"
-          }
-          testId="col2-preview-filter-toggle"
-          onClick={() =>
-            setSourceFilter((prev) =>
-              prev === "all"
-                ? "web"
-                : prev === "web"
-                  ? "unity"
-                  : prev === "unity"
-                    ? "custom"
-                    : "all",
-            )
-          }
-        />
+        <>
+          <FilterTrigger
+            ref={sourceFilterTriggerRef}
+            label={
+              PREVIEW_SOURCE_FILTER_OPTIONS.find((opt) => opt.value === sourceFilter)
+                ?.label ?? "全部源"
+            }
+            active={sourceFilter !== "all"}
+            open={sourceFilterMenuOpen}
+            testId="col2-preview-filter-toggle"
+            onClear={
+              sourceFilter !== "all" ? () => setSourceFilter("all") : undefined
+            }
+            onClick={() => setSourceFilterMenuOpen((v) => !v)}
+          />
+          <Menu
+            open={sourceFilterMenuOpen}
+            anchorRef={sourceFilterTriggerRef}
+            ignoreOutsideRefs={[sourceFilterTriggerRef]}
+            align="start"
+            ariaLabel="筛选预览源"
+            testId="col2-preview-filter-menu"
+            onClose={() => setSourceFilterMenuOpen(false)}
+            items={PREVIEW_SOURCE_FILTER_OPTIONS.map((opt) => ({
+              id: opt.value,
+              label: opt.label,
+              checked: sourceFilter === opt.value,
+              testId: `col2-preview-filter-option-${opt.value}`,
+              onSelect: () => {
+                setSourceFilter(opt.value);
+                setSourceFilterMenuOpen(false);
+              },
+            }))}
+          />
+        </>
       }
       sortSlot={
         <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">

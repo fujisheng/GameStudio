@@ -382,23 +382,26 @@ describe("G-23 Settings project-scoped automations & cost guardrails", () => {
       );
     });
 
-    fireEvent.click(within(row).getByText("暂停"));
+    fireEvent.click(within(row).getByTestId("automation-more-auto-star"));
+    fireEvent.click(await screen.findByTestId("automation-toggle-auto-star"));
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith("p-star", "auto-star", { enabled: false });
     });
 
-    fireEvent.click(within(row).getByText("立即触发"));
+    fireEvent.click(within(row).getByTestId("automation-trigger-auto-star"));
     await waitFor(() => {
       expect(triggerSpy).toHaveBeenCalledWith("p-star", "auto-star");
     });
 
-    fireEvent.click(within(row).getByText("记录"));
+    fireEvent.click(within(row).getByTestId("automation-more-auto-star"));
+    fireEvent.click(await screen.findByTestId("automation-runs-auto-star"));
     await waitFor(() => {
       expect(runsSpy).toHaveBeenCalledWith("p-star", "auto-star", 20);
       expect(screen.getByText(/触发完成/)).toBeInTheDocument();
     });
 
-    fireEvent.click(within(row).getByText("删除"));
+    fireEvent.click(within(row).getByTestId("automation-more-auto-star"));
+    fireEvent.click(await screen.findByTestId("automation-delete-auto-star"));
     await waitFor(() => {
       expect(deleteSpy).toHaveBeenCalledWith("p-star", "auto-star");
     });

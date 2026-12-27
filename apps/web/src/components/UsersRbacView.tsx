@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { StudioIcon } from "./icons";
 import { UserAvatar } from "./UserAvatar";
 import {
   USER_PERMISSION_PRESETS,
@@ -582,7 +581,10 @@ export function UsersRbacView() {
 
                           {hasAccess && expanded && (
                             <div className="mt-2 space-y-2 pl-6">
-                              <div className="flex flex-wrap gap-1">
+                              <div
+                                data-testid={`project-override-perms-${p.id}`}
+                                className="grid gap-1.5 sm:grid-cols-2"
+                              >
                                 {ALL_PERMISSIONS.filter(
                                   (perm) => perm !== "user_manage",
                                 ).map((perm) => {
@@ -590,21 +592,26 @@ export function UsersRbacView() {
                                     customPerms ?? permissions
                                   ).includes(perm);
                                   return (
-                                    <button
+                                    <label
                                       key={perm}
-                                      type="button"
-                                      onClick={() =>
-                                        toggleProjectOverridePerm(p.id, perm)
-                                      }
-                                      className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
+                                      className={`flex items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-[11px] cursor-pointer transition-colors ${
                                         active
                                           ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))]"
-                                          : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                                          : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                                       }`}
                                     >
-                                      {active && <StudioIcon name="check" size="xs" />}
-                                      {PERMISSION_LABELS[perm].label}
-                                    </button>
+                                      <input
+                                        type="checkbox"
+                                        checked={active}
+                                        onChange={() =>
+                                          toggleProjectOverridePerm(p.id, perm)
+                                        }
+                                        className="gs-checkbox shrink-0"
+                                      />
+                                      <span className="min-w-0 truncate font-medium">
+                                        {PERMISSION_LABELS[perm].label}
+                                      </span>
+                                    </label>
                                   );
                                 })}
                               </div>
