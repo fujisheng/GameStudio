@@ -313,15 +313,18 @@ describe("UI v3 mobile communication page (Orca bot tree)", () => {
       target: "center",
     });
 
-    // Open mobile ActionSheet via more button -> avatar picker
+    // Open mobile ActionSheet via more button -> single 设置 entry (no split avatar/memory/config items)
     await user.click(screen.getByTestId(`comm-member-more-${DESIGNER.memberId}`));
     const sheet = await screen.findByRole("dialog");
     expect(sheet).toBeInTheDocument();
-    await user.click(within(sheet).getByTestId("member-menu-avatar"));
-    expect(await screen.findByTestId("avatar-picker-modal")).toBeInTheDocument();
-    await user.click(screen.getByTestId("avatar-picker-modal-close"));
+    expect(within(sheet).getByTestId("member-menu-settings")).toHaveTextContent("设置");
+    expect(within(sheet).queryByTestId("member-menu-avatar")).toBeNull();
+    expect(within(sheet).queryByTestId("member-menu-memory")).toBeNull();
+    expect(within(sheet).queryByTestId("member-menu-config")).toBeNull();
+    expect(within(sheet).queryByTestId("member-menu-profile")).toBeNull();
+    await user.click(within(sheet).getByTestId("member-menu-settings"));
     await waitFor(() => {
-      expect(screen.queryByTestId("avatar-picker-modal")).toBeNull();
+      expect(screen.queryByRole("dialog")).toBeNull();
     });
 
     // Open add member modal from [+] menu

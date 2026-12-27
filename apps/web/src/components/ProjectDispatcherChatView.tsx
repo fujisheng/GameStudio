@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
@@ -23,6 +24,13 @@ import {
 } from "../lib/org-labels";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "./chat/ChatSenderIdentity";
+import { formatTimeShort } from "../lib/format";
 import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -195,6 +203,7 @@ export interface ProjectDispatcherChatViewProps {
   projectId?: string;
   sendRequestTimeoutMs?: number;
   planningTimeoutMs?: number;
+  inlineBriefSlot?: ReactNode;
 }
 
 const STARTER_PROMPTS = [
@@ -247,6 +256,7 @@ export function ProjectDispatcherChatView({
   projectId: propProjectId,
   sendRequestTimeoutMs = DEFAULT_SEND_REQUEST_TIMEOUT_MS,
   planningTimeoutMs = DEFAULT_PLANNING_TIMEOUT_MS,
+  inlineBriefSlot,
 }: ProjectDispatcherChatViewProps = {}) {
   const rightDockActions = useOptionalRightDockActions();
   const {
@@ -254,6 +264,8 @@ export function ProjectDispatcherChatView({
     projects,
     skills,
     studioSettings,
+    user,
+    members: studioMembers,
     currentMemberId,
     orgFeatureFlags,
     workItemsVersionByProject,
@@ -319,6 +331,30 @@ export function ProjectDispatcherChatView({
       projectMembers.find((m) => m.enabled && isBotMemberKind(m.kind)) ??
       null,
     [projectMembers],
+  );
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: user ?? null,
+        currentMemberId,
+        projectMembers,
+        studioMembers: studioMembers ?? [],
+      }),
+    [currentMemberId, projectMembers, studioMembers, user],
+  );
+  const directorChatIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: directorMember?.kind ?? "bot",
+        displayName: directorMember?.displayName || "项目主管",
+        roleTitle: directorMember
+          ? directorMember.title || formatOrgRoleLabel(directorMember.orgRole)
+          : null,
+        defaultRoleTitle: directorMember ? "项目主管" : null,
+        avatar: directorMember?.avatar ?? null,
+        defaultAvatarId: "b01",
+      }),
+    [directorMember],
   );
   const loadOrgBoardData = useCallback(async () => {
     const pid = activeProject?.id;
@@ -2714,7 +2750,10 @@ export function ProjectDispatcherChatView({
                           {
                             projectName: activeProject.name,
                             memberName: directorMember?.displayName,
-                            ownerName: projectMembers.find((m) => m.orgRole === "owner")?.displayName ?? "制作人",
+                            ownerName:
+                              user?.displayName ||
+                              projectMembers.find((m) => m.orgRole === "owner")?.displayName ||
+                              "我",
                           },
                         )}
                       </span>{" "}
@@ -2829,6 +2868,23 @@ export function ProjectDispatcherChatView({
                     const isSolidified = standingProposal
                       ? Boolean(solidifiedProposalIds[msg.id])
                       : false;
+                    const isDifferentMember =
+                      Boolean(msg.authorMemberId) &&
+                      Boolean(currentMemberId) &&
+                      msg.authorMemberId !== currentMemberId;
+                    const peerHuman = isDifferentMember
+                      ? projectMembers.find((m) => m.memberId === msg.authorMemberId) ?? null
+                      : null;
+                    const userSenderIdentity = peerHuman
+                      ? resolveOtherHumanOrBotIdentity({
+                          kind: peerHuman.kind,
+                          displayName: peerHuman.displayName,
+                          roleTitle: peerHuman.title,
+                          defaultRoleTitle: "协作成员",
+                          avatar: peerHuman.avatar ?? null,
+                          defaultAvatarId: "h01",
+                        })
+                      : currentUserIdentity;
                     return (
                       <div
                         key={msg.id}
@@ -2840,7 +2896,7 @@ export function ProjectDispatcherChatView({
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
                         data-quote-target-kind="user_message"
-                        data-quote-source-label="制作人消息"
+                        data-quote-source-label={`${userSenderIdentity.displayName}消息`}
                         data-quote-state={msgQuoteSummary.state}
                         onContextMenu={(e) =>
                           openChatTargetContextMenu(e, {
@@ -2848,49 +2904,51 @@ export function ProjectDispatcherChatView({
                             copyText: msg.contentMd,
                           })
                         }
-                        className={`group gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
+                        className={`group gs-msg-enter gs-chat-row flex items-start justify-end gap-2.5 transition ${highlightClass}`}
                       >
-                        {reportConversion && (
-                          <button
-                            type="button"
-                            data-testid={`dispatch-msg-report-conversion-${msg.id}`}
-                            onClick={() => {
-                              if (reportConversion.targetKind === "task_report") {
-                                openTaskReport?.(
-                                  reportConversion.targetKey,
-                                  activeProject?.id,
-                                  { target: "right_dock" },
-                                );
-                              } else if (reportConversion.sourceTaskId) {
-                                openTaskReport?.(
-                                  reportConversion.sourceTaskId,
-                                  activeProject?.id,
-                                  { target: "right_dock" },
-                                );
-                              } else {
-                                openKnowledgeDoc?.(
-                                  reportConversion.targetKey,
-                                  activeProject?.id,
-                                  { target: "right_dock" },
-                                );
-                              }
-                            }}
-                            className="gs-btn-ghost mb-1 inline-flex max-w-[86%] sm:max-w-[78%] items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium"
-                          >
-                            <StudioIcon name="file-text" size="xs" className="shrink-0" />
-                            <span className="truncate">
-                              来自报告批注 · 《{reportConversion.targetTitle}》 ·{" "}
-                              {reportConversion.annotationCount} 条
-                            </span>
-                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
-                          </button>
-                        )}
-                        {msg.authorDisplayName && (
-                          <div className="mb-0.5 pr-1 text-[11px] gs-text-muted">
-                            {msg.authorDisplayName}
-                          </div>
-                        )}
-                        <div className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[14px] rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
+                        <div className="gs-chat-inline-stack flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                          {reportConversion && (
+                            <button
+                              type="button"
+                              data-testid={`dispatch-msg-report-conversion-${msg.id}`}
+                              onClick={() => {
+                                if (reportConversion.targetKind === "task_report") {
+                                  openTaskReport?.(
+                                    reportConversion.targetKey,
+                                    activeProject?.id,
+                                    { target: "right_dock" },
+                                  );
+                                } else if (reportConversion.sourceTaskId) {
+                                  openTaskReport?.(
+                                    reportConversion.sourceTaskId,
+                                    activeProject?.id,
+                                    { target: "right_dock" },
+                                  );
+                                } else {
+                                  openKnowledgeDoc?.(
+                                    reportConversion.targetKey,
+                                    activeProject?.id,
+                                    { target: "right_dock" },
+                                  );
+                                }
+                              }}
+                              className="gs-btn-ghost mb-0.5 inline-flex max-w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11px] font-medium"
+                            >
+                              <StudioIcon name="file-text" size="xs" className="shrink-0" />
+                              <span className="truncate">
+                                来自报告批注 · 《{reportConversion.targetTitle}》 ·{" "}
+                                {reportConversion.annotationCount} 条
+                              </span>
+                              <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
+                            </button>
+                          )}
+                          <ChatSenderHeaderLine
+                            align="right"
+                            displayName={userSenderIdentity.displayName}
+                            roleTitle={userSenderIdentity.roleTitle}
+                            timestamp={formatTimeShort(msg.createdAt)}
+                          />
+                          <div className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-[14px] rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -2955,7 +3013,7 @@ export function ProjectDispatcherChatView({
                             </div>
                           )}
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 max-w-[86%] sm:max-w-[78%]">
+                        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 max-w-full">
                           <QuoteSourceBadge
                             targetId={msg.id}
                             summary={msgQuoteSummary}
@@ -2963,7 +3021,7 @@ export function ProjectDispatcherChatView({
                           />
                         </div>
                         {inlineQuoteTarget?.targetId === msg.id && (
-                          <div className="w-full max-w-[86%] sm:max-w-[78%]">
+                          <div className="w-full">
                             <ChatInlineQuoteComposer
                               quote={inlineQuoteTarget}
                               sessionKind="coordinator"
@@ -2980,7 +3038,7 @@ export function ProjectDispatcherChatView({
                         {standingProposal && (
                           <div
                             data-testid="standing-rule-proposal-banner"
-                            className="mt-1.5 flex max-w-[86%] sm:max-w-[78%] flex-wrap items-center gap-2 rounded-xl bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
+                            className="mt-1.5 flex max-w-full flex-wrap items-center gap-2 rounded-xl bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
                           >
                             <span className="min-w-0 truncate">
                               检测到长期工作流约定：{standingProposal.summary}
@@ -3021,6 +3079,10 @@ export function ProjectDispatcherChatView({
                             state={activePendingTurn.deliveryState}
                           />
                         )}
+                        </div>
+                        <div className="mt-0.5 shrink-0">
+                          <ChatStreamAvatar identity={userSenderIdentity} />
+                        </div>
                       </div>
                     );
                   }
@@ -3107,7 +3169,7 @@ export function ProjectDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                             isPending
                               ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
                               : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
@@ -3276,10 +3338,10 @@ export function ProjectDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+                          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                             anyFailed
                               ? "bg-[var(--gs-warning-soft)] gs-status-text-warning"
-                              : "gs-text-muted"
+                              : "bg-[var(--muted-fill,var(--gs-surface-subtle))] gs-text-muted"
                           }`}
                         >
                           <StudioIcon name="check-circle" size="sm" />
@@ -3441,7 +3503,7 @@ export function ProjectDispatcherChatView({
                         data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
-                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]">
                           <StudioIcon name="alert-triangle" size="sm" />
                         </div>
                         <div
@@ -3542,7 +3604,7 @@ export function ProjectDispatcherChatView({
                         data-converted={cardConverted ? "true" : "false"}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
-                        <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+                        <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
                           <StudioIcon name="lightbulb" size="sm" weight="duotone" />
                         </div>
                         <div className="min-w-0 flex-1 rounded-[12px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-4 py-3 space-y-2">
@@ -3700,7 +3762,7 @@ export function ProjectDispatcherChatView({
                         <button
                           type="button"
                           data-testid="chat-msg-director-avatar"
-                          title={`查看并设置 ${directorMember.displayName}`}
+                          title={`查看并设置 ${directorChatIdentity.displayName}`}
                           onClick={() =>
                             openRightDockPane?.({
                               kind: "member_profile",
@@ -3711,44 +3773,35 @@ export function ProjectDispatcherChatView({
                               },
                             })
                           }
-                          className="mt-0.5 shrink-0 rounded-lg transition hover:scale-105"
+                          className="mt-0.5 shrink-0 rounded-full transition hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
                         >
-                          <MemberAvatar
-                            kind={directorMember.kind}
-                            avatar={directorMember.avatar}
-                            displayName={directorMember.displayName}
-                            size="sm"
-                          />
+                          <ChatStreamAvatar identity={directorChatIdentity} />
                         </button>
                       ) : (
-                        <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)]">
-                          <StudioIcon name="bot" size="sm" />
+                        <div className="mt-0.5 shrink-0">
+                          <ChatStreamAvatar identity={directorChatIdentity} />
                         </div>
                       )}
                       <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
-                        {directorMember && (
-                          <div className="mb-0.5 flex items-center gap-1.5 text-[11px]">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openRightDockPane?.({
-                                  kind: "member_profile",
-                                  payload: {
-                                    projectId: activeProject.id,
-                                    memberId: directorMember.memberId,
-                                    initialTab: "profile",
-                                  },
-                                })
-                              }
-                              className="font-semibold text-[var(--gs-text)] hover:underline"
-                            >
-                              {directorMember.displayName}
-                            </button>
-                            <span className="text-[11px] text-[var(--gs-text-muted)]">
-                              {(directorMember.title || formatOrgRoleLabel(directorMember.orgRole)).replaceAll("项目总管", "项目主管")}
-                            </span>
-                          </div>
-                        )}
+                        <ChatSenderHeaderLine
+                          displayName={directorChatIdentity.displayName}
+                          roleTitle={directorChatIdentity.roleTitle}
+                          timestamp={formatTimeShort(msg.createdAt)}
+                          onClickName={
+                            directorMember
+                              ? () =>
+                                  openRightDockPane?.({
+                                    kind: "member_profile",
+                                    payload: {
+                                      projectId: activeProject.id,
+                                      memberId: directorMember.memberId,
+                                      initialTab: "profile",
+                                    },
+                                  })
+                              : undefined
+                          }
+                          className="mb-0.5"
+                        />
                         {isLegacyExploreMsg && (
                           <div className="mb-1 flex items-center justify-between gap-2">
                             <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -3797,6 +3850,7 @@ export function ProjectDispatcherChatView({
                   );
                 })
               )}
+              {inlineBriefSlot}
               {isDetachedHistory && (
                 <div
                   data-spacing-tier="section"
@@ -3824,43 +3878,54 @@ export function ProjectDispatcherChatView({
                     lastVisibleMessage,
                     "optimistic_user",
                   )}
-                  className="gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end"
+                  className="gs-msg-enter gs-chat-row flex items-start justify-end gap-2.5"
                 >
-                  <div
-                    data-testid="optimistic-user-message"
-                    className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-                  >
-                    {activePendingTurn.quotes &&
-                      activePendingTurn.quotes.length > 0 && (
-                        <MessageQuoteList
-                          quotes={activePendingTurn.quotes}
-                          onJumpToSource={handleJumpToQuotedSource}
-                        />
+                  <div className="gs-chat-inline-stack flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                    <ChatSenderHeaderLine
+                      align="right"
+                      displayName={currentUserIdentity.displayName}
+                      roleTitle={currentUserIdentity.roleTitle}
+                      timestamp={formatTimeShort(activePendingTurn.sentAt)}
+                    />
+                    <div
+                      data-testid="optimistic-user-message"
+                      className="gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                    >
+                      {activePendingTurn.quotes &&
+                        activePendingTurn.quotes.length > 0 && (
+                          <MessageQuoteList
+                            quotes={activePendingTurn.quotes}
+                            onJumpToSource={handleJumpToQuotedSource}
+                          />
+                        )}
+                      {activePendingTurn.attachments &&
+                        activePendingTurn.attachments.length > 0 && (
+                          <div
+                            data-testid="optimistic-message-attachments"
+                            className={`flex flex-wrap gap-2 ${activePendingTurn.text.trim() ? "mb-2" : ""}`}
+                          >
+                            {activePendingTurn.attachments.map((att) => (
+                              <img
+                                key={att.id}
+                                src={dispatchAttachmentUrl(
+                                  att.projectId || projectId || "",
+                                  att.id,
+                                )}
+                                alt={att.name}
+                                className="h-24 w-24 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] object-cover"
+                              />
+                            ))}
+                          </div>
+                        )}
+                      {activePendingTurn.text.trim() && (
+                        <div>{activePendingTurn.text}</div>
                       )}
-                    {activePendingTurn.attachments &&
-                      activePendingTurn.attachments.length > 0 && (
-                        <div
-                          data-testid="optimistic-message-attachments"
-                          className={`flex flex-wrap gap-2 ${activePendingTurn.text.trim() ? "mb-2" : ""}`}
-                        >
-                          {activePendingTurn.attachments.map((att) => (
-                            <img
-                              key={att.id}
-                              src={dispatchAttachmentUrl(
-                                att.projectId || projectId || "",
-                                att.id,
-                              )}
-                              alt={att.name}
-                              className="h-24 w-24 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] object-cover"
-                            />
-                          ))}
-                        </div>
-                      )}
-                    {activePendingTurn.text.trim() && (
-                      <div>{activePendingTurn.text}</div>
-                    )}
+                    </div>
+                    <MessageReceiptBadge state={activePendingTurn.deliveryState} />
                   </div>
-                  <MessageReceiptBadge state={activePendingTurn.deliveryState} />
+                  <div className="mt-0.5 shrink-0">
+                    <ChatStreamAvatar identity={currentUserIdentity} />
+                  </div>
                 </div>
               )}
               {derivedStatus && (() => {

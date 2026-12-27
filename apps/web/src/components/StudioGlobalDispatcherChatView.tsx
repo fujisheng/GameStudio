@@ -12,6 +12,12 @@ import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
 import "../styles/v3/settings-global-v2.css";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "./chat/ChatSenderIdentity";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { Button } from "./ui/Button";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -30,7 +36,6 @@ import {
   classifyTrailingBlockSpacing,
 } from "../lib/chat-spacing";
 import {
-  CHAT_ASSISTANT_AVATAR_CLASS,
   CHAT_CANVAS_MAX_WIDTH_CLASS,
   CHAT_CANVAS_SCROLL_CLASS,
   CHAT_USER_BUBBLE_CANVAS_CLASS,
@@ -167,6 +172,9 @@ export function StudioGlobalDispatcherChatView({
 }: StudioGlobalDispatcherChatViewProps = {}) {
   const {
     projects,
+    user,
+    currentMemberId,
+    members: studioMembers,
     globalDispatchVersion,
     bumpGlobalDispatchVersion,
     pendingGlobalMentionProjectIds,
@@ -187,6 +195,25 @@ export function StudioGlobalDispatcherChatView({
   } = useStudio();
 
   const initialGlobalDispatch = getCachedGlobalDispatch();
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: user ?? null,
+        currentMemberId: currentMemberId ?? null,
+        studioMembers: studioMembers ?? [],
+      }),
+    [currentMemberId, studioMembers, user],
+  );
+  const globalBotIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: "bot",
+        displayName: "全局调度",
+        roleTitle: "跨项目总控",
+        defaultAvatarId: "b01",
+      }),
+    [],
+  );
   const [thread, setThread] = useState<StudioGlobalThread | null>(
     () => initialGlobalDispatch?.thread ?? null,
   );
@@ -1106,7 +1133,7 @@ export function StudioGlobalDispatcherChatView({
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
                         data-quote-target-kind="user_message"
-                        data-quote-source-label="制作人消息"
+                        data-quote-source-label={`${currentUserIdentity.displayName}消息`}
                         data-quote-state={msgQuoteSummary.state}
                         onContextMenu={(e) =>
                           openGlobalTargetContextMenu(e, {
@@ -1114,9 +1141,16 @@ export function StudioGlobalDispatcherChatView({
                             copyText: msg.contentMd,
                           })
                         }
-                        className={`group gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
+                        className={`group gs-msg-enter gs-chat-row flex items-start justify-end gap-2.5 transition ${highlightClass}`}
                       >
-                        <div className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} ${msgQuoteStateClass}`}>
+                        <div className="gs-chat-inline-stack flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                          <ChatSenderHeaderLine
+                            align="right"
+                            displayName={currentUserIdentity.displayName}
+                            roleTitle={currentUserIdentity.roleTitle}
+                            timestamp={formatTimeShort(msg.createdAt)}
+                          />
+                          <div className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} !max-w-full ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -1196,10 +1230,9 @@ export function StudioGlobalDispatcherChatView({
                           {isTrackedUserMsg && pendingTurn && (
                             <MessageReceiptBadge state={pendingTurn.deliveryState} />
                           )}
-                          <span>{formatTimeShort(msg.createdAt)}</span>
                         </div>
                         {inlineQuoteTarget?.targetId === msg.id && (
-                          <div className="w-full max-w-[86%] sm:max-w-[78%]">
+                          <div className="w-full">
                             <ChatInlineQuoteComposer
                               quote={inlineQuoteTarget}
                               sessionKind="coordinator"
@@ -1213,6 +1246,10 @@ export function StudioGlobalDispatcherChatView({
                             />
                           </div>
                         )}
+                        </div>
+                        <div className="mt-0.5 shrink-0">
+                          <ChatStreamAvatar identity={currentUserIdentity} />
+                        </div>
                       </div>
                     );
                   }
@@ -1647,7 +1684,7 @@ export function StudioGlobalDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border-0 ${
+                          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-0 ${
                             isError
                               ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] gs-status-text-danger"
                               : "bg-[var(--warning-soft,var(--gs-warning-soft))] gs-status-text-warning"
@@ -1759,12 +1796,17 @@ export function StudioGlobalDispatcherChatView({
                           copyText: msg.contentMd,
                         })
                       }
-                      className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      className={`group gs-msg-enter gs-chat-row flex items-start gap-2.5 transition ${highlightClass}`}
                     >
-                      <div className={CHAT_ASSISTANT_AVATAR_CLASS}>
-                        <StudioIcon name="bot" size="sm" />
+                      <div className="mt-0.5 shrink-0">
+                        <ChatStreamAvatar identity={globalBotIdentity} />
                       </div>
-                      <div className={`min-w-0 flex-1 space-y-2 ${msgQuoteStateClass}`}>
+                      <div className={`min-w-0 flex-1 space-y-1.5 ${msgQuoteStateClass}`}>
+                        <ChatSenderHeaderLine
+                          displayName={globalBotIdentity.displayName}
+                          roleTitle={globalBotIdentity.roleTitle}
+                          timestamp={formatTimeShort(msg.createdAt)}
+                        />
                         <MarkdownContent
                           content={msg.contentMd}
                           context={{ surface: "chat", projectId: null }}
@@ -1845,54 +1887,65 @@ export function StudioGlobalDispatcherChatView({
                       : null,
                     "optimistic_user",
                   )}
-                  className="gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end"
+                  className="gs-msg-enter gs-chat-row flex items-start justify-end gap-2.5"
                 >
-                  <div
-                    data-testid="optimistic-user-message"
-                    className={CHAT_USER_BUBBLE_CANVAS_CLASS}
-                  >
-                    {pendingTurn.quotes && pendingTurn.quotes.length > 0 && (
-                      <MessageQuoteList
-                        quotes={pendingTurn.quotes}
-                        onJumpToSource={handleJumpToQuotedSource}
-                      />
-                    )}
-                    {(pendingTurn.targetProjectIds?.length ?? 0) > 0 && (
-                      <div
-                        className={`flex flex-wrap items-center gap-1.5 ${
-                          pendingTurn.text || (pendingTurn.attachments?.length ?? 0) > 0
-                            ? "mb-2"
-                            : ""
-                        }`}
-                      >
-                        {pendingTurn.targetProjectIds!.map((pid) => (
-                          <span
-                            key={pid}
-                            title={`@${projectNameById.get(pid) ?? pid}`}
-                            className="block max-w-[180px] truncate rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]"
-                          >
-                            @{projectNameById.get(pid) ?? pid}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    {(pendingTurn.attachments?.length ?? 0) > 0 && (
-                      <div
-                        className={`flex flex-wrap gap-2 ${pendingTurn.text ? "mb-2" : ""}`}
-                      >
-                        {pendingTurn.attachments!.map((att) => (
-                          <img
-                            key={att.id}
-                            src={resolveMediaUrl(att.url)}
-                            alt={att.name}
-                            className="h-24 w-24 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] object-cover"
-                          />
-                        ))}
-                      </div>
-                    )}
-                    {pendingTurn.text && <div>{pendingTurn.text}</div>}
+                  <div className="gs-chat-inline-stack flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                    <ChatSenderHeaderLine
+                      align="right"
+                      displayName={currentUserIdentity.displayName}
+                      roleTitle={currentUserIdentity.roleTitle}
+                      timestamp={formatTimeShort(pendingTurn.sentAt)}
+                    />
+                    <div
+                      data-testid="optimistic-user-message"
+                      className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} !max-w-full`}
+                    >
+                      {pendingTurn.quotes && pendingTurn.quotes.length > 0 && (
+                        <MessageQuoteList
+                          quotes={pendingTurn.quotes}
+                          onJumpToSource={handleJumpToQuotedSource}
+                        />
+                      )}
+                      {(pendingTurn.targetProjectIds?.length ?? 0) > 0 && (
+                        <div
+                          className={`flex flex-wrap items-center gap-1.5 ${
+                            pendingTurn.text || (pendingTurn.attachments?.length ?? 0) > 0
+                              ? "mb-2"
+                              : ""
+                          }`}
+                        >
+                          {pendingTurn.targetProjectIds!.map((pid) => (
+                            <span
+                              key={pid}
+                              title={`@${projectNameById.get(pid) ?? pid}`}
+                              className="block max-w-[180px] truncate rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]"
+                            >
+                              @{projectNameById.get(pid) ?? pid}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {(pendingTurn.attachments?.length ?? 0) > 0 && (
+                        <div
+                          className={`flex flex-wrap gap-2 ${pendingTurn.text ? "mb-2" : ""}`}
+                        >
+                          {pendingTurn.attachments!.map((att) => (
+                            <img
+                              key={att.id}
+                              src={resolveMediaUrl(att.url)}
+                              alt={att.name}
+                              className="h-24 w-24 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] object-cover"
+                            />
+                          ))}
+                        </div>
+                      )}
+                      {pendingTurn.text && <div>{pendingTurn.text}</div>}
+                    </div>
+                    <MessageReceiptBadge state={pendingTurn.deliveryState} />
                   </div>
-                  <MessageReceiptBadge state={pendingTurn.deliveryState} />
+                  <div className="mt-0.5 shrink-0">
+                    <ChatStreamAvatar identity={currentUserIdentity} />
+                  </div>
                 </div>
               )}
               {shouldShowStatusCard && derivedStatus && (() => {

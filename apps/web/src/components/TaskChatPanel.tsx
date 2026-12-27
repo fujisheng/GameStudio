@@ -6,6 +6,12 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "./chat/ChatSenderIdentity";
 import { StudioIcon } from "./icons";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -86,6 +92,9 @@ export function TaskChatPanel({
   const {
     selectedProjectId,
     producerMemberId,
+    currentMemberId,
+    user,
+    members,
     transcriptDeltasByRun,
     taskVersionById,
     settledRunIds,
@@ -94,6 +103,27 @@ export function TaskChatPanel({
     refreshInbox,
     sendShortcut,
   } = useStudio();
+
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: user ?? null,
+        currentMemberId: currentMemberId ?? producerMemberId ?? null,
+        studioMembers: members ?? [],
+      }),
+    [currentMemberId, members, producerMemberId, user],
+  );
+
+  const agentIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: "bot",
+        displayName: agentLabel || "Agent",
+        defaultRoleTitle: "执行代理",
+        defaultAvatarId: "b02",
+      }),
+    [agentLabel],
+  );
 
   const [trackedTaskId, setTrackedTaskId] = useState(taskId);
   const [threadKind, setThreadKind] =
@@ -778,73 +808,94 @@ export function TaskChatPanel({
           const isReplying = replyingMessageId === msg.id;
           const replyErr = replyErrors[msg.id];
 
+          const senderIdentity = isHuman ? currentUserIdentity : agentIdentity;
+
           return (
             <div
               key={msg.id}
               data-task-message-id={msg.id}
-              className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
+              className={`flex items-start gap-2.5 ${isHuman ? "justify-end" : ""}`}
             >
+              {!isHuman ? (
+                <div className="mt-0.5 shrink-0">
+                  <ChatStreamAvatar identity={senderIdentity} />
+                </div>
+              ) : null}
               <div
-                className={`max-w-[88%] rounded-[14px] px-3.5 py-2 space-y-1.5 ${
-                  isHuman
-                    ? "gs-unified-user-bubble gs-user-bubble rounded-br-[4px]"
-                    : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
+                className={`flex min-w-0 max-w-[calc(100%-46px)] flex-col gap-1 ${
+                  isHuman ? "items-end" : "items-start"
                 }`}
               >
-                <div className="flex items-center justify-between gap-3 text-[11px] gs-text-muted">
-                  <span>
-                    {isHuman ? "制作人" : "Agent"} · {msg.msgType}
-                  </span>
-                  <span className="tabular-nums">
-                    {formatTimeShort(msg.createdAt)}
-                  </span>
-                </div>
-                <MarkdownContent
-                  content={msg.bodyMd}
-                  className="gs-chat-prose-compact"
-                  context={{
-                    surface: "chat",
-                    projectId: selectedProjectId !== "all" ? selectedProjectId : null,
-                  }}
+                <ChatSenderHeaderLine
+                  align={isHuman ? "right" : "left"}
+                  displayName={senderIdentity.displayName}
+                  roleTitle={senderIdentity.roleTitle}
+                  extra={
+                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {msg.msgType}
+                    </span>
+                  }
+                  timestamp={formatTimeShort(msg.createdAt)}
                 />
+                <div
+                  className={`w-full rounded-[14px] px-3.5 py-2 space-y-1.5 ${
+                    isHuman
+                      ? "gs-unified-user-bubble gs-user-bubble rounded-br-[4px]"
+                      : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
+                  }`}
+                >
+                  <MarkdownContent
+                    content={msg.bodyMd}
+                    className="gs-chat-prose-compact"
+                    context={{
+                      surface: "chat",
+                      projectId: selectedProjectId !== "all" ? selectedProjectId : null,
+                    }}
+                  />
 
-                {needsInlineReply && (
-                  <div className="pt-1.5 border-t border-[var(--gs-border)] space-y-1.5">
-                    <div className="flex gap-1.5">
-                      <input
-                        type="text"
-                        aria-label={`回复提问-${msg.id}`}
-                        disabled={isReplying}
-                        value={replyDrafts[msg.id] ?? ""}
-                        onChange={(e) =>
-                          setReplyDrafts((prev) => ({
-                            ...prev,
-                            [msg.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="回复 Agent 提问..."
-                        className="gs-input flex-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
-                      />
-                      <button
-                        type="button"
-                        disabled={isReplying || !(replyDrafts[msg.id] ?? "").trim()}
-                        onClick={() => void handleReplyQuestion(msg.id)}
-                        className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
-                      >
-                        {isReplying ? "回复中..." : "回复"}
-                      </button>
-                    </div>
-                    {replyErr && (
-                      <div
-                        role="alert"
-                        className="gs-callout gs-callout-danger rounded px-2 py-1 text-[11px]"
-                      >
-                        {replyErr}
+                  {needsInlineReply && (
+                    <div className="pt-1.5 border-t border-[var(--gs-border)] space-y-1.5">
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          aria-label={`回复提问-${msg.id}`}
+                          disabled={isReplying}
+                          value={replyDrafts[msg.id] ?? ""}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({
+                              ...prev,
+                              [msg.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="回复 Agent 提问..."
+                          className="gs-input flex-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
+                        />
+                        <button
+                          type="button"
+                          disabled={isReplying || !(replyDrafts[msg.id] ?? "").trim()}
+                          onClick={() => void handleReplyQuestion(msg.id)}
+                          className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          {isReplying ? "回复中..." : "回复"}
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
+                      {replyErr && (
+                        <div
+                          role="alert"
+                          className="gs-callout gs-callout-danger rounded px-2 py-1 text-[11px]"
+                        >
+                          {replyErr}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
+              {isHuman ? (
+                <div className="mt-0.5 shrink-0">
+                  <ChatStreamAvatar identity={senderIdentity} />
+                </div>
+              ) : null}
             </div>
           );
         })}

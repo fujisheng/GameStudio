@@ -23,8 +23,13 @@ import type {
   RightDockPaneRenderContext,
 } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
-import { MemberAvatar } from "../../MemberAvatar";
 import { MarkdownContent } from "../../MarkdownContent";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "../../chat/ChatSenderIdentity";
 import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { EmptyState } from "../../ui/EmptyState";
@@ -120,6 +125,45 @@ export function ThreadRepliesPane({
       }),
     [members, studio?.members, studio?.currentMemberId, studio?.user],
   );
+
+  const memberById = useMemo(
+    () => new Map(members.map((m) => [m.memberId, m])),
+    [members],
+  );
+
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: studio?.user ?? null,
+        currentMemberId: studio?.currentMemberId ?? null,
+        projectMembers: members,
+        studioMembers: studio?.members ?? [],
+      }),
+    [members, studio?.currentMemberId, studio?.members, studio?.user],
+  );
+
+  const resolveOrgMsgIdentity = (msg: OrgMessage) => {
+    const isSelf =
+      Boolean(studio?.currentMemberId && msg.authorMemberId === studio.currentMemberId) ||
+      Boolean(studio?.user?.id && msg.authorUserId === studio.user.id);
+    if (isSelf) return currentUserIdentity;
+    const resolved = resolveMemberDisplay(msg.authorMemberId, memberMap, {
+      preferredName: msg.authorDisplayName,
+      kind: msg.authorKind,
+      fallbackLabel: "系统",
+      currentMemberId: studio?.currentMemberId ?? null,
+    });
+    const raw = msg.authorMemberId ? memberById.get(msg.authorMemberId) : null;
+    return resolveOtherHumanOrBotIdentity({
+      kind: resolved.kind,
+      displayName: raw?.displayName || resolved.displayName,
+      roleTitle: raw?.title,
+      defaultRoleTitle: resolved.isBot ? "AI 伙伴" : null,
+      avatar: raw?.avatar ?? null,
+      avatarId: resolved.avatarId,
+      avatarUrl: resolved.avatarUrl,
+    });
+  };
 
   const mentionMatch = useMemo(() => extractActiveMentionQuery(replyDraft), [replyDraft]);
   const mentionSuggestions = useMemo(
@@ -230,14 +274,7 @@ export function ThreadRepliesPane({
     rootPayload.taskId ?? rootPayload.jobId ?? rootMessage?.workItemId ?? "",
   ).trim();
 
-  const rootAuthor = rootMessage
-    ? resolveMemberDisplay(rootMessage.authorMemberId, memberMap, {
-        preferredName: rootMessage.authorDisplayName,
-        kind: rootMessage.authorKind,
-        fallbackLabel: "系统",
-        currentMemberId: studio?.currentMemberId ?? null,
-      })
-    : null;
+  const rootIdentity = rootMessage ? resolveOrgMsgIdentity(rootMessage) : null;
 
   return (
     <div
@@ -295,59 +332,71 @@ export function ThreadRepliesPane({
       {activeTab === "replies" ? (
         <>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
-            {rootMessage ? (
-              <div className="space-y-1.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  <button
-                    type="button"
-                    disabled={!rootMessage.authorMemberId}
-                    onClick={() =>
-                      openMemberProfile(rootMessage.authorMemberId, rootAuthor?.displayName)
+            {rootMessage && rootIdentity ? (
+              <div className="flex items-start gap-2.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
+                <button
+                  type="button"
+                  disabled={!rootMessage.authorMemberId}
+                  aria-label={`查看 ${rootIdentity.displayName} 资料`}
+                  onClick={() =>
+                    openMemberProfile(rootMessage.authorMemberId, rootIdentity.displayName)
+                  }
+                  className="mt-0.5 shrink-0 rounded-full disabled:cursor-default"
+                >
+                  <ChatStreamAvatar identity={rootIdentity} />
+                </button>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <ChatSenderHeaderLine
+                    displayName={rootIdentity.displayName}
+                    roleTitle={rootIdentity.roleTitle}
+                    timestamp={formatCommTime(rootMessage.createdAt)}
+                    onClickName={
+                      rootMessage.authorMemberId
+                        ? () =>
+                            openMemberProfile(
+                              rootMessage.authorMemberId,
+                              rootIdentity.displayName,
+                            )
+                        : undefined
                     }
-                    className="truncate font-medium text-[var(--foreground)] hover:underline disabled:no-underline"
-                  >
-                    原消息 · {rootAuthor?.displayName ?? "成员"}
-                  </button>
-                  <span className="shrink-0 tabular-nums">
-                    {formatCommTime(rootMessage.createdAt)}
-                  </span>
-                </div>
-                <div className="text-[13px] leading-[18px] text-[var(--foreground,var(--gs-text))]">
-                  <MarkdownContent
-                    content={rootMessage.bodyMd}
-                    context={{ surface: "chat", projectId }}
                   />
-                </div>
-                {rootFilePath ? (
-                  <button
-                    type="button"
-                    data-testid="thread-root-diff-link"
-                    onClick={() => {
-                      if (!rootDiffTaskId && /\.md$/i.test(rootFilePath)) {
+                  <div className="text-[13px] leading-[18px] text-[var(--foreground,var(--gs-text))]">
+                    <MarkdownContent
+                      content={rootMessage.bodyMd}
+                      context={{ surface: "chat", projectId }}
+                    />
+                  </div>
+                  {rootFilePath ? (
+                    <button
+                      type="button"
+                      data-testid="thread-root-diff-link"
+                      onClick={() => {
+                        if (!rootDiffTaskId && /\.md$/i.test(rootFilePath)) {
+                          openPane({
+                            kind: "knowledge_doc",
+                            payload: {
+                              projectId,
+                              path: rootFilePath,
+                              title: rootFilePath.split("/").pop() || rootFilePath,
+                            },
+                          });
+                          return;
+                        }
                         openPane({
-                          kind: "knowledge_doc",
+                          kind: "file_diff",
                           payload: {
                             projectId,
-                            path: rootFilePath,
-                            title: rootFilePath.split("/").pop() || rootFilePath,
+                            taskId: rootDiffTaskId,
+                            filePath: rootFilePath,
                           },
                         });
-                        return;
-                      }
-                      openPane({
-                        kind: "file_diff",
-                        payload: {
-                          projectId,
-                          taskId: rootDiffTaskId,
-                          filePath: rootFilePath,
-                        },
-                      });
-                    }}
-                    className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:underline"
-                  >
-                    <span className="truncate">关联 Diff：{rootFilePath}</span>
-                  </button>
-                ) : null}
+                      }}
+                      className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden rounded-[6px] px-1.5 py-0.5 font-mono text-[11px] text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:underline"
+                    >
+                      <span className="truncate">关联 Diff：{rootFilePath}</span>
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <EmptyState
@@ -367,12 +416,7 @@ export function ThreadRepliesPane({
             ) : (
               <div className="space-y-3">
                 {replies.map((reply) => {
-                  const author = resolveMemberDisplay(reply.authorMemberId, memberMap, {
-                    preferredName: reply.authorDisplayName,
-                    kind: reply.authorKind,
-                    fallbackLabel: "系统",
-                    currentMemberId: studio?.currentMemberId ?? null,
-                  });
+                  const replyIdentity = resolveOrgMsgIdentity(reply);
                   return (
                     <div
                       key={reply.id}
@@ -382,34 +426,29 @@ export function ThreadRepliesPane({
                       <button
                         type="button"
                         disabled={!reply.authorMemberId}
-                        aria-label={`查看 ${author.displayName} 资料`}
-                        onClick={() => openMemberProfile(reply.authorMemberId, author.displayName)}
+                        aria-label={`查看 ${replyIdentity.displayName} 资料`}
+                        onClick={() =>
+                          openMemberProfile(reply.authorMemberId, replyIdentity.displayName)
+                        }
                         className="mt-0.5 shrink-0 rounded-full disabled:cursor-default"
                       >
-                        <MemberAvatar
-                          kind={author.kind}
-                          avatarId={author.avatarId}
-                          avatarUrl={author.avatarUrl}
-                          displayName={author.displayName}
-                          size="sm"
-                        />
+                        <ChatStreamAvatar identity={replyIdentity} />
                       </button>
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 text-[11px] leading-[15px]">
-                          <button
-                            type="button"
-                            disabled={!reply.authorMemberId}
-                            onClick={() =>
-                              openMemberProfile(reply.authorMemberId, author.displayName)
-                            }
-                            className="truncate font-semibold text-[var(--foreground,var(--gs-text-strong))] hover:underline disabled:no-underline"
-                          >
-                            {author.displayName}
-                          </button>
-                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-subtle))] tabular-nums">
-                            {formatCommTime(reply.createdAt)}
-                          </span>
-                        </div>
+                        <ChatSenderHeaderLine
+                          displayName={replyIdentity.displayName}
+                          roleTitle={replyIdentity.roleTitle}
+                          timestamp={formatCommTime(reply.createdAt)}
+                          onClickName={
+                            reply.authorMemberId
+                              ? () =>
+                                  openMemberProfile(
+                                    reply.authorMemberId,
+                                    replyIdentity.displayName,
+                                  )
+                              : undefined
+                          }
+                        />
                         <div className="text-[13px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))]">
                           <MarkdownContent
                             content={reply.bodyMd}

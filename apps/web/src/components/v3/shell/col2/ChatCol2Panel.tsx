@@ -8,12 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  isBotMemberKind,
-  type AvatarToneId,
-  type ProjectOrgMember,
-  type V3AvatarPresetId,
-} from "@gamestudio/protocol";
+import { type ProjectOrgMember } from "@gamestudio/protocol";
 import { api, type WorkerJob } from "../../../../lib/api";
 import {
   createMemberSession,
@@ -25,9 +20,12 @@ import {
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
 import { useOptionalStudio } from "../../../../lib/store";
 import {
+  CHILD_SESSION_PAGE_STEP,
+  buildBotChildSessions,
   buildChatSidebarModel,
   formatRelativeCommTime,
   resolveBotNodeExpanded,
+  sliceVisibleChildSessions,
   type ChatBotTreeNode,
   type ChatFilterMode,
   type ChatSortMode,
@@ -45,11 +43,6 @@ import { ContextualMasterListShell } from "../ContextualMasterListShell";
 import type { ChatCol2PanelProps } from "./types";
 import "../../../../styles/v3/comm.css";
 
-const LazyAvatarPickerModal = lazy(() =>
-  import("../../avatar/AvatarPickerModal").then((mod) => ({
-    default: mod.AvatarPickerModal,
-  })),
-);
 const LazyCreateGroupModal = lazy(() =>
   import("../../comm/CreateGroupModal").then((mod) => ({
     default: mod.CreateGroupModal,
@@ -106,11 +99,25 @@ function BotRowShell({
   onSelectWorker,
   onToggleExpand,
 }: BotRowShellProps) {
+  const [extraHistoryCount, setExtraHistoryCount] = useState(0);
   const timeText = formatRelativeCommTime(node.latestActivityAt);
   const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
   const showUnreadDot = !node.muted && node.unreadCount > 0;
   const hasMoreButton = Boolean(moreButtonProps && node.member);
   const hasHoverActions = hasMoreButton || canExpand;
+
+  const combinedChildren = useMemo(
+    () => buildBotChildSessions(node.sessions, node.workers),
+    [node.sessions, node.workers],
+  );
+  const activeChildId =
+    focusedWorkerJobId && node.workers.some((w) => w.id === focusedWorkerJobId)
+      ? focusedWorkerJobId
+      : selectedThreadId ?? null;
+  const childSlice = useMemo(
+    () => sliceVisibleChildSessions(combinedChildren, extraHistoryCount, activeChildId),
+    [activeChildId, combinedChildren, extraHistoryCount],
+  );
 
   return (
     <div className="space-y-0.5">
@@ -282,53 +289,54 @@ function BotRowShell({
             ) : null}
           </button>
 
-          {node.sessions.map((session) => {
-            const isSessionActive =
-              isMainChatActive && Boolean(selectedThreadId) && selectedThreadId === session.id;
-            const sessionTime = formatRelativeCommTime(session.updatedAt);
-            const hasSessionUnread = !node.muted && (session.unreadCount ?? 0) > 0;
-            const isSessionRunning =
-              session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
-            return (
-              <button
-                key={session.id}
-                type="button"
-                data-testid={`comm-session-row-${session.id}`}
-                data-active={isSessionActive ? "true" : "false"}
-                onClick={() => onSelectSession(session.id)}
-                className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
-                  isSessionActive
-                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                }`}
-              >
-                <StudioIcon name="message" size="xs" className="shrink-0 opacity-75" />
-                <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
-                  {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
-                </span>
-                {hasSessionUnread ? (
-                  <StatusDot
-                    tone="accent"
-                    size={6}
-                    testId={`comm-session-unread-dot-${session.id}`}
-                  />
-                ) : isSessionRunning ? (
-                  <span
-                    aria-label="运行中"
-                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
-                  >
-                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+          {childSlice.visible.map((entry) => {
+            if (entry.kind === "thread") {
+              const session = entry.thread;
+              const isSessionActive =
+                isMainChatActive && Boolean(selectedThreadId) && selectedThreadId === session.id;
+              const sessionTime = formatRelativeCommTime(session.updatedAt);
+              const hasSessionUnread = !node.muted && (session.unreadCount ?? 0) > 0;
+              const isSessionRunning =
+                session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  data-testid={`comm-session-row-${session.id}`}
+                  data-active={isSessionActive ? "true" : "false"}
+                  onClick={() => onSelectSession(session.id)}
+                  className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
+                    isSessionActive
+                      ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
+                      : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  }`}
+                >
+                  <StudioIcon name="message" size="xs" className="shrink-0 opacity-75" />
+                  <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
+                    {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
                   </span>
-                ) : sessionTime ? (
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                    {sessionTime}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-
-          {node.workers.map((worker) => {
+                  {hasSessionUnread ? (
+                    <StatusDot
+                      tone="accent"
+                      size={6}
+                      testId={`comm-session-unread-dot-${session.id}`}
+                    />
+                  ) : isSessionRunning ? (
+                    <span
+                      aria-label="运行中"
+                      className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                    >
+                      <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                    </span>
+                  ) : sessionTime ? (
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                      {sessionTime}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            }
+            const worker = entry.worker;
             const isWorkerActive = focusedWorkerJobId === worker.id;
             const workerTime = formatRelativeCommTime(worker.activityTimestamp);
             return (
@@ -372,6 +380,18 @@ function BotRowShell({
               </button>
             );
           })}
+
+          {childSlice.hasMore ? (
+            <button
+              type="button"
+              data-testid={`comm-children-more-${node.botKey}`}
+              data-hidden-count={childSlice.hiddenCount}
+              onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+              className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <span>查看更多 ({childSlice.hiddenCount})</span>
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -384,7 +404,7 @@ interface BotTreeNodeWithMenuProps extends Omit<BotRowShellProps, "contextTrigge
   member: ProjectOrgMember;
   prefs: CommMemberPrefs;
   onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker: (member: ProjectOrgMember) => void;
+  onOpenAvatarPicker?: (member: ProjectOrgMember) => void;
   onNewSession: (member: ProjectOrgMember) => void;
   onTogglePin: (memberId: string, nextPinned: boolean) => void;
   onToggleMute: (memberId: string, nextMuted: boolean) => void;
@@ -406,7 +426,7 @@ function BotTreeNodeWithMenu({
     member,
     prefs,
     onOpenProfile: (tab) => onOpenProfile(member, tab),
-    onOpenAvatarPicker: () => onOpenAvatarPicker(member),
+    onOpenAvatarPicker: onOpenAvatarPicker ? () => onOpenAvatarPicker(member) : undefined,
     onNewSession: () => onNewSession(member),
     onSendMessage: rest.onSelectBotMain,
     onTogglePin: () => onTogglePin(member.memberId, !prefs.pinned),
@@ -455,9 +475,6 @@ export function ChatCol2Panel({
   const [dispatchJobs, setDispatchJobs] = useState<WorkerJob[]>([]);
   const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
   const [localCreateGroupOpen, setLocalCreateGroupOpen] = useState(false);
-  const [avatarTarget, setAvatarTarget] = useState<ProjectOrgMember | null>(null);
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarError, setAvatarError] = useState<string | null>(null);
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
 
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -656,66 +673,6 @@ export function ChatCol2Panel({
       title: `${member.displayName} · 档案与设置`,
       payload: { projectId, memberId: member.memberId, initialTab },
     });
-  };
-
-  const handleApplyAvatar = async (next: {
-    presetId: V3AvatarPresetId;
-    tone: AvatarToneId;
-  }) => {
-    if (!projectId || !avatarTarget) return;
-    setAvatarBusy(true);
-    setAvatarError(null);
-    const isBot = isBotMemberKind(avatarTarget.kind);
-    try {
-      await api.updateProjectOrgMember(projectId, avatarTarget.memberId, {
-        avatar: {
-          ...(avatarTarget.avatar ?? {}),
-          presetId: next.presetId,
-          avatarId: next.presetId,
-          tone: next.tone,
-          icon: isBot ? "bot" : "user",
-        },
-      });
-      studio?.bumpOrgMembersVersion?.(projectId);
-      setAvatarTarget(null);
-      void loadData();
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "更新头像失败");
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const handleUploadAvatar = async (file: File) => {
-    if (!projectId || !avatarTarget) return;
-    setAvatarBusy(true);
-    setAvatarError(null);
-    try {
-      await api.uploadMemberAvatar(projectId, avatarTarget.memberId, file);
-      studio?.bumpOrgMembersVersion?.(projectId);
-      setAvatarTarget(null);
-      void loadData();
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "上传头像失败");
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const handleResetAvatar = async () => {
-    if (!projectId || !avatarTarget) return;
-    setAvatarBusy(true);
-    setAvatarError(null);
-    try {
-      await api.resetMemberAvatar(projectId, avatarTarget.memberId);
-      studio?.bumpOrgMembersVersion?.(projectId);
-      setAvatarTarget(null);
-      void loadData();
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "重置头像失败");
-    } finally {
-      setAvatarBusy(false);
-    }
   };
 
   const handleOpenWorker = (workerId: string) => {
@@ -1032,7 +989,7 @@ export function ChatCol2Panel({
               if (node.member) {
                 return (
                   <BotTreeNodeWithMenu
-                    key={node.botKey}
+                    key={`${projectId ?? "none"}:${node.botKey}`}
                     node={node}
                     member={node.member}
                     prefs={prefs}
@@ -1048,10 +1005,6 @@ export function ChatCol2Panel({
                     onSelectWorker={handleOpenWorker}
                     onToggleExpand={handleToggle}
                     onOpenProfile={handleOpenMemberProfile}
-                    onOpenAvatarPicker={(member) => {
-                      setAvatarError(null);
-                      setAvatarTarget(member);
-                    }}
                     onNewSession={(member) => void handleCreateMemberSession(member)}
                     onTogglePin={(memberId, nextPinned) =>
                       updateCommMemberPref(memberId, { pinned: nextPinned })
@@ -1066,7 +1019,7 @@ export function ChatCol2Panel({
 
               return (
                 <BotRowShell
-                  key={node.botKey}
+                  key={`${projectId ?? "none"}:${node.botKey}`}
                   node={node}
                   isExpanded={isExpanded}
                   canExpand={canExpand}
@@ -1109,10 +1062,6 @@ export function ChatCol2Panel({
                   updateCommMemberPref(memberId, { expanded: nextExpanded })
                 }
                 onOpenProfile={handleOpenMemberProfile}
-                onOpenAvatarPicker={(member) => {
-                  setAvatarError(null);
-                  setAvatarTarget(member);
-                }}
                 onTogglePin={(memberId, nextPinned) =>
                   updateCommMemberPref(memberId, { pinned: nextPinned })
                 }
@@ -1162,38 +1111,6 @@ export function ChatCol2Panel({
               setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
               openGroup(created.id);
             }}
-          />
-        </Suspense>
-      ) : null}
-
-      {avatarTarget && projectId ? (
-        <Suspense fallback={null}>
-          <LazyAvatarPickerModal
-            open={Boolean(avatarTarget)}
-            subjectKind={isBotMemberKind(avatarTarget.kind) ? "bot" : "human"}
-            subjectName={avatarTarget.displayName}
-            value={{
-              presetId:
-                typeof avatarTarget.avatar?.presetId === "string"
-                  ? avatarTarget.avatar.presetId
-                  : typeof avatarTarget.avatar?.avatarId === "string"
-                    ? avatarTarget.avatar.avatarId
-                    : null,
-              tone:
-                typeof avatarTarget.avatar?.tone === "string"
-                  ? (avatarTarget.avatar.tone as AvatarToneId)
-                  : null,
-              imageUrl:
-                typeof avatarTarget.avatar?.customUrl === "string"
-                  ? avatarTarget.avatar.customUrl
-                  : null,
-            }}
-            busy={avatarBusy}
-            error={avatarError}
-            onChange={(next) => void handleApplyAvatar(next)}
-            onUpload={(file) => void handleUploadAvatar(file)}
-            onReset={() => void handleResetAvatar()}
-            onClose={() => setAvatarTarget(null)}
           />
         </Suspense>
       ) : null}

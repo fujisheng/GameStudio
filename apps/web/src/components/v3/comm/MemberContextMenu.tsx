@@ -1,4 +1,4 @@
-import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
+import { type ProjectOrgMember } from "@gamestudio/protocol";
 import type { CommMemberPrefs } from "../../../lib/v3/workspace-state";
 import { useMenuTrigger, type MenuItem, type MenuTriggerBindings } from "../../ui/Menu";
 
@@ -6,7 +6,8 @@ export interface MemberContextMenuHandlers {
   member: ProjectOrgMember;
   prefs?: CommMemberPrefs;
   onOpenProfile: (tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker: () => void;
+  onOpenSettings?: () => void;
+  onOpenAvatarPicker?: () => void;
   onNewSession: () => void;
   onSendMessage: () => void;
   onTogglePin: () => void;
@@ -16,59 +17,31 @@ export interface MemberContextMenuHandlers {
 
 /**
  * 纯函数：生成成员右键菜单 / 悬停 ⋯ / 移动端长按 ActionSheet 共用的菜单项。
- * 对齐 core-comm-bot-context-menu.svg。
+ * R6 精简：将人设、头像、记忆与模型权限等拆散入口合并为单个「设置」入口，保留下方快捷动作。
  */
 export function buildMemberContextMenuItems({
   member,
   prefs,
   onOpenProfile,
-  onOpenAvatarPicker,
+  onOpenSettings,
   onNewSession,
   onSendMessage,
   onTogglePin,
   onToggleMute,
   onRemove,
 }: MemberContextMenuHandlers): MenuItem[] {
-  const isBot = isBotMemberKind(member.kind);
   const pinned = Boolean(prefs?.pinned);
   const muted = Boolean(prefs?.muted);
 
   const items: MenuItem[] = [
     {
-      id: "profile",
-      label: "设置资料与人设",
-      shortcut: "辅助面板",
-      icon: "user-cog",
-      testId: "member-menu-profile",
-      onSelect: () => onOpenProfile("profile"),
-    },
-    {
-      id: "avatar",
-      label: "更换头像（24 款预设）",
-      icon: "palette",
-      testId: "member-menu-avatar",
-      onSelect: onOpenAvatarPicker,
+      id: "settings",
+      label: "设置",
+      icon: "settings",
+      testId: "member-menu-settings",
+      onSelect: () => (onOpenSettings ? onOpenSettings() : onOpenProfile("profile")),
     },
   ];
-
-  if (isBot) {
-    items.push(
-      {
-        id: "memory",
-        label: "记忆与偏好",
-        icon: "sparkles",
-        testId: "member-menu-memory",
-        onSelect: () => onOpenProfile("memory"),
-      },
-      {
-        id: "config",
-        label: "模型、权限与预算",
-        icon: "sliders",
-        testId: "member-menu-config",
-        onSelect: () => onOpenProfile("config"),
-      },
-    );
-  }
 
   items.push(
     {

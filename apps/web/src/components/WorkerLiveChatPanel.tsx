@@ -15,7 +15,14 @@ import {
 } from "@gamestudio/protocol";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
 import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
+import {
+  ChatSenderHeaderLine,
+  ChatStreamAvatar,
+  resolveCurrentUserChatIdentity,
+  resolveOtherHumanOrBotIdentity,
+} from "./chat/ChatSenderIdentity";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import { useOptionalStudio } from "../lib/store";
 import {
   fromWorkerBlocks,
   useChatOutlineScrollSpy,
@@ -466,6 +473,26 @@ export function WorkerLiveChatPanel({
   modelSwitcher = null,
   onSendWithQuotes,
 }: WorkerLiveChatPanelProps) {
+  const studio = useOptionalStudio();
+  const currentUserIdentity = useMemo(
+    () =>
+      resolveCurrentUserChatIdentity({
+        user: studio?.user ?? null,
+        currentMemberId: studio?.currentMemberId ?? null,
+        studioMembers: studio?.members ?? [],
+      }),
+    [studio?.currentMemberId, studio?.members, studio?.user],
+  );
+  const workerBotIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: "bot",
+        displayName: roleLabel || "执行代理",
+        roleTitle: roleLabel ? "执行代理" : null,
+        defaultAvatarId: "b02",
+      }),
+    [roleLabel],
+  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -1249,22 +1276,29 @@ export function WorkerLiveChatPanel({
                         data-outline-role="user"
                         data-quote-target-id={entry.id}
                         data-quote-target-kind="worker_user"
-                        data-quote-source-label="制作人纠偏"
+                        data-quote-source-label={`${currentUserIdentity.displayName}消息`}
                         data-quote-state={entryQuoteSummary.state}
                         onContextMenu={(e) =>
                           handleEntryContextMenu(e, entry, entry.body)
                         }
-                        className={`group flex flex-col items-end gap-1 transition ${
+                        className={`group flex items-start justify-end gap-2.5 transition ${
                           isEntryHighlighted ? "gs-message-jump-highlight" : ""
                         } ${entryQuoteStateClass}`}
                       >
-                        <div
-                          className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
-                            isCanvas
-                              ? "gs-chat-prose max-w-[86%] sm:max-w-[78%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
-                              : "gs-chat-prose-compact max-w-[88%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
-                          }`}
-                        >
+                        <div className="flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
+                          <ChatSenderHeaderLine
+                            align="right"
+                            displayName={currentUserIdentity.displayName}
+                            roleTitle={currentUserIdentity.roleTitle}
+                            timestamp={formatEntryClock(entry.createdAt) || undefined}
+                          />
+                          <div
+                            className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
+                              isCanvas
+                                ? "gs-chat-prose max-w-full rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                                : "gs-chat-prose-compact max-w-full rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                            }`}
+                          >
                           {entry.quotes && entry.quotes.length > 0 && (
                             <MessageQuoteList
                               quotes={entry.quotes}
@@ -1356,14 +1390,9 @@ export function WorkerLiveChatPanel({
                               {delivery.label}
                             </span>
                           )}
-                          {formatEntryClock(entry.createdAt) && (
-                            <span className="gs-text-muted">
-                              {formatEntryClock(entry.createdAt)}
-                            </span>
-                          )}
                         </div>
                         {inlineQuoteTarget?.targetId === entry.id && (
-                          <div className="w-full max-w-[88%]">
+                          <div className="w-full">
                             <ChatInlineQuoteComposer
                               quote={inlineQuoteTarget}
                               sessionKind="worker"
@@ -1377,6 +1406,10 @@ export function WorkerLiveChatPanel({
                             />
                           </div>
                         )}
+                        </div>
+                        <div className="mt-0.5 shrink-0">
+                          <ChatStreamAvatar identity={currentUserIdentity} />
+                        </div>
                       </div>
                     );
                   }
@@ -1884,61 +1917,74 @@ export function WorkerLiveChatPanel({
                           ? `${roleLabel} Worker · ${entryClock}`
                           : undefined
                       }
-                      className={`group space-y-1.5 transition ${
+                      className={`group flex items-start gap-2.5 transition ${
                         isEntryHighlighted ? "gs-message-jump-highlight" : ""
                       } ${entryQuoteStateClass}`}
                     >
-                      {entry.streaming && !isTerminalJob && (
-                        <div className="flex items-center gap-2 text-[12px] gs-text-muted">
-                          <span className="inline-flex items-center gap-1.5 text-[var(--gs-text-secondary)]">
-                            <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
-                            <span>实时输出中</span>
-                          </span>
-                        </div>
-                      )}
-                      <div>
-                        <MarkdownContent
-                          content={normalizeWorkerProseMarkdown(entry.body)}
-                          context={{ surface: "chat", projectId }}
-                          className={
-                            isCanvas
-                              ? "gs-worker-prose"
-                              : "gs-chat-prose-compact gs-worker-prose"
+                      <div className="mt-0.5 shrink-0">
+                        <ChatStreamAvatar
+                          identity={workerBotIdentity}
+                          status={entry.streaming && !isTerminalJob ? "running" : "idle"}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <ChatSenderHeaderLine
+                          displayName={workerBotIdentity.displayName}
+                          roleTitle={workerBotIdentity.roleTitle}
+                          timestamp={entryClock || undefined}
+                          extra={
+                            entry.streaming && !isTerminalJob ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)]">
+                                <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+                                <span>实时输出中</span>
+                              </span>
+                            ) : null
                           }
                         />
-                      </div>
-                      <div className="flex items-center justify-end gap-1.5">
-                        <QuoteSourceBadge
-                          targetId={entry.id}
-                          summary={entryQuoteSummary}
-                          onJumpToReference={() => {
-                            if (entryQuoteSummary.state === "draft") {
-                              inputRef.current?.focus();
-                            } else if (
-                              entryQuoteSummary.referencingMessageIds.length > 0
-                            ) {
-                              jumpToWorkerTarget(
-                                entryQuoteSummary.referencingMessageIds[
-                                  entryQuoteSummary.referencingMessageIds.length - 1
-                                ]!,
-                              );
+                        <div>
+                          <MarkdownContent
+                            content={normalizeWorkerProseMarkdown(entry.body)}
+                            context={{ surface: "chat", projectId }}
+                            className={
+                              isCanvas
+                                ? "gs-worker-prose"
+                                : "gs-chat-prose-compact gs-worker-prose"
                             }
-                          }}
-                        />
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <QuoteSourceBadge
+                            targetId={entry.id}
+                            summary={entryQuoteSummary}
+                            onJumpToReference={() => {
+                              if (entryQuoteSummary.state === "draft") {
+                                inputRef.current?.focus();
+                              } else if (
+                                entryQuoteSummary.referencingMessageIds.length > 0
+                              ) {
+                                jumpToWorkerTarget(
+                                  entryQuoteSummary.referencingMessageIds[
+                                    entryQuoteSummary.referencingMessageIds.length - 1
+                                  ]!,
+                                );
+                              }
+                            }}
+                          />
+                        </div>
+                        {inlineQuoteTarget?.targetId === entry.id && (
+                          <ChatInlineQuoteComposer
+                            quote={inlineQuoteTarget}
+                            sessionKind="worker"
+                            submitting={sending}
+                            onStageToComposer={(q) => {
+                              handleStageQuote(q);
+                              setInlineQuoteTarget(null);
+                            }}
+                            onSendImmediately={handleSendInlineQuote}
+                            onCancel={() => setInlineQuoteTarget(null)}
+                          />
+                        )}
                       </div>
-                      {inlineQuoteTarget?.targetId === entry.id && (
-                        <ChatInlineQuoteComposer
-                          quote={inlineQuoteTarget}
-                          sessionKind="worker"
-                          submitting={sending}
-                          onStageToComposer={(q) => {
-                            handleStageQuote(q);
-                            setInlineQuoteTarget(null);
-                          }}
-                          onSendImmediately={handleSendInlineQuote}
-                          onCancel={() => setInlineQuoteTarget(null)}
-                        />
-                      )}
                     </div>
                   );
                 })

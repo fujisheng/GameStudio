@@ -627,6 +627,171 @@ export interface ResolveBotNodeExpandedOptions {
   hasExpandableChildren?: boolean;
 }
 
+export const CHILD_SESSION_INITIAL_LIMIT = 3;
+export const CHILD_SESSION_PAGE_STEP = 5;
+
+export const ACTIVE_CHILD_SESSION_STATUSES: ReadonlySet<string> = new Set([
+  "active",
+  "working",
+  "running",
+  "queued",
+  "starting",
+  "in_progress",
+  "needs_input",
+  "ready_to_merge",
+  "merging",
+  "merge_blocked",
+]);
+
+export interface ChildSessionLike {
+  id: string;
+  isActive?: boolean | null;
+  isRunning?: boolean | null;
+  status?: string | null;
+  activeTurnStatus?: string | null;
+  timestamp?: number | null;
+  activityTimestamp?: number | null;
+  updatedAt?: number | null;
+  finishedAt?: number | null;
+  createdAt?: number | null;
+}
+
+export function isChildSessionActive(item: ChildSessionLike): boolean {
+  if (typeof item.isActive === "boolean") return item.isActive;
+  if (typeof item.isRunning === "boolean") return item.isRunning;
+  if (item.activeTurnStatus && ACTIVE_CHILD_SESSION_STATUSES.has(item.activeTurnStatus)) {
+    return true;
+  }
+  if (item.status && ACTIVE_CHILD_SESSION_STATUSES.has(item.status)) {
+    return true;
+  }
+  return false;
+}
+
+export function getChildSessionTimestamp(item: ChildSessionLike): number {
+  const candidates = [
+    item.timestamp,
+    item.activityTimestamp,
+    item.finishedAt,
+    item.updatedAt,
+    item.createdAt,
+  ];
+  for (const val of candidates) {
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+  }
+  return 0;
+}
+
+export interface VisibleChildSessionsSlice<T extends ChildSessionLike> {
+  visible: T[];
+  activeCount: number;
+  visibleHistoryCount: number;
+  totalHistoryCount: number;
+  hiddenCount: number;
+  hasMore: boolean;
+  nextIncrement: number;
+}
+
+/**
+ * 子会话列表渐进展开规则（R6 Track 3）：
+ * 1. 活动中的子会话全部完整展示；
+ * 2. 若活动子会话数 < 3，以最近历史按时间倒序补足至总计最多 3 条；若 >= 3 则历史暂折叠；
+ * 3. 剩余历史每次点击「查看更多」递增 +5 条；
+ * 4. 若 activeSessionId 指向更早的历史子会话，自动保持该条可见且不重复渲染。
+ */
+export function sliceVisibleChildSessions<T extends ChildSessionLike>(
+  sessions: ReadonlyArray<T>,
+  extraHistoryCount = 0,
+  activeSessionId?: string | null,
+): VisibleChildSessionsSlice<T> {
+  const indexed = sessions.map((item, index) => ({
+    item,
+    index,
+    active: isChildSessionActive(item),
+    ts: getChildSessionTimestamp(item),
+  }));
+
+  const sortByRecency = (
+    a: { ts: number; index: number },
+    b: { ts: number; index: number },
+  ) => (b.ts !== a.ts ? b.ts - a.ts : a.index - b.index);
+
+  const activeItems = indexed.filter((e) => e.active).sort(sortByRecency).map((e) => e.item);
+  const historyItems = indexed.filter((e) => !e.active).sort(sortByRecency).map((e) => e.item);
+
+  const baseHistoryQuota =
+    activeItems.length < CHILD_SESSION_INITIAL_LIMIT
+      ? CHILD_SESSION_INITIAL_LIMIT - activeItems.length
+      : 0;
+  const safeExtra =
+    Number.isFinite(extraHistoryCount) && extraHistoryCount > 0
+      ? Math.floor(extraHistoryCount)
+      : 0;
+  const historyLimit = Math.min(historyItems.length, baseHistoryQuota + safeExtra);
+  const visibleHistory = historyItems.slice(0, historyLimit);
+
+  if (activeSessionId) {
+    const selectedIdx = historyItems.findIndex((item) => item.id === activeSessionId);
+    if (selectedIdx >= historyLimit) {
+      visibleHistory.push(historyItems[selectedIdx]!);
+    }
+  }
+
+  const visible = [...activeItems, ...visibleHistory];
+  const hiddenCount = Math.max(0, historyItems.length - visibleHistory.length);
+  return {
+    visible,
+    activeCount: activeItems.length,
+    visibleHistoryCount: visibleHistory.length,
+    totalHistoryCount: historyItems.length,
+    hiddenCount,
+    hasMore: hiddenCount > 0,
+    nextIncrement: Math.min(CHILD_SESSION_PAGE_STEP, hiddenCount),
+  };
+}
+
+export type BotChildSessionEntry =
+  | {
+      kind: "thread";
+      id: string;
+      isActive: boolean;
+      timestamp: number;
+      thread: OrgThreadV3;
+    }
+  | {
+      kind: "worker";
+      id: string;
+      isActive: boolean;
+      timestamp: number;
+      worker: BotChildWorkerItem;
+    };
+
+export function buildBotChildSessions(
+  sessions: ReadonlyArray<OrgThreadV3>,
+  workers: ReadonlyArray<BotChildWorkerItem>,
+): BotChildSessionEntry[] {
+  const entries: BotChildSessionEntry[] = [];
+  for (const thread of sessions) {
+    entries.push({
+      kind: "thread",
+      id: thread.id,
+      isActive: isRunningThreadStatus(thread.activeTurnStatus),
+      timestamp: thread.updatedAt ?? thread.createdAt ?? 0,
+      thread,
+    });
+  }
+  for (const worker of workers) {
+    entries.push({
+      kind: "worker",
+      id: worker.id,
+      isActive: worker.isRunning,
+      timestamp: worker.activityTimestamp ?? 0,
+      worker,
+    });
+  }
+  return entries;
+}
+
 export function resolveBotNodeExpanded({
   explicitExpanded,
   isActiveBot,
