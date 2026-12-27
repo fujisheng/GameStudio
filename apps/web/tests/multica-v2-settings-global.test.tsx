@@ -452,7 +452,7 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     // Zero cold-start RightDock popup
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Clicking 「进入沟通」 on card B enters comm without bubbling to board
+    // Clicking 「进入沟通」 on card B stays in All Projects scope and opens project supervisor chat inline
     const overviewAfterReturn = await screen.findByTestId("global-overview-view");
     const cardB = await within(overviewAfterReturn).findByTestId(
       `project-pulse-card-${PROJECT_B.id}`,
@@ -460,31 +460,32 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     fireEvent.click(within(cardB).getByRole("button", { name: "进入沟通" }));
     await waitFor(() => {
       const trigger = screen.getByTestId("project-switcher-trigger");
-      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("深渊棋局"));
-      expect(trigger).toHaveAttribute("title", expect.stringContaining("深渊棋局"));
-      expect(trigger.querySelector("[data-initial]")).toHaveAttribute("data-initial", "深");
+      expect(trigger).toHaveAttribute("data-scope", "all");
+      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("全部项目"));
+      expect(trigger).toHaveAttribute("title", expect.stringContaining("全部项目"));
+      expect(screen.getByTestId("supervisor-report-view")).toBeInTheDocument();
     });
 
-    // Expanding Col 1 (52px -> 180px) reveals full project name text inside trigger
+    // Expanding Col 1 (52px -> 180px) reveals full scope label text inside trigger
     fireEvent.click(screen.getByTestId("rail-expand-toggle"));
     await waitFor(() => {
       expect(screen.getByTestId("primary-icon-rail")).toHaveAttribute("data-col1-mode", "expanded");
-      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("深渊棋局");
+      expect(screen.getByTestId("project-switcher-trigger")).toHaveTextContent("全部项目");
     });
     fireEvent.click(screen.getByTestId("rail-expand-toggle"));
 
-    // Return to global overview, click pulse card body -> sync-switches switcher and enters board
-    fireEvent.click(screen.getByTestId("project-switcher-trigger"));
-    fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
+    // Return to global overview, click pulse card body -> stays in All Projects scope and opens cross-project board inline
     fireEvent.click(screen.getByTestId("project-view-tab-board"));
+    fireEvent.click(await screen.findByTestId("col2-studio-tool-overview"));
     const cardA = await screen.findByTestId(`project-pulse-card-${PROJECT_A.id}`);
     fireEvent.click(cardA);
     await waitFor(() => {
       const trigger = screen.getByTestId("project-switcher-trigger");
-      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("星际幸存者"));
-      expect(trigger).toHaveAttribute("title", expect.stringContaining("星际幸存者"));
-      expect(trigger.querySelector("[data-initial]")).toHaveAttribute("data-initial", "星");
+      expect(trigger).toHaveAttribute("data-scope", "all");
+      expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("全部项目"));
+      expect(trigger).toHaveAttribute("title", expect.stringContaining("全部项目"));
       expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
+      expect(screen.getByTestId("v3-project-board-home")).toHaveAttribute("data-board-scope", "all");
     });
   });
 

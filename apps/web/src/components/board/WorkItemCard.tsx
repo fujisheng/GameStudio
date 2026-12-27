@@ -23,6 +23,7 @@ import "../../styles/work-detail-v5.css";
 
 export interface WorkItemCardProps {
   item: WorkItem;
+  projectName?: string;
   linkedJobs?: WorkerJob[];
   currentMemberId?: string | null;
   searchQuery?: string;
@@ -216,6 +217,7 @@ const STAGE_MENU_OPTIONS: ReadonlyArray<{
 
 export function WorkItemCard({
   item,
+  projectName,
   linkedJobs = [],
   currentMemberId,
   searchQuery,
@@ -457,6 +459,23 @@ export function WorkItemCard({
           <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
             {formatWorkItemKey(item)}
           </span>
+          {projectName ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              >
+                ·
+              </span>
+              <span
+                data-testid="work-item-project-badge"
+                title={projectName}
+                className="max-w-[96px] shrink-0 truncate text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                {projectName}
+              </span>
+            </>
+          ) : null}
           {semanticText ? (
             <>
               <span

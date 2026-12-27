@@ -52,6 +52,7 @@ import {
   type WorkDetailSubTab,
 } from "../../../lib/v3/work-col2-store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { setGlobalPreviewProjectId } from "../../../lib/v3/workspace-scope";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
 import { MemberMicroBadge, PriorityMicroText } from "../../board/WorkItemCard";
 import type { ExplorePlanExpandedTicketSummary } from "../../ExplorePlanPanel";
@@ -1617,6 +1618,9 @@ export function WorkItemDetailCanvas({
   const handleOpenPreview = () => {
     const href = buildGamePreviewHref(project.id);
     if (!rightDockActions?.openExternalLink?.(href, "report")) {
+      if (v3?.isAllProjectsScope) {
+        setGlobalPreviewProjectId(project.id);
+      }
       studio?.openProjectView?.(project.id, "preview");
     }
   };
@@ -1653,6 +1657,23 @@ export function WorkItemDetailCanvas({
             size={7}
             pulse={derivedLifecycle?.stage === "executing" && derivedLifecycle.exception === "none"}
           />
+          {v3?.isAllProjectsScope ? (
+            <>
+              <span
+                data-testid="work-detail-project-context"
+                title={project.name}
+                className="hidden sm:inline max-w-[120px] shrink-0 truncate text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                {project.name}
+              </span>
+              <span
+                aria-hidden="true"
+                className="hidden sm:inline shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              >
+                /
+              </span>
+            </>
+          ) : null}
           <span
             className={`${
               !hideBackToBoard ? "hidden sm:inline " : ""

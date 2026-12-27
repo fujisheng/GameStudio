@@ -9,6 +9,14 @@ import { useOptionalRightDockActions } from "../../../../lib/right-dock";
 import { useOptionalStudio } from "../../../../lib/store";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
+import { useScopedWorkItems } from "../../../../lib/v3/use-scoped-work-items";
+import {
+  setGlobalTaskTarget,
+  setGlobalTasksProjectFilter,
+  setGlobalTasksSearchQuery,
+  useAllProjectsInlineState,
+  type WorkspaceScope,
+} from "../../../../lib/v3/workspace-scope";
 import {
   clearAllBoardFilters,
   requestBoardCreateWorkItem,
@@ -98,15 +106,28 @@ function getPriorityMeta(priority?: string | null): { label: string; className: 
  * - Slot 4: 4 lifecycle groups (进行中 / 验收中 / 待办 / 折叠已完成) +
  *   bottom collapsible 未关联任务报告 (with [汇总]) & 方案草案 (ExplorePlan).
  */
-export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
+export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const rightDockActions = useOptionalRightDockActions();
-  const safeProjectId = projectId ?? "";
+  const inlineState = useAllProjectsInlineState();
+  const effectiveScope: WorkspaceScope =
+    scope ?? (v3?.isAllProjectsScope ? { kind: "all" } : { kind: "project", projectId: projectId ?? "" });
+  const isAllScope = effectiveScope.kind === "all";
+  const safeProjectId = isAllScope ? "" : (projectId ?? "");
+  const projects = studio?.projects ?? [];
   const overview = useProjectOverviewData(safeProjectId, { includeSecondary: false });
+  const scopedData = useScopedWorkItems(effectiveScope, projects, {
+    enabled: isAllScope,
+    includeDispatch: true,
+    includeMembers: true,
+  });
   const filterState = useBoardFilterState(safeProjectId);
   const workCol2State = useWorkCol2State(safeProjectId);
 
+  const [globalStatusFilter, setGlobalStatusFilter] = useState<WorkCol2StatusFilter>("all");
+  const [globalSortBy, setGlobalSortBy] = useState<WorkCol2SortKey>("updated");
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [doneGroupOpen, setDoneGroupOpen] = useState(false);
@@ -116,6 +137,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const [unlinkedReports, setUnlinkedReports] = useState<TaskReportRecord[]>([]);
   const [draftPlans, setDraftPlans] = useState<ExplorePlan[]>([]);
 
+  const projectBtnRef = useRef<HTMLButtonElement | null>(null);
   const statusBtnRef = useRef<HTMLButtonElement | null>(null);
   const sortBtnRef = useRef<HTMLButtonElement | null>(null);
   const lastAutoExpandedRef = useRef<string>("");
@@ -172,11 +194,11 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     };
   }, [dispatchVersion, safeProjectId, workItemsVersion]);
 
-  const activeWorkItems = useMemo(
-    () => (overview.workItems ?? []).filter((item) => item.archivedAt == null),
-    [overview.workItems],
-  );
-  const jobs = overview.dispatchState?.jobs ?? [];
+  const activeWorkItems = useMemo(() => {
+    const raw = isAllScope ? scopedData.allWorkItems : (overview.workItems ?? []);
+    return raw.filter((item) => item.archivedAt == null);
+  }, [isAllScope, overview.workItems, scopedData.allWorkItems]);
+  const jobs = isAllScope ? scopedData.allJobs : (overview.dispatchState?.jobs ?? []);
 
   const linkedJobsByItemId = useMemo(() => {
     const map = new Map<string, typeof jobs>();
@@ -193,7 +215,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     () =>
       buildMemberDisplayMap(
         [
-          ...(overview.members ?? []),
+          ...(isAllScope ? scopedData.allMembers : (overview.members ?? [])),
           ...(studio?.members ?? []),
           ...activeWorkItems.flatMap((wi) => [wi.owner, wi.assignee]),
         ],
@@ -203,7 +225,15 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
           currentUser: studio?.user ?? null,
         },
       ),
-    [activeWorkItems, overview.members, studio?.currentMemberId, studio?.members, studio?.user],
+    [
+      activeWorkItems,
+      isAllScope,
+      overview.members,
+      scopedData.allMembers,
+      studio?.currentMemberId,
+      studio?.members,
+      studio?.user,
+    ],
   );
 
   const resolveAssigneeShortName = (item: WorkItem): string => {
@@ -219,8 +249,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     return item.assignee?.displayName?.trim() || "未指派";
   };
 
-  const sortBy = workCol2State.sortBy;
-  const statusFilter = workCol2State.statusFilter;
+  const sortBy = isAllScope ? globalSortBy : workCol2State.sortBy;
+  const statusFilter = isAllScope ? globalStatusFilter : workCol2State.statusFilter;
+  const effectiveSearchQuery = isAllScope ? inlineState.tasksSearchQuery : filterState.searchQuery;
+  const activeProjectFilter = isAllScope ? inlineState.tasksProjectFilter : "all";
 
   const statusFilterLabels: Record<WorkCol2StatusFilter, string> = {
     active: "全部进行中",
@@ -235,13 +267,17 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
 
   const filteredWorkItems = useMemo(() => {
     if (statusFilter === "unlinked_reports") return [] as WorkItem[];
-    const q = filterState.searchQuery.trim().toLowerCase();
+    const q = effectiveSearchQuery.trim().toLowerCase();
     const curMemberId = studio?.currentMemberId ?? null;
     const filtered = activeWorkItems.filter((item) => {
+      if (isAllScope && activeProjectFilter !== "all" && item.projectId !== activeProjectFilter) {
+        return false;
+      }
       const derived = deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id));
       if (q) {
         const assigneeText = resolveAssigneeShortName(item);
-        const hay = `${item.title} #${item.number ?? ""} WI-${item.number ?? ""} ${assigneeText} ${item.phaseName ?? ""}`.toLowerCase();
+        const projName = scopedData.projectNameById.get(item.projectId) ?? "";
+        const hay = `${item.title} #${item.number ?? ""} WI-${item.number ?? ""} ${assigneeText} ${item.phaseName ?? ""} ${projName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (statusFilter === "active" && derived.stage === "completed") {
@@ -268,46 +304,48 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         return false;
       }
 
-      // Sync shared Col 3 BoardFilterPopover criteria
-      if (
-        filterState.lifecycleFilter === "active" &&
-        derived.stage === "completed"
-      ) {
-        return false;
-      }
-      if (
-        filterState.lifecycleFilter === "stale" &&
-        !item.healthFlags?.includes("overdue")
-      ) {
-        return false;
-      }
-      if (filterState.stageFilter !== "all" && derived.stage !== filterState.stageFilter) {
-        return false;
-      }
-      if (filterState.priorityFilter !== "all" && item.priority !== filterState.priorityFilter) {
-        return false;
-      }
-      if (
-        filterState.phaseFilter !== "all" &&
-        (item.phaseName?.trim() || "未分阶段") !== filterState.phaseFilter
-      ) {
-        return false;
-      }
-      if (filterState.milestoneOnly && !item.isMilestone) {
-        return false;
-      }
-      if (filterState.memberFilter === "mine" && curMemberId) {
-        if (item.assigneeMemberId !== curMemberId && item.ownerMemberId !== curMemberId) {
-          return false;
-        }
-      } else if (filterState.memberFilter === "unclaimed") {
-        if (item.assigneeMemberId !== null) return false;
-      } else if (filterState.memberFilter !== "all") {
+      // Sync shared Col 3 BoardFilterPopover criteria (single-project mode)
+      if (!isAllScope) {
         if (
-          item.assigneeMemberId !== filterState.memberFilter &&
-          item.ownerMemberId !== filterState.memberFilter
+          filterState.lifecycleFilter === "active" &&
+          derived.stage === "completed"
         ) {
           return false;
+        }
+        if (
+          filterState.lifecycleFilter === "stale" &&
+          !item.healthFlags?.includes("overdue")
+        ) {
+          return false;
+        }
+        if (filterState.stageFilter !== "all" && derived.stage !== filterState.stageFilter) {
+          return false;
+        }
+        if (filterState.priorityFilter !== "all" && item.priority !== filterState.priorityFilter) {
+          return false;
+        }
+        if (
+          filterState.phaseFilter !== "all" &&
+          (item.phaseName?.trim() || "未分阶段") !== filterState.phaseFilter
+        ) {
+          return false;
+        }
+        if (filterState.milestoneOnly && !item.isMilestone) {
+          return false;
+        }
+        if (filterState.memberFilter === "mine" && curMemberId) {
+          if (item.assigneeMemberId !== curMemberId && item.ownerMemberId !== curMemberId) {
+            return false;
+          }
+        } else if (filterState.memberFilter === "unclaimed") {
+          if (item.assigneeMemberId !== null) return false;
+        } else if (filterState.memberFilter !== "all") {
+          if (
+            item.assigneeMemberId !== filterState.memberFilter &&
+            item.ownerMemberId !== filterState.memberFilter
+          ) {
+            return false;
+          }
         }
       }
       return true;
@@ -325,16 +363,19 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     });
   }, [
+    activeProjectFilter,
     activeWorkItems,
+    effectiveSearchQuery,
     filterState.lifecycleFilter,
     filterState.memberFilter,
     filterState.milestoneOnly,
     filterState.phaseFilter,
     filterState.priorityFilter,
-    filterState.searchQuery,
     filterState.stageFilter,
+    isAllScope,
     linkedJobsByItemId,
     memberMap,
+    scopedData.projectNameById,
     sortBy,
     statusFilter,
     studio?.currentMemberId,
@@ -369,9 +410,10 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
         candidateParentId = item.milestoneId;
       }
       if (!candidateParentId) continue;
-      // Guard against 2-node cycles
+      // Guard against 2-node cycles and cross-project mismatches
       const parentItem = activeItemById.get(candidateParentId);
-      if (parentItem?.parentItemId === item.id) continue;
+      if (!parentItem || parentItem.projectId !== item.projectId) continue;
+      if (parentItem.parentItemId === item.id) continue;
       parentMap.set(item.id, candidateParentId);
       const list = childrenMap.get(candidateParentId) ?? [];
       list.push(item);
@@ -462,7 +504,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const selectedWorkItemId =
     selectedStandaloneReportId || standaloneWorkView
       ? null
-      : (v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null);
+      : isAllScope
+        ? (inlineState.taskTarget?.itemId ?? null)
+        : (v3?.selectedWorkItemId ?? workCol2State.selectedItemId ?? null);
 
   // Auto-expand 方案草案 once when a creative plan becomes active (respects manual collapse afterward)
   useEffect(() => {
@@ -490,16 +534,18 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   }, [resolvedParentById, selectedWorkItemId]);
 
   const statusMenuItems: MenuItem[] = (
-    [
-      "active",
-      "all",
-      "backlog",
-      "executing",
-      "reviewing",
-      "exception",
-      "completed",
-      "unlinked_reports",
-    ] as const
+    isAllScope
+      ? (["all", "active", "backlog", "executing", "reviewing", "exception", "completed"] as const)
+      : ([
+          "active",
+          "all",
+          "backlog",
+          "executing",
+          "reviewing",
+          "exception",
+          "completed",
+          "unlinked_reports",
+        ] as const)
   ).map((key) => ({
     id: key,
     label: statusFilterLabels[key],
@@ -507,6 +553,11 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     dividerBefore: key === "unlinked_reports",
     testId: `col2-work-status-opt-${key}`,
     onSelect: () => {
+      if (isAllScope) {
+        setGlobalStatusFilter(key);
+        if (key === "completed" || key === "all") setDoneGroupOpen(true);
+        return;
+      }
       if (!safeProjectId) return;
       setWorkCol2StatusFilter(safeProjectId, key);
       if (key === "completed" || key === "all") setDoneGroupOpen(true);
@@ -514,13 +565,45 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     },
   }));
 
+  const projectMenuItems: MenuItem[] = [
+    {
+      id: "all",
+      label: "全部项目",
+      checked: activeProjectFilter === "all",
+      testId: "col2-global-tasks-project-opt-all",
+      onSelect: () => {
+        setGlobalTasksProjectFilter("all");
+        setProjectMenuOpen(false);
+      },
+    },
+    ...projects.map((p) => ({
+      id: p.id,
+      label: p.name,
+      checked: activeProjectFilter === p.id,
+      testId: `col2-global-tasks-project-opt-${p.id}`,
+      onSelect: () => {
+        setGlobalTasksProjectFilter(p.id);
+        setProjectMenuOpen(false);
+      },
+    })),
+  ];
+
+  const activeProjectFilterLabel =
+    activeProjectFilter === "all"
+      ? "全部项目"
+      : (scopedData.projectNameById.get(activeProjectFilter) ?? "项目");
+
   const sortMenuItems: MenuItem[] = (["updated", "priority", "due"] as const).map((key) => ({
     id: key,
     label: SORT_LABELS[key],
     checked: sortBy === key,
     testId: `col2-work-sort-opt-${key}`,
     onSelect: () => {
-      if (safeProjectId) setWorkCol2SortBy(safeProjectId, key);
+      if (isAllScope) {
+        setGlobalSortBy(key);
+      } else if (safeProjectId) {
+        setWorkCol2SortBy(safeProjectId, key);
+      }
     },
   }));
 
@@ -528,12 +611,42 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     itemId: string,
     openInDock = false,
     subTab?: WorkDetailSubTab,
+    itemProjectId?: string,
   ) => {
+    const resolvedPid =
+      itemProjectId ||
+      activeItemById.get(itemId)?.projectId ||
+      safeProjectId;
     if (openInDock) {
       rightDockActions?.openRightDockPane({
         kind: "work_item",
-        payload: { projectId: safeProjectId, itemId },
+        payload: { projectId: resolvedPid, itemId },
       });
+      return;
+    }
+    if (isAllScope) {
+      v3?.setSelectedStandaloneReportId?.(null);
+      v3?.setStandaloneWorkView?.(null);
+      v3?.setSelectedWorkItemId(itemId);
+      setGlobalTaskTarget({
+        projectId: resolvedPid,
+        itemId,
+        subTab: subTab ?? undefined,
+      });
+      if (resolvedPid) {
+        setWorkCol2SelectedItemId(resolvedPid, itemId);
+        if (subTab) {
+          setWorkDetailSubTab(resolvedPid, itemId, subTab);
+          v3?.setSelectedWorkDetailSubTab?.(subTab);
+        }
+      }
+      if (v3?.activeDomain === "board" && v3?.enterProjectTasks && resolvedPid) {
+        v3.enterProjectTasks(resolvedPid, {
+          navigationMode: "peer",
+          itemId,
+          subTab: subTab ?? null,
+        });
+      }
       return;
     }
     if (v3?.activeDomain === "board" && v3?.enterProjectTasks && safeProjectId) {
@@ -585,16 +698,23 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
   const hasAnyContent =
     visibleGroups.length > 0 || showUnlinkedSection || showDraftPlansSection;
 
-  const hasActiveSearchOrFilters =
-    Boolean(filterState.searchQuery.trim()) ||
-    filterState.lifecycleFilter !== "all" ||
-    filterState.stageFilter !== "all" ||
-    filterState.priorityFilter !== "all" ||
-    filterState.phaseFilter !== "all" ||
-    filterState.memberFilter !== "all" ||
-    filterState.milestoneOnly;
+  const hasActiveSearchOrFilters = isAllScope
+    ? Boolean(effectiveSearchQuery.trim()) || activeProjectFilter !== "all" || statusFilter !== "all"
+    : Boolean(filterState.searchQuery.trim()) ||
+      filterState.lifecycleFilter !== "all" ||
+      filterState.stageFilter !== "all" ||
+      filterState.priorityFilter !== "all" ||
+      filterState.phaseFilter !== "all" ||
+      filterState.memberFilter !== "all" ||
+      filterState.milestoneOnly;
 
   const handleResetEmptyFilters = () => {
+    if (isAllScope) {
+      setGlobalTasksSearchQuery("");
+      setGlobalTasksProjectFilter("all");
+      setGlobalStatusFilter("all");
+      return;
+    }
     if (!safeProjectId) return;
     setBoardSearchQuery(safeProjectId, "");
     clearAllBoardFilters(safeProjectId);
@@ -611,20 +731,32 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
     );
   };
 
+  const createTargetProjectId = isAllScope
+    ? (activeProjectFilter !== "all" ? activeProjectFilter : (projects[0]?.id ?? ""))
+    : safeProjectId;
+
   return (
     <ContextualMasterListShell
-      testId="col2-work-panel"
-      title="全部任务"
+      testId={isAllScope ? "col2-global-tasks-panel" : "col2-work-panel"}
+      title={isAllScope ? "跨项目任务" : "全部任务"}
       count={
         statusFilter === "unlinked_reports"
           ? filteredUnlinkedReports.length
           : filteredWorkItems.length
       }
       onCollapse={onCollapse}
-      searchPlaceholder="搜索标题、WI-编号或执行人…"
-      searchValue={filterState.searchQuery}
+      searchPlaceholder={
+        isAllScope
+          ? "搜索任务、项目、WI-编号或执行人…"
+          : "搜索标题、WI-编号或执行人…"
+      }
+      searchValue={effectiveSearchQuery}
       onSearchChange={(next) => {
-        if (safeProjectId) setBoardSearchQuery(safeProjectId, next);
+        if (isAllScope) {
+          setGlobalTasksSearchQuery(next);
+        } else if (safeProjectId) {
+          setBoardSearchQuery(safeProjectId, next);
+        }
       }}
       headerActions={[
         {
@@ -632,14 +764,41 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
           icon: "plus",
           label: "新建工作项",
           testId: "col2-work-create-btn",
-          disabled: !safeProjectId,
+          disabled: !createTargetProjectId,
           onClick: () => {
-            if (safeProjectId) requestBoardCreateWorkItem(safeProjectId);
+            if (createTargetProjectId) requestBoardCreateWorkItem(createTargetProjectId);
           },
         },
       ]}
       filterSlot={
-        <>
+        <div className="flex min-w-0 items-center gap-0.5">
+          {isAllScope ? (
+            <>
+              <button
+                ref={projectBtnRef}
+                type="button"
+                data-testid="col2-global-tasks-project-filter"
+                aria-haspopup="menu"
+                aria-expanded={projectMenuOpen}
+                onClick={() => setProjectMenuOpen((v) => !v)}
+                className="inline-flex h-[24px] min-w-0 max-w-[92px] items-center gap-0.5 rounded-[6px] border-0 bg-transparent px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <span className="truncate">{activeProjectFilterLabel}</span>
+                <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" aria-hidden />
+              </button>
+              <Menu
+                open={projectMenuOpen}
+                items={projectMenuItems}
+                onClose={() => setProjectMenuOpen(false)}
+                anchorRef={projectBtnRef}
+                ignoreOutsideRefs={[projectBtnRef]}
+                align="start"
+                minWidth={172}
+                ariaLabel="按项目筛选任务"
+                testId="col2-global-tasks-project-menu"
+              />
+            </>
+          ) : null}
           <button
             ref={statusBtnRef}
             type="button"
@@ -647,7 +806,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
             aria-haspopup="menu"
             aria-expanded={statusMenuOpen}
             onClick={() => setStatusMenuOpen((v) => !v)}
-            className="inline-flex h-[24px] min-w-0 max-w-[144px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+            className={`inline-flex h-[24px] min-w-0 ${
+              isAllScope ? "max-w-[84px]" : "max-w-[144px]"
+            } items-center gap-0.5 rounded-[6px] border-0 bg-transparent px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]`}
           >
             <span className="truncate">{statusFilterLabels[statusFilter]}</span>
             <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" aria-hidden />
@@ -663,7 +824,7 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
             ariaLabel="按任务阶段筛选"
             testId="col2-work-status-menu"
           />
-        </>
+        </div>
       }
       sortSlot={
         <>
@@ -743,9 +904,9 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
             <button
               type="button"
               data-testid="col2-work-empty-create-btn"
-              disabled={!safeProjectId}
+              disabled={!createTargetProjectId}
               onClick={() => {
-                if (safeProjectId) requestBoardCreateWorkItem(safeProjectId);
+                if (createTargetProjectId) requestBoardCreateWorkItem(createTargetProjectId);
               }}
               className="mt-1 inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium leading-4 text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
             >
@@ -833,9 +994,12 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                     <button
                       type="button"
                       data-testid={`col2-work-item-${item.id}`}
+                      data-project-id={item.projectId}
                       data-active={isActive ? "true" : "false"}
                       aria-current={isActive ? "page" : undefined}
-                      onClick={(e) => handleSelectWorkItem(item.id, e.metaKey || e.ctrlKey)}
+                      onClick={(e) =>
+                        handleSelectWorkItem(item.id, e.metaKey || e.ctrlKey, undefined, item.projectId)
+                      }
                       className="gs-v5-master-row flex min-w-0 flex-1 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
                     >
                       <span className="flex items-start justify-between gap-1.5">
@@ -864,6 +1028,20 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                           <span className="shrink-0 font-mono tabular-nums">
                             {formatWorkItemKey(item)}
                           </span>
+                          {isAllScope && scopedData.projectNameById.get(item.projectId) ? (
+                            <>
+                              <span aria-hidden="true" className="shrink-0 opacity-60">
+                                ·
+                              </span>
+                              <span
+                                data-testid={`col2-task-project-badge-${item.id}`}
+                                title={scopedData.projectNameById.get(item.projectId)}
+                                className="max-w-[76px] shrink-0 truncate text-[var(--muted-foreground,var(--gs-text-muted))]"
+                              >
+                                {scopedData.projectNameById.get(item.projectId)}
+                              </span>
+                            </>
+                          ) : null}
                           <span aria-hidden="true" className="shrink-0 opacity-60">
                             ·
                           </span>
@@ -916,9 +1094,12 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                             key={child.id}
                             type="button"
                             data-testid={`col2-work-subitem-${child.id}`}
+                            data-project-id={child.projectId}
                             data-active={childActive ? "true" : "false"}
                             aria-current={childActive ? "page" : undefined}
-                            onClick={(e) => handleSelectWorkItem(child.id, e.metaKey || e.ctrlKey)}
+                            onClick={(e) =>
+                              handleSelectWorkItem(child.id, e.metaKey || e.ctrlKey, undefined, child.projectId)
+                            }
                             className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
@@ -976,11 +1157,11 @@ export function WorkCol2Panel({ projectId, onCollapse }: WorkCol2PanelProps) {
                               if (e.metaKey || e.ctrlKey) {
                                 rightDockActions?.openRightDockPane({
                                   kind: "worker_session",
-                                  payload: { projectId: safeProjectId, jobId: ticket.id },
+                                  payload: { projectId: item.projectId || safeProjectId, jobId: ticket.id },
                                 });
                                 return;
                               }
-                              handleSelectWorkItem(item.id, false, "execution");
+                              handleSelectWorkItem(item.id, false, "execution", item.projectId);
                             }}
                             className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
                           >

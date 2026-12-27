@@ -110,6 +110,13 @@ import {
 import { AppShellCard } from "./v3/shell/AppShellCard";
 import { PrimaryIconRail } from "./v3/shell/PrimaryIconRail";
 import {
+  getAllProjectsInlineState,
+  setGlobalCommTarget,
+  setGlobalDocTarget,
+  setGlobalPreviewProjectId,
+  useAllProjectsInlineState,
+} from "../lib/v3/workspace-scope";
+import {
   Col2DomainHost,
   Col2RestoreFallbackMarker,
   Col2RestoreSlotProvider,
@@ -174,6 +181,26 @@ const CommunicationHome = lazyWithRetry(() =>
 const GlobalOverviewView = lazyWithRetry(() =>
   import("./v3/global/GlobalOverviewView").then((m) => ({
     default: m.GlobalOverviewView,
+  })),
+);
+const AllProjectsCommView = lazyWithRetry(() =>
+  import("./v3/global/AllProjectsCommView").then((m) => ({
+    default: m.AllProjectsCommView,
+  })),
+);
+const AllProjectsPreviewStage = lazyWithRetry(() =>
+  import("./v3/global/AllProjectsPreviewStage").then((m) => ({
+    default: m.AllProjectsPreviewStage,
+  })),
+);
+const ProjectKnowledgeBaseView = lazyWithRetry(() =>
+  import("./ProjectKnowledgeBaseView").then((m) => ({
+    default: m.ProjectKnowledgeBaseView,
+  })),
+);
+const DocsCol2Panel = lazyWithRetry(() =>
+  import("./v3/shell/col2/DocsCol2Panel").then((m) => ({
+    default: m.DocsCol2Panel,
   })),
 );
 const MobileMePage = lazyWithRetry(() =>
@@ -271,7 +298,7 @@ const GLOBAL_TEAM_MOBILE_TOOLS: ReadonlyArray<{
 export function AppShell() {
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
-  const [globalTasksFilter, setGlobalTasksFilter] = useState<"all" | "running" | "needs_you">("all");
+  const allProjectsInline = useAllProjectsInlineState();
   const [localCommandPaletteOpen, setLocalCommandPaletteOpen] = useState(false);
   const commandPaletteOpen = v3 ? v3.commandPaletteOpen : localCommandPaletteOpen;
   const setCommandPaletteOpen = useCallback(
@@ -1052,38 +1079,11 @@ export function AppShell() {
     }
   };
 
-  const prevDrillTargetRef = useRef(anyNavigationBackTarget);
-  useEffect(() => {
-    const prev = prevDrillTargetRef.current;
-    prevDrillTargetRef.current = anyNavigationBackTarget;
-    if (
-      v3?.isAllProjectsScope &&
-      anyNavigationBackTarget &&
-      anyNavigationBackTarget !== prev &&
-      anyNavigationBackTarget.trigger === "drill" &&
-      activeTab === "chat" &&
-      selectedProjectId &&
-      selectedProjectId !== "all"
-    ) {
-      v3.selectSingleProjectScope("");
-    }
-  }, [activeTab, anyNavigationBackTarget, selectedProjectId, v3]);
-
   const isAllProjectsMode = Boolean(v3?.isAllProjectsScope) && activeTab !== "settings";
   const prevActiveTabRef = useRef(activeTab);
   useEffect(() => {
     const prevTab = prevActiveTabRef.current;
     prevActiveTabRef.current = activeTab;
-    if (
-      v3?.isAllProjectsScope &&
-      prevTab === "settings" &&
-      activeTab === "chat" &&
-      projectViewMode === "team" &&
-      v3.teamSubView === "project_settings"
-    ) {
-      v3.selectSingleProjectScope("");
-      return;
-    }
     if (!isAllProjectsMode || prevTab === activeTab) return;
     if (
       activeTab === "capabilities" ||
@@ -1095,11 +1095,19 @@ export function AppShell() {
     } else if (activeTab === "workflows" || activeTab === "studio") {
       setAllProjectsBoardSubView(activeTab);
     } else if (activeTab === "global_board" || activeTab === "global_home") {
-      setAllProjectsBoardSubView("overview");
-    } else if (activeTab === "global_chat" || activeTab === "discussions") {
-      setAllProjectsCommSubView(activeTab);
+      if (allProjectsSubView.board !== "cross_board") {
+        setAllProjectsBoardSubView("overview");
+      }
+    } else if (activeTab === "discussions") {
+      setGlobalCommTarget({ kind: "discussions" });
+      setAllProjectsCommSubView("discussions");
+    } else if (activeTab === "global_chat") {
+      if (getAllProjectsInlineState().commTarget.kind === "discussions") {
+        setGlobalCommTarget({ kind: "global_chat" });
+      }
+      setAllProjectsCommSubView("global_chat");
     }
-  }, [activeTab, isAllProjectsMode, projectViewMode, v3]);
+  }, [activeTab, allProjectsSubView.board, isAllProjectsMode]);
   const effectiveAllProjectsDomain = resolveRailDomain(
     v3?.activeDomain ?? "tasks",
     activeTab,
@@ -1133,53 +1141,67 @@ export function AppShell() {
     }
   };
 
-  const renderAllProjectsTasksView = () => {
-    const attentionById = v3?.projectAttentionById ?? {};
-    const pulseById = new Map(
-      (dispatchOverview.projects ?? []).map((p) => [p.projectId, p]),
-    );
-    const groups = projects
-      .map((proj) => {
-        const dagTasks = dagByProject[proj.id]?.tasks ?? [];
-        const activeTasks = dagTasks.filter(
-          (t) => t.status === "in_progress" || t.status === "blocked" || t.status === "in_review",
-        );
-        const pendingNeedsYou = (v3?.needsYouItems ?? []).filter(
-          (item) => item.projectId === proj.id,
-        );
-        const attn = attentionById[proj.id];
-        const pulse = pulseById.get(proj.id);
-        const runningCount = Math.max(
-          attn?.runningCount ?? 0,
-          pulse?.runningCount ?? pulse?.activeWorkersCount ?? 0,
-          dagTasks.filter((t) => t.status === "in_progress").length,
-        );
-        const needsCount = Math.max(
-          attn?.needsYouCount ?? 0,
-          pendingNeedsYou.length,
-          pulse?.pendingDecisionCount ?? 0,
-        );
-        return {
-          proj,
-          activeTasks,
-          pendingNeedsYou,
-          runningCount,
-          needsCount,
-        };
-      })
-      .filter((entry) => {
-        if (globalTasksFilter === "running") return entry.runningCount > 0;
-        if (globalTasksFilter === "needs_you") return entry.needsCount > 0;
-        return true;
-      });
+  const renderAllProjectsDocsView = () => {
+    const targetDocProj = allProjectsInline.docTarget?.projectId
+      ? projects.find((p) => p.id === allProjectsInline.docTarget!.projectId) ?? null
+      : null;
+
+    if (targetDocProj) {
+      return (
+        <div
+          data-testid="all-projects-docs-view"
+          data-project-id={targetDocProj.id}
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          {isMobileViewport ? (
+            <div className="flex h-[36px] shrink-0 items-center justify-between gap-2 gs-hairline-b px-3">
+              <button
+                type="button"
+                data-testid="mobile-global-docs-back"
+                onClick={() => setGlobalDocTarget(null)}
+                className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              >
+                <StudioIcon name="arrow-left" size="xs" />
+                <span>全部文档</span>
+              </button>
+              <span className="truncate text-[12px] font-medium text-[var(--foreground)]">
+                {targetDocProj.name}
+              </span>
+            </div>
+          ) : null}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+              <ProjectKnowledgeBaseView
+                key={targetDocProj.id}
+                projectId={targetDocProj.id}
+                projectName={targetDocProj.name}
+              />
+            </Suspense>
+          </div>
+        </div>
+      );
+    }
+
+    if (isMobileViewport) {
+      return (
+        <div
+          data-testid="all-projects-docs-view"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+            <DocsCol2Panel scope={{ kind: "all" }} projectId={null} project={null} />
+          </Suspense>
+        </div>
+      );
+    }
 
     return (
       <div
-        data-testid="all-projects-tasks-view"
+        data-testid="all-projects-docs-view"
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <header
-          data-testid="global-tasks-header"
+          data-testid="global-docs-header"
           data-v2-page-header="true"
           data-v3-title-row="true"
           className="gs-v2-page-header hidden lg:flex h-[48px]"
@@ -1187,242 +1209,153 @@ export function AppShell() {
           <div className="flex min-w-0 items-center gap-2">
             <Col2RestoreTrigger slotMode="inline" />
             <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-              跨项目任务
+              跨项目文档
             </h1>
-            <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
-              {projects.length} 个项目
-            </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <IconActionButton
-              icon="refresh"
-              label="刷新跨项目任务"
-              loading={Boolean(v3?.overviewLoading)}
-              onClick={() => void v3?.refreshOverview?.()}
-            />
-            <div className="hidden lg:inline-flex items-center">
-              <RightDockUtilityCluster showDivider />
-            </div>
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
           </div>
         </header>
-
-        <div className="flex h-[40px] shrink-0 items-center gap-1 gs-hairline-b px-4 lg:px-6">
-          {(
-            [
-              { id: "all", label: "全部项目" },
-              { id: "running", label: "推进中" },
-              { id: "needs_you", label: "待拍板" },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              data-testid={`global-tasks-filter-${opt.id}`}
-              data-active={globalTasksFilter === opt.id ? "true" : "false"}
-              onClick={() => setGlobalTasksFilter(opt.id)}
-              className={`inline-flex h-[26px] items-center rounded-[6px] border-0 px-2.5 text-[12px] transition-colors ${
-                globalTasksFilter === opt.id
-                  ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] font-semibold text-[var(--foreground)]"
-                  : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-4 lg:px-6 lg:py-5">
-          {projects.length === 0 ? (
-            <div className="mx-auto flex max-w-[420px] flex-col items-center gap-3 py-16 text-center">
-              <StudioIcon name="clipboard-check" size="md" tone="muted" />
-              <div className="text-[14px] font-semibold text-[var(--foreground)]">
-                暂无项目任务
-              </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
+          <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
+            <div className="space-y-1">
+              <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
+                选择项目或在左侧展开查阅核心三账本与项目 Wiki
+              </h2>
               <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
-                创建第一个项目后即可跨项目追踪任务与待拍板事项。
+                点击任意项目或文档将在当前主画布原地阅读，保持「全部项目」全局作用域不变。
               </p>
-              <button
-                type="button"
-                data-variant="primary"
-                onClick={() => openCreateProjectModal("idea")}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
-              >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建项目</span>
-              </button>
             </div>
-          ) : groups.length === 0 ? (
-            <div className="py-12 text-center text-[12px] text-[var(--muted-foreground)]">
-              当前筛选下没有匹配的项目任务
-            </div>
-          ) : (
-            <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-3">
-              {groups.map(({ proj, activeTasks, pendingNeedsYou, runningCount, needsCount }) => (
-                <section
-                  key={proj.id}
-                  data-testid={`global-tasks-group-${proj.id}`}
-                  className="gs-squircle rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4"
+            {projects.length === 0 ? (
+              <div className="flex flex-col items-center gap-3 py-14 text-center">
+                <StudioIcon name="book-open" size="md" tone="muted" />
+                <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                  暂无项目文档
+                </div>
+                <button
+                  type="button"
+                  data-variant="primary"
+                  onClick={() => openCreateProjectModal("idea")}
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 gs-hairline-b">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        aria-hidden="true"
-                        className={`gs-v2-proj-badge !h-[24px] !w-[24px] !rounded-[6px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-                      >
-                        {getProjectInitial(proj)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
-                          {proj.name}
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] text-[var(--muted-foreground)] tabular-nums">
-                          <span>{ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType}</span>
-                          <span>·</span>
-                          <span>{runningCount} 推进中</span>
-                          <span>·</span>
-                          <span>{needsCount} 待拍板</span>
+                  <StudioIcon name="plus" size="xs" />
+                  <span>新建项目</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {projects.map((proj) => {
+                  const docCount = knowledgeCountByProject?.[proj.id] ?? 0;
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      data-testid={`global-docs-card-${proj.id}`}
+                      onClick={() => setGlobalDocTarget({ projectId: proj.id, path: null })}
+                      className="gs-squircle flex flex-col items-stretch overflow-hidden gap-2 rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
+                        >
+                          {getProjectInitial(proj)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
+                            {proj.name}
+                          </div>
+                          <div className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
+                            {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} · {docCount} 篇文档
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        data-testid={`global-tasks-enter-${proj.id}`}
-                        onClick={() => {
-                          v3?.selectSingleProjectScope(proj.id);
-                          if (v3?.enterProjectTasks) {
-                            v3.enterProjectTasks(proj.id, { navigationMode: "peer" });
-                          } else {
-                            openProjectView(proj.id, "board", { navigationMode: "peer" });
-                          }
-                        }}
-                        className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
-                      >
-                        进入任务
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`global-tasks-board-${proj.id}`}
-                        onClick={() => {
-                          v3?.selectSingleProjectScope(proj.id);
-                          if (v3?.enterProjectBoard) {
-                            v3.enterProjectBoard(proj.id, { navigationMode: "peer" });
-                          } else {
-                            openProjectView(proj.id, "overview", { navigationMode: "peer" });
-                          }
-                        }}
-                        className="inline-flex h-[28px] items-center rounded-[6px] border-0 bg-transparent px-2 text-[12px] text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                      >
-                        看板
-                      </button>
-                    </div>
-                  </div>
-                  {activeTasks.length === 0 && pendingNeedsYou.length === 0 ? (
-                    <div className="pt-2.5 text-[12px] text-[var(--muted-foreground)]">
-                      当前无推进中或待拍板事项，可进入项目查看完整任务清单。
-                    </div>
-                  ) : (
-                    <div className="mt-2 flex flex-col gap-1">
-                      {pendingNeedsYou.slice(0, 3).map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex min-w-0 items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-[12px] text-[var(--foreground)]"
-                        >
-                          <span className="min-w-0 truncate">{item.title}</span>
-                          <span className="shrink-0 text-[11px] text-[var(--warning)]">
-                            待拍板
-                          </span>
-                        </div>
-                      ))}
-                      {activeTasks.slice(0, 4).map((task) => (
-                        <div
-                          key={task.id}
-                          className="flex min-w-0 items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-[12px] text-[var(--muted-foreground)]"
-                        >
-                          <span className="min-w-0 truncate text-[var(--foreground)]">
-                            {task.title}
-                          </span>
-                          <span className="shrink-0 text-[11px]">
-                            {task.status === "blocked"
-                              ? "阻塞"
-                              : task.status === "in_review"
-                                ? "待验收"
-                                : "进行中"}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              ))}
-            </div>
-          )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
   };
 
-  const renderAllProjectsDocsView = () => (
-    <div
-      data-testid="all-projects-docs-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
-    >
-      <header
-        data-testid="global-docs-header"
-        data-v2-page-header="true"
-        data-v3-title-row="true"
-        className="gs-v2-page-header hidden lg:flex h-[48px]"
+  const renderAllProjectsPreviewView = () => {
+    const targetPreviewProj = allProjectsInline.previewProjectId
+      ? projects.find((p) => p.id === allProjectsInline.previewProjectId) ?? null
+      : null;
+
+    if (targetPreviewProj) {
+      return (
+        <div
+          data-testid="all-projects-preview-view"
+          data-project-id={targetPreviewProj.id}
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <AllProjectsPreviewStage
+            project={targetPreviewProj}
+            isMobileViewport={isMobileViewport}
+            onBackToList={() => setGlobalPreviewProjectId(null)}
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div
+        data-testid="all-projects-preview-view"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <Col2RestoreTrigger slotMode="inline" />
-          <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-            跨项目文档
-          </h1>
-        </div>
-        <div className="hidden lg:inline-flex items-center">
-          <RightDockUtilityCluster showDivider />
-        </div>
-      </header>
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
-        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
-          <div className="space-y-1">
-            <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
-              请选择具体项目查阅其核心三账本与项目 Wiki
-            </h2>
-            <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
-              每个项目的约束账本、结构地图、进度摘要与设计文档独立归档，点击任意项目即可切入阅读。
-            </p>
+        <header
+          data-testid="global-preview-header"
+          data-v2-page-header="true"
+          data-v3-title-row="true"
+          className="gs-v2-page-header hidden lg:flex h-[48px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Col2RestoreTrigger slotMode="inline" />
+            <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              跨项目游戏预览
+            </h1>
           </div>
-          {projects.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-14 text-center">
-              <StudioIcon name="book-open" size="md" tone="muted" />
-              <div className="text-[14px] font-semibold text-[var(--foreground)]">
-                暂无项目文档
-              </div>
-              <button
-                type="button"
-                data-variant="primary"
-                onClick={() => openCreateProjectModal("idea")}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
-              >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建项目</span>
-              </button>
+          <div className="hidden lg:inline-flex items-center">
+            <RightDockUtilityCluster showDivider />
+          </div>
+        </header>
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
+          <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
+            <div className="space-y-1">
+              <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
+                选择项目原地启动实时游戏预览
+              </h2>
+              <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
+                点击任意项目将在当前主画布直接加载 Web 或 Unity Live 预览，保持「全部项目」全局作用域不变。
+              </p>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {projects.map((proj) => {
-                const docCount = knowledgeCountByProject?.[proj.id] ?? 0;
-                return (
-                  <button
+            {projects.length === 0 ? (
+              <div className="flex flex-col items-center gap-3 py-14 text-center">
+                <StudioIcon name="gamepad" size="md" tone="muted" />
+                <div className="text-[14px] font-semibold text-[var(--foreground)]">
+                  暂无可预览项目
+                </div>
+                <button
+                  type="button"
+                  data-variant="primary"
+                  onClick={() => openCreateProjectModal("idea")}
+                  className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
+                >
+                  <StudioIcon name="plus" size="xs" />
+                  <span>新建项目</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {projects.map((proj) => (
+                  <div
                     key={proj.id}
-                    type="button"
-                    data-testid={`global-docs-card-${proj.id}`}
-                    onClick={() => {
-                      v3?.selectSingleProjectScope(proj.id);
-                      openProjectView(proj.id, "knowledge", { navigationMode: "peer" });
-                    }}
-                    className="gs-squircle flex flex-col items-stretch overflow-hidden gap-2 rounded-[10px] border-0 bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4 text-left transition-colors hover:bg-[var(--surface-hover)]"
+                    data-testid={`global-preview-card-${proj.id}`}
+                    className="gs-squircle flex flex-col justify-between gap-3 rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4"
                   >
                     <div className="flex items-center gap-2.5">
                       <span
@@ -1435,115 +1368,32 @@ export function AppShell() {
                         <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
                           {proj.name}
                         </div>
-                        <div className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
-                          {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} · {docCount} 篇文档
+                        <div className="text-[11px] text-[var(--muted-foreground)]">
+                          {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} ·{" "}
+                          {proj.status === "paused" ? "已暂停" : "就绪"}
                         </div>
                       </div>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderAllProjectsPreviewView = () => (
-    <div
-      data-testid="all-projects-preview-view"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
-    >
-      <header
-        data-testid="global-preview-header"
-        data-v2-page-header="true"
-        data-v3-title-row="true"
-        className="gs-v2-page-header hidden lg:flex h-[48px]"
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <Col2RestoreTrigger slotMode="inline" />
-          <h1 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-            跨项目游戏预览
-          </h1>
-        </div>
-        <div className="hidden lg:inline-flex items-center">
-          <RightDockUtilityCluster showDivider />
-        </div>
-      </header>
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 lg:px-6">
-        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4">
-          <div className="space-y-1">
-            <h2 className="m-0 text-[15px] font-semibold text-[var(--foreground)]">
-              选择项目进入实时游戏预览
-            </h2>
-            <p className="m-0 text-[12px] text-[var(--muted-foreground)]">
-              点击任意项目将切换到该项目并在主画布启动 Web 或 Unity Live 预览（不自动弹出右侧栏）。
-            </p>
-          </div>
-          {projects.length === 0 ? (
-            <div className="flex flex-col items-center gap-3 py-14 text-center">
-              <StudioIcon name="gamepad" size="md" tone="muted" />
-              <div className="text-[14px] font-semibold text-[var(--foreground)]">
-                暂无可预览项目
-              </div>
-              <button
-                type="button"
-                data-variant="primary"
-                onClick={() => openCreateProjectModal("idea")}
-                className="gs-btn-primary inline-flex h-[28px] items-center gap-1 rounded-[7px] px-3 text-[12px] font-medium"
-              >
-                <StudioIcon name="plus" size="xs" />
-                <span>新建项目</span>
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {projects.map((proj) => (
-                <div
-                  key={proj.id}
-                  data-testid={`global-preview-card-${proj.id}`}
-                  className="gs-squircle flex flex-col justify-between gap-3 rounded-[10px] bg-[var(--board-column-bg,var(--gs-surface-subtle))] p-4"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      aria-hidden="true"
-                      className={`gs-v2-proj-badge !h-[26px] !w-[26px] !rounded-[7px] !text-[11px] ${getProjectBadgeToneClass(proj.id)}`}
-                    >
-                      {getProjectInitial(proj)}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-semibold text-[var(--foreground)]">
-                        {proj.name}
-                      </div>
-                      <div className="text-[11px] text-[var(--muted-foreground)]">
-                        {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} ·{" "}
-                        {proj.status === "paused" ? "已暂停" : "就绪"}
-                      </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        data-testid={`global-preview-enter-${proj.id}`}
+                        onClick={() => setGlobalPreviewProjectId(proj.id)}
+                        className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
+                      >
+                        <StudioIcon name="play" size="xs" />
+                        <span>进入预览</span>
+                      </button>
                     </div>
                   </div>
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      data-testid={`global-preview-enter-${proj.id}`}
-                      onClick={() => {
-                        v3?.selectSingleProjectScope(proj.id);
-                        openProjectView(proj.id, "preview", { navigationMode: "peer" });
-                      }}
-                      className="inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--surface-hover)]"
-                    >
-                      <StudioIcon name="play" size="xs" />
-                      <span>进入预览</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderMainView = () => {
     if (isMobileViewport && mobileStudioPagesOpen) {
@@ -1615,47 +1465,22 @@ export function AppShell() {
         />
       );
     }
+    if (inWorkerLiveSession) {
+      return <ProjectDispatcherChatView />;
+    }
     if (isAllProjectsMode) {
       switch (effectiveAllProjectsDomain) {
         case "inbox":
           return isMobileViewport ? <MobileNeedsYouPage /> : <QuickTriageView />;
         case "comm":
           return (
-            <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              {isMobileViewport ? (
-                <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
-                  {(
-                    [
-                      { id: "global_chat", label: "全局调度" },
-                      { id: "discussions", label: "方案讨论室" },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setAllProjectsCommSubView(item.id)}
-                      className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
-                        allProjectsSubView.comm === item.id
-                          ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                          : "bg-transparent text-[var(--muted-foreground)]"
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                {allProjectsSubView.comm === "discussions" ? (
-                  <DiscussionsView />
-                ) : (
-                  <StudioGlobalDispatcherChatView />
-                )}
-              </div>
-            </div>
+            <AllProjectsCommView
+              projects={projects}
+              isMobileViewport={isMobileViewport}
+            />
           );
         case "tasks":
-          return renderAllProjectsTasksView();
+          return <ProjectBoardHome scope={{ kind: "all" }} forceDomain="tasks" />;
         case "board":
           return (
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -1664,6 +1489,7 @@ export function AppShell() {
                   {(
                     [
                       { id: "overview", label: "全部项目总览" },
+                      { id: "cross_board", label: "跨项目看板" },
                       { id: "workflows", label: "工作流编排" },
                       { id: "studio", label: "创作工作室" },
                     ] as const
@@ -1688,6 +1514,8 @@ export function AppShell() {
                   <WorkflowsView />
                 ) : allProjectsSubView.board === "studio" ? (
                   <GameCreatorStudioView />
+                ) : allProjectsSubView.board === "cross_board" ? (
+                  <ProjectBoardHome scope={{ kind: "all" }} forceDomain="board" />
                 ) : (
                   <GlobalOverviewView />
                 )}

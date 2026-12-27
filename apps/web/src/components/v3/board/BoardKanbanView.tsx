@@ -214,6 +214,7 @@ export interface BoardKanbanViewProps {
   dagTasks: ReadonlyArray<Task>;
   linkedJobsByWorkItemId?: Map<string, WorkerJob[]>;
   currentMemberId?: string | null;
+  projectNameById?: ReadonlyMap<string, string>;
   searchQuery?: string;
   expandLinkedTickets?: boolean;
   onOpenWorkItem: (itemId: string) => void;
@@ -263,6 +264,7 @@ export function BoardKanbanView({
   dagTasks,
   linkedJobsByWorkItemId,
   currentMemberId,
+  projectNameById,
   searchQuery,
   expandLinkedTickets = false,
   onOpenWorkItem,
@@ -548,6 +550,7 @@ export function BoardKanbanView({
                   <WorkItemCard
                     key={wi.id}
                     item={wi}
+                    projectName={projectNameById?.get(wi.projectId)}
                     linkedJobs={linkedJobsByWorkItemId?.get(wi.id) ?? []}
                     currentMemberId={currentMemberId}
                     searchQuery={searchQuery}
@@ -583,6 +586,17 @@ export function BoardKanbanView({
                         <span className="inline-flex min-w-0 items-center gap-1.5">
                           <StudioIcon name="terminal" size="xs" className="shrink-0" />
                           <span className="truncate">{job.roleLabel || "执行工单"}</span>
+                          {projectNameById?.get(job.projectId) ? (
+                            <>
+                              <span aria-hidden="true" className="shrink-0 opacity-60">·</span>
+                              <span
+                                data-testid="work-item-project-badge"
+                                className="max-w-[96px] shrink-0 truncate text-[var(--muted-foreground)]"
+                              >
+                                {projectNameById.get(job.projectId)}
+                              </span>
+                            </>
+                          ) : null}
                         </span>
                         {running ? (
                           <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />

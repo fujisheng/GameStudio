@@ -24,6 +24,8 @@ import { StudioSelect } from "../ui/StudioSelect";
 interface ProjectBoardGanttViewProps {
   projectId: string;
   timeline: BoardTimelineResponse | null;
+  projectNameById?: ReadonlyMap<string, string>;
+  projectIdByItemId?: ReadonlyMap<string, string>;
   loading?: boolean;
   hostedInPageHeader?: boolean;
   zoom?: GanttZoomLevel;
@@ -74,6 +76,8 @@ function fmtShort(ts: number | null): string {
 export function ProjectBoardGanttView({
   projectId,
   timeline,
+  projectNameById,
+  projectIdByItemId,
   loading = false,
   hostedInPageHeader = false,
   zoom: controlledZoom,
@@ -268,9 +272,11 @@ export function ProjectBoardGanttView({
       recordUndo = true,
     ) => {
       if (!row.canEditSchedule || row.kind !== "work_item") return;
+      const targetProjectId = projectIdByItemId?.get(row.id) ?? projectId;
+      if (!targetProjectId) return;
       setDragError(null);
       try {
-        const res = await api.batchUpdateTimelineSchedule(projectId, {
+        const res = await api.batchUpdateTimelineSchedule(targetProjectId, {
           cascadeDownstream,
           updates: [
             {
@@ -296,7 +302,7 @@ export function ProjectBoardGanttView({
         setDragError(err instanceof Error ? err.message : "排期保存失败");
       }
     },
-    [projectId, cascadeDownstream, onRefresh],
+    [projectId, projectIdByItemId, cascadeDownstream, onRefresh],
   );
 
   // Pointer drag reschedule
@@ -362,8 +368,10 @@ export function ProjectBoardGanttView({
   const handleUndo = async () => {
     if (!undoEntry) return;
     const u = undoEntry;
+    const targetProjectId = projectIdByItemId?.get(u.itemId) ?? projectId;
+    if (!targetProjectId) return;
     setUndoEntry(null);
-    await api.batchUpdateTimelineSchedule(projectId, {
+    await api.batchUpdateTimelineSchedule(targetProjectId, {
       cascadeDownstream: false,
       updates: [
         {
@@ -592,6 +600,15 @@ export function ProjectBoardGanttView({
                         {r.number ? (
                           <span className="mr-1 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
                             WI-{r.number}
+                          </span>
+                        ) : null}
+                        {projectIdByItemId?.get(r.id) &&
+                        projectNameById?.get(projectIdByItemId.get(r.id)!) ? (
+                          <span
+                            data-testid="gantt-row-project-badge"
+                            className="mr-1 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          >
+                            {projectNameById.get(projectIdByItemId.get(r.id)!)} ·
                           </span>
                         ) : null}
                         {r.title}
@@ -951,6 +968,10 @@ export function ProjectBoardGanttView({
                     className="truncate border-0 bg-transparent p-0 text-left text-[var(--foreground,var(--gs-text))] hover:text-[var(--brand,var(--gs-accent))]"
                   >
                     {row.number ? `WI-${row.number} ` : ""}
+                    {projectIdByItemId?.get(row.id) &&
+                    projectNameById?.get(projectIdByItemId.get(row.id)!)
+                      ? `${projectNameById.get(projectIdByItemId.get(row.id)!)} · `
+                      : ""}
                     {row.title}
                   </button>
                   <button

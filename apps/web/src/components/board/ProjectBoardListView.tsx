@@ -24,6 +24,7 @@ import { MemberMicroBadge, PriorityMicroText } from "./WorkItemCard";
 interface ProjectBoardListViewProps {
   items: WorkItem[];
   projectMembers?: ProjectOrgMember[];
+  projectNameById?: ReadonlyMap<string, string>;
   currentMemberId?: string | null;
   searchQuery?: string;
   onOpen: (itemId: string) => void;
@@ -126,6 +127,7 @@ function getSubProgressLabel(item: WorkItem): string | null {
 export function ProjectBoardListView({
   items,
   projectMembers = [],
+  projectNameById,
   currentMemberId,
   searchQuery,
   onOpen,
@@ -288,6 +290,17 @@ export function ProjectBoardListView({
                                 <span className="font-mono tabular-nums">
                                   {formatWorkItemKey(item)}
                                 </span>
+                                {projectNameById?.get(item.projectId) ? (
+                                  <>
+                                    <span aria-hidden="true" className="opacity-60">·</span>
+                                    <span
+                                      data-testid="list-work-item-project-badge"
+                                      className="max-w-[100px] truncate"
+                                    >
+                                      {projectNameById.get(item.projectId)}
+                                    </span>
+                                  </>
+                                ) : null}
                                 {item.phaseName ? (
                                   <span className="truncate">◇ {item.phaseName}</span>
                                 ) : null}
@@ -461,7 +474,18 @@ export function ProjectBoardListView({
                             }`}
                           >
                             <td className="gs-bl-col-key h-[40px] py-1.5 pl-4 pr-2 align-middle font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                              {formatWorkItemKey(item)}
+                              <div className="flex flex-col leading-[14px]">
+                                <span>{formatWorkItemKey(item)}</span>
+                                {projectNameById?.get(item.projectId) ? (
+                                  <span
+                                    data-testid="list-work-item-project-badge"
+                                    title={projectNameById.get(item.projectId)}
+                                    className="max-w-[84px] truncate font-sans text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                                  >
+                                    {projectNameById.get(item.projectId)}
+                                  </span>
+                                ) : null}
+                              </div>
                             </td>
                             <td className="gs-bl-col-title h-[40px] min-w-[220px] px-2 py-1.5 align-middle">
                               <div className="flex min-w-0 items-center gap-2 overflow-hidden">

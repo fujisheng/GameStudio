@@ -20,6 +20,12 @@ import {
 } from "../../../../lib/chat-quotes-ui";
 import { makeAnnotationCountKey } from "../../../../lib/report-annotations-ui";
 import { useOptionalStudio } from "../../../../lib/store";
+import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
+import {
+  setGlobalDocTarget,
+  useAllProjectsInlineState,
+  type WorkspaceScope,
+} from "../../../../lib/v3/workspace-scope";
 import {
   bumpDocsDataVersion,
   markDocsCol2Mounted,
@@ -45,6 +51,7 @@ import {
   PURIFIED_DOC_BUCKET_META,
   resolvePurifiedDocBucket,
   resolveWikiDocStatus,
+  type DocsPurifiedSortKey,
   type PurifiedDocBucket,
 } from "../../../../lib/wiki-filters";
 import { StudioIcon, type StudioIconName } from "../../../icons";
@@ -116,6 +123,411 @@ function formatCompactTime(ts: number): string {
   }
 }
 
+function resolveProjectLedgers(knowledgeItems: ProjectKnowledgeItem[]) {
+  const matchedPaths = new Set<string>();
+  const coreEntries = CORE_LEDGERS.map((ledger) => {
+    const matched = knowledgeItems.find(
+      (it) =>
+        resolvePurifiedDocBucket(it) === "ledgers" &&
+        it.path.toLowerCase().endsWith(`/${ledger.fileName.toLowerCase()}`),
+    );
+    if (matched) matchedPaths.add(matched.path);
+    return {
+      fileName: ledger.fileName,
+      path: matched?.path ?? ledger.path,
+      desc: ledger.desc,
+      item: matched ?? null,
+    };
+  });
+  const extraLedgers = knowledgeItems
+    .filter(
+      (it) =>
+        resolvePurifiedDocBucket(it) === "ledgers" &&
+        !matchedPaths.has(it.path),
+    )
+    .map((it) => ({
+      fileName: it.name || it.path.split("/").pop() || it.path,
+      path: it.path,
+      desc: it.title || it.excerpt || "核心账本",
+      item: it,
+    }));
+  return [...coreEntries, ...extraLedgers];
+}
+
+function AllProjectsDocsCol2View({
+  onCollapse,
+}: {
+  onCollapse?: () => void;
+}) {
+  const studio = useOptionalStudio();
+  const inlineState = useAllProjectsInlineState();
+  const projects = studio?.projects ?? [];
+  const [query, setQuery] = useState("");
+  const [sortBy, setSortBy] = useState<DocsPurifiedSortKey>("recommended");
+  const [listingsByProject, setListingsByProject] = useState<
+    Record<string, ProjectKnowledgeListing | null>
+  >(() => {
+    const initial: Record<string, ProjectKnowledgeListing | null> = {};
+    for (const p of projects) {
+      initial[p.id] = getCachedKnowledgeListing(p.id);
+    }
+    return initial;
+  });
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
+  const [expandedBuckets, setExpandedBuckets] = useState<Record<string, boolean>>({});
+  const lastAutoDocKeyRef = useRef<string>("");
+
+  const dispatchVersions = studio?.dispatchVersionByProject;
+  const projectIdsKey = projects.map((p) => p.id).join("|");
+  const dispatchKey = projects
+    .map((p) => `${p.id}:${dispatchVersions?.[p.id] ?? 0}`)
+    .join(",");
+
+  useEffect(() => {
+    if (projects.length === 0 || typeof api.getProjectKnowledge !== "function") return;
+    let cancelled = false;
+    void Promise.allSettled(
+      projects.map(async (p) => {
+        const res = await api.getProjectKnowledge(p.id);
+        if (res) {
+          setCachedKnowledgeListing(p.id, res);
+          return { pid: p.id, res };
+        }
+        return null;
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      setListingsByProject((prev) => {
+        const next = { ...prev };
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) {
+            next[r.value.pid] = r.value.res;
+          }
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectIdsKey, dispatchKey]);
+
+  const q = query.trim().toLowerCase();
+
+  const projectGroups = useMemo(() => {
+    return projects
+      .map((proj) => {
+        const items = listingsByProject[proj.id]?.items ?? [];
+        if (items.length === 0) return null;
+        const ledgers = resolveProjectLedgers(items);
+        const visibleLedgers = q
+          ? ledgers.filter((l) =>
+              `${proj.name} ${l.fileName} ${l.path} ${l.desc} ${l.item?.title ?? ""}`
+                .toLowerCase()
+                .includes(q),
+            )
+          : ledgers;
+        const filteredItems = filterAndSortPurifiedDocs(items, {
+          bucketFilter: "all",
+          sortBy,
+          query: q ? (items.some((it) => `${it.title} ${it.name} ${it.path}`.toLowerCase().includes(q)) ? query : "") : "",
+        }).filter((it) => {
+          if (!q) return true;
+          return `${proj.name} ${it.title ?? ""} ${it.name ?? ""} ${it.path}`
+            .toLowerCase()
+            .includes(q);
+        });
+        const grouped: Record<Exclude<PurifiedDocBucket, "ledgers">, ProjectKnowledgeItem[]> = {
+          standards: [],
+          architecture: [],
+          art: [],
+          design: [],
+          historical: [],
+        };
+        for (const it of filteredItems) {
+          const b = resolvePurifiedDocBucket(it);
+          if (b === "ledgers") continue;
+          grouped[b].push(it);
+        }
+        const activeBuckets = PURIFIED_ACTIVE_BUCKET_ORDER.filter(
+          (k) => grouped[k].length > 0,
+        );
+        const showLedgers = visibleLedgers.length > 0;
+        const showHistorical = grouped.historical.length > 0;
+        const total =
+          (showLedgers ? visibleLedgers.length : 0) +
+          activeBuckets.reduce((sum, k) => sum + grouped[k].length, 0) +
+          grouped.historical.length;
+        if (total === 0) return null;
+        return {
+          proj,
+          items,
+          visibleLedgers,
+          grouped,
+          activeBuckets,
+          showLedgers,
+          showHistorical,
+          total,
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  }, [listingsByProject, projects, q, query, sortBy]);
+
+  // Auto-expand ONLY the active document's project and bucket once per doc change
+  useEffect(() => {
+    const target = inlineState.docTarget;
+    if (!target?.projectId) return;
+    const autoKey = `${target.projectId}:${target.path ?? ""}`;
+    if (lastAutoDocKeyRef.current === autoKey) return;
+    lastAutoDocKeyRef.current = autoKey;
+    setExpandedProjects((prev) =>
+      prev[target.projectId] ? prev : { ...prev, [target.projectId]: true },
+    );
+    if (!target.path) return;
+    const group = projectGroups.find((g) => g.proj.id === target.projectId);
+    if (!group) return;
+    const matchedItem = group.items.find(
+      (i) => i.path === target.path || i.path.endsWith(`/${target.path}`),
+    );
+    const matchedLedger = !matchedItem
+      ? group.visibleLedgers.find(
+          (l) => l.path === target.path || l.path.endsWith(`/${target.path}`),
+        )
+      : null;
+    if (!matchedItem && !matchedLedger) return;
+    const bucket: PurifiedDocBucket = matchedItem
+      ? resolvePurifiedDocBucket(matchedItem)
+      : "ledgers";
+    const bucketKey = `${target.projectId}:${bucket}`;
+    setExpandedBuckets((prev) => (prev[bucketKey] ? prev : { ...prev, [bucketKey]: true }));
+  }, [inlineState.docTarget, projectGroups]);
+
+  const totalVisibleDocs = useMemo(
+    () => projectGroups.reduce((sum, g) => sum + g.total, 0),
+    [projectGroups],
+  );
+
+  const handleCycleSort = () => {
+    const idx = DOCS_SORT_CYCLE_ORDER.indexOf(sortBy);
+    setSortBy(DOCS_SORT_CYCLE_ORDER[(idx + 1) % DOCS_SORT_CYCLE_ORDER.length]!);
+  };
+
+  const handleSelectDoc = (pid: string, docPath: string) => {
+    selectDocsWikiPath(pid, docPath);
+    setGlobalDocTarget({ projectId: pid, path: docPath });
+  };
+
+  return (
+    <ContextualMasterListShell
+      testId="col2-global-docs-panel"
+      title="跨项目文档"
+      count={totalVisibleDocs > 0 ? totalVisibleDocs : undefined}
+      onCollapse={onCollapse}
+      listClassName="gap-1.5 pt-1.5 pb-4"
+      searchPlaceholder="搜索跨项目文档与规范..."
+      searchValue={query}
+      onSearchChange={setQuery}
+      headerActionsExtra={
+        <IconActionButton
+          icon={sortBy === "title_asc" ? "arrow-up-down" : "arrow-down"}
+          label={`排序：${DOCS_SORT_LABELS[sortBy]}`}
+          tooltip={`切换排序（当前：${DOCS_SORT_LABELS[sortBy]}）`}
+          testId="col2-docs-sort-toggle"
+          data-sort={sortBy}
+          active={sortBy !== "recommended"}
+          tooltipPlacement="bottom"
+          onClick={handleCycleSort}
+        />
+      }
+    >
+      {projectGroups.length === 0 ? (
+        <div
+          data-testid="col2-docs-empty"
+          className="flex flex-col items-center gap-2 px-3 py-8 text-center text-[12px] text-[var(--faint-foreground)]"
+        >
+          <span>{q ? "暂无匹配的跨项目文档" : "暂无项目文档"}</span>
+          {q ? (
+            <button
+              type="button"
+              data-testid="col2-docs-reset-filters"
+              onClick={() => setQuery("")}
+              className="rounded-[6px] border-0 bg-transparent px-2 py-1 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              清空搜索
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        projectGroups.map(
+          ({ proj, visibleLedgers, grouped, activeBuckets, showLedgers, showHistorical, total }) => {
+            const isProjOpen = Boolean(q) || Boolean(expandedProjects[proj.id]);
+            const activeTarget = inlineState.docTarget;
+            return (
+              <MasterListGroup
+                key={proj.id}
+                label={proj.name}
+                count={total}
+                testId={`col2-global-docs-project-${proj.id}`}
+                toggleTestId={`col2-global-docs-project-toggle-${proj.id}`}
+                open={isProjOpen}
+                onToggle={(next) =>
+                  setExpandedProjects((prev) => ({ ...prev, [proj.id]: next }))
+                }
+              >
+                <div className="flex flex-col gap-1 pl-2 min-w-0">
+                  {showLedgers ? (
+                    <MasterListGroup
+                      label="核心三账本"
+                      count={visibleLedgers.length}
+                      testId={`col2-docs-group-ledgers-${proj.id}`}
+                      toggleTestId={`col2-docs-group-ledgers-toggle-${proj.id}`}
+                      open={Boolean(q) || Boolean(expandedBuckets[`${proj.id}:ledgers`])}
+                      onToggle={(next) =>
+                        setExpandedBuckets((prev) => ({
+                          ...prev,
+                          [`${proj.id}:ledgers`]: next,
+                        }))
+                      }
+                    >
+                      {visibleLedgers.map((ledger) => {
+                        const selected =
+                          activeTarget?.projectId === proj.id &&
+                          activeTarget?.path === ledger.path;
+                        return (
+                          <div key={ledger.path} data-path={ledger.path} className="min-w-0">
+                            <MasterListRow
+                              testId={`col2-docs-ledger-${ledger.fileName}`}
+                              active={selected}
+                              className="py-1"
+                              leading={
+                                <StudioIcon
+                                  name="lock"
+                                  size="xs"
+                                  className="text-[var(--faint-foreground)]"
+                                />
+                              }
+                              title={ledger.fileName}
+                              onClick={() => handleSelectDoc(proj.id, ledger.path)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </MasterListGroup>
+                  ) : null}
+
+                  {activeBuckets.map((bucketKey) => {
+                    const meta = PURIFIED_DOC_BUCKET_META[bucketKey];
+                    const docsInBucket = grouped[bucketKey];
+                    const bk = `${proj.id}:${bucketKey}`;
+                    return (
+                      <MasterListGroup
+                        key={bk}
+                        label={meta.label}
+                        count={docsInBucket.length}
+                        testId={`col2-docs-group-${bucketKey}-${proj.id}`}
+                        toggleTestId={`col2-docs-group-${bucketKey}-toggle-${proj.id}`}
+                        open={Boolean(q) || Boolean(expandedBuckets[bk])}
+                        onToggle={(next) =>
+                          setExpandedBuckets((prev) => ({ ...prev, [bk]: next }))
+                        }
+                      >
+                        <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                          {docsInBucket.map((doc) => {
+                            const selected =
+                              activeTarget?.projectId === proj.id &&
+                              activeTarget?.path === doc.path;
+                            return (
+                              <button
+                                key={doc.path}
+                                type="button"
+                                data-testid="col2-docs-wiki-item"
+                                data-project-id={proj.id}
+                                data-path={doc.path}
+                                data-bucket={bucketKey}
+                                data-active={selected ? "true" : "false"}
+                                aria-current={selected ? "page" : undefined}
+                                title={doc.title || doc.name}
+                                onClick={() => handleSelectDoc(proj.id, doc.path)}
+                                className="gs-v5-master-row flex w-full min-w-0 max-w-full items-stretch overflow-hidden gap-2 rounded-[8px] px-2.5 py-1.5 text-left transition-colors"
+                              >
+                                <span className="mt-[2px] flex shrink-0 items-center justify-center self-start">
+                                  <StudioIcon
+                                    name={getKindIconName(doc.kind)}
+                                    size="xs"
+                                    className="text-[var(--faint-foreground)]"
+                                  />
+                                </span>
+                                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                                  {doc.title || doc.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </MasterListGroup>
+                    );
+                  })}
+
+                  {showHistorical ? (
+                    <MasterListGroup
+                      label={PURIFIED_DOC_BUCKET_META.historical.label}
+                      count={grouped.historical.length}
+                      testId={`col2-docs-group-historical-${proj.id}`}
+                      toggleTestId={`col2-docs-wiki-historical-toggle-${proj.id}`}
+                      open={Boolean(q) || Boolean(expandedBuckets[`${proj.id}:historical`])}
+                      onToggle={(next) =>
+                        setExpandedBuckets((prev) => ({
+                          ...prev,
+                          [`${proj.id}:historical`]: next,
+                        }))
+                      }
+                    >
+                      <div className="gs-v5-docs-dir-children flex flex-col gap-0.5 min-w-0">
+                        {grouped.historical.map((doc) => {
+                          const selected =
+                            activeTarget?.projectId === proj.id &&
+                            activeTarget?.path === doc.path;
+                          return (
+                            <button
+                              key={doc.path}
+                              type="button"
+                              data-testid="col2-docs-wiki-item"
+                              data-project-id={proj.id}
+                              data-path={doc.path}
+                              data-bucket="historical"
+                              data-active={selected ? "true" : "false"}
+                              aria-current={selected ? "page" : undefined}
+                              title={doc.title || doc.name}
+                              onClick={() => handleSelectDoc(proj.id, doc.path)}
+                              className="gs-v5-master-row flex w-full min-w-0 max-w-full items-stretch overflow-hidden gap-2 rounded-[8px] px-2.5 py-1.5 text-left opacity-75 transition-colors hover:opacity-100"
+                            >
+                              <span className="mt-[2px] flex shrink-0 items-center justify-center self-start">
+                                <StudioIcon
+                                  name={getKindIconName(doc.kind)}
+                                  size="xs"
+                                  className="text-[var(--faint-foreground)]"
+                                />
+                              </span>
+                              <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                                {doc.title || doc.name}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </MasterListGroup>
+                  ) : null}
+                </div>
+              </MasterListGroup>
+            );
+          },
+        )
+      )}
+    </ContextualMasterListShell>
+  );
+}
+
 /**
  * v8.1 Purified Docs (Wiki) Col 2 panel.
  * - Single filter entry: Slot 2 `/` search input (auto-expands matching buckets while typing).
@@ -125,7 +537,18 @@ function formatCompactTime(ts: number): string {
  *   containing the currently active document auto-expands on initial load or navigation.
  * - Empty 0-doc buckets are hidden.
  */
-export function DocsCol2Panel({ projectId, onCollapse }: DocsCol2PanelProps) {
+export function DocsCol2Panel({ projectId, scope, onCollapse }: DocsCol2PanelProps) {
+  const v3 = useOptionalWorkspaceV3();
+  const effectiveScope: WorkspaceScope =
+    scope ?? (v3?.isAllProjectsScope ? { kind: "all" } : { kind: "project", projectId: projectId ?? "" });
+  useEffect(() => markDocsCol2Mounted(), []);
+  if (effectiveScope.kind === "all") {
+    return <AllProjectsDocsCol2View onCollapse={onCollapse} />;
+  }
+  return <ProjectDocsCol2View projectId={projectId} project={null} onCollapse={onCollapse ?? (() => undefined)} />;
+}
+
+function ProjectDocsCol2View({ projectId, onCollapse }: DocsCol2PanelProps) {
   const studio = useOptionalStudio();
   const docsState = useDocsCol2State(projectId);
 
