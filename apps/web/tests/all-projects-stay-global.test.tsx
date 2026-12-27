@@ -776,6 +776,22 @@ describe("All Projects scope stays global across all 7 domains", () => {
     });
     expectStillAllProjects();
 
+    // 6b. Opening Creator Studio from Switcher footer keeps data-scope='all', then clicking a rail domain stays 'all'
+    fireEvent.click(screen.getByTestId("project-switcher-trigger"));
+    await waitFor(() => {
+      expect(screen.getByTestId("project-switcher-creator-studio")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("project-switcher-creator-studio"));
+    await waitFor(() => {
+      expect(screen.getByTestId("game-creator-studio")).toBeInTheDocument();
+    });
+    expectStillAllProjects();
+    fireEvent.click(screen.getByTestId("v1-nav-inbox"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("game-creator-studio")).toBeNull();
+    });
+    expectStillAllProjects();
+
     // 7. Explicit exit via top-left switcher exits "all" scope
     fireEvent.click(screen.getByTestId("project-switcher-trigger"));
     await waitFor(() => {

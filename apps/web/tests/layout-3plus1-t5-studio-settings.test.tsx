@@ -426,7 +426,7 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     vi.restoreAllMocks();
   });
 
-  it("renders 工作室中心 with [FolderPlus][ListFilter][◧], 2 clean groups exposing all 9 tools incl. rescued 通用能力库, and zero global dropdown", async () => {
+  it("renders 团队与治理 with [FolderPlus][◧], 1 clean governance group exposing all 5 tools incl. 通用能力库 & 工作流编排, and zero duplicate collab items", async () => {
     const user = userEvent.setup();
     installT5Fetch(ADMIN_USER);
     renderApp();
@@ -442,11 +442,14 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-search-input")).toBeInTheDocument();
 
-    // Strictly 2 groups when search is empty (5 platform + 4 collab = 9 tools)
-    const collabGroup = within(panel).getByTestId("col2-studio-group-collab");
+    // Strictly 1 governance group (5 tools: member_templates, capabilities, workflows, nodes, users), zero collab duplicates
+    expect(within(panel).queryByTestId("col2-studio-group-collab")).toBeNull();
+    expect(within(panel).queryByTestId("col2-studio-tool-overview")).toBeNull();
+    expect(within(panel).queryByTestId("col2-studio-tool-global_chat")).toBeNull();
+    expect(within(panel).queryByTestId("col2-studio-tool-studio")).toBeNull();
+    expect(within(panel).queryByTestId("col2-studio-tool-discussions")).toBeNull();
     const platformGroup = within(panel).getByTestId("col2-studio-group-platform");
     expect(within(panel).queryByTestId("col2-studio-group-projects")).toBeNull();
-    expect(collabGroup.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(4);
     expect(platformGroup.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(5);
 
     // Rescued 通用能力库 drills into Col 2 categories/skills with ZERO nested gs-split-grid in Col 3
@@ -460,7 +463,7 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(capsView.querySelector(".gs-split-grid")).toBeNull();
     expect(capsView.querySelector(".gs-wiki-sidebar")).toBeNull();
 
-    // Returning from Col 2 drill-down preserves active tool highlight and restores 2-group Studio menu
+    // Returning from Col 2 drill-down preserves active tool highlight and restores Team governance menu
     await user.click(capsBack);
     const returnedPanel = await screen.findByTestId("col2-global-team-panel");
     expect(within(returnedPanel).getByTestId("col2-studio-tool-capabilities")).toHaveAttribute(
@@ -469,7 +472,7 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     );
 
     // GlobalOverviewView header has ZERO buried 工作室工具 dropdown
-    await user.click(within(returnedPanel).getByTestId("col2-studio-tool-overview"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     const overview = await screen.findByTestId("global-overview-view");
     expect(within(overview).queryByTestId("global-studio-tools-trigger")).toBeNull();
     expect(within(overview).queryByTestId("global-studio-tools-menu")).toBeNull();
@@ -489,22 +492,21 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(within(panel).queryByTestId("col2-studio-tool-users")).toBeNull();
   });
 
-  it("drills into Discussions list in Col 2 with zero gs-discussions-grid, opens create modal from Col 2 [+], and returns cleanly", async () => {
+  it("expands Discussions list inline in Global Comm Col 2 with zero gs-discussions-grid, opens create modal from Col 2 [+], and switches back cleanly", async () => {
     const user = userEvent.setup();
     installT5Fetch(ADMIN_USER);
     renderApp();
 
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-all-projects"));
-    await user.click(await screen.findByTestId("project-view-tab-team"));
+    await user.click(await screen.findByTestId("rail-nav-comm"));
     await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
 
     const discussionsView = await screen.findByTestId("discussions-view");
     expect(discussionsView.querySelector(".gs-discussions-grid")).toBeNull();
     expect(within(discussionsView).getByTestId("discussions-workspace-layout")).toBeInTheDocument();
 
-    const col2 = await screen.findByTestId("col2-global-team-panel");
-    expect(within(col2).getByTestId("col2-studio-discussions-back")).toBeInTheDocument();
+    const col2 = await screen.findByTestId("col2-global-comm-panel");
     expect(await within(col2).findByTestId("col2-discussion-item-disc-1")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-discussion-item-disc-2")).toBeInTheDocument();
 
@@ -521,10 +523,11 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(await screen.findByRole("dialog", { name: "新建方案讨论室" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "取消" }));
 
-    // Back button returns Col 2 to Studio Center 2-group menu
-    await user.click(within(col2).getByTestId("col2-studio-discussions-back"));
-    expect(await screen.findByTestId("col2-studio-group-collab")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-studio-group-platform")).toBeInTheDocument();
+    // Switching back to 全局调度 closes inline discussions list
+    await user.click(within(col2).getByTestId("col2-studio-tool-global_chat"));
+    await waitFor(() => {
+      expect(within(col2).queryByTestId("col2-studio-discussions-list")).toBeNull();
+    });
   });
 
   it("pins Col 1 in Settings, runs live search in Col 2, renders CLI cross-links, and jumps from dispatch to project config", async () => {

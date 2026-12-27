@@ -431,16 +431,16 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     expect(kpis).toHaveAttribute("data-kpi-count", "4");
     expect(kpis.querySelectorAll(".gs-v3-global-kpi-card")).toHaveLength(4);
 
-    // Buried 工作室工具 dropdown removed from GlobalOverviewView header; all 9 tools live in Col 2 团队与治理 (All Projects)
+    // Buried 工作室工具 dropdown removed from GlobalOverviewView header; 5 governance tools live in Col 2 团队与治理 (All Projects) with zero collab duplicates
     expect(within(overview).queryByTestId("global-studio-tools-trigger")).toBeNull();
     fireEvent.click(screen.getByTestId("project-view-tab-team"));
     const studioCol2 = await screen.findByTestId("col2-global-team-panel");
-    expect(within(studioCol2).getByTestId("col2-studio-group-collab")).toBeInTheDocument();
+    expect(within(studioCol2).queryByTestId("col2-studio-group-collab")).toBeNull();
     expect(within(studioCol2).getByTestId("col2-studio-group-platform")).toBeInTheDocument();
-    expect(within(studioCol2).getByTestId("col2-studio-tool-overview")).toBeInTheDocument();
-    expect(within(studioCol2).getByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
-    expect(within(studioCol2).getByTestId("col2-studio-tool-studio")).toBeInTheDocument();
-    expect(within(studioCol2).getByTestId("col2-studio-tool-discussions")).toBeInTheDocument();
+    expect(within(studioCol2).queryByTestId("col2-studio-tool-overview")).toBeNull();
+    expect(within(studioCol2).queryByTestId("col2-studio-tool-global_chat")).toBeNull();
+    expect(within(studioCol2).queryByTestId("col2-studio-tool-studio")).toBeNull();
+    expect(within(studioCol2).queryByTestId("col2-studio-tool-discussions")).toBeNull();
     expect(within(studioCol2).getByTestId("col2-studio-tool-workflows")).toBeInTheDocument();
     expect(within(studioCol2).getByTestId("col2-studio-tool-capabilities")).toHaveTextContent("通用能力库");
     expect(within(studioCol2).getByTestId("col2-studio-tool-member_templates")).toBeInTheDocument();
