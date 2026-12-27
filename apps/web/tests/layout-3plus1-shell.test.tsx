@@ -806,6 +806,10 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     // Settings via Codex avatar menu keeps Col 1 pinned and shows shortcut hint
     await user.click(within(rail).getByTestId("account-menu-trigger"));
     const acctMenu = await screen.findByTestId("account-menu-popover");
+    expect(acctMenu).toHaveAttribute("data-popover-placement", "top-start");
+    expect(acctMenu.className).not.toContain("bottom-3");
+    expect(acctMenu.style.left).toBe("8px");
+    expect(acctMenu.style.bottom).toBe("52px");
     const settingsMenuItem = within(acctMenu).getByTestId("nav-settings");
     expect(settingsMenuItem).toHaveTextContent("设置");
     expect(settingsMenuItem.textContent).toMatch(/⌘,|Ctrl\+,/);
@@ -914,5 +918,82 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
     expect(indexCss).toMatch(/html,\s*body,\s*#root\s*\{[^}]*overflow:\s*hidden\s*;/s);
     expect(indexCss).toMatch(/\.gs-main-canvas\s*\{[^}]*position:\s*relative\s*;/s);
     expect(indexCss).toMatch(/\.gs-switch-control\s*\{[^}]*position:\s*relative\s*;/s);
+  });
+
+  it("anchors account-menu-popover directly above the bottom-left avatar trigger in both collapsed and expanded rail modes", async () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    window.localStorage.setItem("gamestudio_selected_project_id", PROJECT_A.id);
+    installFetch({ pendingOnProjectB: false });
+    const user = userEvent.setup();
+    render(
+      <ToastProvider>
+        <App />
+      </ToastProvider>,
+    );
+
+    const rail = await screen.findByTestId("primary-icon-rail");
+    let triggerRect = {
+      left: 10,
+      top: 856,
+      right: 42,
+      bottom: 888,
+      width: 32,
+      height: 32,
+      x: 10,
+      y: 856,
+      toJSON: () => ({}),
+    };
+    const origGetRect = Element.prototype.getBoundingClientRect;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.getAttribute("data-testid") === "account-menu-trigger") {
+        return triggerRect as DOMRect;
+      }
+      return origGetRect.call(this);
+    });
+
+    const triggerCollapsed = within(rail).getByTestId("account-menu-trigger");
+    await user.click(triggerCollapsed);
+    const popoverCollapsed = await screen.findByTestId("account-menu-popover");
+    expect(popoverCollapsed).toHaveAttribute("data-popover-placement", "top-start");
+    expect(popoverCollapsed.className).not.toContain("bottom-3");
+    expect(popoverCollapsed.style.left).toBe("10px");
+    expect(popoverCollapsed.style.bottom).toBe("52px");
+    expect(popoverCollapsed.style.maxHeight).toBe("840px");
+
+    // Close menu, expand rail to 180px, reopen and verify alignment directly above expanded trigger
+    await user.click(within(rail).getByTestId("account-menu-trigger"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("account-menu-popover")).toBeNull();
+    });
+    await user.click(within(rail).getByTestId("rail-expand-toggle"));
+    expect(rail).toHaveAttribute("data-col1-mode", "expanded");
+
+    triggerRect = {
+      left: 8,
+      top: 856,
+      right: 172,
+      bottom: 888,
+      width: 164,
+      height: 32,
+      x: 8,
+      y: 856,
+      toJSON: () => ({}),
+    };
+    const triggerExpanded = within(rail).getByTestId("account-menu-trigger");
+    await user.click(triggerExpanded);
+    const popoverExpanded = await screen.findByTestId("account-menu-popover");
+    expect(popoverExpanded).toHaveAttribute("data-popover-placement", "top-start");
+    expect(popoverExpanded.style.left).toBe("8px");
+    expect(popoverExpanded.style.bottom).toBe("52px");
+    expect(popoverExpanded.style.maxHeight).toBe("840px");
   });
 });

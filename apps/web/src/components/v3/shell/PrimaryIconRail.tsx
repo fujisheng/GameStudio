@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,18 @@ import {
   getProjectBadgeToneClass,
 } from "./ProjectSwitcherPopover";
 import { resolveRailDomain, useAllProjectsSubView } from "./Col2DomainHost";
+
+const ACCOUNT_POPOVER_WIDTH = 256;
+const ACCOUNT_POPOVER_GAP = 8;
+const ACCOUNT_POPOVER_VIEWPORT_MARGIN = 8;
+const FALLBACK_ACCOUNT_POPOVER_POS: {
+  left: number;
+  bottom: number;
+  maxHeight?: number;
+} = {
+  left: 8,
+  bottom: 52,
+};
 
 export function getProjectMonogram(project: Pick<Project, "name" | "slug">): string {
   const name = project.name.trim() || project.slug.trim() || "G";
@@ -162,8 +175,12 @@ export function PrimaryIconRail({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const localAccountRef = useRef<HTMLDivElement | null>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
   const accountContainerRef = accountMenuRef ?? localAccountRef;
   const accountMenuPresence = useAnimatedPresence(accountMenuOpen);
+  const [accountPopoverPos, setAccountPopoverPos] = useState(
+    FALLBACK_ACCOUNT_POPOVER_POS,
+  );
   const isMacDesktop = isMacDesktopPlatform();
 
   useEffect(() => {
@@ -262,6 +279,48 @@ export function PrimaryIconRail({
   const col1Mode = studio?.col1Mode ?? "rail";
   const isExpanded = col1Mode === "expanded";
   const col1Width = isExpanded ? 180 : 52;
+
+  useLayoutEffect(() => {
+    if (!accountMenuPresence.mounted || typeof window === "undefined") return;
+    const updatePosition = () => {
+      const trigger = accountTriggerRef.current ?? accountContainerRef.current;
+      if (!trigger) {
+        setAccountPopoverPos(FALLBACK_ACCOUNT_POPOVER_POS);
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setAccountPopoverPos(FALLBACK_ACCOUNT_POPOVER_POS);
+        return;
+      }
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const maxLeft = Math.max(
+        ACCOUNT_POPOVER_VIEWPORT_MARGIN,
+        vw - ACCOUNT_POPOVER_WIDTH - ACCOUNT_POPOVER_VIEWPORT_MARGIN,
+      );
+      const left = Math.max(
+        ACCOUNT_POPOVER_VIEWPORT_MARGIN,
+        Math.min(Math.round(rect.left), maxLeft),
+      );
+      const bottom = Math.max(
+        ACCOUNT_POPOVER_VIEWPORT_MARGIN,
+        Math.round(vh - rect.top + ACCOUNT_POPOVER_GAP),
+      );
+      const maxHeight = Math.max(
+        200,
+        Math.floor(rect.top - ACCOUNT_POPOVER_GAP - ACCOUNT_POPOVER_VIEWPORT_MARGIN),
+      );
+      setAccountPopoverPos({ left, bottom, maxHeight });
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [accountContainerRef, accountMenuPresence.mounted, isExpanded]);
 
   const inboxBadgeLabel =
     totalNeedsYouCount > 99 ? "99+" : String(totalNeedsYouCount);
@@ -546,10 +605,18 @@ export function PrimaryIconRail({
     <div
       data-testid="account-menu-popover"
       data-motion-state={accountMenuPresence.phase}
+      data-popover-placement="top-start"
       role="menu"
       aria-label="账户与设置菜单"
-      style={{ left: isExpanded ? "188px" : "60px" }}
-      className="gs-popover gs-squircle fixed bottom-3 z-[75] w-[256px] space-y-0.5 rounded-[12px] bg-[var(--surface-raised)] p-1.5 text-[12px] gs-ring-hairline-menu"
+      style={{
+        left: `${accountPopoverPos.left}px`,
+        bottom: `${accountPopoverPos.bottom}px`,
+        maxHeight:
+          accountPopoverPos.maxHeight !== undefined
+            ? `${accountPopoverPos.maxHeight}px`
+            : "calc(100vh - 60px)",
+      }}
+      className="gs-popover gs-squircle fixed z-[75] w-[256px] max-w-[calc(100vw-16px)] space-y-0.5 overflow-y-auto rounded-[12px] bg-[var(--surface-raised)] p-1.5 text-[12px] gs-ring-hairline-menu"
     >
       <div className="mb-1 flex items-center justify-between gap-2 gs-hairline-b px-2.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -1103,6 +1170,7 @@ export function PrimaryIconRail({
           {accountPopover}
           {isExpanded || accountMenuOpen ? (
             <button
+              ref={accountTriggerRef}
               type="button"
               data-testid="account-menu-trigger"
               aria-label="账户与设置"
@@ -1138,6 +1206,7 @@ export function PrimaryIconRail({
           ) : (
             <StudioTooltip content="账户与设置" shortcut={formatSettingsShortcut()} placement="right">
               <button
+                ref={accountTriggerRef}
                 type="button"
                 data-testid="account-menu-trigger"
                 aria-label="账户与设置"

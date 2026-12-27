@@ -38,14 +38,14 @@ export function ChatMemberAvatar({
         avatarId={avatarId}
         displayName={displayName}
         size={size}
-        className={size === "lg" ? "!h-[40px] !w-[40px]" : ""}
+        className={size === "lg" ? "!h-[40px] !w-[40px] rounded-full" : "rounded-full"}
       />
       {isBot ? (
         <span
           data-testid={botBadgeTestId}
           data-avatar-identity-badge="bot"
           aria-hidden="true"
-          className="gs-comm-avatar-cutout pointer-events-none absolute -left-[5px] -bottom-[4px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
+          className="gs-comm-avatar-cutout pointer-events-none absolute -left-[2px] -bottom-[2px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
         >
           <span className="gs-comm-avatar-badge gs-comm-avatar-bot-badge inline-flex h-[16px] w-[16px] items-center justify-center rounded-full">
             <StudioIcon
@@ -61,7 +61,7 @@ export function ChatMemberAvatar({
         <span
           data-testid={runningRingTestId}
           aria-label="运行中"
-          className="gs-comm-avatar-cutout pointer-events-none absolute -right-[5px] -bottom-[4px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
+          className="gs-comm-avatar-cutout pointer-events-none absolute -right-[2px] -bottom-[2px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
         >
           <span className="gs-comm-avatar-badge gs-comm-avatar-running-ring inline-flex h-[16px] w-[16px] items-center justify-center rounded-full">
             <StudioIcon

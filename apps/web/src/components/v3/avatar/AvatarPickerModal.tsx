@@ -222,9 +222,9 @@ export function AvatarPickerModal({
             <p className="text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
               {restrictToSubjectKind
                 ? subjectKind === "bot"
-                  ? "12 款 Bot 极简几何头像（圆角方形），支持 6 种中性底色与自定义上传"
+                  ? "12 款 Bot 极简几何头像（正圆形），支持 6 种中性底色与自定义上传"
                   : "12 款人类极简几何头像（正圆形），支持 6 种中性底色与自定义上传"
-                : "告别单字缩写 · 24 款极简克制几何头像（Bot 方圆角 / 人类正圆），支持自定义上传与重置"}
+                : "告别单字缩写 · 24 款极简克制几何头像（正圆形），支持自定义上传与重置"}
             </p>
           </div>
           <IconButton
@@ -259,7 +259,7 @@ export function AvatarPickerModal({
               {previewImageUrl
                 ? "自定义头像"
                 : `${activePreset.name}（${
-                    activePreset.kind === "bot" ? "Bot · 方圆角" : "人类 · 正圆"
+                    activePreset.kind === "bot" ? "Bot · 正圆" : "人类 · 正圆"
                   }）`}
             </div>
             {subjectName ? (
@@ -343,7 +343,7 @@ export function AvatarPickerModal({
             </Button>
 
             <div className="mt-auto pt-4 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              Bot 统一圆角方形，人类统一正圆
+              Bot 与人类头像统一采用正圆形
             </div>
           </div>
 
@@ -352,7 +352,7 @@ export function AvatarPickerModal({
             {showBotSection && (
               <section className="space-y-3">
                 <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
-                  Bot 预设（12 款 · 圆角方形）
+                  Bot 预设（12 款 · 正圆形）
                 </div>
                 <div
                   data-testid="avatar-grid-bot"

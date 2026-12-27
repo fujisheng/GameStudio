@@ -62,6 +62,7 @@ export function UserAvatar({
     <span
       data-testid={testId}
       data-avatar-kind={showCustom ? "custom" : "preset"}
+      data-avatar-shape="circle"
       data-avatar-preset={showCustom ? undefined : preset.id}
       data-avatar-tone={showCustom ? undefined : effectiveTone}
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full select-none ${SIZE_CLASSES[size]} ${className}`.trim()}

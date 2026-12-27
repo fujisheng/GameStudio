@@ -149,7 +149,7 @@ export interface AvatarPresetDefinition {
   glyph: AvatarGlyphSpec;
 }
 
-/** 12 Bot geometric presets ported verbatim from core/_src/avatars.py (rounded-square frame). */
+/** 12 Bot geometric presets ported verbatim from core/_src/avatars.py (circular frame). */
 export const V3_BOT_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
   {
     id: "b01",
@@ -163,7 +163,7 @@ export const V3_BOT_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
         { tag: "circle", cx: 20, cy: 20, r: 4, fill: "fg" },
         { tag: "circle", cx: 28.5, cy: 14, r: 2.1, fill: "mid" },
       ],
-      cornerDot: { cx: 32, cy: 8, r: 2.2, fill: "mid" },
+      cornerDot: { cx: 30.8, cy: 9.2, r: 1.9, fill: "mid" },
     },
   },
   {
