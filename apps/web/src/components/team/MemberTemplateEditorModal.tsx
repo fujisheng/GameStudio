@@ -8,7 +8,6 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import {
-  getAvatarToneMeta,
   getV3AvatarPreset,
   resolveAvatarTone,
 } from "../../lib/v3/avatar-presets";
@@ -176,7 +175,6 @@ export function MemberTemplateEditorModal({
 
   const isBot = isBotMemberKind(kind === "any" ? "bot" : kind);
   const currentPreset = getV3AvatarPreset(avatarId, "bot");
-  const currentToneMeta = getAvatarToneMeta(avatarTone);
   const effectiveSlug = useMemo(
     () => (customSlug.trim() ? customSlug.trim() : autoSlugFromName(name)),
     [customSlug, name],
@@ -311,10 +309,10 @@ export function MemberTemplateEditorModal({
                     />
                     <div className="min-w-0">
                       <div className="truncate text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                        {currentPreset.name} · {currentToneMeta.label}
+                        {currentPreset.name} · {currentPreset.roleLabel}
                       </div>
                       <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        点击选择 12 款 Bot 几何头像与 6 种低饱和色调
+                        36 款风格 A 统一职业头像（人类与机器人共用）
                       </div>
                     </div>
                   </div>
@@ -666,7 +664,6 @@ export function MemberTemplateEditorModal({
             open={avatarModalOpen}
             subjectKind="bot"
             subjectName={name || "新模板"}
-            restrictToSubjectKind
             value={{ presetId: avatarId, tone: avatarTone }}
             onChange={({ presetId, tone }) => {
               setAvatarId(presetId);

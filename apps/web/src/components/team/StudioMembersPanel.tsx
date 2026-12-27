@@ -1,19 +1,28 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DEFAULT_V3_BOT_AVATAR_PRESET_ID,
+  DEFAULT_STUDIO_BOT_AVATAR_PRESET_ID,
+  DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID,
   isBotMemberKind,
+  type AvatarToneId,
   type StudioDirectoryMember,
   type V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
-import { V3_BOT_AVATAR_PRESETS } from "../../lib/v3/avatar-presets";
+import { getV3AvatarPreset } from "../../lib/v3/avatar-presets";
 import { MemberAvatar } from "../MemberAvatar";
 import { StudioIcon } from "../icons";
+import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { FilterTrigger } from "../ui/FilterTrigger";
 import { IconActionButton } from "../ui/IconActionButton";
 import { StudioSelect } from "../ui/StudioSelect";
 import { InlineMenu } from "../v3/pages/PageHeader";
+
+const LazyAvatarPickerModal = lazy(() =>
+  import("../v3/avatar/AvatarPickerModal").then((mod) => ({
+    default: mod.AvatarPickerModal,
+  })),
+);
 
 export function StudioMembersPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [members, setMembers] = useState<StudioDirectoryMember[]>([]);
@@ -22,7 +31,9 @@ export function StudioMembersPanel({ embedded = false }: { embedded?: boolean } 
   const [kindFilter, setKindFilter] = useState<"all" | "human" | "bot">("all");
   const [createOpen, setCreateOpen] = useState(false);
   const [newKind, setNewKind] = useState<"bot" | "human">("bot");
-  const [newAvatarId, setNewAvatarId] = useState<V3AvatarPresetId>(DEFAULT_V3_BOT_AVATAR_PRESET_ID);
+  const [newAvatarId, setNewAvatarId] = useState<V3AvatarPresetId>(DEFAULT_STUDIO_BOT_AVATAR_PRESET_ID);
+  const [newAvatarTone, setNewAvatarTone] = useState<AvatarToneId | null>(null);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [newName, setNewName] = useState("");
   const [newNote, setNewNote] = useState("");
   const [newCharter, setNewCharter] = useState("");
@@ -153,28 +164,57 @@ export function StudioMembersPanel({ embedded = false }: { embedded?: boolean } 
         size="md"
       >
         <div className="space-y-3 text-xs">
-          {newKind === "bot" && (
-            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-              {V3_BOT_AVATAR_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  data-testid={`studio-member-avatar-${preset.id}`}
-                  onClick={() => setNewAvatarId(preset.id)}
-                  title={preset.name}
-                  className={`flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
-                    newAvatarId === preset.id
-                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)]"
-                      : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)]"
-                  }`}
-                >
-                  <MemberAvatar kind="bot" avatarId={preset.id} displayName={preset.name} size="md" />
-                  <span className="text-[11px] text-[var(--gs-text-secondary)] truncate max-w-full">
-                    {preset.name}
-                  </span>
-                </button>
-              ))}
+          <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <MemberAvatar
+                kind={newKind}
+                avatarId={newAvatarId}
+                avatarTone={newAvatarTone}
+                displayName={newName || "新成员"}
+                size="lg"
+              />
+              <div className="min-w-0">
+                <div className="truncate text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                  {getV3AvatarPreset(newAvatarId, newKind).name}
+                </div>
+                <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {getV3AvatarPreset(newAvatarId, newKind).roleLabel} · 36 款统一头像
+                </div>
+              </div>
             </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="studio-member-open-avatar-modal"
+              onClick={() => setAvatarModalOpen(true)}
+            >
+              选择头像
+            </Button>
+          </div>
+          {avatarModalOpen && (
+            <Suspense fallback={null}>
+              <LazyAvatarPickerModal
+                open={avatarModalOpen}
+                subjectKind={newKind}
+                subjectName={newName || "新成员"}
+                value={{ presetId: newAvatarId, tone: newAvatarTone }}
+                onChange={({ presetId, tone }) => {
+                  setNewAvatarId(presetId);
+                  setNewAvatarTone(tone);
+                  setAvatarModalOpen(false);
+                }}
+                onReset={() => {
+                  const defId =
+                    newKind === "bot"
+                      ? DEFAULT_STUDIO_BOT_AVATAR_PRESET_ID
+                      : DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID;
+                  setNewAvatarId(defId);
+                  setNewAvatarTone(null);
+                  setAvatarModalOpen(false);
+                }}
+                onClose={() => setAvatarModalOpen(false)}
+              />
+            </Suspense>
           )}
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

@@ -177,12 +177,15 @@ describe("MemberContextMenu (right-click & hover ⋯ parity, prefs, dock & avata
     fireEvent.click(screen.getByTestId("comm-member-more-m-art"));
     fireEvent.click(await screen.findByTestId("member-menu-avatar"));
     expect(await screen.findByTestId("avatar-picker-modal")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("avatar-modal-preset-b07"));
-    fireEvent.click(screen.getByTestId("avatar-tone-sage"));
+    fireEvent.click(screen.getByTestId("avatar-modal-preset-studio-a-ops-4-bunny-rocket"));
     fireEvent.click(screen.getByTestId("avatar-modal-apply-button"));
     await waitFor(() => {
       expect(patchSpy).toHaveBeenCalledWith("p-star", "m-art", {
-        avatar: expect.objectContaining({ presetId: "b07", avatarId: "b07", tone: "sage", icon: "bot" }),
+        avatar: expect.objectContaining({
+          presetId: "studio-a-ops-4-bunny-rocket",
+          avatarId: "studio-a-ops-4-bunny-rocket",
+          icon: "bot",
+        }),
       });
     });
   });

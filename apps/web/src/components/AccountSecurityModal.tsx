@@ -54,6 +54,7 @@ function AccountSecurityModalDialog() {
 
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [roleTitle, setRoleTitle] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileErr, setProfileErr] = useState<string | null>(null);
@@ -70,6 +71,7 @@ function AccountSecurityModalDialog() {
     if (accountModalOpen && user) {
       setUsername(user.username);
       setDisplayName(user.displayName);
+      setRoleTitle(user.roleTitle ?? "");
       setProfileMsg(null);
       setProfileErr(null);
       setCurrentPassword("");
@@ -121,6 +123,7 @@ function AccountSecurityModalDialog() {
       const res = await api.updateMe({
         username: username.trim(),
         displayName: displayName.trim(),
+        roleTitle: roleTitle.trim() || null,
       });
       setUser(res.user);
       setProfileMsg("账号基础信息已更新");
@@ -235,7 +238,7 @@ function AccountSecurityModalDialog() {
             <div className="text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               登录身份与显示名
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <label className="space-y-1.5">
                 <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   登录用户名
@@ -257,6 +260,20 @@ function AccountSecurityModalDialog() {
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
+                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
+                />
+              </label>
+              <label className="space-y-1.5">
+                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  职位 / 头衔
+                </span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  data-testid="account-modal-role-title-input"
+                  value={roleTitle}
+                  onChange={(e) => setRoleTitle(e.target.value)}
+                  placeholder="默认：制作人"
                   className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
                 />
               </label>

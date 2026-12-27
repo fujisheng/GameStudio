@@ -7,12 +7,28 @@ import {
 } from "../lib/v3/avatar-presets";
 import { PresetAvatar } from "./v3/avatar/PresetAvatar";
 
-export type MemberAvatarSize = "xs" | "sm" | "md" | "lg" | "xl" | "2xl";
+export type MemberAvatarSize =
+  | "xs"
+  | "sm"
+  | "md"
+  | "chat"
+  | "chat-lg"
+  | "36"
+  | "38"
+  | 36
+  | 38
+  | "lg"
+  | "xl"
+  | "2xl";
 
-const SIZE_CLASSES: Readonly<Record<MemberAvatarSize, string>> = {
+const SIZE_CLASSES: Readonly<Record<string, string>> = {
   xs: "h-4 w-4",
   sm: "h-6 w-6",
   md: "h-7 w-7",
+  chat: "h-[36px] w-[36px]",
+  "36": "h-[36px] w-[36px]",
+  "chat-lg": "h-[38px] w-[38px]",
+  "38": "h-[38px] w-[38px]",
   lg: "h-10 w-10",
   xl: "h-14 w-14",
   "2xl": "h-16 w-16",
@@ -93,7 +109,7 @@ export function MemberAvatar({
       data-avatar-shape="circle"
       data-avatar-preset={showCustom ? undefined : preset.id}
       data-avatar-tone={showCustom ? undefined : effectiveTone}
-      className={`relative inline-flex shrink-0 items-center justify-center rounded-full select-none ${SIZE_CLASSES[size]} ${className}`.trim()}
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full select-none ${SIZE_CLASSES[String(size)] ?? SIZE_CLASSES.md} ${className}`.trim()}
     >
       <PresetAvatar
         kind={isBot ? "bot" : "human"}

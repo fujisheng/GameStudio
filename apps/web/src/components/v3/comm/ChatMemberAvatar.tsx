@@ -38,7 +38,15 @@ export function ChatMemberAvatar({
         avatarId={avatarId}
         displayName={displayName}
         size={size}
-        className={size === "lg" ? "!h-[40px] !w-[40px] rounded-full" : "rounded-full"}
+        className={
+          size === "lg"
+            ? "!h-[40px] !w-[40px] rounded-full"
+            : size === 36 || size === "36" || size === "chat"
+              ? "!h-[36px] !w-[36px] rounded-full"
+              : size === 38 || size === "38" || size === "chat-lg"
+                ? "!h-[38px] !w-[38px] rounded-full"
+                : "rounded-full"
+        }
       />
       {isBot ? (
         <span

@@ -1,10 +1,11 @@
 import {
-  DEFAULT_V3_BOT_AVATAR_PRESET_ID,
-  DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
+  DEFAULT_STUDIO_BOT_AVATAR_PRESET_ID,
+  DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID,
   isValidAvatarToneId,
-  mapLegacyAvatarPresetId,
+  mapToStudioAvatarPresetId,
   type AvatarToneId,
-  type V3AvatarPresetId,
+  type StudioAvatarPresetId,
+  type StudioAvatarRoleKey,
 } from "@gamestudio/protocol";
 
 export interface AvatarToneMeta {
@@ -36,7 +37,7 @@ export interface AvatarToneCssVars {
   mid: string;
 }
 
-/** Resolves CSS custom properties for a tone without hardcoding hex values. */
+/** Resolves CSS custom properties for fallback avatar tone without hardcoding hex values. */
 export function getAvatarToneCssVars(tone: AvatarToneId): AvatarToneCssVars {
   return {
     bg: `var(--gs-avatar-${tone}-bg, var(--gs-surface-elevated))`,
@@ -45,470 +46,114 @@ export function getAvatarToneCssVars(tone: AvatarToneId): AvatarToneCssVars {
   };
 }
 
-export type AvatarColorSlot = "fg" | "mid" | "none";
-
-export type AvatarGlyphShape =
-  | {
-      tag: "circle";
-      cx: number;
-      cy: number;
-      r: number;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-      strokeDasharray?: string;
-    }
-  | {
-      tag: "ellipse";
-      cx: number;
-      cy: number;
-      rx: number;
-      ry: number;
-      transform?: string;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-    }
-  | {
-      tag: "rect";
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      rx?: number;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-    }
-  | {
-      tag: "line";
-      x1: number;
-      y1: number;
-      x2: number;
-      y2: number;
-      stroke: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-      strokeLinecap?: "round" | "butt" | "square";
-    }
-  | {
-      tag: "polyline";
-      points: string;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-      strokeLinecap?: "round" | "butt" | "square";
-      strokeLinejoin?: "round" | "miter" | "bevel";
-    }
-  | {
-      tag: "polygon";
-      points: string;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-      strokeLinejoin?: "round" | "miter" | "bevel";
-    }
-  | {
-      tag: "path";
-      d: string;
-      fill?: AvatarColorSlot;
-      fillOpacity?: number;
-      stroke?: AvatarColorSlot;
-      strokeOpacity?: number;
-      strokeWidth?: number;
-      strokeLinecap?: "round" | "butt" | "square";
-      strokeLinejoin?: "round" | "miter" | "bevel";
-    };
-
-export interface AvatarGlyphSpec {
-  id: string;
-  shapes: readonly AvatarGlyphShape[];
-  cornerDot?: {
-    cx: number;
-    cy: number;
-    r: number;
-    fill: AvatarColorSlot;
-  };
+export interface StudioAvatarRoleMeta {
+  key: StudioAvatarRoleKey;
+  label: string;
 }
+
+/** 9 occupational categories (4 avatars each = 36 total). */
+export const STUDIO_AVATAR_ROLES: readonly StudioAvatarRoleMeta[] = [
+  { key: "producer", label: "制作人 / 主管" },
+  { key: "designer", label: "游戏策划" },
+  { key: "engineer", label: "程序 / 引擎" },
+  { key: "art2d", label: "2D 原画 / UI" },
+  { key: "art3d", label: "3D 建模 / 动作" },
+  { key: "vfx", label: "特效 / 技术美术" },
+  { key: "audio", label: "音频 / 音效" },
+  { key: "qa", label: "QA 测试" },
+  { key: "ops", label: "发行 / 运营" },
+] as const;
 
 export interface AvatarPresetDefinition {
-  id: V3AvatarPresetId;
-  kind: "bot" | "human";
+  id: StudioAvatarPresetId;
+  kind: "unified" | "bot" | "human";
+  roleKey: StudioAvatarRoleKey;
+  roleLabel: string;
   name: string;
+  label: string;
+  file: string;
   defaultTone: AvatarToneId;
-  glyph: AvatarGlyphSpec;
 }
 
-/** 12 Bot geometric presets ported verbatim from core/_src/avatars.py (circular frame). */
-export const V3_BOT_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
-  {
-    id: "b01",
-    kind: "bot",
-    name: "星轨",
-    defaultTone: "slate",
-    glyph: {
-      id: "orbit",
-      shapes: [
-        { tag: "ellipse", cx: 20, cy: 20, rx: 11, ry: 5.5, transform: "rotate(-24 20 20)", fill: "none", stroke: "fg", strokeWidth: 1.5 },
-        { tag: "circle", cx: 20, cy: 20, r: 4, fill: "fg" },
-        { tag: "circle", cx: 28.5, cy: 14, r: 2.1, fill: "mid" },
-      ],
-      cornerDot: { cx: 30.8, cy: 9.2, r: 1.9, fill: "mid" },
-    },
-  },
-  {
-    id: "b02",
-    kind: "bot",
-    name: "脉冲",
-    defaultTone: "stone",
-    glyph: {
-      id: "pulse",
-      shapes: [
-        { tag: "rect", x: 9, y: 13, width: 22, height: 14, rx: 4, fill: "none", stroke: "fg", strokeWidth: 1.5 },
-        { tag: "polyline", points: "12.5,20 16,20 18,15.5 21.5,24.5 23.5,20 27.5,20", fill: "none", stroke: "mid", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" },
-      ],
-    },
-  },
-  {
-    id: "b03",
-    kind: "bot",
-    name: "棱镜",
-    defaultTone: "dusk",
-    glyph: {
-      id: "prism",
-      shapes: [
-        { tag: "polygon", points: "20,9 30,27 10,27", fill: "none", stroke: "fg", strokeWidth: 1.5, strokeLinejoin: "round" },
-        { tag: "line", x1: 20, y1: 9, x2: 20, y2: 27, stroke: "mid", strokeWidth: 1.3 },
-        { tag: "polygon", points: "20,16 25.5,27 14.5,27", fill: "mid", fillOpacity: 0.28 },
-      ],
-    },
-  },
-  {
-    id: "b04",
-    kind: "bot",
-    name: "罗盘",
-    defaultTone: "sage",
-    glyph: {
-      id: "compass",
-      shapes: [
-        { tag: "circle", cx: 20, cy: 20, r: 10, fill: "none", stroke: "fg", strokeWidth: 1.4 },
-        { tag: "polygon", points: "20,12.5 23,20 20,27.5 17,20", fill: "fg", fillOpacity: 0.22, stroke: "fg", strokeWidth: 1.2, strokeLinejoin: "round" },
-        { tag: "polygon", points: "20,12.5 23,20 17,20", fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "b05",
-    kind: "bot",
-    name: "蓝图",
-    defaultTone: "slate",
-    glyph: {
-      id: "blueprint",
-      shapes: [
-        { tag: "rect", x: 10, y: 10, width: 20, height: 20, rx: 3, fill: "none", stroke: "fg", strokeWidth: 1.4 },
-        { tag: "line", x1: 10, y1: 17, x2: 30, y2: 17, stroke: "fg", strokeOpacity: 0.5, strokeWidth: 1.1 },
-        { tag: "line", x1: 20, y1: 17, x2: 20, y2: 30, stroke: "fg", strokeOpacity: 0.5, strokeWidth: 1.1 },
-        { tag: "rect", x: 13, y: 20, width: 4, height: 7, rx: 1, fill: "mid" },
-        { tag: "circle", cx: 25, cy: 13.5, r: 1.4, fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "b06",
-    kind: "bot",
-    name: "谐波",
-    defaultTone: "iron",
-    glyph: {
-      id: "wave",
-      shapes: [
-        { tag: "line", x1: 11, y1: 17, x2: 11, y2: 23, stroke: "fg", strokeWidth: 2, strokeLinecap: "round" },
-        { tag: "line", x1: 15.5, y1: 13, x2: 15.5, y2: 27, stroke: "mid", strokeWidth: 2, strokeLinecap: "round" },
-        { tag: "line", x1: 20, y1: 10.5, x2: 20, y2: 29.5, stroke: "fg", strokeWidth: 2, strokeLinecap: "round" },
-        { tag: "line", x1: 24.5, y1: 14.5, x2: 24.5, y2: 25.5, stroke: "mid", strokeWidth: 2, strokeLinecap: "round" },
-        { tag: "line", x1: 29, y1: 17.5, x2: 29, y2: 22.5, stroke: "fg", strokeWidth: 2, strokeLinecap: "round" },
-      ],
-    },
-  },
-  {
-    id: "b07",
-    kind: "bot",
-    name: "灯塔",
-    defaultTone: "sand",
-    glyph: {
-      id: "beacon",
-      shapes: [
-        { tag: "polygon", points: "16,29 24,29 22,16 18,16", fill: "fg", fillOpacity: 0.28, stroke: "fg", strokeWidth: 1.4, strokeLinejoin: "round" },
-        { tag: "circle", cx: 20, cy: 13.5, r: 2.8, fill: "mid" },
-        { tag: "path", d: "M 13 13.5 A 7 7 0 0 1 15 8.8", fill: "none", stroke: "fg", strokeWidth: 1.3, strokeLinecap: "round" },
-        { tag: "path", d: "M 27 13.5 A 7 7 0 0 0 25 8.8", fill: "none", stroke: "fg", strokeWidth: 1.3, strokeLinecap: "round" },
-      ],
-    },
-  },
-  {
-    id: "b08",
-    kind: "bot",
-    name: "星云",
-    defaultTone: "dusk",
-    glyph: {
-      id: "nodes",
-      shapes: [
-        { tag: "line", x1: 13, y1: 14, x2: 26, y2: 12, stroke: "fg", strokeOpacity: 0.6, strokeWidth: 1.2 },
-        { tag: "line", x1: 13, y1: 14, x2: 20, y2: 25, stroke: "fg", strokeOpacity: 0.6, strokeWidth: 1.2 },
-        { tag: "line", x1: 26, y1: 12, x2: 20, y2: 25, stroke: "fg", strokeOpacity: 0.6, strokeWidth: 1.2 },
-        { tag: "line", x1: 20, y1: 25, x2: 28, y2: 27, stroke: "fg", strokeOpacity: 0.6, strokeWidth: 1.2 },
-        { tag: "circle", cx: 13, cy: 14, r: 2.6, fill: "fg" },
-        { tag: "circle", cx: 26, cy: 12, r: 2.2, fill: "mid" },
-        { tag: "circle", cx: 20, cy: 25, r: 3, fill: "mid" },
-        { tag: "circle", cx: 28, cy: 27, r: 1.9, fill: "fg" },
-      ],
-    },
-  },
-  {
-    id: "b09",
-    kind: "bot",
-    name: "护盾",
-    defaultTone: "sage",
-    glyph: {
-      id: "shield",
-      shapes: [
-        { tag: "path", d: "M 20 9.5 L 29 13 V 20.5 C 29 25.5 24.8 28.8 20 30.8 C 15.2 28.8 11 25.5 11 20.5 V 13 Z", fill: "fg", fillOpacity: 0.16, stroke: "fg", strokeWidth: 1.4, strokeLinejoin: "round" },
-        { tag: "polyline", points: "16,20 19,23 24.5,16.5", fill: "none", stroke: "mid", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" },
-      ],
-    },
-  },
-  {
-    id: "b10",
-    kind: "bot",
-    name: "折纸",
-    defaultTone: "stone",
-    glyph: {
-      id: "origami",
-      shapes: [
-        { tag: "polygon", points: "10,20 28,11 22,29 18,21", fill: "fg", fillOpacity: 0.26, stroke: "fg", strokeWidth: 1.35, strokeLinejoin: "round" },
-        { tag: "polygon", points: "18,21 28,11 22,29", fill: "mid", fillOpacity: 0.45 },
-      ],
-    },
-  },
-  {
-    id: "b11",
-    kind: "bot",
-    name: "晶格",
-    defaultTone: "iron",
-    glyph: {
-      id: "lattice",
-      shapes: [
-        { tag: "rect", x: 11, y: 11, width: 7, height: 7, rx: 1.8, fill: "fg" },
-        { tag: "rect", x: 22, y: 11, width: 7, height: 7, rx: 1.8, fill: "mid", fillOpacity: 0.65 },
-        { tag: "rect", x: 11, y: 22, width: 7, height: 7, rx: 1.8, fill: "mid", fillOpacity: 0.35 },
-        { tag: "rect", x: 22, y: 22, width: 7, height: 7, rx: 1.8, fill: "none", stroke: "fg", strokeWidth: 1.4 },
-      ],
-    },
-  },
-  {
-    id: "b12",
-    kind: "bot",
-    name: "透镜",
-    defaultTone: "sand",
-    glyph: {
-      id: "lens",
-      shapes: [
-        { tag: "circle", cx: 20, cy: 20, r: 9.5, fill: "none", stroke: "fg", strokeWidth: 1.4 },
-        { tag: "circle", cx: 20, cy: 20, r: 5, fill: "mid", fillOpacity: 0.32, stroke: "mid", strokeWidth: 1.3 },
-        { tag: "circle", cx: 18, cy: 18, r: 1.4, fill: "fg" },
-      ],
-    },
-  },
+/** 36 Style A unified occupational avatars (shared 100% by humans and bots). */
+export const STUDIO_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
+  // producer (4)
+  { id: "studio-a-producer-1-otter-headset", kind: "unified", roleKey: "producer", roleLabel: "制作人 / 主管", name: "耳机水獭", label: "耳机水獭", file: "producer-1-otter-headset.webp", defaultTone: "slate" },
+  { id: "studio-a-producer-2-bear-director", kind: "unified", roleKey: "producer", roleLabel: "制作人 / 主管", name: "导演小熊", label: "导演小熊", file: "producer-2-bear-director.webp", defaultTone: "sand" },
+  { id: "studio-a-producer-3-shiba-compass", kind: "unified", roleKey: "producer", roleLabel: "制作人 / 主管", name: "指南针柴犬", label: "指南针柴犬", file: "producer-3-shiba-compass.webp", defaultTone: "sand" },
+  { id: "studio-a-producer-4-cat-clipboard", kind: "unified", roleKey: "producer", roleLabel: "制作人 / 主管", name: "场记虎斑猫", label: "场记虎斑猫", file: "producer-4-cat-clipboard.webp", defaultTone: "stone" },
+  // designer (4)
+  { id: "studio-a-designer-1-owl-die", kind: "unified", roleKey: "designer", roleLabel: "游戏策划", name: "骰子猫头鹰", label: "骰子猫头鹰", file: "designer-1-owl-die.webp", defaultTone: "dusk" },
+  { id: "studio-a-designer-2-redpanda-blueprint", kind: "unified", roleKey: "designer", roleLabel: "游戏策划", name: "蓝图小熊猫", label: "蓝图小熊猫", file: "designer-2-redpanda-blueprint.webp", defaultTone: "slate" },
+  { id: "studio-a-designer-3-bunny-notebook", kind: "unified", roleKey: "designer", roleLabel: "游戏策划", name: "手账垂耳兔", label: "手账垂耳兔", file: "designer-3-bunny-notebook.webp", defaultTone: "sand" },
+  { id: "studio-a-designer-4-corgi-bulb", kind: "unified", roleKey: "designer", roleLabel: "游戏策划", name: "灵感柯基", label: "灵感柯基", file: "designer-4-corgi-bulb.webp", defaultTone: "sand" },
+  // engineer (4)
+  { id: "studio-a-engineer-1-robocat-code", kind: "unified", roleKey: "engineer", roleLabel: "程序 / 引擎", name: "代码机器猫", label: "代码机器猫", file: "engineer-1-robocat-code.webp", defaultTone: "slate" },
+  { id: "studio-a-engineer-2-raccoon-wrench", kind: "unified", roleKey: "engineer", roleLabel: "程序 / 引擎", name: "扳手浣熊", label: "扳手浣熊", file: "engineer-2-raccoon-wrench.webp", defaultTone: "iron" },
+  { id: "studio-a-engineer-3-penguin-laptop", kind: "unified", roleKey: "engineer", roleLabel: "程序 / 引擎", name: "笔电企鹅", label: "笔电企鹅", file: "engineer-3-penguin-laptop.webp", defaultTone: "stone" },
+  { id: "studio-a-engineer-4-hedgehog-chip", kind: "unified", roleKey: "engineer", roleLabel: "程序 / 引擎", name: "芯片刺猬", label: "芯片刺猬", file: "engineer-4-hedgehog-chip.webp", defaultTone: "sage" },
+  // art2d (4)
+  { id: "studio-a-art2d-1-fox-brush", kind: "unified", roleKey: "art2d", roleLabel: "2D 原画 / UI", name: "画笔小狐狸", label: "画笔小狐狸", file: "art2d-1-fox-brush.webp", defaultTone: "sand" },
+  { id: "studio-a-art2d-2-poodle-stylus", kind: "unified", roleKey: "art2d", roleLabel: "2D 原画 / UI", name: "贝雷帽贵宾", label: "贝雷帽贵宾", file: "art2d-2-poodle-stylus.webp", defaultTone: "dusk" },
+  { id: "studio-a-art2d-3-duckling-palette", kind: "unified", roleKey: "art2d", roleLabel: "2D 原画 / UI", name: "调色盘小鸭", label: "调色盘小鸭", file: "art2d-3-duckling-palette.webp", defaultTone: "sand" },
+  { id: "studio-a-art2d-4-deer-sketchbook", kind: "unified", roleKey: "art2d", roleLabel: "2D 原画 / UI", name: "速写小鹿", label: "速写小鹿", file: "art2d-4-deer-sketchbook.webp", defaultTone: "sage" },
+  // art3d (4)
+  { id: "studio-a-art3d-1-koala-cube", kind: "unified", roleKey: "art3d", roleLabel: "3D 建模 / 动作", name: "线框考拉", label: "线框考拉", file: "art3d-1-koala-cube.webp", defaultTone: "stone" },
+  { id: "studio-a-art3d-2-badger-prism", kind: "unified", roleKey: "art3d", roleLabel: "3D 建模 / 动作", name: "多面体小獾", label: "多面体小獾", file: "art3d-2-badger-prism.webp", defaultTone: "iron" },
+  { id: "studio-a-art3d-3-sloth-sculpt", kind: "unified", roleKey: "art3d", roleLabel: "3D 建模 / 动作", name: "雕刻树懒", label: "雕刻树懒", file: "art3d-3-sloth-sculpt.webp", defaultTone: "sand" },
+  { id: "studio-a-art3d-4-capybara-gizmo", kind: "unified", roleKey: "art3d", roleLabel: "3D 建模 / 动作", name: "坐标水豚", label: "坐标水豚", file: "art3d-4-capybara-gizmo.webp", defaultTone: "sage" },
+  // vfx (4)
+  { id: "studio-a-vfx-1-cat-goggles", kind: "unified", roleKey: "vfx", roleLabel: "特效 / 技术美术", name: "星芒黑猫", label: "星芒黑猫", file: "vfx-1-cat-goggles.webp", defaultTone: "dusk" },
+  { id: "studio-a-vfx-2-fennec-flame", kind: "unified", roleKey: "vfx", roleLabel: "特效 / 技术美术", name: "火苗耳廓狐", label: "火苗耳廓狐", file: "vfx-2-fennec-flame.webp", defaultTone: "sand" },
+  { id: "studio-a-vfx-3-axolotl-prism", kind: "unified", roleKey: "vfx", roleLabel: "特效 / 技术美术", name: "棱镜六角龙", label: "棱镜六角龙", file: "vfx-3-axolotl-prism.webp", defaultTone: "dusk" },
+  { id: "studio-a-vfx-4-dragon-orb", kind: "unified", roleKey: "vfx", roleLabel: "特效 / 技术美术", name: "光球小幼龙", label: "光球小幼龙", file: "vfx-4-dragon-orb.webp", defaultTone: "slate" },
+  // audio (4)
+  { id: "studio-a-audio-1-bear-headphones", kind: "unified", roleKey: "audio", roleLabel: "音频 / 音效", name: "监听小熊", label: "监听小熊", file: "audio-1-bear-headphones.webp", defaultTone: "iron" },
+  { id: "studio-a-audio-2-frog-mic", kind: "unified", roleKey: "audio", roleLabel: "音频 / 音效", name: "麦克风青蛙", label: "麦克风青蛙", file: "audio-2-frog-mic.webp", defaultTone: "sage" },
+  { id: "studio-a-audio-3-seal-wave", kind: "unified", roleKey: "audio", roleLabel: "音频 / 音效", name: "声波小海豹", label: "声波小海豹", file: "audio-3-seal-wave.webp", defaultTone: "slate" },
+  { id: "studio-a-audio-4-hamster-dial", kind: "unified", roleKey: "audio", roleLabel: "音频 / 音效", name: "旋钮仓鼠", label: "旋钮仓鼠", file: "audio-4-hamster-dial.webp", defaultTone: "sand" },
+  // qa (4)
+  { id: "studio-a-qa-1-beagle-magnifier", kind: "unified", roleKey: "qa", roleLabel: "QA 测试", name: "侦探比格", label: "侦探比格", file: "qa-1-beagle-magnifier.webp", defaultTone: "stone" },
+  { id: "studio-a-qa-2-turtle-shield", kind: "unified", roleKey: "qa", roleLabel: "QA 测试", name: "盾检小海龟", label: "盾检小海龟", file: "qa-2-turtle-shield.webp", defaultTone: "sage" },
+  { id: "studio-a-qa-3-squirrel-controller", kind: "unified", roleKey: "qa", roleLabel: "QA 测试", name: "手柄松鼠", label: "手柄松鼠", file: "qa-3-squirrel-controller.webp", defaultTone: "sand" },
+  { id: "studio-a-qa-4-sparrow-checklist", kind: "unified", roleKey: "qa", roleLabel: "QA 测试", name: "清单小雀", label: "清单小雀", file: "qa-4-sparrow-checklist.webp", defaultTone: "slate" },
+  // ops (4)
+  { id: "studio-a-ops-1-shiba-plane", kind: "unified", roleKey: "ops", roleLabel: "发行 / 运营", name: "纸飞机柴犬", label: "纸飞机柴犬", file: "ops-1-shiba-plane.webp", defaultTone: "slate" },
+  { id: "studio-a-ops-2-penguin-megaphone", kind: "unified", roleKey: "ops", roleLabel: "发行 / 运营", name: "喇叭企鹅", label: "喇叭企鹅", file: "ops-2-penguin-megaphone.webp", defaultTone: "stone" },
+  { id: "studio-a-ops-3-golden-globe", kind: "unified", roleKey: "ops", roleLabel: "发行 / 运营", name: "地球金毛", label: "地球金毛", file: "ops-3-golden-globe.webp", defaultTone: "sand" },
+  { id: "studio-a-ops-4-bunny-rocket", kind: "unified", roleKey: "ops", roleLabel: "发行 / 运营", name: "火箭垂耳兔", label: "火箭垂耳兔", file: "ops-4-bunny-rocket.webp", defaultTone: "dusk" },
 ] as const;
 
-/** 12 Human geometric presets ported verbatim from core/_src/avatars.py (circular frame). */
-export const V3_HUMAN_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
-  {
-    id: "h01",
-    kind: "human",
-    name: "晨山",
-    defaultTone: "slate",
-    glyph: {
-      id: "hills",
-      shapes: [
-        { tag: "circle", cx: 25.5, cy: 13.5, r: 2.7, fill: "mid" },
-        { tag: "path", d: "M 8.5 27.5 L 17 17 L 23 23.5 L 27.5 19 L 32 27.5 Z", fill: "fg", fillOpacity: 0.82 },
-        { tag: "path", d: "M 17 17 L 23 23.5 L 15 27.5 L 8.5 27.5 Z", fill: "mid", fillOpacity: 0.35 },
-      ],
-    },
-  },
-  {
-    id: "h02",
-    kind: "human",
-    name: "弦月",
-    defaultTone: "dusk",
-    glyph: {
-      id: "crescent",
-      shapes: [
-        { tag: "path", d: "M 24.5 12 A 9.5 9.5 0 1 0 28 24.8 A 7.5 7.5 0 1 1 24.5 12 Z", fill: "fg" },
-        { tag: "circle", cx: 25.5, cy: 15.5, r: 1.5, fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "h03",
-    kind: "human",
-    name: "镜框",
-    defaultTone: "stone",
-    glyph: {
-      id: "glasses",
-      shapes: [
-        { tag: "circle", cx: 14.2, cy: 20, r: 4.6, fill: "none", stroke: "fg", strokeWidth: 1.6 },
-        { tag: "circle", cx: 25.8, cy: 20, r: 4.6, fill: "none", stroke: "fg", strokeWidth: 1.6 },
-        { tag: "path", d: "M 18.8 19.6 Q 20 17.8 21.2 19.6", fill: "none", stroke: "mid", strokeWidth: 1.6, strokeLinecap: "round" },
-        { tag: "line", x1: 9.6, y1: 19, x2: 7.2, y2: 17.8, stroke: "fg", strokeWidth: 1.4, strokeLinecap: "round" },
-        { tag: "line", x1: 30.4, y1: 19, x2: 32.8, y2: 17.8, stroke: "fg", strokeWidth: 1.4, strokeLinecap: "round" },
-      ],
-    },
-  },
-  {
-    id: "h04",
-    kind: "human",
-    name: "松叶",
-    defaultTone: "sage",
-    glyph: {
-      id: "leaf",
-      shapes: [
-        { tag: "path", d: "M 12 28 C 12 16 21 10 29 10 C 29 19 23 28 12 28 Z", fill: "fg", fillOpacity: 0.28, stroke: "fg", strokeWidth: 1.4, strokeLinejoin: "round" },
-        { tag: "line", x1: 12.5, y1: 27.5, x2: 25, y2: 14.5, stroke: "mid", strokeWidth: 1.5, strokeLinecap: "round" },
-      ],
-    },
-  },
-  {
-    id: "h05",
-    kind: "human",
-    name: "纸舟",
-    defaultTone: "slate",
-    glyph: {
-      id: "boat",
-      shapes: [
-        { tag: "polygon", points: "20,10 20,22 27.5,22", fill: "fg" },
-        { tag: "polygon", points: "18.5,14 18.5,22 12.5,22", fill: "mid", fillOpacity: 0.72 },
-        { tag: "path", d: "M 9.5 24 H 30.5 L 27.5 28.5 H 12.5 Z", fill: "fg", fillOpacity: 0.78 },
-      ],
-    },
-  },
-  {
-    id: "h06",
-    kind: "human",
-    name: "叠石",
-    defaultTone: "iron",
-    glyph: {
-      id: "pebbles",
-      shapes: [
-        { tag: "ellipse", cx: 20, cy: 26.5, rx: 9, ry: 3.2, fill: "fg", fillOpacity: 0.72 },
-        { tag: "ellipse", cx: 20, cy: 20.5, rx: 6.5, ry: 2.8, fill: "fg", fillOpacity: 0.9 },
-        { tag: "ellipse", cx: 20, cy: 14.8, rx: 4.2, ry: 2.4, fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "h07",
-    kind: "human",
-    name: "流云",
-    defaultTone: "stone",
-    glyph: {
-      id: "cloud",
-      shapes: [
-        { tag: "path", d: "M 12.5 25.5 H 27 A 4.3 4.3 0 0 0 26.8 17 A 6.2 6.2 0 0 0 15.2 15.8 A 4.6 4.6 0 0 0 12.5 25.5 Z", fill: "fg", fillOpacity: 0.28, stroke: "fg", strokeWidth: 1.4, strokeLinejoin: "round" },
-        { tag: "circle", cx: 24, cy: 21, r: 1.4, fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "h08",
-    kind: "human",
-    name: "书脊",
-    defaultTone: "sand",
-    glyph: {
-      id: "book",
-      shapes: [
-        { tag: "rect", x: 11, y: 11, width: 6, height: 18, rx: 1.5, fill: "fg", fillOpacity: 0.8 },
-        { tag: "rect", x: 18, y: 13, width: 5, height: 16, rx: 1.3, fill: "mid", fillOpacity: 0.8 },
-        { tag: "rect", x: 24, y: 10, width: 5, height: 19, rx: 1.4, fill: "none", stroke: "fg", strokeWidth: 1.3 },
-      ],
-    },
-  },
-  {
-    id: "h09",
-    kind: "human",
-    name: "键帽",
-    defaultTone: "iron",
-    glyph: {
-      id: "keycap",
-      shapes: [
-        { tag: "rect", x: 10, y: 11, width: 20, height: 18, rx: 4, fill: "none", stroke: "fg", strokeWidth: 1.4 },
-        { tag: "rect", x: 13, y: 13, width: 14, height: 11, rx: 2.5, fill: "fg", fillOpacity: 0.2 },
-        { tag: "circle", cx: 20, cy: 18.5, r: 2.2, fill: "mid" },
-      ],
-    },
-  },
-  {
-    id: "h10",
-    kind: "human",
-    name: "声环",
-    defaultTone: "dusk",
-    glyph: {
-      id: "ring",
-      shapes: [
-        { tag: "circle", cx: 20, cy: 20, r: 9.5, fill: "none", stroke: "fg", strokeWidth: 1.4, strokeDasharray: "14 4" },
-        { tag: "circle", cx: 20, cy: 20, r: 5, fill: "none", stroke: "mid", strokeWidth: 1.8 },
-        { tag: "circle", cx: 20, cy: 20, r: 1.7, fill: "fg" },
-      ],
-    },
-  },
-  {
-    id: "h11",
-    kind: "human",
-    name: "晨杯",
-    defaultTone: "sand",
-    glyph: {
-      id: "cup",
-      shapes: [
-        { tag: "path", d: "M 11 16 H 25 V 23 A 5 5 0 0 1 20 28 H 16 A 5 5 0 0 1 11 23 Z", fill: "fg", fillOpacity: 0.28, stroke: "fg", strokeWidth: 1.4 },
-        { tag: "path", d: "M 25 18 H 27.5 A 2.5 2.5 0 0 1 27.5 23 H 25", fill: "none", stroke: "fg", strokeWidth: 1.3 },
-        { tag: "path", d: "M 15.5 11.5 Q 16.5 13.5 15.5 14.5 M 20 10.5 Q 21 12.5 20 14", fill: "none", stroke: "mid", strokeWidth: 1.3, strokeLinecap: "round" },
-      ],
-    },
-  },
-  {
-    id: "h12",
-    kind: "human",
-    name: "微笑",
-    defaultTone: "sage",
-    glyph: {
-      id: "smile",
-      shapes: [
-        { tag: "circle", cx: 15, cy: 16.5, r: 1.7, fill: "fg" },
-        { tag: "circle", cx: 25, cy: 16.5, r: 1.7, fill: "fg" },
-        { tag: "path", d: "M 13.5 23.2 Q 20 28.2 26.5 23.2", fill: "none", stroke: "mid", strokeWidth: 1.8, strokeLinecap: "round" },
-      ],
-    },
-  },
-] as const;
+/** Unified aliases — humans and bots share the exact same 36 occupational avatars. */
+export const V3_BOT_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
+export const V3_HUMAN_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
+export const V3_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
 
-export const V3_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
-  ...V3_BOT_AVATAR_PRESETS,
-  ...V3_HUMAN_AVATAR_PRESETS,
-];
-
-const V3_PRESET_MAP = new Map<V3AvatarPresetId, AvatarPresetDefinition>(
-  V3_AVATAR_PRESETS.map((preset) => [preset.id, preset]),
+const STUDIO_PRESET_MAP = new Map<StudioAvatarPresetId, AvatarPresetDefinition>(
+  STUDIO_AVATAR_PRESETS.map((preset) => [preset.id, preset]),
 );
+
+/** Resolves static avatar WebP URL safely across HTTP (:3900/:3989) and Electron file:// bundles. */
+export function resolveAvatarAssetPath(fileName: string): string {
+  const clean = fileName.replace(/^\/+/, "");
+  const isFileProtocol =
+    typeof window !== "undefined" &&
+    typeof window.location?.protocol === "string" &&
+    window.location.protocol === "file:";
+  if (isFileProtocol) {
+    return `./avatars/studio-a/${clean}`;
+  }
+  const rawBase =
+    typeof import.meta !== "undefined" && import.meta.env?.BASE_URL
+      ? String(import.meta.env.BASE_URL)
+      : "/";
+  if (rawBase === "./" || rawBase.startsWith("./")) {
+    const normalizedRel = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
+    return `${normalizedRel}avatars/studio-a/${clean}`;
+  }
+  const normalizedBase = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
+  return `${normalizedBase}avatars/studio-a/${clean}`;
+}
 
 export function getV3AvatarPreset(
   presetId: string | null | undefined,
@@ -516,10 +161,19 @@ export function getV3AvatarPreset(
 ): AvatarPresetDefinition {
   const fallbackId =
     fallbackKind === "bot"
-      ? DEFAULT_V3_BOT_AVATAR_PRESET_ID
-      : DEFAULT_V3_HUMAN_AVATAR_PRESET_ID;
-  const mapped = mapLegacyAvatarPresetId(presetId, fallbackId);
-  return V3_PRESET_MAP.get(mapped) ?? V3_PRESET_MAP.get(fallbackId)!;
+      ? DEFAULT_STUDIO_BOT_AVATAR_PRESET_ID
+      : DEFAULT_STUDIO_HUMAN_AVATAR_PRESET_ID;
+  const mapped = mapToStudioAvatarPresetId(presetId, fallbackId);
+  return STUDIO_PRESET_MAP.get(mapped) ?? STUDIO_PRESET_MAP.get(fallbackId)!;
+}
+
+/** Deterministically resolves any current or legacy preset ID to a Style A WebP URL. */
+export function resolveAvatarPresetUrl(
+  presetId: string | null | undefined,
+  fallbackKind: "bot" | "human" = "human",
+): string {
+  const preset = getV3AvatarPreset(presetId, fallbackKind);
+  return resolveAvatarAssetPath(preset.file);
 }
 
 export function resolveAvatarTone(

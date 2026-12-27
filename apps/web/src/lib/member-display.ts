@@ -1,5 +1,18 @@
 import { isBotMemberKind } from "@gamestudio/protocol";
 import type { StudioSelectOption } from "./select-controls";
+import {
+  resolveCurrentUserIdentity,
+  useCurrentUserIdentity,
+  type CurrentUserAvatarIdentity,
+  type CurrentUserIdentity,
+} from "./user-identity";
+
+export {
+  resolveCurrentUserIdentity,
+  useCurrentUserIdentity,
+  type CurrentUserAvatarIdentity,
+  type CurrentUserIdentity,
+};
 
 export interface MemberAvatarMeta {
   isBot?: boolean;
@@ -156,9 +169,7 @@ export function buildMemberDisplayMap(
       ? formatMemberDisplayLabel(baseName, isCurrentUser)
       : isCurrentUser && currentCtx?.currentUser
         ? formatMemberDisplayLabel(
-            currentCtx.currentUser.displayName?.trim() ||
-              currentCtx.currentUser.username?.trim() ||
-              "制作人",
+            resolveCurrentUserIdentity(currentCtx.currentUser).displayName,
             true,
           )
         : "未知成员";
@@ -178,10 +189,7 @@ export function buildMemberDisplayMap(
   }
 
   if (currentMemberId && !map.has(currentMemberId) && currentCtx?.currentUser) {
-    const baseName =
-      currentCtx.currentUser.displayName?.trim() ||
-      currentCtx.currentUser.username?.trim() ||
-      "制作人";
+    const baseName = resolveCurrentUserIdentity(currentCtx.currentUser).displayName;
     const displayName = formatMemberDisplayLabel(baseName, true);
     map.set(currentMemberId, {
       id: currentMemberId,

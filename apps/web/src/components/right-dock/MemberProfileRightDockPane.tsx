@@ -34,6 +34,7 @@ import {
 } from "../../lib/model-pool-ui";
 import { useOptionalStudio } from "../../lib/store";
 import { MemberAvatar } from "../MemberAvatar";
+import { getV3AvatarPreset } from "../../lib/v3/avatar-presets";
 import { StudioSelect } from "../ui/StudioSelect";
 import { MemberMemoryPanel } from "../team/MemberMemoryPanel";
 const LazyAvatarPickerModal = lazy(() =>
@@ -391,6 +392,9 @@ export function MemberProfileRightDockPane({
     setUploadingAvatar(true);
     setError(null);
     try {
+      if (hasCustomUrl) {
+        await api.resetMemberAvatar(projectId, memberId);
+      }
       await api.updateProjectOrgMember(projectId, memberId, {
         avatar: {
           ...(member?.avatar ?? {}),
@@ -660,13 +664,6 @@ export function MemberProfileRightDockPane({
     },
     refreshing: loading,
     overflowItems: [
-      {
-        id: "change-avatar",
-        label: "更换头像",
-        icon: "image",
-        testId: "profile-change-avatar-btn",
-        onSelect: () => setShowAvatarPicker(true),
-      },
       ...(isBot && canManageOrg && profile
         ? [
             {
@@ -745,25 +742,16 @@ export function MemberProfileRightDockPane({
       {/* Person-like Profile Header */}
       <div className={`shrink-0 relative z-10 border-b border-[var(--border,var(--gs-hairline))] bg-[var(--page-canvas,var(--gs-surface))] px-3.5 pt-3 space-y-2.5 ${isBot ? "pb-0" : "pb-2"}`}>
         <div className="flex items-center gap-3 min-w-0">
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              data-testid="profile-avatar-toggle-btn"
-              onClick={() => setShowAvatarPicker(true)}
-              title="点击更换头像"
-              aria-label="点击更换头像"
-              className="rounded-full transition hover:opacity-90"
-            >
-              <MemberAvatar
-                kind={member?.kind ?? "bot"}
-                avatar={member?.avatar}
-                avatarId={selectedAvatarId}
-                avatarTone={selectedAvatarTone}
-                displayName={member?.displayName ?? "成员"}
-                size="lg"
-                status={isBot ? (profile?.isPaused ? "paused" : "idle") : null}
-              />
-            </button>
+          <div data-testid="profile-header-avatar" className="relative shrink-0">
+            <MemberAvatar
+              kind={member?.kind ?? "bot"}
+              avatar={member?.avatar}
+              avatarId={selectedAvatarId}
+              avatarTone={selectedAvatarTone}
+              displayName={member?.displayName ?? "成员"}
+              size="lg"
+              status={isBot ? (profile?.isPaused ? "paused" : "idle") : null}
+            />
           </div>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -813,7 +801,7 @@ export function MemberProfileRightDockPane({
           </div>
         </div>
 
-        {/* V3 24-preset Avatar Picker Modal */}
+        {/* R6 36-preset unified Avatar Picker Modal */}
         {showAvatarPicker && (
           <Suspense fallback={null}>
             <LazyAvatarPickerModal
@@ -851,9 +839,9 @@ export function MemberProfileRightDockPane({
           items={
             isBot
               ? [
-                  { value: "profile", label: "人设", testId: "profile-tab-profile" },
+                  { value: "profile", label: "资料与人设", testId: "profile-tab-profile" },
                   { value: "config", label: "模型与权限", testId: "profile-tab-config" },
-                  { value: "memory", label: "偏好", testId: "profile-tab-memory" },
+                  { value: "memory", label: "记忆与偏好", testId: "profile-tab-memory" },
                   { value: "turns", label: "回合", testId: "profile-tab-turns" },
                   { value: "revisions", label: "版本", testId: "profile-tab-revisions" },
                 ]
@@ -875,13 +863,64 @@ export function MemberProfileRightDockPane({
           </div>
         )}
         {notice && (
-          <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] text-[var(--gs-text-secondary)]">
+          <div className="rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1.5 text-[11px] text-[var(--gs-text-secondary)]">
             {notice}
           </div>
         )}
 
         {tab === "profile" && (
           <div className="space-y-3.5">
+            {/* Explicit Avatar Settings Section (clicking header avatar never opens picker) */}
+            <div
+              data-testid="profile-avatar-settings-section"
+              className="flex flex-wrap items-center justify-between gap-2.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <MemberAvatar
+                  kind={member?.kind ?? "bot"}
+                  avatar={member?.avatar}
+                  avatarId={selectedAvatarId}
+                  avatarTone={selectedAvatarTone}
+                  displayName={member?.displayName ?? "成员"}
+                  size="lg"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="truncate text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                    {hasCustomUrl
+                      ? "自定义头像"
+                      : getV3AvatarPreset(selectedAvatarId, isBot ? "bot" : "human").name}
+                  </div>
+                  <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {hasCustomUrl
+                      ? "已上传自定义图片"
+                      : `${getV3AvatarPreset(selectedAvatarId, isBot ? "bot" : "human").roleLabel} · 36 款通用头像`}
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={uploadingAvatar || (!canManageOrg && !canEditCharter)}
+                  testId="profile-avatar-settings-btn"
+                  onClick={() => setShowAvatarPicker(true)}
+                >
+                  头像设置
+                </Button>
+                {hasCustomUrl && (canManageOrg || canEditCharter) ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={uploadingAvatar}
+                    testId="profile-avatar-reset-btn"
+                    onClick={() => void handleResetCustomAvatar()}
+                  >
+                    恢复默认
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
             {/* Identity fields (uniform stacked 2x2 grid) */}
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="block space-y-1">

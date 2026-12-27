@@ -80,6 +80,7 @@ export const UserSchema = z.object({
   id: z.string().min(1),
   username: z.string().min(1),
   displayName: z.string().min(1),
+  roleTitle: z.string().trim().max(80).nullable().optional(),
   role: UserRoleSchema,
   isActive: z.boolean(),
   mustChangePassword: z.boolean().optional(),
