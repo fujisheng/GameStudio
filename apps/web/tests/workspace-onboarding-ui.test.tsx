@@ -13,6 +13,7 @@ import {
   type ProjectKnowledgeListing,
   type ProjectStructureAudit,
 } from "../src/lib/api";
+import { selectStudioOption } from "./helpers/select-helper";
 
 const mockSetCreateProjectModalOpen = vi.fn();
 const mockSetCreateProjectModalTab = vi.fn();
@@ -512,12 +513,114 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     await user.click(within(picker).getByText("MyUnityGame"));
     await user.click(within(picker).getByTestId("picker-confirm-btn"));
 
-    await waitFor(() => {
-      expect(bindSpy).toHaveBeenCalledWith("proj-unbound", {
-        localPath: "/Volumes/FData/MyUnityGame",
-        standardize: true,
-        standardizationMode: "non_destructive",
+      await waitFor(() => {
+        expect(bindSpy).toHaveBeenCalledWith("proj-unbound", {
+          localPath: "/Volumes/FData/MyUnityGame",
+          standardize: true,
+          standardizationMode: "non_destructive",
+        });
       });
+  });
+
+  it("uses StudioSelect dropdowns in CreateProjectModal (idea + import advanced) and grouped quick roots in WorkspaceDirectoryPicker", async () => {
+    const user = userEvent.setup();
+    mockStoreOverrides = { createProjectModalTab: "idea", proMode: false };
+    vi.spyOn(api, "browseWorkspaceDirectories").mockResolvedValue({
+      ...MOCK_BROWSE_ROOT,
+      quickRoots: [
+        ...MOCK_BROWSE_ROOT.quickRoots,
+        {
+          id: "vol-fdata",
+          label: "FData",
+          path: "/Volumes/FData",
+          kind: "volume" as const,
+        },
+      ],
     });
+    const craftSpy = vi.spyOn(api, "createCraftProject").mockResolvedValue({
+      project: {
+        id: "proj-craft-2",
+        slug: "card-fun",
+        name: "Card Fun",
+        description: "desc",
+        engineType: "web",
+        priority: 80,
+        status: "active",
+        defaultWorkspaceMode: "shared_locked",
+        baseBranch: "main",
+        gitRemote: "origin",
+        artifactRetentionDays: 14,
+        settings: {},
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      thread: {} as never,
+      userMessage: null,
+    });
+
+    const { rerender } = render(<CreateProjectModal />);
+    await selectStudioOption(
+      user,
+      screen.getByTestId("create-project-genre-select"),
+      "card",
+    );
+    await selectStudioOption(
+      user,
+      screen.getByTestId("create-project-art-style-select"),
+      "像素复古",
+    );
+
+    // Switch engine via StudioSelect and verify web-only controls hide, then return to web
+    await selectStudioOption(
+      user,
+      screen.getByTestId("create-project-idea-engine-select"),
+      "unity",
+    );
+    expect(screen.queryByTestId("create-project-genre-select")).toBeNull();
+    await selectStudioOption(
+      user,
+      screen.getByTestId("create-project-idea-engine-select"),
+      "web",
+    );
+    expect(screen.getByTestId("create-project-genre-select")).toBeInTheDocument();
+
+    await user.type(screen.getByPlaceholderText(/用大白话描述玩法/), "卡牌肉鸽原型");
+    await user.click(screen.getByRole("button", { name: /创建项目/ }));
+    await waitFor(() => {
+      expect(craftSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          engineType: "web",
+          genre: "card",
+          artStyle: "像素复古",
+        }),
+      );
+    });
+
+    // Open WorkspaceDirectoryPicker and verify grouped quick roots + Escape layering
+    await user.click(screen.getByTestId("idea-browse-dir-btn"));
+    const picker = await screen.findByTestId("workspace-directory-picker");
+    expect(within(picker).queryByText("快捷位置：")).toBeNull();
+    const quickSelect = await within(picker).findByTestId("picker-quick-roots-select");
+    await user.click(quickSelect);
+    const listbox = await screen.findByRole("listbox", { name: "快捷位置" });
+    expect(within(listbox).getByRole("group", { name: "项目目录" })).toBeInTheDocument();
+    expect(within(listbox).getByRole("group", { name: "常用目录" })).toBeInTheDocument();
+    expect(within(listbox).getByRole("group", { name: "外置卷" })).toBeInTheDocument();
+    // Escape closes ONLY the select listbox, NOT the directory picker
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox", { name: "快捷位置" })).toBeNull();
+    expect(screen.getByTestId("workspace-directory-picker")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(screen.queryByTestId("workspace-directory-picker")).toBeNull();
+    });
+
+    // Import tab Advanced engine StudioSelect auto-updates default locks
+    mockStoreOverrides = { createProjectModalTab: "import", proMode: false };
+    rerender(<CreateProjectModal />);
+    await user.click(screen.getByText(/高级工程参数/));
+    const importEngineSelect = await screen.findByTestId("create-project-import-engine-select");
+    await selectStudioOption(user, importEngineSelect, "godot");
+    expect(screen.getByPlaceholderText(/unity-editor/)).toHaveValue("godot-editor, git-sync");
   });
 });

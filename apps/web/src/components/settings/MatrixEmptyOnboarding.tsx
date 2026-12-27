@@ -15,8 +15,8 @@ import {
 } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
-import { QuietTabs } from "../ui/QuietTabs";
 import { StatusDot } from "../ui/StatusDot";
+import { StudioSelect } from "../ui/StudioSelect";
 
 export interface MatrixEmptyOnboardingProps {
   canManage: boolean;
@@ -214,18 +214,22 @@ export function MatrixEmptyOnboarding({
                 className="gs-input h-9 sm:h-8 w-full rounded-lg pl-8 pr-3 text-base sm:text-[12px]"
               />
             </div>
-            <QuietTabs
+            <StudioSelect
+              testId="matrix-empty-family-select"
               ariaLabel="按模型家族筛选"
-              variant="underline"
-              height="compact"
+              leadingIcon="filter"
+              size="sm"
               value={familyFilter}
-              onChange={setFamilyFilter}
-              items={[
-                { value: "all", label: "全部" },
+              onChange={(val) =>
+                setFamilyFilter(val as "all" | "gemini" | "claude" | "deepseek")
+              }
+              options={[
+                { value: "all", label: "全部家族" },
                 { value: "gemini", label: "Gemini" },
                 { value: "claude", label: "Claude" },
                 { value: "deepseek", label: "DeepSeek" },
               ]}
+              className="w-[136px] shrink-0 !h-9 sm:!h-8"
             />
           </div>
         )}

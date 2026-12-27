@@ -94,6 +94,8 @@ export function AvatarPickerModal({
   const activeToneMeta = getAvatarToneMeta(draftTone);
   const previewImageUrl = showCustomPreview ? (value.imageUrl ?? null) : null;
   const displayedError = localError ?? error;
+  const showBotSection = !restrictToSubjectKind || subjectKind === "bot";
+  const showHumanSection = !restrictToSubjectKind || subjectKind === "human";
 
   const handleSelectPreset = (preset: AvatarPresetDefinition) => {
     if (busy) return;
@@ -218,7 +220,11 @@ export function AvatarPickerModal({
               {title}
             </h2>
             <p className="text-[11px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-muted))]">
-              告别单字缩写 · 24 款极简克制几何头像（Bot 方圆角 / 人类正圆），支持自定义上传与重置
+              {restrictToSubjectKind
+                ? subjectKind === "bot"
+                  ? "12 款 Bot 极简几何头像（圆角方形），支持 6 种中性底色与自定义上传"
+                  : "12 款人类极简几何头像（正圆形），支持 6 种中性底色与自定义上传"
+                : "告别单字缩写 · 24 款极简克制几何头像（Bot 方圆角 / 人类正圆），支持自定义上传与重置"}
             </p>
           </div>
           <IconButton
@@ -343,31 +349,35 @@ export function AvatarPickerModal({
 
           {/* Right preset grids */}
           <div className="min-w-0 space-y-5">
-            <section className="space-y-3">
-              <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
-                Bot 预设（12 款 · 圆角方形）
-              </div>
-              <div
-                data-testid="avatar-grid-bot"
-                className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
-              >
-                {V3_BOT_AVATAR_PRESETS.map(renderPresetTile)}
-              </div>
-            </section>
+            {showBotSection && (
+              <section className="space-y-3">
+                <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
+                  Bot 预设（12 款 · 圆角方形）
+                </div>
+                <div
+                  data-testid="avatar-grid-bot"
+                  className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
+                >
+                  {V3_BOT_AVATAR_PRESETS.map(renderPresetTile)}
+                </div>
+              </section>
+            )}
 
-            <div className="gs-hairline-t" />
+            {showBotSection && showHumanSection && <div className="gs-hairline-t" />}
 
-            <section className="space-y-3">
-              <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
-                人类成员预设（12 款 · 正圆形）
-              </div>
-              <div
-                data-testid="avatar-grid-human"
-                className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
-              >
-                {V3_HUMAN_AVATAR_PRESETS.map(renderPresetTile)}
-              </div>
-            </section>
+            {showHumanSection && (
+              <section className="space-y-3">
+                <div className="text-[12px] font-semibold text-[var(--foreground,var(--gs-text))]">
+                  人类成员预设（12 款 · 正圆形）
+                </div>
+                <div
+                  data-testid="avatar-grid-human"
+                  className="grid grid-cols-4 gap-2 sm:grid-cols-6 sm:gap-2.5"
+                >
+                  {V3_HUMAN_AVATAR_PRESETS.map(renderPresetTile)}
+                </div>
+              </section>
+            )}
 
             {displayedError ? (
               <div

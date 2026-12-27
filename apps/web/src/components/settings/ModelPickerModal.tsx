@@ -20,8 +20,10 @@ import {
 import { StudioIcon } from "../icons";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
-import { QuietTabs } from "../ui/QuietTabs";
+import { IconActionButton } from "../ui/IconActionButton";
 import { StatusDot } from "../ui/StatusDot";
+import { StudioSelect } from "../ui/StudioSelect";
+import type { StudioSelectOptionOrGroup } from "../../lib/select-controls";
 import { SettingsSwitch } from "./SettingsControls";
 
 export interface ModelPickerModalProps {
@@ -110,23 +112,32 @@ export function ModelPickerModal({
     return () => window.clearTimeout(timer);
   }, [open, loadCatalog]);
 
-  const filterChips = useMemo(() => {
-    const chips: Array<{ id: QuickFilterId; label: string }> = [
-      { id: "all", label: "全部" },
-      { id: "gemini", label: "Gemini" },
-      { id: "claude", label: "Claude" },
-      { id: "deepseek", label: "DeepSeek" },
-      { id: "video", label: "生视频" },
+  const filterOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
+    const cliOptions = providers
+      .filter((p) => discovered.some((m) => m.providerId === p.id))
+      .map((p) => ({
+        value: `cli:${p.id}`,
+        label: formatProviderShortLabel(p.id, providers),
+      }));
+    const groups: StudioSelectOptionOrGroup[] = [
+      { value: "all", label: "全部模型" },
+      {
+        label: "按家族与能力",
+        options: [
+          { value: "gemini", label: "Gemini" },
+          { value: "claude", label: "Claude" },
+          { value: "deepseek", label: "DeepSeek" },
+          { value: "video", label: "生视频" },
+        ],
+      },
     ];
-    for (const p of providers) {
-      if (discovered.some((m) => m.providerId === p.id)) {
-        chips.push({
-          id: `cli:${p.id}`,
-          label: formatProviderShortLabel(p.id, providers),
-        });
-      }
+    if (cliOptions.length > 0) {
+      groups.push({
+        label: "按 CLI 来源",
+        options: cliOptions,
+      });
     }
-    return chips;
+    return groups;
   }, [providers, discovered]);
 
   const groupedFiltered = useMemo(() => {
@@ -231,6 +242,30 @@ export function ModelPickerModal({
             />
           </div>
 
+          <div className="flex items-center gap-1 shrink-0">
+            <StudioSelect
+              testId="model-picker-filter-select"
+              ariaLabel="筛选模型家族或 CLI 来源"
+              leadingIcon="filter"
+              size="sm"
+              value={activeFilter}
+              onChange={(next) => setActiveFilter(next as QuickFilterId)}
+              options={filterOptions}
+              preferredMenuWidth={200}
+              className="w-[152px] shrink-0 !h-9 sm:!h-8"
+              menuClassName="!z-[110]"
+            />
+            {activeFilter !== "all" && (
+              <IconActionButton
+                icon="close"
+                size="sm"
+                label="清除模型筛选"
+                testId="model-picker-filter-clear"
+                onClick={() => setActiveFilter("all")}
+              />
+            )}
+          </div>
+
           <div className="flex items-center gap-2 rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 h-9 sm:h-8">
             <SettingsSwitch
               testId="model-picker-hide-unauth"
@@ -255,22 +290,6 @@ export function ModelPickerModal({
           >
             刷新探测
           </Button>
-        </div>
-
-        {/* 快捷筛选 */}
-        <div className="overflow-x-auto pb-0.5">
-          <QuietTabs
-            ariaLabel="模型快捷筛选"
-            variant="underline"
-            height="compact"
-            value={activeFilter}
-            onChange={setActiveFilter}
-            items={filterChips.map((chip) => ({
-              value: chip.id,
-              label: chip.label,
-              testId: `model-picker-filter-${chip.id}`,
-            }))}
-          />
         </div>
 
         {error && (
