@@ -729,27 +729,38 @@ describe("Tag & Badge Color Semantics Governance", () => {
       });
 
       const user = userEvent.setup();
-      render(
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={() => {}} />
-          <ProjectTaskReportsView projectId="proj-1" projectName="StarRunner" />
-        </div>,
-      );
+      const origWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 900,
+      });
+      try {
+        render(
+          <ProjectTaskReportsView projectId="proj-1" projectName="StarRunner" />,
+        );
 
-      await screen.findByText("结构化报告治理");
-      // IssueStudio v3 list rows render quiet pure-text source metadata without loud badges
-      const reportRow = screen.getAllByTestId("col2-docs-report-item")[0]!;
-      expect(reportRow.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
+        await screen.findByText("结构化报告治理");
+        // IssueStudio v3 list rows render quiet pure-text source metadata without loud badges
+        const reportRow = screen.getAllByTestId("task-report-item")[0]!;
+        expect(reportRow.querySelector(".gs-badge-danger, .gs-badge-warning, .gs-badge-accent, .gs-badge-success")).toBeNull();
 
-      await user.click(screen.getByText("结构化报告治理"));
-      const detail = await screen.findByTestId("task-report-detail-view");
-      // Technical metadata (source/completeness) folds cleanly behind quiet "技术详情" toggle
-      await user.click(within(detail).getByTestId("report-mobile-meta-toggle"));
-      const sourceMatches = within(detail).getAllByText(/结构化提交/);
-      expect(sourceMatches.length).toBeGreaterThan(0);
-      expect(sourceMatches.some((el) => el.className.includes("gs-badge-danger") || el.className.includes("gs-badge-warning"))).toBe(false);
-      expect(within(detail).queryByText("选定方案")).toBeNull();
-      expect(within(detail).getByText("WCAG AA 达标").className).not.toMatch(/gs-badge-(?:danger|warning|accent|info|success)/);
+        await user.click(screen.getByText("结构化报告治理"));
+        const detail = await screen.findByTestId("task-report-detail-view");
+        // Technical metadata (source/completeness) folds cleanly behind quiet "技术详情" toggle
+        await user.click(within(detail).getByTestId("report-mobile-meta-toggle"));
+        const sourceMatches = within(detail).getAllByText(/结构化提交/);
+        expect(sourceMatches.length).toBeGreaterThan(0);
+        expect(sourceMatches.some((el) => el.className.includes("gs-badge-danger") || el.className.includes("gs-badge-warning"))).toBe(false);
+        expect(within(detail).queryByText("选定方案")).toBeNull();
+        expect(within(detail).getByText("WCAG AA 达标").className).not.toMatch(/gs-badge-(?:danger|warning|accent|info|success)/);
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: origWidth,
+        });
+      }
     });
 
     it("neutralizes metadata/source/scope/ready tags in ProjectCapabilitiesView while keeping deprecated/missing/cost warnings", async () => {

@@ -29,6 +29,7 @@ import {
   normalizeNeedsYouNotifId,
 } from "../src/lib/v3/notifications";
 import { TurnBasedInboxView } from "../src/components/v3/inbox/TurnBasedInboxView";
+import { resetInboxCategoryFilterForTests } from "../src/components/v3/shell/Col2DomainHost";
 import { SupervisorReportView } from "../src/components/v3/comm/SupervisorReportView";
 import { GlobalQueueRightDockPane } from "../src/components/right-dock/GlobalQueueRightDockPane";
 
@@ -151,6 +152,7 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
   beforeEach(() => {
     vi.clearAllMocks();
     resetSnoozedInboxIdsForTests();
+    resetInboxCategoryFilterForTests();
     resetMocks();
   });
 
@@ -484,6 +486,7 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
     } as never);
 
     mockV3State.current = {
+      isAllProjectsScope: false,
       needsYouItems: [
         {
           id: "work_item:wi-star",
@@ -518,17 +521,29 @@ describe("Track A (Phase 2): notifications dedupe, Turn-Based inbox, slim superv
       refreshOrgInbox: mockV3RefreshOrgInbox,
     };
 
-    render(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
+    const { rerender } = render(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
 
-    // Scope switcher (inside single filter/sort popover per v3) filters between all projects (2) and current project (1)
+    // No duplicate scope switch inside Inbox filter menu; driven strictly by v3.isAllProjectsScope
     expect(screen.queryByTestId("inbox-scope-count")).toBeNull();
-    expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
-    fireEvent.click(screen.getByTestId("inbox-filter-trigger"));
-    fireEvent.click(await screen.findByTestId("inbox-scope-current"));
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("1");
     expect(screen.queryByTestId("inbox-item-org_proposal:prop-rogue")).toBeNull();
     fireEvent.click(screen.getByTestId("inbox-filter-trigger"));
-    fireEvent.click(await screen.findByTestId("inbox-scope-all"));
+    expect(screen.queryByTestId("inbox-scope-all")).toBeNull();
+    expect(screen.queryByTestId("inbox-scope-current")).toBeNull();
+    // Single category menu filters deliveries cleanly
+    fireEvent.click(await screen.findByTestId("inbox-category-deliveries"));
+    expect(screen.queryByTestId("inbox-section-needs-me")).toBeNull();
+    expect(screen.getByTestId("inbox-section-updates")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("inbox-filter-trigger"));
+    fireEvent.click(await screen.findByTestId("inbox-category-all"));
+    expect(screen.getByTestId("inbox-section-needs-me")).toBeInTheDocument();
+
+    // Flip top-level scope to All Projects -> both items show
+    mockV3State.current = {
+      ...mockV3State.current,
+      isAllProjectsScope: true,
+    };
+    rerender(<TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />);
     expect(screen.getByTestId("inbox-count-needs-me")).toHaveTextContent("2");
 
     // Clicking title / running row / report row opens RightDock

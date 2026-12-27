@@ -144,6 +144,102 @@ export const StudioOverviewTotalsSchema = z.object({
 });
 export type StudioOverviewTotals = z.infer<typeof StudioOverviewTotalsSchema>;
 
+/** 待我拍板数量分项明细（保证 totals.needsYou 与各来源去重一致） */
+export const StudioOverviewNeedsYouBreakdownSchema = z.object({
+  workItems: z.number().int().nonnegative(),
+  dispatchDecisions: z.number().int().nonnegative(),
+  memberProposals: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+});
+export type StudioOverviewNeedsYouBreakdown = z.infer<
+  typeof StudioOverviewNeedsYouBreakdownSchema
+>;
+
+/** 跨项目未绑定至 needs_you 工作项的待拍板调度决策卡 */
+export const StudioOverviewPendingDispatchDecisionSchema = z.object({
+  messageId: z.string().min(1),
+  projectId: z.string().min(1),
+  projectName: z.string().min(1),
+  projectSlug: z.string().min(1),
+  title: z.string().min(1),
+  question: z.string().default(""),
+  options: z.array(WorkItemNeedsYouOptionSchema).default([]),
+  workerJobId: z.string().nullable().optional(),
+  workItemId: z.string().nullable().optional(),
+  mergeQueueDecision: z.boolean().optional(),
+  dependencyDecision: z.boolean().optional(),
+  createdAt: z.number().int().nonnegative(),
+});
+export type StudioOverviewPendingDispatchDecision = z.infer<
+  typeof StudioOverviewPendingDispatchDecisionSchema
+>;
+
+/** 单项目拍板接口：待审成员提议 */
+export const ProjectDecisionMemberProposalSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  displayName: z.string().min(1),
+  purposeMd: z.string().default(""),
+  createdAt: z.number().int().nonnegative(),
+});
+export type ProjectDecisionMemberProposal = z.infer<
+  typeof ProjectDecisionMemberProposalSchema
+>;
+
+/** 单项目拍板接口：旧版门禁摘要 */
+export const ProjectDecisionLegacyGateSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  taskId: z.string().min(1),
+  taskTitle: z.string().nullable().optional(),
+  title: z.string().min(1),
+  summaryMd: z.string().default(""),
+  createdAt: z.number().int().nonnegative(),
+});
+export type ProjectDecisionLegacyGate = z.infer<
+  typeof ProjectDecisionLegacyGateSchema
+>;
+
+/** 单项目拍板接口：旧版阻塞摘要 */
+export const ProjectDecisionLegacyBlockerSchema = z.object({
+  id: z.string().min(1),
+  projectId: z.string().min(1),
+  taskId: z.string().min(1),
+  taskTitle: z.string().nullable().optional(),
+  title: z.string().min(1),
+  detailMd: z.string().default(""),
+  createdAt: z.number().int().nonnegative(),
+});
+export type ProjectDecisionLegacyBlocker = z.infer<
+  typeof ProjectDecisionLegacyBlockerSchema
+>;
+
+/** GET /api/projects/:projectId/decisions 统一去重响应体 */
+export const ProjectDecisionsResponseSchema = z.object({
+  projectId: z.string().min(1),
+  generatedAt: z.number().int().nonnegative(),
+  workItemDecisions: z.array(StudioOverviewNeedsYouWorkItemSchema),
+  dispatchDecisions: z.array(StudioOverviewPendingDispatchDecisionSchema),
+  memberProposals: z.array(ProjectDecisionMemberProposalSchema),
+  legacyInbox: z
+    .object({
+      gates: z.array(ProjectDecisionLegacyGateSchema),
+      blockers: z.array(ProjectDecisionLegacyBlockerSchema),
+    })
+    .optional(),
+  counts: z.object({
+    workItems: z.number().int().nonnegative(),
+    dispatchDecisions: z.number().int().nonnegative(),
+    memberProposals: z.number().int().nonnegative(),
+    legacyGates: z.number().int().nonnegative(),
+    legacyBlockers: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+  }),
+});
+export type ProjectDecisionsResponse = z.infer<
+  typeof ProjectDecisionsResponseSchema
+>;
+
 /** GET /api/studio/overview 响应体 */
 export const StudioOverviewResponseSchema = z.object({
   generatedAt: z.number().int().nonnegative(),
@@ -151,6 +247,10 @@ export const StudioOverviewResponseSchema = z.object({
   totals: StudioOverviewTotalsSchema,
   projects: z.array(StudioOverviewProjectCardSchema),
   needsYouWorkItems: z.array(StudioOverviewNeedsYouWorkItemSchema),
+  needsYouBreakdown: StudioOverviewNeedsYouBreakdownSchema.optional(),
+  pendingDispatchDecisions: z
+    .array(StudioOverviewPendingDispatchDecisionSchema)
+    .optional(),
 });
 export type StudioOverviewResponse = z.infer<
   typeof StudioOverviewResponseSchema

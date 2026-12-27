@@ -474,7 +474,7 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     );
 
     const panel = screen.getByTestId("col2-team-panel");
-    expect(within(panel).getByText("团队与能力")).toBeInTheDocument();
+    expect(within(panel).getByText("团队与治理")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-add-member")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-team-skills-shortcut")).toBeInTheDocument();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
@@ -546,8 +546,9 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     expect(mockSetTeamSubView).toHaveBeenCalledWith("skills");
 
     const backBtn = await screen.findByTestId("col2-team-drill-back");
-    expect(backBtn).toHaveTextContent("团队与能力");
-    expect(screen.getByTestId("col2-cap-group-categories")).toBeInTheDocument();
+    expect(backBtn).toHaveTextContent("团队与治理");
+    expect(screen.queryByTestId("col2-cap-group-categories")).toBeNull();
+    expect(screen.getByTestId("col2-cap-group-list")).toBeInTheDocument();
 
     // Desktop Col 3 has ZERO fake nested gs-split-grid or gs-wiki-sidebar
     const capView = screen.getByTestId("project-capabilities-view");
@@ -566,10 +567,17 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       );
     });
 
-    // Filtering by category updates Col 2 list cleanly
+    // Filtering by category & scope via real FilterTrigger dropdown updates Col 2 list cleanly
+    await user.click(screen.getByTestId("col2-cap-scope-toggle"));
+    expect(await screen.findByTestId("col2-cap-filter-menu")).toBeInTheDocument();
     await user.click(screen.getByTestId("col2-cap-category-art"));
     expect(screen.getByTestId("col2-cap-item-bubble-vfx-shader")).toBeInTheDocument();
     expect(screen.queryByTestId("col2-cap-item-bubble-physics-core")).toBeNull();
+    await user.click(screen.getByTestId("col2-cap-scope-toggle"));
+    await user.click(await screen.findByTestId("col2-cap-scope-all"));
+    await user.click(screen.getByTestId("col2-cap-scope-toggle"));
+    await user.click(await screen.findByTestId("col2-cap-category-all"));
+    expect(screen.getByTestId("col2-cap-item-gs-qa-blind-review")).toBeInTheDocument();
 
     // Back returns Col 2 to root 3 groups
     await user.click(backBtn);
@@ -750,6 +758,16 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
     expect(activeRows).toHaveLength(1);
     expect(activeRows[0]?.getAttribute("data-testid")).toMatch(/^col2-preview-source-/);
 
+    // FilterTrigger opens real <Menu> dropdown for 1-click source filtering
+    await user.click(within(col2).getByTestId("col2-preview-filter-toggle"));
+    expect(await screen.findByTestId("col2-preview-filter-menu")).toBeInTheDocument();
+    await user.click(screen.getByTestId("col2-preview-filter-option-unity"));
+    expect(within(col2).getByTestId("col2-preview-source-unity")).toBeInTheDocument();
+    expect(within(col2).queryByTestId("col2-preview-source-web")).toBeNull();
+    await user.click(within(col2).getByTestId("col2-preview-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-preview-filter-option-all"));
+    expect(within(col2).getByTestId("col2-preview-source-web")).toBeInTheDocument();
+
     // Viewport presets sync live Col 2 -> Col 3 without adding a second active card
     await user.click(within(col2).getByTestId("col2-preview-viewport-desktop-16-9"));
     await waitFor(() => {
@@ -768,11 +786,24 @@ describe("Wave 2 T4 — 3+1 Team, Capabilities Drill-Down, Project Settings & Pr
       expect(onRefresh).toHaveBeenCalled();
     });
 
-    // Toolbar icon buttons exist
+    // Toolbar keeps flip & layout toggle; restart is removed and screenshot moves into overflow menu
     expect(screen.getByTestId("preview-viewport-flip")).toBeInTheDocument();
-    expect(screen.getByTestId("preview-screenshot-btn")).toBeInTheDocument();
-    expect(screen.getByTestId("preview-restart-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("preview-restart-btn")).toBeNull();
+    expect(screen.queryByTestId("preview-screenshot-btn")).toBeNull();
     expect(screen.getByTestId("preview-layout-mode-toggle")).toBeInTheDocument();
+
+    // RightDockUtilityCluster wrapper is hidden on mobile (<lg)
+    const utilityEl = screen.queryByTestId("right-dock-utility-cluster");
+    if (utilityEl?.parentElement) {
+      expect(utilityEl.parentElement.className).toContain("hidden");
+      expect(utilityEl.parentElement.className).toContain("lg:inline-flex");
+    }
+
+    // Screenshot lives in preview-overflow-menu
+    await user.click(screen.getByTestId("preview-overflow-menu-trigger"));
+    const overflowMenu = await screen.findByTestId("preview-overflow-menu");
+    expect(within(overflowMenu).getByTestId("preview-screenshot-btn")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
 
     // Fullscreen overlay controls are pure icon-only L1 buttons (zero visible text labels)
     await user.click(screen.getByTestId("preview-fullscreen-toggle"));

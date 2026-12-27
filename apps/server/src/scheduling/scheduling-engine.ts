@@ -3862,9 +3862,29 @@ export class SchedulingEngine {
       modelTier: ModelTier;
       modelSource: ExecutionModelSource;
     },
+    options?: {
+      workItemId?: string | null;
+      itemIdByTaskKey?: ReadonlyMap<string, string>;
+    },
   ): SchedulingTicket[] {
     if (groups.length === 0) return [];
     const createdIds: string[] = [];
+    let planWorkItemId: string | null = options?.workItemId ?? null;
+    if (!planWorkItemId) {
+      try {
+        const linkRow = this.db
+          .prepare(
+            `SELECT l.item_id FROM work_item_links l
+             JOIN work_items w ON w.id = l.item_id
+             WHERE w.project_id = ? AND l.kind = 'explore_plan' AND l.ref = ?
+             LIMIT 1`,
+          )
+          .get(projectId, plan.id) as { item_id?: string } | undefined;
+        planWorkItemId = linkRow?.item_id ?? null;
+      } catch {
+        // ignore stripped schemas missing work_item_links
+      }
+    }
     const ticketIdByTaskKey = new Map<string, string>();
     const preAllocated = groups.map((group) => {
       const ticketId = shortId("tkt");
@@ -3977,11 +3997,13 @@ export class SchedulingEngine {
           }
         }
         const initialStatus: TicketStatus = hasUnmet ? "waiting_deps" : "queued";
+        const boundItemId =
+          options?.itemIdByTaskKey?.get(t.key) ?? planWorkItemId ?? null;
 
         this.db
           .prepare(
             `INSERT INTO scheduling_tickets (
-               id, project_id, title, mandate, producer_verbatim, coordinator_summary,
+               id, project_id, item_id, title, mandate, producer_verbatim, coordinator_summary,
                role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
                status, workspace_mode,
                depends_on_json, origin_message_id, origin_scope,
@@ -3989,11 +4011,12 @@ export class SchedulingEngine {
                model_tier, model_source,
                intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           )
           .run(
             ticketId,
             projectId,
+            boundItemId,
             t.title,
             mandate,
             t.goal,
@@ -4018,6 +4041,37 @@ export class SchedulingEngine {
             now,
             now,
           );
+
+        if (boundItemId) {
+          try {
+            this.db
+              .prepare(
+                `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+                 VALUES (?, ?, 'explore_plan', ?, ?, ?)`,
+              )
+              .run(
+                shortId("wil"),
+                boundItemId,
+                plan.id,
+                JSON.stringify({ source: "expand_explore_plan" }),
+                now,
+              );
+            this.db
+              .prepare(
+                `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+                 VALUES (?, ?, 'ticket', ?, ?, ?)`,
+              )
+              .run(
+                shortId("wil"),
+                boundItemId,
+                ticketId,
+                JSON.stringify({ source: "expand_explore_plan", explorePlanId: plan.id }),
+                now,
+              );
+          } catch {
+            // ignore stripped schemas missing work_item_links
+          }
+        }
 
         if (hasDeps) {
           upsertDependencyEdges(

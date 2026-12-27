@@ -661,8 +661,10 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
     });
 
     // Main view stage updates key on tab switch
-    // Switch to global overview and filter needs_you in-place (V-08: desktop filters without stealing dock focus)
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // Switch to global overview via top-left All Projects scope switcher + Board and filter needs_you in-place
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     const needsYouTab = await screen.findByTestId("global-filter-tab-needs_you");
     await user.click(needsYouTab);
     expect(needsYouTab).toHaveAttribute("data-active", "true");

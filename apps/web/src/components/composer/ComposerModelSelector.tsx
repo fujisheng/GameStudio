@@ -69,7 +69,7 @@ function computePortalPosition(
   estimatedHeight = 320,
 ): CSSProperties {
   if (!triggerEl || typeof window === "undefined") {
-    return { position: "fixed", left: 16, bottom: 72, width: menuWidth, zIndex: 90 };
+    return { position: "fixed", right: 16, bottom: 72, width: menuWidth, zIndex: 90 };
   }
   const rect = triggerEl.getBoundingClientRect();
   const shellEl = triggerEl.closest<HTMLElement>('[data-chat-composer-shell="true"]');
@@ -77,7 +77,9 @@ function computePortalPosition(
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const safeWidth = Math.min(menuWidth, Math.max(200, vw - 16));
-  const left = Math.max(8, Math.min(rect.left, vw - safeWidth - 8));
+  // 右对齐触发器（适应 v8 右置模型切换器），防止弹出面板溢出视口右侧
+  const preferredLeft = rect.right - safeWidth;
+  const left = Math.max(8, Math.min(preferredLeft, vw - safeWidth - 8));
   // 优先以整张输入卡片顶边为基准向上弹出，避免浮层压住输入框正文与占位符
   const topAnchor = shellRect ? shellRect.top : rect.top;
   const spaceAbove = topAnchor - 12;
@@ -90,7 +92,7 @@ function computePortalPosition(
       width: safeWidth,
       maxHeight: Math.max(180, Math.min(410, spaceAbove)),
       zIndex: 90,
-      transformOrigin: "bottom left",
+      transformOrigin: "bottom right",
     };
   }
   return {
@@ -100,7 +102,7 @@ function computePortalPosition(
     width: safeWidth,
     maxHeight: Math.max(160, Math.min(410, spaceBelow)),
     zIndex: 90,
-    transformOrigin: "top left",
+    transformOrigin: "top right",
   };
 }
 
@@ -128,18 +130,14 @@ export function ComposerModelSelector({
 }: ComposerModelSelectorProps) {
   const isCompactViewport = useIsCompactViewport();
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [effortMenuOpen, setEffortMenuOpen] = useState(false);
   const [activeCliTab, setActiveCliTab] = useState(providerId);
   const [searchQuery, setSearchQuery] = useState("");
   const [feedbackText, setFeedbackText] = useState<string | null>(null);
   const [localSwitching, setLocalSwitching] = useState(false);
   const [modelMenuStyle, setModelMenuStyle] = useState<CSSProperties>({});
-  const [effortMenuStyle, setEffortMenuStyle] = useState<CSSProperties>({});
 
   const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
-  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const effortMenuRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -269,39 +267,22 @@ export function ComposerModelSelector({
     setModelMenuStyle(computePortalPosition(modelTriggerRef.current, 360, 360));
   }, []);
 
-  const syncEffortMenuPosition = useCallback(() => {
-    setEffortMenuStyle(computePortalPosition(effortTriggerRef.current, 184, 240));
-  }, []);
-
   useLayoutEffect(() => {
     if (!modelMenuOpen || isCompactViewport) return;
     syncModelMenuPosition();
   }, [isCompactViewport, modelMenuOpen, activeCliTab, searchQuery, syncModelMenuPosition]);
 
-  useLayoutEffect(() => {
-    if (!effortMenuOpen || isCompactViewport) return;
-    syncEffortMenuPosition();
-  }, [isCompactViewport, effortMenuOpen, syncEffortMenuPosition]);
-
   useEffect(() => {
-    if (!modelMenuOpen && !effortMenuOpen) return;
+    if (!modelMenuOpen) return;
 
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (
-        modelMenuOpen &&
         !modelTriggerRef.current?.contains(target) &&
         !modelMenuRef.current?.contains(target)
       ) {
         setModelMenuOpen(false);
         setSearchQuery("");
-      }
-      if (
-        effortMenuOpen &&
-        !effortTriggerRef.current?.contains(target) &&
-        !effortMenuRef.current?.contains(target)
-      ) {
-        setEffortMenuOpen(false);
       }
     };
 
@@ -310,14 +291,12 @@ export function ComposerModelSelector({
         event.preventDefault();
         event.stopPropagation();
         setModelMenuOpen(false);
-        setEffortMenuOpen(false);
         setSearchQuery("");
       }
     };
 
     const handleReposition = () => {
-      if (modelMenuOpen) syncModelMenuPosition();
-      if (effortMenuOpen) syncEffortMenuPosition();
+      syncModelMenuPosition();
     };
 
     document.addEventListener("mousedown", handleMouseDown);
@@ -330,12 +309,7 @@ export function ComposerModelSelector({
       window.removeEventListener("resize", handleReposition);
       window.removeEventListener("scroll", handleReposition, true);
     };
-  }, [
-    modelMenuOpen,
-    effortMenuOpen,
-    syncModelMenuPosition,
-    syncEffortMenuPosition,
-  ]);
+  }, [modelMenuOpen, syncModelMenuPosition]);
 
   useEffect(() => {
     if (modelMenuOpen && showSearch) {
@@ -356,7 +330,6 @@ export function ComposerModelSelector({
     modelEffort: string;
   }) => {
     setModelMenuOpen(false);
-    setEffortMenuOpen(false);
     setSearchQuery("");
     if (
       target.mode !== "auto" &&
@@ -404,28 +377,6 @@ export function ComposerModelSelector({
   const providerPrefix = providerId || "acp";
 
   const currentEffortTrimmed = (modelEffort ?? "").trim();
-  const effortDisplayLabel = useMemo(() => {
-    if (currentEffortTrimmed) {
-      const matched = supportedEfforts.find(
-        (o) => o.value.toLowerCase() === currentEffortTrimmed.toLowerCase(),
-      );
-      return resolveRawEffortLabel(currentEffortTrimmed, matched?.name);
-    }
-    const def = currentModelMeta?.defaultEffort?.trim();
-    if (def) {
-      const matched = supportedEfforts.find(
-        (o) => o.value.toLowerCase() === def.toLowerCase(),
-      );
-      return resolveRawEffortLabel(def, matched?.name);
-    }
-    return null;
-  }, [currentEffortTrimmed, currentModelMeta?.defaultEffort, supportedEfforts]);
-
-  const effortTriggerLabel = currentEffortTrimmed
-    ? effortDisplayLabel || currentEffortTrimmed
-    : effortDisplayLabel
-      ? `默认 · ${effortDisplayLabel}`
-      : "默认强度";
 
   const isSameTabAsCurrent =
     (selectedTabProvider?.id ?? providerId) === providerId;
@@ -623,6 +574,69 @@ export function ComposerModelSelector({
               )}
             </div>
 
+            {supportedEfforts.length > 0 && (
+              <div
+                data-testid="worker-model-effort-section"
+                className="mt-1.5 border-t border-[var(--gs-hairline)] px-1.5 pt-1.5"
+              >
+                <div className="mb-1 text-[11px] font-medium gs-text-muted">
+                  推理强度
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    role="option"
+                    data-testid="worker-effort-option-default"
+                    aria-selected={!currentEffortTrimmed}
+                    disabled={triggerDisabled}
+                    onClick={() =>
+                      void invokeSwitch({
+                        providerId,
+                        modelId,
+                        modelEffort: "",
+                      })
+                    }
+                    className={`inline-flex ${isCompactViewport ? "min-h-[32px] px-2.5 text-[12px]" : "h-6 px-2 text-[11px]"} items-center gap-1 rounded-[6px] border-0 transition disabled:opacity-45 ${
+                      !currentEffortTrimmed
+                        ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                        : "bg-transparent gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                    }`}
+                  >
+                    <span>默认</span>
+                  </button>
+                  {supportedEfforts.map((opt) => {
+                    const label = resolveRawEffortLabel(opt.value, opt.name);
+                    const selected =
+                      currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        data-testid={`worker-effort-option-${opt.value}`}
+                        aria-selected={selected}
+                        disabled={triggerDisabled}
+                        onClick={() =>
+                          void invokeSwitch({
+                            providerId,
+                            modelId,
+                            modelEffort: opt.value,
+                          })
+                        }
+                        className={`inline-flex ${isCompactViewport ? "min-h-[32px] px-2.5 text-[12px]" : "h-6 px-2 text-[11px]"} items-center gap-1 rounded-[6px] border-0 transition disabled:opacity-45 ${
+                          selected
+                            ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                            : "bg-transparent gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                        }`}
+                      >
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[11px] gs-text-muted leading-snug">
               {isTabUnavailable
                 ? "当前 CLI 未就绪，请先在设置中心检查"
@@ -630,63 +644,6 @@ export function ComposerModelSelector({
                   ? "同 CLI 活跃会话优先无损热切换"
                   : "切换不同 CLI 将保留工作区与会话历史交接"}
             </div>
-    </>
-  );
-
-  const effortMenuInner = (
-    <>
-            <button
-              type="button"
-              role="option"
-              aria-selected={!currentEffortTrimmed}
-              onClick={() =>
-                void invokeSwitch({
-                  providerId,
-                  modelId,
-                  modelEffort: "",
-                })
-              }
-              className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition ${
-                !currentEffortTrimmed
-                  ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                  : ""
-              }`}
-            >
-              <span>默认</span>
-              {!currentEffortTrimmed && (
-                <StudioIcon name="check" size="xs" className="shrink-0" />
-              )}
-            </button>
-            {supportedEfforts.map((opt) => {
-              const label = resolveRawEffortLabel(opt.value, opt.name);
-              const selected =
-                currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() =>
-                    void invokeSwitch({
-                      providerId,
-                      modelId,
-                      modelEffort: opt.value,
-                    })
-                  }
-                  className={`gs-composer-menu-item flex ${isCompactViewport ? "min-h-[44px] px-3 py-2 text-[13px]" : "px-2.5 py-1.5 text-[12px]"} w-full items-center justify-between gap-2 rounded-xl text-left transition ${
-                    selected
-                      ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
-                      : ""
-                  }`}
-                >
-                  <span className="min-w-0 truncate">{label}</span>
-                  {selected && (
-                    <StudioIcon name="check" size="xs" className="shrink-0" />
-                  )}
-                </button>
-              );
-            })}
     </>
   );
 
@@ -703,11 +660,10 @@ export function ComposerModelSelector({
         title={
           triggerDisabled && disabledReason
             ? disabledReason
-            : `当前模型：${providerId} · ${resolvedModelLabel}（点击切换模型或 CLI）`
+            : `当前模型：${providerId} · ${resolvedModelLabel}（点击切换模型、推理强度或 CLI）`
         }
         onClick={() => {
           if (triggerDisabled) return;
-          setEffortMenuOpen(false);
           if (!modelMenuOpen) {
             onOpenMenu?.();
             setActiveCliTab(providerId);
@@ -717,8 +673,8 @@ export function ComposerModelSelector({
             setModelMenuOpen(false);
           }
         }}
-        className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] ${
-          compact ? "max-w-[140px]" : "max-w-[220px]"
+        className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-[7px] border-0 px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] ${
+          compact ? "max-w-[140px]" : "max-w-[180px]"
         }`}
       >
         {isBusy ? (
@@ -770,28 +726,6 @@ export function ComposerModelSelector({
             </button>
           )}
         </span>
-      )}
-
-      {supportedEfforts.length > 0 && (
-        <button
-          ref={effortTriggerRef}
-          type="button"
-          data-testid="worker-effort-switcher-trigger"
-          data-open={effortMenuOpen ? "true" : "false"}
-          aria-haspopup="listbox"
-          aria-expanded={effortMenuOpen}
-          disabled={triggerDisabled}
-          title="切换当前模型推理强度"
-          onClick={() => {
-            if (triggerDisabled) return;
-            setModelMenuOpen(false);
-            setEffortMenuOpen((prev) => !prev);
-          }}
-          className="gs-composer-picker-btn inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[7px] px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] whitespace-nowrap"
-        >
-          <span className="max-w-[96px] truncate">{effortTriggerLabel}</span>
-          <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-65" />
-        </button>
       )}
 
       {feedbackText && (
@@ -860,54 +794,6 @@ export function ComposerModelSelector({
           document.body,
         )}
 
-      {effortMenuOpen &&
-        typeof document !== "undefined" &&
-        createPortal(
-          isCompactViewport ? (
-            <div
-              className="gs-modal-scrim fixed inset-0 z-[90] flex items-end justify-center"
-              onClick={() => setEffortMenuOpen(false)}
-            >
-              <div
-                ref={effortMenuRef}
-                data-testid="worker-effort-switcher-menu"
-                data-presentation="sheet"
-                role="listbox"
-                aria-label="选择推理强度"
-                onClick={(e) => e.stopPropagation()}
-                className="gs-composer-popover gs-surface-elevated flex w-full max-h-[70dvh] flex-col gap-1 overflow-y-auto rounded-t-2xl border-t border-[var(--gs-border)] p-3 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] text-xs"
-              >
-                <div aria-hidden="true" className="gs-v3-mobile-sheet-handle mb-2" />
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <span className="text-[14px] font-semibold text-[var(--gs-text-strong)]">
-                    选择推理强度
-                  </span>
-                  <button
-                    type="button"
-                    aria-label="关闭推理强度选择"
-                    onClick={() => setEffortMenuOpen(false)}
-                    className="gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--gs-text-muted)]"
-                  >
-                    <StudioIcon name="close" size="xs" />
-                  </button>
-                </div>
-                {effortMenuInner}
-              </div>
-            </div>
-          ) : (
-            <div
-              ref={effortMenuRef}
-              data-testid="worker-effort-switcher-menu"
-              role="listbox"
-              aria-label="选择推理强度"
-              style={effortMenuStyle}
-              className="gs-composer-popover flex flex-col gap-0.5 overflow-y-auto rounded-2xl border p-1.5 text-xs"
-            >
-              {effortMenuInner}
-            </div>
-          ),
-          document.body,
-        )}
     </span>
   );
 }

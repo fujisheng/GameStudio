@@ -760,9 +760,8 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     expect(within(canvasView).queryByTestId("drawer-steer-interrupt-toggle")).toBeNull();
     expect(within(canvasView).queryByRole("button", { name: "刷新" })).toBeNull();
 
-    const composerShell = within(canvasView).getByTestId("worker-chat-composer-shell");
-    const metaFooter = within(composerShell).getByTestId("worker-session-meta-footer");
-    expect(metaFooter).toHaveTextContent("opencode2");
+    const statusStrip = within(canvasView).getByTestId("worker-session-status-strip");
+    expect(statusStrip).toHaveTextContent("opencode2");
 
     await user.type(
       within(canvasView).getByTestId("drawer-steer-input"),
@@ -790,8 +789,10 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       await within(focusedWorker).findByTestId("worker-live-chat-panel"),
     ).toBeInTheDocument();
 
-    // Running job Report pane shows live Worker status + direct "进入实时会话" jump button instead of dead placeholder
-    await user.click(within(drawer).getByTestId("task-header-open-report-tkt-combat"));
+    // Running job Report pane (via ⋯ menu in compact RightDock) shows live Worker status + direct "进入实时会话" jump button
+    expect(within(drawer).queryByTestId("task-header-open-report-tkt-combat")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-report-tkt-combat"));
     expect(
       await within(drawer).findByTestId("report-jump-live-worker-chat"),
     ).toBeInTheDocument();

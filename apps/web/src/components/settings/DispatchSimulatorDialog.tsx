@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   DISPATCH_ACTIVITY_IDS,
   DISPATCH_ACTIVITY_PROFILES,
@@ -24,6 +33,7 @@ import {
 import { getMatrixColumns } from "../../lib/model-pool-ui";
 import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { FilterTrigger } from "../ui/FilterTrigger";
 import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
 import { SettingsSwitch } from "./SettingsControls";
@@ -65,6 +75,11 @@ export default function DispatchSimulatorDialog({
   const [baselinePrimaryPool, setBaselinePrimaryPool] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tagsOpen, setTagsOpen] = useState(false);
+  const [tagSearch, setTagSearch] = useState("");
+  const [tagsPopoverPos, setTagsPopoverPos] = useState<CSSProperties>({});
+  const tagsAnchorRef = useRef<HTMLButtonElement | null>(null);
+  const tagsPopoverRef = useRef<HTMLDivElement | null>(null);
   const reqSeqRef = useRef(0);
 
   useBackOverlay(open, onClose, "dispatch-simulator-dialog");
@@ -87,6 +102,96 @@ export default function DispatchSimulatorDialog({
     () => (modelPool ? getMatrixColumns(modelPool) : []),
     [modelPool],
   );
+
+  const selectedTagLabels = useMemo(
+    () =>
+      selectedTags
+        .map((id) => matrixColumns.find((col) => col.id === id)?.label ?? id)
+        .filter(Boolean),
+    [matrixColumns, selectedTags],
+  );
+
+  const filteredMatrixColumns = useMemo(() => {
+    const q = tagSearch.trim().toLowerCase();
+    if (!q) return matrixColumns;
+    return matrixColumns.filter(
+      (col) => col.label.toLowerCase().includes(q) || col.id.toLowerCase().includes(q),
+    );
+  }, [matrixColumns, tagSearch]);
+
+  const syncTagsPopoverPos = useCallback(() => {
+    const anchor = tagsAnchorRef.current;
+    if (!anchor || typeof window === "undefined") return;
+    const rect = anchor.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const margin = 8;
+    const width = Math.min(248, Math.max(200, vw - margin * 2));
+    const left = Math.max(margin, Math.min(rect.left, vw - width - margin));
+    const spaceBelow = vh - rect.bottom - margin - 6;
+    const spaceAbove = rect.top - margin - 6;
+    if (spaceBelow >= 180 || spaceBelow >= spaceAbove) {
+      setTagsPopoverPos({
+        position: "fixed",
+        top: Math.max(margin, rect.bottom + 6),
+        left,
+        width,
+        maxHeight: Math.max(120, Math.min(300, spaceBelow)),
+      });
+    } else {
+      setTagsPopoverPos({
+        position: "fixed",
+        bottom: Math.max(margin, vh - rect.top + 6),
+        left,
+        width,
+        maxHeight: Math.max(120, Math.min(300, spaceAbove)),
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!tagsOpen) return;
+    syncTagsPopoverPos();
+    window.addEventListener("resize", syncTagsPopoverPos);
+    window.addEventListener("scroll", syncTagsPopoverPos, true);
+    return () => {
+      window.removeEventListener("resize", syncTagsPopoverPos);
+      window.removeEventListener("scroll", syncTagsPopoverPos, true);
+    };
+  }, [tagsOpen, syncTagsPopoverPos]);
+
+  useEffect(() => {
+    if (!open && tagsOpen) {
+      setTagsOpen(false);
+      setTagSearch("");
+    }
+  }, [open, tagsOpen]);
+
+  useEffect(() => {
+    if (!tagsOpen) return;
+    const onMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tagsPopoverRef.current?.contains(target)) return;
+      if (tagsAnchorRef.current?.contains(target)) return;
+      setTagsOpen(false);
+      setTagSearch("");
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setTagsOpen(false);
+        setTagSearch("");
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [tagsOpen]);
 
   const discoveredPools = useMemo(() => {
     const pools = new Set<string>();
@@ -152,7 +257,7 @@ export default function DispatchSimulatorDialog({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.preventDefault();
         onClose();
       }
@@ -231,6 +336,7 @@ export default function DispatchSimulatorDialog({
                   label: DISPATCH_ACTIVITY_PROFILES[id].label,
                 }))}
                 className="w-full"
+                menuClassName="!z-[110]"
               />
             </div>
 
@@ -249,6 +355,7 @@ export default function DispatchSimulatorDialog({
                   { value: "high", label: TASK_DIFFICULTY_LABELS.high },
                 ]}
                 className="w-full"
+                menuClassName="!z-[110]"
               />
             </div>
 
@@ -265,41 +372,115 @@ export default function DispatchSimulatorDialog({
                   label: p.label,
                 }))}
                 className="w-full"
+                menuClassName="!z-[110]"
               />
             </div>
           </div>
 
           {matrixColumns.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-medium gs-text-muted mr-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium gs-text-muted shrink-0">
                 按能力标签直试
               </span>
-              {matrixColumns.map((col) => {
-                const active = selectedTags.includes(col.id);
-                return (
-                  <button
-                    key={col.id}
-                    type="button"
-                    aria-pressed={active}
-                    data-active={active ? "true" : "false"}
-                    data-testid={`simulator-tag-${col.id}`}
-                    onClick={() =>
-                      setSelectedTags((prev) =>
-                        prev.includes(col.id)
-                          ? prev.filter((id) => id !== col.id)
-                          : [...prev, col.id],
-                      )
-                    }
-                    className={`inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 shadow-none px-2 text-[11px] font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--brand,var(--gs-accent-text))]"
-                        : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                    }`}
+              <FilterTrigger
+                ref={tagsAnchorRef}
+                testId="simulator-tags-trigger"
+                label="能力标签"
+                icon="sparkles"
+                activeCount={selectedTags.length}
+                open={tagsOpen}
+                aria-haspopup="listbox"
+                tooltip={
+                  selectedTagLabels.length > 0
+                    ? `已选：${selectedTagLabels.join("、")}`
+                    : "选择要直试的能力标签"
+                }
+                onClick={() => setTagsOpen((v) => !v)}
+                onClear={selectedTags.length > 0 ? () => setSelectedTags([]) : undefined}
+                clearTestId="simulator-tags-clear"
+                clearAriaLabel="清空直试能力标签"
+              />
+              <span className="min-w-0 flex-1 truncate text-[11px] gs-text-muted">
+                {selectedTagLabels.length > 0
+                  ? `已选：${selectedTagLabels.join(" · ")}`
+                  : "不选则按上方任务活动模拟"}
+              </span>
+              {tagsOpen &&
+                typeof document !== "undefined" &&
+                createPortal(
+                  <div
+                    ref={tagsPopoverRef}
+                    data-testid="simulator-tags-popover"
+                    role="listbox"
+                    aria-multiselectable="true"
+                    aria-label="按能力标签直试"
+                    style={tagsPopoverPos}
+                    className="gs-select-popover gs-ring-hairline-menu fixed z-[110] w-[248px] max-h-[300px] overflow-y-auto overscroll-contain gs-scroll-pane p-1.5 text-[12px]"
                   >
-                    {col.label}
-                  </button>
-                );
-              })}
+                    <div className="flex items-center justify-between gap-2 px-2 py-1">
+                      <span className="text-[11px] font-medium text-[var(--gs-text-muted)]">
+                        能力标签（多选）
+                      </span>
+                      {selectedTags.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="simulator-tags-popover-clear"
+                          onClick={() => setSelectedTags([])}
+                          className="text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:underline underline-offset-2"
+                        >
+                          清空
+                        </button>
+                      )}
+                    </div>
+                    {matrixColumns.length > 8 && (
+                      <div className="gs-select-search mb-1">
+                        <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+                        <input
+                          type="text"
+                          value={tagSearch}
+                          data-testid="simulator-tags-search"
+                          aria-label="搜索直试能力标签"
+                          placeholder="搜索能力标签…"
+                          onChange={(e) => setTagSearch(e.target.value)}
+                          className="gs-select-search-input"
+                        />
+                      </div>
+                    )}
+                    {filteredMatrixColumns.length === 0 ? (
+                      <div className="px-2 py-3 text-center text-[11px] text-[var(--gs-text-muted)]">
+                        无匹配标签
+                      </div>
+                    ) : (
+                      filteredMatrixColumns.map((col) => {
+                        const active = selectedTags.includes(col.id);
+                        return (
+                          <button
+                            key={col.id}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            data-active={active ? "true" : "false"}
+                            data-testid={`simulator-tag-${col.id}`}
+                            onClick={() =>
+                              setSelectedTags((prev) =>
+                                prev.includes(col.id)
+                                  ? prev.filter((id) => id !== col.id)
+                                  : [...prev, col.id],
+                              )
+                            }
+                            className="gs-select-option gs-no-press flex w-full items-center justify-between gap-2 text-left"
+                          >
+                            <span className="min-w-0 truncate">{col.label}</span>
+                            {active && (
+                              <StudioIcon name="check" size="xs" tone="primary" className="shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>,
+                  document.body,
+                )}
             </div>
           )}
 

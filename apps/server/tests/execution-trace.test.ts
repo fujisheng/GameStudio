@@ -491,4 +491,68 @@ describe("Execution Trace & Collaboration Network", () => {
     expect(providersJson.providers.find((p) => p.id === "opencode2")?.available).toBe(true);
     expect(providersJson.providers.find((p) => p.id === "antigravity")?.available).toBe(true);
   });
+
+  it("4. supports filtering /dispatch/trace by ticketId and workItemId", async () => {
+    const fakeDriver = new FakeAcpDriver();
+    const { server, httpBase, cookie } = await setupServerWithFakeAcp(fakeDriver);
+    const projRes = await fetch(`${httpBase}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ slug: "trace-filter", name: "轨迹筛选", engineType: "web" }),
+    });
+    const projectId = (await projRes.json()).project.id as string;
+    const now = Date.now();
+
+    const wiRes = await fetch(`${httpBase}/api/projects/${projectId}/work-items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ title: "目标工作项" }),
+    });
+    const wiId = (await wiRes.json()).item.id as string;
+
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, item_id, title, mandate, role_label, status, workspace_mode, provider_id, created_at, updated_at
+         ) VALUES
+           ('tkt-tf-1', ?, ?, '工单 A', 'A', '开发', 'running', 'isolated_worktree', 'antigravity', ?, ?),
+           ('tkt-tf-2', ?, NULL, '工单 B', 'B', '开发', 'running', 'isolated_worktree', 'antigravity', ?, ?)`,
+      )
+      .run(projectId, wiId, now, now, projectId, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO orca_worker_jobs (
+           id, project_id, orca_environment, task_title, role_label, agent_id,
+           worktree_mode, spec_md, depends_on_job_ids_json, attempt_no, status, item_id, created_at, updated_at
+         ) VALUES
+           ('tkt-tf-1', ?, 'local', '工单 A', '开发', 'antigravity', 'isolated_worktree', 'A', '[]', 1, 'running', ?, ?, ?),
+           ('tkt-tf-2', ?, 'local', '工单 B', '开发', 'antigravity', 'isolated_worktree', 'B', '[]', 1, 'running', NULL, ?, ?)`,
+      )
+      .run(projectId, wiId, now, now, projectId, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO dispatch_execution_events (
+           id, project_id, job_id, kind, from_node_id, to_node_id, actor_role, title, detail_md, status, payload_json, created_at
+         ) VALUES
+           ('ev-tf-1', ?, 'tkt-tf-1', 'worker_started', 'coordinator', 'worker:tkt-tf-1', '开发', '事件 A', '', 'running', '{}', ?),
+           ('ev-tf-2', ?, 'tkt-tf-2', 'worker_started', 'coordinator', 'worker:tkt-tf-2', '开发', '事件 B', '', 'running', '{}', ?)`,
+      )
+      .run(projectId, now, projectId, now);
+
+    const byTicket = await (
+      await fetch(`${httpBase}/api/projects/${projectId}/dispatch/trace?ticketId=tkt-tf-2`, {
+        headers: { Cookie: cookie },
+      })
+    ).json();
+    expect(byTicket.steps.map((s: { title: string }) => s.title)).toEqual(["事件 B"]);
+    expect(byTicket.nodes.some((n: { id: string }) => n.id === "worker:tkt-tf-1")).toBe(false);
+
+    const byWi = await (
+      await fetch(`${httpBase}/api/projects/${projectId}/dispatch/trace?workItemId=${wiId}`, {
+        headers: { Cookie: cookie },
+      })
+    ).json();
+    expect(byWi.steps.map((s: { title: string }) => s.title)).toEqual(["事件 A"]);
+    expect(byWi.nodes.some((n: { id: string }) => n.id === "worker:tkt-tf-2")).toBe(false);
+  });
 });

@@ -5,7 +5,6 @@ import type { TaskReportDiffFileSummary } from "@gamestudio/protocol";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
 import { TaskReportChangedFilesList } from "../src/components/TaskReportChangedFilesList";
-import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { resetDocsCol2StoreForTest } from "../src/lib/v3/docs-col2-store";
 import { formatReportShortRef } from "../src/lib/task-report-presentation";
 import {
@@ -275,36 +274,48 @@ describe("TaskReportChangedFilesList quiet compact behavior", () => {
           : makeDiffFiles(4, "apps/web/src/r2"),
     }));
 
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-collapse" project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView projectId="proj-collapse" projectName="CollapseDemo" />
-      </div>,
-    );
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    try {
+      render(
+        <ProjectTaskReportsView projectId="proj-collapse" projectName="CollapseDemo" />,
+      );
 
-    const listGroup = await screen.findByTestId("col2-docs-group-reports");
-    await user.click(await within(listGroup).findByText("大规模重构报告一"));
+      const reportItems = await screen.findAllByTestId("task-report-item");
+      expect(reportItems.length).toBeGreaterThanOrEqual(2);
+      await user.click(await screen.findByText("大规模重构报告一"));
 
-    const detail1 = await screen.findByTestId("task-report-detail-view");
-    const toggle1 = await within(detail1).findByTestId("report-changed-files-toggle");
-    expect(toggle1).toHaveAttribute("aria-expanded", "true");
-    expect(toggle1).toHaveTextContent("改动文件 (12)");
-    expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(5);
+      const detail1 = await screen.findByTestId("task-report-detail-view");
+      const toggle1 = await within(detail1).findByTestId("report-changed-files-toggle");
+      expect(toggle1).toHaveAttribute("aria-expanded", "true");
+      expect(toggle1).toHaveTextContent("改动文件 (12)");
+      expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(5);
 
-    const expandRest = within(detail1).getByTestId("report-changed-files-expand-rest");
-    expect(expandRest).toHaveTextContent("展开其余 7 个文件");
-    await user.click(expandRest);
-    expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(12);
-    expect(expandRest).toHaveTextContent("仅显示前 5 个文件");
+      const expandRest = within(detail1).getByTestId("report-changed-files-expand-rest");
+      expect(expandRest).toHaveTextContent("展开其余 7 个文件");
+      await user.click(expandRest);
+      expect(within(detail1).getAllByTestId("report-changed-file-item")).toHaveLength(12);
+      expect(expandRest).toHaveTextContent("仅显示前 5 个文件");
 
-    // Switch to report 2 -> resets cleanly with all 4 files visible
-    await user.click(within(listGroup).getByText("补充优化报告二"));
-    const detail2 = await screen.findByTestId("task-report-detail-view");
-    const toggle2 = await within(detail2).findByTestId("report-changed-files-toggle");
-    expect(toggle2).toHaveAttribute("aria-expanded", "true");
-    expect(toggle2).toHaveTextContent("改动文件 (4)");
-    expect(within(detail2).getAllByTestId("report-changed-file-item")).toHaveLength(4);
-    expect(within(detail2).queryByTestId("report-changed-files-expand-rest")).toBeNull();
+      // Switch to report 2 -> resets cleanly with all 4 files visible
+      await user.click(screen.getByText("补充优化报告二"));
+      const detail2 = await screen.findByTestId("task-report-detail-view");
+      const toggle2 = await within(detail2).findByTestId("report-changed-files-toggle");
+      expect(toggle2).toHaveAttribute("aria-expanded", "true");
+      expect(toggle2).toHaveTextContent("改动文件 (4)");
+      expect(within(detail2).getAllByTestId("report-changed-file-item")).toHaveLength(4);
+      expect(within(detail2).queryByTestId("report-changed-files-expand-rest")).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("4. keeps 2B section visible (<=5) while implementation-dimension changedFiles stay collapsed in InspectorTaskReportBody, resets on taskId switch, and preserves 1-click drawer collapse invariant", async () => {

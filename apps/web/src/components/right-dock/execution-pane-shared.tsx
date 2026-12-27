@@ -586,6 +586,7 @@ export function FocusedTaskHeaderBanner({
         id: "open-report",
         label: "查看任务报告",
         icon: "file-text",
+        testId: `task-header-open-report-${taskId}`,
         onSelect: () => onOpenReportTab(taskId),
       });
     }
@@ -594,6 +595,7 @@ export function FocusedTaskHeaderBanner({
         id: "open-worker",
         label: "查看 Worker 会话",
         icon: "message",
+        testId: `task-header-open-worker-${taskId}`,
         onSelect: () => onOpenWorkerTab(taskId),
       });
     }
@@ -602,6 +604,7 @@ export function FocusedTaskHeaderBanner({
         id: "open-trace",
         label: "查看协作轨迹",
         icon: "network",
+        testId: `task-header-open-trace-${taskId}`,
         onSelect: () => onOpenTraceTab(taskId),
       });
     }
@@ -774,7 +777,7 @@ export function FocusedTaskHeaderBanner({
               {focusedDurationLabel || focusedClockLabel}
             </span>
           )}
-          {onOpenReportTab && (
+          {!compact && onOpenReportTab && (
             <button
               type="button"
               data-testid={`task-header-open-report-${taskId}`}
@@ -784,7 +787,7 @@ export function FocusedTaskHeaderBanner({
               报告
             </button>
           )}
-          {onOpenWorkerTab && (
+          {!compact && onOpenWorkerTab && (
             <button
               type="button"
               data-testid={`task-header-open-worker-${taskId}`}
@@ -794,7 +797,7 @@ export function FocusedTaskHeaderBanner({
               会话
             </button>
           )}
-          {onOpenTraceTab && (
+          {!compact && onOpenTraceTab && (
             <button
               type="button"
               data-testid={`task-header-open-trace-${taskId}`}

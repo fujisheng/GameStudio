@@ -12,6 +12,7 @@ import type { OrgThreadV3 } from "../src/lib/api-v3/threads";
 import {
   resetInboxCol2StoreForTests,
 } from "../src/lib/v3/inbox-col2-store";
+import { resetInboxCategoryFilterForTests } from "../src/components/v3/shell/Col2DomainHost";
 import {
   INBOX_UNDO_WINDOW_MS,
   resetSnoozedInboxIdsForTests,
@@ -244,6 +245,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     window.localStorage.clear();
     resetSnoozedInboxIdsForTests();
     resetInboxCol2StoreForTests();
+    resetInboxCategoryFilterForTests();
     resetNotificationsStoreForTests();
     mockStudioRef.current = makeStudio();
     mockV3Ref.current = null;
@@ -331,6 +333,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     } as never);
 
     mockV3Ref.current = {
+      isAllProjectsScope: false,
       needsYouItems: needsYou,
       needsYouCount: needsYou.length,
       refreshOverview: vi.fn(async () => undefined),
@@ -345,7 +348,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       return <span data-testid="probe-badge">{count}</span>;
     }
 
-    render(
+    const { rerender } = render(
       <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
         <BadgeProbe />
         <InboxCol2Panel projectId={PROJECT_A.id} project={PROJECT_A} onCollapse={vi.fn()} />
@@ -362,17 +365,44 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(within(col2).getByTestId("col2-inbox-group-updates")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-inbox-group-waiting")).toBeInTheDocument();
 
-    // Scope switch to current project hides PROJECT_B item
-    fireEvent.click(within(col2).getByTestId("col2-inbox-scope-toggle"));
-    fireEvent.click(await screen.findByTestId("col2-inbox-scope-current"));
+    // Duplicate scope toggle is removed; scope is driven strictly by v3.isAllProjectsScope
+    expect(within(col2).queryByTestId("col2-inbox-scope-toggle")).toBeNull();
     expect(within(col2).queryByTestId("col2-inbox-item-org_proposal:prop-gs")).toBeNull();
-    fireEvent.click(within(col2).getByTestId("col2-inbox-scope-toggle"));
-    fireEvent.click(await screen.findByTestId("col2-inbox-scope-all"));
+
+    // Switch top-level scope to All Projects -> both projects visible
+    mockV3Ref.current = {
+      ...mockV3Ref.current,
+      isAllProjectsScope: true,
+    };
+    rerender(
+      <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
+        <BadgeProbe />
+        <InboxCol2Panel projectId={PROJECT_A.id} project={PROJECT_A} onCollapse={vi.fn()} />
+        <TurnBasedInboxView undoWindowMs={INBOX_UNDO_WINDOW_MS} />
+      </RightDockActionsContext.Provider>,
+    );
+    expect(await within(col2).findByTestId("col2-inbox-item-org_proposal:prop-gs")).toBeInTheDocument();
+
+    // Single category dropdown filters cleanly (deliveries -> hides needs-me, all -> restores)
+    fireEvent.click(within(col2).getByTestId("col2-inbox-category-toggle"));
+    fireEvent.click(await screen.findByTestId("col2-inbox-category-deliveries"));
+    expect(within(col2).queryByTestId("col2-inbox-group-needs-me")).toBeNull();
+    expect(within(col2).getByTestId("col2-inbox-group-updates")).toBeInTheDocument();
+    fireEvent.click(within(col2).getByTestId("col2-inbox-category-toggle"));
+    fireEvent.click(await screen.findByTestId("col2-inbox-category-all"));
+    expect(within(col2).getByTestId("col2-inbox-group-needs-me")).toBeInTheDocument();
 
     // Selecting an item in Col 2 opens Col 3 detail view with clear Chinese verbs and NEVER touches Col 4
     fireEvent.click(within(col2).getByTestId("col2-inbox-item-gate:gt-particle"));
     const detail = await screen.findByTestId("inbox-detail-canvas");
     expect(detail).toHaveAttribute("data-selected-item-id", "gate:gt-particle");
+    // C3-#9 & C3-#40: RightDockUtilityCluster is hidden on mobile (<lg) and duplicate inbox-more-trigger is removed
+    expect(within(detail).queryByTestId("inbox-more-trigger")).toBeNull();
+    const detailUtility = within(detail).queryByTestId("right-dock-utility-cluster");
+    if (detailUtility?.parentElement) {
+      expect(detailUtility.parentElement.className).toContain("hidden");
+      expect(detailUtility.parentElement.className).toContain("lg:inline-flex");
+    }
     expect(within(detail).getByTestId("inbox-detail-action-primary")).toHaveTextContent("批准");
     expect(within(detail).getByTestId("inbox-detail-action-secondary")).toHaveTextContent("驳回");
     expect(within(detail).getByTestId("inbox-detail-snooze-btn")).toHaveTextContent("稍后");
@@ -388,9 +418,13 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     fireEvent.click(screen.getByTestId("inbox-undo-button"));
     expect(screen.getByTestId("probe-badge")).toHaveTextContent("2");
 
-    // Quick [Check] approve -> commits after 2.5s
+    // Quick [Check] approve on selected item -> advances selection to remaining item (W4b-4) and commits after 2.5s
     fireEvent.click(within(col2).getByTestId("col2-inbox-quick-approve-gate:gt-particle"));
     expect(screen.getByTestId("probe-badge")).toHaveTextContent("1");
+    expect(screen.getByTestId("inbox-detail-canvas")).toHaveAttribute(
+      "data-selected-item-id",
+      "org_proposal:prop-gs",
+    );
     expect(respondA).not.toHaveBeenCalled();
     act(() => {
       vi.advanceTimersByTime(INBOX_UNDO_WINDOW_MS + 100);
@@ -450,7 +484,7 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("ChatCol2Panel renders 4 groups, revives MemberSessionList with pin/mute & dot-only unread, and opens running Worker in 1 click", async () => {
+  it("ChatCol2Panel hides empty groups, removes detached worker group, nests workers under parent/supervisor bots, and opens live worker in 1 click", async () => {
     const dmThread: OrgThreadV3 = {
       id: "dm-kiro-1",
       projectId: PROJECT_A.id,
@@ -484,18 +518,42 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       createdAt: NOW,
       updatedAt: NOW,
     };
-    const liveJob = {
+    const kiroRunningJob = {
       id: "job-live-kiro",
       projectId: PROJECT_A.id,
       taskTitle: "优化泡泡连消粒子合批",
       roleLabel: "程序",
+      ownerMemberId: KIRO.memberId,
       status: "running",
       liveActivity: {
         phase: "tool_running",
         currentToolTitle: "edit ParticleBatch.cs",
       },
-      createdAt: NOW,
-      updatedAt: NOW,
+      createdAt: Date.now() - 120_000,
+      updatedAt: Date.now() - 60_000,
+      finishedAt: null,
+    } as unknown as WorkerJob;
+    const kiroDoneJob = {
+      id: "job-done-kiro",
+      projectId: PROJECT_A.id,
+      taskTitle: "对象池回归测试",
+      roleLabel: "程序",
+      ownerMemberId: KIRO.memberId,
+      status: "done",
+      createdAt: Date.now() - 30 * 60_000,
+      updatedAt: Date.now() - 19 * 60_000,
+      finishedAt: Date.now() - 19 * 60_000,
+    } as unknown as WorkerJob;
+    const orphanDoneJob = {
+      id: "job-orphan-sup",
+      projectId: PROJECT_A.id,
+      taskTitle: "历史孤立任务修复",
+      roleLabel: "程序",
+      ownerMemberId: null,
+      status: "done",
+      createdAt: Date.now() - 10 * 60_000,
+      updatedAt: Date.now() - 2 * 60_000,
+      finishedAt: Date.now() - 2 * 60_000,
     } as unknown as WorkerJob;
 
     vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
@@ -503,11 +561,11 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
       effectivePermissions: PERMS,
     });
-    vi.spyOn(threadsApi, "listThreads").mockResolvedValue([grpThread, dmThread]);
+    const listThreadsSpy = vi.spyOn(threadsApi, "listThreads").mockResolvedValue([dmThread]);
     vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
       thread: { projectId: PROJECT_A.id, status: "working" } as never,
       messages: [],
-      jobs: [liveJob],
+      jobs: [kiroDoneJob, kiroRunningJob, orphanDoneJob],
       skills: [],
     });
 
@@ -521,18 +579,18 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
           activity: {
             phase: "tool_running",
             currentToolTitle: "run unity batch test",
-            lastEventAt: NOW,
-            phaseStartedAt: NOW,
+            lastEventAt: Date.now() - 20_000,
+            phaseStartedAt: Date.now() - 20_000,
             toolCallCount: 1,
             consecutiveFailureStreak: 0,
           },
           latestSnippet: "run unity batch test",
-          updatedAt: NOW,
+          updatedAt: Date.now() - 20_000,
         },
       },
     });
 
-    render(
+    const { rerender } = render(
       <StudioContext.Provider value={mockStudioRef.current}>
         <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
           <WorkspaceV3Provider>
@@ -547,38 +605,87 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
       </StudioContext.Provider>,
     );
 
-    expect(await screen.findByTestId("col2-chat-group-supervisor")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-chat-group-channels")).toBeInTheDocument();
-    expect(screen.getByTestId("col2-chat-group-members")).toBeInTheDocument();
-    expect(await screen.findByTestId("col2-chat-group-workers")).toBeInTheDocument();
+    // 1. 0 groups -> NO empty group heading/copy, NO detached worker section, NO empty humans section
+    expect(await screen.findByTestId("col2-chat-group-bots")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-chat-group-channels")).toBeNull();
+    expect(screen.queryByText(/暂无群聊/)).toBeNull();
+    expect(screen.queryByTestId("col2-chat-group-workers")).toBeNull();
+    expect(screen.queryByTestId("col2-chat-group-humans")).toBeNull();
 
-    // Dot-only unread indicators (no numeric badges inside Col 2 chat panel)
-    expect(await screen.findByTestId("col2-chat-group-unread-dot-grp-1")).toBeInTheDocument();
+    // Header [+] menu offers both 添加成员 & 新建群聊
+    fireEvent.click(screen.getByTestId("col2-chat-add-menu-trigger"));
+    expect(await screen.findByTestId("col2-chat-add-member")).toHaveTextContent("添加成员");
+    expect(screen.getByTestId("v1-sessions-create-group")).toHaveTextContent("新建群聊");
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    // 2. Running ring on Kiro's avatar + dot-only unread (no numeric badge)
+    expect(await screen.findByTestId(`bot-running-ring-${KIRO.memberId}`)).toBeInTheDocument();
     expect(await screen.findByTestId("comm-member-unread-dot-m-kiro")).toBeInTheDocument();
     expect(screen.queryByTestId("comm-member-unread-m-kiro")).toBeNull();
 
-    // Expand revived MemberSessionList multi-session tree
-    fireEvent.click(screen.getByTestId("comm-member-expand-m-kiro"));
-    expect(await screen.findByTestId("comm-session-row-dm-kiro-1")).toBeInTheDocument();
-    expect(screen.getByTestId("comm-session-unread-dot-dm-kiro-1")).toBeInTheDocument();
+    // 3. Kiro auto-expands (has running child worker): shows 主聊天 + DM session + running worker pinned above done worker
+    const kiroChildren = await screen.findByTestId(`comm-member-sessions-${KIRO.memberId}`);
+    expect(within(kiroChildren).getByTestId(`col2-chat-bot-main-${KIRO.memberId}`)).toHaveTextContent("主聊天");
+    expect(within(kiroChildren).getByTestId("comm-session-row-dm-kiro-1")).toBeInTheDocument();
+    expect(within(kiroChildren).getByTestId("comm-session-unread-dot-dm-kiro-1")).toBeInTheDocument();
+    const kiroWorkerIds = within(kiroChildren)
+      .getAllByTestId(/^col2-chat-worker-job-/)
+      .map((el) => el.getAttribute("data-testid"));
+    expect(kiroWorkerIds).toEqual([
+      "col2-chat-worker-job-live-kiro",
+      "col2-chat-worker-job-done-kiro",
+    ]);
+    expect(within(kiroChildren).getByTestId("col2-chat-worker-spinner-job-live-kiro")).toBeInTheDocument();
+    expect(within(kiroChildren).getByTestId("col2-chat-worker-time-job-done-kiro")).toHaveTextContent("19分钟");
 
-    // Pin/Mute via revived context menu persists to localStorage
+    // 4. Orphaned worker falls back under Supervisor Bot (Nova)
+    const supChildren = await screen.findByTestId("col2-chat-supervisor-children");
+    expect(within(supChildren).getByTestId(`col2-chat-bot-main-${DIRECTOR.memberId}`)).toHaveTextContent("主聊天");
+    expect(within(supChildren).getByTestId("col2-chat-worker-job-orphan-sup")).toHaveAttribute(
+      "data-parent-bot-id",
+      DIRECTOR.memberId,
+    );
+    expect(within(supChildren).getByTestId("col2-chat-worker-time-job-orphan-sup")).toHaveTextContent("2分钟");
+
+    // 5. Pin/Mute via context menu persists to localStorage
     fireEvent.click(screen.getByTestId("comm-member-more-m-kiro"));
     fireEvent.click(await screen.findByTestId("member-menu-pin"));
     await waitFor(() => {
       expect(readCommPrefs(PROJECT_A.id)["m-kiro"]?.pinned).toBe(true);
     });
 
-    // Direct 1-click entry to running Worker live session
-    const workerRow = await screen.findByTestId("col2-chat-worker-job-live-kiro");
-    expect(workerRow).toHaveTextContent("run unity batch test");
-    fireEvent.click(workerRow);
+    // 6. Direct 1-click entry to child Worker live session
+    fireEvent.click(within(kiroChildren).getByTestId("col2-chat-worker-job-live-kiro"));
     expect(mockOpenWorkerLiveSession).toHaveBeenCalledWith("job-live-kiro", {
       projectId: PROJECT_A.id,
       returnView: "comm",
       replace: false,
       target: "center",
     });
+
+    // 7. Once a group thread exists, 群聊 section appears automatically with dot-only unread
+    listThreadsSpy.mockResolvedValue([grpThread, dmThread]);
+    mockStudioRef.current = makeStudio({
+      activeTab: "chat",
+      projectViewMode: "comm",
+      orgMessagesVersionByProject: { [PROJECT_A.id]: 1 },
+    });
+    rerender(
+      <StudioContext.Provider value={mockStudioRef.current}>
+        <RightDockActionsContext.Provider value={makeRightDockActions() as never}>
+          <WorkspaceV3Provider>
+            <ChatCol2Panel
+              projectId={PROJECT_A.id}
+              project={PROJECT_A}
+              onCollapse={vi.fn()}
+              onOpenCreateGroup={vi.fn()}
+            />
+          </WorkspaceV3Provider>
+        </RightDockActionsContext.Provider>
+      </StudioContext.Provider>,
+    );
+    expect(await screen.findByTestId("col2-chat-group-channels")).toBeInTheDocument();
+    expect(await screen.findByTestId("col2-chat-group-unread-dot-grp-1")).toBeInTheDocument();
   });
 
   it("polishes SupervisorBriefCard, MemberChatView, GroupChatView, and ProjectWorkerLiveSessionView controls", async () => {
@@ -674,15 +781,16 @@ describe("Wave 2 T1 — 3+1 Unified Inbox & Chat", () => {
         />
       </RightDockActionsContext.Provider>,
     );
-    const msgTypeBtn = screen.getByTestId("group-msg-type-trigger");
-    expect(msgTypeBtn.textContent?.trim()).toBe("");
-    fireEvent.click(msgTypeBtn);
+    // 3. GroupChatView: message type moved into [+] submenu + active resettable chip
+    const plusBtn = screen.getByTestId("group-chat-plus-trigger-btn");
+    expect(screen.queryByTestId("group-msg-type-trigger")).toBeNull();
+    fireEvent.click(plusBtn);
+    fireEvent.click(await screen.findByTestId("group-msg-type-trigger"));
     fireEvent.click(await screen.findByTestId("group-msg-type-question"));
-    expect(screen.getByTestId("group-msg-type-trigger").textContent?.trim()).toBe("");
-    expect(screen.getByTestId("group-msg-type-trigger")).toHaveAttribute(
-      "aria-label",
-      "消息类型：提问",
-    );
+    const modeChip = screen.getByTestId("group-mode-chip");
+    expect(modeChip).toHaveTextContent("提问");
+    fireEvent.click(modeChip);
+    expect(screen.queryByTestId("group-mode-chip")).toBeNull();
     u3();
 
     // 4. ProjectWorkerLiveSessionView: iconized 增量续跑 (play)

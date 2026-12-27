@@ -86,8 +86,8 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     expect(buttons).toHaveLength(5);
     expect(buttons.map((b) => b.textContent?.replace(/99\+|\d+/g, "").trim())).toEqual([
       "收件箱",
-      "工作",
       "会话",
+      "任务",
       "预览",
       "更多",
     ]);
@@ -103,9 +103,9 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
       expect(btn.className).not.toMatch(/\bborder-l-\d|\bborder\b/);
     }
 
-    await user.click(within(bar).getByTestId("mobile-tab-board"));
+    await user.click(within(bar).getByTestId("mobile-tab-tasks"));
     expect(onSelectTab).toHaveBeenCalledWith("project");
-    expect(onSelectMulticaTab).toHaveBeenCalledWith("board");
+    expect(onSelectMulticaTab).toHaveBeenCalledWith("tasks");
 
     // 99+ cap
     rerender(
@@ -166,17 +166,18 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     const toolsGroup = within(pop).getByTestId("mobile-more-group-tools");
     const globalGroup = within(pop).getByTestId("mobile-more-group-global");
 
-    expect(projectGroup).toHaveAttribute("aria-label", "当前项目");
+    expect(projectGroup).toHaveAttribute("aria-label", "视图与项目");
     expect(toolsGroup).toHaveAttribute("aria-label", "工具");
-    expect(globalGroup).toHaveAttribute("aria-label", "全局与账户");
+    expect(globalGroup).toHaveAttribute("aria-label", "账户与设置");
 
     expect(
       within(projectGroup)
         .getAllByRole("menuitem")
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
-      ["mobile-more-item-docs", "文档（报告 · Wiki）"],
-      ["mobile-more-item-team", "团队与能力"],
+      ["mobile-more-item-board", "任务看板"],
+      ["mobile-more-item-docs", "文档"],
+      ["mobile-more-item-team", "团队与治理"],
     ]);
 
     expect(
@@ -195,9 +196,9 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
         .getAllByRole("menuitem")
         .map((el) => [el.getAttribute("data-testid"), el.textContent?.trim()]),
     ).toEqual([
-      ["mobile-more-item-studio_pages", "全部项目与工作室"],
       ["mobile-more-item-settings", "设置与模型矩阵"],
     ]);
+    expect(within(pop).queryByTestId("mobile-more-item-studio_pages")).toBeNull();
 
     const notifItem = within(pop).getByTestId("mobile-more-item-notifications");
     const dot = within(notifItem).getByTestId("mobile-more-notifications-dot");
@@ -290,7 +291,7 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     expect(within(list).getByTestId("mobile-studio-page-capabilities")).toBeInTheDocument();
   });
 
-  it("navigates MobileTabBar -> More -> All Projects & Studio -> capabilities and unwinds via back", async () => {
+  it("navigates MobileTabBar -> More -> 任务看板 and closes popover cleanly", async () => {
     const user = userEvent.setup();
     const onSelectMoreItem = vi.fn();
 
@@ -312,27 +313,13 @@ describe("3+1 Mobile 390×844 Alignment & Rescued Capabilities Hub", () => {
     );
 
     await user.click(screen.getByTestId("mobile-tab-more"));
-    const studioItem = await screen.findByTestId("mobile-more-item-studio_pages");
-    expect(studioItem).toHaveTextContent("全部项目与工作室");
-    await user.click(studioItem);
-    expect(onSelectMoreItem).toHaveBeenCalledWith("studio_pages");
-
-    const list = await screen.findByTestId("mobile-studio-pages-list");
-    const capBtn = within(list).getByTestId("mobile-studio-page-capabilities");
-    expect(capBtn).toHaveTextContent("通用能力库");
-    await user.click(capBtn);
-
+    const boardItem = await screen.findByTestId("mobile-more-item-board");
+    expect(boardItem).toHaveTextContent("任务看板");
+    expect(screen.queryByTestId("mobile-more-item-studio_pages")).toBeNull();
+    await user.click(boardItem);
+    expect(onSelectMoreItem).toHaveBeenCalledWith("board");
     await waitFor(() => {
-      expect(screen.queryByTestId("mobile-studio-pages-list")).toBeNull();
-    });
-
-    // Re-open and close via back button
-    await user.click(screen.getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
-    const reopenedList = await screen.findByTestId("mobile-studio-pages-list");
-    await user.click(within(reopenedList).getByTestId("mobile-studio-pages-back"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("mobile-studio-pages-list")).toBeNull();
+      expect(screen.queryByTestId("mobile-more-popover")).toBeNull();
     });
   });
 

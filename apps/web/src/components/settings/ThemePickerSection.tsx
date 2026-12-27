@@ -579,40 +579,24 @@ export function ThemePickerSection({
       highlighted={highlighted}
       bare
       right={
-        <>
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={activeTheme.mode === "light" ? "moon" : "sun"}
-            testId="theme-toggle-button"
-            onClick={() => {
-              if (modePreference) {
-                setModePreference(activeTheme.mode === "light" ? "dark" : "light");
-              }
-              onToggleMode();
-            }}
-          >
-            {activeTheme.mode === "light" ? "深色" : "浅色"}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon="retry"
-            testId="settings-theme-reset-button"
-            disabled={
-              studioThemeId === DEFAULT_STUDIO_THEME_ID &&
-              modePreference !== "system"
+        <Button
+          variant="ghost"
+          size="sm"
+          leadingIcon="retry"
+          testId="settings-theme-reset-button"
+          disabled={
+            studioThemeId === DEFAULT_STUDIO_THEME_ID &&
+            modePreference !== "system"
+          }
+          onClick={() => {
+            if (modePreference === "system") {
+              setModePreference("dark");
             }
-            onClick={() => {
-              if (modePreference === "system") {
-                setModePreference("dark");
-              }
-              onResetTheme();
-            }}
-          >
-            重置
-          </Button>
-        </>
+            onResetTheme();
+          }}
+        >
+          重置
+        </Button>
       }
     >
       <div className="space-y-3">

@@ -284,7 +284,8 @@ describe("StudioGlobalDispatcherChatView 0ms feedback & live planning status (TD
     );
 
     const input = await screen.findByTestId("global-dispatch-chat-input");
-    await user.click(screen.getByTestId("global-chat-mention-trigger"));
+    await user.click(screen.getByTestId("global-attach-trigger-btn"));
+    await user.click(await screen.findByTestId("global-chat-mention-trigger"));
     const popover = await screen.findByTestId("global-project-mention-popover");
     await user.click(popover.querySelector('[data-testid="global-mention-option-proj-gs"]')!);
 

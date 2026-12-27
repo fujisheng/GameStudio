@@ -532,18 +532,14 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
     restoreRangeGeometry = mockRangeGeometry(makeDomRect(120, 200, 180, 18));
 
+    mockStudioState.selectedTaskReportId = report.taskId;
     render(
-      <div className="flex">
-        <DocsCol2Panel projectId={report.projectId} project={null} onCollapse={vi.fn()} />
-        <ProjectTaskReportsView
-          projectId={report.projectId}
-          projectName="批注演示项目"
-        />
-      </div>,
+      <ProjectTaskReportsView
+        projectId={report.projectId}
+        projectName="批注演示项目"
+      />,
     );
 
-    const taskItem = await screen.findByTestId("col2-docs-report-item");
-    await user.click(taskItem);
     const detailArticle = await screen.findByTestId("task-report-detail-view");
 
     // 确认无「批注此段」区块按钮，且初始不展开左侧批注栏
@@ -657,22 +653,6 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
       );
     });
 
-    // 右键左侧报告卡片可将整份报告引用到总控对话
-    fireEvent.contextMenu(taskItem, { clientX: 160, clientY: 220 });
-    const cardMenu = await screen.findByTestId("quote-context-menu");
-    expect(within(cardMenu).queryByTestId("context-menu-action-annotate")).toBeNull();
-    await user.click(within(cardMenu).getByTestId("context-menu-action-quote"));
-    expect(mockStageQuoteToProjectChat).toHaveBeenCalledWith(
-      report.projectId,
-      expect.objectContaining({
-        sourceSession: "task_report",
-        scope: "card",
-        targetKind: "task_report",
-        targetId: report.taskId,
-      }),
-      expect.objectContaining({ navigateToChat: true }),
-    );
-
     // 需要转任务时点击顶部批注图标按钮或条件出现的「转总控 (2)」，右侧划出批注栏（无整篇输入表单）
     const topToggle = screen.getByTestId("task-report-annotations-toggle");
     expect(topToggle).toHaveAttribute("aria-label", "批注 (2)");
@@ -694,7 +674,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     const checkbox1 = within(panel).getByLabelText("勾选批注 ann-1");
     await user.click(checkbox1);
 
-    await user.click(within(panel).getByTestId("annotation-split-multiple"));
+    await user.click(within(panel).getByTestId("annotation-split-strategy-select"));
+    await user.click(await screen.findByRole("option", { name: "拆分多个任务" }));
     await user.type(
       within(panel).getByTestId("annotation-convert-note-input"),
       "仅转第 2 条到调研工单。",
@@ -810,78 +791,84 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
 
     restoreRangeGeometry = mockRangeGeometry(makeDomRect(100, 180, 150, 18));
 
-    render(
-      <div className="flex">
-        <DocsCol2Panel projectId="proj-ann-1" project={null} onCollapse={vi.fn()} />
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+    try {
+      render(
         <ProjectTaskReportsView
           projectId="proj-ann-1"
           projectName="批注演示项目"
-        />
-      </div>,
-    );
+        />,
+      );
 
-    const legacySec = await screen.findByTestId("col2-docs-group-archives");
-    const legacyRow = within(legacySec)
-      .getByText("历史商业化变现调研报告")
-      .closest("button") as HTMLElement;
+      const legacyRow = (await screen.findByText("历史商业化变现调研报告")).closest("button") as HTMLElement;
 
-    // 右键归档过程产物卡片可直接引用到总控对话
-    fireEvent.contextMenu(legacyRow, { clientX: 150, clientY: 280 });
-    const legacyMenu = await screen.findByTestId("quote-context-menu");
-    await user.click(within(legacyMenu).getByTestId("context-menu-action-quote"));
-    expect(mockStageQuoteToProjectChat).toHaveBeenCalledWith(
-      "proj-ann-1",
-      expect.objectContaining({
-        scope: "card",
-        targetKind: "process_artifact",
-        targetId: "docs/reports/legacy-research.md",
-      }),
-      expect.objectContaining({ navigateToChat: true }),
-    );
-
-    // 点开归档过程产物，通过正文划词完成批注（左侧栏无无划词表单）
-    await user.click(legacyRow);
-    const legacyView = await screen.findByTestId("legacy-process-artifact-view");
-    const bodyEl = await within(legacyView).findByText(/目前只测算了单卡池方案/);
-    const tNode = bodyEl.firstChild as Text;
-    const range = document.createRange();
-    range.setStart(tNode, 6);
-    range.setEnd(tNode, 11);
-    const sel = window.getSelection()!;
-    sel.removeAllRanges();
-    sel.addRange(range);
-    fireEvent.mouseUp(legacyView);
-
-    const selBar = await screen.findByTestId("report-selection-toolbar");
-    await user.click(within(selBar).getByTestId("report-selection-annotate-btn"));
-    const inlineComposer = await screen.findByTestId("inline-annotation-composer");
-    await user.type(
-      within(inlineComposer).getByTestId("inline-annotation-input"),
-      "补充混池保底测算。",
-    );
-    await user.click(
-      within(inlineComposer).getByTestId("inline-annotation-submit-btn"),
-    );
-
-    await waitFor(() => {
-      expect(createSpy).toHaveBeenCalledWith(
+      // 右键归档过程产物卡片可直接引用到总控对话
+      fireEvent.contextMenu(legacyRow, { clientX: 150, clientY: 280 });
+      const legacyMenu = await screen.findByTestId("quote-context-menu");
+      await user.click(within(legacyMenu).getByTestId("context-menu-action-quote"));
+      expect(mockStageQuoteToProjectChat).toHaveBeenCalledWith(
         "proj-ann-1",
         expect.objectContaining({
-          targetKind: "document",
-          targetKey: "docs/reports/legacy-research.md",
-          anchor: expect.objectContaining({ quoteText: "单卡池方案" }),
-          commentMd: "补充混池保底测算。",
+          scope: "card",
+          targetKind: "process_artifact",
+          targetId: "docs/reports/legacy-research.md",
         }),
+        expect.objectContaining({ navigateToChat: true }),
       );
-    });
 
-    await user.click(screen.getByTestId("legacy-artifact-annotations-toggle"));
-    const leftDrawer = await screen.findByTestId(
-      "task-report-annotations-sidebar",
-    );
-    expect(
-      within(leftDrawer).queryByTestId("report-annotation-input"),
-    ).toBeNull();
+      // 点开归档过程产物，通过正文划词完成批注（左侧栏无无划词表单）
+      await user.click(legacyRow);
+      const legacyView = await screen.findByTestId("legacy-process-artifact-view");
+      const bodyEl = await within(legacyView).findByText(/目前只测算了单卡池方案/);
+      const tNode = bodyEl.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(tNode, 6);
+      range.setEnd(tNode, 11);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      fireEvent.mouseUp(legacyView);
+
+      const selBar = await screen.findByTestId("report-selection-toolbar");
+      await user.click(within(selBar).getByTestId("report-selection-annotate-btn"));
+      const inlineComposer = await screen.findByTestId("inline-annotation-composer");
+      await user.type(
+        within(inlineComposer).getByTestId("inline-annotation-input"),
+        "补充混池保底测算。",
+      );
+      await user.click(
+        within(inlineComposer).getByTestId("inline-annotation-submit-btn"),
+      );
+
+      await waitFor(() => {
+        expect(createSpy).toHaveBeenCalledWith(
+          "proj-ann-1",
+          expect.objectContaining({
+            targetKind: "document",
+            targetKey: "docs/reports/legacy-research.md",
+            anchor: expect.objectContaining({ quoteText: "单卡池方案" }),
+            commentMd: "补充混池保底测算。",
+          }),
+        );
+      });
+
+      await user.click(screen.getByTestId("legacy-artifact-annotations-toggle"));
+      const annPanel = await screen.findByTestId("report-annotations-panel");
+      expect(
+        within(annPanel).queryByTestId("report-annotation-input"),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origWidth,
+      });
+    }
   });
 
   it("5. ProjectKnowledgeBaseView 支持 Wiki 卡片右键引用、正文划词引用与划词批注转任务", async () => {
@@ -1052,7 +1039,8 @@ describe("报告批注内联重做与总控一键转任务工作流（TDD）", (
     const panel = within(leftDrawer).getByTestId("report-annotations-panel");
     expect(within(panel).queryByTestId("report-annotation-input")).toBeNull();
     expect(panel).toHaveTextContent("前 3 关出现卡手的概率需要仿真验证。");
-    await user.click(within(panel).getByTestId("annotation-split-single"));
+    await user.click(within(panel).getByTestId("annotation-split-strategy-select"));
+    await user.click(await screen.findByRole("option", { name: "合为 1 个任务" }));
     await user.click(within(panel).getByTestId("annotation-convert-submit-btn"));
 
     await waitFor(() => {

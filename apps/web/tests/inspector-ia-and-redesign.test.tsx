@@ -816,7 +816,7 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     render(<App />);
 
     await user.click(await screen.findByTestId("project-view-tab-board"));
-    await screen.findByTestId("project-overview-home");
+    await screen.findByTestId("project-task-kanban-board");
     const sidebar = await screen.findByTestId("desktop-sidebar");
     const rail = within(sidebar).getByTestId("primary-icon-rail");
     const peerButtons = [
@@ -853,8 +853,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     // Other project's private skill must not bleed in
     expect(within(sidebar).queryByTestId("col2-cap-item-godot-gdscript-lint")).toBeNull();
 
-    // Clicking Global「工作室中心」opens Col 2 Studio tools containing「角色模板库」
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    // Clicking top-left All Projects scope switcher + Team opens Col 2 团队与治理 containing「角色模板库」
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-team"));
     const globalCapBtn = await screen.findByTestId("col2-studio-tool-member_templates");
     expect(globalCapBtn).toBeInTheDocument();
     await user.click(globalCapBtn);
@@ -863,7 +865,11 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       (await screen.findByTestId("project-capabilities-view"));
     expect(globalCapView).toBeInTheDocument();
 
-    // Clicking preview in V1Sidebar with sidebarProject selected opens StarRunner preview in center (Strict 3-col)
+    // Clicking preview while in All Projects shows project picker; entering a project opens its center preview (Strict 3-col)
+    await user.click(screen.getByTestId("v1-nav-preview"));
+    expect(await screen.findByTestId("all-projects-preview-view")).toBeInTheDocument();
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
     await user.click(screen.getByTestId("v1-nav-preview"));
     const previewView = await screen.findByTestId("project-preview-view");
     expect(within(previewView).queryByTestId("project-preview-iframe")).toBeNull();
@@ -902,7 +908,9 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(reportView).toHaveTextContent("最新执行结论：60fps 实机渲染稳定");
     // Single-task focused mode must NOT show unrelated job pills or global progress strip
     expect(within(drawer).queryAllByTestId(/^report-job-pill-/)).toHaveLength(0);
-    await user.click(within(drawer).getByTestId("task-header-open-worker-job-newest"));
+    expect(within(drawer).queryByTestId("task-header-open-worker-job-newest")).toBeNull();
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+    await user.click(await screen.findByTestId("task-header-open-worker-job-newest"));
     const focusedWorker = await within(drawer).findByTestId("drawer-focused-worker-view");
     expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
     expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();

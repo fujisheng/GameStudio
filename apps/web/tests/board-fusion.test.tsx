@@ -189,6 +189,7 @@ describe("ProjectTaskKanbanBoard Phase 1A Work Items fusion", () => {
       expect(api.transitionWorkItem).toHaveBeenCalledWith("p-1", "wi-human", {
         expectedVersion: 3,
         toStatus: "done",
+        lifecycleStage: "completed",
       });
     });
 

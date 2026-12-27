@@ -269,13 +269,13 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const items = within(pop).getAllByRole("menuitem");
     expect(items.map((el) => el.textContent?.trim())).toEqual([
-      "文档（报告 · Wiki）",
-      "团队与能力",
+      "任务看板",
+      "文档",
+      "团队与治理",
       "内置浏览器",
       "执行轨迹与队列",
       "连接器",
       "通知中心",
-      "全部项目与工作室",
       "设置与模型矩阵",
     ]);
 
@@ -288,7 +288,37 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps MobileTabBar 5 equal items with unique inbox numeric badge and opens MobileStudioPagesList overlay from More", async () => {
+  it("hides inspector/collapse icon on mobile list-only views (W3 fix) unless dock stack is open", () => {
+    const { rerender } = render(
+      <MobileProjectHeader
+        projectId={PROJECT_STAR.id}
+        projectName={PROJECT_STAR.name}
+        viewLabel="Wiki"
+        mode="board"
+        onModeChange={vi.fn()}
+        onOpenDrawer={vi.fn()}
+        dockStackDepth={0}
+        onToggleInspector={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("mobile-open-inspector-button")).toBeNull();
+
+    rerender(
+      <MobileProjectHeader
+        projectId={PROJECT_STAR.id}
+        projectName={PROJECT_STAR.name}
+        viewLabel="Wiki"
+        mode="board"
+        onModeChange={vi.fn()}
+        onOpenDrawer={vi.fn()}
+        dockStackDepth={1}
+        onToggleInspector={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
+  });
+
+  it("keeps MobileTabBar 5 equal items with unique inbox numeric badge and opens 任务看板 from More", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
     const onSelectMoreItem = vi.fn();
@@ -315,17 +345,10 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("5");
 
     await user.click(within(bar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-studio_pages"));
-    expect(onSelectMoreItem).toHaveBeenCalledWith("studio_pages");
-
-    const list = await screen.findByTestId("mobile-studio-pages-list");
-    expect(within(list).getByTestId("mobile-studio-page-users")).toBeInTheDocument();
-    expect(within(list).getByTestId("mobile-studio-page-member_templates")).toBeInTheDocument();
-
-    // Hardware back unwinds the overlay cleanly
-    expect(consumeTopBackOverlay()).toBe(true);
+    await user.click(await screen.findByTestId("mobile-more-item-board"));
+    expect(onSelectMoreItem).toHaveBeenCalledWith("board");
     await waitFor(() => {
-      expect(screen.queryByTestId("mobile-studio-pages-list")).toBeNull();
+      expect(screen.queryByTestId("mobile-more-popover")).toBeNull();
     });
   });
 
@@ -426,7 +449,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(popSpy).toHaveBeenCalledTimes(2);
 
     // Refresh & overflow collapse (keeping stack)
-    await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-refresh"));
+    await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
+    const refreshMenu = await within(sheet).findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(within(refreshMenu).getByTestId("mobile-hyperlink-sheet-refresh"));
     expect(refreshSpy).toHaveBeenCalledTimes(1);
 
     await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
@@ -434,7 +459,7 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     await user.click(within(moreMenu).getByTestId("mobile-hyperlink-more-collapse"));
     expect(collapseSpy).toHaveBeenCalledTimes(1);
 
-    // Rerender at level 1/1 -> verify ↗ promotes & closes ONLY this tab, then × closes all
+    // Rerender at level 1/1 -> verify ↗ promotes & closes ONLY this tab, then close-all in More menu closes all
     popSpy.mockClear();
     rerender(
       <MobileHyperlinkSheet
@@ -449,10 +474,13 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
       />,
     );
     expect(screen.getByTestId("mobile-hyperlink-sheet-stack-pill")).toHaveTextContent("(1/1)");
-    // Verify 44x44 touch targets and no bare ↗ icon outside More menu
+    // Verify 44x44 touch targets and <=3 header triggers (back, stack-pill, more); refresh & close-all live inside More menu
+    const header = screen.getByTestId("mobile-hyperlink-sheet-header");
+    expect(within(header).getAllByRole("button").length).toBeLessThanOrEqual(3);
     expect(screen.getByTestId("mobile-hyperlink-sheet-back").className).toContain("!h-[44px]");
     expect(screen.getByTestId("mobile-hyperlink-sheet-more").className).toContain("!h-[44px]");
-    expect(screen.getByTestId("mobile-hyperlink-sheet-close-all").className).toContain("!h-[44px]");
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-refresh")).toBeNull();
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-close-all")).toBeNull();
     expect(screen.queryByTestId("mobile-hyperlink-sheet-open-main")).toBeNull();
     await user.click(screen.getByTestId("mobile-hyperlink-sheet-more"));
     const promoteMenu = await screen.findByTestId("mobile-hyperlink-sheet-more-menu");
@@ -460,7 +488,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(openInMainSpy).toHaveBeenCalledTimes(1);
     expect(popSpy).toHaveBeenCalledWith("t-1");
 
-    await user.click(screen.getByTestId("mobile-hyperlink-sheet-close-all"));
+    await user.click(screen.getByTestId("mobile-hyperlink-sheet-more"));
+    const closeMenu = await screen.findByTestId("mobile-hyperlink-sheet-more-menu");
+    await user.click(within(closeMenu).getByTestId("mobile-hyperlink-more-close-all"));
     expect(closeAllSpy).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -494,8 +524,9 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
 
     const bar = screen.getByTestId("mobile-comm-control-bar");
     expect(bar.className).toContain("gs-mob-control-bar");
-    await user.click(screen.getByTestId("mobile-comm-tab-groups"));
-    expect(within(bar).getByTestId("mobile-comm-create-group-btn")).toHaveAttribute("aria-label", "新建群聊");
+    await user.click(within(bar).getByTestId("mobile-comm-add-menu-trigger"));
+    expect(await screen.findByTestId("mobile-comm-create-group-btn")).toHaveTextContent("新建群聊");
+    expect(screen.getByTestId("mobile-comm-add-member-btn")).toHaveTextContent("添加成员");
   });
 
   it("passes all static hygiene gates on Track 6 files and validates the 6 new gates in verify-ui-v3-visual.mjs", () => {

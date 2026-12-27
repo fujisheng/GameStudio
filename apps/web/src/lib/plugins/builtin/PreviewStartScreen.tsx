@@ -45,7 +45,7 @@ export function PreviewStartScreen({
       ? isUnityError
         ? hasUnityRecoveryActions
           ? "绑定 Unity 工程目录或切换至 WebGL 预览即可开始。"
-          : "前往「团队与能力 → 项目设置」绑定 Unity 目录，或切至 WebGL 预览。"
+          : "前往「团队与治理 → 项目设置」绑定 Unity 目录，或切至 WebGL 预览。"
         : "确认预览服务与工程目录就绪后重试，或从左侧切换其他预览源。"
       : null);
 

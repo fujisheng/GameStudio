@@ -75,11 +75,18 @@ export function MobileProjectHeader({
     return studio.projects[0] ?? null;
   }, [projectId, studio]);
 
-  const effectiveProjectId = projectId ?? resolvedProject?.id ?? null;
-  const displayProjectName =
-    projectName.trim() || resolvedProject?.name || "全部项目";
+  const isAllScope =
+    Boolean(v3?.isAllProjectsScope) || v3?.activeDomain === "studio";
+
+  const effectiveProjectId = isAllScope
+    ? null
+    : (projectId ?? resolvedProject?.id ?? null);
+  const displayProjectName = isAllScope
+    ? "全部项目"
+    : projectName.trim() || resolvedProject?.name || "全部项目";
 
   const resolvedOtherProjectPending = useMemo(() => {
+    if (isAllScope) return false;
     if (typeof hasOtherProjectPending === "boolean") {
       return hasOtherProjectPending;
     }
@@ -93,7 +100,7 @@ export function MobileProjectHeader({
       const dispatchCount = pulseById.get(p.id)?.pendingDecisionCount ?? 0;
       return Math.max(attnCount, dispatchCount) > 0;
     });
-  }, [effectiveProjectId, hasOtherProjectPending, studio, v3?.projectAttentionById]);
+  }, [effectiveProjectId, hasOtherProjectPending, isAllScope, studio, v3?.projectAttentionById]);
 
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
@@ -102,9 +109,37 @@ export function MobileProjectHeader({
     typeof dockStackDepth === "number"
       ? Math.max(0, dockStackDepth)
       : (studio?.rightDockTabs?.length ?? 0);
-  const showInspectorButton = Boolean(onToggleInspector);
+  const isMobileListOnlyView = Boolean(
+    (studio?.activeTab === "chat" &&
+      (studio.projectViewMode === "knowledge" ||
+        studio.projectViewMode === "board" ||
+        studio.projectViewMode === "team" ||
+        studio.projectViewMode === "skills" ||
+        studio.projectViewMode === "preview")) ||
+      viewLabel === "Wiki" ||
+      viewLabel === "文档" ||
+      viewLabel === "任务" ||
+      viewLabel === "团队" ||
+      viewLabel === "能力" ||
+      viewLabel === "预览",
+  );
+  const showInspectorButton = Boolean(
+    onToggleInspector &&
+      (!isMobileListOnlyView ||
+        resolvedDockStackDepth > 0 ||
+        executionDrawerOpen),
+  );
+  const effectiveViewLabel =
+    isAllScope && viewLabel === "全部项目" ? null : viewLabel;
   const handleSearch =
     onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
+  const isMobileCommListView = Boolean(
+    !showBackButton &&
+      ((studio?.activeTab === "chat" &&
+        (studio.projectViewMode === "comm" || studio.projectViewMode === "chat")) ||
+        viewLabel === "会话"),
+  );
+  const showSearchButton = Boolean(handleSearch && !isMobileCommListView);
 
   const badgeInitial = resolvedProject
     ? getMobileProjectInitial(resolvedProject)
@@ -154,7 +189,9 @@ export function MobileProjectHeader({
                   : "gs-mob-badge-brand"
               }`}
             >
-              {effectiveProjectId ? (
+              {isAllScope ? (
+                <StudioIcon name="layers" size={14} weight="bold" />
+              ) : effectiveProjectId ? (
                 badgeInitial
               ) : (
                 <StudioIcon name="brand-mark" size={14} weight="bold" />
@@ -181,12 +218,12 @@ export function MobileProjectHeader({
             />
           </button>
 
-          {viewLabel ? (
+          {effectiveViewLabel ? (
             <span
               data-testid="mobile-header-view-label"
               className="gs-mob-view-label truncate"
             >
-              / {viewLabel}
+              / {effectiveViewLabel}
             </span>
           ) : null}
         </div>
@@ -205,7 +242,7 @@ export function MobileProjectHeader({
             />
           ) : null}
 
-          {handleSearch ? (
+          {showSearchButton ? (
             <button
               type="button"
               data-testid="mobile-header-search-btn"
@@ -213,7 +250,7 @@ export function MobileProjectHeader({
               title="搜索"
               onClick={() => {
                 void triggerHapticFeedback("light");
-                handleSearch();
+                handleSearch?.();
               }}
               className="gs-mob-icon-btn"
             >

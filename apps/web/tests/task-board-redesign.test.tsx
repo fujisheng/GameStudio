@@ -266,7 +266,7 @@ describe("ProjectTaskKanbanBoard redesign, stale cleanup, and completed pileup g
       />,
     );
 
-    const doneCol = screen.getByTestId("kanban-column-done");
+    const doneCol = screen.getByTestId("kanban-column-completed");
     // Piled-up completed column defaults to folded summary instead of rendering 42 cards
     expect(within(doneCol).getByTestId("kanban-done-folded-summary")).toBeInTheDocument();
     expect(within(doneCol).queryByTestId("kanban-job-card-done-1")).toBeNull();

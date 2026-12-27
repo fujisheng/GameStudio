@@ -383,7 +383,7 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(within(workersPanel).queryByText(/当前执行中的 Worker（/)).toBeNull();
 
     // Folded done summary does not repeat the done count (10) in both its heading and expand button
-    const doneCol = screen.getByTestId("kanban-column-done");
+    const doneCol = screen.getByTestId("kanban-column-completed");
     const folded = within(doneCol).getByTestId("kanban-done-folded-summary");
     expect(within(folded).queryByText(/已收纳 10 项/)).toBeNull();
     expect(within(folded).getByTestId("kanban-done-expand-button")).toHaveTextContent(
@@ -941,9 +941,9 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     await within(sidebar).findByTestId("project-view-tab-board");
     expect(within(sidebar).queryAllByText("1 进行").length).toBeLessThanOrEqual(1);
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
-    const reportsTab = await within(sidebar).findByTestId("project-view-tab-reports");
-    expect(reportsTab).not.toHaveTextContent("6");
-    expect(reportsTab).not.toHaveTextContent("7");
+    expect(within(sidebar).queryByTestId("project-view-tab-reports")).toBeNull();
+    const docsCol2Initial = await within(sidebar).findByTestId("col2-docs-panel");
+    expect(docsCol2Initial).toBeInTheDocument();
 
     // (b) Right Execution Inspector (project overview): no complementary "近 4/6 条已完成" and no duplicate "执行中"
     await user.click(await screen.findByTestId("header-tool-add-pane"));
@@ -960,28 +960,31 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(focusedView).toBeInTheDocument();
     await user.keyboard("{Control>}.{/Control}");
 
-    // (c) Project Task Reports: rollup tab & KPI cards do not duplicate coverage / complementary synthesized count
-    await user.click(reportsTab);
-    const reportsView = await screen.findByTestId("project-task-reports-view");
-    const rollupMain = await within(reportsView).findByTestId("task-reports-rollup-view");
+    // (c) Project Work Rollup: opens cleanly via Tasks domain Col 2 without duplicating counts
+    await user.click(within(sidebar).getByTestId("rail-nav-tasks"));
+    await user.click(await within(sidebar).findByTestId("col2-work-status-filter"));
+    await user.click(await screen.findByTestId("col2-work-status-opt-unlinked_reports"));
+    await user.click(await within(sidebar).findByTestId("col2-work-rollup-btn"));
+    const rollupMain = await screen.findByTestId("work-rollup-view");
     expect(within(rollupMain).queryByText(/自动合成 2/)).toBeNull();
-    expect(within(rollupMain).getAllByText(/60%/)).toHaveLength(1);
 
-    // (d) Project Wiki: count moved into Col 2 Docs panel ("Wiki" / "2") and header omits "现行 2 / 共 2"
-    await user.click(within(sidebar).getByTestId("project-view-tab-kb"));
+    // (d) Project Wiki: count lives in Col 2 Docs panel ("文档" / "2") and header omits "现行 2 / 共 2"
+    await user.click(within(sidebar).getByTestId("rail-nav-docs"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
     const docsCol2 = within(sidebar).getByTestId("col2-docs-panel");
     await waitFor(() => {
-      expect(docsCol2).toHaveTextContent("Wiki");
+      expect(docsCol2).toHaveTextContent("文档");
       expect(docsCol2).toHaveTextContent("2");
     });
     expect(within(kbView).queryByText("现行 2 / 共 2")).toBeNull();
 
-    // (e) Project Capabilities: scope toggle does not duplicate "(+1)" or "(2)", doctor strip omits duplicate "(1/2 就绪)"
+    // (e) Project Capabilities: Col 2 hosts single filter trigger while open; collapsed Col 2 moves it to Col 3 header
     await user.click(within(sidebar).getByTestId("project-view-tab-team"));
     await user.click(await within(sidebar).findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
-    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
+    expect(within(capView).queryByTestId("capabilities-filter-trigger")).toBeNull();
+    await user.click(within(sidebar).getByTestId("sidebar-collapse-button"));
+    await user.click(await within(capView).findByTestId("capabilities-filter-trigger"));
     const scopeToggle = await within(capView).findByTestId("cap-scope-filter-all");
     expect(scopeToggle).toHaveTextContent("仅项目专属");
     expect(scopeToggle).not.toHaveTextContent("+1");
@@ -990,9 +993,11 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(activeScopeToggle).toHaveTextContent("含通用能力");
     expect(activeScopeToggle).not.toHaveTextContent("(2)");
 
-    await user.click(within(capView).getByTestId("capabilities-doctor-pill"));
+    await user.click(within(capView).getByTestId("capabilities-header-more"));
+    await user.click(await screen.findByTestId("capabilities-doctor-menu-item"));
     const doctorStrip = await within(capView).findByTestId("capability-doctor-strip");
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
+    await user.click(screen.getByTestId("col3-restore-col2-btn"));
 
     // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
     await user.click(screen.getByTestId("account-menu-trigger"));

@@ -150,6 +150,7 @@ const ROOT_DOC_FILES = new Set([
   "GAME_DESIGN.md",
   "GDD.md",
   "ARCHITECTURE.md",
+  "DESIGN.md",
 ]);
 
 /** 根目录常见过程日志/变更流水文件：扫描纳入治理统计但默认不准入核心 Wiki */
@@ -303,8 +304,19 @@ export function classifyKnowledgeCategory(relPath: string): KnowledgeCategory {
   if (/^(?:\.gamestudio\/_?ledger|docs\/_ledger)\//i.test(normalized)) {
     return "general";
   }
-  if (baseName.toUpperCase() === "GAME_DESIGN.MD") {
+  if (
+    baseName.toUpperCase() === "GAME_DESIGN.MD" ||
+    baseName.toUpperCase() === "GDD.MD"
+  ) {
     return "design";
+  }
+  if (
+    /(^|\/)(art|visual|ui-design|design-system|assets|style|prompt|storyboard)(\/|$)/i.test(
+      normalized,
+    ) ||
+    /(^|\/)design\.md$/i.test(normalized)
+  ) {
+    return "art";
   }
   if (/(^|\/)(design|plan|gdd|gameplay|config|balance|narrative)/i.test(normalized)) {
     return "design";
@@ -459,20 +471,21 @@ function inferCoreDocType(
     return "architecture";
   }
   if (
+    category === "art" ||
+    /(^|\/)design\.md$/i.test(lower) ||
+    /(^|[-_./])(ui-design|design-system|style|asset_manifest|ui-reference)([-_./]|$)/i.test(
+      lower,
+    )
+  ) {
+    return "design_system";
+  }
+  if (
     category === "design" ||
     /(^|[-_./])(gdd|game_design|product-plan|gameplay|narrative|balance)([-_./]|$)/i.test(
       lower,
     )
   ) {
     return "gdd";
-  }
-  if (
-    category === "art" ||
-    /(^|[-_./])(ui-design|design-system|style|asset_manifest|ui-reference)([-_./]|$)/i.test(
-      lower,
-    )
-  ) {
-    return "design_system";
   }
   if (
     category === "qa" ||

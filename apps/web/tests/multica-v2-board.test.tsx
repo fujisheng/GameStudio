@@ -24,6 +24,9 @@ const mockSetBoardView = vi.fn((next: "overview" | "kanban" | "list" | "gantt" |
   for (const listener of mockBoardState.listeners) listener();
 });
 
+const mockSetActiveDomain = vi.fn();
+const mockEnterProjectTasks = vi.fn();
+
 vi.mock("../src/lib/v3/workspace-context", async () => {
   const React = await import("react");
   return {
@@ -37,13 +40,18 @@ vi.mock("../src/lib/v3/workspace-context", async () => {
         () => mockBoardState.boardView,
       );
       return {
+        activeDomain: "board",
+        setActiveDomain: mockSetActiveDomain,
         boardView,
         setBoardView: mockSetBoardView,
         enterProjectComm: vi.fn(),
+        enterProjectTasks: mockEnterProjectTasks,
         enterProjectBoard: vi.fn(),
         openGlobalOverview: vi.fn(),
         globalFilter: "all",
         needsYouCount: 0,
+        projectNeedsYouItems: [],
+        projectAttentionById: {},
         pinnedProjectIds: [],
       };
     },
@@ -313,6 +321,8 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     resetBoardUiState();
     mockBoardState.boardView = "overview";
     mockSetBoardView.mockClear();
+    mockSetActiveDomain.mockClear();
+    mockEnterProjectTasks.mockClear();
     openRightDockPane.mockClear();
     vi.restoreAllMocks();
     vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: ITEMS } as never);
@@ -350,32 +360,37 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     );
   }
 
-  it("unifies 5-view QuietTabs, FilterTrigger popover, RightDockUtilityCluster, and single short create button inside 48px PageHeader", async () => {
+  it("unifies 4-view QuietTabs, FilterTrigger popover, RightDockUtilityCluster, and single short create button inside 48px PageHeader", async () => {
     const user = userEvent.setup();
     renderBoardHome();
 
     await waitFor(() => {
-      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
+      expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
     });
 
     const header = screen.getByTestId("board-page-header");
     expect(header.className).toContain("gs-v2-page-header");
 
     const switcher = within(header).getByTestId("desktop-board-view-switcher");
-    for (const key of ["overview", "kanban", "list", "gantt", "dependency"]) {
+    expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
+    for (const key of ["kanban", "list", "gantt", "dependency"]) {
       expect(within(switcher).getByTestId(`board-view-switcher-${key}`)).toBeTruthy();
     }
 
-    // FilterTrigger opens BoardFilterPopover containing quick filters
+    // Header progress opens MilestonePopover
+    await user.click(within(header).getByTestId("board-header-progress"));
+    expect(await screen.findByTestId("milestone-popover")).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // FilterTrigger opens BoardFilterPopover with stage dropdown
     const filterTrigger = within(header).getByTestId("board-header-filter-trigger");
     await user.click(filterTrigger);
     const popover = await screen.findByTestId("board-filter-popover");
-    expect(within(popover).getByTestId("board-quick-filter-all")).toHaveTextContent("全部");
-    expect(within(popover).getByTestId("board-quick-filter-needs_you")).toHaveTextContent("待我拍板");
-    expect(within(popover).getByTestId("board-quick-filter-running")).toHaveTextContent("运行中");
+    expect(within(popover).getByTestId("board-stage-filter")).toBeTruthy();
+    expect(within(popover).getByTestId("board-priority-filter")).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
 
-    // Overview must NOT have a duplicate create button or duplicate preview button
+    // Single create button and no duplicate preview button
     expect(within(header).getByTestId("board-header-create-btn")).toHaveTextContent("新建");
     expect(screen.queryByTestId("board-overview-create-btn")).toBeNull();
     expect(within(header).queryByTestId("board-header-preview-btn")).toBeNull();
@@ -394,49 +409,28 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(await screen.findByTestId("work-item-create-modal")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
 
-    // Switching to kanban keeps single create button, single view switcher, and zero second-row toolbar
-    await user.click(within(switcher).getByTestId("board-view-switcher-kanban"));
-    await waitFor(() => {
-      expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
-    });
     expect(screen.queryByTestId("kanban-create-work-item-btn")).toBeNull();
     expect(screen.queryByTestId("board-view-switcher")).toBeNull();
     expect(screen.queryByTestId("project-kanban-summary")).toBeNull();
   });
 
-  it("filters overview, kanban, and list views consistently with FilterPopover quick filters", async () => {
+  it("filters kanban and list views consistently with FilterPopover stage selector", async () => {
     const user = userEvent.setup();
     renderBoardHome();
 
     await waitFor(() => {
-      expect(screen.getByTestId("key-tasks-list")).toBeTruthy();
-    });
-
-    // Open filter popover and filter to 待我拍板
-    await user.click(screen.getByTestId("board-header-filter-trigger"));
-    const popover = await screen.findByTestId("board-filter-popover");
-    await user.click(within(popover).getByTestId("board-quick-filter-needs_you"));
-    const keyTasks = screen.getByTestId("key-tasks-list");
-    expect(keyTasks.textContent).toContain("武器合成公式拍板");
-    expect(keyTasks.textContent).not.toContain("敌兵波次对象池");
-
-    // Kanban: retains 待我拍板 filter
-    await user.click(screen.getByTestId("board-view-switcher-kanban"));
-    await waitFor(() => {
       expect(screen.getByTestId("kanban-work-item-card-wi-ny")).toBeTruthy();
     });
-    expect(screen.queryByTestId("kanban-work-item-card-wi-run")).toBeNull();
-    expect(screen.queryByTestId("kanban-job-card-job-1")).toBeNull();
 
-    // Re-open filter popover (outside click on tab closed it) and switch to 运行中
+    // Open filter popover and filter by stage executing
     await user.click(screen.getByTestId("board-header-filter-trigger"));
-    const kanbanPopover = await screen.findByTestId("board-filter-popover");
-    await user.click(within(kanbanPopover).getByTestId("board-quick-filter-running"));
+    const popover = await screen.findByTestId("board-filter-popover");
+    await user.click(within(popover).getByTestId("board-stage-filter"));
+    await user.click(await screen.findByRole("option", { name: "执行中" }));
     expect(screen.getByTestId("kanban-work-item-card-wi-run")).toBeTruthy();
-    expect(screen.getByTestId("kanban-job-card-job-1")).toBeTruthy();
     expect(screen.queryByTestId("kanban-work-item-card-wi-ny")).toBeNull();
 
-    // Switch to List and restore 全部
+    // Switch to List and verify stage filter persists
     await user.click(screen.getByTestId("board-view-switcher-list"));
     await waitFor(() => {
       expect(screen.getByTestId("board-list-view")).toBeTruthy();
@@ -445,9 +439,10 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
     expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
     expect(screen.getByTestId("board-list-view").textContent).not.toContain("武器合成公式拍板");
 
+    // Reset filters
     await user.click(screen.getByTestId("board-header-filter-trigger"));
     const listPopover = await screen.findByTestId("board-filter-popover");
-    await user.click(within(listPopover).getByTestId("board-quick-filter-all"));
+    await user.click(within(listPopover).getByTestId("board-clear-all-filters"));
     expect(screen.getByTestId("board-list-view").textContent).toContain("武器合成公式拍板");
     expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
   });
@@ -468,17 +463,12 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
     });
 
-    for (const colKey of [
-      "planned",
-      "in_progress",
-      "needs_you",
-      "waiting_blocked",
-      "done",
-    ]) {
+    for (const colKey of ["backlog", "executing", "reviewing", "completed"]) {
       const col = screen.getByTestId(`kanban-column-${colKey}`);
       expect(col.className).toContain("gs-v2-board-column");
       expect(col.className).toContain("gs-squircle");
     }
+    expect(screen.queryByTestId("kanban-column-needs_you")).toBeNull();
 
     cleanup();
     render(
@@ -576,41 +566,30 @@ describe("Multica UI v2 Track B1 — board workspace", () => {
       path.resolve(__dirname, "../src/components/AppShell.tsx"),
       "utf8",
     );
-    expect(appShellSrc).toContain('if (projectViewMode === "overview" || projectViewMode === "board")');
+    expect(appShellSrc).toContain('if (projectViewMode === "overview" || projectViewMode === "board" || projectViewMode === "reports")');
 
     mockBoardState.boardView = "overview";
     renderBoardHome({ projectViewMode: "board" });
 
     const header = await screen.findByTestId("board-page-header");
     expect(header.className).toContain("gs-v2-page-header");
-    for (const tab of ["overview", "kanban", "list", "gantt", "dependency"]) {
+    expect(within(header).queryByTestId("board-view-switcher-overview")).toBeNull();
+    for (const tab of ["kanban", "list", "gantt", "dependency"]) {
       expect(within(header).getByTestId(`board-view-switcher-${tab}`)).toBeInTheDocument();
     }
     expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
-    expect(screen.getByTestId("kanban-column-planned")).toBeInTheDocument();
+    expect(screen.getByTestId("kanban-column-backlog")).toBeInTheDocument();
   });
 
-  it("scrubs internal item:N IDs from overview director digest (P2-06)", async () => {
-    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
-      thread: {
-        projectId: PROJECT.id,
-        status: "idle",
-        latestDigest: "待拍板 item:1 阻塞 item:8 请尽快处理",
-      },
-      jobs: [makeJob()],
-      archivedJobsCount: 0,
-      archivedDagTasksCount: 0,
-    } as never);
-    mockBoardState.boardView = "overview";
+  it("replaces ProjectNeedsYouStrip with a frameless header 待确认 N link that jumps to Inbox", async () => {
+    const user = userEvent.setup();
     renderBoardHome();
-
-    const digestCard = await screen.findByTestId("overview-director-digest");
-    await waitFor(() => {
-      expect(digestCard.textContent).toContain("WI-1");
-      expect(digestCard.textContent).toContain("WI-8");
-    });
-    expect(digestCard.textContent).not.toContain("item:1");
-    expect(digestCard.textContent).not.toContain("item:8");
+    const link = await screen.findByTestId("board-header-needs-you-link");
+    expect(link).toHaveTextContent("待确认 1");
+    expect(screen.queryByTestId("project-needs-you-strip")).toBeNull();
+    expect(screen.queryByTestId("overview-director-digest")).toBeNull();
+    await user.click(link);
+    expect(mockSetActiveDomain).toHaveBeenCalledWith("inbox", { projectId: PROJECT.id });
   });
 
   it("keeps hook order stable when projects load after initial empty render (React #310)", async () => {

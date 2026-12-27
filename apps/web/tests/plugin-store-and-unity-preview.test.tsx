@@ -417,10 +417,20 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
       }),
     );
 
-    // Switch to Installed tab, uninstall & reinstall
+    // Switch to Installed tab, uninstall via row ⋯ menu & reinstall
     await user.click(within(storeCard).getByTestId("plugin-store-tab-installed"));
+    expect(
+      within(storeCard).queryByTestId(
+        `plugin-store-uninstall-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
+      ),
+    ).toBeNull();
     await user.click(
       within(storeCard).getByTestId(
+        `plugin-store-more-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
+      ),
+    );
+    await user.click(
+      await screen.findByTestId(
         `plugin-store-uninstall-${UNITY_GAME_PREVIEW_PLUGIN_ID}`,
       ),
     );

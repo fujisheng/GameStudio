@@ -288,9 +288,10 @@ describe("Capability Pack v2 UI Workshop Quick Runner, Domain Viewers, and CUI S
     expect(screen.getByTestId("capability-card-gs-vfx-unity-authoring")).toBeTruthy();
     expect(screen.queryByTestId("capability-card-gs-design-systems-and-monetization")).toBeNull();
 
-    // Doctor host tools surfaced on demand via header doctor pill
-    const doctorPill = await screen.findByTestId("capabilities-doctor-pill");
-    await user.click(doctorPill);
+    // Doctor host tools surfaced on demand via header ⋯ menu (no duplicate pill)
+    expect(screen.queryByTestId("capabilities-doctor-pill")).toBeNull();
+    await user.click(screen.getByTestId("capabilities-header-more"));
+    await user.click(await screen.findByTestId("capabilities-doctor-menu-item"));
     await waitFor(() => {
       expect(screen.getByTestId("capability-doctor-strip")).toBeTruthy();
     });

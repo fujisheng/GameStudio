@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { MOBILE_HOME_MIGRATION_KEY } from "../src/lib/mobile-navigation";
 import {
+  ALL_PROJECTS_SCOPE_KEY,
   GLOBAL_FILTER_KEY,
   STARTUP_PREF_KEY,
   boardLastSubviewStorageKey,
@@ -9,6 +10,8 @@ import {
   commSelectionStorageKey,
   deriveWorkspaceMode,
   normalizeLegacyProjectViewMode,
+  parseStartupDeepLink,
+  readAllProjectsScope,
   readBoardLastSubview,
   readBoardView,
   readCommPrefs,
@@ -16,6 +19,7 @@ import {
   readGlobalFilter,
   readStartupPreference,
   resolveStartupLocation,
+  writeAllProjectsScope,
   writeBoardLastSubview,
   writeBoardView,
   writeCommPrefs,
@@ -147,6 +151,7 @@ describe("UI v3 workspace startup resolution", () => {
 
   it("7. maps legacy gamestudio_project_view=chat to comm and global_home to global_board", () => {
     expect(normalizeLegacyProjectViewMode("chat")).toBe("comm");
+    expect(normalizeLegacyProjectViewMode("reports")).toBe("board");
     expect(normalizeLegacyProjectViewMode("board")).toBe("board");
     expect(normalizeLegacyProjectViewMode("unknown")).toBe("overview");
 
@@ -248,7 +253,7 @@ describe("UI v3 workspace startup resolution", () => {
     writeGlobalFilter("attention");
     expect(readGlobalFilter()).toBe("attention");
 
-    expect(readBoardView("p-1")).toBe("overview");
+    expect(readBoardView("p-1")).toBe("kanban");
     writeBoardView("p-1", "gantt");
     expect(readBoardView("p-1")).toBe("gantt");
 
@@ -265,5 +270,41 @@ describe("UI v3 workspace startup resolution", () => {
     expect(readCommPrefs("p-1")).toEqual({});
     writeCommPrefs("p-1", { m1: { expanded: true, pinned: true, muted: false } });
     expect(readCommPrefs("p-1")).toEqual({ m1: { expanded: true, pinned: true, muted: false } });
+  });
+
+  it("parses startup deep links (?project=&item=&tab=&report=&plan=)", () => {
+    expect(parseStartupDeepLink("")).toBeNull();
+    expect(parseStartupDeepLink("?foo=bar")).toBeNull();
+    expect(
+      parseStartupDeepLink("?project=p-star&item=wi-12&tab=report"),
+    ).toEqual({
+      projectId: "p-star",
+      itemId: "wi-12",
+      tab: "report",
+      reportId: null,
+      planId: null,
+    });
+    expect(
+      parseStartupDeepLink("?project=p-star&report=tkt-9&tab=invalid"),
+    ).toEqual({
+      projectId: "p-star",
+      itemId: null,
+      tab: null,
+      reportId: "tkt-9",
+      planId: null,
+    });
+  });
+
+  it("persists isAllProjectsScope safely with default false", () => {
+    expect(ALL_PROJECTS_SCOPE_KEY).toBe("gamestudio_v8_all_projects_scope");
+    expect(readAllProjectsScope()).toBe(false);
+    writeAllProjectsScope(true);
+    expect(readAllProjectsScope()).toBe(true);
+    window.localStorage.setItem(ALL_PROJECTS_SCOPE_KEY, "1");
+    expect(readAllProjectsScope()).toBe(true);
+    writeAllProjectsScope(false);
+    expect(readAllProjectsScope()).toBe(false);
+    window.localStorage.setItem(ALL_PROJECTS_SCOPE_KEY, "invalid");
+    expect(readAllProjectsScope()).toBe(false);
   });
 });

@@ -2,6 +2,10 @@ import { z } from "zod";
 import type { Task } from "./entities.js";
 import type { TaskStatus } from "./enums.js";
 import { OrgMemberSummarySchema } from "./org.js";
+import {
+  TaskReportDiffFilesResponseSchema,
+  TaskReportTypeSchema,
+} from "./task-reports.js";
 
 export const WorkItemStatusSchema = z.enum([
   "planned",
@@ -109,6 +113,282 @@ export const WorkItemHealthFlagSchema = z.enum([
 ]);
 export type WorkItemHealthFlag = z.infer<typeof WorkItemHealthFlagSchema>;
 
+export const TaskLifecycleStageSchema = z.enum([
+  "backlog",
+  "planning",
+  "executing",
+  "reviewing",
+  "completed",
+]);
+export type TaskLifecycleStage = z.infer<typeof TaskLifecycleStageSchema>;
+
+export const TaskExceptionStateSchema = z.enum([
+  "none",
+  "blocked",
+  "failed",
+  "canceled",
+]);
+export type TaskExceptionState = z.infer<typeof TaskExceptionStateSchema>;
+
+export interface DerivedTaskLifecycle {
+  stage: TaskLifecycleStage;
+  exception: TaskExceptionState;
+  needsYou: boolean;
+  needsYouReason: string | null;
+  completedStepIndex: number; // 0..4
+}
+
+export interface DeriveTaskLifecycleTicketLike {
+  status?: string | null;
+  ticketStatus?: string | null;
+  hasReport?: boolean;
+  dependencyBlocked?: unknown | null;
+}
+
+export interface DeriveTaskLifecyclePlanLike {
+  status?: string | null;
+}
+
+export interface DeriveTaskLifecycleInput {
+  status?: WorkItemStatus | string | null;
+  lifecycleStage?: TaskLifecycleStage | null;
+  actualStartAt?: number | null;
+  archivedAt?: number | null;
+  needsYouPayload?: { question?: string | null } | null;
+  linkedTickets?: ReadonlyArray<DeriveTaskLifecycleTicketLike>;
+  explorePlans?: ReadonlyArray<DeriveTaskLifecyclePlanLike>;
+  hasPlan?: boolean;
+  explorePlanIds?: ReadonlyArray<string>;
+  reportCount?: number;
+  mergeQueueStatuses?: ReadonlyArray<string>;
+  legacyTaskStatus?: string | null;
+  standaloneTicketStatus?: string | null;
+  standaloneJobStatus?: string | null;
+  dependencyBlocked?: unknown | null;
+  hasPendingGate?: boolean;
+  hasOpenBlocker?: boolean;
+  hasPendingDispatchDecision?: boolean;
+}
+
+const STAGE_STEP_INDEX: Readonly<Record<TaskLifecycleStage, number>> = {
+  backlog: 0,
+  planning: 1,
+  executing: 2,
+  reviewing: 3,
+  completed: 4,
+};
+
+const ACTIVE_WORKING_TICKET_STATUSES = new Set([
+  "running",
+  "starting",
+  "queued",
+  "waiting_human",
+  "needs_input",
+  "ready_to_merge",
+  "merging",
+]);
+
+const ACTIVE_NON_REVIEW_TICKET_STATUSES = new Set([
+  "running",
+  "starting",
+  "queued",
+  "waiting_human",
+  "needs_input",
+]);
+
+const REVIEW_TICKET_STATUSES = new Set([
+  "ready_to_merge",
+  "merging",
+  "merge_blocked",
+]);
+
+const ACTIVE_MERGE_QUEUE_STATUSES = new Set([
+  "queued",
+  "rebasing",
+  "gate_checking",
+  "integrating",
+  "needs_human",
+]);
+
+function normalizeCanceledSpelling(raw: string | null | undefined): string {
+  const s = (raw ?? "").trim().toLowerCase();
+  return s === "cancelled" ? "canceled" : s;
+}
+
+function effectiveTicketStatus(ticket: DeriveTaskLifecycleTicketLike): string {
+  return normalizeCanceledSpelling(ticket.ticketStatus ?? ticket.status);
+}
+
+/**
+ * Single source of truth deriving the 5-stage task lifecycle backbone,
+ * 3 exception branches, and orthogonal needsYou intervention signal.
+ */
+export function deriveTaskLifecycleStage(
+  input: DeriveTaskLifecycleInput,
+): DerivedTaskLifecycle {
+  const status = normalizeCanceledSpelling(input.status);
+  const legacyStatus = normalizeCanceledSpelling(input.legacyTaskStatus);
+  const standaloneTicketStatus = normalizeCanceledSpelling(input.standaloneTicketStatus);
+  const standaloneJobStatus = normalizeCanceledSpelling(input.standaloneJobStatus);
+  const linkedTickets = input.linkedTickets ?? [];
+  const ticketStatuses = linkedTickets.map(effectiveTicketStatus);
+  const mergeQueueStatuses = (input.mergeQueueStatuses ?? []).map((s) =>
+    s.trim().toLowerCase(),
+  );
+  const explorePlans = input.explorePlans ?? [];
+  const archived = input.archivedAt != null;
+
+  // 1. Exception state
+  let exception: TaskExceptionState = "none";
+  if (
+    status === "canceled" ||
+    legacyStatus === "canceled" ||
+    (!status && (standaloneTicketStatus === "stopped" || standaloneJobStatus === "stopped"))
+  ) {
+    exception = "canceled";
+  } else if (status === "done" || archived) {
+    exception = "none";
+  } else if (
+    status === "blocked" ||
+    status === "waiting" ||
+    Boolean(input.hasOpenBlocker) ||
+    legacyStatus === "blocked" ||
+    ticketStatuses.some((s) => s === "blocked") ||
+    linkedTickets.some(
+      (t, idx) =>
+        ticketStatuses[idx] === "waiting_deps" &&
+        (t.dependencyBlocked != null || input.dependencyBlocked != null),
+    ) ||
+    (!status &&
+      (standaloneTicketStatus === "blocked" ||
+        (standaloneTicketStatus === "waiting_deps" && input.dependencyBlocked != null)))
+  ) {
+    exception = "blocked";
+  } else if (
+    (ticketStatuses.some((s) => s === "failed") &&
+      !ticketStatuses.some((s) => ACTIVE_WORKING_TICKET_STATUSES.has(s))) ||
+    (!status && (standaloneTicketStatus === "failed" || standaloneJobStatus === "failed"))
+  ) {
+    exception = "failed";
+  }
+
+  // 2. Orthogonal needsYou signal
+  let needsYou = false;
+  let needsYouReason: string | null = null;
+  if (status !== "done" && exception !== "canceled" && !archived) {
+    if (status === "needs_you") {
+      needsYou = true;
+      needsYouReason = input.needsYouPayload?.question?.trim() || "等待人工拍板";
+    } else if (
+      ticketStatuses.some((s) => s === "merge_blocked") ||
+      standaloneTicketStatus === "merge_blocked" ||
+      mergeQueueStatuses.some((s) => s === "needs_human")
+    ) {
+      needsYou = true;
+      needsYouReason = "合并待人工审批";
+    } else if (
+      ticketStatuses.some((s) => s === "waiting_human" || s === "needs_input") ||
+      standaloneTicketStatus === "waiting_human" ||
+      standaloneJobStatus === "needs_input"
+    ) {
+      needsYou = true;
+      needsYouReason = "Worker 请求人工确认";
+    } else if (input.hasPendingGate) {
+      needsYou = true;
+      needsYouReason = "门禁待审批";
+    } else if (input.hasPendingDispatchDecision) {
+      needsYou = true;
+      needsYouReason = "调度决策待拍板";
+    }
+  }
+
+  // 3. Backbone 5-stage lifecycle (highest priority first)
+  const hasActiveNonReviewTicket = ticketStatuses.some((s) =>
+    ACTIVE_NON_REVIEW_TICKET_STATUSES.has(s),
+  );
+  const allLinkedTicketsFinishedOrReported =
+    linkedTickets.length > 0 &&
+    linkedTickets.every(
+      (t, idx) =>
+        ticketStatuses[idx] === "merged" ||
+        ticketStatuses[idx] === "done" ||
+        t.hasReport === true,
+    );
+
+  let stage: TaskLifecycleStage = "backlog";
+  if (
+    status === "done" ||
+    archived ||
+    exception === "canceled" ||
+    (!status &&
+      (standaloneTicketStatus === "merged" ||
+        standaloneJobStatus === "done" ||
+        legacyStatus === "done"))
+  ) {
+    stage = "completed";
+  } else if (
+    input.lifecycleStage === "reviewing" ||
+    ticketStatuses.some((s) => REVIEW_TICKET_STATUSES.has(s)) ||
+    standaloneTicketStatus === "ready_to_merge" ||
+    standaloneTicketStatus === "merging" ||
+    standaloneTicketStatus === "merge_blocked" ||
+    mergeQueueStatuses.some((s) => ACTIVE_MERGE_QUEUE_STATUSES.has(s)) ||
+    Boolean(input.hasPendingGate) ||
+    legacyStatus === "in_review" ||
+    legacyStatus === "changes_requested" ||
+    (!hasActiveNonReviewTicket &&
+      (allLinkedTicketsFinishedOrReported ||
+        ((input.reportCount ?? 0) > 0 &&
+          status === "in_progress" &&
+          linkedTickets.length === 0)))
+  ) {
+    stage = "reviewing";
+  } else if (
+    input.lifecycleStage === "executing" ||
+    status === "in_progress" ||
+    status === "waiting" ||
+    ticketStatuses.some(
+      (s) =>
+        s === "running" ||
+        s === "starting" ||
+        s === "waiting_human" ||
+        s === "needs_input" ||
+        s === "failed",
+    ) ||
+    standaloneTicketStatus === "running" ||
+    standaloneTicketStatus === "starting" ||
+    standaloneTicketStatus === "waiting_human" ||
+    standaloneTicketStatus === "failed" ||
+    standaloneJobStatus === "running" ||
+    standaloneJobStatus === "starting" ||
+    standaloneJobStatus === "needs_input" ||
+    standaloneJobStatus === "failed" ||
+    legacyStatus === "in_progress" ||
+    ((status === "needs_you" || status === "blocked") &&
+      (input.actualStartAt != null || linkedTickets.length > 0))
+  ) {
+    stage = "executing";
+  } else if (
+    input.lifecycleStage === "planning" ||
+    explorePlans.some(
+      (p) => p.status === "exploring" || p.status === "ready" || p.status === "saved",
+    ) ||
+    Boolean(input.hasPlan || (input.explorePlanIds && input.explorePlanIds.length > 0))
+  ) {
+    stage = "planning";
+  } else {
+    stage = "backlog";
+  }
+
+  return {
+    stage,
+    exception,
+    needsYou,
+    needsYouReason,
+    completedStepIndex: STAGE_STEP_INDEX[stage],
+  };
+}
+
 export const WorkItemLinkedTicketSummarySchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -119,6 +399,10 @@ export const WorkItemLinkedTicketSummarySchema = z.object({
   effectiveModelLabel: z.string().optional(),
   roleLabel: z.string().default(""),
   ownerMemberId: z.string().nullable().optional(),
+  explorePlanId: z.string().nullable().optional(),
+  branchName: z.string().nullable().optional(),
+  mergeCommitSha: z.string().nullable().optional(),
+  hasReport: z.boolean().optional(),
   startedAt: z.number().int().nullable().optional(),
   createdAt: z.number().int().nonnegative().default(0),
   updatedAt: z.number().int().nonnegative().default(0),
@@ -181,6 +465,13 @@ export const WorkItemSchema = z.object({
   commentCount: z.number().int().nonnegative().optional(),
   childCount: z.number().int().nonnegative().optional(),
   healthFlags: z.array(WorkItemHealthFlagSchema).optional(),
+  lifecycleStage: TaskLifecycleStageSchema.nullable().optional(),
+  reportCount: z.number().int().nonnegative().optional(),
+  latestReportId: z.string().nullable().optional(),
+  latestReportType: TaskReportTypeSchema.nullable().optional(),
+  hasPlan: z.boolean().optional(),
+  explorePlanIds: z.array(z.string()).optional(),
+  openAnnotationCount: z.number().int().nonnegative().optional(),
 });
 export type WorkItem = z.infer<typeof WorkItemSchema>;
 
@@ -229,6 +520,48 @@ export const WorkItemLinkSchema = z.object({
 });
 export type WorkItemLink = z.infer<typeof WorkItemLinkSchema>;
 
+export const WorkItemLinkedReportSummarySchema = z.object({
+  taskId: z.string().min(1),
+  title: z.string().min(1),
+  reportType: TaskReportTypeSchema.nullable().optional(),
+  source: z.string().optional(),
+  status: z.string().optional(),
+  executiveSummary: z.string().default(""),
+  branchName: z.string().nullable().optional(),
+  mergeCommitSha: z.string().nullable().optional(),
+  previewUrl: z.string().nullable().optional(),
+  openAnnotationCount: z.number().int().nonnegative().optional(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type WorkItemLinkedReportSummary = z.infer<
+  typeof WorkItemLinkedReportSummarySchema
+>;
+
+export const WorkItemLinkedExplorePlanSummarySchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  status: z.string().min(1),
+  lane: z.string().min(1),
+  summary: z.string().default(""),
+  previewHtmlPath: z.string().nullable().optional(),
+  expandedTicketIds: z.array(z.string()).default([]),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type WorkItemLinkedExplorePlanSummary = z.infer<
+  typeof WorkItemLinkedExplorePlanSummarySchema
+>;
+
+export const WorkItemTraceSummarySchema = z.object({
+  totalEvents: z.number().int().nonnegative(),
+  ticketCount: z.number().int().nonnegative(),
+  botTurnCount: z.number().int().nonnegative(),
+  latestEventAt: z.number().int().nonnegative().nullable(),
+  latestEventTitle: z.string().nullable(),
+});
+export type WorkItemTraceSummary = z.infer<typeof WorkItemTraceSummarySchema>;
+
 export const WorkItemDetailSchema = z.object({
   item: WorkItemSchema,
   checklists: z.array(WorkItemChecklistItemSchema).default([]),
@@ -239,6 +572,10 @@ export const WorkItemDetailSchema = z.object({
   events: z.array(WorkItemEventSchema).default([]),
   links: z.array(WorkItemLinkSchema).default([]),
   linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).default([]),
+  linkedReports: z.array(WorkItemLinkedReportSummarySchema).optional(),
+  linkedExplorePlans: z.array(WorkItemLinkedExplorePlanSummarySchema).optional(),
+  diffSummaries: z.array(TaskReportDiffFilesResponseSchema).optional(),
+  traceSummary: WorkItemTraceSummarySchema.nullable().optional(),
 });
 export type WorkItemDetail = z.infer<typeof WorkItemDetailSchema>;
 
@@ -300,6 +637,7 @@ export type ClaimWorkItemInput = z.infer<typeof ClaimWorkItemInputSchema>;
 export const TransitionWorkItemInputSchema = z.object({
   expectedVersion: z.number().int().positive(),
   toStatus: WorkItemStatusSchema,
+  lifecycleStage: TaskLifecycleStageSchema.nullable().optional(),
   waitingNote: z.string().trim().max(500).optional(),
   waitingWakeRef: z.string().trim().max(200).optional(),
   blockedReason: z.string().trim().max(500).optional(),
@@ -316,6 +654,7 @@ export const AskHumanWorkItemInputSchema = z.object({
   comment: z.string().trim().max(2000).optional(),
   options: z.array(WorkItemNeedsYouOptionSchema).max(6).default([]),
   multiSelect: z.boolean().optional(),
+  dispatchMessageId: z.string().trim().min(1).nullable().optional(),
 });
 export type AskHumanWorkItemInput = z.infer<typeof AskHumanWorkItemInputSchema>;
 
@@ -517,6 +856,7 @@ export function rollupWorkItemProgress(input: {
   status: WorkItemStatus;
   progressMode: WorkItemProgressMode;
   progressPct: number;
+  lifecycleStage?: TaskLifecycleStage | null;
   checklists?: ReadonlyArray<{ isDone: boolean }>;
   linkedTickets?: ReadonlyArray<{ status: string }>;
 }): number {
@@ -532,6 +872,12 @@ export function rollupWorkItemProgress(input: {
   }
   const tickets = input.linkedTickets ?? [];
   if (tickets.length === 0) return input.status === "in_progress" ? 10 : 0;
+  const allMergedOrDone = tickets.every(
+    (t) => t.status === "done" || t.status === "merged",
+  );
+  if (allMergedOrDone && input.lifecycleStage === "reviewing") {
+    return 95;
+  }
   const total = tickets.reduce((acc, t) => acc + ticketProgressPercent(t.status), 0);
   return Math.min(99, Math.round(total / tickets.length));
 }

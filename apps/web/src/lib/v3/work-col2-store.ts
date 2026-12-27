@@ -2,10 +2,41 @@ import { useSyncExternalStore } from "react";
 
 export type WorkCol2SortKey = "updated" | "priority" | "due";
 
-export type WorkDetailSubTab = "detail" | "plan" | "report" | "diff" | "trace";
+export type WorkCol2StatusFilter =
+  | "active"
+  | "all"
+  | "backlog"
+  | "executing"
+  | "reviewing"
+  | "exception"
+  | "completed"
+  | "unlinked_reports";
+
+export type WorkDetailSubTab = "overview" | "plan" | "execution" | "report";
+export type WorkDetailSubTabInput = WorkDetailSubTab | "detail" | "diff" | "trace";
+
+export function normalizeWorkDetailSubTab(
+  tab: WorkDetailSubTabInput | string | null | undefined,
+): WorkDetailSubTab {
+  switch (tab) {
+    case "plan":
+      return "plan";
+    case "report":
+      return "report";
+    case "execution":
+    case "diff":
+    case "trace":
+      return "execution";
+    case "overview":
+    case "detail":
+    default:
+      return "overview";
+  }
+}
 
 export interface WorkCol2ProjectState {
   sortBy: WorkCol2SortKey;
+  statusFilter: WorkCol2StatusFilter;
   selectedItemId: string | null;
   activeSubTabByItemId: Record<string, WorkDetailSubTab>;
   bookmarkedItemIds: string[];
@@ -15,6 +46,7 @@ const BOOKMARK_STORAGE_PREFIX = "gamestudio_work_bookmarks_v5:";
 
 const EMPTY_STATE: WorkCol2ProjectState = Object.freeze({
   sortBy: "updated" as const,
+  statusFilter: "active" as const,
   selectedItemId: null,
   activeSubTabByItemId: Object.freeze({}) as Record<string, WorkDetailSubTab>,
   bookmarkedItemIds: Object.freeze([]) as unknown as string[],
@@ -57,6 +89,7 @@ function ensureProjectState(projectId: string): WorkCol2ProjectState {
   if (!existing) {
     existing = {
       sortBy: "updated",
+      statusFilter: "active",
       selectedItemId: null,
       activeSubTabByItemId: {},
       bookmarkedItemIds: readBookmarksFromStorage(projectId),
@@ -101,6 +134,15 @@ export function setWorkCol2SortBy(projectId: string, sortBy: WorkCol2SortKey): v
   patchProjectState(projectId, (prev) => (prev.sortBy === sortBy ? prev : { ...prev, sortBy }));
 }
 
+export function setWorkCol2StatusFilter(
+  projectId: string,
+  statusFilter: WorkCol2StatusFilter,
+): void {
+  patchProjectState(projectId, (prev) =>
+    prev.statusFilter === statusFilter ? prev : { ...prev, statusFilter },
+  );
+}
+
 export function setWorkCol2SelectedItemId(projectId: string, itemId: string | null): void {
   patchProjectState(projectId, (prev) =>
     prev.selectedItemId === itemId ? prev : { ...prev, selectedItemId: itemId },
@@ -111,23 +153,24 @@ export function getWorkDetailSubTab(
   state: WorkCol2ProjectState,
   itemId: string,
 ): WorkDetailSubTab {
-  if (!itemId) return "detail";
-  return state.activeSubTabByItemId[itemId] ?? "detail";
+  if (!itemId) return "overview";
+  return normalizeWorkDetailSubTab(state.activeSubTabByItemId[itemId]);
 }
 
 export function setWorkDetailSubTab(
   projectId: string,
   itemId: string,
-  tab: WorkDetailSubTab,
+  tab: WorkDetailSubTabInput,
 ): void {
   if (!projectId || !itemId) return;
+  const normalized = normalizeWorkDetailSubTab(tab);
   patchProjectState(projectId, (prev) => {
-    if (prev.activeSubTabByItemId[itemId] === tab) return prev;
+    if (prev.activeSubTabByItemId[itemId] === normalized) return prev;
     return {
       ...prev,
       activeSubTabByItemId: {
         ...prev.activeSubTabByItemId,
-        [itemId]: tab,
+        [itemId]: normalized,
       },
     };
   });

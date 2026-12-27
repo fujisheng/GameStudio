@@ -519,8 +519,9 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
       expect(screen.getByTestId("browser-canvas")).toBeInTheDocument();
     });
 
-    // Single minimal toolbar; no redundant bars, status pill, Go button, or expand/close buttons
+    // Single minimal toolbar; narrow dock (default 0/unmeasured width) hides browser-forward-btn (C3-#33)
     expect(screen.getByTestId("browser-toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("browser-forward-btn")).toBeNull();
     expect(screen.queryByTestId("browser-status-indicator")).toBeNull();
     expect(screen.queryByTestId("browser-space-bar")).toBeNull();
     expect(screen.queryByTestId("browser-tabs-bar")).toBeNull();
@@ -539,9 +540,12 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
       expect(calledUrls.some((u) => u.includes("POST") && u.includes("/navigate"))).toBe(true);
     });
 
-    // Creating a second tab reveals the flat conditional tabs bar
+    // Creating a second tab reveals the flat conditional tabs bar and merges browser-new-tab-btn into it (C3-#33)
     await user.click(screen.getByTestId("browser-new-tab-btn"));
-    expect(await screen.findByTestId("browser-tabs-bar")).toBeInTheDocument();
+    const tabsBar = await screen.findByTestId("browser-tabs-bar");
+    expect(tabsBar).toBeInTheDocument();
+    expect(within(tabsBar).getByTestId("browser-new-tab-btn")).toBeInTheDocument();
+    expect(within(screen.getByTestId("browser-toolbar")).queryByTestId("browser-new-tab-btn")).toBeNull();
     expect(screen.getByTestId("browser-tab-tab-2")).toBeInTheDocument();
 
     // Overflow menu is mounted in document.body portal with role="menu" and data-gs-overlay="true"

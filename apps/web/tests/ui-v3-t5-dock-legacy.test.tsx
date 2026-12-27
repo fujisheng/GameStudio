@@ -26,6 +26,14 @@ import { ImageViewerPane } from "../src/components/right-dock/ImageViewerPane";
 import { BotTurnReplayRightDockPane } from "../src/components/right-dock/BotTurnReplayRightDockPane";
 import { WorkItemRightDockPane } from "../src/components/right-dock/WorkItemRightDockPane";
 import { ProjectOverviewRightDockPane } from "../src/components/right-dock/ProjectOverviewRightDockPane";
+import { ExecutionTraceNetworkView } from "../src/components/ExecutionTraceNetworkView";
+import { CapabilityResultViewer } from "../src/components/CapabilityResultViewer";
+import {
+  addPendingHiddenInboxId,
+  resetPendingHiddenInboxIdsForTests,
+  resetSnoozedInboxIdsForTests,
+  snoozeInboxItem,
+} from "../src/lib/v3/inbox-sections";
 import { ToastProvider } from "../src/components/ui/Toast";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
@@ -97,6 +105,7 @@ const TEST_USER: User = {
 const mockOpenProjectView = vi.fn();
 const mockOpenKnowledgeDoc = vi.fn();
 const mockOpenTaskReport = vi.fn();
+const mockOpenCreativeReport = vi.fn();
 const mockOpenWorkerLiveSession = vi.fn();
 const mockOpenSettings = vi.fn();
 const mockSetActiveTab = vi.fn();
@@ -155,6 +164,7 @@ function resetMockStudio(overrides: Record<string, unknown> = {}) {
     openProjectView: mockOpenProjectView,
     openKnowledgeDoc: mockOpenKnowledgeDoc,
     openTaskReport: mockOpenTaskReport,
+    openCreativeReport: mockOpenCreativeReport,
     openWorkerLiveSession: mockOpenWorkerLiveSession,
     openSettings: mockOpenSettings,
     setActiveTab: mockSetActiveTab,
@@ -187,6 +197,8 @@ vi.mock("../src/lib/store", () => ({
   useOptionalStudio: () => mockStudio,
 }));
 
+const mockNeedsYouItems: Array<Record<string, unknown>> = [];
+
 vi.mock("../src/lib/v3/workspace-context", () => ({
   useOptionalWorkspaceV3: () => ({
     enterProjectBoard: mockEnterProjectBoard,
@@ -196,8 +208,9 @@ vi.mock("../src/lib/v3/workspace-context", () => ({
     openGlobalOverview: vi.fn(),
     globalFilter: "all",
     setGlobalFilter: vi.fn(),
-    needsYouCount: 0,
-    needsYouItems: [],
+    needsYouCount: mockNeedsYouItems.length,
+    needsYouItems: mockNeedsYouItems,
+    visibleNeedsYouItems: mockNeedsYouItems,
     overview: null,
     overviewLoading: false,
     overviewError: null,
@@ -331,10 +344,14 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
     expect(tabBar.className).toContain("gs-v3-dock-header");
     expect(tabBar.className).toContain("h-[48px]");
 
-    expect(screen.getByTestId("right-dock-open-in-main")).toBeInTheDocument();
-    expect(screen.getByTestId("right-dock-refresh")).toBeInTheDocument();
+    expect(await screen.findByTestId("kdoc-open-in-main")).toBeInTheDocument();
+    // With 2 tabs at 420px (<460px), C3-#54 folds refresh into the ⋯ overflow menu
+    expect(screen.queryByTestId("right-dock-refresh")).toBeNull();
     expect(screen.getByTestId("right-dock-more-menu-trigger")).toBeInTheDocument();
     expect(screen.getByTestId("right-dock-close-btn")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("right-dock-more-menu-trigger"));
+    expect(await screen.findByTestId("right-dock-refresh")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
 
     const activeCloseBtn = screen.getByTestId(`right-dock-tab-close-${tab1.id}`);
     expect(activeCloseBtn.className).toContain("w-[24px]");
@@ -346,7 +363,7 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
     expect(inactiveCloseBtn.className).toContain("pointer-events-none");
 
     // Clicking shell open-in-main promotes knowledge_doc to center editor and closes this tab
-    fireEvent.click(screen.getByTestId("right-dock-open-in-main"));
+    fireEvent.click(screen.getByTestId("kdoc-open-in-main"));
     expect(mockOpenKnowledgeDoc).toHaveBeenCalledWith(
       "docs/combat.md",
       TEST_PROJECT.id,
@@ -551,9 +568,16 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
         })}
       />,
     );
-    expect(screen.getByTestId("image-viewer-floating-bar")).toBeInTheDocument();
+    const floatingBar = screen.getByTestId("image-viewer-floating-bar");
+    expect(floatingBar).toBeInTheDocument();
+    expect(floatingBar.className).toContain("hidden");
+    expect(floatingBar.className).toContain("sm:flex");
+    expect(floatingBar.querySelectorAll("button")).toHaveLength(4);
+    expect(screen.getByTestId("image-viewer-zoom-out")).toBeInTheDocument();
     expect(screen.getByTestId("image-viewer-zoom-level")).toBeInTheDocument();
-    expect(screen.getByTestId("image-viewer-send-to-chat")).toBeInTheDocument();
+    expect(screen.getByTestId("image-viewer-zoom-in")).toBeInTheDocument();
+    expect(screen.getByTestId("image-viewer-backdrop-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("image-viewer-send-to-chat")).toBeNull();
   });
 
   it("ProjectOverviewRightDockPane merges duplicate progress strip and removes per-card 7-button row", async () => {
@@ -682,5 +706,352 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
     expect(readSrc("src/components/v3/global/GlobalOverviewView.tsx")).not.toContain(
       "global-studio-tools-bar",
     );
+  });
+
+  it("W4b/C3: FileDiff & CreativePlan ↗ promote and close tab; CreativePlan hides inline 宽屏批注", async () => {
+    mockOpenTaskReport.mockClear();
+    mockOpenCreativeReport.mockClear();
+    mockCloseRightDockTab.mockClear();
+    resetMockStudio({ rightDockOpen: true });
+
+    vi.spyOn(api, "getTaskReportDiffFiles").mockResolvedValue({
+      taskId: "tkt-diff-1",
+      baseSha: "abc",
+      headSha: "def",
+      files: [{ path: "src/foo.ts", status: "modified", additions: 2, deletions: 1 }],
+    } as never);
+    vi.spyOn(api, "getTaskReportFileDiff").mockResolvedValue({
+      taskId: "tkt-diff-1",
+      path: "src/foo.ts",
+      patch: "@@ -1 +1 @@\n-a\n+b",
+      truncated: false,
+      binary: false,
+    } as never);
+    vi.spyOn(api, "getProjectTaskReport").mockResolvedValue({
+      report: {
+        taskId: "tkt-diff-1",
+        projectId: TEST_PROJECT.id,
+        title: "Diff 测试任务",
+        status: "done",
+        workItemId: "wi-99",
+        implementation: { changedFiles: [] },
+      },
+    } as never);
+    vi.spyOn(api, "getExplorePlan").mockResolvedValue({
+      plan: {
+        id: "plan-c3-51",
+        projectId: TEST_PROJECT.id,
+        title: "战斗系统方案草案",
+        summary: "草案摘要",
+        proposalMd: "## 草案\n\n核心战斗方案草案内容。",
+        lane: "L3_tech_explore",
+        status: "ready",
+        revision: 1,
+        revisions: [],
+        tasks: [],
+        openQuestions: [],
+        revising: false,
+        latestExplorerNote: "",
+        goals: [],
+        nonGoals: [],
+        lockedDecisions: [],
+        defaultAssumptions: [],
+        visualAnchorRefs: [],
+        acceptanceCriteria: [],
+        writeScopeWarnings: [],
+        expandedTicketIds: [],
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      expandedTickets: [],
+    } as never);
+
+    const diffTab = {
+      id: "tab-diff-promote",
+      kind: "file_diff" as const,
+      singletonKey: null,
+      payload: { projectId: TEST_PROJECT.id, taskId: "tkt-diff-1", filePath: "src/foo.ts" },
+      openedAt: NOW,
+    };
+    resetMockStudio({
+      rightDockOpen: true,
+      rightDockTabs: [diffTab],
+      activeRightDockTabId: diffTab.id,
+      activeRightDockTab: diffTab,
+    });
+    const { unmount: u1 } = render(
+      <ToastProvider>
+        <RightDockHost inShellCard />
+      </ToastProvider>,
+    );
+    await screen.findByTestId("right-dock-file-diff-pane");
+    // Single tab keeps right-dock-refresh inline in header
+    expect(screen.getByTestId("right-dock-refresh")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("right-dock-open-in-main"));
+    expect(mockOpenTaskReport).toHaveBeenCalledWith("tkt-diff-1", TEST_PROJECT.id, {
+      navigationMode: "drill",
+      target: "center",
+      workItemId: "wi-99",
+    });
+    expect(mockCloseRightDockTab).toHaveBeenCalledWith(diffTab.id);
+    u1();
+
+    mockCloseRightDockTab.mockClear();
+    const planTab = {
+      id: "tab-plan-promote",
+      kind: "creative_plan" as const,
+      singletonKey: null,
+      payload: { projectId: TEST_PROJECT.id, planId: "plan-c3-51" },
+      openedAt: NOW,
+    };
+    vi.spyOn(api, "getProjectHarnessState").mockResolvedValue({
+      plans: [
+        {
+          id: "plan-c3-51",
+          projectId: TEST_PROJECT.id,
+          title: "战斗系统方案草案",
+          summary: "草案摘要",
+          proposalMd: "## 草案\n\n核心战斗方案草案内容。",
+          lane: "L3_tech_explore",
+          status: "ready",
+          revision: 1,
+          revisions: [],
+          tasks: [],
+          openQuestions: [],
+          revising: false,
+          latestExplorerNote: "",
+          goals: [],
+          nonGoals: [],
+          lockedDecisions: [],
+          defaultAssumptions: [],
+          visualAnchorRefs: [],
+          acceptanceCriteria: [],
+          writeScopeWarnings: [],
+          expandedTicketIds: [],
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ],
+      activePlan: null,
+      expandedTicketsByPlanId: {},
+    } as never);
+    resetMockStudio({
+      rightDockOpen: true,
+      rightDockTabs: [planTab],
+      activeRightDockTabId: planTab.id,
+      activeRightDockTab: planTab,
+    });
+    render(
+      <ToastProvider>
+        <RightDockHost inShellCard />
+      </ToastProvider>,
+    );
+    const planPane = await screen.findByTestId("right-dock-creative-plan-pane");
+    await waitFor(() => {
+      expect(planPane.textContent).not.toContain("正在加载创意方案");
+    }, { timeout: 3000 });
+    expect(within(planPane).getByText("战斗系统方案草案")).toBeInTheDocument();
+    expect(within(planPane).queryByText("宽屏批注")).toBeNull();
+    fireEvent.click(screen.getByTestId("right-dock-open-in-main"));
+    expect(mockOpenCreativeReport).toHaveBeenCalledWith("plan-c3-51", TEST_PROJECT.id, {
+      mode: "fullpage",
+      navigationMode: "drill",
+    });
+    expect(mockCloseRightDockTab).toHaveBeenCalledWith(planTab.id);
+  });
+
+  it("W4b: NeedsYouQueuePane filters snoozedIds and pendingHiddenIds and closes tab on ↗", async () => {
+    resetSnoozedInboxIdsForTests();
+    resetPendingHiddenInboxIdsForTests();
+    mockNeedsYouItems.length = 0;
+    mockNeedsYouItems.push(
+      {
+        id: "ny-visible",
+        source: "gate",
+        projectId: TEST_PROJECT.id,
+        projectName: TEST_PROJECT.name,
+        title: "可见待拍板",
+        summary: "请审批",
+        severity: "high",
+        createdAt: NOW,
+        options: [{ value: "approve", label: "批准", tone: "primary" }],
+        respond: vi.fn(async () => undefined),
+      },
+      {
+        id: "ny-snoozed",
+        source: "gate",
+        projectId: TEST_PROJECT.id,
+        projectName: TEST_PROJECT.name,
+        title: "已推迟幽灵项",
+        summary: "不应显示",
+        severity: "normal",
+        createdAt: NOW,
+        options: [],
+        respond: vi.fn(async () => undefined),
+      },
+      {
+        id: "ny-hidden",
+        source: "gate",
+        projectId: TEST_PROJECT.id,
+        projectName: TEST_PROJECT.name,
+        title: "待撤销隐藏项",
+        summary: "不应显示",
+        severity: "normal",
+        createdAt: NOW,
+        options: [],
+        respond: vi.fn(async () => undefined),
+      },
+    );
+    snoozeInboxItem("ny-snoozed");
+    addPendingHiddenInboxId("ny-hidden");
+    mockCloseRightDockTab.mockClear();
+
+    const nyTab = {
+      id: "tab-ny",
+      kind: "needs_you_queue" as const,
+      singletonKey: "needs_you_queue",
+      payload: {},
+      openedAt: NOW,
+    };
+    resetMockStudio({
+      rightDockOpen: true,
+      rightDockTabs: [nyTab],
+      activeRightDockTabId: nyTab.id,
+      activeRightDockTab: nyTab,
+    });
+
+    try {
+      render(
+        <ToastProvider>
+          <RightDockHost inShellCard />
+        </ToastProvider>,
+      );
+      expect(await screen.findByText("可见待拍板")).toBeInTheDocument();
+      expect(screen.queryByText("已推迟幽灵项")).toBeNull();
+      expect(screen.queryByText("待撤销隐藏项")).toBeNull();
+      fireEvent.click(screen.getByTestId("right-dock-open-in-main"));
+      expect(mockCloseRightDockTab).toHaveBeenCalledWith(nyTab.id);
+    } finally {
+      mockNeedsYouItems.length = 0;
+      resetSnoozedInboxIdsForTests();
+      resetPendingHiddenInboxIdsForTests();
+    }
+  });
+
+  it("C3-#21 & C3-#52: ExecutionTraceNetworkView uses single category dropdown and CapabilityResultViewer compact hides Copy CLI & cycles backdrop", async () => {
+    const trace = {
+      projectId: TEST_PROJECT.id,
+      generatedAt: NOW,
+      selectedBatchId: "cap-1",
+      coordinator: {
+        status: "done",
+        agentId: "claude",
+        effectiveModelLabel: "Opus",
+        modelSource: "default",
+      },
+      batches: [],
+      nodes: [
+        {
+          id: "n-sup",
+          kind: "supervisor",
+          label: "项目总控",
+          roleLabel: "总控",
+          status: "done",
+        },
+      ],
+      edges: [],
+      steps: [
+        {
+          id: "st-dispatch",
+          kind: "worker_started",
+          source: "persisted",
+          timestamp: NOW,
+          actorId: "n-sup",
+          actorLabel: "项目总控",
+          actorRole: "总控",
+          title: "派发粒子特效任务",
+          detailMd: null,
+          agentId: "claude",
+          effectiveModelLabel: null,
+          modelTier: null,
+          targetId: null,
+          targetLabel: null,
+          jobId: "job-1",
+        },
+        {
+          id: "st-report",
+          kind: "worker_completed",
+          source: "persisted",
+          timestamp: NOW + 1000,
+          actorId: "n-sup",
+          actorLabel: "项目总控",
+          actorRole: "总控",
+          title: "交付验收完成步骤",
+          detailMd: null,
+          agentId: "claude",
+          effectiveModelLabel: null,
+          modelTier: null,
+          targetId: null,
+          targetLabel: null,
+          jobId: "job-1",
+        },
+      ],
+    };
+
+    const { unmount } = render(
+      <ExecutionTraceNetworkView
+        trace={trace as never}
+        loading={false}
+        error={null}
+        scope="all"
+        selectedBatchId="cap-1"
+        onSelectBatch={vi.fn()}
+        onRefresh={vi.fn()}
+        onOpenJobReport={vi.fn()}
+        onOpenJobLogs={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("tablist", { name: "筛选执行步骤类别" })).toBeNull();
+    const filterBtn = screen.getByTestId("trace-step-category-filter");
+    fireEvent.click(filterBtn);
+    fireEvent.click(await screen.findByTestId("trace-step-filter-report"));
+    expect(screen.getByText("交付验收完成步骤")).toBeInTheDocument();
+    expect(screen.queryByText("派发粒子特效任务")).toBeNull();
+    unmount();
+
+    render(
+      <CapabilityResultViewer
+        compact={true}
+        result={{
+          ok: true,
+          slug: "gs-vfx-unity-authoring",
+          actionId: "render",
+          command: "gs vfx render",
+          exitCode: 0,
+          durationMs: 120,
+          stdout: "",
+          stderr: "",
+          data: {},
+          artifacts: [
+            {
+              kind: "image",
+              name: "filmstrip.png",
+              relPath: "artifacts/filmstrip.png",
+              url: "/sandbox/filmstrip.png",
+            },
+          ],
+          viewerHint: "vfx_filmstrip",
+        } as never}
+      />,
+    );
+    expect(screen.queryByText("复制 CLI")).toBeNull();
+    const bgToggle = screen.getByTestId("vfx-filmstrip-backdrop-toggle");
+    expect(bgToggle).toHaveAttribute("aria-label", expect.stringContaining("暗底"));
+    fireEvent.click(bgToggle);
+    expect(bgToggle).toHaveAttribute("aria-label", expect.stringContaining("亮底"));
+    fireEvent.click(bgToggle);
+    expect(bgToggle).toHaveAttribute("aria-label", expect.stringContaining("网格"));
+    fireEvent.click(bgToggle);
+    expect(bgToggle).toHaveAttribute("aria-label", expect.stringContaining("暗底"));
   });
 });

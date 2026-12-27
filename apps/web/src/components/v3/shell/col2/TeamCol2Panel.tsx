@@ -25,6 +25,7 @@ import {
 } from "../../../../lib/v3/workspace-context";
 import { StudioIcon, type StudioIconName } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
+import { Menu } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 import {
   ContextualMasterListShell,
@@ -156,6 +157,8 @@ export function TeamCol2Panel({
   const teamCol2 = useTeamCol2State();
   const [rootQuery, setRootQuery] = useState("");
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
+  const [capFilterMenuOpen, setCapFilterMenuOpen] = useState(false);
+  const capFilterBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     return registerTeamCol2Host();
@@ -385,6 +388,18 @@ export function TeamCol2Panel({
   ];
 
   if (isDrillMode) {
+    const isCapFilterActive =
+      teamCol2.capabilitiesScope !== "project" ||
+      teamCol2.capabilitiesCategory !== "all";
+    const capFilterLabel =
+      teamCol2.capabilitiesCategory === "all"
+        ? teamCol2.capabilitiesScope === "all"
+          ? "含通用能力"
+          : "仅项目专属"
+        : teamCol2.capabilitiesScope === "all"
+          ? `含通用 · ${CAPABILITY_CATEGORY_LABELS[teamCol2.capabilitiesCategory]}`
+          : CAPABILITY_CATEGORY_LABELS[teamCol2.capabilitiesCategory];
+
     return (
       <ContextualMasterListShell
         testId="col2-team-panel"
@@ -403,21 +418,80 @@ export function TeamCol2Panel({
             className="inline-flex h-[24px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-1.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           >
             <StudioIcon name="arrow-left" size="xs" />
-            <span className="truncate">团队与能力</span>
+            <span className="truncate">团队与治理</span>
           </button>
         }
         filterSlot={
-          <FilterTrigger
-            label={
-              teamCol2.capabilitiesScope === "all" ? "含通用能力" : "仅项目专属"
-            }
-            testId="col2-cap-scope-toggle"
-            onClick={() =>
-              setTeamCol2CapabilitiesScope(
-                teamCol2.capabilitiesScope === "all" ? "project" : "all",
-              )
-            }
-          />
+          <>
+            <FilterTrigger
+              ref={capFilterBtnRef}
+              label={capFilterLabel}
+              active={isCapFilterActive}
+              open={capFilterMenuOpen}
+              testId="col2-cap-scope-toggle"
+              onClear={
+                isCapFilterActive
+                  ? () => {
+                      setTeamCol2CapabilitiesScope("project");
+                      setTeamCol2CapabilitiesCategory("all");
+                    }
+                  : undefined
+              }
+              onClick={() => setCapFilterMenuOpen((v) => !v)}
+            />
+            <Menu
+              open={capFilterMenuOpen}
+              anchorRef={capFilterBtnRef}
+              ignoreOutsideRefs={[capFilterBtnRef]}
+              align="start"
+              ariaLabel="筛选项目能力范围与分类"
+              testId="col2-cap-filter-menu"
+              onClose={() => setCapFilterMenuOpen(false)}
+              items={[
+                {
+                  id: "scope-project",
+                  label: `仅项目专属 (${projectOnlyCount})`,
+                  checked: teamCol2.capabilitiesScope === "project",
+                  testId: "col2-cap-scope-project",
+                  onSelect: () => {
+                    setTeamCol2CapabilitiesScope("project");
+                    setCapFilterMenuOpen(false);
+                  },
+                },
+                {
+                  id: "scope-all",
+                  label: `含通用能力 (${projectScopedSkills.length})`,
+                  checked: teamCol2.capabilitiesScope === "all",
+                  testId: "col2-cap-scope-all",
+                  onSelect: () => {
+                    setTeamCol2CapabilitiesScope("all");
+                    setCapFilterMenuOpen(false);
+                  },
+                },
+                {
+                  id: "cat-all",
+                  label: `全部分类 (${scopeFilteredSkills.length})`,
+                  checked: teamCol2.capabilitiesCategory === "all",
+                  dividerBefore: true,
+                  testId: "col2-cap-category-all",
+                  onSelect: () => {
+                    setTeamCol2CapabilitiesCategory("all");
+                    setCapFilterMenuOpen(false);
+                  },
+                },
+                ...visibleCategories.map((cat) => ({
+                  id: `cat-${cat}`,
+                  label: `${CAPABILITY_CATEGORY_LABELS[cat]} (${categoryCounts[cat] ?? 0})`,
+                  checked: teamCol2.capabilitiesCategory === cat,
+                  testId: `col2-cap-category-${cat}`,
+                  onSelect: () => {
+                    setTeamCol2CapabilitiesCategory(cat);
+                    setCapFilterMenuOpen(false);
+                  },
+                })),
+              ]}
+            />
+          </>
         }
         sortSlot={
           <span className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground)]">
@@ -425,48 +499,6 @@ export function TeamCol2Panel({
           </span>
         }
       >
-        <MasterListGroup label="能力分类" testId="col2-cap-group-categories">
-          <MasterListRow
-            testId="col2-cap-category-all"
-            active={teamCol2.capabilitiesCategory === "all"}
-            leading={
-              <StudioIcon
-                name="layers"
-                size="sm"
-                className="text-[var(--muted-foreground)]"
-              />
-            }
-            title="全部"
-            trailing={
-              <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                {scopeFilteredSkills.length}
-              </span>
-            }
-            onClick={() => setTeamCol2CapabilitiesCategory("all")}
-          />
-          {visibleCategories.map((cat) => (
-            <MasterListRow
-              key={cat}
-              testId={`col2-cap-category-${cat}`}
-              active={teamCol2.capabilitiesCategory === cat}
-              leading={
-                <StudioIcon
-                  name="blocks"
-                  size="sm"
-                  className="text-[var(--muted-foreground)]"
-                />
-              }
-              title={CAPABILITY_CATEGORY_LABELS[cat]}
-              trailing={
-                <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
-                  {categoryCounts[cat] ?? 0}
-                </span>
-              }
-              onClick={() => setTeamCol2CapabilitiesCategory(cat)}
-            />
-          ))}
-        </MasterListGroup>
-
         <MasterListGroup
           label="能力清单"
           count={filteredSkills.length}
@@ -564,7 +596,7 @@ export function TeamCol2Panel({
   return (
     <ContextualMasterListShell
       testId="col2-team-panel"
-      title="团队与能力"
+      title="团队与治理"
       onCollapse={onCollapse}
       searchPlaceholder="搜索成员、能力或配置"
       searchValue={rootQuery}

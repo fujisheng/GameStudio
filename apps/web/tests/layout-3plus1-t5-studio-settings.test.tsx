@@ -13,6 +13,10 @@ import { api } from "../src/lib/api";
 import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from "../src/lib/settings-catalog";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
 import {
+  resetAllProjectsSubViewForTests,
+  resetInboxCategoryFilterForTests,
+} from "../src/components/v3/shell/Col2DomainHost";
+import {
   buildEntityChainNodes,
   resetStudioCol2Store,
 } from "../src/lib/v3/studio-col2-store";
@@ -372,6 +376,7 @@ function installT5Fetch(user: User = ADMIN_USER) {
       roles: [],
       members: [],
       templates: [],
+      archetypes: [],
       runs: [],
       discussions: [],
       users: [],
@@ -400,6 +405,8 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
   beforeEach(() => {
     window.localStorage.clear();
     resetStudioCol2Store();
+    resetAllProjectsSubViewForTests();
+    resetInboxCategoryFilterForTests();
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       writable: true,
@@ -424,15 +431,18 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     installT5Fetch(ADMIN_USER);
     renderApp();
 
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
-    const panel = await screen.findByTestId("col2-studio-panel");
-    expect(within(panel).getByRole("heading", { name: "工作室中心" })).toBeInTheDocument();
+    // Navigate to Studio Tools via top-left All Projects scope switcher + Team rail domain
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
+    const panel = await screen.findByTestId("col2-global-team-panel");
+    expect(within(panel).getByRole("heading", { name: "团队与治理" })).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-studio-create-project")).toBeInTheDocument();
-    expect(within(panel).getByTestId("col2-studio-list-filter")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("col2-studio-list-filter")).toBeNull();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
     expect(within(panel).getByTestId("col2-search-input")).toBeInTheDocument();
 
-    // Strictly 2 groups when search is empty (4 collab + 5 platform = 9 tools)
+    // Strictly 2 groups when search is empty (5 platform + 4 collab = 9 tools)
     const collabGroup = within(panel).getByTestId("col2-studio-group-collab");
     const platformGroup = within(panel).getByTestId("col2-studio-group-platform");
     expect(within(panel).queryByTestId("col2-studio-group-projects")).toBeNull();
@@ -445,13 +455,14 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     await user.click(capsRow);
     const capsBack = await screen.findByTestId("col2-studio-capabilities-back");
     expect(capsBack).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-studio-cap-group-categories")).toBeNull();
     const capsView = await screen.findByTestId("project-capabilities-view");
     expect(capsView.querySelector(".gs-split-grid")).toBeNull();
     expect(capsView.querySelector(".gs-wiki-sidebar")).toBeNull();
 
     // Returning from Col 2 drill-down preserves active tool highlight and restores 2-group Studio menu
     await user.click(capsBack);
-    const returnedPanel = await screen.findByTestId("col2-studio-panel");
+    const returnedPanel = await screen.findByTestId("col2-global-team-panel");
     expect(within(returnedPanel).getByTestId("col2-studio-tool-capabilities")).toHaveAttribute(
       "data-active",
       "true",
@@ -469,8 +480,10 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     installT5Fetch(LIMITED_USER);
     renderApp();
 
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
-    const panel = await screen.findByTestId("col2-studio-panel");
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
+    const panel = await screen.findByTestId("col2-global-team-panel");
     const platformGroup = within(panel).getByTestId("col2-studio-group-platform");
     expect(platformGroup.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(4);
     expect(within(panel).queryByTestId("col2-studio-tool-users")).toBeNull();
@@ -481,14 +494,16 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     installT5Fetch(ADMIN_USER);
     renderApp();
 
-    await user.click(await screen.findByTestId("v1-nav-all-projects"));
+    await user.click(await screen.findByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(await screen.findByTestId("project-view-tab-team"));
     await user.click(await screen.findByTestId("col2-studio-tool-discussions"));
 
     const discussionsView = await screen.findByTestId("discussions-view");
     expect(discussionsView.querySelector(".gs-discussions-grid")).toBeNull();
     expect(within(discussionsView).getByTestId("discussions-workspace-layout")).toBeInTheDocument();
 
-    const col2 = await screen.findByTestId("col2-studio-panel");
+    const col2 = await screen.findByTestId("col2-global-team-panel");
     expect(within(col2).getByTestId("col2-studio-discussions-back")).toBeInTheDocument();
     expect(await within(col2).findByTestId("col2-discussion-item-disc-1")).toBeInTheDocument();
     expect(within(col2).getByTestId("col2-discussion-item-disc-2")).toBeInTheDocument();

@@ -14,7 +14,12 @@ import {
   type Skill,
 } from "@gamestudio/protocol";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
+import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
+import {
+  fromWorkerBlocks,
+  useChatOutlineScrollSpy,
+} from "../lib/chat-outline";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import {
   type ComposerModelSelectorProps,
@@ -659,9 +664,13 @@ export function WorkerLiveChatPanel({
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
         ? CSS.escape(targetId)
         : targetId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const target = container.querySelector(
-      `[data-quote-target-id="${escaped}"]`,
-    ) as HTMLElement | null;
+    const target =
+      (container.querySelector(
+        `[data-quote-target-id="${escaped}"]`,
+      ) as HTMLElement | null) ??
+      (container.querySelector(
+        `[data-outline-turn-id="${escaped}"]`,
+      ) as HTMLElement | null);
     if (!target) return;
     stickToBottomRef.current = false;
     target.scrollIntoView?.({ behavior: "smooth", block: "center" });
@@ -913,31 +922,27 @@ export function WorkerLiveChatPanel({
         (lastBlock.type === "process_run" && lastBlock.summary.isLive)),
   );
 
-  const singleLineMetaNode = useMemo(() => {
+  const topStatusStripNode = useMemo(() => {
     const parts: ReactNode[] = [];
     if (runtimeMetaLabel) {
       parts.push(
         <span
           key="runtime"
           title={runtimeMetaLabel}
-          className="truncate font-mono max-w-[180px]"
+          className="truncate font-mono max-w-[200px]"
         >
           {runtimeMetaLabel}
         </span>,
       );
     }
-    const showExtendedMeta = isCanvas || !modelSwitcher;
-    if (showExtendedMeta && elapsedLabel) {
+    if (elapsedLabel) {
       parts.push(
-        <span key="elapsed" className="hidden md:inline shrink-0 whitespace-nowrap">
+        <span key="elapsed" className="hidden sm:inline shrink-0 whitespace-nowrap">
           已用 {elapsedLabel}
         </span>,
       );
     }
-    if (
-      showExtendedMeta &&
-      (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0)
-    ) {
+    if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
       parts.push(
         <span key="tools" className="shrink-0 whitespace-nowrap">
           {metrics.totalToolCalls > 0
@@ -946,20 +951,49 @@ export function WorkerLiveChatPanel({
         </span>,
       );
     }
-    if (showExtendedMeta && metrics.planProgress) {
+    if (metrics.planProgress) {
       parts.push(
         <span key="plan" className="shrink-0 whitespace-nowrap">
           进度 {metrics.planProgress.done}/{metrics.planProgress.total}
         </span>,
       );
     }
-    if (showExtendedMeta && metrics.failedToolCalls > 0) {
+    if (metrics.failedToolCalls > 0) {
       parts.push(
         <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
           {metrics.failedToolCalls} 项失败
         </span>,
       );
     }
+    if (parts.length === 0) return null;
+    return (
+      <div
+        data-testid="worker-session-status-strip"
+        className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
+          isCanvas ? "px-3.5 sm:px-8 py-1" : "px-3.5 py-1"
+        }`}
+      >
+        <div
+          className={`${
+            isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"
+          } flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-[11px] leading-[15px] text-[var(--muted-foreground)] tabular-nums`}
+        >
+          {parts}
+        </div>
+      </div>
+    );
+  }, [
+    elapsedLabel,
+    isCanvas,
+    metrics.failedToolCalls,
+    metrics.planProgress,
+    metrics.totalThoughts,
+    metrics.totalToolCalls,
+    runtimeMetaLabel,
+  ]);
+
+  const composerStatusHintNode = useMemo(() => {
+    const parts: ReactNode[] = [];
     if (selectedRoundLabel) {
       parts.push(
         <button
@@ -967,7 +1001,7 @@ export function WorkerLiveChatPanel({
           type="button"
           onClick={onClearRoundFilter}
           title="点击清除轮次过滤，查看全部轮次"
-          className="inline-flex shrink-0 items-center gap-1 rounded-[6px] bg-[var(--muted-fill)] px-1.5 py-0 text-[11px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)] whitespace-nowrap"
+          className="inline-flex shrink-0 items-center gap-1 rounded-[6px] border-0 bg-[var(--muted-fill)] px-1.5 py-0 text-[11px] font-medium text-[var(--foreground)] transition hover:bg-[var(--surface-hover)] whitespace-nowrap"
         >
           <span>仅看 {selectedRoundLabel}</span>
           <StudioIcon name="close" size="xs" />
@@ -994,24 +1028,23 @@ export function WorkerLiveChatPanel({
         {parts}
       </span>
     );
-  }, [
-    canSendMessage,
-    cannotSendReason,
-    elapsedLabel,
-    isCanvas,
-    metrics.failedToolCalls,
-    metrics.planProgress,
-    metrics.totalThoughts,
-    metrics.totalToolCalls,
-    modelSwitcher,
-    onClearRoundFilter,
-    runtimeMetaLabel,
-    selectedRoundLabel,
-  ]);
+  }, [canSendMessage, cannotSendReason, onClearRoundFilter, selectedRoundLabel]);
+
+  const outlineTurnItems = useMemo(
+    () =>
+      isCanvas
+        ? fromWorkerBlocks(blocks, { includeAssistantMilestones: true })
+        : [],
+    [blocks, isCanvas],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollRef,
+    items: outlineTurnItems,
+    enabled: isCanvas && outlineTurnItems.length >= 2,
+    pinnedId: highlightedEntryId,
+  });
 
   const roundFilterBanner = null;
-
-  const sessionMetaNode = singleLineMetaNode;
 
   return (
     <div
@@ -1093,8 +1126,10 @@ export function WorkerLiveChatPanel({
         </div>
       )}
 
+      {topStatusStripNode}
+
       {/* 主对话流 */}
-      <div className={`relative flex flex-col ${compact && !embedded ? "" : "flex-1 min-h-0"}`}>
+      <div className={`gs-message-stream-host relative flex flex-col ${compact && !embedded ? "" : "flex-1 min-h-0"}`}>
         <div
           ref={featherScrollRef}
             onScroll={handleScroll}
@@ -1210,6 +1245,8 @@ export function WorkerLiveChatPanel({
                       <div
                         key={entry.id}
                         data-testid={`worker-user-msg-${entry.id}`}
+                        data-outline-turn-id={entry.id}
+                        data-outline-role="user"
                         data-quote-target-id={entry.id}
                         data-quote-target-kind="worker_user"
                         data-quote-source-label="制作人纠偏"
@@ -1823,6 +1860,16 @@ export function WorkerLiveChatPanel({
                     <div
                       key={entry.id}
                       data-testid={`worker-assistant-msg-${entry.id}`}
+                      data-outline-turn-id={
+                        !entry.streaming && entry.body.trim().length > 0
+                          ? entry.id
+                          : undefined
+                      }
+                      data-outline-role={
+                        !entry.streaming && entry.body.trim().length > 0
+                          ? "assistant"
+                          : undefined
+                      }
                       data-quote-target-id={entry.id}
                       data-quote-target-kind="worker_assistant"
                       data-quote-source-label={
@@ -1960,6 +2007,14 @@ export function WorkerLiveChatPanel({
           title="回到底部"
           onClick={() => scrollToBottom("smooth")}
         />
+
+        <ChatTurnMinimapOutline
+          enabled={isCanvas}
+          items={outlineTurnItems}
+          activeId={activeOutlineId}
+          highlightedId={highlightedEntryId}
+          onSelectTurn={jumpToWorkerTarget}
+        />
       </div>
 
       {/* 直接向 Worker 发送双向消息输入框（全站唯一 UnifiedChatComposer） */}
@@ -2079,7 +2134,7 @@ export function WorkerLiveChatPanel({
               ? {
                   label: "能力指令",
                   open: cuiPaletteOpen,
-                  triggerTestId: "worker-slash-trigger-btn",
+                  menuItemTestId: "worker-slash-trigger-btn",
                   onToggle: () => setCuiPaletteOpen((prev) => !prev),
                   popoverNode:
                     shouldShowCuiPalette && skills ? (
@@ -2110,18 +2165,19 @@ export function WorkerLiveChatPanel({
                     ) : null,
                 }
               : undefined,
-            modelSelector: modelSwitcher
-              ? {
-                  ...modelSwitcher,
-                  compact: !isCanvas,
-                }
-              : null,
-            statusHint: singleLineMetaNode,
+            modelSelector:
+              modelSwitcher && modelSwitcher.canSwitch
+                ? {
+                    ...modelSwitcher,
+                    compact: !isCanvas,
+                  }
+                : null,
+            statusHint: composerStatusHintNode,
           }}
         />
       )}
 
-      {!showComposer && sessionMetaNode && (
+      {!showComposer && composerStatusHintNode && (
         <div
           className={
             isCanvas
@@ -2130,7 +2186,7 @@ export function WorkerLiveChatPanel({
           }
         >
           <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : ""}>
-            {sessionMetaNode}
+            {composerStatusHintNode}
           </div>
         </div>
       )}

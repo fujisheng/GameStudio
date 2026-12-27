@@ -203,24 +203,37 @@ export class GlobalBoardService {
     const activeWorkItemIds = new Set(visibleWorkItemRows.map((w) => w.id));
 
     const linkedTicketIds = new Set<string>();
-    const ticketCountByItem = new Map<string, number>();
+    const ticketIdsByItem = new Map<string, Set<string>>();
+    const reportIdsByItem = new Map<string, Set<string>>();
+    const addTicketLink = (itemId: string, ticketId: string) => {
+      linkedTicketIds.add(ticketId);
+      const tSet = ticketIdsByItem.get(itemId) ?? new Set<string>();
+      tSet.add(ticketId);
+      ticketIdsByItem.set(itemId, tSet);
+      const rSet = reportIdsByItem.get(itemId) ?? new Set<string>();
+      rSet.add(ticketId);
+      reportIdsByItem.set(itemId, rSet);
+    };
     const linkPairs = this.db
       .prepare(
-        `SELECT l.item_id, l.ref FROM work_item_links l
+        `SELECT l.item_id, l.kind, l.ref FROM work_item_links l
          JOIN work_items w ON w.id = l.item_id
-         WHERE w.archived_at IS NULL AND l.kind = 'ticket'`,
+         WHERE w.archived_at IS NULL AND l.kind IN ('ticket', 'task_report')`,
       )
-      .all() as Array<{ item_id: string; ref: string }>;
+      .all() as Array<{ item_id: string; kind: string; ref: string }>;
     for (const lp of linkPairs) {
-      if (activeWorkItemIds.has(lp.item_id)) {
-        linkedTicketIds.add(lp.ref);
-        ticketCountByItem.set(lp.item_id, (ticketCountByItem.get(lp.item_id) ?? 0) + 1);
+      if (!activeWorkItemIds.has(lp.item_id)) continue;
+      if (lp.kind === "ticket") {
+        addTicketLink(lp.item_id, lp.ref);
+      } else if (lp.kind === "task_report") {
+        const rSet = reportIdsByItem.get(lp.item_id) ?? new Set<string>();
+        rSet.add(lp.ref);
+        reportIdsByItem.set(lp.item_id, rSet);
       }
     }
     for (const j of allJobRows) {
       if (j.item_id && activeWorkItemIds.has(j.item_id)) {
-        linkedTicketIds.add(j.id);
-        ticketCountByItem.set(j.item_id, (ticketCountByItem.get(j.item_id) ?? 0) + 1);
+        addTicketLink(j.item_id, j.id);
       }
     }
 
@@ -294,6 +307,9 @@ export class GlobalBoardService {
 
     const visibleReports = reportRows.filter(
       (r) => projectById.has(r.project_id) && r.job_archived_at == null,
+    );
+    const reportByTaskId = new Map<string, GlobalTaskReportRow>(
+      visibleReports.map((r) => [r.task_id, r]),
     );
     const reportCountByProject = new Map<string, number>();
     for (const r of visibleReports) {
@@ -404,12 +420,17 @@ export class GlobalBoardService {
       const assignee = w.assignee_member_id
         ? memberInfoById.get(w.assignee_member_id)
         : undefined;
+      const linkedReports = Array.from(reportIdsByItem.get(w.id) ?? [])
+        .map((rid) => reportByTaskId.get(rid))
+        .filter((r): r is GlobalTaskReportRow => Boolean(r))
+        .sort((a, b) => b.updated_at - a.updated_at);
+      const latestReport = linkedReports[0] ?? null;
       return {
         id: w.id,
         projectId: w.project_id,
         projectName: project.name,
         projectSlug: project.slug,
-        title: `#${w.number} ${w.title}`,
+        title: `WI-${w.number} ${w.title}`,
         roleLabel: w.item_type,
         status: mapWorkItemStatusToGlobal(w.status),
         ticketStatus: null,
@@ -422,8 +443,8 @@ export class GlobalBoardService {
         blockedReason: w.blocked_reason,
         lastError: null,
         resultSummary: null,
-        hasReport: false,
-        reportSummary: null,
+        hasReport: linkedReports.length > 0,
+        reportSummary: latestReport?.executive_summary?.trim() || null,
         isStale: false,
         staleReason: null,
         entryKind: "work_item",
@@ -437,7 +458,7 @@ export class GlobalBoardService {
         assigneeKind: assignee?.kind ?? null,
         dueAt: w.due_at,
         priority: w.priority,
-        linkedTicketsCount: ticketCountByItem.get(w.id) ?? 0,
+        linkedTicketsCount: ticketIdsByItem.get(w.id)?.size ?? 0,
         createdAt: w.created_at,
         updatedAt: w.updated_at,
         finishedAt: w.completed_at,
@@ -574,7 +595,9 @@ export class GlobalBoardService {
         if (kind !== "bot" && kind !== "agent") return false;
       }
       if (searchLower) {
-        const hay = `${t.projectName} ${t.title} ${t.roleLabel} ${t.ownerDisplayName ?? ""} ${t.assigneeDisplayName ?? ""} ${t.resultSummary ?? ""} ${t.reportSummary ?? ""}`.toLowerCase();
+        const numberAlias =
+          t.workItemNumber != null ? `WI-${t.workItemNumber} #${t.workItemNumber}` : "";
+        const hay = `${t.projectName} ${numberAlias} ${t.title} ${t.roleLabel} ${t.ownerDisplayName ?? ""} ${t.assigneeDisplayName ?? ""} ${t.resultSummary ?? ""} ${t.reportSummary ?? ""}`.toLowerCase();
         if (!hay.includes(searchLower)) return false;
       }
       return true;

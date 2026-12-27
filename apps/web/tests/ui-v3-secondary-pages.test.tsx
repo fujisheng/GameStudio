@@ -552,6 +552,7 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     });
 
     render(<ProjectTurnsCostTrendPanel projectId="p-star" />);
+    expect(screen.getByTestId("turns-cost-window-select")).toBeInTheDocument();
     const row = await screen.findByTestId("turns-cost-row-t-today");
     fireEvent.click(row);
     expect(mockOpenRightDockPane).toHaveBeenCalledWith({
@@ -665,6 +666,15 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     expect(tplCard).not.toHaveTextContent("← 3a. 引擎联调");
     expect(within(tplCard).queryByLabelText("启动工作流")).toBeNull();
     expect(within(tplCard).getByRole("button", { name: "启动" })).toBeInTheDocument();
+    // Template editor modal uses searchable multi-select popovers for capabilities & dependencies (zero chip walls)
+    fireEvent.click(within(tplCard).getByRole("button", { name: "更多模板操作 双并行验收流" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /复制另存|编辑模板/ }));
+    expect(await screen.findByTestId("workflow-stage-caps-trigger-0")).toBeInTheDocument();
+    expect(screen.getByTestId("workflow-stage-deps-trigger-0")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("workflow-stage-caps-trigger-0"));
+    expect(await screen.findByTestId("workflow-stage-caps-popover-0")).toBeInTheDocument();
+    expect(screen.getByTestId("workflow-stage-caps-trigger-0-search")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
     r4b.unmount();
     mockStudioState.workflowTemplates = origTemplates;
 

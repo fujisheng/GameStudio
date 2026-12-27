@@ -409,7 +409,7 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(setAccountModalOpen).toHaveBeenCalledWith(false);
 
-    // MemberTemplateEditorModal: 12 v3 bots + 6 tones + AvatarPickerModal launcher
+    // MemberTemplateEditorModal: compact preview trigger opens AvatarPickerModal (no inline chip wall)
     render(
       <MemberTemplateEditorModal
         template={null}
@@ -418,9 +418,11 @@ describe("UI v3 P5-A Settings Center IA, Theme Mode, Startup, Security & Studio 
         onSaved={vi.fn()}
       />,
     );
-    expect(screen.getAllByTestId(/^tpl-editor-avatar-b\d+$/)).toHaveLength(12);
-    expect(screen.getAllByTestId(/^tpl-editor-tone-/)).toHaveLength(6);
+    expect(screen.queryAllByTestId(/^tpl-editor-avatar-b\d+$/)).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^tpl-editor-tone-/)).toHaveLength(0);
     await user.click(screen.getByTestId("tpl-editor-open-avatar-modal"));
     expect(await screen.findByTestId("avatar-picker-modal")).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^avatar-modal-preset-b\d+$/)).toHaveLength(12);
+    expect(screen.getAllByTestId(/^avatar-tone-(?!palette$)/)).toHaveLength(6);
   });
 });

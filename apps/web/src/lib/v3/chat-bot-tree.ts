@@ -1,0 +1,628 @@
+import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
+import type { WorkerLiveActivity } from "../api";
+import type { OrgThreadV3 } from "../api-v3/threads";
+import type { CommMemberPrefs } from "./workspace-state";
+
+export const SUPERVISOR_FALLBACK_KEY = "__supervisor__";
+
+export const ACTIVE_WORKER_JOB_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "starting",
+  "running",
+  "needs_input",
+  "ready_to_merge",
+  "merging",
+  "merge_blocked",
+]);
+
+const LIVE_PHASE_SHORT_LABELS: Readonly<Record<string, string>> = {
+  planning: "规划中",
+  thinking: "思考中",
+  running_tool: "调用工具",
+  tool_running: "调用工具",
+  editing: "编辑中",
+  testing: "验证中",
+  verifying: "校验中",
+  starting: "启动中",
+};
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const MONTH_MS = 30 * DAY_MS;
+const YEAR_MS = 365 * DAY_MS;
+
+export type ChatFilterMode = "all" | "groups" | "bots" | "workers";
+export type ChatSortMode = "recent" | "name";
+
+export function isRunningWorkerStatus(status?: string | null): boolean {
+  return Boolean(status && ACTIVE_WORKER_JOB_STATUSES.has(status));
+}
+
+export function formatRelativeCommTime(
+  ts?: number | null,
+  now: number = Date.now(),
+): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const diffMs = Math.max(0, now - ts);
+  if (diffMs < MINUTE_MS) return "刚刚";
+  if (diffMs < HOUR_MS) return `${Math.floor(diffMs / MINUTE_MS)}分钟`;
+  if (diffMs < DAY_MS) return `${Math.floor(diffMs / HOUR_MS)}小时`;
+  if (diffMs < MONTH_MS) return `${Math.floor(diffMs / DAY_MS)}天`;
+  if (diffMs < YEAR_MS) return `${Math.floor(diffMs / MONTH_MS)}个月`;
+  const date = new Date(ts);
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+export function sanitizeSupervisorPreview(raw?: string | null): string {
+  if (!raw) return "总控调度会话";
+  const cleaned = raw
+    .replace(/【[^】]*】(?:\s*\(\d+\))?/g, " ")
+    .replace(/(?:^|\s)-\s*item:\d+\b/gi, " ")
+    .replace(/\bitem:\d+\b/gi, " ")
+    .replace(/[#*`>_~]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "总控调度会话";
+  return cleaned;
+}
+
+export interface WorkerLiveActivityEntryLike {
+  activity?: Partial<WorkerLiveActivity> | null;
+  latestSnippet?: string | null;
+}
+
+export interface WorkerJobLike {
+  id: string;
+  projectId?: string;
+  taskTitle?: string | null;
+  title?: string | null;
+  roleLabel?: string | null;
+  status?: string | null;
+  parentMemberId?: string | null;
+  ownerMemberId?: string | null;
+  assignedMemberId?: string | null;
+  assigneeMemberId?: string | null;
+  dispatcherMemberId?: string | null;
+  requestedByMemberId?: string | null;
+  createdByMemberId?: string | null;
+  liveActivity?: Partial<WorkerLiveActivity> | null;
+  resultSummary?: string | null;
+  startedAt?: number | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+  finishedAt?: number | null;
+  archivedAt?: number | null;
+}
+
+export interface DagTaskLike {
+  id: string;
+  title: string;
+  status: string;
+  updatedAt?: number | null;
+  createdAt?: number | null;
+}
+
+export interface BotChildWorkerItem {
+  id: string;
+  title: string;
+  roleLabel: string;
+  status: string;
+  isRunning: boolean;
+  liveSummary: string;
+  activityTimestamp: number;
+  parentBotKey: string;
+  attributedExplicitly: boolean;
+}
+
+export interface WorkerAttributionResult {
+  parentBotKey: string;
+  attributedExplicitly: boolean;
+}
+
+export function resolveWorkerParentMemberId(
+  job: WorkerJobLike,
+  botMemberIdSet: ReadonlySet<string>,
+  supervisorKey: string,
+): WorkerAttributionResult {
+  const candidates: ReadonlyArray<string | null | undefined> = [
+    job.parentMemberId,
+    job.ownerMemberId,
+    job.assignedMemberId,
+    job.assigneeMemberId,
+    job.dispatcherMemberId,
+    job.requestedByMemberId,
+    job.createdByMemberId,
+  ];
+  for (const raw of candidates) {
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (trimmed && botMemberIdSet.has(trimmed)) {
+      return { parentBotKey: trimmed, attributedExplicitly: true };
+    }
+  }
+  return { parentBotKey: supervisorKey, attributedExplicitly: false };
+}
+
+export interface GroupWorkersByParentBotInput {
+  jobs: ReadonlyArray<WorkerJobLike>;
+  dagTasks?: ReadonlyArray<DagTaskLike>;
+  bots: ReadonlyArray<ProjectOrgMember>;
+  supervisorKey: string;
+  liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
+}
+
+export interface GroupedWorkersByParentBot {
+  byBotKey: Record<string, BotChildWorkerItem[]>;
+  runningCountByBotKey: Record<string, number>;
+  allWorkers: BotChildWorkerItem[];
+  totalWorkers: number;
+  totalRunning: number;
+}
+
+function buildWorkerLiveSummary(
+  job: WorkerJobLike,
+  live: Partial<WorkerLiveActivity> | null,
+  latestSnippet: string | null,
+  isRunning: boolean,
+): string {
+  const toolTitle = live?.currentToolTitle?.trim();
+  if (toolTitle) return toolTitle;
+  const snippet = latestSnippet?.trim();
+  if (snippet) return snippet;
+  const phase = live?.phase?.trim();
+  if (phase) return LIVE_PHASE_SHORT_LABELS[phase] ?? phase;
+  if (!isRunning && job.resultSummary?.trim()) return job.resultSummary.trim();
+  if (job.status === "queued") return "排队中";
+  if (isRunning) return "实时会话";
+  if (job.status === "done") return "已完成";
+  if (job.status === "failed") return "已失败";
+  if (job.status === "stopped") return "已停止";
+  return "";
+}
+
+function compareWorkers(a: BotChildWorkerItem, b: BotChildWorkerItem): number {
+  if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+  if (b.activityTimestamp !== a.activityTimestamp) {
+    return b.activityTimestamp - a.activityTimestamp;
+  }
+  return a.id.localeCompare(b.id);
+}
+
+export function groupWorkersByParentBot({
+  jobs,
+  dagTasks = [],
+  bots,
+  supervisorKey,
+  liveActivityByJobId = {},
+}: GroupWorkersByParentBotInput): GroupedWorkersByParentBot {
+  const botIdSet = new Set<string>();
+  for (const member of bots) {
+    if (member.enabled && isBotMemberKind(member.kind)) {
+      botIdSet.add(member.memberId);
+    }
+  }
+  if (supervisorKey && supervisorKey !== SUPERVISOR_FALLBACK_KEY) {
+    botIdSet.add(supervisorKey);
+  }
+
+  const byBotKey: Record<string, BotChildWorkerItem[]> = {
+    [supervisorKey]: [],
+  };
+  for (const botId of botIdSet) {
+    if (!byBotKey[botId]) {
+      byBotKey[botId] = [];
+    }
+  }
+
+  const seen = new Set<string>();
+  const allWorkers: BotChildWorkerItem[] = [];
+
+  for (const job of jobs) {
+    if (!job.id || job.archivedAt != null || seen.has(job.id)) continue;
+    seen.add(job.id);
+    const status = job.status ?? "done";
+    const isRunning = isRunningWorkerStatus(status);
+    const liveEntry = liveActivityByJobId[job.id];
+    const live = liveEntry?.activity ?? job.liveActivity ?? null;
+    const latestSnippet = liveEntry?.latestSnippet ?? null;
+    const title = job.taskTitle?.trim() || job.title?.trim() || job.id;
+    const activityTimestamp =
+      job.finishedAt ??
+      live?.lastEventAt ??
+      job.updatedAt ??
+      job.startedAt ??
+      job.createdAt ??
+      0;
+    const { parentBotKey, attributedExplicitly } = resolveWorkerParentMemberId(
+      job,
+      botIdSet,
+      supervisorKey,
+    );
+    const item: BotChildWorkerItem = {
+      id: job.id,
+      title,
+      roleLabel: job.roleLabel?.trim() ?? "",
+      status,
+      isRunning,
+      liveSummary: buildWorkerLiveSummary(job, live, latestSnippet, isRunning),
+      activityTimestamp,
+      parentBotKey,
+      attributedExplicitly,
+    };
+    if (!byBotKey[parentBotKey]) {
+      byBotKey[parentBotKey] = [];
+    }
+    byBotKey[parentBotKey].push(item);
+    allWorkers.push(item);
+  }
+
+  for (const task of dagTasks) {
+    if (task.status !== "in_progress" || !task.id || seen.has(task.id)) continue;
+    seen.add(task.id);
+    const item: BotChildWorkerItem = {
+      id: task.id,
+      title: task.title?.trim() || task.id,
+      roleLabel: "",
+      status: "running",
+      isRunning: true,
+      liveSummary: "实时会话",
+      activityTimestamp: task.updatedAt ?? task.createdAt ?? 0,
+      parentBotKey: supervisorKey,
+      attributedExplicitly: false,
+    };
+    if (!byBotKey[supervisorKey]) {
+      byBotKey[supervisorKey] = [];
+    }
+    byBotKey[supervisorKey].push(item);
+    allWorkers.push(item);
+  }
+
+  const runningCountByBotKey: Record<string, number> = {};
+  let totalRunning = 0;
+
+  for (const [key, list] of Object.entries(byBotKey)) {
+    list.sort(compareWorkers);
+    const runningCount = list.reduce((sum, w) => sum + (w.isRunning ? 1 : 0), 0);
+    runningCountByBotKey[key] = runningCount;
+    totalRunning += runningCount;
+  }
+
+  allWorkers.sort(compareWorkers);
+
+  return {
+    byBotKey,
+    runningCountByBotKey,
+    allWorkers,
+    totalWorkers: allWorkers.length,
+    totalRunning,
+  };
+}
+
+export interface ChatBotTreeNode {
+  botKey: string;
+  isSupervisor: boolean;
+  displayName: string;
+  member: ProjectOrgMember | null;
+  homeThread: OrgThreadV3 | null;
+  sessions: OrgThreadV3[];
+  workers: BotChildWorkerItem[];
+  runningWorkerCount: number;
+  hasRunningActivity: boolean;
+  unreadCount: number;
+  latestActivityAt: number;
+  latestSummary: string;
+  pinned: boolean;
+  muted: boolean;
+  forceExpandForSearch: boolean;
+}
+
+export interface BuildChatSidebarModelInput {
+  members: ReadonlyArray<ProjectOrgMember>;
+  threads: ReadonlyArray<OrgThreadV3>;
+  jobs: ReadonlyArray<WorkerJobLike>;
+  dagTasks?: ReadonlyArray<DagTaskLike>;
+  liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
+  query?: string;
+  filter?: ChatFilterMode;
+  activeOnly?: boolean;
+  sortMode?: ChatSortMode;
+  memberPrefs?: Readonly<Record<string, CommMemberPrefs>>;
+  currentMemberId?: string | null;
+  currentUserId?: string | null;
+  now?: number;
+}
+
+export interface ChatSidebarModel {
+  directorMember: ProjectOrgMember | null;
+  supervisorKey: string;
+  groups: OrgThreadV3[];
+  totalGroupCount: number;
+  showGroupsSection: boolean;
+  botNodes: ChatBotTreeNode[];
+  showBotsSection: boolean;
+  humanMembers: ProjectOrgMember[];
+  threadsByMemberId: Record<string, OrgThreadV3[]>;
+  showHumansSection: boolean;
+  totalWorkers: number;
+  totalRunningWorkers: number;
+}
+
+function getMemberThreads(
+  threads: ReadonlyArray<OrgThreadV3>,
+  memberId: string,
+): OrgThreadV3[] {
+  return threads
+    .filter(
+      (t) =>
+        (t.kind === "dm" || t.kind === "item") &&
+        t.archivedAt == null &&
+        ((t.participants ?? []).includes(memberId) || t.ownerMemberId === memberId),
+    )
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+}
+
+function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"]): boolean {
+  return status === "running" || status === "queued";
+}
+
+export function buildChatSidebarModel({
+  members,
+  threads,
+  jobs,
+  dagTasks = [],
+  liveActivityByJobId = {},
+  query = "",
+  filter = "all",
+  activeOnly = false,
+  sortMode = "recent",
+  memberPrefs = {},
+  currentMemberId = null,
+  currentUserId = null,
+}: BuildChatSidebarModelInput): ChatSidebarModel {
+  const q = query.trim().toLowerCase();
+  const enabledMembers = members.filter((m) => m.enabled);
+
+  const isSelf = (m: ProjectOrgMember) =>
+    Boolean(
+      (currentMemberId && m.memberId === currentMemberId) ||
+        (currentUserId && m.userId === currentUserId),
+    );
+
+  const directorMember =
+    enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
+    enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
+    null;
+
+  const supervisorKey = directorMember?.memberId ?? SUPERVISOR_FALLBACK_KEY;
+  const homeThread = threads.find((t) => t.kind === "home" && t.archivedAt == null) ?? null;
+
+  const allBots = enabledMembers.filter((m) => isBotMemberKind(m.kind));
+  const peerBots = allBots.filter(
+    (m) => !isSelf(m) && (!directorMember || m.memberId !== directorMember.memberId),
+  );
+
+  const groupedWorkers = groupWorkersByParentBot({
+    jobs,
+    dagTasks,
+    bots: allBots,
+    supervisorKey,
+    liveActivityByJobId,
+  });
+
+  const threadsByMemberId: Record<string, OrgThreadV3[]> = {};
+  for (const member of enabledMembers) {
+    threadsByMemberId[member.memberId] = getMemberThreads(threads, member.memberId);
+  }
+
+  const allActiveGroups = threads.filter((t) => t.kind === "channel" && t.archivedAt == null);
+  const filteredGroups = allActiveGroups
+    .filter((t) => {
+      if (activeOnly && (t.unreadCount ?? 0) <= 0) return false;
+      if (!q) return true;
+      return `${t.title || ""} ${t.lastMessagePreview || ""}`.toLowerCase().includes(q);
+    })
+    .sort((a, b) => {
+      if (sortMode === "name") {
+        return (a.title || "").localeCompare(b.title || "", "zh-CN");
+      }
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
+
+  const buildBotNode = (
+    member: ProjectOrgMember | null,
+    isSupervisor: boolean,
+  ): ChatBotTreeNode | null => {
+    const botKey = member?.memberId ?? SUPERVISOR_FALLBACK_KEY;
+    const prefs = memberPrefs[botKey] ?? {};
+    const displayName = member?.displayName?.trim() || "项目主管";
+    const allSessions = member ? threadsByMemberId[member.memberId] ?? [] : [];
+    const allNodeWorkers = groupedWorkers.byBotKey[botKey] ?? [];
+    const runningWorkerCount = groupedWorkers.runningCountByBotKey[botKey] ?? 0;
+    const hasRunningSession = allSessions.some((s) => isRunningThreadStatus(s.activeTurnStatus));
+    const hasRunningHome = isSupervisor && isRunningThreadStatus(homeThread?.activeTurnStatus);
+    const hasRunningActivity = runningWorkerCount > 0 || hasRunningSession || hasRunningHome;
+    const unreadCount =
+      allSessions.reduce((sum, s) => sum + (s.unreadCount ?? 0), 0) +
+      (isSupervisor ? homeThread?.unreadCount ?? 0 : 0);
+
+    if (filter === "workers" && allNodeWorkers.length === 0) {
+      return null;
+    }
+    if (activeOnly && !hasRunningActivity && unreadCount <= 0) {
+      return null;
+    }
+
+    const botMatchesQuery =
+      !q ||
+      `${displayName} ${member?.title ?? ""} ${isSupervisor ? "总控 项目主管 supervisor" : ""}`
+        .toLowerCase()
+        .includes(q);
+    const matchingSessions = q
+      ? allSessions.filter((s) =>
+          `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
+        )
+      : allSessions;
+    const matchingWorkers = q
+      ? allNodeWorkers.filter((w) =>
+          `${w.title} ${w.roleLabel} ${w.liveSummary}`.toLowerCase().includes(q),
+        )
+      : allNodeWorkers;
+
+    if (q && !botMatchesQuery && matchingSessions.length === 0 && matchingWorkers.length === 0) {
+      return null;
+    }
+
+    const visibleSessions = q && !botMatchesQuery ? matchingSessions : allSessions;
+    const visibleWorkers = q && !botMatchesQuery ? matchingWorkers : allNodeWorkers;
+    const forceExpandForSearch = Boolean(
+      q && (matchingSessions.length > 0 || matchingWorkers.length > 0) && !botMatchesQuery,
+    );
+
+    const latestWorker = allNodeWorkers[0] ?? null;
+    const latestSession = allSessions[0] ?? null;
+    const latestActivityAt = Math.max(
+      latestWorker?.activityTimestamp ?? 0,
+      latestSession?.updatedAt ?? 0,
+      isSupervisor ? homeThread?.updatedAt ?? 0 : 0,
+    );
+
+    let latestSummary: string;
+    if (isSupervisor) {
+      const topRunning = allNodeWorkers.find((w) => w.isRunning);
+      if (topRunning) {
+        latestSummary = topRunning.liveSummary
+          ? `${topRunning.title} · ${topRunning.liveSummary}`
+          : topRunning.title;
+      } else {
+        latestSummary = sanitizeSupervisorPreview(
+          homeThread?.lastMessagePreview ?? latestSession?.lastMessagePreview ?? latestWorker?.title,
+        );
+      }
+    } else {
+      const topRunning = allNodeWorkers.find((w) => w.isRunning);
+      latestSummary =
+        topRunning?.liveSummary ||
+        topRunning?.title ||
+        latestSession?.lastMessagePreview?.trim() ||
+        latestSession?.title?.trim() ||
+        latestWorker?.title ||
+        member?.title?.trim() ||
+        "AI 成员";
+    }
+
+    return {
+      botKey,
+      isSupervisor,
+      displayName,
+      member,
+      homeThread: isSupervisor ? homeThread : null,
+      sessions: visibleSessions,
+      workers: visibleWorkers,
+      runningWorkerCount,
+      hasRunningActivity,
+      unreadCount,
+      latestActivityAt,
+      latestSummary,
+      pinned: Boolean(prefs.pinned),
+      muted: Boolean(prefs.muted),
+      forceExpandForSearch,
+    };
+  };
+
+  const botNodes: ChatBotTreeNode[] = [];
+  if (filter === "all" || filter === "bots" || filter === "workers") {
+    const supervisorNode = buildBotNode(directorMember, true);
+    if (supervisorNode) {
+      botNodes.push(supervisorNode);
+    }
+    const peerNodes = peerBots
+      .map((bot) => buildBotNode(bot, false))
+      .filter((node): node is ChatBotTreeNode => node !== null)
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (sortMode === "recent") {
+          if (a.hasRunningActivity !== b.hasRunningActivity) {
+            return a.hasRunningActivity ? -1 : 1;
+          }
+          if (b.latestActivityAt !== a.latestActivityAt) {
+            return b.latestActivityAt - a.latestActivityAt;
+          }
+        }
+        return a.displayName.localeCompare(b.displayName, "zh-CN");
+      });
+    botNodes.push(...peerNodes);
+  }
+
+  const baseHumans = enabledMembers.filter(
+    (m) => !isBotMemberKind(m.kind) && !isSelf(m),
+  );
+  const humanMembers =
+    filter === "all" || filter === "bots"
+      ? baseHumans
+          .filter((member) => {
+            const memSessions = threadsByMemberId[member.memberId] ?? [];
+            if (activeOnly) {
+              const hasUnread = memSessions.some((s) => (s.unreadCount ?? 0) > 0);
+              const hasRunning = memSessions.some((s) =>
+                isRunningThreadStatus(s.activeTurnStatus),
+              );
+              if (!hasUnread && !hasRunning) return false;
+            }
+            if (!q) return true;
+            if (`${member.displayName} ${member.title ?? ""}`.toLowerCase().includes(q)) {
+              return true;
+            }
+            return memSessions.some((s) =>
+              `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
+            );
+          })
+          .sort((a, b) => {
+            const pa = memberPrefs[a.memberId]?.pinned ? 0 : 1;
+            const pb = memberPrefs[b.memberId]?.pinned ? 0 : 1;
+            if (pa !== pb) return pa - pb;
+            if (sortMode === "recent") {
+              const ta = threadsByMemberId[a.memberId]?.[0]?.updatedAt ?? 0;
+              const tb = threadsByMemberId[b.memberId]?.[0]?.updatedAt ?? 0;
+              if (tb !== ta) return tb - ta;
+            }
+            return a.displayName.localeCompare(b.displayName, "zh-CN");
+          })
+      : [];
+
+  return {
+    directorMember,
+    supervisorKey,
+    groups: filteredGroups,
+    totalGroupCount: allActiveGroups.length,
+    showGroupsSection: (filter === "all" || filter === "groups") && filteredGroups.length > 0,
+    botNodes,
+    showBotsSection:
+      (filter === "all" || filter === "bots" || filter === "workers") && botNodes.length > 0,
+    humanMembers,
+    threadsByMemberId,
+    showHumansSection: (filter === "all" || filter === "bots") && humanMembers.length > 0,
+    totalWorkers: groupedWorkers.totalWorkers,
+    totalRunningWorkers: groupedWorkers.totalRunning,
+  };
+}
+
+export interface ResolveBotNodeExpandedOptions {
+  explicitExpanded?: boolean;
+  isActiveBot: boolean;
+  hasRunningWorker: boolean;
+  forceExpandForSearch: boolean;
+  filterWorkersOnly: boolean;
+}
+
+export function resolveBotNodeExpanded({
+  explicitExpanded,
+  isActiveBot,
+  hasRunningWorker,
+  forceExpandForSearch,
+  filterWorkersOnly,
+}: ResolveBotNodeExpandedOptions): boolean {
+  if (forceExpandForSearch) return true;
+  if (typeof explicitExpanded === "boolean") return explicitExpanded;
+  return isActiveBot || hasRunningWorker || filterWorkersOnly;
+}

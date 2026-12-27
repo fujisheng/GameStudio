@@ -421,11 +421,15 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     resolveShortTitle: (tab) =>
       truncateShortTitle(tab.title?.trim() || tab.payload.planId || "方案"),
     resolveIcon: () => "lightbulb",
-    resolveOpenInMain: makeOpenInMainHook("在创作工作室打开", (ctx) => ({
-      target: "studio",
-      projectId: ctx.payload.projectId ?? null,
-      planId: ctx.payload.planId,
-    })),
+    resolveOpenInMain: makeOpenInMainHook("全屏查看创意方案", (ctx) =>
+      ctx.payload.planId
+        ? {
+            target: "board",
+            projectId: ctx.payload.projectId ?? null,
+            planId: ctx.payload.planId,
+          }
+        : null,
+    ),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
     render: (ctx) => (
@@ -557,7 +561,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
       target: "board",
       projectId: ctx.payload.projectId ?? null,
       boardView: "dependency",
-      itemId: ctx.payload.taskId,
+      taskId: ctx.payload.taskId,
     })),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
@@ -580,7 +584,7 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     resolveTitle: (tab) => tab.title || "任务详情",
     resolveShortTitle: (tab) => truncateShortTitle(tab.title || "工单"),
     resolveIcon: () => "kanban",
-    resolveOpenInMain: makeOpenInMainHook("在任务看板高亮", (ctx) => ({
+    resolveOpenInMain: makeOpenInMainHook("在主区打开工作项", (ctx) => ({
       target: "board",
       projectId: ctx.payload.projectId,
       boardView: "kanban",

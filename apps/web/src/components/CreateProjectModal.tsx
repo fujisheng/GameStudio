@@ -107,12 +107,13 @@ const ENGINE_OPTIONS: ReadonlyArray<{
 const NEW_PROJECT_ENGINE_OPTIONS: ReadonlyArray<{
   value: ProjectEngineType;
   label: string;
+  hint: string;
 }> = [
-  { value: "web", label: "Web / H5 原型" },
-  { value: "unity", label: "Unity" },
-  { value: "godot", label: "Godot" },
-  { value: "unreal", label: "Unreal" },
-  { value: "custom", label: "通用工程" },
+  { value: "web", label: "Web / H5 原型", hint: "创建后直接可试玩" },
+  { value: "unity", label: "Unity", hint: "Unity 工程与串行锁" },
+  { value: "godot", label: "Godot", hint: "轻量 Godot 工程" },
+  { value: "unreal", label: "Unreal", hint: "Unreal 引擎工程" },
+  { value: "custom", label: "通用工程", hint: "自定义目录与工具链" },
 ];
 
 function slugifyName(name: string): string {
@@ -483,6 +484,10 @@ export function CreateProjectModal() {
   const previewFullPath = ideaParentDir.trim()
     ? `${ideaParentDir.trim().replace(/[\\/]+$/, "")}/${previewFolderSlug}`
     : "";
+  const activeGenreMeta =
+    GENRE_CARDS.find((g) => g.id === genre) ?? GENRE_CARDS[0]!;
+  const activeImportEngineMeta =
+    ENGINE_OPTIONS.find((opt) => opt.value === engineType) ?? ENGINE_OPTIONS[0]!;
 
   return (
     <>
@@ -606,64 +611,59 @@ export function CreateProjectModal() {
                 )}
               </div>
 
-              <div className="space-y-2">
-                <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
-                  初始团队预设
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
+                    初始团队预设
+                  </div>
+                  <StudioSelect
+                    ariaLabel="初始团队预设"
+                    testId="create-project-org-template-select"
+                    size="sm"
+                    value={orgTemplateSlug}
+                    onChange={setOrgTemplateSlug}
+                    className="w-full"
+                    menuClassName="!z-[110]"
+                    options={
+                      orgTemplates.length > 0
+                        ? orgTemplates.map((ot) => ({
+                            value: ot.slug,
+                            label:
+                              ot.slug === "starter-solo" && !ot.name.includes("默认")
+                                ? `${ot.name}（默认）`
+                                : ot.name,
+                          }))
+                        : [
+                            {
+                              value: "starter-solo",
+                              label: "单人模式：Owner + 1 总控 Bot（默认）",
+                            },
+                            { value: "starter-blank", label: "空白模式：仅 Owner" },
+                          ]
+                    }
+                  />
                 </div>
-                <StudioSelect
-                  ariaLabel="初始团队预设"
-                  testId="create-project-org-template-select"
-                  size="sm"
-                  value={orgTemplateSlug}
-                  onChange={setOrgTemplateSlug}
-                  options={
-                    orgTemplates.length > 0
-                      ? orgTemplates.map((ot) => ({
-                          value: ot.slug,
-                          label:
-                            ot.slug === "starter-solo" && !ot.name.includes("默认")
-                              ? `${ot.name}（默认）`
-                              : ot.name,
-                        }))
-                      : [
-                          {
-                            value: "starter-solo",
-                            label: "单人模式：Owner + 1 总控 Bot（默认）",
-                          },
-                          { value: "starter-blank", label: "空白模式：仅 Owner" },
-                        ]
-                  }
-                />
-              </div>
 
-              <div className="space-y-2">
-                <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
-                  目标引擎类型
-                </div>
-                <div
-                  role="listbox"
-                  aria-label="目标引擎类型"
-                  className="flex flex-wrap gap-1"
-                >
-                  {NEW_PROJECT_ENGINE_OPTIONS.map((opt) => {
-                    const active = ideaEngineType === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        onClick={() => setIdeaEngineType(opt.value)}
-                        className={`h-[28px] rounded-[6px] border-0 px-3 text-[12px] transition-colors ${
-                          active
-                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text))]"
-                            : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
+                    目标引擎类型
+                  </div>
+                  <StudioSelect
+                    ariaLabel="目标引擎类型"
+                    testId="create-project-idea-engine-select"
+                    size="sm"
+                    value={ideaEngineType}
+                    onChange={(next) =>
+                      setIdeaEngineType(next as ProjectEngineType)
+                    }
+                    className="w-full"
+                    menuClassName="!z-[110]"
+                    options={NEW_PROJECT_ENGINE_OPTIONS.map((opt) => ({
+                      value: opt.value,
+                      label: opt.label,
+                      hint: opt.hint,
+                    }))}
+                  />
                 </div>
               </div>
 
@@ -682,83 +682,51 @@ export function CreateProjectModal() {
               </label>
 
               {ideaEngineType === "web" && (
-                <>
-                  <div className="space-y-2">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
                     <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
-                      选一个最接近的玩法原型（创建后直接可试玩）
+                      玩法原型（创建后直接可试玩）
                     </div>
-                    <div
-                      role="listbox"
-                      aria-label="玩法原型"
-                      className="grid grid-cols-2 sm:grid-cols-3 gap-1.5"
-                    >
-                      {GENRE_CARDS.map((g) => {
-                        const active = genre === g.id;
-                        return (
-                          <button
-                            key={g.id}
-                            type="button"
-                            role="option"
-                            aria-selected={active}
-                            onClick={() => setGenre(g.id)}
-                            className={`rounded-[8px] border-0 p-2.5 text-left transition-colors ${
-                              active
-                                ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
-                                : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5 font-semibold text-[12px] text-[var(--foreground,var(--gs-text))]">
-                              <StudioIcon
-                                name={g.icon}
-                                size="sm"
-                                className={
-                                  active
-                                    ? "shrink-0 text-[var(--foreground,var(--gs-text-strong))]"
-                                    : "shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                                }
-                              />
-                              <span>{g.label}</span>
-                            </div>
-                            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mt-0.5">
-                              {g.desc}
-                            </div>
-                          </button>
-                        );
-                      })}
+                    <StudioSelect
+                      ariaLabel="玩法原型"
+                      testId="create-project-genre-select"
+                      leadingIcon={activeGenreMeta.icon}
+                      size="sm"
+                      value={genre}
+                      onChange={(next) => setGenre(next as StarterGameGenre)}
+                      preferredMenuWidth={280}
+                      className="w-full"
+                      menuClassName="!z-[110]"
+                      options={GENRE_CARDS.map((g) => ({
+                        value: g.id,
+                        label: g.label,
+                        hint: g.desc,
+                      }))}
+                    />
+                    <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {activeGenreMeta.desc}
                     </div>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     <div className="font-semibold text-[var(--foreground,var(--gs-text))]">
                       视觉风格倾向
                     </div>
-                    <div
-                      role="listbox"
-                      aria-label="视觉风格倾向"
-                      className="flex flex-wrap gap-1"
-                    >
-                      {ART_STYLE_OPTIONS.map((style) => {
-                        const active = artStyle === style;
-                        return (
-                          <button
-                            key={style}
-                            type="button"
-                            role="option"
-                            aria-selected={active}
-                            onClick={() => setArtStyle(style)}
-                            className={`h-[28px] rounded-[6px] border-0 px-3 text-[12px] transition-colors ${
-                              active
-                                ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text))] font-semibold"
-                                : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                            }`}
-                          >
-                            {style}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <StudioSelect
+                      ariaLabel="视觉风格倾向"
+                      testId="create-project-art-style-select"
+                      size="sm"
+                      value={artStyle}
+                      onChange={setArtStyle}
+                      className="w-full"
+                      menuClassName="!z-[110]"
+                      options={ART_STYLE_OPTIONS.map((style) => ({
+                        value: style,
+                        label: style,
+                      }))}
+                    />
                   </div>
-                </>
+                </div>
               )}
 
               {errorMsg && (
@@ -1165,6 +1133,7 @@ export function CreateProjectModal() {
                             setWsMode(next as ProjectWorkspaceMode)
                           }
                           className="w-full"
+                          menuClassName="!z-[110]"
                           options={[
                             { value: "shared_locked", label: "共享目录加锁" },
                             { value: "worktree", label: "Git Worktree 并行" },
@@ -1173,21 +1142,27 @@ export function CreateProjectModal() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1">
-                      {ENGINE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          onClick={() => handleEnginePick(opt.value)}
-                          className={`h-[28px] rounded-[6px] border-0 px-2.5 text-left transition-colors ${
-                            engineType === opt.value
-                              ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text))]"
-                              : "bg-[var(--surface,var(--gs-surface))] text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span>引擎类型</span>
+                        <span className="truncate">{activeImportEngineMeta.hint}</span>
+                      </div>
+                      <StudioSelect
+                        ariaLabel="引擎类型"
+                        testId="create-project-import-engine-select"
+                        size="sm"
+                        value={engineType}
+                        onChange={(next) =>
+                          handleEnginePick(next as ProjectEngineType)
+                        }
+                        className="w-full"
+                        menuClassName="!z-[110]"
+                        options={ENGINE_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: opt.label,
+                          hint: opt.hint,
+                        }))}
+                      />
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-2 items-end">
@@ -1201,6 +1176,7 @@ export function CreateProjectModal() {
                           value={runnerId}
                           onChange={(next) => setRunnerId(next)}
                           className="w-full"
+                          menuClassName="!z-[110]"
                           options={[
                             { value: "", label: "本机 ACP 直接运行（默认）" },
                             ...runners.map((r) => ({

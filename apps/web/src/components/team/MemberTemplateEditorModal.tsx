@@ -8,8 +8,7 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import {
-  AVATAR_TONE_META,
-  V3_BOT_AVATAR_PRESETS,
+  getAvatarToneMeta,
   getV3AvatarPreset,
   resolveAvatarTone,
 } from "../../lib/v3/avatar-presets";
@@ -176,6 +175,8 @@ export function MemberTemplateEditorModal({
   const [error, setError] = useState<string | null>(null);
 
   const isBot = isBotMemberKind(kind === "any" ? "bot" : kind);
+  const currentPreset = getV3AvatarPreset(avatarId, "bot");
+  const currentToneMeta = getAvatarToneMeta(avatarTone);
   const effectiveSlug = useMemo(
     () => (customSlug.trim() ? customSlug.trim() : autoSlugFromName(name)),
     [customSlug, name],
@@ -294,75 +295,34 @@ export function MemberTemplateEditorModal({
                 1. 基本资料
               </div>
               {isBot && (
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                      几何头像（12 款 Bot 预设）
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      leadingIcon="sparkles"
-                      testId="tpl-editor-open-avatar-modal"
-                      onClick={() => setAvatarModalOpen(true)}
-                    >
-                      更多头像
-                    </Button>
+                <button
+                  type="button"
+                  data-testid="tpl-editor-open-avatar-modal"
+                  onClick={() => setAvatarModalOpen(true)}
+                  className="flex w-full items-center justify-between gap-3 rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <MemberAvatar
+                      kind="bot"
+                      avatarId={avatarId}
+                      avatarTone={avatarTone}
+                      displayName={name || currentPreset.name}
+                      size="lg"
+                    />
+                    <div className="min-w-0">
+                      <div className="truncate text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                        {currentPreset.name} · {currentToneMeta.label}
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        点击选择 12 款 Bot 几何头像与 6 种低饱和色调
+                      </div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6">
-                    {V3_BOT_AVATAR_PRESETS.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        data-testid={`tpl-editor-avatar-${preset.id}`}
-                        onClick={() => setAvatarId(preset.id)}
-                        className={`flex flex-col items-center gap-1 rounded-[8px] border-0 p-1.5 transition-colors ${
-                          avatarId === preset.id
-                            ? "bg-[var(--surface-selected,var(--gs-accent-soft))]"
-                            : "bg-[var(--muted-fill,var(--gs-surface-subtle))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                        }`}
-                      >
-                        <MemberAvatar
-                          kind="bot"
-                          avatarId={preset.id}
-                          avatarTone={avatarId === preset.id ? avatarTone : preset.defaultTone}
-                          displayName={preset.name}
-                          size="md"
-                        />
-                        <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-secondary))] truncate max-w-full">
-                          {preset.name}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mr-1">色调</span>
-                    {AVATAR_TONE_META.map((tone) => {
-                      const selected = avatarTone === tone.id;
-                      return (
-                        <button
-                          key={tone.id}
-                          type="button"
-                          data-testid={`tpl-editor-tone-${tone.id}`}
-                          aria-pressed={selected}
-                          onClick={() => setAvatarTone(tone.id)}
-                          className={`inline-flex h-[24px] items-center gap-1.5 rounded-[6px] border-0 px-2 text-[11px] transition-colors ${
-                            selected
-                              ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))] font-medium"
-                              : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                          }`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="h-2.5 w-2.5 rounded-full"
-                            style={{ backgroundColor: `var(--gs-avatar-${tone.id}-bg)` }}
-                          />
-                          <span>{tone.shortLabel}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                    <span>更换头像</span>
+                    <StudioIcon name="chevron-right" size="xs" />
+                  </span>
+                </button>
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

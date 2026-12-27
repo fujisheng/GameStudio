@@ -1699,7 +1699,9 @@ export function StudioSettingsView({
                 </Button>
               </div>
             )}
-            <RightDockUtilityCluster showDivider />
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
           </div>
         </header>
       ) : null}
@@ -2012,7 +2014,9 @@ export function StudioSettingsView({
                         </Button>
                       </div>
                     )}
-                    <RightDockUtilityCluster showDivider />
+                    <div className="hidden lg:inline-flex items-center">
+                      <RightDockUtilityCluster showDivider />
+                    </div>
                   </div>
                 </header>
               ) : null}

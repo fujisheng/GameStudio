@@ -317,9 +317,10 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(wikiSrc).toContain('convertActionLabel="一键转总控"');
   });
 
-  it("2. renders 48px PageHeader on Task Reports with RightDock diff link, unified Col 2 filter popover, and zero desktop nested aside", async () => {
+  it("2. renders 48px PageHeader on Task Reports with RightDock diff link and omits reports from purified DocsCol2Panel", async () => {
     const user = userEvent.setup();
     const report = makeSampleReport();
+    mockStudioState.selectedTaskReportId = report.taskId;
     vi.spyOn(api, "listProjectTaskReports").mockResolvedValue(
       makeReportsResponse(report),
     );
@@ -337,10 +338,8 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(within(header).getByText("任务报告")).toBeInTheDocument();
 
     expect(screen.getByTestId("project-task-reports-view").querySelector("aside")).toBeNull();
-
-    // Clicking task report only switches center pane (never opens RightDock)
-    await user.click(await screen.findByTestId("col2-docs-report-item"));
-    expect(mockOpenRightDockPane).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("col2-docs-group-reports")).toBeNull();
+    expect(screen.queryByTestId("col2-docs-report-item")).toBeNull();
 
     // Header Diff icon button opens RightDock file_diff
     const diffBtn = await within(header).findByTestId("reports-header-open-diff-btn");
@@ -350,13 +349,7 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
       "src/combat/damage-calculator.ts",
       "proj-b2",
     );
-
-    // Filter popover houses status, source, 8 report types, and sort options
-    await user.click(screen.getByTestId("col2-docs-advanced-filter-btn"));
-    const pop = await screen.findByTestId("reports-filter-popover");
-    expect(within(pop).getByTestId("reports-filter-status-done")).toBeInTheDocument();
-    expect(within(pop).getByTestId("reports-filter-source-structured")).toBeInTheDocument();
-    expect(within(pop).getByTestId("reports-filter-type-all")).toBeInTheDocument();
+    mockStudioState.selectedTaskReportId = null;
   });
 
   it("3. isolates long unbroken code lines inside diff-code-scroll with 4-col colgroup and external pagination footer", async () => {
@@ -428,16 +421,12 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
 
     expect(screen.getByTestId("project-knowledge-base-view").querySelector("aside")).toBeNull();
 
-    // Unified Col 2 ledgers group & filter popover with 6 categories + 6 docTypes
+    // Unified purified Col 2 ledgers group & single bucket dropdown (zero dual-layer sliders)
     expect(await screen.findByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-docs-advanced-filter-btn")).toBeNull();
     await user.click(screen.getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    const pop = await screen.findByTestId("wiki-filter-popover");
-    for (const cat of ["all", "design", "tech", "art", "qa", "general"]) {
-      expect(within(pop).getByTestId(`kb-filter-${cat}`)).toBeInTheDocument();
-    }
-    for (const dt of ["all", "gdd", "decision", "architecture", "design_system", "baseline", "reference"]) {
-      expect(within(pop).getByTestId(`wiki-doctype-${dt}`)).toBeInTheDocument();
+    for (const opt of ["active", "ledgers", "standards", "architecture", "art", "design", "all"]) {
+      expect(await screen.findByTestId(`col2-docs-filter-opt-${opt}`)).toBeInTheDocument();
     }
     await user.keyboard("{Escape}");
 
@@ -446,8 +435,9 @@ describe("Multica UI v2 Track B2: Task Reports, Diff Scroll Isolation & Wiki", (
     expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
     await user.keyboard("{Escape}");
 
-    // Open create form from PageHeader -> 6 doc types available
-    await user.click(within(header).getByTestId("kb-new-doc-button"));
+    // Open create form from Col 2 [+ 新建] (header deduplicates + 新建 while Col 2 is mounted)
+    expect(within(header).queryByTestId("kb-new-doc-button")).toBeNull();
+    await user.click(screen.getByTestId("col2-docs-add-btn"));
     const createForm = await screen.findByTestId("kb-create-form");
     expect(createForm).toBeInTheDocument();
 

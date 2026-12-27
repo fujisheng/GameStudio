@@ -162,6 +162,16 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
       db.pragma("table_info(studio_settings)") as Array<{ name: string }>
     ).map((c) => c.name);
     expect(settingsCols).toContain("org_settings_json");
+
+    // Verify migration 047 additive lifecycle_stage column
+    const workItemCols = (
+      db.pragma("table_info(work_items)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(workItemCols).toContain("lifecycle_stage");
+    const migCount = (
+      db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
+    ).cnt;
+    expect(migCount).toBe(47);
   });
 
   it("upgrades an existing pre-039 DB preserving existing FKs and backfilling human members for users", () => {

@@ -14,10 +14,11 @@ import {
   resolveMemberDisplay,
 } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
-import { StudioIcon } from "../icons";
 import { Button } from "../ui/Button";
+import { IconActionButton } from "../ui/IconActionButton";
 import { StatusDot } from "../ui/StatusDot";
 import { StudioSelect } from "../ui/StudioSelect";
+import { InlineMenu } from "../v3/pages/PageHeader";
 import "../../styles/v3/preview-team-v2.css";
 
 interface OrgAutomationsPanelProps {
@@ -378,36 +379,53 @@ export function OrgAutomationsPanel({
                       {auto.lastStatus ? ` · 上次：${auto.lastStatus}` : ""}
                     </div>
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleToggle(auto)}
-                    >
-                      {auto.enabled ? "暂停" : "恢复"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconActionButton
+                      icon="play"
+                      label="立即触发"
+                      tooltip="立即触发"
+                      testId={`automation-trigger-${auto.id}`}
                       onClick={() => void handleTrigger(auto)}
-                    >
-                      立即触发
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void handleShowRuns(auto)}
-                    >
-                      记录
-                    </Button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(auto)}
-                      className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
-                    >
-                      <StudioIcon name="trash" size="xs" />
-                      <span>删除</span>
-                    </button>
+                    />
+                    <InlineMenu
+                      align="end"
+                      ariaLabel={`管理自动化规则 ${auto.name}`}
+                      testId={`automation-menu-${auto.id}`}
+                      trigger={(tp) => (
+                        <IconActionButton
+                          {...tp}
+                          icon="more-horizontal"
+                          label={`更多规则操作 ${auto.name}`}
+                          tooltip="更多操作"
+                          testId={`automation-more-${auto.id}`}
+                        />
+                      )}
+                      items={[
+                        {
+                          id: "toggle",
+                          label: auto.enabled ? "暂停" : "恢复",
+                          icon: auto.enabled ? "pause" : "play",
+                          testId: `automation-toggle-${auto.id}`,
+                          onSelect: () => void handleToggle(auto),
+                        },
+                        {
+                          id: "runs",
+                          label: "执行记录",
+                          icon: "history",
+                          testId: `automation-runs-${auto.id}`,
+                          onSelect: () => void handleShowRuns(auto),
+                        },
+                        {
+                          id: "delete",
+                          label: "删除规则",
+                          icon: "trash",
+                          tone: "danger",
+                          dividerBefore: true,
+                          testId: `automation-delete-${auto.id}`,
+                          onSelect: () => void handleDelete(auto),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 

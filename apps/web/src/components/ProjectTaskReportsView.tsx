@@ -1,4 +1,5 @@
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -50,10 +51,12 @@ import {
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
 import { useOptionalRightDockActions } from "../lib/right-dock";
-import {
-  ExplorePlanPanel,
-  type ExplorePlanExpandedTicketSummary,
-} from "./ExplorePlanPanel";
+import type { ExplorePlanExpandedTicketSummary } from "./ExplorePlanPanel";
+import { lazyWithRetry } from "../lib/lazy-with-retry";
+
+const LazyExplorePlanPanel = lazyWithRetry(() =>
+  import("./ExplorePlanPanel").then((m) => ({ default: m.ExplorePlanPanel })),
+);
 import {
   QuoteContextMenu,
   copyTextSafely,
@@ -89,19 +92,16 @@ import {
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { TaskReportTypedBody } from "./TaskReportTypedBody";
-import { TaskReportTypedEditor } from "./TaskReportTypedEditor";
+const LazyTaskReportTypedEditor = lazyWithRetry(() =>
+  import("./TaskReportTypedEditor").then((m) => ({
+    default: m.TaskReportTypedEditor,
+  })),
+);
 import { ReportsFilterPopover, type ReportsSortKey } from "./ReportsFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import {
   bumpDocsDataVersion,
-  resetDocsReportFilters,
-  setDocsReportSortBy,
-  setDocsReportSourceFilter,
-  setDocsReportStatusFilter,
-  setDocsReportTypeFilter,
-  setDocsSearchQuery,
-  syncDocsReportTargetFromCol3,
   useDocsCol2State,
 } from "../lib/v3/docs-col2-store";
 import { Button } from "./ui/Button";
@@ -313,35 +313,12 @@ export function ProjectTaskReportsView({
 
   const docsState = useDocsCol2State(projectId);
   const isLgDesktop = useIsLgDesktop();
-  const statusFilter: StatusFilterKey = docsState.reportStatusFilter;
-  const sourceFilter: SourceFilterKey = docsState.reportSourceFilter;
-  const reportTypeFilter: ReportTypeFilterKey = docsState.reportTypeFilter;
-  const sortBy: ReportsSortKey = docsState.reportSortBy;
-  const query = docsState.searchQuery;
-  const setStatusFilter = useCallback(
-    (next: StatusFilterKey) => setDocsReportStatusFilter(projectId, next),
-    [projectId],
-  );
-  const setSourceFilter = useCallback(
-    (next: SourceFilterKey) => setDocsReportSourceFilter(projectId, next),
-    [projectId],
-  );
-  const setReportTypeFilter = useCallback(
-    (next: ReportTypeFilterKey) => setDocsReportTypeFilter(projectId, next),
-    [projectId],
-  );
-  const setSortBy = useCallback(
-    (next: ReportsSortKey | ((cur: ReportsSortKey) => ReportsSortKey)) => {
-      const resolved =
-        typeof next === "function" ? next(docsState.reportSortBy) : next;
-      setDocsReportSortBy(projectId, resolved);
-    },
-    [docsState.reportSortBy, projectId],
-  );
-  const setQuery = useCallback(
-    (next: string) => setDocsSearchQuery(projectId, next),
-    [projectId],
-  );
+  const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
+  const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>("all");
+  const [reportTypeFilter, setReportTypeFilter] =
+    useState<ReportTypeFilterKey>("all");
+  const [sortBy, setSortBy] = useState<ReportsSortKey>("updated_desc");
+  const [query, setQuery] = useState<string>("");
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
   const [headerMoreOpen, setHeaderMoreOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -374,11 +351,8 @@ export function ProjectTaskReportsView({
       ? { kind: "creative_plan", planId: selectedCreativePlanId }
       : selectedTaskReportId
         ? { kind: "task", taskId: selectedTaskReportId }
-        : docsState.reportsSelectionNonce > 0
-          ? docsState.reportsTarget
-          : { kind: "rollup" },
+        : { kind: "rollup" },
   );
-  const lastHandledCol2SelectionNonceRef = useRef(docsState.reportsSelectionNonce);
   const lastSeenDataVersionRef = useRef(docsState.dataVersion);
   const [creativePlans, setCreativePlans] = useState<ExplorePlan[]>([]);
   const [expandedTicketsByPlanId, setExpandedTicketsByPlanId] = useState<
@@ -609,16 +583,18 @@ export function ProjectTaskReportsView({
       clearSelection();
       closeContextMenu();
       setDiffManifest(null);
-      lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
+      setStatusFilter("all");
+      setSourceFilter("all");
+      setReportTypeFilter("all");
+      setSortBy("updated_desc");
+      setQuery("");
       lastSeenDataVersionRef.current = docsState.dataVersion;
       setTarget(
         selectedCreativePlanId
           ? { kind: "creative_plan", planId: selectedCreativePlanId }
           : selectedTaskReportId
             ? { kind: "task", taskId: selectedTaskReportId }
-            : docsState.reportsSelectionNonce > 0
-              ? docsState.reportsTarget
-              : { kind: "rollup" },
+            : { kind: "rollup" },
       );
       if (!selectedTaskReportId && !selectedCreativePlanId) {
         setMobilePane("list");
@@ -629,8 +605,6 @@ export function ProjectTaskReportsView({
     selectedTaskReportId,
     selectedCreativePlanId,
     setMobilePane,
-    docsState.reportsSelectionNonce,
-    docsState.reportsTarget,
     docsState.dataVersion,
   ]);
 
@@ -745,7 +719,7 @@ export function ProjectTaskReportsView({
     return counts;
   }, [reports]);
 
-  // Refresh creative plans & reports when Col 2 / Wiki triggers a data change
+  // Refresh creative plans & reports when Wiki triggers a data change
   useEffect(() => {
     if (docsState.dataVersion === lastSeenDataVersionRef.current) {
       return;
@@ -754,51 +728,6 @@ export function ProjectTaskReportsView({
     getReportsRefresher().trigger();
     getCountsRefresher().trigger();
   }, [docsState.dataVersion, getReportsRefresher, getCountsRefresher]);
-
-  // Sync Col 3 target changes back to Col 2 store (without bumping selection nonce)
-  useEffect(() => {
-    syncDocsReportTargetFromCol3(projectId, target);
-  }, [projectId, target]);
-
-  // Apply explicit selections initiated from Col 2 DocsCol2Panel
-  useEffect(() => {
-    if (
-      docsState.reportsSelectionNonce ===
-      lastHandledCol2SelectionNonceRef.current
-    ) {
-      return;
-    }
-    lastHandledCol2SelectionNonceRef.current = docsState.reportsSelectionNonce;
-    const nextTarget = docsState.reportsTarget;
-    if (nextTarget.kind === "task") {
-      const matched = dataRef.current?.reports.find(
-        (r) => r.taskId === nextTarget.taskId,
-      );
-      if (matched) {
-        markCompletedJobSeen?.(projectId, {
-          id: matched.taskId,
-          status: matched.status,
-          finishedAt: matched.finishedAt,
-          updatedAt: matched.updatedAt,
-        });
-      }
-    }
-    setTarget(nextTarget);
-    setEditing(false);
-    setMobileMetaExpanded(false);
-    setPreviewArtifactPath(null);
-    setAnnotatingArtifactPath(null);
-    setDrawerFocusAnnotationId(null);
-    clearSelection();
-    closeContextMenu();
-  }, [
-    clearSelection,
-    closeContextMenu,
-    docsState.reportsSelectionNonce,
-    docsState.reportsTarget,
-    markCompletedJobSeen,
-    projectId,
-  ]);
 
   // "/" 快捷聚焦任务报告搜索框（桌面 >=1024px 由 Col 2 DocsCol2Panel 统一接管）
   useEffect(() => {
@@ -1836,7 +1765,10 @@ export function ProjectTaskReportsView({
     (reportTypeFilter !== "all" ? 1 : 0);
   const hasFiltersActive = activeFilterCount > 0 || query.trim().length > 0;
   const resetReportFilters = () => {
-    resetDocsReportFilters(projectId);
+    setStatusFilter("all");
+    setSourceFilter("all");
+    setReportTypeFilter("all");
+    setSortBy("updated_desc");
   };
   const filterTriggerSummary = useMemo(() => {
     const parts: string[] = [];
@@ -2054,26 +1986,6 @@ export function ProjectTaskReportsView({
                 }}
               />
               <IconActionButton
-                testId="reports-header-edit-btn"
-                icon="edit"
-                label={editing ? "取消编辑" : "编辑报告"}
-                active={editing}
-                onClick={() => {
-                  if (editing) {
-                    setEditing(false);
-                    setSaveError(null);
-                  } else {
-                    handleStartEdit();
-                  }
-                }}
-              />
-              <IconActionButton
-                testId="reports-header-download-btn"
-                icon="download"
-                label="导出 Markdown"
-                onClick={handleExportMarkdown}
-              />
-              <IconActionButton
                 testId="task-report-annotations-toggle"
                 icon="annotate"
                 label={
@@ -2185,7 +2097,11 @@ export function ProjectTaskReportsView({
               onClick={() => void loadReports({ showLoading: true })}
             />
           )}
-          {hasRightDockUtilityCluster && <RightDockUtilityCluster showDivider />}
+          {hasRightDockUtilityCluster && (
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
+          )}
         </div>
       </header>
 
@@ -3524,14 +3440,22 @@ export function ProjectTaskReportsView({
 
               {/* 编辑模式表单 vs 类型化只读版式 */}
               {editing ? (
-                <TaskReportTypedEditor
-                  key={activeReport.taskId}
-                  report={activeReport}
-                  saving={saving}
-                  saveError={saveError}
-                  onCancel={() => setEditing(false)}
-                  onSave={handleSaveTypedReport}
-                />
+                <Suspense
+                  fallback={
+                    <div className="py-6 text-center text-[12px] gs-text-muted">
+                      正在加载编辑器…
+                    </div>
+                  }
+                >
+                  <LazyTaskReportTypedEditor
+                    key={activeReport.taskId}
+                    report={activeReport}
+                    saving={saving}
+                    saveError={saveError}
+                    onCancel={() => setEditing(false)}
+                    onSave={handleSaveTypedReport}
+                  />
+                </Suspense>
               ) : (
                 <>
                   <TaskReportTypedBody
@@ -3669,8 +3593,15 @@ export function ProjectTaskReportsView({
           const linkedTickets = expandedTicketsByPlanId[activePlan.id] ?? [];
           return (
             <div data-testid="creative-report-fullpage-view" className="w-full min-w-0 gs-view-enter">
-              <ExplorePlanPanel
-                plan={activePlan}
+              <Suspense
+                fallback={
+                  <div className="py-8 text-center text-[12px] gs-text-muted">
+                    正在加载创意方案…
+                  </div>
+                }
+              >
+                <LazyExplorePlanPanel
+                  plan={activePlan}
                 projectId={projectId}
                 layout="fullpage"
                 busy={creativePlanBusy}
@@ -3782,7 +3713,8 @@ export function ProjectTaskReportsView({
                     setCreativePlanBusy(false);
                   }
                 }}
-              />
+                />
+              </Suspense>
             </div>
           );
         })()}

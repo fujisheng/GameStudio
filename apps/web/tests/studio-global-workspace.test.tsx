@@ -639,11 +639,9 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
 
     const col2 = await screen.findByTestId("col2-domain-host");
     expect(col2.style.getPropertyValue("--gs-v5-col2-w")).toBe("260px");
-    const studioPanel = await screen.findByTestId("col2-studio-panel");
     const globalOverview = await screen.findByTestId("global-overview-view");
     expect(globalOverview).toBeInTheDocument();
     expect(screen.queryByTestId("global-studio-tools-trigger")).toBeNull();
-    expect(within(studioPanel).getByTestId("col2-studio-tool-global_chat")).toBeInTheDocument();
     expect(screen.getByTestId("global-filter-tab-all")).toBeInTheDocument();
     expect(screen.getByTestId("global-filter-tab-needs_you")).toBeInTheDocument();
 
@@ -655,10 +653,9 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
     await user.click(await screen.findByTestId("v1-nav-supervisor"));
     expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
 
-    // 3. Switch to 通用调度 (1 click from Studio Center Col 2) -> @ multi-project selection, send, decision resolve
-    await user.click(within(rail).getByTestId("v1-nav-all-projects"));
-    expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("col2-studio-tool-global_chat"));
+    // 3. Switch to 通用调度 via top-left All Projects scope switcher (stays on comm!) -> @ multi-project selection, send, decision resolve
+    await user.click(within(rail).getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
     const globalChat = await screen.findByTestId("studio-global-dispatcher-chat");
     expect(await within(globalChat).findByText("连击音效系统")).toBeInTheDocument();
 
@@ -669,11 +666,14 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
       expect(resolvedGlobalDecisions.length).toBe(1);
     });
 
-    // Select @StarRunner and @DungeonCraft and send cross-project instruction
-    await user.click(within(globalChat).getByTestId("global-chat-mention-trigger"));
+    // Select @StarRunner and @DungeonCraft via [+] -> 指定目标项目 and send cross-project instruction
+    await user.click(within(globalChat).getByTestId("global-attach-trigger-btn"));
+    await user.click(await screen.findByTestId("global-chat-mention-trigger"));
     const popover = await screen.findByTestId("global-project-mention-popover");
     await user.click(within(popover).getByTestId("global-mention-option-proj-alpha"));
     await user.click(within(popover).getByTestId("global-mention-option-proj-beta"));
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
     const input = within(globalChat).getByTestId("global-dispatch-chat-input");
     await user.type(input, "同步运行一次跨项目验证");
     await user.click(within(globalChat).getByTestId("global-dispatch-send-btn"));

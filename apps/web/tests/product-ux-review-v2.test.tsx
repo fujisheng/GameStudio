@@ -7,6 +7,8 @@ import { CapabilityCuiPalette } from "../src/components/CapabilityCuiPalette";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
+import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
+import { StudioProvider } from "../src/lib/store";
 import type {
   DispatchMessage,
   ProjectDispatchState,
@@ -391,7 +393,9 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     expect(within(composer).queryByText(/默认模型/)).toBeNull();
     expect(within(composer).queryByText(/总控就绪/)).toBeNull();
 
-    expect(screen.getByTestId("chat-outline-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
+    expect(screen.getByTestId("chat-turn-minimap-outline")).toBeInTheDocument();
+    expect(composer.querySelectorAll('[data-unified-plus-trigger="true"]')).toHaveLength(1);
 
     const textarea = within(composer).getByTestId("dispatch-chat-input");
     expect(textarea.getAttribute("placeholder")).not.toContain("Shift+Enter");
@@ -439,7 +443,7 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     unmount();
   });
 
-  it("P0-2: collapses ChatOutlineNav by default, lists turns newest-first, and enforces mutual exclusion with ExecutionInspectorDrawer", async () => {
+  it("P0-2: renders ChatTurnMinimapOutline as zero-layout-shift overlay, lists turns chronologically, and coexists cleanly with ExecutionInspectorDrawer", async () => {
     const proj = makeProject("p-outline", "outline-proj", "OutlineProj");
     installFetchMock({
       projects: [proj],
@@ -452,25 +456,21 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     await screen.findByText("第 6 条总控回复");
 
     expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
+    expect(screen.queryByTestId("chat-outline-toggle")).toBeNull();
 
-    await user.click(screen.getByTestId("chat-outline-toggle"));
+    const minimap = screen.getByTestId("chat-turn-minimap-outline");
+    expect(minimap.className).toContain("gs-chat-minimap-rail");
+    fireEvent.focus(within(minimap).getAllByRole("button")[0]!);
     const outlinePanel = await screen.findByTestId("chat-outline-panel");
     const outlineButtons = within(outlinePanel)
       .getAllByRole("button")
       .filter((b) => b.getAttribute("data-testid")?.startsWith("chat-outline-item-"));
-    expect(outlineButtons[0]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-6`);
+    expect(outlineButtons[0]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-1`);
+    expect(outlineButtons[outlineButtons.length - 1]).toHaveAttribute("data-testid", `chat-outline-item-${proj.id}-u-6`);
 
     await user.keyboard("{Control>}.{/Control}");
     await screen.findByTestId("execution-inspector-drawer");
-    await waitFor(() => {
-      expect(screen.queryByTestId("chat-outline-panel")).toBeNull();
-    });
-
-    await user.click(screen.getByTestId("chat-outline-toggle"));
-    await screen.findByTestId("chat-outline-panel");
-    await waitFor(() => {
-      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-    });
+    expect(screen.getByTestId("chat-turn-minimap-outline")).toBeInTheDocument();
   });
 
   it("P0-4: resets projectViewMode on openProjectChat and isolates composer draftText per project", async () => {
@@ -526,11 +526,12 @@ describe("Product UX Review v2 — Wave 1 (P0-1, P0-2, P0-4, P1-1)", () => {
     });
 
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
 
     await user.click(screen.getByTestId("v1-sidebar-search-trigger"));
     await user.click(await screen.findByTestId("palette-item-triage"));
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
     expect((await screen.findAllByText("确认 UI 配色方案")).length).toBeGreaterThan(0);
     await user.click(screen.getByTestId("inbox-open-context-dispatch:dec-1"));
 
@@ -705,7 +706,6 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     await user.click(await screen.findByTestId("project-switcher-item-p-3"));
     const sidebar = screen.getByTestId("desktop-sidebar");
     await user.click(within(sidebar).getByTestId("rail-nav-docs"));
-    await user.click(await within(sidebar).findByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
   });
@@ -761,15 +761,16 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     render(<App />);
     await screen.findByText("第 1 条总控回复");
     await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
 
     expect(within(kbView).queryByTestId("wiki-governance-bar")).toBeNull();
     const menuTrigger = within(kbView).getByTestId("wiki-governance-menu-trigger");
     await user.click(menuTrigger);
-    expect(screen.queryByTestId("wiki-structure-health-trigger")).toBeNull();
-    expect(screen.getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
-    expect(screen.getByTestId("wiki-governance-toggle")).toBeInTheDocument();
+    const popover = await screen.findByTestId("wiki-governance-menu-popover");
+    expect(within(popover).queryByTestId("wiki-structure-health-trigger")).toBeNull();
+    expect(within(popover).getByTestId("kb-refresh-ledgers-button")).toBeInTheDocument();
+    // W3 puts the primary governance audit trigger in DocsCol2Panel Slot 1 when Col 2 is mounted
+    expect(within(screen.getByTestId("col2-domain-host")).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
   });
 
   it("P1-2B: slims ProjectCapabilitiesView header (hides 0-count categories, folds secondary filters & host doctor, removes redundant studio scope tab, prefers Chinese title)", async () => {
@@ -844,13 +845,22 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     await user.click(await screen.findByTestId("project-view-tab-skills"));
     const capView = await screen.findByTestId("project-capabilities-view");
 
+    // P1-04: Col 2 expanded hides competing Col 3 filter trigger; collapsing Col 2 exposes it
     expect(within(capView).queryByTestId("cap-scope-filter-studio")).toBeNull();
-    await user.click(within(capView).getByTestId("capabilities-filter-trigger"));
+    expect(within(capView).queryByTestId("capabilities-filter-trigger")).toBeNull();
+    await user.click(screen.getByTestId("col2-cap-scope-toggle"));
+    expect(await screen.findByTestId("col2-cap-filter-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("col2-cap-category-art")).toBeInTheDocument();
+    expect(screen.queryByTestId("col2-cap-category-config")).toBeNull();
+    await user.click(screen.getByTestId("sidebar-collapse-button"));
+    await user.click(await within(capView).findByTestId("capabilities-filter-trigger"));
     expect(within(capView).getByTestId("cap-category-filter-art")).toBeInTheDocument();
     expect(within(capView).queryByTestId("cap-category-filter-config")).toBeNull();
     expect(within(capView).queryByTestId("capability-doctor-strip")).toBeNull();
     expect(within(capView).getByTestId("capabilities-filter-trigger")).toBeInTheDocument();
-    expect(within(capView).getByTestId("capabilities-doctor-pill")).toBeInTheDocument();
+    expect(within(capView).queryByTestId("capabilities-doctor-pill")).toBeNull();
+    expect(within(capView).getByTestId("capabilities-header-more")).toBeInTheDocument();
+    await user.click(screen.getByTestId("col3-restore-col2-btn"));
 
     const card = await screen.findByTestId("col2-cap-item-gamestudio-ui-design");
     expect(within(card).getByText("GameStudio UI 设计与视觉规范")).toBeInTheDocument();
@@ -896,11 +906,12 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
     });
 
     const user = userEvent.setup();
-    render(<App />);
-    await screen.findByText("第 1 条总控回复");
     shouldFailReports = true;
-    await user.click(screen.getByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
+    render(
+      <StudioProvider>
+        <ProjectTaskReportsView projectId={proj.id} projectName={proj.name} />
+      </StudioProvider>,
+    );
     const repView = await screen.findByTestId("project-task-reports-view");
 
     await waitFor(() => {
@@ -1066,13 +1077,14 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(within(sheet).getByTestId("mobile-project-sheet-create-project")).toBeInTheDocument();
 
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-p-mob"));
-    expect(await screen.findByTestId("project-overview-home")).toBeInTheDocument();
+    expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
 
     await user.click(screen.getByTestId("mobile-tab-more"));
     const morePopover = await screen.findByTestId("mobile-more-popover");
+    expect(within(morePopover).getByTestId("mobile-more-item-board")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-docs")).toBeInTheDocument();
     expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-studio_pages")).toBeInTheDocument();
+    expect(within(morePopover).queryByTestId("mobile-more-item-studio_pages")).toBeNull();
     expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
   });
 
@@ -1103,23 +1115,19 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(screen.queryByTestId("kanban-last-updated")).toBeNull();
     expect(screen.getByTestId("kanban-refresh-button")).toBeInTheDocument();
 
-    expect(screen.getByTestId("kanban-column-planned")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-backlog")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-in_progress")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-executing")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-needs_you")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-reviewing")).toHaveAttribute(
       "data-empty-compact",
       "true",
     );
-    expect(screen.getByTestId("kanban-column-waiting_blocked")).toHaveAttribute(
-      "data-empty-compact",
-      "true",
-    );
-    expect(screen.getByTestId("kanban-column-done")).toHaveAttribute(
+    expect(screen.getByTestId("kanban-column-completed")).toHaveAttribute(
       "data-expanded-lane",
       "true",
     );

@@ -4,6 +4,10 @@ import type { Project, User } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/components/ui/Toast";
 import {
+  resetAllProjectsSubViewForTests,
+  resetInboxCategoryFilterForTests,
+} from "../src/components/v3/shell/Col2DomainHost";
+import {
   formatBackShortcut,
   formatModKey,
   formatSendShortcutLabel,
@@ -329,6 +333,7 @@ function installFetch(options?: { pendingOnProjectB?: boolean; pendingOnProjectA
       roles: [],
       members: [],
       templates: [],
+      archetypes: [],
       runs: [],
       discussions: [],
       users: [],
@@ -352,6 +357,8 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    resetAllProjectsSubViewForTests();
+    resetInboxCategoryFilterForTests();
     delete document.documentElement.dataset.desktop;
     delete document.documentElement.dataset.desktopShell;
     delete document.documentElement.dataset.desktopPlatform;
@@ -427,6 +434,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
   });
 
   it("supports Top Project Switcher pending dot, live search filtering, real switching, Esc close, all-projects, and create-project", async () => {
+    window.localStorage.setItem("gamestudio_selected_project_id", PROJECT_A.id);
     installFetch({ pendingOnProjectB: true, pendingOnProjectA: false });
     renderApp();
 
@@ -461,17 +469,22 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
         "aria-label",
         "切换项目：深渊棋局",
       );
-      expect(screen.getByTestId("board-page-header")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-work-panel")).toBeInTheDocument();
     });
     // Now only the active project (B) has pending items, so other-project dot disappears
     expect(screen.queryByTestId("project-switcher-other-pending-dot")).toBeNull();
 
-    // All projects action
+    // All projects action strictly preserves activeDomain (tasks), then clicking Board opens GlobalOverviewView
     fireEvent.click(screen.getByTestId("project-switcher-trigger"));
     fireEvent.click(await screen.findByTestId("project-switcher-all-projects"));
     await waitFor(() => {
+      expect(screen.getByTestId("all-projects-tasks-view")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-global-tasks-panel")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("project-view-tab-board"));
+    await waitFor(() => {
       expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
-      expect(screen.getByTestId("col2-studio-panel")).toBeInTheDocument();
+      expect(screen.getByTestId("col2-global-board-panel")).toBeInTheDocument();
     });
 
     // Create project action opens modal
@@ -483,6 +496,7 @@ describe("Multica UI v2 Wave 1 desktop shell", () => {
   });
 
   it("renders unified 3+1 Col2TeamPanel and collapses/restores Col 2 while keeping Col 1 rail pinned", async () => {
+    window.localStorage.setItem("gamestudio_selected_project_id", PROJECT_A.id);
     installFetch({ pendingOnProjectB: false });
     renderApp();
 

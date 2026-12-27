@@ -720,4 +720,71 @@ describe("Studio Global Dispatcher & Global Board Integration (TDD)", () => {
     expect(statusFastRes.status).toBe(202);
     expect(fakeDriver.coordinatorTurnCalls).toBe(prevTurns);
   }, 15_000);
+
+  it("deduplicates linkedTicketsCount and hydrates real hasReport for work items on global board", async () => {
+    const fakeDriver = new FakeAcpDriver();
+    const { server, httpBase, cookie, projectA } = await setupDualProjectServer(fakeDriver);
+    const projectId = projectA.id;
+    const wiRes = await fetch(`${httpBase}/api/projects/${projectId}/work-items`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ title: "带报告工作项" }),
+    });
+    expect(wiRes.status).toBe(201);
+    const wiId = (await wiRes.json()).item.id as string;
+    const now = Date.now();
+
+    // Link SAME ticket via BOTH orca_worker_jobs.item_id AND work_item_links(kind='ticket')
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, item_id, title, mandate, role_label, status, workspace_mode, provider_id, created_at, updated_at
+         ) VALUES ('tkt-gb-dup', ?, ?, '重复链路工单', '执行', '开发', 'merged', 'isolated_worktree', 'antigravity', ?, ?)`,
+      )
+      .run(projectId, wiId, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO orca_worker_jobs (
+           id, project_id, orca_environment, task_title, role_label, agent_id,
+           worktree_mode, spec_md, depends_on_job_ids_json, attempt_no, status, item_id, created_at, updated_at, finished_at
+         ) VALUES ('tkt-gb-dup', ?, 'local', '重复链路工单', '开发', 'antigravity', 'isolated_worktree', '执行', '[]', 1, 'done', ?, ?, ?, ?)`,
+      )
+      .run(projectId, wiId, now, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+         VALUES ('wil-gb-dup', ?, 'ticket', 'tkt-gb-dup', '{}', ?)`,
+      )
+      .run(wiId, now);
+    server.db
+      .prepare(
+        `INSERT INTO task_reports (
+           task_id, project_id, title, role_label, source, report_type,
+           executive_summary, decisions_json, technical_choices_json,
+           architecture_json, implementation_json, outcome_json, typed_data_json,
+           process_artifacts_json, wiki_docs_updated_json, created_at, updated_at
+         ) VALUES ('tkt-gb-dup', ?, '交付摘要', '开发', 'structured', 'engineering_feature', '已修复双倍计数', '[]', '[]', '{}', '{}', '{}', '{}', '[]', '[]', ?, ?)`,
+      )
+      .run(projectId, now, now);
+
+    const boardRes = await fetch(`${httpBase}/api/dispatch/global/board`, {
+      headers: { Cookie: cookie },
+    });
+    expect(boardRes.status).toBe(200);
+    const board = (await boardRes.json()) as {
+      tasks: Array<{
+        id: string;
+        title: string;
+        linkedTicketsCount?: number;
+        hasReport: boolean;
+        reportSummary: string | null;
+      }>;
+    };
+    const wiTask = board.tasks.find((t) => t.id === wiId);
+    expect(wiTask).toBeDefined();
+    expect(wiTask?.linkedTicketsCount).toBe(1);
+    expect(wiTask?.hasReport).toBe(true);
+    expect(wiTask?.reportSummary).toBe("已修复双倍计数");
+    expect(wiTask?.title).toMatch(/^WI-\d+ /);
+  });
 });

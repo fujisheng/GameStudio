@@ -74,8 +74,8 @@ html[data-theme="dark"] {
 .gs-v5-rail-sep {
   width: 24px;
   height: var(--gs-ring-w, 1px);
-  margin-top: 6px;
-  margin-bottom: 6px;
+  margin-top: 4px;
+  margin-bottom: 4px;
   background-color: var(--sidebar-border, var(--gs-border));
   flex-shrink: 0;
 }
@@ -116,6 +116,17 @@ html[data-theme="dark"] {
   background-color: var(--sidebar, var(--gs-sidebar));
   color: var(--foreground, var(--gs-text));
   border-right: var(--gs-ring-w, 1px) solid var(--sidebar-border, var(--gs-border));
+}
+
+/* macOS hiddenInset: synchronize Col 1 and Col 2 top safe area when DOM spacer divs are absent */
+.gs-v5-col1[data-mac-inset="true"]:not(:has([data-testid="mac-traffic-light-inset"])),
+.gs-v5-shell[data-mac-inset="true"] .gs-v5-col1:not(:has([data-testid="mac-traffic-light-inset"])) {
+  padding-top: var(--gs-mac-traffic-light-inset, 36px);
+}
+
+.gs-v5-col2[data-mac-inset="true"]:not(:has([data-testid="col2-mac-traffic-light-inset"])),
+.gs-v5-shell[data-mac-inset="true"] .gs-v5-col2:not(:has([data-testid="col2-mac-traffic-light-inset"])) {
+  padding-top: var(--gs-mac-traffic-light-inset, 36px);
 }
 
 .gs-v5-master-shell {

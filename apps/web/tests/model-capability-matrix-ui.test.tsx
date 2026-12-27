@@ -512,7 +512,9 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
       </ToastProvider>,
     );
 
-    await user.click(screen.getByTestId("matrix-sandbox-tag-vision"));
+    await user.click(screen.getByTestId("matrix-sandbox-tags-trigger"));
+    await user.click(await screen.findByTestId("matrix-sandbox-tag-vision"));
+    await user.keyboard("{Escape}");
     await user.click(screen.getByTestId("matrix-sandbox-diff-high"));
 
     expect(
@@ -524,6 +526,17 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     expect(
       screen.getByTestId("matrix-row-opencode2::deepseek/deepseek-flash"),
     ).toHaveAttribute("data-preview", "skipped");
+
+    // Verify sandbox conditions popover (带图 / 主池冷却) & tag clear
+    await user.click(screen.getByTestId("matrix-sandbox-conditions-trigger"));
+    const condPopover = await screen.findByTestId("matrix-sandbox-conditions-popover");
+    expect(within(condPopover).getByTestId("matrix-sandbox-images")).toBeInTheDocument();
+    expect(within(condPopover).getByTestId("matrix-sandbox-cool-primary")).toBeInTheDocument();
+    await user.click(within(condPopover).getByTestId("matrix-sandbox-images"));
+    await user.keyboard("{Escape}");
+    expect(screen.getByTestId("matrix-sandbox-conditions-trigger")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByTestId("matrix-sandbox-tags-clear"));
+    expect(screen.getByTestId("matrix-sandbox-tags-trigger")).toHaveAttribute("data-active", "false");
   });
 
   it("Step 1 ModelPickerModal fetches ?includeUnselected=1 and only hides unauthenticated (keeps unknown)", async () => {
@@ -579,6 +592,26 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     ).not.toBeInTheDocument();
     expect(
       screen.getByTestId("model-picker-row-antigravity::gemini-2.5-pro"),
+    ).toBeInTheDocument();
+
+    // Grouped StudioSelect filter replaces QuietTabs chip wall
+    const filterTrigger = screen.getByTestId("model-picker-filter-select");
+    await user.click(filterTrigger);
+    const filterListbox = await screen.findByRole("listbox", {
+      name: "筛选模型家族或 CLI 来源",
+    });
+    expect(within(filterListbox).getByRole("group", { name: "按家族与能力" })).toBeInTheDocument();
+    expect(within(filterListbox).getByRole("group", { name: "按 CLI 来源" })).toBeInTheDocument();
+    await user.click(within(filterListbox).getByRole("option", { name: "Gemini" }));
+    expect(
+      screen.queryByTestId("model-picker-row-antigravity::claude-opus-4"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("model-picker-row-antigravity::gemini-2.5-pro"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("model-picker-filter-clear"));
+    expect(
+      screen.getByTestId("model-picker-row-antigravity::claude-opus-4"),
     ).toBeInTheDocument();
 
     // Add unselected model live
@@ -696,6 +729,17 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     await waitFor(() => expect(screen.getByTestId("simulator-result")).toBeInTheDocument());
     expect(screen.queryByText("secret-unselected-pro")).not.toBeInTheDocument();
 
+    // Multi-select tag FilterTrigger popover with clear action
+    await user.click(screen.getByTestId("simulator-tags-trigger"));
+    const simTagsPopover = await screen.findByTestId("simulator-tags-popover");
+    await user.click(within(simTagsPopover).getByTestId("simulator-tag-vision"));
+    expect(screen.getByTestId("simulator-tags-trigger")).toHaveAttribute("data-active", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("simulator-tags-popover")).toBeNull();
+    expect(screen.getByTestId("dispatch-simulator-dialog")).toBeInTheDocument();
+    await user.click(screen.getByTestId("simulator-tags-clear"));
+    expect(screen.getByTestId("simulator-tags-trigger")).toHaveAttribute("data-active", "false");
+
     cleanup();
     vi.spyOn(api, "getModelCatalog").mockResolvedValue({
       providers: TEST_PROVIDERS.map((p) => ({
@@ -728,6 +772,15 @@ describe("v3.1 Capability Matrix UI & App-Wide Hiding Invariant", () => {
     });
     const onConfirm = vi.fn();
     render(<MatrixEmptyOnboarding canManage onConfirmPool={onConfirm} />);
+    const familySelect = await screen.findByTestId("matrix-empty-family-select");
+    await selectStudioOption(user, familySelect, "claude");
+    expect(
+      screen.getByTestId("matrix-empty-row-antigravity::claude-opus-4"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("matrix-empty-row-antigravity::gemini-2.5-pro"),
+    ).not.toBeInTheDocument();
+    await selectStudioOption(user, familySelect, "all");
     await user.click(await screen.findByTestId("matrix-empty-quick-select"));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     const confirmed = onConfirm.mock.calls[0]![0] as ModelPoolConfig;

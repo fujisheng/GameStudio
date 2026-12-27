@@ -127,11 +127,13 @@ export function CreativePlanRightDockPane({
       projectId && plan
         ? {
             label: "全屏查看创意方案",
-            onClick: () =>
+            onClick: () => {
               openCreativeReport?.(plan.id, projectId, {
                 mode: "fullpage",
                 navigationMode: "drill",
-              }),
+              });
+              closeTab();
+            },
           }
         : null,
     onRefresh: () => void loadPlan(),
@@ -165,15 +167,7 @@ export function CreativePlanRightDockPane({
           busy={busy}
           refreshTrigger={version}
           expandedTickets={expandedTickets}
-          onOpenFullPage={
-            projectId
-              ? () =>
-                  openCreativeReport?.(plan.id, projectId, {
-                    mode: "fullpage",
-                    navigationMode: "drill",
-                  })
-              : undefined
-          }
+          onOpenFullPage={undefined}
           onOpenTicket={(tid) =>
             openPane({
               kind: "task_report",

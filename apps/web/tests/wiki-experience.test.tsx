@@ -9,16 +9,20 @@ import {
   buildActiveWikiFilterChips,
   countActiveWikiFilters,
   DEFAULT_WIKI_FILTERS,
+  filterAndSortPurifiedDocs,
   filterAndSortWikiItems,
   hasActiveWikiFilters,
   isHistoricalWikiDoc,
   normalizeWikiFilterState,
   partitionWikiItems,
   pickPreferredWikiDoc,
+  readPersistedDocsBucketFilter,
   readPersistedWikiFilters,
+  resolvePurifiedDocBucket,
   resolveWikiDocStatus,
   resolveWikiSourceGroup,
   stripMarkdownFrontmatter,
+  writePersistedDocsBucketFilter,
   writePersistedWikiFilters,
 } from "../src/lib/wiki-filters";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
@@ -343,6 +347,70 @@ describe("1. Wiki Filter, Isolation & Frontmatter Pure Logic", () => {
     writePersistedWikiFilters("proj-alpha", DEFAULT_WIKI_FILTERS);
     expect(readPersistedWikiFilters("proj-alpha")).toEqual(DEFAULT_WIKI_FILTERS);
   });
+
+  it("classifies purified 5+1 semantic buckets accurately including root and docs/art DESIGN.md", () => {
+    const mk = (overrides: Partial<ProjectKnowledgeItem>): ProjectKnowledgeItem => ({
+      path: "docs/general.md",
+      name: "general.md",
+      title: "General",
+      category: "general",
+      kind: "markdown",
+      docStatus: "canonical",
+      sourceGroup: "docs",
+      sizeBytes: 100,
+      updatedAt: 1_700_000_000_000,
+      excerpt: "",
+      ...overrides,
+    });
+
+    // ① Core ledgers
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/_ledger/CONSTRAINTS.md", isLedger: true }))).toBe("ledgers");
+    expect(resolvePurifiedDocBucket(mk({ path: ".gamestudio/ledger/REPO_MAP.md", category: "tech" }))).toBe("ledgers");
+
+    // ② Standards & Constraints
+    expect(resolvePurifiedDocBucket(mk({ path: "AGENTS.md", name: "AGENTS.md", docType: "baseline" }))).toBe("standards");
+    expect(resolvePurifiedDocBucket(mk({ path: "README.md", name: "README.md", docType: "baseline" }))).toBe("standards");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/qa/verification-baseline.md", category: "qa", docType: "baseline" }))).toBe("standards");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/tech/adr-001.md", category: "tech", docType: "decision" }))).toBe("standards");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/misc-notes.md", category: "general", docType: "reference" }))).toBe("standards");
+
+    // ③ Architecture
+    expect(resolvePurifiedDocBucket(mk({ path: "ARCHITECTURE.md", name: "ARCHITECTURE.md", category: "tech" }))).toBe("architecture");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/tech/gamestudio-architecture-v2.md", category: "tech", docType: "architecture" }))).toBe("architecture");
+
+    // ④ Art & Visual Style (root DESIGN.md and docs/art/DESIGN.md MUST land in art)
+    expect(resolvePurifiedDocBucket(mk({ path: "DESIGN.md", name: "DESIGN.md", category: "art", docType: "design_system" }))).toBe("art");
+    expect(resolvePurifiedDocBucket(mk({ path: "DESIGN.md", name: "DESIGN.md", category: "design", docType: "gdd" }))).toBe("art");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/art/DESIGN.md", name: "DESIGN.md", category: "art", docType: "design_system" }))).toBe("art");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/art/ui-design-system.md", name: "ui-design-system.md", category: "art", docType: "design_system" }))).toBe("art");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/art/palette.png", name: "palette.png", category: "art", kind: "image" }))).toBe("art");
+
+    // ⑤ Gameplay & Design
+    expect(resolvePurifiedDocBucket(mk({ path: "GDD.md", name: "GDD.md", category: "design", docType: "gdd" }))).toBe("design");
+    expect(resolvePurifiedDocBucket(mk({ path: "GAME_DESIGN.md", name: "GAME_DESIGN.md", category: "design", docType: "gdd" }))).toBe("design");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/design/gamestudio-product-plan.md", category: "design", docType: "gdd" }))).toBe("design");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/product/roadmap.md", category: "general", docType: "reference" }))).toBe("design");
+
+    // ⑥ Historical / Superseded / Archived
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/superpowers/specs/old.md", sourceGroup: "superpowers" }))).toBe("historical");
+    expect(resolvePurifiedDocBucket(mk({ path: "docs/archive/old-gdd.md", category: "design" }))).toBe("historical");
+    expect(resolvePurifiedDocBucket(mk({ path: "DESIGN.md", name: "DESIGN.md", category: "art", docStatus: "superseded" }))).toBe("historical");
+
+    // Bucket filter persistence & pure filtering
+    window.localStorage.clear();
+    writePersistedDocsBucketFilter("proj-art", "art");
+    expect(readPersistedDocsBucketFilter("proj-art")).toBe("art");
+    expect(readPersistedDocsBucketFilter("proj-other")).toBe("active");
+    writePersistedDocsBucketFilter("proj-art", "active");
+    expect(readPersistedDocsBucketFilter("proj-art")).toBe("active");
+
+    const artOnly = filterAndSortPurifiedDocs(SAMPLE_ITEMS, {
+      bucketFilter: "art",
+      sortBy: "recommended",
+      query: "",
+    });
+    expect(artOnly.map((i) => i.path)).toEqual(["docs/art/hero-preview.png"]);
+  });
 });
 
 describe("2. Wiki Naming Consistency & Design Token Hygiene", () => {
@@ -463,7 +531,7 @@ describe("3. Wiki Interactive Component Experience", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("renders Wiki heading, partitions canonical vs historical, supports composable filters + clear, and shows superseded warning with jump link", async () => {
+  it("renders purified semantic groups, partitions canonical vs historical, supports single bucket dropdown + sort cycle, and shows superseded warning with jump link", async () => {
     mockWikiApi();
 
     const user = userEvent.setup();
@@ -478,7 +546,11 @@ describe("3. Wiki Interactive Component Experience", () => {
 
     const view = await screen.findByTestId("project-knowledge-base-view");
     const col2 = await screen.findByTestId("col2-docs-panel");
-    expect(within(col2).getByText("项目 Wiki")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-group-standards")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-group-architecture")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-group-art")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-group-design")).toBeInTheDocument();
 
     // 默认自动选中现行 canonical 文档，且自动剥离 frontmatter 文本
     await waitFor(() => {
@@ -491,10 +563,9 @@ describe("3. Wiki Interactive Component Experience", () => {
     );
 
     // 存在现行与历史隔离分区（历史默认折叠，展开后可见）
-    expect(within(col2).getByTestId("col2-docs-group-wiki")).toBeInTheDocument();
     expect(
       within(col2).getByTestId("col2-docs-wiki-historical-toggle"),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("aria-expanded", "false");
     await user.click(within(col2).getByTestId("col2-docs-wiki-historical-toggle"));
 
     // 点击历史已替代文档 -> 展示醒目历史隔离警示横幅，并可跳转现行替代文档
@@ -510,27 +581,40 @@ describe("3. Wiki Interactive Component Experience", () => {
       );
     });
 
-    // 展开高阶筛选：组合来源筛选 -> 仅保留匹配项 -> 一键清空
+    // 单一下拉筛选：切换到「美术与视觉风格」仅保留 art 文档
     await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    await user.click(await screen.findByTestId("wiki-source-superpowers"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(2);
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-art"));
+    await waitFor(() => {
+      const visible = within(col2).getAllByTestId("col2-docs-wiki-item");
+      expect(visible).toHaveLength(1);
+      expect(visible[0]).toHaveAttribute("data-path", "docs/art/hero-preview.png");
+    });
 
-    const clearBtn = screen.getByTestId("wiki-popover-clear-filters");
-    await user.click(clearBtn);
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
+    // 切换到「全部含历史」自动展开历史分组，显示全部非账本 Wiki 文档
+    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-all"));
+    await waitFor(() => {
+      expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
+        SAMPLE_ITEMS.length - 1,
+      );
+      expect(within(col2).getByTestId("col2-docs-wiki-historical-toggle")).toHaveAttribute(
+        "aria-expanded",
+        "true",
+      );
+    });
 
-    // 仅看现行开关隐藏历史分区
-    await user.click(screen.getByTestId("kb-canonical-only-toggle"));
-    expect(
-      within(col2).queryByTestId("col2-docs-wiki-historical-toggle"),
-    ).not.toBeInTheDocument();
+    // 排序循环恢复推荐排序：推荐排序 -> 最近更新 -> 标题 A-Z -> 推荐排序
+    const sortToggle = within(col2).getByTestId("col2-docs-sort-toggle");
+    expect(sortToggle).toHaveTextContent("推荐排序");
+    await user.click(sortToggle);
+    expect(sortToggle).toHaveTextContent("最近更新");
+    await user.click(sortToggle);
+    expect(sortToggle).toHaveTextContent("标题 A-Z");
+    await user.click(sortToggle);
+    expect(sortToggle).toHaveTextContent("推荐排序");
   });
 
-  it("preserves selected category tag filter when clicking any document item below (producer repro regression)", async () => {
+  it("preserves selected bucket filter when clicking any document item below (producer repro regression)", async () => {
     mockWikiApi();
     const user = userEvent.setup();
 
@@ -548,167 +632,43 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
-    await user.click(within(col2).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
 
-    // 1. 打开筛选浮层并选中「策划」分类
+    // 1. 切换单一下拉筛选到「玩法与策划」
     await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    const designTab = await screen.findByTestId("kb-filter-design");
-    await user.click(designTab);
-    expect(designTab).toHaveAttribute("data-active", "true");
-    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
-      "data-active",
-      "false",
-    );
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(2);
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-design"));
+    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("玩法与策划");
+    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
 
-    // 2. 点击下方任一文档项（此前 Bug 会在此刻跳回「全部」）
-    await user.click(within(col2).getByText("Phase 1 旧版架构规划"));
-
-    // 3. 断言详情正确打开，且「策划」标签筛选与过滤列表均保持不变
-    await waitFor(() => {
-      expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
-        "已替代内容。",
-      );
-    });
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
-      "data-active",
-      "false",
-    );
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(2);
-
-    // 4. 再点击同筛选下的另一篇文档，依然保持
+    // 2. 点击该文档项 -> 筛选保持「玩法与策划」
     await user.click(within(col2).getByText("GameStudio 产品方案 v2"));
     await waitFor(() => {
       expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
         "这是现行产品约束正文。",
       );
     });
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(2);
-  });
-
-  it("preserves combined category, status, source, kind, search, and sort filters across doc clicks, ledger shortcuts, and data refresh", async () => {
-    mockWikiApi();
-    const user = userEvent.setup();
-
-    const { rerender } = render(
-      <ReactiveStudioHarness dispatchVersionByProject={{ "proj-1": 1 }}>
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
-          <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
-        </div>
-      </ReactiveStudioHarness>,
-    );
-
-    const view = await screen.findByTestId("project-knowledge-base-view");
-    const col2 = await screen.findByTestId("col2-docs-panel");
-    await waitFor(() => {
-      expect(within(col2).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
-    });
-    await user.click(within(col2).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
-
-    // 组合多维筛选：技术 + 草案 + 项目文档 + Markdown + 搜索关键词 + 排序
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    await user.click(await screen.findByTestId("kb-filter-tech"));
-    await user.click(screen.getByTestId("wiki-status-draft"));
-    await user.click(screen.getByTestId("wiki-source-docs"));
-    await user.click(screen.getByTestId("wiki-kind-markdown"));
-    await user.click(screen.getByTestId("wiki-sort-title_asc"));
-    await user.type(within(col2).getByTestId("col2-search-input"), "同步");
-
+    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("玩法与策划");
     expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
 
-    // 点击文档项
-    await user.click(within(col2).getAllByTestId("col2-docs-wiki-item")[0]!);
-    await waitFor(() => {
-      expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
-        "实时同步草案正文。",
-      );
-    });
-
-    // 触发手动刷新 + dispatchVersion 变更驱动数据重取
-    await user.click(within(view).getByTestId("wiki-governance-menu-trigger"));
-    await user.click(await screen.findByText("刷新目录"));
-    rerender(
-      <ReactiveStudioHarness dispatchVersionByProject={{ "proj-1": 2 }}>
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
-          <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
-        </div>
-      </ReactiveStudioHarness>,
-    );
-
+    // 3. 在「玩法与策划」筛选下账本分组被隐藏；切至「核心三账本」点击硬约束 -> 正文切至硬约束、显示受保护轻提示且筛选仍保持
+    expect(within(col2).queryByTestId("col2-docs-ledger-CONSTRAINTS.md")).toBeNull();
     await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    await waitFor(() => {
-      expect(screen.getByTestId("kb-filter-tech")).toHaveAttribute(
-        "data-active",
-        "true",
-      );
-    });
-    expect(screen.getByTestId("wiki-status-draft")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-source-docs")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-kind-markdown")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-sort-title_asc")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(col2).getByTestId("col2-search-input")).toHaveValue("同步");
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
-
-    // 点击核心三账本快捷按钮查看硬约束：详情打开硬约束，但筛选条件仍不被重置
-    await user.click(within(col2).getByTestId("col2-docs-ledger-CONSTRAINTS.md"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-ledgers"));
+    await user.click(await within(col2).findByTestId("col2-docs-ledger-CONSTRAINTS.md"));
     await waitFor(() => {
       expect(within(view).getByTestId("kb-doc-viewer")).toHaveTextContent(
         "硬约束正文内容。",
       );
     });
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-tech")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(col2).getByTestId("col2-search-input")).toHaveValue("同步");
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
+    expect(within(view).getByTestId("kb-ledger-protected-hint")).toBeInTheDocument();
+    expect(within(col2).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("核心三账本");
   });
 
-  it("persists all Wiki filter dimensions across unmount/remount (navigate away & return) and isolates per project", async () => {
+  it("persists purified bucket filter, search query, and sort across unmount/remount and isolates per project", async () => {
     mockWikiApi();
     const user = userEvent.setup();
 
     const first = render(
-      <ReactiveStudioHarness>
+      <ReactiveStudioHarness dispatchVersionByProject={{ "proj-1": 1 }}>
         <div className="flex">
           <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
           <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
@@ -720,25 +680,20 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2First).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
-    await user.click(within(col2First).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2First).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
 
     await user.click(within(col2First).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    await user.click(await screen.findByTestId("kb-filter-tech"));
-    await user.click(screen.getByTestId("wiki-status-draft"));
-    await user.click(screen.getByTestId("wiki-sort-updated_desc"));
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-architecture"));
+    await user.click(within(col2First).getByTestId("col2-docs-sort-toggle"));
     await user.type(within(col2First).getByTestId("col2-search-input"), "草案");
     expect(within(col2First).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
+    expect(within(col2First).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
+    expect(within(col2First).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("最近更新");
 
-    // 模拟切走（卸载组件）再切回（重新挂载）
+    // 模拟切走（卸载）再切回（重新挂载）
     first.unmount();
 
     const second = render(
-      <ReactiveStudioHarness>
+      <ReactiveStudioHarness dispatchVersionByProject={{ "proj-1": 2 }}>
         <div className="flex">
           <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
           <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
@@ -750,19 +705,11 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2Second).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
     });
-    await user.click(within(col2Second).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-tech")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-sort-updated_desc")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
+    expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
+    expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("最近更新");
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("草案");
 
-    // 切到另一项目 proj-2 不应串联 proj-1 的筛选
+    // 切到 proj-2 不串联 proj-1 状态
     second.rerender(
       <ReactiveStudioHarness>
         <div className="flex">
@@ -772,14 +719,12 @@ describe("3. Wiki Interactive Component Experience", () => {
       </ReactiveStudioHarness>,
     );
     await waitFor(() => {
-      expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
-        "data-active",
-        "true",
-      );
+      expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("全部现行");
     });
+    expect(within(col2Second).getByTestId("col2-docs-sort-toggle")).toHaveTextContent("推荐排序");
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("");
 
-    // 切回 proj-1 仍恢复 proj-1 的筛选
+    // 切回 proj-1 完整恢复
     second.rerender(
       <ReactiveStudioHarness>
         <div className="flex">
@@ -788,60 +733,14 @@ describe("3. Wiki Interactive Component Experience", () => {
         </div>
       </ReactiveStudioHarness>,
     );
-    if (!screen.queryByTestId("wiki-filter-popover")) {
-      await user.click(within(col2Second).getByTestId("col2-docs-filter-toggle"));
-      await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    }
     await waitFor(() => {
-      expect(screen.getByTestId("kb-filter-tech")).toHaveAttribute(
-        "data-active",
-        "true",
-      );
+      expect(within(col2Second).getByTestId("col2-docs-filter-toggle")).toHaveTextContent("架构设计");
     });
     expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("草案");
-
-    // 只有用户显式点击「清空筛选」才会重置并持久化
-    await user.click(screen.getByTestId("wiki-popover-clear-filters"));
-    expect(await screen.findByTestId("kb-filter-all")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(col2Second).getByTestId("col2-search-input")).toHaveValue("");
-    await user.click(within(col2Second).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2Second).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
-
     second.unmount();
-
-    // 清空后再次挂载保持已清空状态
-    render(
-      <ReactiveStudioHarness>
-        <div className="flex">
-          <DocsCol2Panel projectId="proj-1" project={null} onCollapse={vi.fn()} />
-          <ProjectKnowledgeBaseView projectId="proj-1" projectName="GameStudio" />
-        </div>
-      </ReactiveStudioHarness>,
-    );
-    const col2Third = await screen.findByTestId("col2-docs-panel");
-    await waitFor(() => {
-      expect(within(col2Third).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
-    });
-    await user.click(within(col2Third).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2Third).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
-    await user.click(within(col2Third).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-all")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
   });
 
-  it("supports single active-chip removal, explicit '全部' category reset without wiping other dimensions, and outside-filter badge on superseded jump", async () => {
+  it("shows outside-filter badge on superseded jump and keeps meta line free of standalone dot separators", async () => {
     mockWikiApi();
     const user = userEvent.setup();
 
@@ -859,20 +758,14 @@ describe("3. Wiki Interactive Component Experience", () => {
     await waitFor(() => {
       expect(within(col2).getAllByTestId("col2-docs-wiki-item").length).toBeGreaterThan(0);
     });
-    await user.click(within(col2).getByTestId("col2-docs-wiki-historical-toggle"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
 
-    // 1. 同时激活分类「策划」与状态「全部历史」
     await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    await user.click(await screen.findByTestId("kb-filter-design"));
-    await user.click(screen.getByTestId("wiki-status-historical"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
+    await user.click(await screen.findByTestId("col2-docs-filter-opt-all"));
+    await user.type(within(col2).getByTestId("col2-search-input"), "旧版架构");
+    await waitFor(() => {
+      expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(1);
+    });
 
-    // 2. 点击该历史文档的「查看现行文档」跳转 -> 正文切换到现行文档且出现当前筛选外文档提示，但筛选条件仍全部保持
     await user.click(within(col2).getAllByTestId("col2-docs-wiki-item")[0]!);
     const jumpBtn = await within(view).findByTestId("wiki-jump-superseded-by");
     await user.click(jumpBtn);
@@ -882,41 +775,7 @@ describe("3. Wiki Interactive Component Experience", () => {
         "这是现行产品约束正文。",
       );
     });
-    expect(
-      within(view).getByTestId("wiki-outside-filter-badge"),
-    ).toBeInTheDocument();
-    await user.click(within(col2).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-open-wiki-popover"));
-    expect(await screen.findByTestId("kb-filter-design")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-status-historical")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-
-    // 3. 显式点「全部」仅重置分类，不误伤状态筛选
-    await user.click(screen.getByTestId("kb-filter-all"));
-    expect(screen.getByTestId("kb-filter-all")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(screen.getByTestId("wiki-status-historical")).toHaveAttribute(
-      "data-active",
-      "true",
-    );
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(2);
-
-    // 4. 在筛选浮层中将「状态」重置回「全部」
-    await user.click(screen.getByTestId("wiki-status-all"));
-    expect(within(col2).getAllByTestId("col2-docs-wiki-item")).toHaveLength(
-      // 1 ledger item (CONSTRAINTS.md) renders under 核心三账本 rather than 项目 Wiki
-      SAMPLE_ITEMS.length - 1,
-    );
-    expect(
-      within(view).queryByTestId("wiki-active-filters-bar"),
-    ).not.toBeInTheDocument();
+    expect(within(view).getByTestId("wiki-outside-filter-badge")).toBeInTheDocument();
 
     // 元数据行不包含独立孤立中点分隔符（避免移动端折行悬空 ·）
     const metaLine = within(view).getByTestId("wiki-doc-meta-line");

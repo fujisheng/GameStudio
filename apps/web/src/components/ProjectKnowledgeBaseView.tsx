@@ -21,7 +21,6 @@ import {
   type KnowledgeDocType,
   type KnowledgeExclusionReason,
   type KnowledgeFileKind,
-  type KnowledgeSortBy,
   type ProjectKnowledgeItem,
   type ProjectKnowledgeListing,
   type ReportAnnotation,
@@ -55,18 +54,19 @@ import { StudioSelect } from "./ui/StudioSelect";
 import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
+import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
-import { WikiFilterPopover } from "./WikiFilterPopover";
 import { RightDockUtilityCluster } from "./right-dock";
 import { Col2RestoreTrigger } from "./v3/shell/Col2DomainHost";
 import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import {
   bumpDocsDataVersion,
-  resetDocsWikiFilters,
+  resetDocsFilters,
+  setDocsBucketFilter,
+  setDocsSearchQuery,
+  setDocsSort,
   syncDocsWikiActivePathFromCol3,
-  toggleDocsWikiCanonicalOnly,
-  updateDocsWikiFilter,
   useDocsCol2State,
   useIsDocsCol2Mounted,
 } from "../lib/v3/docs-col2-store";
@@ -87,21 +87,24 @@ import {
   type CoalescedRefresher,
 } from "../lib/stable-refresh";
 import {
-  countActiveWikiFilters,
+  DOCS_BUCKET_FILTER_OPTIONS,
+  DOCS_SORT_CYCLE_ORDER,
+  DOCS_SORT_LABELS,
   estimateReadingMinutes,
-  filterAndSortWikiItems,
+  filterAndSortPurifiedDocs,
   hasActiveWikiFilters,
+  isGeneralReferenceFallback,
   isHistoricalWikiDoc,
-  partitionWikiItems,
   pickPreferredWikiDoc,
+  PURIFIED_ACTIVE_BUCKET_ORDER,
+  PURIFIED_DOC_BUCKET_META,
   readPersistedWikiActivePath,
+  resolvePurifiedDocBucket,
   resolveWikiDocStatus,
-  resolveWikiDocType,
   stripMarkdownFrontmatter,
   writePersistedWikiActivePath,
-  type WikiDocTypeFilter,
-  type WikiFilterState,
-  type WikiStatusFilter,
+  type DocsBucketFilter,
+  type PurifiedDocBucket,
 } from "../lib/wiki-filters";
 import {
   AudioMediaCard,
@@ -198,41 +201,6 @@ const DOC_STATUS_META: Readonly<
   },
 };
 
-const SORT_OPTIONS: ReadonlyArray<{ key: KnowledgeSortBy; label: string }> = [
-  { key: "recommended", label: "推荐（现行优先）" },
-  { key: "updated_desc", label: "最近更新" },
-  { key: "updated_asc", label: "最早更新" },
-  { key: "title_asc", label: "标题 A-Z" },
-  { key: "path_asc", label: "路径 A-Z" },
-];
-
-const SORT_SHORT_LABELS: Readonly<Record<KnowledgeSortBy, string>> = {
-  recommended: "推荐 ↓",
-  updated_desc: "最近更新 ↓",
-  updated_asc: "最早更新 ↑",
-  title_asc: "标题 A-Z",
-  path_asc: "路径 A-Z",
-};
-
-const CATEGORY_FILTER_SUMMARY: Readonly<Record<KnowledgeCategory | "all", string>> = {
-  all: "全部分类",
-  design: "策划",
-  tech: "技术",
-  art: "美术",
-  qa: "验收",
-  general: "规范",
-};
-
-const DOC_TYPE_SHORT_LABELS: Readonly<Record<WikiDocTypeFilter, string>> = {
-  all: "全部类型",
-  gdd: "策划案",
-  decision: "核心决策",
-  architecture: "架构规范",
-  design_system: "设计系统",
-  baseline: "长期基线",
-  reference: "核心参考",
-};
-
 function normalizeHeadingCompare(text: string): string {
   return text
     .replace(/[`*_~[\]()（）【】:：·—–\-_/.,，。!！?？\s]+/g, "")
@@ -304,14 +272,6 @@ function renderKindIcon(
     return <StudioIcon name="file-code" size={size} tone="muted" />;
   }
   return <StudioIcon name="file-text" size={size} tone="muted" />;
-}
-
-function renderLedgerIcon(icon: "constraints" | "map" | "digest") {
-  if (icon === "constraints") {
-    return <StudioIcon name="shield-check" size="xs" />;
-  }
-  if (icon === "map") return <StudioIcon name="map" size="xs" />;
-  return <StudioIcon name="activity" size="xs" />;
 }
 
 export function ProjectKnowledgeBaseView({
@@ -404,11 +364,14 @@ export function ProjectKnowledgeBaseView({
   const docsCol2Mounted = useIsDocsCol2Mounted();
   const isLgDesktop = useIsLgDesktop();
   const filters = docsState.wikiFilters;
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const bucketFilter: DocsBucketFilter = docsState.docsBucketFilter;
+  const [mobileBucketMenuOpen, setMobileBucketMenuOpen] = useState(false);
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [ledgersExpanded, setLedgersExpanded] = useState(true);
-  const [activeSectionExpanded, setActiveSectionExpanded] = useState(true);
+  const [collapsedBuckets, setCollapsedBuckets] = useState<
+    Partial<Record<PurifiedDocBucket, boolean>>
+  >({});
   const [historicalExpanded, setHistoricalExpanded] = useState(false);
   const [editingDoc, setEditingDoc] = useState(false);
   const [editDraft, setEditDraft] = useState("");
@@ -524,17 +487,9 @@ export function ProjectKnowledgeBaseView({
     void loadAnnotationCounts();
   }, [loadAnnotationCounts, dispatchVersion]);
 
-  const updateFilter = useCallback(
-    <K extends keyof WikiFilterState>(key: K, value: WikiFilterState[K]) => {
-      pendingFilterAutoPickRef.current = true;
-      updateDocsWikiFilter(projectId, key, value);
-    },
-    [projectId],
-  );
-
   const resetFilters = useCallback(() => {
     pendingFilterAutoPickRef.current = true;
-    resetDocsWikiFilters(projectId);
+    resetDocsFilters(projectId);
   }, [projectId]);
 
   const loadedKnowledgeProjectRef = useRef<string | null>(
@@ -736,84 +691,158 @@ export function ProjectKnowledgeBaseView({
     [listingProjectId, projectId, listing],
   );
 
-  const resolvedCoreLedgers = useMemo(
-    () =>
-      CORE_LEDGERS.map((ledger) => {
-        const matched = items.find(
-          (i) =>
-            i.isLedger &&
-            i.path.toLowerCase().endsWith(`/${ledger.fileName.toLowerCase()}`),
-        );
-        return {
-          ...ledger,
-          docPath: matched?.path ?? ledger.docPath,
-        };
-      }),
-    [items],
-  );
-
-  const filteredItems = useMemo(
-    () => filterAndSortWikiItems(items, filters),
-    [items, filters],
-  );
-
-  // Mobile Wiki pins canonical ledgers in kb-ledgers-strip above the list; hide duplicates
-  // unless the user explicitly filters by ledger source or enters a search query.
-  const listFilteredItems = useMemo(
-    () =>
-      filters.source !== "ledger" && filters.query.trim() === ""
-        ? filteredItems.filter((item) => !item.isLedger)
-        : filteredItems,
-    [filteredItems, filters.source, filters.query],
-  );
-
-  const { active: activeDocs, historical: historicalDocs } = useMemo(
-    () => partitionWikiItems(listFilteredItems),
-    [listFilteredItems],
-  );
-
-  const docTypeCounts = useMemo<Record<WikiDocTypeFilter, number>>(() => {
-    const next: Record<WikiDocTypeFilter, number> = {
-      all: items.length,
-      gdd: 0,
-      decision: 0,
-      architecture: 0,
-      design_system: 0,
-      baseline: 0,
-      reference: 0,
-    };
-    for (const item of items) {
-      const dt = resolveWikiDocType(item);
-      if (dt && dt in next) {
-        next[dt as WikiDocTypeFilter] += 1;
-      }
-    }
-    return next;
+  const resolvedCoreLedgers = useMemo(() => {
+    const matchedPaths = new Set<string>();
+    const core = CORE_LEDGERS.map((ledger) => {
+      const matched = items.find(
+        (i) =>
+          resolvePurifiedDocBucket(i) === "ledgers" &&
+          i.path.toLowerCase().endsWith(`/${ledger.fileName.toLowerCase()}`),
+      );
+      if (matched) matchedPaths.add(matched.path);
+      return {
+        ...ledger,
+        docPath: matched?.path ?? ledger.docPath,
+        item: matched ?? null,
+      };
+    });
+    const extras = items
+      .filter(
+        (i) =>
+          resolvePurifiedDocBucket(i) === "ledgers" &&
+          !matchedPaths.has(i.path),
+      )
+      .map((i) => ({
+        label: i.title || i.name,
+        fileName: i.name,
+        docPath: i.path,
+        icon: "constraints" as const,
+        item: i,
+      }));
+    return [...core, ...extras];
   }, [items]);
 
-  const statusOptionCounts = useMemo(() => {
-    const lifecycle = listing?.lifecycleCounts;
-    if (lifecycle) {
-      return {
-        all: items.length,
-        active: lifecycle.canonical + lifecycle.draft,
-        canonical: lifecycle.canonical,
-        draft: lifecycle.draft,
-        superseded: lifecycle.superseded,
-        archived: lifecycle.archived,
-        historical: lifecycle.superseded + lifecycle.archived,
-      } satisfies Record<WikiStatusFilter, number>;
+  const queryText = docsState.searchQuery.trim().toLowerCase();
+
+  const visibleMobileLedgers = useMemo(() => {
+    if (!queryText) return resolvedCoreLedgers;
+    return resolvedCoreLedgers.filter((ledger) => {
+      const hay = [
+        ledger.label,
+        ledger.fileName,
+        ledger.docPath,
+        ledger.item?.title ?? "",
+        ledger.item?.excerpt ?? "",
+      ]
+        .join("\n")
+        .toLowerCase();
+      return hay.includes(queryText);
+    });
+  }, [queryText, resolvedCoreLedgers]);
+
+  const queryFilteredAllItems = useMemo(
+    () =>
+      filterAndSortPurifiedDocs(items, {
+        bucketFilter: "all",
+        sortBy: docsState.docsSort,
+        query: docsState.searchQuery,
+        legacyFilters: filters,
+      }),
+    [items, docsState.docsSort, docsState.searchQuery, filters],
+  );
+
+  const mobileBucketFilterCounts = useMemo<Record<DocsBucketFilter, number>>(() => {
+    const next: Record<DocsBucketFilter, number> = {
+      active: 0,
+      ledgers: 0,
+      standards: 0,
+      architecture: 0,
+      art: 0,
+      design: 0,
+      all: queryFilteredAllItems.length,
+    };
+    for (const item of queryFilteredAllItems) {
+      const bucket = resolvePurifiedDocBucket(item);
+      if (bucket === "historical") continue;
+      next.active += 1;
+      next[bucket] += 1;
     }
-    return null;
-  }, [listing?.lifecycleCounts, items.length]);
+    return next;
+  }, [queryFilteredAllItems]);
 
-  const activeFilterCount = countActiveWikiFilters(filters);
-  const filtersActive = hasActiveWikiFilters(filters);
+  const filteredItems = useMemo(
+    () =>
+      filterAndSortPurifiedDocs(items, {
+        bucketFilter,
+        sortBy: docsState.docsSort,
+        query: docsState.searchQuery,
+        legacyFilters: filters,
+      }),
+    [items, bucketFilter, docsState.docsSort, docsState.searchQuery, filters],
+  );
 
-  const handleToggleCanonicalOnly = () => {
-    pendingFilterAutoPickRef.current = true;
-    toggleDocsWikiCanonicalOnly(projectId);
-  };
+  // Mobile Wiki pins canonical ledgers in kb-ledgers-strip above the list; never duplicate them below.
+  const listFilteredItems = useMemo(
+    () =>
+      filteredItems.filter(
+        (item) => resolvePurifiedDocBucket(item) !== "ledgers",
+      ),
+    [filteredItems],
+  );
+
+  const mobileGroupedDocs = useMemo(() => {
+    const groups: Record<
+      Exclude<PurifiedDocBucket, "ledgers">,
+      ProjectKnowledgeItem[]
+    > = {
+      standards: [],
+      architecture: [],
+      art: [],
+      design: [],
+      historical: [],
+    };
+    for (const item of listFilteredItems) {
+      const bucket = resolvePurifiedDocBucket(item);
+      if (bucket === "ledgers") continue;
+      groups[bucket].push(item);
+    }
+    return groups;
+  }, [listFilteredItems]);
+
+  const mobileActiveBucketsToRender = useMemo(() => {
+    if (bucketFilter === "ledgers") return [] as const;
+    if (bucketFilter === "active" || bucketFilter === "all") {
+      return PURIFIED_ACTIVE_BUCKET_ORDER.filter(
+        (key) => mobileGroupedDocs[key].length > 0,
+      );
+    }
+    return [bucketFilter] as ReadonlyArray<
+      (typeof PURIFIED_ACTIVE_BUCKET_ORDER)[number]
+    >;
+  }, [bucketFilter, mobileGroupedDocs]);
+
+  const historicalDocs = mobileGroupedDocs.historical;
+  const showMobileLedgersStrip =
+    items.length > 0 &&
+    (bucketFilter === "active" ||
+      bucketFilter === "all" ||
+      bucketFilter === "ledgers") &&
+    (!queryText || visibleMobileLedgers.length > 0);
+  const showMobileHistoricalGroup =
+    historicalDocs.length > 0 &&
+    (bucketFilter === "active" || bucketFilter === "all");
+
+  const filtersActive =
+    bucketFilter !== "active" ||
+    docsState.docsSort !== "recommended" ||
+    Boolean(queryText) ||
+    hasActiveWikiFilters({
+      ...filters,
+      sortBy: docsState.docsSort,
+      query: docsState.searchQuery,
+    });
+
+  const excludedCount = listing?.governance?.excludedCount ?? 0;
 
   const handleRefreshLedgers = async () => {
     setRefreshingLedgers(true);
@@ -1350,15 +1379,6 @@ export function ProjectKnowledgeBaseView({
     }
   };
 
-  const counts = listing?.counts ?? {
-    all: 0,
-    design: 0,
-    tech: 0,
-    art: 0,
-    qa: 0,
-    general: 0,
-  };
-
   const previewTargetDir =
     newCategory === "general" ? "docs" : `docs/${newCategory}`;
   const previewFileName = newFileName.trim()
@@ -1408,7 +1428,11 @@ export function ProjectKnowledgeBaseView({
         </div>
         <div className="flex w-full items-center justify-between gap-2 text-[11px] gs-text-muted pl-[22px] min-w-0">
           <span className="min-w-0 flex-1 inline-flex items-center gap-1 overflow-hidden">
-            <span className="shrink-0">{CATEGORY_SHORT_MAP[item.category]}</span>
+            <span className="shrink-0">
+              {isGeneralReferenceFallback(item)
+                ? "通用参考"
+                : CATEGORY_SHORT_MAP[item.category]}
+            </span>
             {status !== "canonical" && (
               <>
                 <span aria-hidden="true" className="opacity-45 shrink-0">·</span>
@@ -1645,42 +1669,38 @@ export function ProjectKnowledgeBaseView({
   const canDeleteActiveDoc = Boolean(activeItem && !createOpen);
   const showHistoricalSection =
     historicalExpanded ||
-    Boolean(filters.query.trim()) ||
-    filters.status === "historical" ||
-    filters.status === "superseded" ||
-    filters.status === "archived" ||
-    filters.source === "superpowers" ||
-    Boolean(activeItem && isHistoricalWikiDoc(activeItem));
+    bucketFilter === "all" ||
+    Boolean(queryText) ||
+    Boolean(activeItem && resolvePurifiedDocBucket(activeItem) === "historical");
 
-  const wikiFilterTriggerSummary = useMemo(() => {
-    const parts: string[] = [];
-    if (filters.category !== "all") {
-      parts.push(CATEGORY_FILTER_SUMMARY[filters.category]);
-    }
-    const effectiveDocType = filters.docType ?? "all";
-    if (effectiveDocType !== "all") {
-      parts.push(DOC_TYPE_SHORT_LABELS[effectiveDocType]);
-    }
-    if (filters.status === "active" || filters.status === "canonical") {
-      parts.push("仅现行");
-    } else if (filters.status !== "all") {
-      parts.push(
-        filters.status === "draft"
-          ? "草案"
-          : filters.status === "superseded"
-            ? "已替代"
-            : filters.status === "archived"
-              ? "已归档"
-              : "历史",
-      );
-    }
-    return parts.length > 0 ? parts.join(" · ") : "全部分类";
-  }, [filters.category, filters.docType, filters.status]);
+  const currentBucketOption =
+    DOCS_BUCKET_FILTER_OPTIONS.find((opt) => opt.key === bucketFilter) ??
+    DOCS_BUCKET_FILTER_OPTIONS[0]!;
+
+  const mobileBucketMenuItems = useMemo<MenuItem[]>(
+    () =>
+      DOCS_BUCKET_FILTER_OPTIONS.map((opt) => ({
+        id: `mobile-bucket-${opt.key}`,
+        label: opt.label,
+        icon: bucketFilter === opt.key ? "check" : opt.icon,
+        shortcut: listing
+          ? String(mobileBucketFilterCounts[opt.key] ?? 0)
+          : undefined,
+        dividerBefore: opt.dividerBefore,
+        testId: `mobile-wiki-filter-opt-${opt.key}`,
+        onSelect: () => {
+          pendingFilterAutoPickRef.current = true;
+          setDocsBucketFilter(projectId, opt.key);
+        },
+      })),
+    [bucketFilter, listing, mobileBucketFilterCounts, projectId],
+  );
 
   const handleCycleWikiSort = () => {
-    const idx = SORT_OPTIONS.findIndex((o) => o.key === filters.sortBy);
-    const next = SORT_OPTIONS[(idx + 1) % SORT_OPTIONS.length];
-    updateFilter("sortBy", next.key);
+    const idx = DOCS_SORT_CYCLE_ORDER.indexOf(docsState.docsSort);
+    const next =
+      DOCS_SORT_CYCLE_ORDER[(idx + 1) % DOCS_SORT_CYCLE_ORDER.length]!;
+    setDocsSort(projectId, next);
   };
 
   const handleMarkdownKnowledgeDocLink = useCallback(
@@ -1741,6 +1761,13 @@ export function ProjectKnowledgeBaseView({
           onSelect: () => handleCopyRawContent(fileContent ?? ""),
         });
       }
+      menuItems.push({
+        id: "download-doc",
+        label: "下载文档",
+        icon: "download",
+        testId: "kb-download-doc-btn",
+        onSelect: handleDownloadActiveDoc,
+      });
       if (activeItem.producedByJobId) {
         menuItems.push({
           id: "open-report",
@@ -1838,6 +1865,7 @@ export function ProjectKnowledgeBaseView({
     createOpen,
     docsCol2Mounted,
     fileContent,
+    handleDownloadActiveDoc,
     handleOpenTaskReportInRightDock,
     listing?.governance,
     loadKnowledge,
@@ -1917,28 +1945,12 @@ export function ProjectKnowledgeBaseView({
             </>
           ) : (
             <>
-              {activeItem?.isLedger && !createOpen && (
-                <IconActionButton
-                  testId="kb-ledger-lock-btn"
-                  icon="lock"
-                  label="核心账本受保护，禁止删除"
-                  disabled
-                />
-              )}
               {isEditableActiveDoc && (
                 <IconActionButton
                   testId="kb-edit-doc-btn"
                   icon="edit"
                   label="编辑文档"
                   onClick={handleStartInlineEdit}
-                />
-              )}
-              {activeItem && !createOpen && (
-                <IconActionButton
-                  testId="kb-download-doc-btn"
-                  icon="download"
-                  label="下载文档"
-                  onClick={handleDownloadActiveDoc}
                 />
               )}
               {activeItem && !createOpen && (
@@ -1982,35 +1994,41 @@ export function ProjectKnowledgeBaseView({
                 items={wikiMoreMenuItems}
                 onClose={() => setGovernanceMenuOpen(false)}
               />
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon="plus"
-                testId="kb-new-doc-button"
-                onClick={() => {
-                  if (editDirtyRef.current) {
-                    setPendingDiscardAction(() => () => {
-                      handleExitInlineEdit();
-                      setCreateOpen(true);
-                      setMobilePane("reader");
-                    });
-                    return;
-                  }
-                  setEditingDoc(false);
-                  setCreateOpen((v) => {
-                    const next = !v;
-                    if (next) {
-                      setMobilePane("reader");
+              {!docsCol2Mounted && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leadingIcon="plus"
+                  testId="kb-new-doc-button"
+                  onClick={() => {
+                    if (editDirtyRef.current) {
+                      setPendingDiscardAction(() => () => {
+                        handleExitInlineEdit();
+                        setCreateOpen(true);
+                        setMobilePane("reader");
+                      });
+                      return;
                     }
-                    return next;
-                  });
-                }}
-              >
-                新建
-              </Button>
+                    setEditingDoc(false);
+                    setCreateOpen((v) => {
+                      const next = !v;
+                      if (next) {
+                        setMobilePane("reader");
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  新建
+                </Button>
+              )}
             </>
           )}
-          {hasRightDockUtilityCluster && <RightDockUtilityCluster showDivider />}
+          {hasRightDockUtilityCluster && (
+            <div className="hidden lg:inline-flex items-center">
+              <RightDockUtilityCluster showDivider />
+            </div>
+          )}
         </div>
       </header>
 
@@ -2026,38 +2044,7 @@ export function ProjectKnowledgeBaseView({
         }`}
       >
         <div className="gs-wiki-header gs-v2-rw-aside-header px-3 pt-2.5 pb-2 lg:px-3 lg:pt-3 lg:pb-2 flex flex-col gap-2 min-w-0">
-          {/* 移动端文档视图切换（任务报告 | 项目 Wiki） */}
-          <div
-            role="tablist"
-            aria-label="文档视图切换"
-            data-testid="mobile-docs-domain-switcher"
-            className="gs-mobile-docs-switcher flex items-center gap-1 rounded-[8px] p-0.5 lg:hidden"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              data-testid="mobile-docs-switch-reports"
-              data-active="false"
-              onClick={() => openProjectView?.(projectId, "reports", { navigationMode: "peer" })}
-              className="gs-mobile-docs-switcher-tab inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:text-[var(--foreground,var(--gs-text-strong))]"
-            >
-              <StudioIcon name="file-text" size="xs" aria-hidden />
-              <span>任务报告</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              data-testid="mobile-docs-switch-wiki"
-              data-active="true"
-              className="gs-mobile-docs-switcher-tab inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))] transition-colors"
-            >
-              <StudioIcon name="book-open" size="xs" aria-hidden />
-              <span>项目 Wiki</span>
-            </button>
-          </div>
-          {/* 单行搜索框 + 行内新建 / 刷新（与任务报告 1:1 对齐） */}
+          {/* 单行搜索框 + 行内新建 / 准入治理 / 刷新（纯净 Wiki，无任务报告切换 Tab） */}
           <div className="flex items-center gap-1.5 min-w-0">
             <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
               <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
@@ -2065,16 +2052,22 @@ export function ProjectKnowledgeBaseView({
                 ref={searchInputRef}
                 type="text"
                 data-testid="kb-search-input"
-                value={filters.query}
-                onChange={(e) => updateFilter("query", e.target.value)}
-                placeholder="搜索 Wiki 标题、路径或正文…"
+                value={docsState.searchQuery}
+                onChange={(e) => {
+                  pendingFilterAutoPickRef.current = true;
+                  setDocsSearchQuery(projectId, e.target.value);
+                }}
+                placeholder="搜索项目文档与规范…"
                 className="w-full bg-transparent pl-8 pr-7 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
               />
-              {filters.query ? (
+              {docsState.searchQuery ? (
                 <button
                   type="button"
                   aria-label="清空搜索词"
-                  onClick={() => updateFilter("query", "")}
+                  onClick={() => {
+                    pendingFilterAutoPickRef.current = true;
+                    setDocsSearchQuery(projectId, "");
+                  }}
                   className="gs-icon-btn absolute right-1.5 inline-flex h-[24px] w-[24px] items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   <StudioIcon name="close" size="xs" />
@@ -2099,36 +2092,29 @@ export function ProjectKnowledgeBaseView({
                 setMobilePane("reader");
               }}
             />
-            <IconActionButton
-              testId="kb-aside-refresh-btn"
-              size="sm"
-              icon="refresh"
-              label="刷新 Wiki"
-              loading={loadingList}
-              onClick={() => void loadKnowledge({ showLoading: true })}
-            />
+            {excludedCount > 0 && (
+              <IconActionButton
+                testId="kb-aside-governance-btn"
+                size="sm"
+                icon="shield-check"
+                dotTone="warning"
+                label={`准入治理 · ${excludedCount} 份已隔离过程产物`}
+                onClick={() => setGovernanceOpen(true)}
+              />
+            )}
           </div>
 
-          {/* 第 3 行：零边框纯文字筛选/排序行 */}
+          {/* 单一下拉筛选 + 排序循环（推荐排序 / 最近更新 / 标题 A-Z） */}
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <button
+            <FilterTrigger
               ref={filterTriggerRef}
-              type="button"
-              data-testid="wiki-filters-toggle"
-              aria-haspopup="dialog"
-              aria-expanded={filtersOpen}
-              data-active={filtersOpen || activeFilterCount > 0 ? "true" : "false"}
-              onClick={() => setFiltersOpen((v) => !v)}
-              className="gs-v3-quiet-filter-trigger min-w-0"
-            >
-              <span className="truncate">{wikiFilterTriggerSummary}</span>
-              {activeFilterCount > 0 && (
-                <span className="tabular-nums text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                  ({activeFilterCount})
-                </span>
-              )}
-              <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" />
-            </button>
+              label={currentBucketOption.label}
+              testId="wiki-filters-toggle"
+              open={mobileBucketMenuOpen}
+              active={bucketFilter !== "active"}
+              className="min-w-0 max-w-[180px]"
+              onClick={() => setMobileBucketMenuOpen((v) => !v)}
+            />
 
             <button
               type="button"
@@ -2137,7 +2123,16 @@ export function ProjectKnowledgeBaseView({
               onClick={handleCycleWikiSort}
               className="gs-v3-quiet-sort-btn shrink-0"
             >
-              {SORT_SHORT_LABELS[filters.sortBy]}
+              <span>{DOCS_SORT_LABELS[docsState.docsSort]}</span>
+              <StudioIcon
+                name={
+                  docsState.docsSort === "title_asc"
+                    ? "arrow-up-down"
+                    : "arrow-down"
+                }
+                size="xs"
+                aria-hidden
+              />
             </button>
           </div>
 
@@ -2148,7 +2143,6 @@ export function ProjectKnowledgeBaseView({
             >
               <span className="truncate tabular-nums">
                 命中 {filteredItems.length} / {items.length} 篇
-                {activeFilterCount > 0 ? ` · ${activeFilterCount} 项筛选` : ""}
               </span>
               <button
                 type="button"
@@ -2161,29 +2155,23 @@ export function ProjectKnowledgeBaseView({
             </div>
           )}
 
-          <WikiFilterPopover
-            open={filtersOpen}
+          <Menu
+            open={mobileBucketMenuOpen}
             anchorRef={filterTriggerRef}
-            onClose={() => setFiltersOpen(false)}
-            filters={filters}
-            onUpdateFilter={updateFilter}
-            onToggleCanonicalOnly={handleToggleCanonicalOnly}
-            onReset={resetFilters}
-            categoryCounts={counts}
-            docTypeCounts={docTypeCounts}
-            statusOptionCounts={statusOptionCounts}
-            sourceCounts={listing?.sourceCounts}
-            kindCounts={listing?.kindCounts}
-            filteredCount={filteredItems.length}
-            totalCount={items.length}
-            filtersActive={filtersActive}
+            ignoreOutsideRefs={[filterTriggerRef]}
+            align="start"
+            testId="mobile-wiki-bucket-filter-menu"
+            ariaLabel="筛选文档分类"
+            minWidth={204}
+            items={mobileBucketMenuItems}
+            onClose={() => setMobileBucketMenuOpen(false)}
           />
         </div>
 
-        {/* 文档分区列表 */}
+        {/* 文档语义分类列表 */}
         <div
           ref={listScrollRef}
-          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-4"
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-3.5"
         >
           {listError && (
             <ErrorState
@@ -2195,58 +2183,71 @@ export function ProjectKnowledgeBaseView({
             />
           )}
 
-          {/* 可折叠纯文本项目账本树组 */}
-          <section
-            data-testid="kb-ledgers-strip"
-            className="flex flex-col gap-0.5 min-w-0"
-          >
-            <div className="group flex items-center justify-between gap-1 px-1.5 py-0.5 min-w-0">
-              <button
-                type="button"
-                aria-expanded={ledgersExpanded}
-                onClick={() => setLedgersExpanded((v) => !v)}
-                className="inline-flex flex-1 min-w-0 items-center gap-1 border-0 bg-transparent p-0 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition"
-              >
-                <StudioIcon
-                  name={ledgersExpanded ? "chevron-down" : "chevron-right"}
-                  size="xs"
-                  className="shrink-0 opacity-75"
-                />
-                <span className="truncate">项目账本</span>
-              </button>
-              <button
-                type="button"
-                data-testid="kb-ledger-tree-refresh-btn"
-                aria-label="刷新三账本"
-                title="0-Token 刷新核心三账本"
-                disabled={refreshingLedgers}
-                onClick={() => void handleRefreshLedgers()}
-                className="border-0 bg-transparent p-0.5 rounded text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-40 transition"
-              >
-                <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
-              </button>
-            </div>
-            {ledgersExpanded && (
-              <div className="flex flex-col gap-0.5 min-w-0 pl-1">
-                {resolvedCoreLedgers.map((ledger) => {
-                  const isSelected =
-                    activeItem?.path === ledger.docPath && !createOpen;
-                  return (
-                    <button
-                      key={ledger.docPath}
-                      type="button"
-                      data-selected={isSelected ? "true" : "false"}
-                      onClick={() => handleSelectDoc(ledger.docPath)}
-                      className="gs-v3-ledger-tree-row min-w-0"
-                    >
-                      {renderLedgerIcon(ledger.icon)}
-                      <span className="truncate">{ledger.label}</span>
-                    </button>
-                  );
-                })}
+          {/* 1. 核心三账本（置顶，去重展示） */}
+          {showMobileLedgersStrip && (
+            <section
+              data-testid="kb-ledgers-strip"
+              className="flex flex-col gap-0.5 min-w-0"
+            >
+              <div className="group flex items-center justify-between gap-1 px-1.5 py-0.5 min-w-0">
+                <button
+                  type="button"
+                  aria-expanded={ledgersExpanded}
+                  onClick={() => setLedgersExpanded((v) => !v)}
+                  className="inline-flex flex-1 min-w-0 items-center gap-1 border-0 bg-transparent p-0 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition"
+                >
+                  <StudioIcon
+                    name={ledgersExpanded ? "chevron-down" : "chevron-right"}
+                    size="xs"
+                    className="shrink-0 opacity-75"
+                  />
+                  <span className="truncate">核心三账本</span>
+                  <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums opacity-80">
+                    {visibleMobileLedgers.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="kb-ledger-tree-refresh-btn"
+                  aria-label="刷新三账本"
+                  title="0-Token 刷新核心三账本"
+                  disabled={refreshingLedgers}
+                  onClick={() => void handleRefreshLedgers()}
+                  className="border-0 bg-transparent p-0.5 rounded text-[var(--faint-foreground,var(--gs-text-subtle))] opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-40 transition"
+                >
+                  <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
+                </button>
               </div>
-            )}
-          </section>
+              {ledgersExpanded && (
+                <div className="flex flex-col gap-0.5 min-w-0 pl-1">
+                  {visibleMobileLedgers.map((ledger) => {
+                    const isSelected =
+                      activeItem?.path === ledger.docPath && !createOpen;
+                    return (
+                      <button
+                        key={ledger.docPath}
+                        type="button"
+                        data-selected={isSelected ? "true" : "false"}
+                        onClick={() => handleSelectDoc(ledger.docPath)}
+                        title={`${ledger.label} · ${ledger.fileName}`}
+                        className="gs-v3-ledger-tree-row min-w-0"
+                      >
+                        <StudioIcon
+                          name="lock"
+                          size="xs"
+                          className="shrink-0 text-[var(--faint-foreground)]"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{ledger.fileName}</span>
+                        <span className="shrink-0 text-[11px] font-normal text-[var(--faint-foreground)]">
+                          {ledger.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           {loadingList && items.length === 0 ? (
             <div
@@ -2276,7 +2277,11 @@ export function ProjectKnowledgeBaseView({
                 </div>
               ))}
             </div>
-          ) : filteredItems.length === 0 || (filtersActive && listFilteredItems.length === 0) ? (
+          ) : !showMobileLedgersStrip &&
+            mobileActiveBucketsToRender.every(
+              (k) => mobileGroupedDocs[k].length === 0,
+            ) &&
+            !showMobileHistoricalGroup ? (
             <div data-testid="wiki-empty-state" className="px-2 py-6">
               <EmptyState
                 icon="folder-open"
@@ -2295,38 +2300,62 @@ export function ProjectKnowledgeBaseView({
             </div>
           ) : (
             <>
-              {activeDocs.length > 0 && (
-                <section
+              {mobileActiveBucketsToRender.length > 0 && (
+                <div
                   data-testid="wiki-section-active"
-                  className="flex flex-col gap-0.5 min-w-0"
+                  className="flex flex-col gap-3 min-w-0"
                 >
-                  <button
-                    type="button"
-                    aria-expanded={activeSectionExpanded}
-                    onClick={() => setActiveSectionExpanded((v) => !v)}
-                    className="flex w-full items-center justify-between gap-1 border-0 bg-transparent px-1.5 py-0.5 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition min-w-0"
-                  >
-                    <span className="inline-flex flex-1 min-w-0 items-center gap-1">
-                      <StudioIcon
-                        name={activeSectionExpanded ? "chevron-down" : "chevron-right"}
-                        size="xs"
-                        className="shrink-0 opacity-75"
-                      />
-                      <span className="truncate">现行基线与草案</span>
-                    </span>
-                    <span className="tabular-nums font-normal opacity-80">
-                      {activeDocs.length}
-                    </span>
-                  </button>
-                  {activeSectionExpanded && (
-                    <div className="gs-wiki-doc-list pl-1">
-                      {activeDocs.map((item) => renderDocRow(item, false))}
-                    </div>
-                  )}
-                </section>
+                  {mobileActiveBucketsToRender.map((bucketKey) => {
+                    const meta = PURIFIED_DOC_BUCKET_META[bucketKey];
+                    const bucketDocs = mobileGroupedDocs[bucketKey];
+                    const isOpen = !collapsedBuckets[bucketKey];
+                    return (
+                      <section
+                        key={bucketKey}
+                        data-testid={`mobile-wiki-bucket-${bucketKey}`}
+                        className="flex flex-col gap-0.5 min-w-0"
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() =>
+                            setCollapsedBuckets((prev) => ({
+                              ...prev,
+                              [bucketKey]: !prev[bucketKey],
+                            }))
+                          }
+                          className="flex w-full items-center justify-between gap-1 border-0 bg-transparent px-1.5 py-0.5 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition min-w-0"
+                        >
+                          <span className="inline-flex flex-1 min-w-0 items-center gap-1">
+                            <StudioIcon
+                              name={isOpen ? "chevron-down" : "chevron-right"}
+                              size="xs"
+                              className="shrink-0 opacity-75"
+                            />
+                            <span className="truncate">{meta.label}</span>
+                          </span>
+                          <span className="tabular-nums font-normal opacity-80">
+                            {bucketDocs.length}
+                          </span>
+                        </button>
+                        {isOpen && (
+                          <div className="gs-wiki-doc-list pl-1">
+                            {bucketDocs.length === 0 ? (
+                              <div className="px-2 py-2 text-[12px] text-[var(--faint-foreground)]">
+                                暂无此类文档
+                              </div>
+                            ) : (
+                              bucketDocs.map((item) => renderDocRow(item, false))
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
               )}
 
-              {historicalDocs.length > 0 && (
+              {showMobileHistoricalGroup && (
                 <section
                   data-testid="wiki-section-historical"
                   className="flex flex-col gap-0.5 min-w-0 pt-2"
@@ -2344,7 +2373,9 @@ export function ProjectKnowledgeBaseView({
                         size="xs"
                         className="shrink-0 opacity-75"
                       />
-                      <span className="truncate">历史参考</span>
+                      <span className="truncate">
+                        {PURIFIED_DOC_BUCKET_META.historical.label}
+                      </span>
                     </span>
                     <span className="tabular-nums font-normal opacity-80">
                       {historicalDocs.length}
@@ -2464,6 +2495,12 @@ export function ProjectKnowledgeBaseView({
                       label: copiedPath ? "已复制路径" : "复制文档路径",
                       icon: copiedPath ? "check" : "copy",
                       onClick: () => handleCopyPath(activeItem.path),
+                    },
+                    {
+                      id: "download-doc",
+                      label: "下载文档",
+                      icon: "download",
+                      onClick: handleDownloadActiveDoc,
                     },
                   ];
                   if (isEditableActiveDoc) {
@@ -2734,6 +2771,15 @@ export function ProjectKnowledgeBaseView({
                   {readingMinutes !== null && (
                     <span className="hidden sm:inline tabular-nums">
                       约 {readingMinutes} 分钟阅读
+                    </span>
+                  )}
+                  {activeItem.isLedger && (
+                    <span
+                      data-testid="kb-ledger-protected-hint"
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                    >
+                      <StudioIcon name="lock" size="xs" aria-hidden />
+                      <span>核心账本受保护 · 禁止删除</span>
                     </span>
                   )}
                   {activeItemOutsideFilter && (

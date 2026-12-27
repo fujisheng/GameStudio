@@ -218,11 +218,12 @@ describe("UI v3 shell geometry", () => {
     const popover = await screen.findByTestId("account-menu-popover");
     expect(within(popover).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
 
-    // Switch between docs/reports and comm/supervisor cleanly
+    // Switch between purified docs (Wiki) and comm/supervisor cleanly
     fireEvent.click(within(rail).getByTestId("rail-nav-docs"));
-    fireEvent.click(await screen.findByTestId("project-view-tab-reports"));
+    await screen.findByTestId("col2-docs-panel");
+    expect(screen.queryByTestId("project-view-tab-reports")).toBeNull();
     await waitFor(() => {
-      expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
+      expect(within(rail).getByTestId("rail-nav-docs")).toHaveAttribute("data-active", "true");
     });
     fireEvent.click(within(rail).getByTestId("rail-nav-comm"));
     fireEvent.click(await screen.findByTestId("v1-nav-supervisor"));
@@ -230,9 +231,8 @@ describe("UI v3 shell geometry", () => {
       expect(screen.getByTestId("v1-nav-supervisor")).toHaveAttribute("data-active", "true");
     });
     fireEvent.click(within(rail).getByTestId("rail-nav-docs"));
-    fireEvent.click(await screen.findByTestId("project-view-tab-reports"));
     await waitFor(() => {
-      expect(screen.getByTestId("project-view-tab-reports")).toHaveAttribute("data-active", "true");
+      expect(within(rail).getByTestId("rail-nav-docs")).toHaveAttribute("data-active", "true");
     });
 
     expect(document.body.textContent).not.toContain("团队与机器人");

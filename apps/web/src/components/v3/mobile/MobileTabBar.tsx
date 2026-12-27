@@ -11,7 +11,11 @@ import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
 import { useNotificationsStore } from "../../../lib/v3/notifications";
-import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  deriveActiveDomain,
+  useOptionalWorkspaceV3,
+} from "../../../lib/v3/workspace-context";
+import { resolveRailDomain, useAllProjectsSubView } from "../shell/Col2DomainHost";
 import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
 import { SubscriptionQuotaEntry } from "../../SubscriptionQuotaEntry";
@@ -27,7 +31,7 @@ const LazyMobileStudioPagesList = lazy(() =>
   })),
 );
 
-export type MulticaMobileTabId = "inbox" | "board" | "comm" | "preview";
+export type MulticaMobileTabId = "inbox" | "comm" | "tasks" | "board" | "preview";
 
 export interface MobileTabBarProps {
   activeTab: MobileRootTab;
@@ -51,9 +55,8 @@ export interface MobileTabBarProps {
 }
 
 /**
- * Unified UI v3 / 3+1 移动端底部导航：
- * 4 个直达 Tab（收件箱［唯一数字角标］ / 工作［路由保持看板/任务］ / 会话 / 预览）+「更多」锚定浮层触发器。
- * 取消旧 26px 顶部额度细条；当从设置页触发额度 Sheet 时按需挂载 SubscriptionQuotaEntry portal。
+ * Unified UI v3 / v8 移动端底部导航：
+ * 5 等分入口（收件箱［唯一数字角标］ / 会话 / 任务 / 预览 / 更多）。
  */
 export function MobileTabBar({
   activeTab,
@@ -74,6 +77,7 @@ export function MobileTabBar({
 }: MobileTabBarProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const allProjectsSubView = useAllProjectsSubView();
   const rightDock = useOptionalRightDockActions();
   const notificationsStore = useNotificationsStore();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -104,32 +108,28 @@ export function MobileTabBar({
     : null;
 
   const isMoreOverlayActive = moreOpen || studioPagesOverlayOpen;
+  const effectiveDomain = studio
+    ? resolveRailDomain(
+        v3?.activeDomain ??
+          deriveActiveDomain(activeStudioTab ?? "chat", projectViewMode ?? "overview"),
+        activeStudioTab ?? "chat",
+      )
+    : null;
 
   const isInboxActive = studio
-    ? (activeStudioTab === "triage" || activeStudioTab === "inbox") &&
-      !isMobileMeOverlayOpen &&
-      !isMoreOverlayActive
+    ? effectiveDomain === "inbox" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : activeTab === "triage" && !isMoreOverlayActive;
 
-  const isBoardActive = studio
-    ? activeStudioTab === "chat" &&
-      (projectViewMode === "overview" || projectViewMode === "board") &&
-      !isMobileMeOverlayOpen &&
-      !isMoreOverlayActive
-    : activeTab === "project" && !isMoreOverlayActive;
-
   const isCommActive = studio
-    ? activeStudioTab === "chat" &&
-      (projectViewMode === "comm" || projectViewMode === "chat") &&
-      !isMobileMeOverlayOpen &&
-      !isMoreOverlayActive
+    ? effectiveDomain === "comm" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : false;
 
+  const isTasksActive = studio
+    ? effectiveDomain === "tasks" && !isMobileMeOverlayOpen && !isMoreOverlayActive
+    : activeTab === "project" && !isMoreOverlayActive;
+
   const isPreviewActive = studio
-    ? activeStudioTab === "chat" &&
-      projectViewMode === "preview" &&
-      !isMobileMeOverlayOpen &&
-      !isMoreOverlayActive
+    ? effectiveDomain === "preview" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : false;
 
   const activeMoreItem: MobileMoreItemId | null = (() => {
@@ -137,39 +137,23 @@ export function MobileTabBar({
       return "studio_pages";
     }
     if (!studio) {
-      if (activeTab === "overview") return "overview";
+      if (activeTab === "overview") return "board";
       if (activeTab === "me") return "settings";
       return null;
     }
-    if (isMobileMeOverlayOpen || activeStudioTab === "settings") {
+    if (isMobileMeOverlayOpen || effectiveDomain === "settings") {
       return "settings";
     }
-    if (activeStudioTab === "global_board" || activeStudioTab === "global_home") {
-      return "overview";
-    }
-    if (
-      activeStudioTab === "global_chat" ||
-      activeStudioTab === "discussions" ||
-      activeStudioTab === "workflows" ||
-      activeStudioTab === "studio" ||
-      activeStudioTab === "capabilities" ||
-      activeStudioTab === "nodes" ||
-      activeStudioTab === "users" ||
-      activeStudioTab === "member_templates"
-    ) {
-      return "studio_pages";
-    }
-    if (activeStudioTab === "chat") {
-      if (projectViewMode === "reports" || projectViewMode === "knowledge") return "docs";
-      if (projectViewMode === "team" || projectViewMode === "skills") return "team";
-    }
+    if (effectiveDomain === "board") return "board";
+    if (effectiveDomain === "docs") return "docs";
+    if (effectiveDomain === "team") return "team";
     return null;
   })();
 
   const isMoreActive =
     moreOpen ||
     studioPagesOverlayOpen ||
-    (!isInboxActive && !isBoardActive && !isCommActive && !isPreviewActive);
+    (!isInboxActive && !isCommActive && !isTasksActive && !isPreviewActive);
 
   const clearMeOverlayIfNeeded = () => {
     if (isMobileMeOverlayOpen) {
@@ -196,16 +180,23 @@ export function MobileTabBar({
     onSelectMulticaTab?.("inbox");
   };
 
-  const handleBoard = () => {
+  const handleTasks = () => {
     void triggerHapticFeedback("selection");
     closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
-      if (targetProject) {
-        if (v3) {
-          v3.enterProjectBoard(targetProject.id, { navigationMode: "peer" });
+      if (v3?.isAllProjectsScope) {
+        v3.setActiveDomain("tasks");
+      } else if (targetProject) {
+        if (v3?.enterProjectTasks) {
+          v3.enterProjectTasks(targetProject.id, {
+            navigationMode: "peer",
+            itemId: null,
+            standaloneReportId: null,
+            standaloneWorkView: null,
+          });
         } else {
-          studio.openProjectView(targetProject.id, "overview", {
+          studio.openProjectView(targetProject.id, "board", {
             navigationMode: "peer",
           });
         }
@@ -215,7 +206,7 @@ export function MobileTabBar({
     } else {
       onSelectTab("project");
     }
-    onSelectMulticaTab?.("board");
+    onSelectMulticaTab?.("tasks");
   };
 
   const handleComm = () => {
@@ -223,7 +214,11 @@ export function MobileTabBar({
     closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
-      if (targetProject) {
+      if (v3?.isAllProjectsScope) {
+        const commTab =
+          allProjectsSubView.comm === "discussions" ? "discussions" : "global_chat";
+        studio.setActiveTab(commTab, { navigationMode: "peer" });
+      } else if (targetProject) {
         if (v3) {
           v3.enterProjectComm(targetProject.id, { navigationMode: "peer" });
         } else {
@@ -243,7 +238,9 @@ export function MobileTabBar({
     closeOverlaysForTabSwitch();
     if (studio) {
       clearMeOverlayIfNeeded();
-      if (targetProject) {
+      if (v3?.isAllProjectsScope) {
+        v3.setActiveDomain("preview");
+      } else if (targetProject) {
         studio.openProjectView(targetProject.id, "preview", {
           navigationMode: "peer",
         });
@@ -326,16 +323,67 @@ export function MobileTabBar({
       return;
     }
     clearMeOverlayIfNeeded();
+    if (item === "board") {
+      if (v3?.isAllProjectsScope) {
+        const boardTab =
+          allProjectsSubView.board === "workflows"
+            ? "workflows"
+            : allProjectsSubView.board === "studio"
+              ? "studio"
+              : "global_board";
+        studio.setActiveTab(boardTab, { navigationMode: "peer" });
+        return;
+      }
+      if (targetProject) {
+        if (v3?.enterProjectBoard) {
+          v3.enterProjectBoard(targetProject.id, {
+            navigationMode: "peer",
+            autoCollapseCol2: false,
+          });
+        } else {
+          studio.openProjectView(targetProject.id, "overview", {
+            navigationMode: "peer",
+          });
+        }
+      } else {
+        onSelectTab("overview");
+      }
+      return;
+    }
+    if (item === "team" && v3?.isAllProjectsScope) {
+      const teamTab =
+        allProjectsSubView.team === "capabilities" ||
+        allProjectsSubView.team === "nodes" ||
+        allProjectsSubView.team === "users" ||
+        allProjectsSubView.team === "member_templates"
+          ? allProjectsSubView.team
+          : "member_templates";
+      studio.setActiveTab(teamTab, { navigationMode: "peer" });
+      return;
+    }
+    if ((item === "docs" || item === "wiki") && v3?.isAllProjectsScope) {
+      v3.setActiveDomain("docs");
+      return;
+    }
     if (!targetProject) {
       onSelectTab("overview");
       return;
     }
+    if (item === "reports") {
+      if (v3?.openWorkRollup) {
+        v3.openWorkRollup(targetProject.id);
+      } else {
+        studio.openTaskReport(null, targetProject.id, {
+          navigationMode: "peer",
+          target: "center",
+        });
+      }
+      return;
+    }
     const mode =
-      item === "docs" || item === "reports"
-        ? "reports"
-        : item === "wiki"
-          ? "knowledge"
-          : "team";
+      item === "docs" || item === "wiki"
+        ? "knowledge"
+        : "team";
     studio.openProjectView(targetProject.id, mode, { navigationMode: "peer" });
   };
 
@@ -434,22 +482,6 @@ export function MobileTabBar({
 
           <button
             type="button"
-            data-testid="mobile-tab-board"
-            data-active={isBoardActive ? "true" : "false"}
-            aria-current={isBoardActive ? "page" : undefined}
-            onClick={handleBoard}
-            className="gs-mob-tab"
-          >
-            <StudioIcon
-              name="kanban"
-              size="md"
-              weight={isBoardActive ? "bold" : "regular"}
-            />
-            <span className="truncate">工作</span>
-          </button>
-
-          <button
-            type="button"
             data-testid="mobile-tab-comm"
             data-active={isCommActive ? "true" : "false"}
             aria-current={isCommActive ? "page" : undefined}
@@ -462,6 +494,22 @@ export function MobileTabBar({
               weight={isCommActive ? "bold" : "regular"}
             />
             <span className="truncate">会话</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="mobile-tab-tasks"
+            data-active={isTasksActive ? "true" : "false"}
+            aria-current={isTasksActive ? "page" : undefined}
+            onClick={handleTasks}
+            className="gs-mob-tab"
+          >
+            <StudioIcon
+              name="clipboard-check"
+              size="md"
+              weight={isTasksActive ? "bold" : "regular"}
+            />
+            <span className="truncate">任务</span>
           </button>
 
           <button

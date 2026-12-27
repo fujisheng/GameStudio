@@ -1,9 +1,12 @@
 import type Database from "better-sqlite3";
 import {
   formatDirectorDailyDigestMarkdown,
+  resolveProjectMilestoneSummary,
+  WorkItemStatusSchema,
   type DirectorDailyDigest,
   type DirectorDailyDigestItem,
   type OrgMessage,
+  type WorkItemStatus,
 } from "@gamestudio/protocol";
 import { parseJson } from "../services/json-helpers.js";
 import type { MemberProfileService } from "./member-profile-service.js";
@@ -26,6 +29,13 @@ interface DigestWorkItemRow {
   number: number;
   title: string;
   status: string;
+  item_type?: string | null;
+  is_milestone?: number | null;
+  milestone_id?: string | null;
+  parent_item_id?: string | null;
+  phase_name?: string | null;
+  progress_pct?: number | null;
+  progress_mode?: string | null;
   due_at: number | null;
   checkback_at: number | null;
   blocked_reason: string | null;
@@ -61,7 +71,9 @@ export class DirectorDigestService {
 
     const items = this.db
       .prepare(
-        `SELECT id, number, title, status, due_at, checkback_at, blocked_reason,
+        `SELECT id, number, title, status, item_type, is_milestone, milestone_id,
+                parent_item_id, phase_name, progress_pct, progress_mode,
+                due_at, checkback_at, blocked_reason,
                 waiting_note, needs_you_payload_json, actual_start_at, completed_at,
                 created_at, updated_at
          FROM work_items
@@ -164,6 +176,39 @@ export class DirectorDigestService {
       )
       .get(projectId, windowStart) as { cnt: number };
 
+    const milestoneSummary = resolveProjectMilestoneSummary(
+      items.map((r) => {
+        const parsedStatus = WorkItemStatusSchema.safeParse(r.status);
+        const status: WorkItemStatus = parsedStatus.success ? parsedStatus.data : "planned";
+        return {
+          id: r.id,
+          number: r.number,
+          title: r.title,
+          status,
+          itemType: r.item_type ?? null,
+          isMilestone: r.is_milestone === 1 || r.item_type === "milestone",
+          milestoneId: r.milestone_id ?? null,
+          parentItemId: r.parent_item_id ?? null,
+          phaseName: r.phase_name ?? null,
+          progressPct: r.progress_pct ?? 0,
+          progressMode: r.progress_mode ?? "auto",
+          dueAt: r.due_at,
+          completedAt: r.completed_at,
+          updatedAt: r.updated_at,
+        };
+      }),
+    );
+    const nonCanceledTasks = items.filter(
+      (r) => r.status !== "canceled" && !(r.is_milestone === 1 || r.item_type === "milestone"),
+    );
+    const doneWorkItemsCount = nonCanceledTasks.filter((r) => r.status === "done").length;
+    const totalWorkItemsCount = nonCanceledTasks.length;
+    const projectProgressPct = milestoneSummary
+      ? milestoneSummary.progressPct
+      : totalWorkItemsCount > 0
+        ? Math.round((doneWorkItemsCount / totalWorkItemsCount) * 100)
+        : null;
+
     const digest: DirectorDailyDigest = {
       projectId,
       dateKey: formatDateKey(nowMs),
@@ -182,6 +227,9 @@ export class DirectorDigestService {
         ticketsDispatchedInWindow: dispatchedCountRow?.cnt ?? 0,
       },
       markdownSummary: "",
+      projectProgressPct,
+      totalWorkItemsCount,
+      doneWorkItemsCount,
     };
 
     digest.markdownSummary = formatDirectorDailyDigestMarkdown(digest);

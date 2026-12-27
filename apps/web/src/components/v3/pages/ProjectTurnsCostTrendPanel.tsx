@@ -8,9 +8,9 @@ import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { ProgressBar } from "../../ui/ProgressBar";
-import { QuietTabs } from "../../ui/QuietTabs";
 import { Skeleton, SkeletonGroup } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
+import { StudioSelect } from "../../ui/StudioSelect";
 import { buildDailyTurnCostBuckets, formatTurnsCostCsv } from "./turns-cost-utils";
 import "../../../styles/v3/pages.css";
 
@@ -143,14 +143,16 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <QuietTabs
-            variant="underline"
-            height="compact"
-            ariaLabel="成本统计时间窗口"
-            items={WINDOW_OPTIONS}
-            value={windowDays}
-            onChange={(next) => setWindowDays(next)}
-          />
+          <div className="w-[108px] shrink-0">
+            <StudioSelect
+              ariaLabel="成本统计时间窗口"
+              testId="turns-cost-window-select"
+              size="sm"
+              value={windowDays}
+              onChange={(next) => setWindowDays(next as "7" | "14" | "30")}
+              options={WINDOW_OPTIONS}
+            />
+          </div>
           <Button
             variant="ghost"
             size="sm"

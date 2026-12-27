@@ -14,6 +14,87 @@ export type BoardView =
   | "gantt"
   | "dependency";
 
+export type StandaloneWorkView = "rollup" | "creative_plan" | null;
+
+export type WorkDetailTargetSubTab =
+  | "overview"
+  | "detail"
+  | "plan"
+  | "execution"
+  | "report"
+  | "diff"
+  | "trace";
+
+export interface StartupDeepLink {
+  projectId: string | null;
+  itemId: string | null;
+  tab: WorkDetailTargetSubTab | null;
+  reportId: string | null;
+  planId: string | null;
+}
+
+const VALID_WORK_DETAIL_SUBTABS: ReadonlySet<string> = new Set([
+  "overview",
+  "detail",
+  "plan",
+  "execution",
+  "report",
+  "diff",
+  "trace",
+]);
+
+/** Maps v8 sub-tab names to legacy v7 WorkDetailSubTab keys for Wave 0 compatibility. */
+export function normalizeWorkDetailSubTabForLegacy(
+  tab: WorkDetailTargetSubTab | null | undefined,
+): "detail" | "plan" | "report" | "diff" | "trace" {
+  switch (tab) {
+    case "plan":
+      return "plan";
+    case "report":
+      return "report";
+    case "diff":
+    case "execution":
+      return "diff";
+    case "trace":
+      return "trace";
+    case "overview":
+    case "detail":
+    default:
+      return "detail";
+  }
+}
+
+/** Parses `/?project=&item=&tab=&report=&plan=` startup deep links safely. */
+export function parseStartupDeepLink(
+  search?: string | null,
+): StartupDeepLink | null {
+  const raw =
+    search !== undefined
+      ? search
+      : typeof window !== "undefined"
+        ? window.location.search
+        : "";
+  if (!raw) return null;
+  try {
+    const sp = new URLSearchParams(raw);
+    const projectId = sp.get("project")?.trim() || null;
+    const itemId = sp.get("item")?.trim() || null;
+    const rawTab = sp.get("tab")?.trim().toLowerCase() || null;
+    const tab =
+      rawTab && VALID_WORK_DETAIL_SUBTABS.has(rawTab)
+        ? (rawTab as WorkDetailTargetSubTab)
+        : null;
+    const reportId = sp.get("report")?.trim() || null;
+    const planId = sp.get("plan")?.trim() || null;
+    if (!projectId && !itemId && !tab && !reportId && !planId) {
+      return null;
+    }
+    return { projectId, itemId, tab, reportId, planId };
+  } catch {
+    return null;
+  }
+}
+
 export type CommSelection =
   | { kind: "supervisor" }
   | { kind: "group"; threadId: string }
@@ -32,6 +113,7 @@ export const GLOBAL_FILTER_KEY = "gamestudio_v3_global_filter";
 export const AUTOMATION_PROJECT_KEY = "gamestudio_v3_automation_project";
 export const ARCHIVED_PROJECTS_KEY = "gamestudio_archived_projects";
 export const PINNED_PROJECTS_KEY = "gamestudio_pinned_projects";
+export const ALL_PROJECTS_SCOPE_KEY = "gamestudio_v8_all_projects_scope";
 
 const VALID_STARTUP_PREFS: ReadonlySet<string> = new Set([
   "last_project_board",
@@ -111,6 +193,7 @@ export function normalizeLegacyProjectViewMode(
   if (!raw) return "overview";
   const trimmed = raw.trim();
   if (trimmed === "chat") return "comm";
+  if (trimmed === "reports") return "board";
   if (VALID_PROJECT_VIEW_MODES.has(trimmed)) {
     return trimmed as ProjectViewMode;
   }
@@ -300,14 +383,14 @@ export function readBoardView(
   projectId: string,
   storage?: Pick<Storage, "getItem"> | null,
 ): BoardView {
-  if (!projectId) return "overview";
+  if (!projectId) return "kanban";
   const s = storage ?? defaultStorage();
-  if (!s) return "overview";
+  if (!s) return "kanban";
   try {
     const raw = s.getItem(boardViewStorageKey(projectId))?.trim();
-    return raw && VALID_BOARD_VIEWS.has(raw) ? (raw as BoardView) : "overview";
+    return raw && VALID_BOARD_VIEWS.has(raw) ? (raw as BoardView) : "kanban";
   } catch {
-    return "overview";
+    return "kanban";
   }
 }
 
@@ -494,6 +577,32 @@ export function writeAutomationProjectId(
     if (projectId.trim()) {
       s.setItem(AUTOMATION_PROJECT_KEY, projectId.trim());
     }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readAllProjectsScope(
+  storage?: Pick<Storage, "getItem"> | null,
+): boolean {
+  const s = storage ?? defaultStorage();
+  if (!s) return false;
+  try {
+    const raw = s.getItem(ALL_PROJECTS_SCOPE_KEY)?.trim().toLowerCase();
+    return raw === "true" || raw === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeAllProjectsScope(
+  enabled: boolean,
+  storage?: Pick<Storage, "setItem"> | null,
+): void {
+  const s = storage ?? defaultStorage();
+  if (!s) return;
+  try {
+    s.setItem(ALL_PROJECTS_SCOPE_KEY, enabled ? "true" : "false");
   } catch {
     // ignore storage errors
   }

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -75,6 +76,7 @@ interface WorkerJobRecordRow {
   gate_status: string | null;
   gate_report_json: string | null;
   attempt_no: number;
+  item_id?: string | null;
   created_at: number;
   started_at: number | null;
   updated_at: number;
@@ -84,6 +86,8 @@ interface WorkerJobRecordRow {
 
 interface TicketMetaRow {
   id: string;
+  item_id: string | null;
+  explore_plan_id: string | null;
   branch_name: string | null;
   merge_commit_sha: string | null;
   latest_report_json: string | null;
@@ -140,6 +144,11 @@ export interface TaskReportRecord {
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
+  workItemId?: string | null;
+  workItemIds?: string[];
+  workItemNumber?: number | null;
+  workItemTitle?: string | null;
+  explorePlanId?: string | null;
 }
 
 export interface ProjectRollupDecisionItem {
@@ -1374,7 +1383,148 @@ export class TaskReportService {
         .run(snapshotRelPath, input.taskId);
       hydrated.reportMdPath = snapshotRelPath;
     }
-    return hydrated;
+
+    // Automatically and idempotently link task_report to owning work_item(s)
+    try {
+      const candidateItemIds = new Set<string>();
+      const ticketItemRow = this.db
+        .prepare("SELECT item_id FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(input.taskId, input.projectId) as { item_id?: string | null } | undefined;
+      if (ticketItemRow?.item_id) candidateItemIds.add(ticketItemRow.item_id);
+      if (jobRow?.item_id) candidateItemIds.add(jobRow.item_id);
+      const linkRows = this.db
+        .prepare(
+          `SELECT l.item_id FROM work_item_links l
+           JOIN work_items w ON w.id = l.item_id
+           WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ?`,
+        )
+        .all(input.projectId, input.taskId) as Array<{ item_id: string }>;
+      for (const lr of linkRows) candidateItemIds.add(lr.item_id);
+
+      if (candidateItemIds.size > 0) {
+        const idsArr = Array.from(candidateItemIds);
+        const validRows = this.db
+          .prepare(
+            `SELECT id FROM work_items WHERE project_id = ? AND id IN (${idsArr.map(() => "?").join(", ")})`,
+          )
+          .all(input.projectId, ...idsArr) as Array<{ id: string }>;
+        const insertLink = this.db.prepare(
+          `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+           VALUES (?, ?, 'task_report', ?, ?, ?)`,
+        );
+        for (const vr of validRows) {
+          insertLink.run(
+            `wil-${crypto.randomUUID().slice(0, 12)}`,
+            vr.id,
+            input.taskId,
+            stringifyJson({ source: "upsert_task_report", reportType: hydrated.reportType }),
+            now,
+          );
+        }
+      }
+    } catch {
+      // ignore stripped schemas missing work_items/work_item_links
+    }
+
+    return this.getTaskReport(
+      input.projectId,
+      input.taskId,
+      input.workspaceRoot ?? null,
+    );
+  }
+
+  private hydrateWorkItemAssociations(
+    projectId: string,
+    taskIds: readonly string[],
+    ticketById: ReadonlyMap<string, TicketMetaRow>,
+    jobById: ReadonlyMap<string, WorkerJobRecordRow>,
+  ): Map<
+    string,
+    {
+      workItemId: string | null;
+      workItemIds: string[];
+      workItemNumber: number | null;
+      workItemTitle: string | null;
+      explorePlanId: string | null;
+    }
+  > {
+    const out = new Map<
+      string,
+      {
+        workItemId: string | null;
+        workItemIds: string[];
+        workItemNumber: number | null;
+        workItemTitle: string | null;
+        explorePlanId: string | null;
+      }
+    >();
+    if (taskIds.length === 0) return out;
+
+    const itemIdsByTask = new Map<string, Set<string>>();
+    const allItemIds = new Set<string>();
+    const addAssoc = (taskId: string, itemId: string | null | undefined) => {
+      if (!itemId) return;
+      const set = itemIdsByTask.get(taskId) ?? new Set<string>();
+      set.add(itemId);
+      itemIdsByTask.set(taskId, set);
+      allItemIds.add(itemId);
+    };
+
+    for (const tid of taskIds) {
+      addAssoc(tid, ticketById.get(tid)?.item_id);
+      addAssoc(tid, jobById.get(tid)?.item_id);
+    }
+
+    try {
+      const ph = taskIds.map(() => "?").join(", ");
+      const linkRows = this.db
+        .prepare(
+          `SELECT l.item_id, l.ref
+           FROM work_item_links l
+           JOIN work_items w ON w.id = l.item_id
+           WHERE w.project_id = ? AND l.kind IN ('ticket', 'task_report') AND l.ref IN (${ph})`,
+        )
+        .all(projectId, ...taskIds) as Array<{ item_id: string; ref: string }>;
+      for (const lr of linkRows) {
+        addAssoc(lr.ref, lr.item_id);
+      }
+    } catch {
+      // ignore stripped schemas missing work_items/work_item_links
+    }
+
+    const workItemMeta = new Map<string, { id: string; number: number; title: string }>();
+    if (allItemIds.size > 0) {
+      try {
+        const idsArr = Array.from(allItemIds);
+        const wPh = idsArr.map(() => "?").join(", ");
+        const wRows = this.db
+          .prepare(
+            `SELECT id, number, title FROM work_items
+             WHERE project_id = ? AND id IN (${wPh})`,
+          )
+          .all(projectId, ...idsArr) as Array<{ id: string; number: number; title: string }>;
+        for (const wr of wRows) {
+          workItemMeta.set(wr.id, wr);
+        }
+      } catch {
+        // ignore stripped schemas missing work_items
+      }
+    }
+
+    for (const tid of taskIds) {
+      const validIds = Array.from(itemIdsByTask.get(tid) ?? []).filter((id) =>
+        workItemMeta.has(id),
+      );
+      const primary = validIds.length > 0 ? workItemMeta.get(validIds[0]!) ?? null : null;
+      out.set(tid, {
+        workItemId: primary?.id ?? null,
+        workItemIds: validIds,
+        workItemNumber: primary?.number ?? null,
+        workItemTitle: primary?.title ?? null,
+        explorePlanId: ticketById.get(tid)?.explore_plan_id ?? null,
+      });
+    }
+    return out;
   }
 
   private buildSingleTaskReportRecord(params: {
@@ -1620,7 +1770,7 @@ export class TaskReportService {
     const ticketMeta =
       (this.db
         .prepare(
-          `SELECT id, branch_name, merge_commit_sha, latest_report_json, status
+          `SELECT id, item_id, explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
            FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1`,
         )
         .get(taskId, projectId) as TicketMetaRow | undefined) ?? null;
@@ -1678,7 +1828,19 @@ export class TaskReportService {
     if (!record) {
       throw new ServiceError(`未找到任务报告: ${taskId}`, 404, "TASK_REPORT_NOT_FOUND");
     }
-    return record;
+    const ticketById = new Map<string, TicketMetaRow>();
+    if (ticketMeta) ticketById.set(ticketMeta.id, ticketMeta);
+    const jobById = new Map<string, WorkerJobRecordRow>();
+    if (job) jobById.set(job.id, job);
+    const assoc = this.hydrateWorkItemAssociations(projectId, [taskId], ticketById, jobById).get(taskId);
+    return {
+      ...record,
+      workItemId: assoc?.workItemId ?? null,
+      workItemIds: assoc?.workItemIds ?? [],
+      workItemNumber: assoc?.workItemNumber ?? null,
+      workItemTitle: assoc?.workItemTitle ?? null,
+      explorePlanId: assoc?.explorePlanId ?? null,
+    };
   }
 
   listProjectTaskReports(
@@ -1703,7 +1865,7 @@ export class TaskReportService {
 
     const ticketRows = this.db
       .prepare(
-        `SELECT id, branch_name, merge_commit_sha, latest_report_json, status
+        `SELECT id, item_id, explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
          FROM scheduling_tickets WHERE project_id = ?`,
       )
       .all(projectId) as TicketMetaRow[];
@@ -1770,6 +1932,13 @@ export class TaskReportService {
       jobRows.map((j) => [j.id, j]),
     );
 
+    const assocByTaskId = this.hydrateWorkItemAssociations(
+      projectId,
+      allTaskIds,
+      ticketById,
+      jobById,
+    );
+
     const allReports: TaskReportRecord[] = [];
 
     for (const taskId of allTaskIds) {
@@ -1786,7 +1955,15 @@ export class TaskReportService {
         claimedExcludedPaths,
       });
       if (record) {
-        allReports.push(record);
+        const assoc = assocByTaskId.get(taskId);
+        allReports.push({
+          ...record,
+          workItemId: assoc?.workItemId ?? null,
+          workItemIds: assoc?.workItemIds ?? [],
+          workItemNumber: assoc?.workItemNumber ?? null,
+          workItemTitle: assoc?.workItemTitle ?? null,
+          explorePlanId: assoc?.explorePlanId ?? null,
+        });
       }
     }
 
@@ -1815,7 +1992,7 @@ export class TaskReportService {
       (r) => r.source === "synthesized",
     ).length;
     const coveragePercent =
-      totalTasks > 0 ? Math.round((allReports.length / totalTasks) * 100) : 0;
+      totalTasks > 0 ? Math.round((structuredReportsCount / totalTasks) * 100) : 0;
 
     const recentDecisions: ProjectRollupDecisionItem[] = [];
     const recentTechChoices: ProjectRollupTechChoiceItem[] = [];
@@ -2029,12 +2206,22 @@ export class TaskReportService {
       ) {
         return false;
       }
+      if (query?.workItemId) {
+        const ids = rep.workItemIds ?? (rep.workItemId ? [rep.workItemId] : []);
+        if (!ids.includes(query.workItemId)) return false;
+      }
+      if (query?.unlinkedOnly === true) {
+        const ids = rep.workItemIds ?? (rep.workItemId ? [rep.workItemId] : []);
+        if (ids.length > 0) return false;
+      }
       if (q) {
         const hay = [
           rep.title,
           rep.taskId,
           rep.roleLabel,
           rep.reportType,
+          rep.workItemNumber != null ? `WI-${rep.workItemNumber} #${rep.workItemNumber}` : "",
+          rep.workItemTitle ?? "",
           getTaskReportTypeSpec(rep.reportType).label,
           rep.executiveSummary,
           ...rep.decisions.map((d) => `${d.title} ${d.decision} ${d.rationale}`),

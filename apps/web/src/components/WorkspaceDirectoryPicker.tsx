@@ -4,6 +4,8 @@ import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { IconActionButton } from "./ui/IconActionButton";
 import { StatusDot } from "./ui/StatusDot";
+import { StudioSelect } from "./ui/StudioSelect";
+import type { StudioSelectOptionOrGroup } from "../lib/select-controls";
 import {
   ApiError,
   api,
@@ -100,6 +102,9 @@ export function WorkspaceDirectoryPicker({
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.defaultPrevented || document.querySelector('[role="listbox"]')) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation?.();
@@ -118,11 +123,35 @@ export function WorkspaceDirectoryPicker({
     return list.filter((entry) => entry.name.toLowerCase().includes(q));
   }, [data?.entries, filterText]);
 
+  const quickRootOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
+    const roots = data?.quickRoots ?? [];
+    if (roots.length === 0) return [];
+    const projectOpts = roots
+      .filter((r) => r.kind === "default_games" || r.kind === "existing_projects")
+      .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
+    const commonOpts = roots
+      .filter((r) => r.kind === "home" || r.kind === "common" || (r.kind !== "default_games" && r.kind !== "existing_projects" && r.kind !== "volume"))
+      .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
+    const volumeOpts = roots
+      .filter((r) => r.kind === "volume")
+      .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
+    const groups: StudioSelectOptionOrGroup[] = [];
+    if (projectOpts.length > 0) groups.push({ label: "项目目录", options: projectOpts });
+    if (commonOpts.length > 0) groups.push({ label: "常用目录", options: commonOpts });
+    if (volumeOpts.length > 0) groups.push({ label: "外置卷", options: volumeOpts });
+    return groups;
+  }, [data?.quickRoots]);
+
+  const currentPath = data?.currentPath ?? (initialPath?.trim() || "");
+  const matchedQuickRootPath = useMemo(() => {
+    const roots = data?.quickRoots ?? [];
+    return roots.find((r) => r.path === currentPath)?.path ?? "";
+  }, [data?.quickRoots, currentPath]);
+
   if (!open) {
     return null;
   }
 
-  const currentPath = data?.currentPath ?? (initialPath?.trim() || "");
   const effectiveTarget = selectedEntryPath ?? currentPath;
   const cleanSlugPreview = (projectFolderSlugPreview ?? "").trim();
 
@@ -221,34 +250,9 @@ export function WorkspaceDirectoryPicker({
         </div>
       }
     >
-        {/* 快捷根目录条 */}
-        {data && data.quickRoots.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 gs-hairline-b bg-[var(--muted-fill,var(--gs-surface-subtle))] px-5 py-2">
-            <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] mr-1">快捷位置：</span>
-            {data.quickRoots.map((root) => {
-              const active = currentPath === root.path;
-              return (
-                <button
-                  key={root.id}
-                  type="button"
-                  data-testid={`picker-quick-root-${root.id}`}
-                  onClick={() => void loadDirectory(root.path, showHidden)}
-                  className={`h-[24px] rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors ${
-                    active
-                      ? "bg-[var(--surface-selected,var(--gs-accent-soft))] text-[var(--foreground,var(--gs-text-strong))]"
-                      : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-                  }`}
-                >
-                  {root.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
         {/* 路径跳转与操作栏 */}
         <div className="space-y-2 gs-hairline-b px-5 py-2.5 text-xs">
-          <form onSubmit={handleJumpSubmit} className="flex items-center gap-1.5">
+          <form onSubmit={handleJumpSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
             <IconActionButton
               icon="arrow-up"
               label="返回上一级目录"
@@ -260,6 +264,24 @@ export function WorkspaceDirectoryPicker({
                 }
               }}
             />
+            {quickRootOptions.length > 0 && (
+              <StudioSelect
+                testId="picker-quick-roots-select"
+                ariaLabel="快捷位置"
+                leadingIcon="folder-open"
+                size="sm"
+                placeholder="快捷位置"
+                preserveUnknownValue={false}
+                value={matchedQuickRootPath}
+                onChange={(nextPath) => {
+                  if (nextPath) void loadDirectory(nextPath, showHidden);
+                }}
+                options={quickRootOptions}
+                preferredMenuWidth={260}
+                menuClassName="!z-[110]"
+                className="w-[144px] shrink-0"
+              />
+            )}
             <input
               type="text"
               data-testid="picker-path-jump-input"

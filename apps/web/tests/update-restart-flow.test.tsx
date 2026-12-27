@@ -93,9 +93,11 @@ describe("Update & restart silky UX (rebuild vs restart + drain mode) (TDD)", ()
     const banner = await within(card).findByTestId("update-server-stale-banner");
     expect(banner).toHaveTextContent("未构建");
 
-    const rebuildBtn = within(card).getByTestId("self-rebuild-restart-button");
-    expect(rebuildBtn).toBeInTheDocument();
-    await user.click(rebuildBtn);
+    const rebuildBtns = within(card).getAllByTestId("self-rebuild-restart-button");
+    expect(rebuildBtns).toHaveLength(1);
+    expect(within(card).queryByTestId("update-restart-server-highlight-button")).toBeNull();
+    expect(within(card).getByTestId("update-restart-more-button")).toBeInTheDocument();
+    await user.click(rebuildBtns[0]!);
 
     await waitFor(() => {
       expect(rebuildCalls).toHaveLength(1);
@@ -166,7 +168,10 @@ describe("Update & restart silky UX (rebuild vs restart + drain mode) (TDD)", ()
     render(<UpdateDistributionSettingsCard canManage={true} />);
 
     const card = await screen.findByTestId("update-settings-card");
-    const drainBtn = await within(card).findByTestId("update-drain-restart-server-button");
+    const moreBtn = await within(card).findByTestId("update-restart-more-button");
+    await user.click(moreBtn);
+    const overflowMenu = await screen.findByTestId("update-restart-more-menu");
+    const drainBtn = within(overflowMenu).getByTestId("update-drain-restart-server-button");
     await user.click(drainBtn);
 
     await waitFor(() => {

@@ -13,13 +13,10 @@ import { UserAvatar } from "./UserAvatar";
 import { Button } from "./ui/Button";
 import { ApiError, api } from "../lib/api";
 import {
-  AVATAR_TONE_META,
-  V3_HUMAN_AVATAR_PRESETS,
   getAvatarToneMeta,
   getV3AvatarPreset,
   resolveAvatarTone,
 } from "../lib/v3/avatar-presets";
-import { PresetAvatar } from "./v3/avatar/PresetAvatar";
 
 const LazyAvatarPickerModal = lazy(() =>
   import("./v3/avatar/AvatarPickerModal").then((mod) => ({
@@ -168,11 +165,20 @@ export function AvatarPicker({
     <div data-testid="avatar-picker" className="space-y-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <UserAvatar
-            user={user}
-            size={compact ? "lg" : "xl"}
-            testId="avatar-picker-preview"
-          />
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="更换预设头像"
+            title="点击选择预设与底色"
+            onClick={() => setModalOpen(true)}
+            className="shrink-0 rounded-full border-0 bg-transparent p-0 outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <UserAvatar
+              user={user}
+              size={compact ? "lg" : "xl"}
+              testId="avatar-picker-preview"
+            />
+          </button>
           <div className="min-w-0 space-y-0.5">
             <div className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text))]">
               {hasCustomAvatar
@@ -180,7 +186,7 @@ export function AvatarPicker({
                 : `预设 · ${activePreset.name}（${activeToneMeta.shortLabel}）`}
             </div>
             <div className="text-[11px] gs-text-muted">
-              支持 PNG / JPEG / WEBP（≤2MB），点击即刻生效
+              点击头像或「全部预设」切换 12 款预设与 6 种底色，支持 PNG / JPEG / WEBP（≤2MB）
             </div>
           </div>
         </div>
@@ -226,93 +232,6 @@ export function AvatarPicker({
             恢复默认
           </Button>
         </div>
-      </div>
-
-      <div
-        data-testid="avatar-picker-tone-palette"
-        className="flex flex-wrap items-center gap-1.5"
-      >
-        <span className="mr-1 text-[11px] text-[var(--gs-text-muted)]">
-          底色
-        </span>
-        {AVATAR_TONE_META.map((tone) => {
-          const isSelected = !hasCustomAvatar && effectiveTone === tone.id;
-          return (
-            <button
-              key={tone.id}
-              type="button"
-              data-testid={`avatar-picker-tone-${tone.id}`}
-              aria-pressed={isSelected}
-              aria-label={`选择头像底色：${tone.label}`}
-              title={tone.label}
-              disabled={busy}
-              onClick={() => void applyPresetAndTone(activePreset.id, tone.id)}
-              className={`inline-flex h-[28px] items-center gap-1.5 rounded-[6px] border-0 px-2 text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                isSelected
-                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                  : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className="h-2 w-2 shrink-0 rounded-full"
-                style={{
-                  backgroundColor: `var(--gs-avatar-${tone.id}-mid, var(--gs-accent))`,
-                }}
-              />
-              <span>{tone.shortLabel}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div
-        data-testid="avatar-preset-grid"
-        className="grid grid-cols-4 gap-2 sm:grid-cols-6"
-      >
-        {V3_HUMAN_AVATAR_PRESETS.map((preset) => {
-          const isSelected =
-            !hasCustomAvatar && activePreset.id === preset.id;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              data-testid={`avatar-preset-${preset.id}`}
-              aria-pressed={isSelected}
-              aria-label={`选择默认头像：${preset.name}`}
-              title={preset.name}
-              disabled={busy}
-              onClick={() =>
-                void applyPresetAndTone(preset.id, preset.defaultTone)
-              }
-              className={`group flex flex-col items-center gap-1 rounded-[10px] border-0 px-1.5 py-2 transition-colors disabled:opacity-60 ${
-                isSelected
-                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
-                  : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-              }`}
-            >
-              <PresetAvatar
-                kind="human"
-                presetId={preset.id}
-                tone={isSelected ? effectiveTone : preset.defaultTone}
-                size={compact ? 28 : 40}
-                active={isSelected}
-                alt={preset.name}
-              />
-              {!compact && (
-                <span
-                  className={`max-w-full truncate text-[11px] leading-[15px] ${
-                    isSelected
-                      ? "font-semibold text-[var(--gs-text)]"
-                      : "gs-text-muted group-hover:text-[var(--gs-text-secondary)]"
-                  }`}
-                >
-                  {preset.name}
-                </span>
-              )}
-            </button>
-          );
-        })}
       </div>
 
       {errorMsg && (

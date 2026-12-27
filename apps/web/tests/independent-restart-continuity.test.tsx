@@ -309,19 +309,21 @@ describe("Independent Server & Client Restart with Task Continuity (TDD)", () =>
     });
     expect(within(card).queryByTestId("update-server-stale-banner")).toBeNull();
 
-    // Both independent restart buttons are always available for admins
+    // Contextual primary is client UI reload; server restart lives in the overflow menu
     const reloadClientBtn = within(card).getByTestId("update-reload-client-ui-button");
-    const restartServerBtn = within(card).getByTestId("update-restart-server-button");
+    const moreRestartBtn = within(card).getByTestId("update-restart-more-button");
     expect(reloadClientBtn).toBeInTheDocument();
-    expect(restartServerBtn).toBeInTheDocument();
+    expect(moreRestartBtn).toBeInTheDocument();
 
     // Clicking client UI reload does NOT touch server restart endpoint
     await user.click(reloadClientBtn);
     expect(reloadUiSpy).toHaveBeenCalledTimes(1);
     expect(restartCalls).toHaveLength(0);
 
-    // Clicking server restart calls POST /api/updates/restart-server and reports task continuity
-    await user.click(restartServerBtn);
+    // Clicking server restart from overflow menu calls POST /api/updates/restart-server and reports task continuity
+    await user.click(moreRestartBtn);
+    const overflowMenu = await screen.findByTestId("update-restart-more-menu");
+    await user.click(within(overflowMenu).getByTestId("update-restart-server-button"));
     await waitFor(() => {
       expect(restartCalls).toHaveLength(1);
     });

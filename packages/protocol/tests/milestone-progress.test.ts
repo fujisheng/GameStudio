@@ -3,6 +3,7 @@ import {
   StudioOverviewNeedsYouWorkItemSchema,
   clampProgressPct,
   computePhaseSummaries,
+  computeProjectProgressSummary,
   resolveMilestoneProgress,
   resolveProjectMilestoneSummary,
   type MilestoneProgressWorkItemLike,
@@ -197,5 +198,28 @@ describe("milestone-progress shared helper", () => {
         .dispatchMessageId,
     ).toBe("dm-1");
     expect(StudioOverviewNeedsYouWorkItemSchema.parse(base).dispatchMessageId).toBeUndefined();
+  });
+
+  it("computes unified active-only project progress summary separating done/total from weightedProgressPct", () => {
+    const summary = computeProjectProgressSummary([
+      makeItem({ id: "i1", number: 1, status: "done", progressPct: 100 }),
+      makeItem({ id: "i2", number: 2, status: "in_progress", progressPct: 80 }),
+      makeItem({ id: "i3", number: 3, status: "in_progress", progressPct: 95, lifecycleStage: "reviewing" }),
+      makeItem({ id: "i4", number: 4, status: "planned", progressPct: 0 }),
+      makeItem({ id: "i5", number: 5, status: "blocked", progressPct: 25, actualStartAt: 100 }),
+      makeItem({ id: "i-arch", number: 6, status: "done", archivedAt: 123 }),
+      makeItem({ id: "i-cancel", number: 7, status: "canceled", progressPct: 0 }),
+    ]);
+    expect(summary).toEqual({
+      totalCount: 5,
+      doneCount: 1,
+      reviewingCount: 1,
+      inProgressCount: 2,
+      backlogCount: 1,
+      exceptionCount: 1,
+      needsYouCount: 0,
+      completionPct: 20,
+      weightedProgressPct: 60,
+    });
   });
 });

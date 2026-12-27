@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Project, Skill } from "@gamestudio/protocol";
 import {
@@ -582,12 +582,11 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
 
     expect(within(board).getByTestId("kanban-mobile-more-actions")).toBeInTheDocument();
 
-    // Empty lanes (planned, needs_you, waiting_blocked, done) hidden on mobile when totalCount > 0 and lane filter is 'all'
-    expect(within(board).getByTestId("kanban-column-in_progress").className).not.toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-planned").className).toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-needs_you").className).toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-waiting_blocked").className).toContain("hidden md:block");
-    expect(within(board).getByTestId("kanban-column-done").className).toContain("hidden md:block");
+    // Empty lanes (backlog, reviewing, completed) hidden on mobile when totalCount > 0 and lane filter is 'all'
+    expect(within(board).getByTestId("kanban-column-executing").className).not.toContain("hidden md:flex");
+    expect(within(board).getByTestId("kanban-column-backlog").className).toContain("hidden md:flex");
+    expect(within(board).getByTestId("kanban-column-reviewing").className).toContain("hidden md:flex");
+    expect(within(board).getByTestId("kanban-column-completed").className).toContain("hidden md:flex");
   });
 
   it("4. ProjectCapabilitiesView: hides list header when entering reader pane, prevents input zoom, and moves detail actions to overflow menu", async () => {
@@ -777,7 +776,11 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
       });
       const { unmount: unmountMobile } = render(<ExecutionInspectorDrawer />);
       const sheet = await screen.findByTestId("mobile-hyperlink-sheet");
-      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-close-all")).toBeInTheDocument();
+      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-back")).toBeInTheDocument();
+      expect(within(sheet).getByTestId("mobile-hyperlink-sheet-more")).toBeInTheDocument();
+      expect(within(sheet).queryByTestId("mobile-hyperlink-sheet-close-all")).toBeNull();
+      fireEvent.click(within(sheet).getByTestId("mobile-hyperlink-sheet-more"));
+      expect(await within(sheet).findByTestId("mobile-hyperlink-more-close-all")).toBeInTheDocument();
       unmountMobile();
 
       Object.defineProperty(window, "innerWidth", {

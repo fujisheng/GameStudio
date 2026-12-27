@@ -974,31 +974,19 @@ export function TaskChatPanel({
                 {feedbackBanner}
               </div>
             ) : undefined,
-            modeControl: (
-              <IconActionButton
-                icon="zap"
-                size="md"
-                label="立即中断转向"
-                tooltip={
-                  composerText.trim()
-                    ? "立即中断转向发送"
-                    : sendMode === "interrupt"
-                      ? "当前为中断模式，点击切回排队"
-                      : "切换为中断转向模式"
-                }
-                tooltipPlacement="top"
-                active={sendMode === "interrupt"}
-                tone={sendMode === "interrupt" ? "accent" : "default"}
-                disabled={sending}
-                onClick={() => {
-                  if (composerText.trim() && sendMode === "queue") {
-                    void handleSendChat("interrupt");
-                  } else {
-                    setSendMode((prev) => (prev === "queue" ? "interrupt" : "queue"));
-                  }
-                }}
-              />
-            ),
+            modeOption: {
+              kind: "toggle",
+              label: "立即中断转向",
+              description: "打断当前执行轮次并立即按新指令转向",
+              icon: "zap",
+              active: sendMode === "interrupt",
+              activeChipLabel: "中断转向",
+              resetLabel: "切回排队发送",
+              tone: "brand",
+              disabled: sending,
+              chipTestId: "task-chat-mode-chip",
+              onChange: (next) => setSendMode(next ? "interrupt" : "queue"),
+            },
           }}
         />
       ) : (

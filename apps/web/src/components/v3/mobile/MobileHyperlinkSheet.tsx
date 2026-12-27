@@ -278,6 +278,7 @@ export function MobileHyperlinkSheet({
   const [refreshNonces, setRefreshNonces] = useState<Record<string, number>>({});
   const edgeTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  const closedByOpenMainRef = useRef(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -430,7 +431,10 @@ export function MobileHyperlinkSheet({
           parentTabId: next.parentTabId ?? activeTab.id,
         }),
       updateTab: (patch) => handleUpdateTab(activeTab.id, patch),
-      closeTab: () => handleCloseTab(activeTab.id),
+      closeTab: () => {
+        closedByOpenMainRef.current = true;
+        handleCloseTab(activeTab.id);
+      },
       closeDock: handleCollapse,
       toggleWide: () => {},
     };
@@ -450,18 +454,16 @@ export function MobileHyperlinkSheet({
         const itemId = readPayloadString(payload, "itemId");
         if (!projectId) return null;
         return {
-          label: "在任务看板打开",
+          label: "在主区打开工作项",
           onClick: () => {
             if (v3) {
               v3.enterProjectBoard(projectId, {
                 navigationMode: "peer",
                 view: "kanban",
+                itemId: itemId ?? null,
               });
             } else {
               studio.openProjectView(projectId, "board", { navigationMode: "peer" });
-            }
-            if (itemId) {
-              studio.openTaskInspector?.(itemId);
             }
           },
         };
@@ -662,9 +664,14 @@ export function MobileHyperlinkSheet({
   }, [activeTab, studio, v3]);
 
   const openInMainAction =
-    activeDef?.resolveOpenInMain && activeRenderCtx
-      ? activeDef.resolveOpenInMain(activeRenderCtx)
-      : fallbackOpenInMain;
+    !registryProp && hostSource === "mobile-shell"
+      ? (fallbackOpenInMain ??
+        (activeDef?.resolveOpenInMain && activeRenderCtx
+          ? activeDef.resolveOpenInMain(activeRenderCtx)
+          : null))
+      : activeDef?.resolveOpenInMain && activeRenderCtx
+        ? activeDef.resolveOpenInMain(activeRenderCtx)
+        : fallbackOpenInMain;
 
   const paneOverflowItems: RightDockOverflowMenuItem[] =
     activeDef?.resolveOverflowMenu && activeRenderCtx
@@ -676,9 +683,12 @@ export function MobileHyperlinkSheet({
     void triggerHapticFeedback("selection");
     setMoreMenuOpen(false);
     setStackMenuOpen(false);
+    closedByOpenMainRef.current = false;
     openInMainAction.onClick();
-    // Axiom C5: promote single entity and close ONLY this tab
-    handleCloseTab(activeTab.id);
+    // Axiom C5: promote single entity and close ONLY this tab (exactly once)
+    if (!closedByOpenMainRef.current) {
+      handleCloseTab(activeTab.id);
+    }
   };
 
   const handleRefresh = () => {
@@ -892,17 +902,6 @@ export function MobileHyperlinkSheet({
                         );
                       })}
                     </div>
-                    <div className="gs-mob-more-sep" role="separator" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="mobile-hyperlink-stack-clear-all"
-                      onClick={handleCloseAll}
-                      className="gs-mob-more-item text-[var(--destructive,var(--gs-danger))]"
-                    >
-                      <StudioIcon name="trash" size="sm" strokeWidth={1.6} />
-                      <span>清空全部层级</span>
-                    </button>
                   </div>
                 ) : null}
               </div>
@@ -910,22 +909,6 @@ export function MobileHyperlinkSheet({
           </div>
 
           <div className="flex shrink-0 items-center gap-0">
-            <button
-              type="button"
-              data-testid="mobile-hyperlink-sheet-refresh"
-              aria-label="刷新当前面板"
-              title="刷新"
-              onClick={handleRefresh}
-              className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0"
-            >
-              <StudioIcon
-                name="refresh"
-                size="sm"
-                strokeWidth={1.6}
-                spin={refreshing}
-              />
-            </button>
-
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -972,10 +955,28 @@ export function MobileHyperlinkSheet({
                           {openInMainAction.label}
                         </span>
                       </button>
-                      {paneOverflowItems.length > 0 ? (
-                        <div className="gs-mob-more-sep" role="separator" />
-                      ) : null}
                     </>
+                  ) : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="mobile-hyperlink-sheet-refresh"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleRefresh();
+                    }}
+                    className="gs-mob-more-item"
+                  >
+                    <StudioIcon
+                      name="refresh"
+                      size="sm"
+                      strokeWidth={1.6}
+                      spin={refreshing}
+                    />
+                    <span className="min-w-0 flex-1 truncate">刷新</span>
+                  </button>
+                  {paneOverflowItems.length > 0 ? (
+                    <div className="gs-mob-more-sep" role="separator" />
                   ) : null}
                   {paneOverflowItems.map((item) => (
                     <div key={item.id}>
@@ -1056,20 +1057,6 @@ export function MobileHyperlinkSheet({
                 </div>
               ) : null}
             </div>
-
-            <button
-              type="button"
-              data-testid="mobile-hyperlink-sheet-close-all"
-              aria-label="关闭全部"
-              title="关闭全部"
-              onClick={() => {
-                void triggerHapticFeedback("light");
-                handleCloseAll();
-              }}
-              className="gs-mob-icon-btn !h-[44px] !w-[44px] shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-            >
-              <StudioIcon name="close" size="sm" strokeWidth={1.5} />
-            </button>
           </div>
         </div>
       </header>

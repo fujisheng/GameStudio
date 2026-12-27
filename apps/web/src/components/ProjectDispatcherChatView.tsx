@@ -27,8 +27,6 @@ import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import { StudioTooltip } from "./ui/StudioTooltip";
-import { formatTimeShort } from "../lib/format";
 import { CHAT_CANVAS_SCROLL_CLASS } from "../lib/chat-surface";
 import {
   appendPendingChatQuote,
@@ -128,7 +126,11 @@ import {
   composeMessageTextWithLinks,
   type PendingLinkAttachment,
 } from "../lib/composer-controls";
-import { ChatOutlineNav } from "./ChatOutlineNav";
+import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
+import {
+  fromDispatchOutline,
+  useChatOutlineScrollSpy,
+} from "../lib/chat-outline";
 import {
   DecisionCardReplyControls,
   type DecisionReplySubmission,
@@ -232,10 +234,6 @@ function extractMessageAttachments(msg: DispatchMessage): DispatchAttachment[] {
   return out;
 }
 
-function detectDesktopViewport(): boolean {
-  return typeof window !== "undefined" ? window.innerWidth >= 1024 : true;
-}
-
 function escapeCssAttributeValue(value: string): string {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
     return CSS.escape(value);
@@ -262,8 +260,6 @@ export function ProjectDispatcherChatView({
     dagByProject,
     projectViewMode,
     setProjectViewMode,
-    executionDrawerOpen,
-    closeExecutionDrawer,
     openRightDockPane,
     openExecutionDrawer,
     focusedWorkerSessionJobId,
@@ -434,22 +430,6 @@ export function ProjectDispatcherChatView({
   const [highlightedMessageId, setHighlightedMessageId] = useState<
     string | null
   >(null);
-  const [activeOutlineMessageId, setActiveOutlineMessageId] = useState<
-    string | null
-  >(null);
-  const [isDesktopViewport, setIsDesktopViewport] = useState(
-    detectDesktopViewport,
-  );
-  const [userToggledDesktopOutline, setUserToggledDesktopOutline] = useState<
-    boolean | null
-  >(null);
-  const [outlineFilterQuery, setOutlineFilterQuery] = useState("");
-  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
-  useBackOverlay(
-    mobileOutlineOpen,
-    () => setMobileOutlineOpen(false),
-    "chat-mobile-outline",
-  );
   useBackOverlay(
     cuiPaletteOpen,
     () => setCuiPaletteOpen(false),
@@ -465,34 +445,6 @@ export function ProjectDispatcherChatView({
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
-  const outlineBtnRef = useRef<HTMLButtonElement | null>(null);
-  const modeHintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevHintChatModeRef = useRef<ChatInteractionMode>(chatMode);
-  const [transientModeHint, setTransientModeHint] =
-    useState<ChatInteractionMode | null>(null);
-  const [modeHintSeq, setModeHintSeq] = useState(0);
-  useEffect(() => {
-    if (prevHintChatModeRef.current === chatMode) return;
-    prevHintChatModeRef.current = chatMode;
-    if (modeHintTimerRef.current) {
-      clearTimeout(modeHintTimerRef.current);
-      modeHintTimerRef.current = null;
-    }
-    setTransientModeHint(chatMode);
-    setModeHintSeq((seq) => seq + 1);
-    modeHintTimerRef.current = setTimeout(() => {
-      setTransientModeHint(null);
-      modeHintTimerRef.current = null;
-    }, 1400);
-  }, [chatMode]);
-  useEffect(() => {
-    return () => {
-      if (modeHintTimerRef.current) {
-        clearTimeout(modeHintTimerRef.current);
-      }
-    };
-  }, []);
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProject?.id ?? null;
   const requestSeqRef = useRef(0);
@@ -517,20 +469,8 @@ export function ProjectDispatcherChatView({
   const pendingJumpTargetRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const postSwitchObserverCleanupRef = useRef<(() => void) | null>(null);
-  const scrollSpyRafRef = useRef<number | null>(null);
   const loadingOlderRef = useRef(false);
   const loadingNewerRef = useRef(false);
-
-  useEffect(() => {
-    const syncViewport = () => {
-      setIsDesktopViewport(detectDesktopViewport());
-    };
-    syncViewport();
-    window.addEventListener("resize", syncViewport);
-    return () => {
-      window.removeEventListener("resize", syncViewport);
-    };
-  }, []);
 
   useEffect(() => {
     if (prevChatModeRef.current === chatMode) return;
@@ -557,9 +497,6 @@ export function ProjectDispatcherChatView({
       }
       if (highlightTimerRef.current) {
         clearTimeout(highlightTimerRef.current);
-      }
-      if (scrollSpyRafRef.current !== null) {
-        cancelAnimationFrame(scrollSpyRafRef.current);
       }
       postSwitchObserverCleanupRef.current?.();
     };
@@ -600,10 +537,7 @@ export function ProjectDispatcherChatView({
     fullClientMessagesRef.current = [];
     setPagination(null);
     setHighlightedMessageId(null);
-    setActiveOutlineMessageId(null);
     setShowScrollToBottom(false);
-    setMobileOutlineOpen(false);
-    setUserToggledDesktopOutline(null);
     setPendingQuotes([]);
     setInlineQuoteTarget(null);
     loadingOlderRef.current = false;
@@ -970,7 +904,6 @@ export function ProjectDispatcherChatView({
 
   const triggerMessageHighlight = useCallback((messageId: string) => {
     setHighlightedMessageId(messageId);
-    setActiveOutlineMessageId(messageId);
     if (highlightTimerRef.current) {
       clearTimeout(highlightTimerRef.current);
     }
@@ -1503,32 +1436,21 @@ export function ProjectDispatcherChatView({
     () => state?.userMessageOutline ?? buildOutlineFromMessages(messages),
     [state?.userMessageOutline, messages],
   );
-  const orderedOutlineItems = useMemo(
-    () => [...outlineItems].reverse(),
-    [outlineItems],
-  );
-  const filteredOutlineItems = useMemo(() => {
-    const trimmed = outlineFilterQuery.trim().toLowerCase();
-    if (!trimmed) return orderedOutlineItems;
-    return orderedOutlineItems.filter(
-      (item) =>
-        item.preview.toLowerCase().includes(trimmed) ||
-        String(item.turnIndex).includes(trimmed),
-    );
-  }, [orderedOutlineItems, outlineFilterQuery]);
   const loadedMessageIds = useMemo(
     () => new Set(messages.map((m) => m.id)),
     [messages],
   );
+  const outlineTurnItems = useMemo(
+    () => fromDispatchOutline(outlineItems, loadedMessageIds),
+    [outlineItems, loadedMessageIds],
+  );
+  const activeOutlineId = useChatOutlineScrollSpy({
+    containerRef: scrollContainerRef,
+    items: outlineTurnItems,
+    enabled: outlineTurnItems.length >= 2,
+    pinnedId: highlightedMessageId,
+  });
   const isDetachedHistory = Boolean(pagination?.hasMoreNewer);
-  const desktopOutlineExpanded = userToggledDesktopOutline ?? false;
-
-  useEffect(() => {
-    if (executionDrawerOpen) {
-      setMobileOutlineOpen(false);
-      setUserToggledDesktopOutline(false);
-    }
-  }, [executionDrawerOpen]);
   const remainingOlderCount =
     pagination &&
     pagination.totalCount > messages.length &&
@@ -1863,9 +1785,6 @@ export function ProjectDispatcherChatView({
       }
       if (loadedMessageIds.has(messageId)) {
         scrollMessageElementIntoView(messageId);
-        if (!isDesktopViewport) {
-          setMobileOutlineOpen(false);
-        }
         return;
       }
 
@@ -1896,9 +1815,6 @@ export function ProjectDispatcherChatView({
               : prev,
           );
           setPagination(sliced.pagination);
-          if (!isDesktopViewport) {
-            setMobileOutlineOpen(false);
-          }
           return;
         }
 
@@ -1928,9 +1844,6 @@ export function ProjectDispatcherChatView({
             : prev,
         );
         setPagination(page.pagination);
-        if (!isDesktopViewport) {
-          setMobileOutlineOpen(false);
-        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "定位历史消息失败");
       } finally {
@@ -1940,7 +1853,6 @@ export function ProjectDispatcherChatView({
     [
       projectId,
       loadedMessageIds,
-      isDesktopViewport,
       scrollMessageElementIntoView,
     ],
   );
@@ -2135,39 +2047,6 @@ export function ProjectDispatcherChatView({
     [handleSelectOutlineMessage, openKnowledgeDoc, openTaskReport, projectId],
   );
 
-  const updateScrollSpyActiveUser = useCallback(() => {
-    const container = scrollContainerRef.current;
-    if (!container) {
-      return;
-    }
-    const containerRect = container.getBoundingClientRect();
-    if (containerRect.height <= 0) {
-      return;
-    }
-    const userNodes = container.querySelectorAll<HTMLElement>(
-      '[data-message-role="user"][data-message-id]',
-    );
-    if (userNodes.length === 0) {
-      return;
-    }
-    const anchorY = containerRect.top + containerRect.height * 0.42;
-    let bestId: string | null = null;
-    for (const node of userNodes) {
-      const rect = node.getBoundingClientRect();
-      if (rect.top <= anchorY) {
-        bestId = node.getAttribute("data-message-id");
-      } else if (!bestId) {
-        bestId = node.getAttribute("data-message-id");
-        break;
-      } else {
-        break;
-      }
-    }
-    if (bestId) {
-      setActiveOutlineMessageId(bestId);
-    }
-  }, []);
-
   const handleScrollContainerScroll = useCallback(() => {
     const el = scrollContainerRef.current;
     if (!el) {
@@ -2198,17 +2077,7 @@ export function ProjectDispatcherChatView({
       void handleLoadOlder();
     }
     lastScrollTopRef.current = el.scrollTop;
-
-    if (typeof requestAnimationFrame === "function") {
-      if (scrollSpyRafRef.current !== null) {
-        cancelAnimationFrame(scrollSpyRafRef.current);
-      }
-      scrollSpyRafRef.current = requestAnimationFrame(() => {
-        scrollSpyRafRef.current = null;
-        updateScrollSpyActiveUser();
-      });
-    }
-  }, [loadingOlder, handleLoadOlder, updateScrollSpyActiveUser]);
+  }, [loadingOlder, handleLoadOlder]);
 
   if (!activeProject) {
     if (loadingData && projects.length === 0) {
@@ -2667,7 +2536,7 @@ export function ProjectDispatcherChatView({
         >
           <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
             {/* 纯净无边框对话流：上方零堆叠 */}
-            <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
+            <div className="gs-message-stream-host relative flex flex-1 min-w-0 min-h-0 flex-col">
               <div
                 ref={featherChatScrollRef}
                 data-testid="dispatch-chat-scroll-container"
@@ -2924,6 +2793,8 @@ export function ProjectDispatcherChatView({
                         key={msg.id}
                         data-message-id={msg.id}
                         data-message-role={msg.role}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
@@ -3183,6 +3054,8 @@ export function ProjectDispatcherChatView({
                         key={msg.id}
                         data-message-id={msg.id}
                         data-message-role={msg.role}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
@@ -3346,6 +3219,8 @@ export function ProjectDispatcherChatView({
                         key={msg.id}
                         data-message-id={msg.id}
                         data-message-role={msg.role}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
@@ -3513,6 +3388,8 @@ export function ProjectDispatcherChatView({
                         key={msg.id}
                         data-message-id={msg.id}
                         data-message-role={msg.role}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
                         data-quote-target-id={msg.id}
@@ -3614,6 +3491,8 @@ export function ProjectDispatcherChatView({
                         key={msg.id}
                         data-message-id={msg.id}
                         data-message-role={msg.role}
+                        data-outline-turn-id={msg.id}
+                        data-outline-role="user"
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
                         data-testid={`creative-report-chat-card-${creativeCard.planId}`}
@@ -4056,7 +3935,15 @@ export function ProjectDispatcherChatView({
                 );
               })()}
               </div>
-              <div ref={bottomRef} className="h-px shrink-0" aria-hidden="true" />
+              <div
+                ref={bottomRef}
+                className={
+                  outlineTurnItems.length >= 2
+                    ? "h-12 sm:h-px shrink-0"
+                    : "h-px shrink-0"
+                }
+                aria-hidden="true"
+              />
               </div>
 
               <ChatQuoteSelectionToolbar
@@ -4094,20 +3981,15 @@ export function ProjectDispatcherChatView({
                   }
                 }}
               />
-            </div>
 
-            {!isDesktopViewport && mobileOutlineOpen && outlineItems.length > 0 && (
-              <ChatOutlineNav
-                items={outlineItems}
-                loadedMessageIds={loadedMessageIds}
-                activeMessageId={activeOutlineMessageId}
-                highlightedMessageId={highlightedMessageId}
-                jumpingMessageId={jumpingMessageId}
-                variant="mobile"
-                onSelectItem={(id) => void handleSelectOutlineMessage(id)}
-                onCollapse={() => setMobileOutlineOpen(false)}
+              <ChatTurnMinimapOutline
+                items={outlineTurnItems}
+                activeId={activeOutlineId}
+                highlightedId={highlightedMessageId}
+                jumpingId={jumpingMessageId}
+                onSelectTurn={(id) => void handleSelectOutlineMessage(id)}
               />
-            )}
+            </div>
 
             {error && (
             <div className="shrink-0 px-5 sm:px-8 pb-2">
@@ -4449,9 +4331,7 @@ export function ProjectDispatcherChatView({
                     projectMembers.length >= 2
                       ? {
                           label: "提及成员",
-                          triggerTestId: "dispatch-mention-trigger-btn",
-                          buttonRef: mentionBtnRef,
-                          active: mentionOpen,
+                          menuItemTestId: "dispatch-mention-trigger-btn",
                           onTrigger: () => {
                             setDraftText(
                               (prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`,
@@ -4516,7 +4396,7 @@ export function ProjectDispatcherChatView({
                   commands: {
                     label: "能力指令",
                     open: cuiPaletteOpen,
-                    triggerTestId: "cui-slash-trigger-btn",
+                    menuItemTestId: "cui-slash-trigger-btn",
                     onToggle: () => setCuiPaletteOpen((prev) => !prev),
                     popoverNode:
                       cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim()) ? (
@@ -4547,262 +4427,25 @@ export function ProjectDispatcherChatView({
                         />
                       ) : null,
                   },
-                  modeControl: (
-                    <div className="inline-flex shrink-0 items-center gap-1">
-                      <div
-                        data-testid="dispatch-chat-mode-control"
-                        className="relative inline-flex shrink-0 items-center"
-                      >
-                        {transientModeHint !== null && (
-                          <span
-                            key={`${transientModeHint}-${modeHintSeq}`}
-                            role="status"
-                            aria-live="polite"
-                            data-testid="dispatch-chat-mode-hint"
-                            data-mode={transientModeHint}
-                            className="gs-composer-mode-hint pointer-events-none absolute bottom-[calc(100%+8px)] left-0 z-30 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
-                          >
-                            <StudioIcon
-                              name={transientModeHint === "explore" ? "lightbulb" : "zap"}
-                              size="xs"
-                              className="shrink-0"
-                            />
-                            <span>{transientModeHint === "explore" ? "探索" : "自动"}</span>
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={isExplore}
-                          aria-label={
-                            isExplore
-                              ? "当前探索模式，点击切回自动模式 (Shift+Tab)"
-                              : "当前自动模式，点击切换探索模式 (Shift+Tab)"
-                          }
-                          title={
-                            isExplore
-                              ? "探索模式（只读梳理方案）· Shift+Tab 切回自动"
-                              : "自动模式（直接拆单执行）· Shift+Tab 切换探索"
-                          }
-                          data-testid="dispatch-chat-mode-toggle"
-                          data-mode={chatMode}
-                          data-disabled={sending ? "true" : "false"}
-                          disabled={sending}
-                          onClick={() => {
-                            if (sending) return;
-                            void triggerHapticFeedback("selection");
-                            setChatMode(isExplore ? "auto" : "explore");
-                          }}
-                          onKeyDown={(e) => {
-                            if (sending) return;
-                            if (e.key === "ArrowLeft" || e.key === "Home") {
-                              e.preventDefault();
-                              setChatMode("auto");
-                            } else if (e.key === "ArrowRight" || e.key === "End") {
-                              e.preventDefault();
-                              setChatMode("explore");
-                            }
-                          }}
-                          className="gs-composer-mode-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border-0"
-                        >
-                          <StudioIcon
-                            name={isExplore ? "lightbulb" : "zap"}
-                            size="toolbar"
-                            strokeWidth={1.6}
-                            weight={isExplore ? "duotone" : "regular"}
-                          />
-                        </button>
-                      </div>
-
-                      {outlineItems.length > 0 ? (
-                        <>
-                          <StudioTooltip
-                            content={`会话大纲（${outlineItems.length} 条发送记录）`}
-                            placement="top"
-                          >
-                            <button
-                              ref={outlineBtnRef}
-                              type="button"
-                              data-testid="chat-outline-toggle"
-                              data-active={
-                                (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
-                                  ? "true"
-                                  : "false"
-                              }
-                              aria-expanded={
-                                isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen
-                              }
-                              aria-label={
-                                (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
-                                  ? "收起会话大纲"
-                                  : `展开会话大纲（${outlineItems.length} 条）`
-                              }
-                              onClick={() => {
-                                if (isDesktopViewport) {
-                                  const next = !(userToggledDesktopOutline ?? false);
-                                  if (next && executionDrawerOpen) {
-                                    closeExecutionDrawer();
-                                  }
-                                  setUserToggledDesktopOutline(next);
-                                } else {
-                                  setMobileOutlineOpen((prev) => !prev);
-                                }
-                              }}
-                              className="gs-icon-action-btn inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[6px] border-0 outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
-                            >
-                              <StudioIcon
-                                name="chat-outline"
-                                size="toolbar"
-                                strokeWidth={1.6}
-                                aria-hidden
-                              />
-                              <span className="sr-only">{outlineItems.length}</span>
-                            </button>
-                          </StudioTooltip>
-
-                          {isDesktopViewport ? (
-                            <ComposerPopoverAnchor
-                              open={desktopOutlineExpanded}
-                              anchorRef={outlineBtnRef}
-                              onClose={() => setUserToggledDesktopOutline(false)}
-                              width={312}
-                              maxHeight={340}
-                              align="start"
-                              role="dialog"
-                              ariaLabel="会话大纲"
-                              testId="chat-outline-popover"
-                              className="p-0 !border-0 gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))]"
-                            >
-                              <div
-                                data-testid="chat-outline-panel"
-                                aria-label="会话大纲"
-                                className="flex max-h-[332px] flex-col overflow-hidden"
-                              >
-                                <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-b px-3 py-2">
-                                  <div className="flex min-w-0 items-center gap-1.5">
-                                    <StudioIcon name="chat-outline" size="sm" tone="secondary" />
-                                    <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
-                                      会话大纲
-                                    </span>
-                                    <span className="ml-0.5 font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
-                                      {outlineItems.length}
-                                    </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    data-testid="chat-outline-close-button"
-                                    aria-label="收起会话大纲"
-                                    onClick={() => setUserToggledDesktopOutline(false)}
-                                    className="gs-icon-action-btn inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[6px] border-0"
-                                  >
-                                    <StudioIcon name="close" size="xs" />
-                                  </button>
-                                </div>
-
-                                {outlineItems.length >= 8 ? (
-                                  <div className="shrink-0 px-2.5 pt-2 pb-1">
-                                    <div className="relative flex items-center">
-                                      <StudioIcon
-                                        name="search"
-                                        size="xs"
-                                        tone="muted"
-                                        className="pointer-events-none absolute left-2"
-                                      />
-                                      <input
-                                        type="text"
-                                        data-testid="chat-outline-filter"
-                                        value={outlineFilterQuery}
-                                        onChange={(e) => setOutlineFilterQuery(e.target.value)}
-                                        placeholder="筛选我的发送…"
-                                        className="gs-ring-hairline h-[28px] w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] pl-6 pr-6 text-[11px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                                      />
-                                      {outlineFilterQuery ? (
-                                        <button
-                                          type="button"
-                                          aria-label="清空大纲筛选"
-                                          onClick={() => setOutlineFilterQuery("")}
-                                          className="absolute right-1.5 rounded border-0 bg-transparent p-0.5 text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                                        >
-                                          <StudioIcon name="close" size="xs" />
-                                        </button>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                ) : null}
-
-                                <div
-                                  data-testid="chat-outline-list"
-                                  className="min-h-0 flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-2 py-2"
-                                >
-                                  {filteredOutlineItems.length === 0 ? (
-                                    <div className="px-2 py-4 text-center text-[11px] text-[var(--muted-foreground)]">
-                                      没有匹配的发送记录
-                                    </div>
-                                  ) : (
-                                    filteredOutlineItems.map((item) => {
-                                      const isHighlighted = highlightedMessageId === item.id;
-                                      const isActive =
-                                        isHighlighted || activeOutlineMessageId === item.id;
-                                      const isLoaded = loadedMessageIds.has(item.id);
-                                      const isJumping = jumpingMessageId === item.id;
-                                      const shortTime = formatTimeShort(item.createdAt).replace(/:\d{2}$/, "");
-                                      return (
-                                        <button
-                                          key={item.id}
-                                          type="button"
-                                          data-testid={`chat-outline-item-${item.id}`}
-                                          data-active={isActive ? "true" : "false"}
-                                          data-highlighted={isHighlighted ? "true" : "false"}
-                                          data-in-window={isLoaded ? "true" : "false"}
-                                          disabled={Boolean(jumpingMessageId)}
-                                          onClick={() => void handleSelectOutlineMessage(item.id)}
-                                          className={`flex w-full min-w-0 items-start gap-2 rounded-[6px] border-0 px-2.5 py-2 text-left transition-colors ${
-                                            isActive
-                                              ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-semibold text-[var(--foreground)]"
-                                              : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                                          }`}
-                                        >
-                                          <span className="mt-1.5 flex h-2 w-2 shrink-0 items-center justify-center">
-                                            {isJumping ? (
-                                              <StudioIcon name="loader" size="xs" tone="primary" spin />
-                                            ) : (
-                                              <span
-                                                className={`rounded-full ${
-                                                  isActive
-                                                    ? "h-1.5 w-1.5 bg-[var(--brand,var(--gs-accent))]"
-                                                    : isLoaded
-                                                      ? "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-70"
-                                                      : "h-1.5 w-1.5 bg-[var(--muted-foreground)] opacity-45"
-                                                }`}
-                                              />
-                                            )}
-                                          </span>
-                                          <div className="min-w-0 flex-1 space-y-0.5">
-                                            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted-foreground)]">
-                                              <span className="font-mono font-medium tabular-nums">
-                                                #{item.turnIndex}
-                                              </span>
-                                              <span className="shrink-0 font-mono tabular-nums">
-                                                {!isLoaded ? "历史 · " : ""}
-                                                {shortTime}
-                                              </span>
-                                            </div>
-                                            <div className="line-clamp-2 text-pretty text-[12px] leading-[17px] text-[var(--foreground)]">
-                                              {item.preview}
-                                            </div>
-                                          </div>
-                                        </button>
-                                      );
-                                    })
-                                  )}
-                                </div>
-                              </div>
-                            </ComposerPopoverAnchor>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </div>
-                  ),
+                  modeOption: {
+                    kind: "toggle",
+                    label: "探索模式（只读方案）",
+                    description: "先梳理方案与创意报告，定稿后拆单",
+                    shortcutHint: "Shift+Tab",
+                    icon: "lightbulb",
+                    active: isExplore,
+                    activeChipLabel: "探索",
+                    resetLabel: "退出探索模式，切回自动执行",
+                    tone: "info",
+                    disabled: sending,
+                    menuItemTestId: "dispatch-chat-mode-toggle",
+                    chipTestId: "dispatch-mode-chip",
+                    onChange: (next) => {
+                      if (sending) return;
+                      void triggerHapticFeedback("selection");
+                      setChatMode(next ? "explore" : "auto");
+                    },
+                  },
                   statusHint: transientStatus,
                 }}
               />

@@ -14,12 +14,17 @@ import {
   WorkItemDependencySchema,
   WorkItemEventSchema,
   WorkItemLinkSchema,
+  WorkItemLinkedExplorePlanSummarySchema,
+  WorkItemLinkedReportSummarySchema,
   WorkItemLinkedTicketSummarySchema,
   WorkItemNeedsYouPayloadSchema,
   WorkItemSchema,
+  WorkItemTraceSummarySchema,
+  deriveTaskLifecycleStage,
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
   isActiveLinkedTicketStatus,
+  normalizeTaskReportType,
   rollupWorkItemProgress,
   validateWorkItemTransition,
   type AddWorkItemDependencyInput,
@@ -27,6 +32,8 @@ import {
   type AskHumanWorkItemInput,
   type ClaimWorkItemInput,
   type OrgMemberSummary,
+  type TaskLifecycleStage,
+  type TaskReportDiffFilesResponse,
   type TransitionWorkItemInput,
   type WorkItem,
   type WorkItemChecklistItem,
@@ -36,10 +43,13 @@ import {
   type WorkItemEventKind,
   type WorkItemLink,
   type WorkItemLinkKind,
+  type WorkItemLinkedExplorePlanSummary,
+  type WorkItemLinkedReportSummary,
   type WorkItemLinkedTicketSummary,
   type WorkItemPriority,
   type WorkItemProgressMode,
   type WorkItemStatus,
+  type WorkItemTraceSummary,
   type WorkItemType,
 } from "@gamestudio/protocol";
 import type { AuthUser } from "../auth/auth-service.js";
@@ -97,6 +107,7 @@ interface WorkItemRow {
   waiting_wake_ref: string | null;
   checkback_at: number | null;
   blocked_reason: string | null;
+  lifecycle_stage?: string | null;
   version: number;
   archived_at: number | null;
   archived_reason: string | null;
@@ -153,6 +164,9 @@ interface LinkedTicketJobRow {
   model_id: string | null;
   role_label: string;
   owner_member_id: string | null;
+  explore_plan_id: string | null;
+  branch_name: string | null;
+  merge_commit_sha: string | null;
   started_at: number | null;
   created_at: number;
   updated_at: number;
@@ -167,6 +181,7 @@ export interface WorkItemActor {
 
 export interface WorkItemListFilter {
   status?: WorkItemStatus | "all";
+  lifecycleStage?: TaskLifecycleStage | "all";
   assigneeMemberId?: string;
   ownerMemberId?: string;
   unclaimedOnly?: boolean;
@@ -297,6 +312,7 @@ export class WorkItemService {
            j.id, j.task_title, j.status, t.status AS ticket_status,
            j.agent_id, j.model_id, j.role_label,
            COALESCE(t.owner_member_id, j.owner_member_id) AS owner_member_id,
+           t.explore_plan_id, t.branch_name, t.merge_commit_sha,
            j.started_at, j.created_at, j.updated_at, j.finished_at,
            COALESCE(t.item_id, j.item_id) AS item_id
          FROM orca_worker_jobs j
@@ -304,6 +320,19 @@ export class WorkItemService {
          WHERE j.project_id = ? AND j.id IN (${placeholders})`,
       )
       .all(projectId, ...idsArr) as LinkedTicketJobRow[];
+
+    const reportedTicketIds = new Set<string>();
+    try {
+      const repRows = this.db
+        .prepare(
+          `SELECT task_id FROM task_reports
+           WHERE project_id = ? AND task_id IN (${placeholders})`,
+        )
+        .all(projectId, ...idsArr) as Array<{ task_id: string }>;
+      for (const rr of repRows) reportedTicketIds.add(rr.task_id);
+    } catch {
+      // ignore stripped schemas missing task_reports
+    }
 
     const byTicketId = new Map<string, WorkItemLinkedTicketSummary>();
     for (const r of rows) {
@@ -318,6 +347,10 @@ export class WorkItemService {
           modelId: r.model_id ?? null,
           roleLabel: r.role_label,
           ownerMemberId: r.owner_member_id ?? null,
+          explorePlanId: r.explore_plan_id ?? null,
+          branchName: r.branch_name ?? null,
+          mergeCommitSha: r.merge_commit_sha ?? null,
+          hasReport: reportedTicketIds.has(r.id),
           startedAt: r.started_at ?? null,
           createdAt: r.created_at,
           updatedAt: r.updated_at,
@@ -404,6 +437,140 @@ export class WorkItemService {
       .all(...itemIds) as Array<{ parent_item_id: string; cnt: number }>;
     const childCounts = new Map(childRows.map((c) => [c.parent_item_id, c.cnt]));
 
+    // Batch 1: work_item_links for task_report and explore_plan
+    const reportIdsByItem = new Map<string, Set<string>>();
+    const planIdsByItem = new Map<string, Set<string>>();
+    for (const row of rows) {
+      const tickets = linkedTicketsByItem.get(row.id) ?? [];
+      for (const t of tickets) {
+        if (t.hasReport) {
+          const rSet = reportIdsByItem.get(row.id) ?? new Set<string>();
+          rSet.add(t.id);
+          reportIdsByItem.set(row.id, rSet);
+        }
+        if (t.explorePlanId) {
+          const pSet = planIdsByItem.get(row.id) ?? new Set<string>();
+          pSet.add(t.explorePlanId);
+          planIdsByItem.set(row.id, pSet);
+        }
+      }
+      const linkedIds = linkedIdsByItem.get(row.id) ?? [];
+      for (const tid of linkedIds) {
+        const rSet = reportIdsByItem.get(row.id) ?? new Set<string>();
+        rSet.add(tid);
+        reportIdsByItem.set(row.id, rSet);
+      }
+    }
+    const linkExtraRows = this.db
+      .prepare(
+        `SELECT item_id, kind, ref FROM work_item_links
+         WHERE item_id IN (${placeholders}) AND kind IN ('task_report', 'explore_plan')`,
+      )
+      .all(...itemIds) as Array<{ item_id: string; kind: string; ref: string }>;
+    for (const lr of linkExtraRows) {
+      if (lr.kind === "task_report") {
+        const rSet = reportIdsByItem.get(lr.item_id) ?? new Set<string>();
+        rSet.add(lr.ref);
+        reportIdsByItem.set(lr.item_id, rSet);
+      } else if (lr.kind === "explore_plan") {
+        const pSet = planIdsByItem.get(lr.item_id) ?? new Set<string>();
+        pSet.add(lr.ref);
+        planIdsByItem.set(lr.item_id, pSet);
+      }
+    }
+
+    // Batch 2: task_reports metadata for all candidate report/ticket ids
+    const allCandidateReportIds = new Set<string>();
+    for (const s of reportIdsByItem.values()) {
+      for (const id of s) allCandidateReportIds.add(id);
+    }
+    const reportMetaById = new Map<
+      string,
+      { taskId: string; reportType: string | null; updatedAt: number }
+    >();
+    if (allCandidateReportIds.size > 0) {
+      try {
+        const repIds = Array.from(allCandidateReportIds);
+        const rPh = repIds.map(() => "?").join(", ");
+        const repRows = this.db
+          .prepare(
+            `SELECT task_id, report_type, updated_at
+             FROM task_reports
+             WHERE project_id = ? AND task_id IN (${rPh})
+             ORDER BY updated_at DESC`,
+          )
+          .all(projectId, ...repIds) as Array<{
+          task_id: string;
+          report_type: string | null;
+          updated_at: number;
+        }>;
+        for (const rr of repRows) {
+          reportMetaById.set(rr.task_id, {
+            taskId: rr.task_id,
+            reportType: rr.report_type,
+            updatedAt: rr.updated_at,
+          });
+        }
+      } catch {
+        // ignore stripped schemas missing task_reports
+      }
+    }
+
+    // Batch 3: explore_plans status for all candidate plan ids
+    const allCandidatePlanIds = new Set<string>();
+    for (const s of planIdsByItem.values()) {
+      for (const id of s) allCandidatePlanIds.add(id);
+    }
+    const planStatusById = new Map<string, string>();
+    if (allCandidatePlanIds.size > 0) {
+      try {
+        const pIds = Array.from(allCandidatePlanIds);
+        const pPh = pIds.map(() => "?").join(", ");
+        const pRows = this.db
+          .prepare(
+            `SELECT id, status FROM explore_plans
+             WHERE project_id = ? AND id IN (${pPh})`,
+          )
+          .all(projectId, ...pIds) as Array<{ id: string; status: string }>;
+        for (const pr of pRows) {
+          planStatusById.set(pr.id, pr.status);
+        }
+      } catch {
+        // ignore stripped schemas missing explore_plans
+      }
+    }
+
+    // Batch 4: open report_annotations counts
+    const openAnnotByTargetKey = new Map<string, number>();
+    const allAnnotTargetKeys = new Set<string>();
+    for (const id of reportMetaById.keys()) allAnnotTargetKeys.add(id);
+    for (const id of allCandidatePlanIds) allAnnotTargetKeys.add(id);
+    if (allAnnotTargetKeys.size > 0) {
+      try {
+        const tKeys = Array.from(allAnnotTargetKeys);
+        const aPh = tKeys.map(() => "?").join(", ");
+        const aRows = this.db
+          .prepare(
+            `SELECT target_kind, target_key, COUNT(*) AS cnt
+             FROM report_annotations
+             WHERE project_id = ? AND status = 'open'
+               AND target_kind IN ('task_report', 'explore_plan')
+               AND target_key IN (${aPh})
+             GROUP BY target_kind, target_key`,
+          )
+          .all(projectId, ...tKeys) as Array<{
+          target_kind: string;
+          target_key: string;
+          cnt: number;
+        }>;
+        for (const ar of aRows) {
+          openAnnotByTargetKey.set(`${ar.target_kind}:${ar.target_key}`, ar.cnt);
+        }
+      } catch {
+        // ignore stripped schemas missing report_annotations
+      }
+    }
+
     return rows.map((row) => {
       const depIds = depsByItem.get(row.id) ?? [];
       const upstreamStatuses = depIds
@@ -418,6 +585,44 @@ export class WorkItemService {
           })()
         : null;
       const cl = checklistStats.get(row.id);
+      const linkedTickets = linkedTicketsByItem.get(row.id) ?? [];
+      const itemReports = Array.from(reportIdsByItem.get(row.id) ?? [])
+        .map((rid) => reportMetaById.get(rid))
+        .filter((r): r is NonNullable<typeof r> => Boolean(r))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const latestReport = itemReports[0] ?? null;
+      const explorePlanIds = Array.from(planIdsByItem.get(row.id) ?? []);
+      const explorePlansForItem = explorePlanIds
+        .map((pid) => planStatusById.get(pid))
+        .filter((st): st is string => Boolean(st))
+        .map((st) => ({ status: st }));
+      let openAnnotationCount = 0;
+      for (const rep of itemReports) {
+        openAnnotationCount += openAnnotByTargetKey.get(`task_report:${rep.taskId}`) ?? 0;
+      }
+      for (const pid of explorePlanIds) {
+        openAnnotationCount += openAnnotByTargetKey.get(`explore_plan:${pid}`) ?? 0;
+      }
+      const storedStage =
+        row.lifecycle_stage === "backlog" ||
+        row.lifecycle_stage === "planning" ||
+        row.lifecycle_stage === "executing" ||
+        row.lifecycle_stage === "reviewing" ||
+        row.lifecycle_stage === "completed"
+          ? row.lifecycle_stage
+          : null;
+      const derivedLifecycle = deriveTaskLifecycleStage({
+        status: row.status,
+        lifecycleStage: storedStage,
+        actualStartAt: row.actual_start_at,
+        archivedAt: row.archived_at,
+        needsYouPayload,
+        linkedTickets,
+        explorePlans: explorePlansForItem,
+        hasPlan: explorePlanIds.length > 0,
+        explorePlanIds,
+        reportCount: itemReports.length,
+      });
       const itemBase = {
         id: row.id,
         projectId: row.project_id,
@@ -463,7 +668,7 @@ export class WorkItemService {
         assignee: row.assignee_member_id ? memberMap.get(row.assignee_member_id) ?? null : null,
         requester: row.requester_member_id ? memberMap.get(row.requester_member_id) ?? null : null,
         reviewer: row.reviewer_member_id ? memberMap.get(row.reviewer_member_id) ?? null : null,
-        linkedTickets: linkedTicketsByItem.get(row.id) ?? [],
+        linkedTickets,
         dependsOnItemIds: depIds,
         checklistTotal: cl?.total ?? 0,
         checklistDone: cl?.done ?? 0,
@@ -480,6 +685,15 @@ export class WorkItemService {
           nowMs,
           upstreamStatuses,
         ),
+        lifecycleStage: derivedLifecycle.stage,
+        reportCount: itemReports.length,
+        latestReportId: latestReport?.taskId ?? null,
+        latestReportType: latestReport?.reportType
+          ? normalizeTaskReportType(latestReport.reportType)
+          : null,
+        hasPlan: explorePlanIds.length > 0,
+        explorePlanIds,
+        openAnnotationCount,
       };
       return WorkItemSchema.parse(itemBase);
     });
@@ -575,6 +789,14 @@ export class WorkItemService {
         status: row.status,
         progressMode: "auto_tickets",
         progressPct: row.progress_pct,
+        lifecycleStage:
+          row.lifecycle_stage === "backlog" ||
+          row.lifecycle_stage === "planning" ||
+          row.lifecycle_stage === "executing" ||
+          row.lifecycle_stage === "reviewing" ||
+          row.lifecycle_stage === "completed"
+            ? row.lifecycle_stage
+            : null,
         linkedTickets: ticketStatuses,
       });
     }
@@ -653,9 +875,12 @@ export class WorkItemService {
     if (filter.q?.trim()) {
       const q = filter.q.trim().toLowerCase();
       items = items.filter((item) => {
-        const hay = `#${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
+        const hay = `WI-${item.number} #${item.number} ${item.title} ${item.descriptionMd} ${item.phaseName} ${item.labels.join(" ")}`.toLowerCase();
         return hay.includes(q);
       });
+    }
+    if (filter.lifecycleStage && filter.lifecycleStage !== "all") {
+      items = items.filter((item) => item.lifecycleStage === filter.lifecycleStage);
     }
     return items;
   }
@@ -666,7 +891,14 @@ export class WorkItemService {
     return this.hydrateWorkItemRows(projectId, [row])[0] ?? null;
   }
 
-  getWorkItemDetail(projectId: string, itemId: string): WorkItemDetail {
+  getWorkItemDetail(
+    projectId: string,
+    itemId: string,
+    options?: {
+      includeDiff?: boolean;
+      getDiffFiles?: (ticketId: string) => TaskReportDiffFilesResponse | null;
+    },
+  ): WorkItemDetail {
     const item = assertFound(
       this.getWorkItem(projectId, itemId) ?? undefined,
       `Work item '${itemId}' not found`,
@@ -705,6 +937,225 @@ export class WorkItemService {
     const watcherSummariesMap = this.buildMemberSummaryMap(watcherIds);
     const actorMembers = this.memberIdentityService.getMemberSummariesByIds(actorMemberIds);
     const actorUsers = this.memberIdentityService.getUserDisplayNamesByIds(actorUserIds);
+
+    const linkedTicketIds = Array.from(
+      new Set([
+        ...(item.linkedTickets ?? []).map((t) => t.id),
+        ...linkRows.filter((l) => l.kind === "ticket").map((l) => l.ref),
+      ]),
+    );
+    const candidateReportIds = Array.from(
+      new Set([
+        ...linkedTicketIds,
+        ...linkRows.filter((l) => l.kind === "task_report").map((l) => l.ref),
+      ]),
+    );
+    const candidatePlanIds = Array.from(
+      new Set([
+        ...(item.explorePlanIds ?? []),
+        ...linkRows.filter((l) => l.kind === "explore_plan").map((l) => l.ref),
+        ...(item.linkedTickets ?? [])
+          .map((t) => t.explorePlanId)
+          .filter((id): id is string => Boolean(id)),
+      ]),
+    );
+
+    // Open annotations lookup for linked reports
+    const openAnnotByReport = new Map<string, number>();
+    if (candidateReportIds.length > 0) {
+      try {
+        const aPh = candidateReportIds.map(() => "?").join(", ");
+        const aRows = this.db
+          .prepare(
+            `SELECT target_key, COUNT(*) AS cnt FROM report_annotations
+             WHERE project_id = ? AND target_kind = 'task_report' AND status = 'open'
+               AND target_key IN (${aPh})
+             GROUP BY target_key`,
+          )
+          .all(projectId, ...candidateReportIds) as Array<{
+          target_key: string;
+          cnt: number;
+        }>;
+        for (const ar of aRows) openAnnotByReport.set(ar.target_key, ar.cnt);
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
+    const linkedReports: WorkItemLinkedReportSummary[] = [];
+    if (candidateReportIds.length > 0) {
+      try {
+        const rPh = candidateReportIds.map(() => "?").join(", ");
+        const rRows = this.db
+          .prepare(
+            `SELECT
+               tr.task_id, tr.title, tr.report_type, tr.source, tr.executive_summary,
+               tr.created_at, tr.updated_at,
+               j.status AS job_status, j.preview_url,
+               t.branch_name, t.merge_commit_sha
+             FROM task_reports tr
+             LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id AND j.project_id = tr.project_id
+             LEFT JOIN scheduling_tickets t ON t.id = tr.task_id AND t.project_id = tr.project_id
+             WHERE tr.project_id = ? AND tr.task_id IN (${rPh})
+             ORDER BY tr.updated_at DESC`,
+          )
+          .all(projectId, ...candidateReportIds) as Array<{
+          task_id: string;
+          title: string;
+          report_type: string | null;
+          source: string;
+          executive_summary: string;
+          created_at: number;
+          updated_at: number;
+          job_status: string | null;
+          preview_url: string | null;
+          branch_name: string | null;
+          merge_commit_sha: string | null;
+        }>;
+        for (const rr of rRows) {
+          linkedReports.push(
+            WorkItemLinkedReportSummarySchema.parse({
+              taskId: rr.task_id,
+              title: rr.title,
+              reportType: rr.report_type ? normalizeTaskReportType(rr.report_type) : null,
+              source: rr.source,
+              status: rr.job_status ?? "done",
+              executiveSummary: rr.executive_summary ?? "",
+              branchName: rr.branch_name ?? null,
+              mergeCommitSha: rr.merge_commit_sha ?? null,
+              previewUrl: rr.preview_url ?? null,
+              openAnnotationCount: openAnnotByReport.get(rr.task_id) ?? 0,
+              createdAt: rr.created_at,
+              updatedAt: rr.updated_at,
+            }),
+          );
+        }
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
+    const linkedExplorePlans: WorkItemLinkedExplorePlanSummary[] = [];
+    if (candidatePlanIds.length > 0) {
+      try {
+        const pPh = candidatePlanIds.map(() => "?").join(", ");
+        const pRows = this.db
+          .prepare(
+            `SELECT id, title, status, lane, summary, preview_html_path,
+                    expanded_ticket_ids_json, created_at, updated_at
+             FROM explore_plans
+             WHERE project_id = ? AND id IN (${pPh})
+             ORDER BY updated_at DESC`,
+          )
+          .all(projectId, ...candidatePlanIds) as Array<{
+          id: string;
+          title: string;
+          status: string;
+          lane: string;
+          summary: string;
+          preview_html_path: string | null;
+          expanded_ticket_ids_json: string | null;
+          created_at: number;
+          updated_at: number;
+        }>;
+        for (const pr of pRows) {
+          linkedExplorePlans.push(
+            WorkItemLinkedExplorePlanSummarySchema.parse({
+              id: pr.id,
+              title: pr.title,
+              status: pr.status,
+              lane: pr.lane,
+              summary: pr.summary ?? "",
+              previewHtmlPath: pr.preview_html_path ?? null,
+              expandedTicketIds: parseJson<string[]>(pr.expanded_ticket_ids_json ?? "[]", []),
+              createdAt: pr.created_at,
+              updatedAt: pr.updated_at,
+            }),
+          );
+        }
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
+    let totalTraceEvents = 0;
+    let latestEventAt: number | null = null;
+    let latestEventTitle: string | null = null;
+    if (linkedTicketIds.length > 0) {
+      try {
+        const tPh = linkedTicketIds.map(() => "?").join(", ");
+        const aggRow = this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt, MAX(created_at) AS max_at
+             FROM dispatch_execution_events
+             WHERE project_id = ? AND job_id IN (${tPh})`,
+          )
+          .get(projectId, ...linkedTicketIds) as
+          | { cnt: number; max_at: number | null }
+          | undefined;
+        totalTraceEvents = aggRow?.cnt ?? 0;
+        if (totalTraceEvents > 0) {
+          const latestRow = this.db
+            .prepare(
+              `SELECT title, created_at FROM dispatch_execution_events
+               WHERE project_id = ? AND job_id IN (${tPh})
+               ORDER BY created_at DESC LIMIT 1`,
+            )
+            .get(projectId, ...linkedTicketIds) as
+            | { title: string; created_at: number }
+            | undefined;
+          latestEventAt = latestRow?.created_at ?? aggRow?.max_at ?? null;
+          latestEventTitle = latestRow?.title ?? null;
+        }
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
+    let botTurnCount = 0;
+    try {
+      if (linkedTicketIds.length > 0) {
+        const tPh = linkedTicketIds.map(() => "?").join(", ");
+        const btRow = this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM bot_turns
+             WHERE project_id = ? AND (trigger_item_id = ? OR trigger_ticket_id IN (${tPh}))`,
+          )
+          .get(projectId, itemId, ...linkedTicketIds) as { cnt: number } | undefined;
+        botTurnCount = btRow?.cnt ?? 0;
+      } else {
+        const btRow = this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM bot_turns
+             WHERE project_id = ? AND trigger_item_id = ?`,
+          )
+          .get(projectId, itemId) as { cnt: number } | undefined;
+        botTurnCount = btRow?.cnt ?? 0;
+      }
+    } catch {
+      // ignore stripped schemas
+    }
+
+    const traceSummary: WorkItemTraceSummary = WorkItemTraceSummarySchema.parse({
+      totalEvents: totalTraceEvents,
+      ticketCount: linkedTicketIds.length,
+      botTurnCount,
+      latestEventAt,
+      latestEventTitle,
+    });
+
+    let diffSummaries: TaskReportDiffFilesResponse[] | undefined;
+    if (options?.includeDiff && options.getDiffFiles && linkedTicketIds.length > 0) {
+      diffSummaries = [];
+      for (const tid of linkedTicketIds) {
+        try {
+          const summary = options.getDiffFiles(tid);
+          if (summary) diffSummaries.push(summary);
+        } catch {
+          // non-fatal when git context is unavailable for a ticket
+        }
+      }
+    }
 
     return {
       item,
@@ -770,6 +1221,10 @@ export class WorkItemService {
         }),
       ),
       linkedTickets: item.linkedTickets ?? [],
+      linkedReports,
+      linkedExplorePlans,
+      traceSummary,
+      ...(diffSummaries !== undefined ? { diffSummaries } : {}),
     };
   }
 
@@ -1149,11 +1604,21 @@ export class WorkItemService {
     const completedAt = data.toStatus === "done" ? now : null;
     const progressPct = data.toStatus === "done" ? 100 : existing.progress_pct;
     const nextAssignee = data.unclaim ? null : existing.assignee_member_id;
+    const nextLifecycleStage: string | null =
+      data.toStatus === "done" || data.toStatus === "canceled"
+        ? "completed"
+        : data.lifecycleStage !== undefined
+          ? data.lifecycleStage
+          : data.toStatus === "planned"
+            ? "backlog"
+            : data.toStatus === "in_progress"
+              ? "executing"
+              : existing.lifecycle_stage ?? null;
 
     const res = this.db
       .prepare(
         `UPDATE work_items SET
-           status = ?, assignee_member_id = ?,
+           status = ?, lifecycle_stage = ?, assignee_member_id = ?,
            waiting_note = ?, waiting_wake_ref = ?, checkback_at = ?,
            blocked_reason = ?,
            needs_you_member_id = CASE WHEN ? = 'needs_you' THEN needs_you_member_id ELSE NULL END,
@@ -1164,6 +1629,7 @@ export class WorkItemService {
       )
       .run(
         data.toStatus,
+        nextLifecycleStage,
         nextAssignee,
         waitingNote,
         waitingWakeRef,
@@ -1186,6 +1652,7 @@ export class WorkItemService {
     this.recordEvent(itemId, "status", actor, data.reason ?? data.waitingNote ?? data.blockedReason ?? "", {
       from: existing.status,
       to: data.toStatus,
+      lifecycleStage: nextLifecycleStage,
       force: data.force === true,
     });
     const updated = this.emitUpdated(projectId, itemId);
@@ -1193,6 +1660,38 @@ export class WorkItemService {
       this.options.onWorkItemClosed?.(updated);
     }
     return updated;
+  }
+
+  private findPendingDispatchMessageIdForItem(
+    projectId: string,
+    itemId: string,
+  ): string | null {
+    const linkedTicketIds = new Set(
+      this.collectLinkedTicketIdsByItem(projectId, [itemId]).get(itemId) ?? [],
+    );
+    if (linkedTicketIds.size === 0) return null;
+    try {
+      const pendingRows = this.db
+        .prepare(
+          `SELECT id, payload_json FROM dispatch_messages
+           WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision'
+           ORDER BY created_at DESC`,
+        )
+        .all(projectId) as Array<{ id: string; payload_json: string }>;
+      for (const row of pendingRows) {
+        const p = parseJson<{ workerJobId?: string; ticketId?: string }>(row.payload_json, {});
+        const refId =
+          (typeof p.workerJobId === "string" && p.workerJobId.trim()) ||
+          (typeof p.ticketId === "string" && p.ticketId.trim()) ||
+          null;
+        if (refId && linkedTicketIds.has(refId)) {
+          return row.id;
+        }
+      }
+    } catch {
+      // ignore stripped schemas
+    }
+    return null;
   }
 
   askHumanOnWorkItem(
@@ -1213,12 +1712,17 @@ export class WorkItemService {
     const targetMemberId = data.needsYouMemberId ?? existing.owner_member_id;
     this.ensureMemberExists(targetMemberId);
 
+    const resolvedDispatchMessageId =
+      data.dispatchMessageId !== undefined
+        ? data.dispatchMessageId
+        : this.findPendingDispatchMessageIdForItem(projectId, itemId);
+
     const payload = WorkItemNeedsYouPayloadSchema.parse({
       question: data.question,
       comment: data.comment,
       options: data.options,
       multiSelect: data.multiSelect,
-      dispatchMessageId: null,
+      dispatchMessageId: resolvedDispatchMessageId ?? null,
     });
     const now = Date.now();
     const res = this.db
@@ -1692,9 +2196,9 @@ export class WorkItemService {
     }
     const task = assertFound(
       this.db
-        .prepare("SELECT id, title, goal_md, status, priority FROM tasks WHERE id = ? AND project_id = ? LIMIT 1")
+        .prepare("SELECT id, title, description, status, priority FROM tasks WHERE id = ? AND project_id = ? LIMIT 1")
         .get(taskId, projectId) as
-        | { id: string; title: string; goal_md: string; status: string; priority: string }
+        | { id: string; title: string; description: string; status: string; priority: string }
         | undefined,
       `Task '${taskId}' not found`,
       "TASK_NOT_FOUND",
@@ -1707,7 +2211,7 @@ export class WorkItemService {
       projectId,
       {
         title: task.title,
-        descriptionMd: task.goal_md ?? "",
+        descriptionMd: task.description ?? "",
         itemType: "task",
         priority,
       },
@@ -1728,6 +2232,32 @@ export class WorkItemService {
 
   // ==================== Orchestrator Seam Listeners ====================
 
+  private shouldAutoCloseMergedWorkItem(
+    projectId: string,
+    reviewerMemberId: string | null,
+  ): boolean {
+    if (reviewerMemberId) return false;
+    try {
+      const pRow = this.db
+        .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
+        .get(projectId) as { settings_json?: string | null } | undefined;
+      const settings = parseJson<Record<string, unknown>>(pRow?.settings_json ?? "{}", {});
+      const org =
+        settings.org && typeof settings.org === "object"
+          ? (settings.org as Record<string, unknown>)
+          : {};
+      if (org.autoCloseWorkItemOnAllTicketsMerged === true) {
+        return true;
+      }
+      const sRow = this.db
+        .prepare("SELECT trust_level FROM studio_settings WHERE id = 'default' LIMIT 1")
+        .get() as { trust_level?: string | null } | undefined;
+      return sRow?.trust_level === "full_auto";
+    } catch {
+      return false;
+    }
+  }
+
   onTicketChanged(ticketId: string): void {
     const tRow = this.db
       .prepare("SELECT project_id, item_id, status FROM scheduling_tickets WHERE id = ? LIMIT 1")
@@ -1741,13 +2271,138 @@ export class WorkItemService {
       .all(ticketId) as Array<{ item_id: string }>;
     for (const l of links) itemIds.add(l.item_id);
 
+    const now = Date.now();
     for (const itemId of itemIds) {
+      const row = this.getRow(tRow.project_id, itemId);
+      if (row && row.archived_at === null && row.status !== "done" && row.status !== "canceled") {
+        const linkedIds = this.collectLinkedTicketIdsByItem(tRow.project_id, [itemId]).get(itemId) ?? [];
+        const statusRows =
+          linkedIds.length > 0
+            ? (this.db
+                .prepare(
+                  `SELECT status FROM scheduling_tickets
+                   WHERE project_id = ? AND id IN (${linkedIds.map(() => "?").join(", ")})
+                     AND archived_at IS NULL`,
+                )
+                .all(tRow.project_id, ...linkedIds) as Array<{ status: string }>)
+            : [];
+        const statuses = statusRows.map((s) => s.status);
+        const hasReviewTicket = statuses.some(
+          (s) => s === "ready_to_merge" || s === "merging" || s === "merge_blocked",
+        );
+        const hasRunningTicket = statuses.some(
+          (s) => s === "running" || s === "starting",
+        );
+        const allMerged =
+          statuses.length > 0 && statuses.every((s) => s === "merged");
+
+        if (hasReviewTicket) {
+          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET lifecycle_stage = 'reviewing',
+                   status = ?,
+                   actual_start_at = COALESCE(actual_start_at, ?),
+                   updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(nextStatus, now, now, itemId, tRow.project_id);
+        } else if (allMerged && row.progress_mode === "auto_tickets") {
+          if (this.shouldAutoCloseMergedWorkItem(tRow.project_id, row.reviewer_member_id)) {
+            this.db
+              .prepare(
+                `UPDATE work_items
+                 SET status = 'done',
+                     lifecycle_stage = 'completed',
+                     progress_pct = 100,
+                     completed_at = COALESCE(completed_at, ?),
+                     version = version + 1,
+                     updated_at = ?
+                 WHERE id = ? AND project_id = ?`,
+              )
+              .run(now, now, itemId, tRow.project_id);
+            this.recordEvent(itemId, "status", {}, "全部关联工单已合入，自动完成", {
+              from: row.status,
+              to: "done",
+              lifecycleStage: "completed",
+              source: "auto_tickets",
+            });
+            const closed = this.emitUpdated(tRow.project_id, itemId);
+            this.options.onWorkItemClosed?.(closed);
+            continue;
+          }
+          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET lifecycle_stage = 'reviewing',
+                   status = ?,
+                   actual_start_at = COALESCE(actual_start_at, ?),
+                   progress_pct = 95,
+                   updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(nextStatus, now, now, itemId, tRow.project_id);
+        } else if (hasRunningTicket) {
+          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+          const nextStage =
+            row.lifecycle_stage === "reviewing" || row.lifecycle_stage === "backlog" || !row.lifecycle_stage
+              ? "executing"
+              : row.lifecycle_stage;
+          if (nextStatus !== row.status || nextStage !== row.lifecycle_stage) {
+            this.db
+              .prepare(
+                `UPDATE work_items
+                 SET status = ?,
+                     lifecycle_stage = ?,
+                     actual_start_at = COALESCE(actual_start_at, ?),
+                     updated_at = ?
+                 WHERE id = ? AND project_id = ?`,
+              )
+              .run(nextStatus, nextStage, now, now, itemId, tRow.project_id);
+          }
+        }
+      }
       this.recomputeAutoProgress(tRow.project_id, itemId);
       this.emitUpdated(tRow.project_id, itemId);
     }
   }
 
   onDecisionResolved(event: OrgDecisionResolvedEvent): void {
+    const linkedItemIdsFromTicket = new Set<string>();
+    try {
+      const dmRow = this.db
+        .prepare("SELECT payload_json FROM dispatch_messages WHERE id = ? LIMIT 1")
+        .get(event.messageId) as { payload_json?: string | null } | undefined;
+      if (dmRow?.payload_json) {
+        const dmPayload = parseJson<{ workerJobId?: string; ticketId?: string }>(
+          dmRow.payload_json,
+          {},
+        );
+        const ticketId =
+          (typeof dmPayload.workerJobId === "string" && dmPayload.workerJobId.trim()) ||
+          (typeof dmPayload.ticketId === "string" && dmPayload.ticketId.trim()) ||
+          null;
+        if (ticketId) {
+          const tRow = this.db
+            .prepare("SELECT item_id FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
+            .get(ticketId, event.projectId) as { item_id: string | null } | undefined;
+          if (tRow?.item_id) linkedItemIdsFromTicket.add(tRow.item_id);
+          const linkRows = this.db
+            .prepare(
+              `SELECT l.item_id FROM work_item_links l
+               JOIN work_items w ON w.id = l.item_id
+               WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ?`,
+            )
+            .all(event.projectId, ticketId) as Array<{ item_id: string }>;
+          for (const lr of linkRows) linkedItemIdsFromTicket.add(lr.item_id);
+        }
+      }
+    } catch {
+      // ignore stripped schemas
+    }
+
     const rows = this.db
       .prepare(
         `SELECT id, needs_you_payload_json, needs_you_member_id
@@ -1764,7 +2419,10 @@ export class WorkItemService {
       const payload = row.needs_you_payload_json
         ? parseJson<{ dispatchMessageId?: string | null }>(row.needs_you_payload_json, {})
         : {};
-      if (payload.dispatchMessageId !== event.messageId) continue;
+      const matchedByMessage = payload.dispatchMessageId === event.messageId;
+      const matchedByTicketFallback =
+        !payload.dispatchMessageId && linkedItemIdsFromTicket.has(row.id);
+      if (!matchedByMessage && !matchedByTicketFallback) continue;
       this.db
         .prepare(
           `UPDATE work_items SET

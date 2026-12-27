@@ -943,29 +943,24 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByText("proj-alpha 总控回复");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 1. Peer sidebar clicks: board overview -> kanban -> reports -> wiki -> global_board -> never show topbar-back-button
+    // 1. Peer sidebar clicks: board kanban (default) -> pure docs wiki -> overview -> global_board -> never show topbar-back-button
     await user.click(await screen.findByTestId("project-view-tab-board"));
-    await screen.findByTestId("project-overview-home");
-    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
-    await user.click(await screen.findByTestId("board-view-switcher-kanban"));
     await screen.findByTestId("project-task-kanban-board");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    await screen.findByTestId("task-reports-rollup-view");
-    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
-
-    await user.click(screen.getByTestId("project-view-tab-kb"));
     await screen.findByTestId("project-knowledge-base-view");
+    expect(screen.queryByTestId("project-view-tab-reports")).toBeNull();
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // Navigating back to project board overview explicitly via board-view-switcher-overview
+    // Navigating back to project board kanban directly (W2 removed legacy board-view-switcher-overview)
     await user.click(screen.getByTestId("project-view-tab-board"));
-    await user.click(await screen.findByTestId("board-view-switcher-overview"));
-    await screen.findByTestId("project-overview-home");
+    await screen.findByTestId("project-task-kanban-board");
+    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    await user.click(screen.getByTestId("v1-nav-all-projects"));
+    await user.click(screen.getByTestId("project-switcher-trigger"));
+    await user.click(await screen.findByTestId("project-switcher-all-projects"));
+    await user.click(screen.getByTestId("project-view-tab-board"));
     await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
@@ -990,33 +985,13 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("global-overview-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 3. Drill from Task Report -> Wiki doc -> back returns to exact Task Report (not lost/rollup)
+    // 3. Open pure Wiki in proj-alpha -> drill into Settings -> single click back & Meta+]/Meta+[ return to Wiki
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-alpha"));
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    await screen.findByTestId("task-reports-rollup-view");
-    const reportRow = (await screen.findAllByTestId("col2-docs-report-item")).find(
-      (el) => el.getAttribute("data-task-id") === "tkt-alpha-1",
-    )!;
-    await user.click(reportRow);
-    const linkedDocBtn = await screen.findByTestId(
-      "report-wiki-doc-docs/tech/combo-audio.md",
-    );
-    await user.click(linkedDocBtn);
+    await screen.findByTestId("project-knowledge-base-view");
 
-    // Strict 3-column contract: Wiki link inside Report opens knowledge_doc in RightDock (center stays on Report)
-    const wikiDock = await screen.findByTestId("execution-inspector-drawer");
-    expect(wikiDock).toHaveAttribute("data-active-pane-kind", "knowledge_doc");
-    expect(await within(wikiDock).findByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(
-      await within(await screen.findByTestId("project-task-reports-view")).findByText(
-        "连击音效系统已上线并通过 0dB 峰值检查。",
-      ),
-    ).toBeInTheDocument();
-
-    // 4. Drill into Settings, switch multiple sections, single click back returns to exact report
+    // 4. Drill into Settings, switch multiple sections, single click back returns to Wiki
     await user.click(screen.getByTestId("account-menu-trigger"));
     await user.click(screen.getByTestId("nav-settings"));
     await screen.findByTestId("studio-settings-view");
@@ -1026,24 +1001,16 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
     const backFromSettingsBtn = await screen.findByTestId("settings-back-to-workspace");
     await user.click(backFromSettingsBtn);
-    expect(
-      await within(await screen.findByTestId("project-task-reports-view")).findByText(
-        "连击音效系统已上线并通过 0dB 峰值检查。",
-      ),
-    ).toBeInTheDocument();
+    await screen.findByTestId("project-knowledge-base-view");
 
-    // 5. Forward/Back keyboard shortcut (Meta+] forward to Settings, Meta+[ back to Report, popstate back to Wiki)
+    // 5. Forward/Back keyboard shortcut (Meta+] forward to Settings, Meta+[ back to Wiki)
     fireEvent.keyDown(window, { key: "]", metaKey: true });
     await screen.findByTestId("studio-settings-view");
     fireEvent.keyDown(window, { key: "[", metaKey: true });
-    expect(
-      await within(await screen.findByTestId("project-task-reports-view")).findByText(
-        "连击音效系统已上线并通过 0dB 峰值检查。",
-      ),
-    ).toBeInTheDocument();
+    await screen.findByTestId("project-knowledge-base-view");
 
-    // Simulate browser popstate back -> pops peer entries back through proj-alpha overview to global_board
-    for (let i = 0; i < 4 && !screen.queryByTestId("global-overview-view"); i += 1) {
+    // Simulate browser popstate back -> pops peer entries back to global_board
+    for (let i = 0; i < 6 && !screen.queryByTestId("global-overview-view"); i += 1) {
       fireEvent(window, new PopStateEvent("popstate", { state: null }));
     }
     await screen.findByTestId("global-overview-view");
@@ -1084,6 +1051,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(screen.getByTestId("mobile-project-pill"));
     await user.click(await screen.findByTestId("mobile-project-sheet-item-proj-alpha"));
     await user.click(await screen.findByTestId("mobile-tab-comm"));
+    await user.click(await screen.findByTestId("mobile-comm-supervisor-row"));
     await screen.findByTestId("dispatch-chat-input");
 
     await user.click(screen.getByTestId("mobile-tab-more"));
@@ -1094,53 +1062,25 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     const mobileBackBtn = await screen.findByTestId("mobile-header-back");
     await user.click(mobileBackBtn);
-    await screen.findByTestId("dispatch-chat-input");
+    await screen.findByTestId("mobile-comm-supervisor-row");
 
-    // Enter Reports via ProjectOverviewHome "全部报告" -> open task report -> click linked Wiki doc -> lands directly on reader -> hardware back returns to task report!
-    await user.click(await screen.findByTestId("mobile-tab-board"));
-    const recentReports = await screen.findByTestId("overview-recent-reports");
-    await user.click(within(recentReports).getByRole("button", { name: "全部报告" }));
-    await screen.findByTestId("project-task-reports-view");
-    const mobileReportRow = (await screen.findAllByTestId("task-report-item")).find(
-      (el) => el.getAttribute("data-task-id") === "tkt-alpha-1",
-    )!;
-    await user.click(mobileReportRow);
-    const linkedDocBtn = await screen.findByTestId(
-      "report-wiki-doc-docs/tech/combo-audio.md",
-    );
-    await user.click(linkedDocBtn);
+    // Enter Tasks -> More -> Docs (pure Wiki) -> hardware back unwinds cleanly to global_home
+    await user.click(await screen.findByTestId("mobile-tab-tasks"));
+    await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-overview-home|project-task-kanban-board/);
 
-    // Strict 3-column contract: Wiki link inside a report opens knowledge_doc inside MobileHyperlinkSheet
-    const wikiSheet = await screen.findByTestId("mobile-hyperlink-sheet");
-    expect(await within(wikiSheet).findByText("WebAudio 节拍与音量归一化正文内容。")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-tab-more"));
+    await user.click(await screen.findByTestId("mobile-more-item-docs"));
+    await screen.findByTestId("project-knowledge-base-view");
 
-    // Trigger Android hardware back button -> pops knowledge_doc sheet and returns directly to Task Report reader!
+    // Trigger Android hardware back button step by step until global_overview_view
     expect(backListeners.length).toBeGreaterThan(0);
     fireEvent(window, new Event("focus"));
-    backListeners[backListeners.length - 1]!();
-
     await waitFor(() => {
-      expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
-      expect(screen.getByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
+      if (!screen.queryByTestId("global-overview-view")) {
+        backListeners[backListeners.length - 1]!();
+      }
+      expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
     });
-
-    // Back step by step: report reader -> report list -> StarRunner overview -> global_home
-    backListeners[backListeners.length - 1]!();
-    await waitFor(() => {
-      expect(screen.getByTestId("project-task-reports-view")).toHaveAttribute("data-mobile-pane", "list");
-    });
-
-    backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("project-overview-home");
-
-    backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("dispatch-chat-input");
-
-    backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("project-overview-home");
-
-    backListeners[backListeners.length - 1]!();
-    await screen.findByTestId("global-overview-view");
 
     // Root double-back hint then minimize
     backListeners[backListeners.length - 1]!();
@@ -1224,7 +1164,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await user.click(within(reopenSheet).getByTestId("mobile-hyperlink-sheet-more"));
     const reopenMoreMenu = await within(reopenSheet).findByTestId("mobile-hyperlink-sheet-more-menu");
     await user.click(await within(reopenMoreMenu).findByTestId("mobile-hyperlink-sheet-open-main"));
-    await screen.findByTestId("project-task-reports-view");
+    await screen.findByTestId("work-standalone-report-view");
 
     fireEvent(window, new Event("focus"));
     await waitFor(() => {

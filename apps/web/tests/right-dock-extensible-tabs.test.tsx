@@ -1553,9 +1553,11 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       expect(screen.queryByTestId("media-lightbox")).toBeNull();
       await user.click(within(viewer).getByTestId("image-viewer-zoom-in"));
       expect(within(viewer).getByTestId("image-viewer-zoom-level").textContent).toMatch(/%/);
-      await user.click(within(viewer).getByTestId("image-viewer-actual"));
+      await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+      await user.click(await screen.findByTestId("image-viewer-actual"));
       expect(within(viewer).getByTestId("image-viewer-zoom-level")).toHaveTextContent("100%");
-      await user.click(within(viewer).getByTestId("image-viewer-fit"));
+      await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
+      await user.click(await screen.findByTestId("image-viewer-fit"));
 
       const conceptImg = await screen.findByAltText("概念图");
       await user.click(conceptImg);
@@ -1577,7 +1579,9 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
 
       // 6. Switch center view & project -> tabs persist in memory!
       const tabCountBefore = within(drawer).getAllByRole("tab").length;
-      await user.click(screen.getByTestId("v1-nav-all-projects"));
+      await user.click(screen.getByTestId("project-switcher-trigger"));
+      await user.click(await screen.findByTestId("project-switcher-all-projects"));
+      await user.click(screen.getByTestId("project-view-tab-board"));
       expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
       expect(within(screen.getByTestId("execution-inspector-drawer")).getAllByRole("tab")).toHaveLength(
         tabCountBefore,
@@ -1738,155 +1742,80 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(await screen.findByTestId("worker-live-session-canvas")).toBeInTheDocument();
 
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    const reportItems = await screen.findAllByTestId("col2-docs-report-item");
-    await user.click(reportItems[0]!);
-    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
     // V-03: center navigation never implicitly force-closes an open right dock
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
   });
 
-  it("keeps master-detail list selection center-only without creative-plan snap-back", async () => {
+  it("keeps master-detail list selection center-only on pure Wiki docs without project-view-tab-reports", async () => {
     installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    expect(await screen.findByTestId("task-reports-rollup-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-
-    // Selecting a report row updates center only
-    const reportItems = await screen.findAllByTestId("col2-docs-report-item");
-    await user.click(reportItems[0]!);
-    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-
-    // Selecting a creative plan row updates center only
-    const planRow = await screen.findByTestId("col2-docs-creative-item-plan-1");
-    await user.click(planRow);
-    expect(await screen.findByTestId("creative-report-fullpage-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-
-    // Switching back to a task report stays on task report (no snap-back to creative plan)
-    await user.click(reportItems[0]!);
-    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("creative-report-fullpage-view")).toBeNull();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-
-    // Switching from creative plan back to rollup stays on rollup (no snap-back)
-    await user.click(planRow);
-    expect(await screen.findByTestId("creative-report-fullpage-view")).toBeInTheDocument();
-    await user.click(screen.getByTestId("project-view-tab-reports"));
-    expect(await screen.findByTestId("task-reports-rollup-view")).toBeInTheDocument();
-    expect(screen.queryByTestId("creative-report-fullpage-view")).toBeNull();
+    expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-view-tab-reports")).toBeNull();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 
-  it("opens embedded report references (rollup links, derived tickets, annotation report/worker links, file diff back) in right dock keeping center intact", async () => {
+  it("opens embedded report references (file diff back, promote to Work domain, creative plan deduped inline link) in right dock", async () => {
     installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    const rollup = await screen.findByTestId("task-reports-rollup-view");
-
-    // 1. Rollup embedded references open task_report in right dock while rollup remains in center
-    await user.click(within(rollup).getByTestId("rollup-visual-open-report-job-1"));
+    // 1. Open creative plan in right dock -> verify inline "宽屏批注" button is removed (C3-#51)
+    await user.click(await screen.findByTestId("open-creative-report-btn-plan-1"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await within(drawer).findByTestId("drawer-task-report-view");
-    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
+    const planPane = await within(drawer).findByTestId("right-dock-creative-plan-pane");
+    expect(within(planPane).queryByText("宽屏批注")).toBeNull();
 
-    await user.click(within(drawer).getByTestId("right-dock-tab-close-" + drawer.querySelector("[data-pane-kind='task_report']")!.getAttribute("data-testid")!.replace("right-dock-tab-", "")));
-    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
-
-    await user.click(within(rollup).getByTestId("rollup-decision-open-report-job-1"));
-    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
-    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
-
-    await user.click(within(rollup).getByTestId("rollup-tech-open-report-job-1"));
-    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
-    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
-
-    await user.click(within(rollup).getByTestId("rollup-arch-open-report-job-1"));
-    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
-    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
-
-    // 2. Derived ticket in creative plan opens task_report tab while plan stays in center
-    const closeTaskTabBtn = within(screen.getByTestId("execution-inspector-drawer")).getByRole("button", {
-      name: /关闭标签页/,
-    });
-    await user.click(closeTaskTabBtn);
-    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
-
-    await user.click(await screen.findByTestId("col2-docs-creative-item-plan-1"));
-    const planView = await screen.findByTestId("creative-report-fullpage-view");
-    await user.click(within(planView).getByTestId("creative-report-linked-ticket-job-1"));
-    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
-    expect(screen.getByTestId("creative-report-fullpage-view")).toBeInTheDocument();
-
-    // 3. Annotation derived ticket report/session links open right dock while report stays in center
-    const reportRow = (await screen.findAllByTestId("col2-docs-report-item")).find(
-      (el) => el.getAttribute("data-task-id") === "job-1",
-    )!;
-    await user.click(reportRow);
-    const detail = await screen.findByTestId("task-report-detail-view");
-    await user.click(screen.getByTestId("task-report-annotations-toggle"));
-    const annSidebar = await screen.findByTestId("task-report-annotations-sidebar");
-
-    await user.click(await within(annSidebar).findByTestId("annotation-ticket-report-job-2"));
-    const drawerAfterAnn = await screen.findByTestId("execution-inspector-drawer");
-    await waitFor(() => {
-      expect(drawerAfterAnn).toHaveAttribute("data-active-pane-kind", "task_report");
-    });
-    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
-
-    await user.click(within(annSidebar).getByTestId("annotation-ticket-session-job-2"));
-    await waitFor(() => {
-      expect(drawerAfterAnn).toHaveAttribute("data-active-pane-kind", "worker_session");
-    });
-    await within(drawerAfterAnn).findByTestId("drawer-focused-worker-view");
-    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
-
-    // 4. Changed-file diff opens file_diff tab and "返回报告" returns to task_report tab
-    const fileItems = await within(detail).findAllByTestId("report-changed-file-item");
+    // 2. Open task report tab -> changed-file diff opens file_diff tab and "返回报告" returns to task_report tab
+    await user.click(await screen.findByTestId("outcome-open-report-msg-outcome-1"));
+    const reportPane = await within(drawer).findByTestId("drawer-task-report-view");
+    const fileItems = await within(reportPane).findAllByTestId("report-changed-file-item");
     await user.click(fileItems[0]!);
-    const diffPane = await within(drawerAfterAnn).findByTestId("right-dock-file-diff-pane");
-    expect(diffPane).toBeInTheDocument();
-    await user.click(within(drawerAfterAnn).getByTestId("right-dock-more-menu-trigger"));
+    await within(drawer).findByTestId("right-dock-file-diff-pane");
+    await user.click(within(drawer).getByTestId("right-dock-more-menu-trigger"));
     await user.click(await screen.findByTestId("drawer-diff-back-to-report"));
-    await within(drawerAfterAnn).findByTestId("drawer-task-report-view");
-    expect(within(drawerAfterAnn).queryByTestId("right-dock-file-diff-pane")).toBeNull();
+    await within(drawer).findByTestId("drawer-task-report-view");
+    expect(within(drawer).queryByTestId("right-dock-file-diff-pane")).toBeNull();
+
+    // 3. Re-open file_diff and promote via shell ↗ -> routes to Work domain and closes diff tab
+    const reportPane2 = await within(drawer).findByTestId("drawer-task-report-view");
+    const fileItems2 = await within(reportPane2).findAllByTestId("report-changed-file-item");
+    await user.click(fileItems2[0]!);
+    await within(drawer).findByTestId("right-dock-file-diff-pane");
+    await user.click(within(drawer).getByTestId("right-dock-open-in-main"));
+    await waitFor(() => {
+      expect(within(drawer).queryByTestId("right-dock-file-diff-pane")).toBeNull();
+    });
+    expect(
+      (await screen.findAllByTestId(/project-task-kanban-board|project-board-home|task-report-detail-view|work-standalone-report-view/)).length,
+    ).toBeGreaterThan(0);
   });
 
-  it("routes report worker buttons distinctly (右侧栏对比 -> right dock, 会话回看 -> center) and opens capability_run (not task_report) from Worker live session", async () => {
+  it("opens Worker live session in center (R4 closes duplicate dock tab) and opens capability_run (not task_report) from Worker live session", async () => {
     installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-reports"));
-    const reportRow = (await screen.findAllByTestId("col2-docs-report-item")).find(
-      (el) => el.getAttribute("data-task-id") === "job-1",
-    )!;
-    await user.click(reportRow);
-    await screen.findByTestId("task-report-detail-view");
-
-    // "右侧栏对比" opens worker_session tab in right dock keeping center report mounted
-    await user.click(screen.getByTestId("reports-header-more-btn"));
-    await user.click(await screen.findByTestId("task-report-open-worker-dock"));
+    await screen.findByTestId("project-dispatcher-chat-view");
+    fireEvent(window, new CustomEvent("gs:v3-open-empty-dock"));
+    await user.click(await screen.findByTestId("right-dock-empty-open-overview"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await user.click(await within(drawer).findByTestId("drawer-worker-more-job-1"));
+    await user.click(await screen.findByTestId("drawer-open-worker-chat-job-1"));
     await within(drawer).findByTestId("drawer-focused-worker-view");
-    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
 
-    // "会话回看" / "进入实时会话" navigates center to worker live session canvas
-    await user.click(screen.getByTestId("reports-header-more-btn"));
-    await user.click(await screen.findByTestId("task-report-open-worker-center"));
+    // Promote worker_session to center canvas -> R4 closes duplicate worker_session tab (project_overview tab remains active)
+    await user.click(within(drawer).getByTestId("worker-pane-open-center"));
     const canvas = await screen.findByTestId("worker-live-session-canvas");
-    // R4: promoting worker_session to center canvas closes the duplicate right-dock tab
     expect(canvas).toBeInTheDocument();
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    expect(screen.getByTestId("execution-inspector-drawer")).toHaveAttribute(
+      "data-active-pane-kind",
+      "project_overview",
+    );
+    expect(within(drawer).queryByTestId("drawer-focused-worker-view")).toBeNull();
 
     // Running capability from Worker live session opens capability_run (NOT task_report)
     const input = await within(canvas).findByTestId("drawer-steer-input");
@@ -1908,9 +1837,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Left sidebar navigation stays center-only
+    // Left sidebar navigation stays center-only (Docs lands directly on pure Wiki)
     await user.click(await screen.findByTestId("rail-nav-docs"));
-    await user.click(await screen.findByTestId("project-view-tab-kb"));
     await screen.findByTestId("kb-doc-viewer");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 

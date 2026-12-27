@@ -41,6 +41,8 @@ export interface ProjectSwitcherPopoverProps {
   pinnedProjectIds: ReadonlyArray<string>;
   attentionById: Record<string, ProjectAttentionSummary | undefined>;
   runningCountById: Record<string, number | undefined>;
+  isAllProjectsScope?: boolean;
+  onSelectAllProjectsScope?: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenAllProjects: () => void;
   onOpenProjectSettings?: (projectId: string) => void;
@@ -51,9 +53,10 @@ export interface ProjectSwitcherPopoverProps {
 
 /**
  * Multica UI v2 顶部悬浮项目切换器（Project Switcher Popover）：
+ * - 顶部固定「全部项目」单一点选作用域开关（与单项目切换并列，严格保留当前域）；
  * - 内联实时搜索全部真实项目（名称 / slug / 引擎 / 描述）；
  * - 展示徽标、运行态元信息、待处理「轮到你」紧凑 pill 与当前项勾选；
- * - 底部固定「全部项目总览」与「+ 新建项目」。
+ * - 底部提供「项目设置」（单项目作用域）与「新建项目」。
  */
 export function ProjectSwitcherPopover({
   open,
@@ -62,6 +65,8 @@ export function ProjectSwitcherPopover({
   pinnedProjectIds,
   attentionById,
   runningCountById,
+  isAllProjectsScope,
+  onSelectAllProjectsScope,
   onSelectProject,
   onOpenAllProjects,
   onOpenProjectSettings,
@@ -71,6 +76,7 @@ export function ProjectSwitcherPopover({
 }: ProjectSwitcherPopoverProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
+  const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
   const [query, setQuery] = useState("");
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -160,6 +166,32 @@ export function ProjectSwitcherPopover({
     });
   }, [pinnedProjectIds, projects, query]);
 
+  const totalNeedsYou = useMemo(
+    () =>
+      Object.values(attentionById).reduce(
+        (acc, item) => acc + (item?.needsYouCount ?? 0),
+        0,
+      ),
+    [attentionById],
+  );
+
+  const showAllProjectsRow = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return "全部项目 all projects".includes(q);
+  }, [query]);
+
+  const handleSelectAllProjects = () => {
+    if (onSelectAllProjectsScope) {
+      onSelectAllProjectsScope();
+    } else if (v3?.selectAllProjectsScope) {
+      v3.selectAllProjectsScope();
+    } else {
+      onOpenAllProjects();
+    }
+    onClose();
+  };
+
   if (!open) return null;
 
   const popoverNode = (
@@ -189,10 +221,15 @@ export function ProjectSwitcherPopover({
           value={query}
           onChange={(ev) => setQuery(ev.target.value)}
           onKeyDown={(ev) => {
-            if (ev.key === "Enter" && filteredProjects.length > 0) {
-              ev.preventDefault();
-              onSelectProject(filteredProjects[0]!.id);
-              onClose();
+            if (ev.key === "Enter") {
+              if (filteredProjects.length > 0) {
+                ev.preventDefault();
+                onSelectProject(filteredProjects[0]!.id);
+                onClose();
+              } else if (showAllProjectsRow) {
+                ev.preventDefault();
+                handleSelectAllProjects();
+              }
             }
           }}
         />
@@ -209,13 +246,66 @@ export function ProjectSwitcherPopover({
       </div>
 
       <div className="gs-v2-switcher-list" role="group" aria-label="项目列表">
-        {filteredProjects.length === 0 ? (
+        {showAllProjectsRow ? (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="project-switcher-all-projects"
+              data-active={effectiveAllScope ? "true" : "false"}
+              onClick={handleSelectAllProjects}
+              className="gs-v2-switcher-row"
+            >
+              <span
+                aria-hidden="true"
+                className="gs-v2-proj-badge gs-v2-proj-badge-lg gs-v2-proj-badge-brand"
+              >
+                <StudioIcon name="layers" size="xs" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] font-medium leading-[17px] text-[var(--foreground)]">
+                  全部项目
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground)] tabular-nums">
+                  <span>{projects.length} 个项目</span>
+                  <span>·</span>
+                  <span>跨项目全局视角</span>
+                </span>
+              </span>
+              {totalNeedsYou > 0 ? (
+                <span
+                  data-testid="project-switcher-needs-all"
+                  className="gs-v2-switcher-pill tabular-nums"
+                  title={`${totalNeedsYou} 项待拍板`}
+                >
+                  {totalNeedsYou}
+                </span>
+              ) : null}
+              <span
+                aria-hidden={!effectiveAllScope}
+                className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+              >
+                {effectiveAllScope ? (
+                  <StudioIcon
+                    name="check"
+                    size="xs"
+                    className="text-[var(--brand)]"
+                  />
+                ) : null}
+              </span>
+            </button>
+            {filteredProjects.length > 0 ? (
+              <div className="gs-v2-switcher-sep" aria-hidden="true" />
+            ) : null}
+          </>
+        ) : null}
+        {filteredProjects.length === 0 && !showAllProjectsRow ? (
           <div className="px-2.5 py-4 text-center text-[12px] text-[var(--faint-foreground)]">
             未找到匹配项目
           </div>
         ) : (
           filteredProjects.map((proj) => {
-            const isSelected = proj.id === activeProjectId;
+            const isSelected = !effectiveAllScope && proj.id === activeProjectId;
             const attn = attentionById[proj.id];
             const needsCount = attn?.needsYouCount ?? 0;
             const runningCount = runningCountById[proj.id] ?? (attn?.isRunning ? 1 : 0);
@@ -271,13 +361,18 @@ export function ProjectSwitcherPopover({
                     {needsCount}
                   </span>
                 ) : null}
-                {isSelected ? (
-                  <StudioIcon
-                    name="check"
-                    size="xs"
-                    className="shrink-0 text-[var(--brand)]"
-                  />
-                ) : null}
+                <span
+                  aria-hidden={!isSelected}
+                  className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+                >
+                  {isSelected ? (
+                    <StudioIcon
+                      name="check"
+                      size="xs"
+                      className="text-[var(--brand)]"
+                    />
+                  ) : null}
+                </span>
               </button>
             );
           })
@@ -286,20 +381,7 @@ export function ProjectSwitcherPopover({
 
       <div className="gs-v2-switcher-sep" aria-hidden="true" />
 
-      <button
-        type="button"
-        role="menuitem"
-        data-testid="project-switcher-all-projects"
-        onClick={() => {
-          onOpenAllProjects();
-          onClose();
-        }}
-        className="gs-v2-switcher-action"
-      >
-        <StudioIcon name="grid-overview" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
-        <span>全部项目总览</span>
-      </button>
-      {activeProjectId && (onOpenProjectSettings || (v3?.setActiveDomain && v3?.setTeamSubView)) ? (
+      {!effectiveAllScope && activeProjectId && (onOpenProjectSettings || (v3?.setActiveDomain && v3?.setTeamSubView)) ? (
         <button
           type="button"
           role="menuitem"

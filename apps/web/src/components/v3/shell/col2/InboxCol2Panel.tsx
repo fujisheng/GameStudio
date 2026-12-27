@@ -11,6 +11,7 @@ import {
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
   type InboxRunningJobLike,
+  type InboxScope,
   type TurnBasedInboxItem,
 } from "../../../../lib/v3/inbox-sections";
 import {
@@ -18,7 +19,6 @@ import {
   restoreSnoozedInboxItem,
   scheduleInboxUndoAction,
   setInboxError,
-  setInboxScope,
   setInboxSearchQuery,
   setInboxSortMode,
   setInboxSourceFilter,
@@ -29,6 +29,11 @@ import {
 } from "../../../../lib/v3/inbox-col2-store";
 import { type NeedsYouSource } from "../../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
+import {
+  setInboxCategoryFilter,
+  useInboxCategoryFilter,
+  type InboxCategoryFilter,
+} from "../Col2DomainHost";
 import { StudioIcon } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
 import { IconActionButton } from "../../../ui/IconActionButton";
@@ -75,6 +80,18 @@ const SOURCE_FILTER_ORDER: ReadonlyArray<NeedsYouSource> = [
   "evolution",
 ];
 
+const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{
+  id: InboxCategoryFilter;
+  label: string;
+  shortLabel: string;
+}> = [
+  { id: "all", label: "全部汇报与待办", shortLabel: "全部类别" },
+  { id: "decisions", label: "待我拍板 / 确认", shortLabel: "待拍板" },
+  { id: "deliveries", label: "任务完成与新交付", shortLabel: "新交付" },
+  { id: "blockers", label: "关键阻塞与异常", shortLabel: "阻塞异常" },
+  { id: "resolved", label: "已处理", shortLabel: "已处理" },
+];
+
 function matchesInboxFilter(
   item: TurnBasedInboxItem,
   queryLower: string,
@@ -95,19 +112,30 @@ function matchesInboxFilter(
  */
 export function InboxCol2Panel({
   projectId,
+  project,
   onCollapse,
 }: InboxCol2PanelProps) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const inboxStore = useInboxCol2Store();
+  const categoryFilter = useInboxCategoryFilter();
   const snoozedIds = useSnoozedInboxIds();
   const pendingHiddenIdsExternal = usePendingHiddenInboxIds();
 
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const filterBtnRef = useRef<HTMLButtonElement | null>(null);
-  const scopeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const categoryBtnRef = useRef<HTMLButtonElement | null>(null);
   const mountedRef = useRef(true);
+
+  const effectiveScope: InboxScope =
+    v3?.isAllProjectsScope !== undefined
+      ? v3.isAllProjectsScope
+        ? "all"
+        : "current_project"
+      : !projectId || studio?.selectedProjectId === "all"
+        ? "all"
+        : "current_project";
 
   useEffect(() => {
     mountedRef.current = true;
@@ -234,15 +262,20 @@ export function InboxCol2Panel({
   );
 
   const scopedSections = useMemo(
-    () => filterTurnBasedInboxByScope(allSections, inboxStore.scope, projectId),
-    [allSections, inboxStore.scope, projectId],
+    () => filterTurnBasedInboxByScope(allSections, effectiveScope, projectId),
+    [allSections, effectiveScope, projectId],
   );
 
   const queryLower = inboxStore.searchQuery.trim().toLowerCase();
-  const filteredNeedsMe = useMemo(
-    () => scopedSections.needs_me.filter((item) => matchesInboxFilter(item, queryLower, inboxStore.sourceFilter)),
-    [inboxStore.sourceFilter, queryLower, scopedSections.needs_me],
-  );
+  const filteredNeedsMe = useMemo(() => {
+    const base = scopedSections.needs_me.filter((item) =>
+      matchesInboxFilter(item, queryLower, inboxStore.sourceFilter),
+    );
+    if (categoryFilter === "blockers") {
+      return base.filter((item) => item.sourceKind === "blocker" || item.sourceKind === "gate");
+    }
+    return base;
+  }, [categoryFilter, inboxStore.sourceFilter, queryLower, scopedSections.needs_me]);
   const filteredWorking = useMemo(
     () => scopedSections.working.filter((item) => matchesInboxFilter(item, queryLower, inboxStore.sourceFilter)),
     [inboxStore.sourceFilter, queryLower, scopedSections.working],
@@ -251,16 +284,33 @@ export function InboxCol2Panel({
     () => scopedSections.updates.filter((item) => matchesInboxFilter(item, queryLower, inboxStore.sourceFilter)),
     [inboxStore.sourceFilter, queryLower, scopedSections.updates],
   );
-  const filteredWaiting = useMemo(
-    () => scopedSections.waiting.filter((item) => matchesInboxFilter(item, queryLower, inboxStore.sourceFilter)),
-    [inboxStore.sourceFilter, queryLower, scopedSections.waiting],
-  );
+  const filteredWaiting = useMemo(() => {
+    const base = scopedSections.waiting.filter((item) =>
+      matchesInboxFilter(item, queryLower, inboxStore.sourceFilter),
+    );
+    if (categoryFilter === "blockers") {
+      return base.filter((item) => !item.isSnoozed);
+    }
+    return base;
+  }, [categoryFilter, inboxStore.sourceFilter, queryLower, scopedSections.waiting]);
   const filteredRecent = useMemo(() => {
-    if (!queryLower) return inboxStore.recentResolved;
-    return inboxStore.recentResolved.filter((entry) =>
+    const scoped =
+      effectiveScope === "current_project" && project?.name
+        ? inboxStore.recentResolved.filter((entry) => entry.projectName === project.name)
+        : inboxStore.recentResolved;
+    if (!queryLower) return scoped;
+    return scoped.filter((entry) =>
       `${entry.title} ${entry.label} ${entry.projectName}`.toLowerCase().includes(queryLower),
     );
-  }, [inboxStore.recentResolved, queryLower]);
+  }, [effectiveScope, inboxStore.recentResolved, project?.name, queryLower]);
+
+  const showNeedsMe =
+    categoryFilter === "all" || categoryFilter === "decisions" || categoryFilter === "blockers";
+  const showWorking = categoryFilter === "all";
+  const showUpdates = categoryFilter === "all" || categoryFilter === "deliveries";
+  const showWaiting = categoryFilter === "all" || categoryFilter === "blockers";
+  const showRecent =
+    categoryFilter === "resolved" || (categoryFilter === "all" && filteredRecent.length > 0);
 
   const scopedCounts = useMemo(() => countTurnBasedInbox(scopedSections), [scopedSections]);
 
@@ -268,7 +318,7 @@ export function InboxCol2Panel({
     try {
       if (typeof api.markAllOrgDeliveriesRead === "function") {
         await api.markAllOrgDeliveriesRead(
-          inboxStore.scope === "current_project" ? (projectId ?? undefined) : undefined,
+          effectiveScope === "current_project" ? (projectId ?? undefined) : undefined,
         );
       }
       await Promise.allSettled([
@@ -289,6 +339,14 @@ export function InboxCol2Panel({
     }
   };
 
+  const advanceSelectionAfterAction = (actedId: string) => {
+    if (inboxStore.selectedItemId !== actedId) return;
+    const nextCandidate =
+      filteredNeedsMe.find((entry) => entry.id !== actedId) ??
+      scopedSections.needs_me.find((entry) => entry.id !== actedId);
+    setSelectedInboxItemId(nextCandidate?.id ?? null);
+  };
+
   const handleQuickApprove = (item: TurnBasedInboxItem) => {
     const primaryOpt = item.options?.[0] ?? {
       label: item.sourceKind === "gate" || item.sourceKind === "org_proposal" || item.sourceKind === "evolution" ? "批准" : "确认处理",
@@ -300,6 +358,7 @@ export function InboxCol2Panel({
       void item.respond?.(primaryOpt.value, undefined);
       return;
     }
+    advanceSelectionAfterAction(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
@@ -314,13 +373,15 @@ export function InboxCol2Panel({
   };
 
   const handleQuickSnooze = (item: TurnBasedInboxItem) => {
+    const previousSelectedId = inboxStore.selectedItemId;
+    advanceSelectionAfterAction(item.id);
     scheduleInboxUndoAction(
       {
         id: item.id,
         item,
         kind: "snooze",
         label: "已移至稍后",
-        previousSelectedId: inboxStore.selectedItemId,
+        previousSelectedId,
       },
       INBOX_UNDO_WINDOW_MS,
     );
@@ -349,28 +410,18 @@ export function InboxCol2Panel({
     })),
   ];
 
-  const scopeMenuItems: MenuItem[] = [
-    {
-      id: "current_project",
-      label: "仅当前项目",
-      checked: inboxStore.scope === "current_project",
-      testId: "col2-inbox-scope-current",
-      onSelect: () => {
-        setInboxScope("current_project");
-        setScopeMenuOpen(false);
-      },
+  const categoryMenuItems: MenuItem[] = INBOX_CATEGORY_OPTIONS.map((opt) => ({
+    id: opt.id,
+    label: opt.label,
+    checked: categoryFilter === opt.id,
+    testId: `col2-inbox-category-${opt.id}`,
+    onSelect: () => {
+      setInboxCategoryFilter(opt.id);
+      setCategoryMenuOpen(false);
     },
-    {
-      id: "all",
-      label: "全部项目",
-      checked: inboxStore.scope === "all",
-      testId: "col2-inbox-scope-all",
-      onSelect: () => {
-        setInboxScope("all");
-        setScopeMenuOpen(false);
-      },
-    },
-  ];
+  }));
+  const activeCategoryShortLabel =
+    INBOX_CATEGORY_OPTIONS.find((opt) => opt.id === categoryFilter)?.shortLabel ?? "全部类别";
 
   const renderInboxRow = (item: TurnBasedInboxItem) => {
     const isActive = inboxStore.selectedItemId === item.id;
@@ -406,7 +457,7 @@ export function InboxCol2Panel({
             <span className="shrink-0">
               {COMPACT_SOURCE_LABELS[item.sourceKind] ?? item.sourceLabel}
             </span>
-            {inboxStore.scope === "all" && item.projectName ? (
+            {effectiveScope === "all" && item.projectName ? (
               <>
                 <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
                 <span className="min-w-0 truncate">{item.projectName}</span>
@@ -520,23 +571,26 @@ export function InboxCol2Panel({
         filterSlot={
           <>
             <FilterTrigger
-              ref={scopeBtnRef}
-              icon="layers"
-              label={inboxStore.scope === "all" ? "全部项目" : "仅当前项目"}
-              active={false}
-              open={scopeMenuOpen}
-              testId="col2-inbox-scope-toggle"
-              onClick={() => setScopeMenuOpen((v) => !v)}
+              ref={categoryBtnRef}
+              icon="list-filter"
+              label={activeCategoryShortLabel}
+              active={categoryFilter !== "all"}
+              open={categoryMenuOpen}
+              testId="col2-inbox-category-toggle"
+              onClear={
+                categoryFilter !== "all" ? () => setInboxCategoryFilter("all") : undefined
+              }
+              onClick={() => setCategoryMenuOpen((v) => !v)}
             />
             <Menu
-              open={scopeMenuOpen}
-              items={scopeMenuItems}
-              anchorRef={scopeBtnRef}
-              ignoreOutsideRefs={[scopeBtnRef]}
+              open={categoryMenuOpen}
+              items={categoryMenuItems}
+              anchorRef={categoryBtnRef}
+              ignoreOutsideRefs={[categoryBtnRef]}
               align="start"
-              ariaLabel="切换项目范围"
-              testId="col2-inbox-scope-menu"
-              onClose={() => setScopeMenuOpen(false)}
+              ariaLabel="筛选收件箱类别"
+              testId="col2-inbox-category-menu"
+              onClose={() => setCategoryMenuOpen(false)}
             />
           </>
         }
@@ -554,92 +608,106 @@ export function InboxCol2Panel({
           </button>
         }
       >
-        <MasterListGroup
-          label="轮到你"
-          count={filteredNeedsMe.length}
-          dotTone={filteredNeedsMe.length > 0 ? "warning" : "neutral"}
-          testId="col2-inbox-group-needs-me"
-        >
-          {filteredNeedsMe.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-              暂无待拍板事项
-            </div>
-          ) : (
-            filteredNeedsMe.map(renderInboxRow)
-          )}
-        </MasterListGroup>
-
-        <MasterListGroup
-          label="推进中"
-          count={filteredWorking.length}
-          dotTone={filteredWorking.length > 0 ? "accent" : "neutral"}
-          testId="col2-inbox-group-working"
-        >
-          {filteredWorking.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-              暂无进行中任务
-            </div>
-          ) : (
-            filteredWorking.map(renderInboxRow)
-          )}
-        </MasterListGroup>
-
-        <MasterListGroup
-          label="新交付"
-          count={filteredUpdates.length}
-          dotTone={filteredUpdates.length > 0 ? "info" : "neutral"}
-          defaultOpen={filteredUpdates.length > 0}
-          testId="col2-inbox-group-updates"
-        >
-          {filteredUpdates.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-              暂无新交付报告
-            </div>
-          ) : (
-            filteredUpdates.map(renderInboxRow)
-          )}
-        </MasterListGroup>
-
-        <MasterListGroup
-          label="稍后"
-          count={filteredWaiting.length}
-          dotTone="neutral"
-          defaultOpen={filteredWaiting.length > 0}
-          testId="col2-inbox-group-waiting"
-        >
-          {filteredWaiting.length === 0 ? (
-            <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
-              暂无延后事项
-            </div>
-          ) : (
-            filteredWaiting.map(renderInboxRow)
-          )}
-        </MasterListGroup>
-
-        {filteredRecent.length > 0 ? (
+        {showNeedsMe ? (
           <MasterListGroup
-            label="最近已处理"
+            label={categoryFilter === "blockers" ? "关键阻塞与门禁" : "轮到你"}
+            count={filteredNeedsMe.length}
+            dotTone={filteredNeedsMe.length > 0 ? "warning" : "neutral"}
+            testId="col2-inbox-group-needs-me"
+          >
+            {filteredNeedsMe.length === 0 ? (
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                {categoryFilter === "blockers" ? "暂无关键阻塞或门禁" : "暂无待拍板事项"}
+              </div>
+            ) : (
+              filteredNeedsMe.map(renderInboxRow)
+            )}
+          </MasterListGroup>
+        ) : null}
+
+        {showWorking ? (
+          <MasterListGroup
+            label="推进中"
+            count={filteredWorking.length}
+            dotTone={filteredWorking.length > 0 ? "accent" : "neutral"}
+            testId="col2-inbox-group-working"
+          >
+            {filteredWorking.length === 0 ? (
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                暂无进行中任务
+              </div>
+            ) : (
+              filteredWorking.map(renderInboxRow)
+            )}
+          </MasterListGroup>
+        ) : null}
+
+        {showUpdates ? (
+          <MasterListGroup
+            label="新交付"
+            count={filteredUpdates.length}
+            dotTone={filteredUpdates.length > 0 ? "info" : "neutral"}
+            defaultOpen={categoryFilter === "deliveries" || filteredUpdates.length > 0}
+            testId="col2-inbox-group-updates"
+          >
+            {filteredUpdates.length === 0 ? (
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                暂无新交付报告
+              </div>
+            ) : (
+              filteredUpdates.map(renderInboxRow)
+            )}
+          </MasterListGroup>
+        ) : null}
+
+        {showWaiting ? (
+          <MasterListGroup
+            label={categoryFilter === "blockers" ? "阻塞等待" : "稍后"}
+            count={filteredWaiting.length}
+            dotTone="neutral"
+            defaultOpen={categoryFilter === "blockers" || filteredWaiting.length > 0}
+            testId="col2-inbox-group-waiting"
+          >
+            {filteredWaiting.length === 0 ? (
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                {categoryFilter === "blockers" ? "暂无阻塞等待事项" : "暂无延后事项"}
+              </div>
+            ) : (
+              filteredWaiting.map(renderInboxRow)
+            )}
+          </MasterListGroup>
+        ) : null}
+
+        {showRecent ? (
+          <MasterListGroup
+            label="已处理"
             count={filteredRecent.length}
             dotTone="neutral"
-            defaultOpen={false}
+            defaultOpen={categoryFilter === "resolved"}
             testId="col2-inbox-group-recent"
           >
-            {filteredRecent.map((entry) => (
-              <div
-                key={entry.id}
-                data-testid={`col2-inbox-recent-${entry.id}`}
-                className="flex flex-col gap-0.5 rounded-[8px] px-2.5 py-1.5 text-[var(--muted-foreground)]"
-              >
-                <span className="truncate text-[12px]">{entry.title}</span>
-                <span className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
-                  <StatusDot tone="neutral" size={5} />
-                  <span className="truncate">{entry.label}</span>
-                  {entry.projectName ? (
-                    <span className="ml-auto shrink-0 truncate">{entry.projectName}</span>
-                  ) : null}
-                </span>
+            {filteredRecent.length === 0 ? (
+              <div className="px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)]">
+                暂无已处理事项
               </div>
-            ))}
+            ) : (
+              filteredRecent.map((entry) => (
+                <div
+                  key={entry.id}
+                  data-testid={`col2-inbox-recent-${entry.id}`}
+                  className="flex flex-col gap-0.5 rounded-[8px] px-2.5 py-1.5 text-[var(--muted-foreground)]"
+                >
+                  <span className="truncate text-[12px]">{entry.title}</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground)]">
+                    <StatusDot tone="neutral" size={5} />
+                    <span className="truncate">{entry.label}</span>
+                    {entry.projectName ? (
+                      <span className="ml-auto shrink-0 truncate">{entry.projectName}</span>
+                    ) : null}
+                  </span>
+                </div>
+              ))
+            )}
           </MasterListGroup>
         ) : null}
       </ContextualMasterListShell>
