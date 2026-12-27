@@ -532,7 +532,8 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     installT5Fetch(ADMIN_USER);
     renderApp();
 
-    await user.click(await screen.findByTestId("v1-footer-settings-btn"));
+    await user.click(await screen.findByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
     expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
 
     const settingsPanel = await screen.findByTestId("col2-settings-panel");
@@ -568,7 +569,8 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
     expect(capsViewFromSettings.querySelector(".gs-split-grid")).toBeNull();
 
     // Return to Settings -> Dispatch -> 1-click jump to active project's 团队 → 项目配置
-    await user.click(screen.getByTestId("v1-footer-settings-btn"));
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
     await user.click(await screen.findByTestId("settings-nav-dispatch"));
     expect(screen.getByTestId("settings-org-automations-scope-note")).toHaveTextContent(
       "团队 → 项目配置",

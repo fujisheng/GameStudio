@@ -961,6 +961,9 @@ describe("Tag & Badge Color Semantics Governance", () => {
         </div>,
       );
 
+      // Expand architecture bucket (all buckets default collapsed when studio mock lacks knowledge view mode)
+      const archToggle = await screen.findByTestId("col2-docs-group-architecture-toggle");
+      await userEvent.setup().click(archToggle);
       const docRows = await screen.findAllByTestId("col2-docs-wiki-item");
       // IssueStudio v3 Wiki rows render quiet pure text (zero loud badges on draft/category metadata)
       for (const row of docRows) {

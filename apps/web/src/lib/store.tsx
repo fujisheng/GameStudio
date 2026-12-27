@@ -3226,6 +3226,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const openSettings = useCallback(
     (section?: SettingsSection, anchorId?: string | null) => {
+      userNavigatedRef.current = true;
       if (activeTabRef.current !== "settings") {
         rightDockWasOpenBeforeSettingsRef.current = rightDockRef.current.open;
         recordNavigationBeforeJump(

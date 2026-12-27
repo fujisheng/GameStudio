@@ -771,7 +771,8 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("v1-footer-settings-btn"));
+    await user.click(await screen.findByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
     await user.click(screen.getByTestId("settings-nav-appearance"));

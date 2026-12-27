@@ -255,6 +255,7 @@ export interface MasterListGroupProps {
   onToggle?: (nextOpen: boolean) => void;
   action?: ReactNode;
   testId?: string;
+  toggleTestId?: string;
   children: ReactNode;
 }
 
@@ -267,6 +268,7 @@ export function MasterListGroup({
   onToggle,
   action,
   testId,
+  toggleTestId,
   children,
 }: MasterListGroupProps) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
@@ -285,6 +287,7 @@ export function MasterListGroup({
       <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
         <button
           type="button"
+          data-testid={toggleTestId}
           aria-expanded={isOpen}
           onClick={handleToggle}
           className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"

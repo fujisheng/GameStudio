@@ -719,15 +719,22 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
       "team",
       "preview",
     ]);
-    // Zone C has NO duplicate studio center / all-projects button
+    // Zone A hosts top collapse/expand toggle; Zone C holds ONLY the clean single Owner avatar
+    const zoneA = within(rail).getByTestId("primary-rail-zone-a");
+    expect(within(zoneA).getByTestId("rail-expand-toggle")).toBeInTheDocument();
+    const zoneC = within(rail).getByTestId("primary-rail-zone-c");
+    expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(zoneC).queryByTestId("rail-expand-toggle")).toBeNull();
     expect(within(rail).queryByTestId("v1-nav-all-projects")).toBeNull();
+    expect(within(rail).queryByTestId("rail-tool-browser")).toBeNull();
+    expect(within(rail).queryByTestId("rail-tool-trace")).toBeNull();
+    expect(within(rail).queryByTestId("v1-footer-notifications-btn")).toBeNull();
+    expect(within(rail).queryByTestId("v1-footer-settings-btn")).toBeNull();
 
-    // Sole numeric badge on Inbox; bell dot stays off when only needsYou items exist (no real notifications)
+    // Sole numeric badge on Inbox
     await waitFor(() => {
       expect(within(rail).getByTestId("v1-nav-inbox-badge")).toHaveTextContent("1");
     });
-    expect(within(rail).queryByTestId("v1-footer-notifications-dot")).toBeNull();
-    expect(within(rail).getByTestId("v1-footer-notifications-btn").textContent?.trim()).toBe("");
     expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
 
     // Switch through all 7 single-project domains
@@ -796,11 +803,24 @@ describe("3+1 Shell Integration: PrimaryIconRail, Col2DomainHost, 8 Slots & Wind
       9,
     );
 
-    // Settings keeps Col 1 pinned
-    await user.click(within(rail).getByTestId("v1-footer-settings-btn"));
+    // Settings via Codex avatar menu keeps Col 1 pinned and shows shortcut hint
+    await user.click(within(rail).getByTestId("account-menu-trigger"));
+    const acctMenu = await screen.findByTestId("account-menu-popover");
+    const settingsMenuItem = within(acctMenu).getByTestId("nav-settings");
+    expect(settingsMenuItem).toHaveTextContent("设置");
+    expect(settingsMenuItem.textContent).toMatch(/⌘,|Ctrl\+,/);
+    await user.click(settingsMenuItem);
     expect(await screen.findByTestId("col2-settings-panel")).toBeInTheDocument();
     expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
     expect(screen.getByTestId("v1-settings-sidebar")).toBeInTheDocument();
+
+    // Return to workspace and confirm ⌘, / Ctrl+, opens Settings directly
+    await user.click(within(screen.getByTestId("v1-settings-sidebar")).getByTestId("settings-back-to-workspace"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("v1-settings-sidebar")).toBeNull();
+    });
+    fireEvent.keyDown(window, { key: ",", code: "Comma", metaKey: true });
+    expect(await screen.findByTestId("col2-settings-panel")).toBeInTheDocument();
 
     // Col 2 collapse via [◧] and restore via Col 3 [◧]
     await user.click(screen.getByTestId("sidebar-collapse-button"));

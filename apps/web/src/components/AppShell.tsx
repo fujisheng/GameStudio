@@ -44,6 +44,7 @@ import {
   matchesCol1ToggleShortcut,
   matchesCol2ToggleShortcut,
   matchesRightDockShortcut,
+  matchesSettingsShortcut,
 } from "../lib/platform-shortcuts";
 import {
   handleRightDockEscape,
@@ -654,6 +655,8 @@ export function AppShell() {
     openRightDockPane,
     notificationCenterOpen,
     popRightDockEscape,
+    openSettings,
+    settingsSection,
   });
   shortcutStateRef.current = {
     rightDockOpen,
@@ -663,6 +666,8 @@ export function AppShell() {
     openRightDockPane,
     notificationCenterOpen,
     popRightDockEscape,
+    openSettings,
+    settingsSection,
   };
 
   useEffect(() => {
@@ -887,6 +892,12 @@ export function AppShell() {
             inGlobalNav ? "global_queue" : "project",
           );
         }
+      } else if (matchesSettingsShortcut(event)) {
+        event.preventDefault();
+        setAccountMenuOpen(false);
+        setQuotaPopoverOpen(false);
+        const sc = shortcutStateRef.current;
+        sc.openSettings(sc.settingsSection || "general");
       } else if (matchesCol1ToggleShortcut(event)) {
         event.preventDefault();
         toggleCol1Mode?.();

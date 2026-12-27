@@ -8,30 +8,17 @@ import {
   type RefObject,
 } from "react";
 import {
-  BUILTIN_BROWSER_PLUGIN_ID,
   type Project,
   type SubscriptionUsageSummary,
 } from "@gamestudio/protocol";
-import {
-  defaultStudioToolPluginRegistry,
-  resolveActiveRightDockUtilities,
-  usePluginUtilityBadges,
-} from "../../../lib/plugins";
 import { useAnimatedPresence } from "../../../lib/motion";
 import {
-  formatBrowserShortcut,
   formatCol1ToggleShortcut,
   formatModKey,
-  formatNotificationsShortcut,
   formatSettingsShortcut,
-  formatTraceShortcut,
 } from "../../../lib/platform-shortcuts";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
-import {
-  mergeNotificationEntries,
-  useNotificationsStore,
-} from "../../../lib/v3/notifications";
 import {
   deriveActiveDomain,
   useOptionalWorkspaceV3,
@@ -125,17 +112,17 @@ interface CoreDomainItemSpec {
 
 /**
  * 3+1 Col 1 Primary Icon Rail (52px default rail ↔ 180px compact text rail).
- * - Zone A: Unified Scope Switcher squircle emblem (All Projects / Single Project) + ⌘K search.
+ * - Zone A: Unified Scope Switcher squircle emblem (All Projects / Single Project) + top collapse/expand rail toggle + ⌘K search.
  * - Zone B: Locked 7 core domains (inbox [sole numeric badge], comm, tasks, board, docs, team, preview [C1]).
- * - Zone C (mt-auto): browser, trace/queue, notifications (6px dot ONLY), settings (Col 1 pinned),
- *   expand/collapse text rail toggle, Owner avatar popover (quota, theme toggle, security, restart/reload/logout).
+ * - Zone C (mt-auto): Single clean Owner avatar trigger opening Codex-style account menu popover
+ *   (settings [⌘, / Ctrl+,], quota, theme toggle, security, maintenance, logout).
  * - Zero left accent bars: active state uses soft neutral --sidebar-accent squircle only.
  */
 export function PrimaryIconRail({
   onOpenCommandPalette,
-  onOpenNotifications,
-  unreadNotificationsCount = 0,
-  notificationAnchorRef,
+  onOpenNotifications: _onOpenNotifications,
+  unreadNotificationsCount: _unreadNotificationsCount = 0,
+  notificationAnchorRef: _notificationAnchorRef,
   accountMenuOpen,
   setAccountMenuOpen,
   accountMenuRef,
@@ -172,8 +159,6 @@ export function PrimaryIconRail({
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
-  const notificationsStore = useNotificationsStore();
-  const utilityBadges = usePluginUtilityBadges();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
   const localAccountRef = useRef<HTMLDivElement | null>(null);
@@ -278,59 +263,6 @@ export function PrimaryIconRail({
   const isExpanded = col1Mode === "expanded";
   const col1Width = isExpanded ? 180 : 52;
 
-  const rightDockOpen = studio?.rightDockOpen ?? false;
-  const activeRightDockTab = studio?.activeRightDockTab ?? null;
-  const browserActive = rightDockOpen && activeRightDockTab?.kind === "browser";
-  const traceActive =
-    rightDockOpen &&
-    (activeRightDockTab?.kind === "trace" ||
-      activeRightDockTab?.kind === "global_queue");
-
-  const activeUtilities = useMemo(
-    () =>
-      resolveActiveRightDockUtilities(
-        defaultStudioToolPluginRegistry,
-        studio?.studioPlugins,
-      ),
-    [studio?.studioPlugins],
-  );
-  const browserEnabled = activeUtilities.some(
-    (u) =>
-      u.plugin.id === BUILTIN_BROWSER_PLUGIN_ID ||
-      u.utility.paneKind === "browser",
-  );
-  const browserBadge = utilityBadges[BUILTIN_BROWSER_PLUGIN_ID];
-  const browserTabOpen = (studio?.rightDockTabs ?? []).some(
-    (t) => t.kind === "browser",
-  );
-  const browserDotTone =
-    browserBadge && browserBadge.count > 0
-      ? "warning"
-      : browserTabOpen
-        ? "success"
-        : null;
-
-  const resolvedUnreadNotificationsCount = useMemo(() => {
-    if (!v3) {
-      return unreadNotificationsCount;
-    }
-    const entries = mergeNotificationEntries({
-      storeItems: notificationsStore.items,
-      readExternalIds: notificationsStore.readExternalIds,
-      orgInbox: v3.orgInbox?.deliveries
-        ? { deliveries: v3.orgInbox.deliveries }
-        : null,
-      pendingLanPairings: studio?.pendingLanPairings,
-    });
-    return entries.filter((item) => !item.read).length;
-  }, [
-    notificationsStore.items,
-    notificationsStore.readExternalIds,
-    studio?.pendingLanPairings,
-    unreadNotificationsCount,
-    v3,
-  ]);
-  const hasUnreadNotifications = resolvedUnreadNotificationsCount > 0;
   const inboxBadgeLabel =
     totalNeedsYouCount > 99 ? "99+" : String(totalNeedsYouCount);
 
@@ -494,51 +426,6 @@ export function PrimaryIconRail({
     [studio, v3],
   );
 
-  const handleToggleBrowser = () => {
-    if (!studio) return;
-    if (!browserEnabled) {
-      studio.openSettings("plugins");
-      return;
-    }
-    if (browserActive) {
-      studio.closeRightDock();
-      return;
-    }
-    studio.openRightDockPane({
-      kind: "browser",
-      payload: { tabSlot: "default" },
-    });
-  };
-
-  const handleToggleTrace = () => {
-    if (!studio) return;
-    if (traceActive) {
-      studio.closeRightDock();
-      return;
-    }
-    if (isAllScope) {
-      studio.openRightDockPane({
-        kind: "global_queue",
-        payload: {},
-      });
-    } else {
-      studio.openRightDockPane({
-        kind: "trace",
-        payload: { projectId: sidebarProjectId },
-      });
-    }
-  };
-
-  const handleOpenNotifications = () => {
-    setAccountMenuOpen(false);
-    setQuotaPopoverOpen(false);
-    if (onOpenNotifications) {
-      onOpenNotifications();
-      return;
-    }
-    v3?.setNotificationCenterOpen(true);
-  };
-
   const workUnread = Boolean(
     sidebarProjectId &&
       (studio?.isProjectSubviewUnread?.(sidebarProjectId, "overview") ||
@@ -682,9 +569,10 @@ export function PrimaryIconRail({
       </div>
 
       {/* Quota Pulse inside Owner avatar popover */}
-      <div className="px-1 py-0.5">
+      <div className="py-0.5">
         <SubscriptionQuotaEntry
           variant="sidebar-footer"
+          fullWidth
           testIdPrefix="subscription-quota"
           wsStatus={wsStatus}
           usage={subscriptionUsage}
@@ -812,12 +700,17 @@ export function PrimaryIconRail({
           setAccountMenuOpen(false);
           openSettings("general");
         }}
-        className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
           activeTab === "settings" ? "gs-nav-item-active" : "gs-nav-item"
         }`}
       >
-        <StudioIcon name="settings" size="sm" tone="muted" />
-        <span>设置中心</span>
+        <span className="flex items-center gap-2">
+          <StudioIcon name="settings" size="sm" tone="muted" />
+          <span>设置</span>
+        </span>
+        <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground)]">
+          {formatSettingsShortcut()}
+        </span>
       </button>
 
       <button
@@ -961,14 +854,20 @@ export function PrimaryIconRail({
         />
       ) : null}
 
-      {/* Zone A: Project Switcher + Global Search */}
+      {/* Zone A: Project Switcher + Top Rail Collapse Toggle + Global Search */}
       <div
         data-testid="primary-rail-zone-a"
         className={`flex shrink-0 flex-col gap-1 ${
           isExpanded ? "px-2 pt-1.5 pb-1" : "items-center px-1.5 pt-1.5 pb-1"
         }`}
       >
-        <div className={isExpanded ? "w-full relative" : "relative"}>
+        <div
+          className={
+            isExpanded
+              ? "relative flex w-full items-center gap-1"
+              : "relative flex flex-col items-center gap-1"
+          }
+        >
           {renderRailTooltip(
             isAllScope
               ? "全部项目（点击切换作用域）"
@@ -1000,7 +899,7 @@ export function PrimaryIconRail({
               onClick={() => setSwitcherOpen((prev) => !prev)}
               className={`gs-v5-rail-btn ${
                 isExpanded
-                  ? "w-full justify-start gap-2 px-1.5 h-[32px]"
+                  ? "min-w-0 flex-1 justify-start gap-2 px-1.5 h-[32px]"
                   : "h-[32px] w-[32px] justify-center"
               }`}
             >
@@ -1043,6 +942,26 @@ export function PrimaryIconRail({
                   className="gs-v5-rail-dot bg-[var(--warning)]"
                 />
               ) : null}
+            </button>,
+          )}
+          {renderRailTooltip(
+            railToggleLabel,
+            railToggleShortcut,
+            <button
+              type="button"
+              data-testid="rail-expand-toggle"
+              aria-label={railToggleLabel}
+              title={`${railToggleLabel} (${railToggleShortcut})`}
+              onClick={toggleCol1Mode}
+              className={`gs-v5-rail-btn shrink-0 justify-center ${
+                isExpanded ? "h-[28px] w-[28px]" : "h-[28px] w-[32px]"
+              }`}
+            >
+              <StudioIcon
+                name={isExpanded ? "panel-left-close" : "panel-left-open"}
+                size="sm"
+                strokeWidth={1.65}
+              />
             </button>,
           )}
         </div>
@@ -1139,7 +1058,7 @@ export function PrimaryIconRail({
                     <span
                       data-testid="v1-nav-inbox-badge"
                       className={`gs-v5-rail-badge tabular-nums ${
-                        isExpanded ? "ml-auto static" : "absolute top-[2px] right-[1px]"
+                        isExpanded ? "ml-auto static" : "absolute top-[0px] right-[-2px]"
                       }`}
                     >
                       {inboxBadgeLabel}
@@ -1166,237 +1085,80 @@ export function PrimaryIconRail({
 
       <div className={`gs-v5-rail-sep ${isExpanded ? "mx-3 w-auto" : "mx-auto"}`} aria-hidden="true" />
 
-      {/* Zone C: Studio Tools, Notifications (dot only), Settings (Col 1 pinned), Expand Toggle, Owner Avatar */}
+      {/* Zone C: Minimal single Owner avatar (Codex-style menu hosts Settings, theme, security, logout) */}
       <div
         data-testid="primary-rail-zone-c"
         className={`flex shrink-0 flex-col gap-[2px] ${
           isExpanded ? "px-2 pb-3" : "items-center px-1.5 pb-3"
         }`}
       >
-        {renderRailTooltip(
-          "内置浏览器",
-          formatBrowserShortcut(),
-          <button
-            type="button"
-            data-testid="rail-tool-browser"
-            data-active="false"
-            aria-label={`内置浏览器 (${formatBrowserShortcut()})`}
-            title={`内置浏览器 (${formatBrowserShortcut()})`}
-            onClick={handleToggleBrowser}
-            className={`gs-v5-rail-btn ${
-              isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[28px]"
-                : "h-[30px] w-[32px] justify-center"
-            }`}
-          >
-            <StudioIcon name="globe" size="md" strokeWidth={browserActive ? 1.85 : 1.65} className="shrink-0" />
-            {isExpanded ? (
-              <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                内置浏览器
-              </span>
-            ) : null}
-            {browserDotTone || browserActive ? (
-              <span
-                data-testid="rail-tool-browser-dot"
-                data-dot-tone={browserDotTone ?? "success"}
-                aria-hidden="true"
-                className={`${
-                  isExpanded ? "ml-auto h-1.5 w-1.5 rounded-full shrink-0" : "gs-v5-rail-dot"
-                } ${
-                  browserDotTone === "warning"
-                    ? "bg-[var(--warning)]"
-                    : "bg-[var(--success)]"
-                }`}
-              />
-            ) : null}
-          </button>,
-        )}
-
-        {renderRailTooltip(
-          "执行轨迹与队列",
-          formatTraceShortcut(),
-          <button
-            type="button"
-            data-testid="rail-tool-trace"
-            data-active="false"
-            aria-label={`执行轨迹与队列 (${formatTraceShortcut()})`}
-            title={`执行轨迹与队列 (${formatTraceShortcut()})`}
-            onClick={handleToggleTrace}
-            className={`gs-v5-rail-btn ${
-              isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[28px]"
-                : "h-[30px] w-[32px] justify-center"
-            }`}
-          >
-            <StudioIcon name="activity" size="md" strokeWidth={traceActive ? 1.85 : 1.65} className="shrink-0" />
-            {isExpanded ? (
-              <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                执行轨迹与队列
-              </span>
-            ) : null}
-            {activeProjRunning > 0 || traceActive ? (
-              <span
-                data-testid="rail-tool-trace-dot"
-                data-dot-tone={activeProjRunning > 0 ? "in_progress" : "brand"}
-                aria-hidden="true"
-                className={`${
-                  isExpanded ? "ml-auto h-1.5 w-1.5 rounded-full shrink-0" : "gs-v5-rail-dot"
-                } ${
-                  activeProjRunning > 0
-                    ? "bg-[var(--status-in-progress,var(--success))]"
-                    : "bg-[var(--brand)]"
-                }`}
-              />
-            ) : null}
-          </button>,
-        )}
-
-        {renderRailTooltip(
-          "通知中心",
-          formatNotificationsShortcut(),
-          <button
-            ref={notificationAnchorRef}
-            type="button"
-            data-testid="v1-footer-notifications-btn"
-            aria-label={`通知中心 (${formatNotificationsShortcut()})`}
-            title={`通知中心 (${formatNotificationsShortcut()})`}
-            onClick={handleOpenNotifications}
-            className={`gs-v5-rail-btn ${
-              isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[28px]"
-                : "h-[30px] w-[32px] justify-center"
-            }`}
-          >
-            <StudioIcon name="bell" size="md" strokeWidth={1.65} className="shrink-0" />
-            {isExpanded ? (
-              <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                通知中心
-              </span>
-            ) : null}
-            {hasUnreadNotifications ? (
-              <span
-                data-testid="v1-footer-notifications-dot"
-                data-dot-tone="brand"
-                aria-hidden="true"
-                className={`${
-                  isExpanded ? "ml-auto h-1.5 w-1.5 rounded-full shrink-0" : "gs-v5-rail-dot"
-                } bg-[var(--brand)]`}
-              />
-            ) : null}
-          </button>,
-        )}
-
-        {renderRailTooltip(
-          "设置与模型矩阵",
-          formatSettingsShortcut(),
-          <button
-            type="button"
-            data-testid="v1-footer-settings-btn"
-            data-rail-domain="settings"
-            data-active={activeDomain === "settings" ? "true" : "false"}
-            aria-current={activeDomain === "settings" ? "page" : undefined}
-            aria-label={`设置与模型矩阵 (${formatSettingsShortcut()})`}
-            title={`设置与模型矩阵 (${formatSettingsShortcut()})`}
-            onClick={() => handleSelectDomain("settings")}
-            className={`gs-v5-rail-btn ${
-              isExpanded
-                ? "w-full justify-start gap-2 px-2 h-[28px]"
-                : "h-[30px] w-[32px] justify-center"
-            }`}
-          >
-            <StudioIcon
-              name="settings"
-              size="md"
-              strokeWidth={activeDomain === "settings" ? 1.85 : 1.65}
-              className="shrink-0"
-            />
-            {isExpanded ? (
-              <span className="min-w-0 flex-1 truncate text-left text-[12px]">
-                设置
-              </span>
-            ) : null}
-          </button>,
-        )}
-
-        <div className="mt-0.5 flex flex-col gap-1">
-          {isExpanded ? (
-            <div ref={accountContainerRef} className="relative flex w-full items-center gap-1">
-              {accountPopover}
+        <div
+          ref={accountContainerRef}
+          className={
+            isExpanded
+              ? "relative flex w-full items-center"
+              : "relative flex justify-center overflow-visible"
+          }
+        >
+          {accountPopover}
+          {isExpanded || accountMenuOpen ? (
+            <button
+              type="button"
+              data-testid="account-menu-trigger"
+              aria-label="账户与设置"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => {
+                setQuotaPopoverOpen(false);
+                setAccountMenuOpen((prev) => !prev);
+              }}
+              className={`gs-v5-rail-btn ${
+                isExpanded
+                  ? "h-[32px] min-w-0 flex-1 justify-start gap-2 px-1.5"
+                  : "relative h-[32px] w-[32px] justify-center rounded-full"
+              }`}
+            >
+              <UserAvatar user={user} size="sm" testId="sidebar-user-avatar" />
+              {isExpanded ? (
+                <span className="min-w-0 flex-1 truncate text-left text-[12px] font-medium text-[var(--foreground)]">
+                  {user?.displayName || user?.username || "制作人"}
+                </span>
+              ) : null}
+              {user?.mustChangePassword || hasRuntimeDrift ? (
+                <span
+                  data-testid="avatar-security-dot"
+                  className={
+                    isExpanded
+                      ? "h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]"
+                      : "gs-v5-rail-dot bg-[var(--warning)]"
+                  }
+                />
+              ) : null}
+            </button>
+          ) : (
+            <StudioTooltip content="账户与设置" shortcut={formatSettingsShortcut()} placement="right">
               <button
                 type="button"
                 data-testid="account-menu-trigger"
-                aria-label="账户、额度与主题"
+                aria-label="账户与设置"
                 aria-haspopup="menu"
                 aria-expanded={accountMenuOpen}
+                title={`账户与设置 (${formatSettingsShortcut()})`}
                 onClick={() => {
                   setQuotaPopoverOpen(false);
                   setAccountMenuOpen((prev) => !prev);
                 }}
-                className="gs-v5-rail-btn h-[32px] min-w-0 flex-1 justify-start gap-2 px-1.5"
+                className="gs-v5-rail-btn relative h-[32px] w-[32px] justify-center rounded-full"
               >
                 <UserAvatar user={user} size="sm" testId="sidebar-user-avatar" />
-                <span className="min-w-0 flex-1 truncate text-left text-[12px] font-medium text-[var(--foreground)]">
-                  {user?.displayName || user?.username || "制作人"}
-                </span>
                 {user?.mustChangePassword || hasRuntimeDrift ? (
                   <span
                     data-testid="avatar-security-dot"
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]"
+                    className="gs-v5-rail-dot bg-[var(--warning)]"
                   />
                 ) : null}
               </button>
-              <button
-                type="button"
-                data-testid="rail-expand-toggle"
-                aria-label={railToggleLabel}
-                title={`${railToggleLabel} (${railToggleShortcut})`}
-                onClick={toggleCol1Mode}
-                className="gs-v5-rail-btn h-[28px] w-[28px] justify-center"
-              >
-                <StudioIcon name="panel-left-close" size="sm" strokeWidth={1.65} />
-              </button>
-            </div>
-          ) : (
-            <>
-              {renderRailTooltip(
-                railToggleLabel,
-                railToggleShortcut,
-                <button
-                  type="button"
-                  data-testid="rail-expand-toggle"
-                  aria-label={railToggleLabel}
-                  title={`${railToggleLabel} (${railToggleShortcut})`}
-                  onClick={toggleCol1Mode}
-                  className="gs-v5-rail-btn h-[26px] w-[32px] justify-center"
-                >
-                  <StudioIcon name="panel-left-open" size="sm" strokeWidth={1.65} />
-                </button>,
-              )}
-              <div ref={accountContainerRef} className="relative flex justify-center overflow-visible">
-                {accountPopover}
-                <button
-                  type="button"
-                  data-testid="account-menu-trigger"
-                  aria-label="账户、额度与主题"
-                  aria-haspopup="menu"
-                  aria-expanded={accountMenuOpen}
-                  title="账户、额度与主题"
-                  onClick={() => {
-                    setQuotaPopoverOpen(false);
-                    setAccountMenuOpen((prev) => !prev);
-                  }}
-                  className="gs-v5-rail-btn relative h-[32px] w-[32px] justify-center rounded-full"
-                >
-                  <UserAvatar user={user} size="sm" testId="sidebar-user-avatar" />
-                  {user?.mustChangePassword || hasRuntimeDrift ? (
-                    <span
-                      data-testid="avatar-security-dot"
-                      className="gs-v5-rail-dot bg-[var(--warning)]"
-                    />
-                  ) : null}
-                </button>
-              </div>
-            </>
+            </StudioTooltip>
           )}
         </div>
       </div>

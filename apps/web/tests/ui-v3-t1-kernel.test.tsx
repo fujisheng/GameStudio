@@ -1081,12 +1081,12 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
       </ToastProvider>,
     );
 
-    const bellBtn = await screen.findByTestId("v1-footer-notifications-btn");
-    await waitFor(() => {
-      expect(bellBtn).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("v1-footer-notifications-dot")).toBeNull();
-    expect(bellBtn.textContent?.trim()).toBe("");
+    const rail = await screen.findByTestId("primary-icon-rail");
+    expect(within(rail).queryByTestId("v1-footer-notifications-btn")).toBeNull();
+    expect(within(rail).queryByTestId("rail-tool-browser")).toBeNull();
+    expect(within(rail).queryByTestId("rail-tool-trace")).toBeNull();
+    expect(within(rail).queryByTestId("v1-footer-settings-btn")).toBeNull();
+    expect(within(within(rail).getByTestId("primary-rail-zone-a")).getByTestId("rail-expand-toggle")).toBeInTheDocument();
 
     // Left sidebar preview switches center ONLY (does NOT open right dock)
     const navPreview = screen.getByTestId("v1-nav-preview");
@@ -1097,13 +1097,13 @@ describe("Track 1 · AppShell Integration: Footer Bell, Preview Center-Only, ⌘
     expect(navPreview).not.toHaveAttribute("data-dock-open");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Switch to single project so Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps bell on Col 1 rail
+    // Switch to single project so Team domain exposes project-view-tab-skills in Col 2; collapsing Col 2 keeps avatar trigger on Col 1 rail
     await user.click(await screen.findByTestId("project-switcher-trigger"));
     await user.click(await screen.findByTestId("project-switcher-item-proj-one"));
     await user.click(screen.getByTestId("project-view-tab-team"));
     expect(await screen.findByTestId("project-view-tab-skills")).toBeInTheDocument();
     await user.click(screen.getByTestId("sidebar-collapse-button"));
-    expect(screen.getByTestId("v1-footer-notifications-btn")).toBeInTheDocument();
+    expect(screen.getByTestId("account-menu-trigger")).toBeInTheDocument();
     expect(screen.queryByTestId("col2-domain-host")).toBeNull();
 
     // ⌘⇧B opens RightDock browser pane

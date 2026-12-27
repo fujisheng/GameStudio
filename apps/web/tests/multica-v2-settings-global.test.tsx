@@ -492,9 +492,9 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     installTrackCMockFetch();
     renderApp();
 
-    // Navigate from board into settings (records drill navigation target)
+    // Navigate from board into settings via ⌘, shortcut (records drill navigation target)
     await screen.findByTestId("project-switcher-trigger");
-    fireEvent.click(screen.getByTestId("v1-footer-settings-btn"));
+    fireEvent.keyDown(window, { key: ",", code: "Comma", metaKey: true });
 
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
     expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
@@ -533,8 +533,9 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
       expect(screen.queryByTestId("v1-settings-sidebar")).toBeNull();
     });
 
-    // Open global settings -> dispatch -> verify scope clarification + 1-click jump back to in-project config
-    await user.click(screen.getByTestId("v1-footer-settings-btn"));
+    // Open global settings -> dispatch via Codex avatar menu -> verify scope clarification + 1-click jump back to in-project config
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
     const settingsSidebar = await screen.findByTestId("v1-settings-sidebar");
     expect(screen.getByTestId("primary-icon-rail")).toBeInTheDocument();
     await user.click(within(settingsSidebar).getByTestId("settings-nav-dispatch"));
@@ -553,7 +554,8 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
     });
 
     // Return to global dispatch settings and confirm DeleteProjectConfirmDialog requires exact project name
-    await user.click(screen.getByTestId("v1-footer-settings-btn"));
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
     await user.click(await screen.findByTestId("settings-nav-dispatch"));
     const settingsDeleteBtn = await screen.findByTestId("settings-project-delete-btn");
     await user.click(settingsDeleteBtn);

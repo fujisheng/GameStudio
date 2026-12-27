@@ -4285,12 +4285,12 @@ describe("@gamestudio/web PWA & Workbench", () => {
     ).toBeInTheDocument();
     await user.keyboard("{Control>}.{/Control}");
 
-    // 4b. Open Project Knowledge Base tab, filter Art category, and create a new doc
+    // 4b. Open Project Knowledge Base tab, expand Art bucket (all buckets default collapsed except active doc), and create a new doc
     await user.click(screen.getByTestId("rail-nav-docs"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
-    await user.click(await screen.findByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-art"));
-    const artDocBtn = await screen.findByTestId("col2-docs-wiki-item");
+    const docsCol2ForArt = await screen.findByTestId("col2-docs-panel");
+    await user.click(await within(docsCol2ForArt).findByTestId("col2-docs-group-art-toggle"));
+    const artDocBtn = await within(within(docsCol2ForArt).getByTestId("col2-docs-group-art")).findByTestId("col2-docs-wiki-item");
     await user.click(artDocBtn);
     expect(
       await within(kbView).findByText(
@@ -4618,8 +4618,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const histToggle = within(docsCol2).queryByTestId("col2-docs-wiki-historical-toggle");
     if (histToggle) await user.click(histToggle);
     expect(await within(docsCol2).findByText("历史废弃策划 v1")).toBeInTheDocument();
-    await user.click(await screen.findByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-standards"));
+    await user.click(within(docsCol2).getByTestId("col2-docs-wiki-historical-toggle"));
     expect(within(kbView).queryByText("历史废弃策划 v1")).not.toBeInTheDocument();
     await user.click(within(kbView).getByTestId("wiki-governance-menu-trigger"));
     await user.click(await screen.findByTestId("kb-refresh-ledgers-button"));

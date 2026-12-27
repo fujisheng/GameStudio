@@ -54,7 +54,6 @@ import { StudioSelect } from "./ui/StudioSelect";
 import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { Dialog } from "./ui/Dialog";
-import { FilterTrigger } from "./ui/FilterTrigger";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { RightDockUtilityCluster } from "./right-dock";
@@ -63,7 +62,6 @@ import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import {
   bumpDocsDataVersion,
   resetDocsFilters,
-  setDocsBucketFilter,
   setDocsSearchQuery,
   setDocsSort,
   syncDocsWikiActivePathFromCol3,
@@ -87,7 +85,6 @@ import {
   type CoalescedRefresher,
 } from "../lib/stable-refresh";
 import {
-  DOCS_BUCKET_FILTER_OPTIONS,
   DOCS_SORT_CYCLE_ORDER,
   DOCS_SORT_LABELS,
   estimateReadingMinutes,
@@ -103,7 +100,6 @@ import {
   resolveWikiDocStatus,
   stripMarkdownFrontmatter,
   writePersistedWikiActivePath,
-  type DocsBucketFilter,
   type PurifiedDocBucket,
 } from "../lib/wiki-filters";
 import {
@@ -364,15 +360,24 @@ export function ProjectKnowledgeBaseView({
   const docsCol2Mounted = useIsDocsCol2Mounted();
   const isLgDesktop = useIsLgDesktop();
   const filters = docsState.wikiFilters;
-  const bucketFilter: DocsBucketFilter = docsState.docsBucketFilter;
-  const [mobileBucketMenuOpen, setMobileBucketMenuOpen] = useState(false);
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
-  const [ledgersExpanded, setLedgersExpanded] = useState(true);
-  const [collapsedBuckets, setCollapsedBuckets] = useState<
+  const [expandedBuckets, setExpandedBuckets] = useState<
     Partial<Record<PurifiedDocBucket, boolean>>
-  >({});
-  const [historicalExpanded, setHistoricalExpanded] = useState(false);
+  >(() => {
+    const initialPath =
+      selectedKnowledgePath ?? readPersistedWikiActivePath(projectId);
+    if (!initialPath) return {};
+    const matched = initialCachedListing?.items?.find(
+      (i) => i.path === initialPath || i.path.endsWith(`/${initialPath}`),
+    );
+    if (matched) return { [resolvePurifiedDocBucket(matched)]: true };
+    if (/^(?:docs\/_ledger|\.gamestudio\/_?ledger)\//i.test(initialPath)) {
+      return { ledgers: true };
+    }
+    return {};
+  });
+  const lastAutoExpandedBucketKeyRef = useRef<string | null>(null);
   const [editingDoc, setEditingDoc] = useState(false);
   const [editDraft, setEditDraft] = useState("");
   const [editPreviewOpen, setEditPreviewOpen] = useState(false);
@@ -382,7 +387,6 @@ export function ProjectKnowledgeBaseView({
   const [pendingDiscardAction, setPendingDiscardAction] = useState<
     (() => void) | null
   >(null);
-  const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
   const { scrollRef: readerScrollRef } = useScrollFeather<HTMLElement>();
@@ -600,6 +604,8 @@ export function ProjectKnowledgeBaseView({
       setPendingDiscardAction(null);
       setMobilePane("list");
       setActivePath(restoredPath);
+      lastAutoExpandedBucketKeyRef.current = null;
+      setExpandedBuckets({});
     }
   }, [
     projectId,
@@ -740,7 +746,7 @@ export function ProjectKnowledgeBaseView({
     });
   }, [queryText, resolvedCoreLedgers]);
 
-  const queryFilteredAllItems = useMemo(
+  const filteredItems = useMemo(
     () =>
       filterAndSortPurifiedDocs(items, {
         bucketFilter: "all",
@@ -749,36 +755,6 @@ export function ProjectKnowledgeBaseView({
         legacyFilters: filters,
       }),
     [items, docsState.docsSort, docsState.searchQuery, filters],
-  );
-
-  const mobileBucketFilterCounts = useMemo<Record<DocsBucketFilter, number>>(() => {
-    const next: Record<DocsBucketFilter, number> = {
-      active: 0,
-      ledgers: 0,
-      standards: 0,
-      architecture: 0,
-      art: 0,
-      design: 0,
-      all: queryFilteredAllItems.length,
-    };
-    for (const item of queryFilteredAllItems) {
-      const bucket = resolvePurifiedDocBucket(item);
-      if (bucket === "historical") continue;
-      next.active += 1;
-      next[bucket] += 1;
-    }
-    return next;
-  }, [queryFilteredAllItems]);
-
-  const filteredItems = useMemo(
-    () =>
-      filterAndSortPurifiedDocs(items, {
-        bucketFilter,
-        sortBy: docsState.docsSort,
-        query: docsState.searchQuery,
-        legacyFilters: filters,
-      }),
-    [items, bucketFilter, docsState.docsSort, docsState.searchQuery, filters],
   );
 
   // Mobile Wiki pins canonical ledgers in kb-ledgers-strip above the list; never duplicate them below.
@@ -809,31 +785,20 @@ export function ProjectKnowledgeBaseView({
     return groups;
   }, [listFilteredItems]);
 
-  const mobileActiveBucketsToRender = useMemo(() => {
-    if (bucketFilter === "ledgers") return [] as const;
-    if (bucketFilter === "active" || bucketFilter === "all") {
-      return PURIFIED_ACTIVE_BUCKET_ORDER.filter(
+  const mobileActiveBucketsToRender = useMemo(
+    () =>
+      PURIFIED_ACTIVE_BUCKET_ORDER.filter(
         (key) => mobileGroupedDocs[key].length > 0,
-      );
-    }
-    return [bucketFilter] as ReadonlyArray<
-      (typeof PURIFIED_ACTIVE_BUCKET_ORDER)[number]
-    >;
-  }, [bucketFilter, mobileGroupedDocs]);
+      ),
+    [mobileGroupedDocs],
+  );
 
   const historicalDocs = mobileGroupedDocs.historical;
   const showMobileLedgersStrip =
-    items.length > 0 &&
-    (bucketFilter === "active" ||
-      bucketFilter === "all" ||
-      bucketFilter === "ledgers") &&
-    (!queryText || visibleMobileLedgers.length > 0);
-  const showMobileHistoricalGroup =
-    historicalDocs.length > 0 &&
-    (bucketFilter === "active" || bucketFilter === "all");
+    items.length > 0 && visibleMobileLedgers.length > 0;
+  const showMobileHistoricalGroup = historicalDocs.length > 0;
 
   const filtersActive =
-    bucketFilter !== "active" ||
     docsState.docsSort !== "recommended" ||
     Boolean(queryText) ||
     hasActiveWikiFilters({
@@ -974,6 +939,26 @@ export function ProjectKnowledgeBaseView({
   useEffect(() => {
     syncDocsWikiActivePathFromCol3(projectId, activeItem?.path ?? null);
   }, [activeItem?.path, projectId]);
+
+  // Mobile (<1024px) bucket auto-expand: default ALL collapsed, expand ONLY active doc's 1 bucket
+  useEffect(() => {
+    if (!activeItem) return;
+    const key = `${projectId}:${activeItem.path}`;
+    if (lastAutoExpandedBucketKeyRef.current === key) return;
+    const bucket = resolvePurifiedDocBucket(activeItem);
+    const isInitial = lastAutoExpandedBucketKeyRef.current === null;
+    lastAutoExpandedBucketKeyRef.current = key;
+    if (isInitial) {
+      setExpandedBuckets({ [bucket]: true });
+      return;
+    }
+    setExpandedBuckets((prev) =>
+      prev[bucket] ? prev : { ...prev, [bucket]: true },
+    );
+  }, [activeItem, projectId]);
+
+  const isMobileBucketOpen = (bucket: PurifiedDocBucket): boolean =>
+    Boolean(queryText) || Boolean(expandedBuckets[bucket]);
 
   // React to explicit doc selections from Col 2 DocsCol2Panel
   useEffect(() => {
@@ -1667,34 +1652,7 @@ export function ProjectKnowledgeBaseView({
     activeItem && !createOpen && EDITABLE_WIKI_KINDS.has(activeItem.kind),
   );
   const canDeleteActiveDoc = Boolean(activeItem && !createOpen);
-  const showHistoricalSection =
-    historicalExpanded ||
-    bucketFilter === "all" ||
-    Boolean(queryText) ||
-    Boolean(activeItem && resolvePurifiedDocBucket(activeItem) === "historical");
-
-  const currentBucketOption =
-    DOCS_BUCKET_FILTER_OPTIONS.find((opt) => opt.key === bucketFilter) ??
-    DOCS_BUCKET_FILTER_OPTIONS[0]!;
-
-  const mobileBucketMenuItems = useMemo<MenuItem[]>(
-    () =>
-      DOCS_BUCKET_FILTER_OPTIONS.map((opt) => ({
-        id: `mobile-bucket-${opt.key}`,
-        label: opt.label,
-        icon: bucketFilter === opt.key ? "check" : opt.icon,
-        shortcut: listing
-          ? String(mobileBucketFilterCounts[opt.key] ?? 0)
-          : undefined,
-        dividerBefore: opt.dividerBefore,
-        testId: `mobile-wiki-filter-opt-${opt.key}`,
-        onSelect: () => {
-          pendingFilterAutoPickRef.current = true;
-          setDocsBucketFilter(projectId, opt.key);
-        },
-      })),
-    [bucketFilter, listing, mobileBucketFilterCounts, projectId],
-  );
+  const showHistoricalSection = isMobileBucketOpen("historical");
 
   const handleCycleWikiSort = () => {
     const idx = DOCS_SORT_CYCLE_ORDER.indexOf(docsState.docsSort);
@@ -2082,6 +2040,19 @@ export function ProjectKnowledgeBaseView({
               )}
             </div>
             <IconActionButton
+              testId="wiki-sort-quick-toggle"
+              data-sort={docsState.docsSort}
+              size="sm"
+              icon={
+                docsState.docsSort === "title_asc"
+                  ? "arrow-up-down"
+                  : "arrow-down"
+              }
+              active={docsState.docsSort !== "recommended"}
+              label={`排序：${DOCS_SORT_LABELS[docsState.docsSort]}`}
+              onClick={handleCycleWikiSort}
+            />
+            <IconActionButton
               testId="kb-aside-new-doc-btn"
               size="sm"
               icon="plus"
@@ -2104,38 +2075,6 @@ export function ProjectKnowledgeBaseView({
             )}
           </div>
 
-          {/* 单一下拉筛选 + 排序循环（推荐排序 / 最近更新 / 标题 A-Z） */}
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <FilterTrigger
-              ref={filterTriggerRef}
-              label={currentBucketOption.label}
-              testId="wiki-filters-toggle"
-              open={mobileBucketMenuOpen}
-              active={bucketFilter !== "active"}
-              className="min-w-0 max-w-[180px]"
-              onClick={() => setMobileBucketMenuOpen((v) => !v)}
-            />
-
-            <button
-              type="button"
-              data-testid="wiki-sort-quick-toggle"
-              title="切换 Wiki 排序方式"
-              onClick={handleCycleWikiSort}
-              className="gs-v3-quiet-sort-btn shrink-0"
-            >
-              <span>{DOCS_SORT_LABELS[docsState.docsSort]}</span>
-              <StudioIcon
-                name={
-                  docsState.docsSort === "title_asc"
-                    ? "arrow-up-down"
-                    : "arrow-down"
-                }
-                size="xs"
-                aria-hidden
-              />
-            </button>
-          </div>
-
           {filtersActive && (
             <div
               data-testid="wiki-active-filters-bar"
@@ -2154,18 +2093,6 @@ export function ProjectKnowledgeBaseView({
               </button>
             </div>
           )}
-
-          <Menu
-            open={mobileBucketMenuOpen}
-            anchorRef={filterTriggerRef}
-            ignoreOutsideRefs={[filterTriggerRef]}
-            align="start"
-            testId="mobile-wiki-bucket-filter-menu"
-            ariaLabel="筛选文档分类"
-            minWidth={204}
-            items={mobileBucketMenuItems}
-            onClose={() => setMobileBucketMenuOpen(false)}
-          />
         </div>
 
         {/* 文档语义分类列表 */}
@@ -2183,7 +2110,7 @@ export function ProjectKnowledgeBaseView({
             />
           )}
 
-          {/* 1. 核心三账本（置顶，去重展示） */}
+          {/* 1. 核心三账本（与其他桶一致可折叠，默认折叠，去重展示） */}
           {showMobileLedgersStrip && (
             <section
               data-testid="kb-ledgers-strip"
@@ -2192,12 +2119,18 @@ export function ProjectKnowledgeBaseView({
               <div className="group flex items-center justify-between gap-1 px-1.5 py-0.5 min-w-0">
                 <button
                   type="button"
-                  aria-expanded={ledgersExpanded}
-                  onClick={() => setLedgersExpanded((v) => !v)}
+                  data-testid="kb-ledgers-strip-toggle"
+                  aria-expanded={isMobileBucketOpen("ledgers")}
+                  onClick={() =>
+                    setExpandedBuckets((prev) => ({
+                      ...prev,
+                      ledgers: !prev.ledgers,
+                    }))
+                  }
                   className="inline-flex flex-1 min-w-0 items-center gap-1 border-0 bg-transparent p-0 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition"
                 >
                   <StudioIcon
-                    name={ledgersExpanded ? "chevron-down" : "chevron-right"}
+                    name={isMobileBucketOpen("ledgers") ? "chevron-down" : "chevron-right"}
                     size="xs"
                     className="shrink-0 opacity-75"
                   />
@@ -2218,7 +2151,7 @@ export function ProjectKnowledgeBaseView({
                   <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
                 </button>
               </div>
-              {ledgersExpanded && (
+              {isMobileBucketOpen("ledgers") && (
                 <div className="flex flex-col gap-0.5 min-w-0 pl-1">
                   {visibleMobileLedgers.map((ledger) => {
                     const isSelected =
@@ -2308,7 +2241,7 @@ export function ProjectKnowledgeBaseView({
                   {mobileActiveBucketsToRender.map((bucketKey) => {
                     const meta = PURIFIED_DOC_BUCKET_META[bucketKey];
                     const bucketDocs = mobileGroupedDocs[bucketKey];
-                    const isOpen = !collapsedBuckets[bucketKey];
+                    const isOpen = isMobileBucketOpen(bucketKey);
                     return (
                       <section
                         key={bucketKey}
@@ -2319,7 +2252,7 @@ export function ProjectKnowledgeBaseView({
                           type="button"
                           aria-expanded={isOpen}
                           onClick={() =>
-                            setCollapsedBuckets((prev) => ({
+                            setExpandedBuckets((prev) => ({
                               ...prev,
                               [bucketKey]: !prev[bucketKey],
                             }))
@@ -2364,7 +2297,12 @@ export function ProjectKnowledgeBaseView({
                     type="button"
                     data-testid="wiki-section-historical-toggle"
                     aria-expanded={showHistoricalSection}
-                    onClick={() => setHistoricalExpanded((v) => !v)}
+                    onClick={() =>
+                      setExpandedBuckets((prev) => ({
+                        ...prev,
+                        historical: !prev.historical,
+                      }))
+                    }
                     className="flex w-full items-center justify-between gap-1 border-0 bg-transparent px-1.5 py-0.5 text-left text-[11px] font-semibold text-[var(--faint-foreground,var(--gs-text-subtle))] hover:text-[var(--foreground,var(--gs-text))] transition min-w-0"
                   >
                     <span className="inline-flex flex-1 min-w-0 items-center gap-1">

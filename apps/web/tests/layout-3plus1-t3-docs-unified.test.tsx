@@ -495,7 +495,8 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(within(panel).getByTestId("wiki-governance-toggle")).toBeInTheDocument();
     expect(within(panel).getByTestId("sidebar-collapse-button")).toBeInTheDocument();
 
-    // No dual-layer [sliders] button or task report / rollup / creative / archive groups
+    // No duplicate bucket filter dropdown, dual-layer [sliders] button, or task report / rollup / creative / archive groups
+    expect(within(panel).queryByTestId("col2-docs-filter-toggle")).toBeNull();
     expect(within(panel).queryByTestId("col2-docs-advanced-filter-btn")).toBeNull();
     expect(within(panel).queryByTestId("col2-docs-group-reports")).toBeNull();
     expect(within(panel).queryByTestId("col2-docs-group-creative")).toBeNull();
@@ -503,23 +504,33 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(within(panel).queryByTestId("col2-docs-report-item")).toBeNull();
     expect(within(panel).queryByTestId("project-view-tab-reports")).toBeNull();
 
-    // All 5 active semantic buckets exist, and root DESIGN.md lands in 美术与视觉风格
+    // ALL 6 collapsible buckets (including 核心三账本 and Historical) default to collapsed when no doc is active
     const ledgers = await within(panel).findByTestId("col2-docs-group-ledgers");
+    const ledgersToggle = within(ledgers).getByTestId("col2-docs-group-ledgers-toggle");
+    expect(ledgersToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(ledgers).getByTestId("col2-ledgers-refresh-btn")).toBeInTheDocument();
+    expect(within(panel).queryByTestId("col2-docs-ledger-CONSTRAINTS.md")).toBeNull();
+
+    expect(await within(panel).findByTestId("col2-docs-group-standards")).toHaveTextContent("硬约束与规范");
+    expect(within(panel).getByTestId("col2-docs-group-standards-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(await within(panel).findByTestId("col2-docs-group-architecture")).toHaveTextContent("架构设计");
+    expect(within(panel).getByTestId("col2-docs-group-architecture-toggle")).toHaveAttribute("aria-expanded", "false");
+    const artGroup = await within(panel).findByTestId("col2-docs-group-art");
+    expect(artGroup).toHaveTextContent("美术与视觉风格");
+    expect(within(artGroup).getByTestId("col2-docs-group-art-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(await within(panel).findByTestId("col2-docs-group-design")).toHaveTextContent("玩法与策划文档");
+    expect(within(panel).getByTestId("col2-docs-group-design-toggle")).toHaveAttribute("aria-expanded", "false");
+    const histToggle = await within(panel).findByTestId("col2-docs-wiki-historical-toggle");
+    expect(histToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Expanding 核心三账本 and 美术与视觉风格 reveals their rows cleanly
+    await user.click(ledgersToggle);
     expect(within(ledgers).getByTestId("col2-docs-ledger-CONSTRAINTS.md")).toBeInTheDocument();
     expect(within(ledgers).getByTestId("col2-docs-ledger-REPO_MAP.md")).toBeInTheDocument();
     expect(within(ledgers).getByTestId("col2-docs-ledger-STATE_DIGEST.md")).toBeInTheDocument();
-    expect(within(ledgers).getByTestId("col2-ledgers-refresh-btn")).toBeInTheDocument();
 
-    expect(await within(panel).findByTestId("col2-docs-group-standards")).toHaveTextContent("硬约束与规范");
-    expect(await within(panel).findByTestId("col2-docs-group-architecture")).toHaveTextContent("架构设计");
-    const artGroup = await within(panel).findByTestId("col2-docs-group-art");
-    expect(artGroup).toHaveTextContent("美术与视觉风格");
+    await user.click(within(artGroup).getByTestId("col2-docs-group-art-toggle"));
     expect(within(artGroup).getByText("视觉设计合约 DESIGN.md")).toBeInTheDocument();
-    expect(await within(panel).findByTestId("col2-docs-group-design")).toHaveTextContent("玩法与策划文档");
-
-    // 6th group (Historical) defaults to collapsed
-    const histToggle = await within(panel).findByTestId("col2-docs-wiki-historical-toggle");
-    expect(histToggle).toHaveAttribute("aria-expanded", "false");
 
     // Slot 1 [shield-check] hosts governance dialog with amber dot for excluded items
     const govToggle = within(panel).getByTestId("wiki-governance-toggle");
@@ -536,34 +547,25 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
       );
     });
 
-    // Sort cycles 推荐排序 -> 最近更新 -> 标题 A-Z -> 推荐排序
+    // Header sort icon cycles recommended -> updated_desc -> title_asc -> recommended
     const sortBtn = within(panel).getByTestId("col2-docs-sort-toggle");
-    expect(sortBtn).toHaveTextContent("推荐排序");
+    expect(sortBtn).toHaveAttribute("data-sort", "recommended");
     await user.click(sortBtn);
-    expect(sortBtn).toHaveTextContent("最近更新");
+    expect(sortBtn).toHaveAttribute("data-sort", "updated_desc");
     await user.click(sortBtn);
-    expect(sortBtn).toHaveTextContent("标题 A-Z");
+    expect(sortBtn).toHaveAttribute("data-sort", "title_asc");
     await user.click(sortBtn);
-    expect(sortBtn).toHaveTextContent("推荐排序");
+    expect(sortBtn).toHaveAttribute("data-sort", "recommended");
 
-    // Single dropdown contains all 7 purified filter options
-    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    for (const opt of ["active", "ledgers", "standards", "architecture", "art", "design", "all"]) {
-      expect(await screen.findByTestId(`col2-docs-filter-opt-${opt}`)).toBeInTheDocument();
-    }
-    await user.click(screen.getByTestId("col2-docs-filter-opt-ledgers"));
-    expect(within(panel).queryByTestId("col2-docs-group-architecture")).toBeNull();
-    expect(within(panel).getByTestId("col2-docs-group-ledgers")).toBeInTheDocument();
-
-    // Reset filter & verify `/` search filters across purified buckets
-    await user.click(within(panel).getByTestId("col2-docs-filter-toggle"));
-    await user.click(await screen.findByTestId("col2-docs-filter-opt-active"));
+    // Slot 2 `/` search auto-expands matching buckets and hides non-matching 0-doc buckets
     const searchInput = within(panel).getByTestId("col2-search-input");
     await user.type(searchInput, "帧同步");
     await waitFor(() => {
       const visibleWiki = within(panel).getAllByTestId("col2-docs-wiki-item");
       expect(visibleWiki).toHaveLength(1);
       expect(visibleWiki[0]).toHaveAttribute("data-path", "docs/tech/net-sync.md");
+      expect(within(panel).queryByTestId("col2-docs-group-ledgers")).toBeNull();
+      expect(within(panel).queryByTestId("col2-docs-group-art")).toBeNull();
     });
 
     // No duplicate segment switcher bar
@@ -594,14 +596,16 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(within(header).queryByTestId("kb-download-doc-btn")).toBeNull();
     expect(within(header).queryByTestId("kb-new-doc-button")).toBeNull();
 
-    // Selecting ledger displays quiet protection hint in meta line under title
+    // Selecting ledger (after expanding 核心三账本) displays quiet protection hint in meta line under title
+    await user.click(await screen.findByTestId("col2-docs-group-ledgers-toggle"));
     await user.click(await screen.findByTestId("col2-docs-ledger-CONSTRAINTS.md"));
     await waitFor(() => {
       expect(screen.getByTestId("kb-ledger-protected-hint")).toHaveTextContent("核心账本受保护");
     });
     expect(within(header).queryByTestId("kb-ledger-lock-btn")).toBeNull();
 
-    // Wiki image doc opens RightDock image_viewer
+    // Wiki image doc opens RightDock image_viewer (expand Art bucket first)
+    await user.click(await screen.findByTestId("col2-docs-group-art-toggle"));
     await user.click(
       (await screen.findAllByTestId("col2-docs-wiki-item")).find(
         (el) => el.getAttribute("data-path") === "docs/art/ui-frame.png",
@@ -755,6 +759,9 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
         <ProjectKnowledgeBaseView projectId="proj-docs-t3" projectName="MobileDemo" />,
       );
       const ledgersStrip = await screen.findByTestId("kb-ledgers-strip");
+      const ledgersToggle = within(ledgersStrip).getByTestId("kb-ledgers-strip-toggle");
+      expect(ledgersToggle).toHaveAttribute("aria-expanded", "false");
+      await user.click(ledgersToggle);
       expect(ledgersStrip).toHaveTextContent("硬约束");
 
       const activeSection = await screen.findByTestId("wiki-section-active");
@@ -766,15 +773,8 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
         activeRows.some((el) => el.getAttribute("data-path") === "docs/design/combat-core.md"),
       ).toBe(true);
 
-      // Filtering by ledgers keeps canonical ledgers ONLY in kb-ledgers-strip (no duplication)
-      await user.click(screen.getByTestId("wiki-filters-toggle"));
-      await user.click(await screen.findByTestId("mobile-wiki-filter-opt-ledgers"));
-      await waitFor(() => {
-        expect(screen.getByTestId("kb-ledgers-strip")).toBeInTheDocument();
-        expect(screen.queryByTestId("wiki-section-active")).toBeNull();
-      });
-      await user.click(screen.getByTestId("wiki-filters-toggle"));
-      await user.click(await screen.findByTestId("mobile-wiki-filter-opt-active"));
+      // Mobile removes duplicate bucket filter dropdown, keeping only the single search bar
+      expect(screen.queryByTestId("wiki-filters-toggle")).toBeNull();
 
       // Enter mobile Wiki reader on a non-ledger doc
       const combatRow = (await screen.findByTestId("wiki-section-active"))

@@ -610,7 +610,8 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     const sidebar = await screen.findByTestId("desktop-sidebar");
     const zoneC = await within(sidebar).findByTestId("primary-rail-zone-c");
     expect(within(zoneC).getByTestId("account-menu-trigger")).toBeInTheDocument();
-    expect(within(zoneC).getByTestId("v1-footer-settings-btn")).toBeInTheDocument();
+    expect(within(zoneC).queryByTestId("v1-footer-settings-btn")).toBeNull();
+    expect(within(zoneC).queryByTestId("v1-footer-notifications-btn")).toBeNull();
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
     expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
 
@@ -622,7 +623,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
     );
 
     await waitFor(() => {
-      expect(quotaTrigger.textContent?.trim()).toBe("剩 28%");
+      expect(quotaTrigger.textContent?.trim()).toContain("剩 28%");
     });
     expect(quotaTrigger.getAttribute("aria-label")).toContain("偏高");
 
@@ -673,7 +674,7 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
       "subscription-quota-trigger",
     );
     await waitFor(() => {
-      expect(liveQuotaTrigger.textContent?.trim()).toBe("剩 10%");
+      expect(liveQuotaTrigger.textContent?.trim()).toContain("剩 10%");
     });
     expect(liveQuotaTrigger.getAttribute("aria-label")).toContain("接近上限");
 

@@ -130,3 +130,14 @@ export function matchesRightDockShortcut(
     (event.key === "." || event.code === "Period")
   );
 }
+
+export function matchesSettingsShortcut(
+  event: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  return (
+    (event.metaKey || event.ctrlKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    (event.key === "," || event.code === "Comma")
+  );
+}

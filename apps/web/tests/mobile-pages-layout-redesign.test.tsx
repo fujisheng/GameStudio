@@ -499,9 +499,9 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     expect(desktopHeader.className).toContain("hidden");
     expect(desktopHeader.className).toContain("lg:flex");
 
-    // IssueStudio v3 uses a single pure-text filter popover trigger and text-base mobile search
+    // Single search input on mobile; duplicate bucket filter dropdown removed
     expect(within(aside).getByTestId("kb-search-input").className).toContain("text-base");
-    expect(within(aside).getByTestId("wiki-filters-toggle")).toBeInTheDocument();
+    expect(within(aside).queryByTestId("wiki-filters-toggle")).toBeNull();
 
     await user.click(await within(aside).findByTestId("kb-doc-item"));
     const mainEl = root.querySelector("main")!;
