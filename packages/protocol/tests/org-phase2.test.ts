@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_TRUE_ORG_PERMISSIONS,
   BOT_HARD_FORBIDDEN_PERMISSIONS,
+  BotTurnSchema,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   assertBotToolSurfaceReadOnlyAndCoordination,
   auditCoordinatorBoundary,
@@ -198,5 +199,39 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
       });
       expect(allowed.allowed).toBe(true);
     }
+  });
+
+  it("extends BotTurnSchema with optional telemetry fields and backward-compatible defaults", () => {
+    const base = {
+      id: "bturn-legacy-1",
+      projectId: "proj-1",
+      memberId: "bot-1",
+      triggerKind: "manual",
+      status: "completed",
+      outcome: "acted",
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_001_000,
+    };
+
+    const legacyParsed = BotTurnSchema.parse(base);
+    expect(legacyParsed.cachedInputTokens).toBe(0);
+    expect(legacyParsed.usageSource).toBe("estimated");
+    expect(legacyParsed.modelTier).toBeNull();
+    expect(legacyParsed.missionId).toBeNull();
+    expect(legacyParsed.warmSessionReused).toBe(false);
+
+    const enrichedParsed = BotTurnSchema.parse({
+      ...base,
+      cachedInputTokens: 420,
+      usageSource: "provider_actual",
+      modelTier: "flagship",
+      missionId: "mis-42",
+      warmSessionReused: true,
+    });
+    expect(enrichedParsed.cachedInputTokens).toBe(420);
+    expect(enrichedParsed.usageSource).toBe("provider_actual");
+    expect(enrichedParsed.modelTier).toBe("flagship");
+    expect(enrichedParsed.missionId).toBe("mis-42");
+    expect(enrichedParsed.warmSessionReused).toBe(true);
   });
 });

@@ -305,7 +305,7 @@ describe("Craft project org bootstrap, watcher hydration & global member cost na
     }
   });
 
-  it("skips scheduling ticket_result bot turns for director bot while still waking non-director owning bots", async () => {
+  it("schedules ticket_result bot turns for both director and non-director owning bots", async () => {
     const { server, cookie, dataDir } = await bootServer();
     try {
       const projRes = await server.app.inject({
@@ -370,7 +370,7 @@ describe("Craft project org bootstrap, watcher hydration & global member cost na
       server.ctx.botTurnRunner.onTicketResultForBot("tkt-spec-merged");
 
       const turns = server.ctx.botTurnRunner.listProjectTurns(projectId, 20);
-      expect(turns.some((t) => t.memberId === director!.memberId && t.triggerKind === "ticket_result")).toBe(false);
+      expect(turns.some((t) => t.memberId === director!.memberId && t.triggerKind === "ticket_result")).toBe(true);
       expect(turns.some((t) => t.memberId === nonDirectorBotId && t.triggerKind === "ticket_result")).toBe(true);
     } finally {
       await server.close();

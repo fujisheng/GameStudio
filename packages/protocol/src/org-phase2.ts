@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  MemberUsageSourceSchema,
+  RuntimeModelTierSchema,
+} from "./member-runtime-policy.js";
+import {
   ALL_ORG_PROJECT_PERMISSIONS,
   BotTurnReadScopeTierSchema,
   BotTurnStatusSchema,
@@ -350,9 +354,14 @@ export const BotTurnSchema = z.object({
   outputText: z.string().default(""),
   errorMessage: z.string().nullable().default(null),
   inputTokens: z.number().int().nonnegative().default(0),
+  cachedInputTokens: z.number().int().nonnegative().default(0),
   outputTokens: z.number().int().nonnegative().default(0),
   totalTokens: z.number().int().nonnegative().default(0),
   estimatedCostUsd: z.number().nonnegative().default(0),
+  usageSource: MemberUsageSourceSchema.default("estimated"),
+  modelTier: RuntimeModelTierSchema.nullable().default(null),
+  missionId: z.string().nullable().default(null),
+  warmSessionReused: z.boolean().default(false),
   toolCallCount: z.number().int().nonnegative().default(0),
   durationMs: z.number().nonnegative().default(0),
   startedAt: z.number().int().nullable().default(null),
@@ -360,7 +369,15 @@ export const BotTurnSchema = z.object({
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 });
-export type BotTurn = z.infer<typeof BotTurnSchema>;
+type BotTurnTelemetryKeys =
+  | "cachedInputTokens"
+  | "usageSource"
+  | "modelTier"
+  | "missionId"
+  | "warmSessionReused";
+/** Backward-compatible BotTurn type keeping Phase 2 telemetry fields optional on literals while BotTurnSchema.parse populates defaults. */
+export type BotTurn = Omit<z.infer<typeof BotTurnSchema>, BotTurnTelemetryKeys> &
+  Partial<Pick<z.infer<typeof BotTurnSchema>, BotTurnTelemetryKeys>>;
 
 // ==================== Member Proposal Schemas ====================
 
