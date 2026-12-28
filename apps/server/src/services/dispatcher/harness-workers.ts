@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type {
   ChatQuote,
   ExploreOpenQuestion,
@@ -16,6 +17,7 @@ import type {
 } from "@gamestudio/protocol";
 import { ServiceError } from "../json-helpers.js";
 import { resolveProjectWorkspaceRoot } from "../project-knowledge-service.js";
+import { reconcileStaleDecisionCards } from "../../scheduling/decision-card-lifecycle.js";
 import { enrichJobWithTicketFidelity, mapJobRow } from "./mappers.js";
 import { ensureThread } from "./project-workspace.js";
 import type {
@@ -250,15 +252,141 @@ export function deleteTasteItem(
 export async function recoverInterruptedThread(
   ctx: DispatcherContext,
   projectId: string,
-): Promise<{ recovered: boolean; thread: ProjectDispatchThread }> {
-  ensureThread(ctx, projectId);
-  const rec = ctx.schedulingOrchestrator.engine.reconcileInterrupted({ projectId });
+): Promise<{
+  recovered: boolean;
+  thread: ProjectDispatchThread;
+  skippedLiveTicketIds: string[];
+  reconciledDecisionCards: number;
+  externalMergedTicketIds: string[];
+  cleanedExpiredWorktreeTicketIds: string[];
+}> {
+  const thread = ensureThread(ctx, projectId);
+  const orch = ctx.schedulingOrchestrator;
+
+  // Detect healthy in-memory live ACP sessions so manual recover never interrupts active workers.
+  const liveTicketIds = new Set<string>();
+  const serialLeaseHolder = orch.state.serialSharedLeases.get(projectId);
+  for (const t of orch.engine.listTickets(projectId)) {
+    if (t.archivedAt !== null || t.endedAt != null) continue;
+    const asg = t.activeAssignmentId
+      ? orch.engine.getAssignment(t.activeAssignmentId)
+      : null;
+    const hasLiveSession =
+      orch.state.ticketActiveSessionId.has(t.id) ||
+      orch.slots.has(t.id) ||
+      serialLeaseHolder === t.id ||
+      Boolean(asg?.driverSessionId && orch.state.activeSessionTokens.has(asg.driverSessionId));
+    if (hasLiveSession) {
+      liveTicketIds.add(t.id);
+    }
+  }
+
+  const rec = orch.engine.reconcileInterrupted({
+    projectId,
+    excludeTicketIds: liveTicketIds,
+  });
+
+  // Reconcile stale pending decision cards before projectTicketState() sweeps them silently,
+  // so recovered counts accurately reflect zombie cards superseded by this recovery pass.
+  const reconciledDecisions = reconcileStaleDecisionCards(ctx.db, projectId);
+
+  for (const tid of rec.reconciledMergedTicketIds) {
+    const mergedTicket = orch.engine.getTicket(tid);
+    if (mergedTicket) {
+      orch.workerStreams.settleRunningToolCalls({
+        projectId: mergedTicket.projectId,
+        ticketId: tid,
+        status: "completed",
+      });
+    }
+    orch.projectTicketState(tid);
+    if (mergedTicket) {
+      orch.wakeDependentTickets(tid, mergedTicket.projectId);
+    }
+  }
+  for (const tid of rec.reconciledTerminalTicketIds) {
+    const terminalTicket = orch.engine.getTicket(tid);
+    if (terminalTicket) {
+      orch.workerStreams.settleRunningToolCalls({
+        projectId: terminalTicket.projectId,
+        ticketId: tid,
+        status: terminalTicket.status === "merged" ? "completed" : "failed",
+      });
+    }
+    orch.projectTicketState(tid);
+    if (terminalTicket) {
+      orch.engine.evaluateDependentsOfUpstream(tid, terminalTicket.projectId);
+    }
+  }
+  for (const tid of rec.recoveredTicketIds) {
+    orch.projectTicketState(tid);
+  }
+  if (rec.dependencyActions.length > 0) {
+    orch.handleDependencyEvaluationActions(rec.dependencyActions);
+  }
+
+  const extraReconciledDecisions = reconcileStaleDecisionCards(ctx.db, projectId);
+  const totalReconciledDecisionCards =
+    reconciledDecisions.reconciledCount + extraReconciledDecisions.reconciledCount;
+  const externalMergedTicketIds = await orch
+    .reconcileProjectExternalMerges(projectId)
+    .catch(() => [] as string[]);
+
+  const cleanedExpiredWorktreeTicketIds: string[] = [];
+  const projectRoot =
+    orch.resolveProjectRoot(projectId) ??
+    (() => {
+      try {
+        const project = ctx.projectService.requireProjectById(projectId);
+        return resolveProjectWorkspaceRoot(project, thread);
+      } catch {
+        return null;
+      }
+    })();
+  if (projectRoot && fs.existsSync(projectRoot)) {
+    try {
+      const gcRes = await orch.worktrees.reconcileExpiredFailedWorktrees({
+        projectRoot,
+        tickets: orch.engine.listTickets(projectId),
+      });
+      for (const tid of gcRes.removedTicketIds) {
+        orch.engine.markWorktreeCleaned(tid);
+        orch.projectTicketState(tid);
+        cleanedExpiredWorktreeTicketIds.push(tid);
+      }
+    } catch {
+      // Non-fatal expired worktree cleanup error during manual recovery
+    }
+  }
+
+  orch.effects.kick();
+  orch.syncProjectThreadState(projectId);
   ctx.broadcastUpdate(projectId);
+
+  const recovered =
+    rec.recoveredTickets > 0 ||
+    rec.recoveredQueuedTickets > 0 ||
+    rec.recoveredMergingTickets > 0 ||
+    rec.recoveredWaitingHumanTickets > 0 ||
+    rec.reconciledMergedTicketIds.length > 0 ||
+    rec.reconciledTerminalTicketIds.length > 0 ||
+    rec.dependencyActions.length > 0 ||
+    reconciledDecisions.reconciledCount > 0 ||
+    extraReconciledDecisions.reconciledCount > 0 ||
+    externalMergedTicketIds.length > 0 ||
+    cleanedExpiredWorktreeTicketIds.length > 0;
+
   return {
-    recovered: rec.recoveredTickets > 0,
+    recovered,
     thread: ensureThread(ctx, projectId),
+    skippedLiveTicketIds: Array.from(liveTicketIds),
+    reconciledDecisionCards: totalReconciledDecisionCards,
+    externalMergedTicketIds,
+    cleanedExpiredWorktreeTicketIds,
   };
 }
+
+export const recoverProjectDispatch = recoverInterruptedThread;
 
 export async function retryWorkerJob(
   ctx: DispatcherContext,

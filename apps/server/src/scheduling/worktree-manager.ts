@@ -115,6 +115,42 @@ export interface OrphanGcResult {
   preservedPaths: string[];
 }
 
+export interface ExpiredFailedWorktreeGcSkip {
+  ticketId: string | null;
+  worktreePath: string;
+  status: string | null;
+  reason: string;
+}
+
+export interface ExpiredFailedWorktreeGcResult {
+  removedCount: number;
+  removedPaths: string[];
+  removedTicketIds: string[];
+  skipped: ExpiredFailedWorktreeGcSkip[];
+}
+
+const PROTECTED_WORKTREE_GC_STATUSES = new Set([
+  "waiting_deps",
+  "queued",
+  "running",
+  "waiting_human",
+  "ready_to_merge",
+  "merging",
+  "merge_blocked",
+  "blocked",
+]);
+
+function inferProjectRootFromWorktreePath(worktreePath: string): string | null {
+  const resolved = fs.existsSync(worktreePath)
+    ? fs.realpathSync(worktreePath)
+    : path.resolve(worktreePath);
+  const marker = `${path.sep}.gamestudio${path.sep}worktrees${path.sep}`;
+  const idx = resolved.lastIndexOf(marker);
+  if (idx <= 0) return null;
+  const candidate = resolved.slice(0, idx);
+  return fs.existsSync(candidate) ? fs.realpathSync(candidate) : null;
+}
+
 export function extractShortTicketId(ticketId: string): string {
   const cleaned = ticketId
     .replace(/^tkt-/, "")
@@ -759,6 +795,150 @@ export class WorktreeManager {
     }
 
     return { removedPaths, preservedPaths };
+  }
+
+  /**
+   * Garbage-collects ONLY `failed` / `stopped` worktrees whose `worktreeGcAfter` deadline has elapsed.
+   * Strictly skips active, waiting_human, ready_to_merge, merging, merge_blocked, blocked, merged,
+   * unexpired, and untracked directories and records why each entry was skipped.
+   */
+  async reconcileExpiredFailedWorktrees(
+    tickets: SchedulingTicket[],
+    now?: number,
+  ): Promise<ExpiredFailedWorktreeGcResult>;
+  async reconcileExpiredFailedWorktrees(params: {
+    projectRoot: string;
+    tickets: SchedulingTicket[];
+    now?: number;
+  }): Promise<ExpiredFailedWorktreeGcResult>;
+  async reconcileExpiredFailedWorktrees(
+    ticketsOrParams:
+      | SchedulingTicket[]
+      | { projectRoot: string; tickets: SchedulingTicket[]; now?: number },
+    nowArg?: number,
+  ): Promise<ExpiredFailedWorktreeGcResult> {
+    const isArray = Array.isArray(ticketsOrParams);
+    const tickets = isArray ? ticketsOrParams : ticketsOrParams.tickets;
+    const effectiveNow = isArray ? (nowArg ?? Date.now()) : (ticketsOrParams.now ?? Date.now());
+    const explicitRoot =
+      !isArray && fs.existsSync(ticketsOrParams.projectRoot)
+        ? fs.realpathSync(ticketsOrParams.projectRoot)
+        : null;
+
+    const removedPaths: string[] = [];
+    const removedTicketIds: string[] = [];
+    const skipped: ExpiredFailedWorktreeGcSkip[] = [];
+    const handledPaths = new Set<string>();
+
+    for (const ticket of tickets) {
+      if (!ticket.worktreePath) {
+        continue;
+      }
+      const rawWtPath = ticket.worktreePath;
+      const wtExists = fs.existsSync(rawWtPath);
+      const normalizedWtPath = wtExists ? fs.realpathSync(rawWtPath) : path.resolve(rawWtPath);
+      handledPaths.add(normalizedWtPath);
+
+      if (PROTECTED_WORKTREE_GC_STATUSES.has(ticket.status)) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: `protected_status:${ticket.status}`,
+        });
+        continue;
+      }
+      if (ticket.status !== "failed" && ticket.status !== "stopped") {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: `non_failed_status:${ticket.status}`,
+        });
+        continue;
+      }
+      if (ticket.worktreeGcAfter == null) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: "no_gc_deadline",
+        });
+        continue;
+      }
+      if (ticket.worktreeGcAfter > effectiveNow) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: "retention_not_expired",
+        });
+        continue;
+      }
+      if (!wtExists) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: "worktree_missing",
+        });
+        continue;
+      }
+      const projectRoot = explicitRoot ?? inferProjectRootFromWorktreePath(normalizedWtPath);
+      if (!projectRoot) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: "project_root_unresolved",
+        });
+        continue;
+      }
+      const wtBase = path.join(projectRoot, ".gamestudio", "worktrees");
+      const wtBaseRef = fs.existsSync(wtBase) ? fs.realpathSync(wtBase) : wtBase;
+      if (!isContained(wtBaseRef, normalizedWtPath)) {
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason: "outside_worktree_base",
+        });
+        continue;
+      }
+
+      await this.removeWorktree({
+        projectRoot,
+        worktreePath: normalizedWtPath,
+        branchName: ticket.branchName,
+        forceDeleteBranch: true,
+      });
+      removedPaths.push(normalizedWtPath);
+      removedTicketIds.push(ticket.id);
+    }
+
+    if (explicitRoot) {
+      const wtBase = path.join(explicitRoot, ".gamestudio", "worktrees");
+      if (fs.existsSync(wtBase)) {
+        for (const entry of fs.readdirSync(wtBase, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const fullPath = fs.realpathSync(path.join(wtBase, entry.name));
+          if (handledPaths.has(fullPath)) continue;
+          skipped.push({
+            ticketId: null,
+            worktreePath: fullPath,
+            status: null,
+            reason: "untracked_worktree_dir",
+          });
+        }
+      }
+    }
+
+    return {
+      removedCount: removedPaths.length,
+      removedPaths,
+      removedTicketIds,
+      skipped,
+    };
   }
 
   /** 创建明确的人工 Checkpoint 提交，以便后续脏工作区恢复并发隔离 */

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import { ServiceError } from "../services/json-helpers.js";
 import {
+  DEFAULT_MEMBER_RUNTIME_POLICY,
   DEFAULT_TICKET_DEPENDENCY_SPEC,
   DispatchActivityIdSchema,
   DispatchDecisionRecordSchema,
@@ -14,6 +15,7 @@ import {
   SprintContractSchema,
   TaskDifficultySchema,
   TicketDependencySpecSchema,
+  TokenEconomyModeSchema,
   auditCoordinatorBoundary,
   auditDependencyIntent,
   classifyDispatchActivity,
@@ -22,6 +24,7 @@ import {
   formatCoordinatorBoundaryRejection,
   formatDependencyIntentRejection,
   formatProducerUtterancesVerbatim,
+  resolveMemberRuntimePolicy,
   type DispatchActivityId,
   type DispatchDecisionRecord,
   type ExecutionModelSource,
@@ -30,6 +33,7 @@ import {
   type ExploreTodoTask,
   type IntentLane,
   type MandateFidelityMetadata,
+  type MemberRuntimeTokenPolicy,
   type ModelCapabilityId,
   type ProducerUtterance,
   type ProjectHookRule,
@@ -64,7 +68,7 @@ import {
   validateNewDependencyEdges,
   type DependencyEvalAction,
 } from "./dependency-manager.js";
-import type { EffectsQueue } from "./effects-queue.js";
+import { EFFECT_DEAD_LETTER_DUE_AT, type EffectsQueue } from "./effects-queue.js";
 import type { WorkerSlots } from "./worker-slots.js";
 import type {
   AssignmentStatus,
@@ -378,6 +382,25 @@ export interface SchedulingEngineDefaults {
   onDependencyActions?: (actions: DependencyEvalAction[]) => void;
 }
 
+const READ_ONLY_REVIEW_OR_DOC_RE =
+  /文档审阅|审阅文档|方案审阅|只读审阅|只读检查|代码走读|\bdoc(?:ument)?\s*review\b|\bread[- ]?only\s*(?:review|audit|check|inspect)\b/i;
+const MUTATION_INTENT_RE =
+  /修复|排查并修复|Bug|重构|实现功能|开发落地|编写代码|修改代码|改动代码|前端实现|后端实现|接口开发|数据库迁移|打包|发布至|部署|\b(implement|bugfix|fix bug|refactor|migrate|build apk|release|deploy)\b/i;
+
+/** Identifies pure read-only research or doc-review tickets eligible to skip code gates and grace sessions. */
+export function isReadOnlyNonCodingTicket(
+  ticket: Pick<SchedulingTicket, "title" | "mandate" | "roleLabel" | "taskType">,
+): boolean {
+  if (isParallelResearchTicket(ticket)) {
+    return true;
+  }
+  const combined = `${ticket.title ?? ""}\n${ticket.mandate ?? ""}`;
+  if (MUTATION_INTENT_RE.test(combined)) {
+    return false;
+  }
+  return READ_ONLY_REVIEW_OR_DOC_RE.test(combined);
+}
+
 /**
  * Pure synchronous domain engine for Ticket/Assignment lifecycle, routing, handback & fast-path.
  * Every state mutation runs in an atomic SQLite transaction and enqueues durable Effects before commit.
@@ -407,6 +430,67 @@ export class SchedulingEngine {
       defaults.shouldRunSerialPostReviewOrApproval;
     this.onTicketChanged = defaults.onTicketChanged;
     this.onDependencyActions = defaults.onDependencyActions;
+  }
+
+  resolveProjectRuntimePolicy(projectId: string): MemberRuntimeTokenPolicy {
+    try {
+      const row = this.db
+        .prepare(
+          "SELECT token_economy_mode FROM project_org_configs WHERE project_id = ? LIMIT 1",
+        )
+        .get(projectId) as { token_economy_mode?: string | null } | undefined;
+      const parsed = TokenEconomyModeSchema.safeParse(row?.token_economy_mode ?? null);
+      if (parsed.success) {
+        return resolveMemberRuntimePolicy(parsed.data);
+      }
+    } catch {
+      // Fallback safely to balanced defaults if table is absent in minimal fixtures
+    }
+    return DEFAULT_MEMBER_RUNTIME_POLICY;
+  }
+
+  private computeWorktreeGcAfter(
+    projectId: string,
+    status: TicketStatus,
+    now: number,
+  ): number | null {
+    if (status === "merged") {
+      return now;
+    }
+    if (status === "failed" || status === "stopped") {
+      return now + this.resolveProjectRuntimePolicy(projectId).failedWorktreeRetentionMs;
+    }
+    return null;
+  }
+
+  listExpiredWorktreeGcTickets(
+    now = Date.now(),
+    options?: { projectId?: string },
+  ): SchedulingTicket[] {
+    const scopedProjectId = options?.projectId?.trim() || undefined;
+    const rows = (
+      scopedProjectId
+        ? this.db
+            .prepare(
+              `SELECT * FROM scheduling_tickets
+               WHERE project_id = ?
+                 AND worktree_gc_after IS NOT NULL
+                 AND worktree_gc_after <= ?
+                 AND status IN ('merged', 'failed', 'stopped')
+               ORDER BY worktree_gc_after ASC`,
+            )
+            .all(scopedProjectId, now)
+        : this.db
+            .prepare(
+              `SELECT * FROM scheduling_tickets
+               WHERE worktree_gc_after IS NOT NULL
+                 AND worktree_gc_after <= ?
+                 AND status IN ('merged', 'failed', 'stopped')
+               ORDER BY worktree_gc_after ASC`,
+            )
+            .all(now)
+    ) as TicketRow[];
+    return rows.map(mapTicketRow);
   }
 
   attachTicketOrgMetadata(
@@ -2312,7 +2396,8 @@ export class SchedulingEngine {
       const ticketRes = this.db
         .prepare(
           `UPDATE scheduling_tickets
-           SET status = 'running', active_assignment_id = ?, retained_reason = NULL, updated_at = ?
+           SET status = 'running', active_assignment_id = ?, retained_reason = NULL,
+               worktree_gc_after = NULL, updated_at = ?
            WHERE id = ? AND ended_at IS NULL AND status IN ('queued', 'running')`,
         )
         .run(assignmentId, now, ticketId);
@@ -2328,6 +2413,12 @@ export class SchedulingEngine {
     ticketId: string,
     providerId?: string | null,
   ): string | null {
+    const meta = this.db
+      .prepare("SELECT retained_reason FROM scheduling_tickets WHERE id = ? LIMIT 1")
+      .get(ticketId) as { retained_reason: string | null } | undefined;
+    if (meta?.retained_reason === "reopened_from_merged") {
+      return null;
+    }
     const prov = providerId?.trim();
     const row = prov
       ? (this.db
@@ -2510,6 +2601,7 @@ export class SchedulingEngine {
                required_capabilities_json = COALESCE(?, required_capabilities_json),
                dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = ?,
+               worktree_gc_after = NULL,
                ended_at = NULL, human_action = NULL, updated_at = ?
            WHERE id = ?`,
         )
@@ -2605,9 +2697,16 @@ export class SchedulingEngine {
 
       this.db
         .prepare(
+          "DELETE FROM scheduling_effects WHERE kind = 'stop_session' AND effect_key = ?",
+        )
+        .run(ticketId);
+
+      this.db
+        .prepare(
           `UPDATE scheduling_tickets
            SET status = 'queued', active_assignment_id = ?,
                retained_reason = 'blind_review_fix',
+               worktree_gc_after = NULL,
                ended_at = NULL, human_action = NULL, updated_at = ?
            WHERE id = ?`,
         )
@@ -2651,7 +2750,8 @@ export class SchedulingEngine {
       this.db
         .prepare(
           `UPDATE scheduling_tickets
-           SET status = 'queued', retained_reason = ?, human_action = NULL, updated_at = ?
+           SET status = 'queued', retained_reason = ?, human_action = NULL,
+               worktree_gc_after = NULL, updated_at = ?
            WHERE id = ?`,
         )
         .run(retainedReason.slice(0, 500), now, ticketId);
@@ -2857,7 +2957,11 @@ export class SchedulingEngine {
         );
 
       const nextRetained =
-        reopenFromStatus === "merge_blocked" ? "merge_conflict_user_resume" : null;
+        reopenFromStatus === "merge_blocked"
+          ? "merge_conflict_user_resume"
+          : reopenFromStatus === "merged"
+            ? "reopened_from_merged"
+            : null;
       const shouldResetMergedWorkspace = reopenFromStatus === "merged";
       this.db
         .prepare(
@@ -2874,6 +2978,7 @@ export class SchedulingEngine {
                retained_reason = ?,
                human_action = NULL,
                merge_commit_sha = NULL,
+               worktree_gc_after = NULL,
                ended_at = NULL,
                ${shouldResetMergedWorkspace ? "worktree_path = NULL, branch_name = NULL, base_git_ref = NULL," : ""}
                updated_at = ?
@@ -2921,6 +3026,7 @@ export class SchedulingEngine {
         assignmentId,
         priorityHuman: options.priorityHuman !== false,
         reopenFromStatus,
+        ...(shouldResetMergedWorkspace ? { skipDriverSessionResume: true } : {}),
       });
 
       depActions = evaluateDependentsOfUpstream(
@@ -3064,7 +3170,7 @@ export class SchedulingEngine {
       const now = Date.now();
       const reportJson = JSON.stringify(report);
       const hasHumanQuestion = Boolean(report.humanAction && report.humanAction.trim());
-      const enqueueStopForActiveAssignment = () => {
+      const enqueueStopForActiveAssignment = (delayMs = 150) => {
         if (!ticket.activeAssignmentId) return;
         const asg = this.getAssignment(ticket.activeAssignmentId);
         if (asg?.driverSessionId) {
@@ -3077,7 +3183,7 @@ export class SchedulingEngine {
               assignmentId: asg.id,
               sessionId: asg.driverSessionId,
             },
-            { delayMs: 150 },
+            { delayMs },
           );
         }
       };
@@ -3094,7 +3200,8 @@ export class SchedulingEngine {
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = ?, latest_report_json = ?, human_action = ?, updated_at = ?
+             SET status = ?, latest_report_json = ?, human_action = ?,
+                 worktree_gc_after = NULL, updated_at = ?
              WHERE id = ?`,
           )
           .run(
@@ -3114,7 +3221,7 @@ export class SchedulingEngine {
           .prepare(
             `UPDATE scheduling_tickets
              SET status = ?, latest_report_json = ?, human_action = ?,
-                 retained_reason = ?, updated_at = ?
+                 retained_reason = ?, worktree_gc_after = NULL, updated_at = ?
              WHERE id = ?`,
           )
           .run(
@@ -3130,6 +3237,7 @@ export class SchedulingEngine {
 
       if (report.state === "failed") {
         shouldReleaseSlot = true;
+        const failedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "failed", now);
         if (ticket.activeAssignmentId) {
           enqueueStopForActiveAssignment();
           this.db
@@ -3144,13 +3252,14 @@ export class SchedulingEngine {
           .prepare(
             `UPDATE scheduling_tickets
              SET status = 'failed', latest_report_json = ?, human_action = ?,
-                 retained_reason = ?, updated_at = ?
+                 retained_reason = ?, worktree_gc_after = ?, updated_at = ?
              WHERE id = ?`,
           )
           .run(
             reportJson,
             report.humanAction ?? null,
             `failed:${report.summary.slice(0, 120)}`,
+            failedGcAfter,
             now,
             ticketId,
           );
@@ -3159,6 +3268,7 @@ export class SchedulingEngine {
 
       if (report.state === "dropped") {
         shouldReleaseSlot = true;
+        const stoppedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "stopped", now);
         if (ticket.activeAssignmentId) {
           enqueueStopForActiveAssignment();
           this.db
@@ -3173,17 +3283,30 @@ export class SchedulingEngine {
           .prepare(
             `UPDATE scheduling_tickets
              SET status = 'stopped', latest_report_json = ?, retained_reason = ?,
-                 ended_at = ?, updated_at = ?
+                 worktree_gc_after = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
           )
-          .run(reportJson, "dropped_by_worker", now, now, ticketId);
+          .run(reportJson, "dropped_by_worker", stoppedGcAfter, now, now, ticketId);
         return this.getTicket(ticketId)!;
       }
 
       // state === 'ready'
       shouldReleaseSlot = true;
+      const needsWorktreeMerge =
+        ticket.workspaceMode === "isolated_worktree" || Boolean(ticket.branchName);
+      const isReadOnlyTask = isReadOnlyNonCodingTicket(ticket);
+      const needsSerialGate =
+        !needsWorktreeMerge &&
+        (ticket.hookDepth ?? 0) < MAX_HOOK_CHAIN_DEPTH &&
+        (!isReadOnlyTask || Boolean(this.shouldRunSerialPostReviewOrApproval?.(ticket)));
+      const enteringMergeGate = needsWorktreeMerge || needsSerialGate;
+      const runtimePolicy = this.resolveProjectRuntimePolicy(ticket.projectId);
+      const stopDelayMs =
+        enteringMergeGate && !isReadOnlyTask && runtimePolicy.workerReviewGraceMs > 0
+          ? runtimePolicy.workerReviewGraceMs
+          : 150;
       if (ticket.activeAssignmentId) {
-        enqueueStopForActiveAssignment();
+        enqueueStopForActiveAssignment(stopDelayMs);
         this.db
           .prepare(
             `UPDATE scheduling_assignments
@@ -3193,17 +3316,12 @@ export class SchedulingEngine {
           .run(now, ticket.activeAssignmentId);
       }
 
-      const needsWorktreeMerge =
-        ticket.workspaceMode === "isolated_worktree" || Boolean(ticket.branchName);
-      const needsSerialGate =
-        !needsWorktreeMerge &&
-        (ticket.hookDepth ?? 0) < MAX_HOOK_CHAIN_DEPTH &&
-        Boolean(this.shouldRunSerialPostReviewOrApproval?.(ticket));
-      if (needsWorktreeMerge || needsSerialGate) {
+      if (enteringMergeGate) {
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = 'ready_to_merge', latest_report_json = ?, human_action = NULL, updated_at = ?
+             SET status = 'ready_to_merge', latest_report_json = ?, human_action = NULL,
+                 worktree_gc_after = NULL, updated_at = ?
              WHERE id = ?`,
           )
           .run(reportJson, now, ticketId);
@@ -3216,10 +3334,10 @@ export class SchedulingEngine {
           .prepare(
             `UPDATE scheduling_tickets
              SET status = 'merged', latest_report_json = ?, human_action = NULL,
-                 ended_at = ?, updated_at = ?
+                 worktree_gc_after = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
           )
-          .run(reportJson, now, now, ticketId);
+          .run(reportJson, now, now, now, ticketId);
       }
       return this.getTicket(ticketId)!;
     })();
@@ -3331,7 +3449,12 @@ export class SchedulingEngine {
       const now = Date.now();
       if (ticket.activeAssignmentId) {
         const asg = this.getAssignment(ticket.activeAssignmentId);
-        if (asg?.driverSessionId && asg.status === "running") {
+        if (
+          asg?.driverSessionId &&
+          (asg.status === "running" ||
+            ticket.status === "ready_to_merge" ||
+            ticket.status === "merging")
+        ) {
           activeSessionId = asg.driverSessionId;
         }
         this.db
@@ -3343,14 +3466,16 @@ export class SchedulingEngine {
           .run(now, ticket.activeAssignmentId);
       }
 
+      const stoppedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "stopped", now);
       this.db
         .prepare(
           `UPDATE scheduling_tickets
            SET status = 'stopped', retained_reason = ?, dependency_blocked_json = NULL,
+               worktree_gc_after = ?,
                ended_at = COALESCE(ended_at, ?), updated_at = ?
            WHERE id = ?`,
         )
-        .run(reason, now, now, ticketId);
+        .run(reason, stoppedGcAfter, now, now, ticketId);
 
       this.db
         .prepare(
@@ -3421,6 +3546,79 @@ export class SchedulingEngine {
       this.onTicketChanged?.(ticketId);
       return { sessionId };
     })();
+  }
+
+  abortStalledTicket(
+    ticketId: string,
+    reason: string,
+    now = Date.now(),
+  ): SchedulingTicket | null {
+    let depActions: DependencyEvalAction[] = [];
+    const updated = this.db.transaction(() => {
+      const ticket = this.getTicket(ticketId);
+      if (!ticket || ticket.status !== "running" || ticket.endedAt != null) {
+        return null;
+      }
+      const cleanReason = reason.trim().slice(0, 500) || "Silent stall watchdog abort";
+      const failedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "failed", now);
+      const reportJson = JSON.stringify({
+        state: "failed",
+        summary: cleanReason,
+      });
+
+      this.db
+        .prepare(
+          `UPDATE scheduling_assignments
+           SET status = 'interrupted', last_error = ?, ended_at = COALESCE(ended_at, ?)
+           WHERE ticket_id = ? AND status IN ('pending', 'running')`,
+        )
+        .run(cleanReason, now, ticketId);
+
+      this.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'failed',
+               latest_report_json = ?,
+               human_action = NULL,
+               retained_reason = ?,
+               worktree_gc_after = ?,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          reportJson,
+          `failed:watchdog_stall_abort:${cleanReason.slice(0, 120)}`,
+          failedGcAfter,
+          now,
+          ticketId,
+        );
+
+      this.db
+        .prepare(
+          `DELETE FROM scheduling_effects
+           WHERE effect_key = ? AND kind IN ('launch_assignment', 'deliver_input')`,
+        )
+        .run(ticketId);
+
+      depActions = evaluateDependentsOfUpstream(
+        this.db,
+        this.effects,
+        ticketId,
+        ticket.projectId,
+        now,
+      );
+      return this.getTicket(ticketId)!;
+    })();
+
+    if (!updated) {
+      return null;
+    }
+    this.slots.release(ticketId);
+    if (depActions.length > 0) {
+      this.onDependencyActions?.(depActions);
+    }
+    this.onTicketChanged?.(ticketId);
+    return updated;
   }
 
   retryTicket(
@@ -3576,7 +3774,8 @@ export class SchedulingEngine {
            SET status = 'queued', active_assignment_id = ?,
                provider_id = ?, model_id = ?, model_effort = ?, model_tier = ?, model_source = ?, task_type = ?,
                dispatch_decision_json = COALESCE(?, dispatch_decision_json),
-               retained_reason = NULL, ended_at = NULL, human_action = NULL, updated_at = ?
+               retained_reason = NULL, ended_at = NULL, human_action = NULL,
+               worktree_gc_after = NULL, updated_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -3638,11 +3837,11 @@ export class SchedulingEngine {
         .prepare(
           `UPDATE scheduling_tickets
            SET status = 'merged', merge_commit_sha = ?, retained_reason = NULL,
-               dependency_blocked_json = NULL,
+               dependency_blocked_json = NULL, worktree_gc_after = ?,
                ended_at = COALESCE(ended_at, ?), updated_at = ?
            WHERE id = ?`,
         )
-        .run(mergeCommitSha, now, now, ticketId);
+        .run(mergeCommitSha, now, now, now, ticketId);
 
       const strayAssignments = this.db
         .prepare(
@@ -3713,7 +3912,8 @@ export class SchedulingEngine {
       this.db
         .prepare(
           `UPDATE scheduling_tickets
-           SET status = 'merge_blocked', retained_reason = ?, updated_at = ?
+           SET status = 'merge_blocked', retained_reason = ?,
+               worktree_gc_after = NULL, updated_at = ?
            WHERE id = ?`,
         )
         .run(reason.slice(0, 300), now, ticketId);
@@ -3741,7 +3941,7 @@ export class SchedulingEngine {
       const now = Date.now();
       this.db
         .prepare(
-          "UPDATE scheduling_tickets SET status = 'merging', updated_at = ? WHERE id = ?",
+          "UPDATE scheduling_tickets SET status = 'merging', worktree_gc_after = NULL, updated_at = ? WHERE id = ?",
         )
         .run(now, ticketId);
       this.onTicketChanged?.(ticketId);
@@ -3754,7 +3954,7 @@ export class SchedulingEngine {
       const now = Date.now();
       this.db
         .prepare(
-          "UPDATE scheduling_tickets SET status = 'ready_to_merge', updated_at = ? WHERE id = ?",
+          "UPDATE scheduling_tickets SET status = 'ready_to_merge', worktree_gc_after = NULL, updated_at = ? WHERE id = ?",
         )
         .run(now, ticketId);
       this.onTicketChanged?.(ticketId);
@@ -3767,14 +3967,17 @@ export class SchedulingEngine {
     this.db
       .prepare(
         `UPDATE scheduling_tickets
-         SET worktree_path = NULL, branch_name = NULL, updated_at = ?
+         SET worktree_path = NULL, branch_name = NULL, worktree_gc_after = NULL, updated_at = ?
          WHERE id = ?`,
       )
       .run(now, ticketId);
   }
 
   /** Reconciles split-brain terminal states and interrupted running/queued/merging/human-reply assignments (optionally scoped to a single project for runtime recovery). */
-  reconcileInterrupted(options?: { projectId?: string }): {
+  reconcileInterrupted(options?: {
+    projectId?: string;
+    excludeTicketIds?: ReadonlySet<string>;
+  }): {
     recoveredTickets: number;
     recoveredQueuedTickets: number;
     recoveredMergingTickets: number;
@@ -3785,6 +3988,7 @@ export class SchedulingEngine {
     dependencyActions: DependencyEvalAction[];
   } {
     const scopedProjectId = options?.projectId?.trim() || undefined;
+    const excludeTicketIds = options?.excludeTicketIds;
     return this.db.transaction(() => {
       const now = Date.now();
       const recoveredTicketIds: string[] = [];
@@ -3823,10 +4027,11 @@ export class SchedulingEngine {
           .prepare(
             `UPDATE scheduling_tickets
              SET status = 'merged', merge_commit_sha = ?, ended_at = ?,
+                 worktree_gc_after = COALESCE(worktree_gc_after, ?),
                  retained_reason = NULL, updated_at = ?
              WHERE id = ?`,
           )
-          .run(resolvedSha, resolvedEndedAt, now, sm.id);
+          .run(resolvedSha, resolvedEndedAt, now, now, sm.id);
         this.db
           .prepare(
             `UPDATE scheduling_assignments
@@ -3847,25 +4052,31 @@ export class SchedulingEngine {
       // Step B: Heal non-merged active-looking tickets that already carry a non-null ended_at
       const splitTerminalRows = this.db
         .prepare(
-          `SELECT id, retained_reason, ended_at
+          `SELECT id, project_id, retained_reason, ended_at
            FROM scheduling_tickets
            WHERE archived_at IS NULL
              ${scopedProjectId ? "AND project_id = ?" : ""}
              AND status IN ('waiting_deps', 'running', 'queued', 'ready_to_merge', 'merging', 'waiting_human')
              AND ended_at IS NOT NULL`,
         )
-        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{ id: string; retained_reason: string | null; ended_at: number }>;
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{
+          id: string;
+          project_id: string;
+          retained_reason: string | null;
+          ended_at: number;
+        }>;
       for (const st of splitTerminalRows) {
         const nextStatus: TicketStatus = (st.retained_reason ?? "").startsWith("failed:")
           ? "failed"
           : "stopped";
+        const gcAfter = this.computeWorktreeGcAfter(st.project_id, nextStatus, now);
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = ?, updated_at = ?
+             SET status = ?, worktree_gc_after = COALESCE(worktree_gc_after, ?), updated_at = ?
              WHERE id = ?`,
           )
-          .run(nextStatus, now, st.id);
+          .run(nextStatus, gcAfter, now, st.id);
         this.db
           .prepare(
             `UPDATE scheduling_assignments
@@ -3896,6 +4107,7 @@ export class SchedulingEngine {
       let recoveredTickets = 0;
 
       for (const row of activeRows) {
+        if (excludeTicketIds?.has(row.id)) continue;
         if (row.active_assignment_id) {
           this.db
             .prepare(
@@ -3945,7 +4157,8 @@ export class SchedulingEngine {
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = 'queued', active_assignment_id = ?, retained_reason = NULL, updated_at = ?
+             SET status = 'queued', active_assignment_id = ?, retained_reason = NULL,
+                 worktree_gc_after = NULL, updated_at = ?
              WHERE id = ?`,
           )
           .run(newAssignmentId, now, row.id);
@@ -3981,7 +4194,7 @@ export class SchedulingEngine {
           model_id: string | null;
         }>;
       for (const qr of queuedRows) {
-        if (recoveredSet.has(qr.id)) continue;
+        if (recoveredSet.has(qr.id) || excludeTicketIds?.has(qr.id)) continue;
         let assignmentId = qr.active_assignment_id;
         const existingAsg = assignmentId
           ? (this.db
@@ -4032,7 +4245,7 @@ export class SchedulingEngine {
           recoveredSet.add(qr.id);
           recoveredTicketIds.push(qr.id);
           this.onTicketChanged?.(qr.id);
-        } else if (existingEff.due_at > now) {
+        } else if (existingEff.due_at > now && existingEff.due_at < EFFECT_DEAD_LETTER_DUE_AT) {
           this.db
             .prepare(
               `UPDATE scheduling_effects
@@ -4060,6 +4273,7 @@ export class SchedulingEngine {
         )
         .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{ id: string; project_id: string; status: TicketStatus }>;
       for (const mr of mergeRows) {
+        if (excludeTicketIds?.has(mr.id)) continue;
         const mqRow = this.db
           .prepare(
             "SELECT status, require_approval FROM scheduling_merge_queue WHERE ticket_id = ?",
@@ -4124,6 +4338,7 @@ export class SchedulingEngine {
           model_id: string | null;
         }>;
       for (const wr of staleWaitingRows) {
+        if (excludeTicketIds?.has(wr.id)) continue;
         if (wr.active_assignment_id) {
           this.db
             .prepare(
@@ -4703,10 +4918,17 @@ export class SchedulingEngine {
         .prepare(
           `UPDATE scheduling_tickets
            SET status = 'merged', retained_reason = NULL, dependency_blocked_json = NULL,
-               ended_at = COALESCE(ended_at, ?), updated_at = ?
+               worktree_gc_after = ?, ended_at = COALESCE(ended_at, ?), updated_at = ?
            WHERE id = ?`,
         )
-        .run(now, now, ticketId);
+        .run(now, now, now, ticketId);
+      if (!existing.branchName) {
+        this.db
+          .prepare(
+            "DELETE FROM scheduling_merge_queue WHERE ticket_id = ? AND status = 'queued'",
+          )
+          .run(ticketId);
+      }
       depActions = evaluateDependentsOfUpstream(
         this.db,
         this.effects,

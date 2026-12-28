@@ -1,4 +1,5 @@
 import type {
+  BotAutonomyLevel,
   DiscoveredModelEffortOption,
   DiscoveredProviderModel,
   ModelSwitchMode,
@@ -238,6 +239,69 @@ export interface WarmCoordinatorInfo {
   activeTurns: number;
 }
 
+export interface BotResidentPromptUsage {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  usageSource: "provider_actual" | "estimated";
+}
+
+export interface BotResidentMcpContextLike {
+  botTurnId?: string;
+  onBehalfOfMemberId?: string | null;
+  onBehalfOfUserId?: string | null;
+  readScopeTier?: "R0" | "R1" | "R2";
+  botAutonomy?: BotAutonomyLevel | null;
+  canCreateGroup?: boolean;
+  triggerThreadId?: string | null;
+  triggerMessageId?: string | null;
+  triggerIsPrivateDm?: boolean;
+  hopCount?: number;
+}
+
+export interface BotResidentHibernationInfoLike {
+  sessionKey: string;
+  projectId: string;
+  memberId: string;
+  providerId: string;
+  modelId: string | null;
+  driverSessionId: string;
+  turnCount: number;
+  lastActiveAt: number;
+  hibernatedAt: number;
+  reason: "lru_eviction" | "idle_eviction" | "manual" | "rotation" | "driver_close";
+}
+
+export interface BotResidentTurnSpecLike {
+  projectId: string;
+  memberId: string;
+  providerId: string;
+  modelId?: string | null;
+  modelEffort?: string | null;
+  prompt: string;
+  coldFallbackPrompt?: string;
+  images?: PromptImageInput[];
+  savedDriverSessionId?: string | null;
+  forceFreshSession?: boolean;
+  maxIdleMs?: number;
+  maxTurns?: number;
+  poolMaxEntries?: number;
+  mcpContext?: BotResidentMcpContextLike;
+  now?: number;
+  onBeforeEvict?: (info: BotResidentHibernationInfoLike) => void;
+  onModelResolved?: (modelId: string) => void;
+  onUpdate?: (event: DriverUpdateEvent) => void;
+}
+
+export interface BotResidentTurnResultLike extends DriverSessionHandle {
+  sessionKey: string;
+  warmSessionReused: boolean;
+  resumedViaLoadSession: boolean;
+  usage: BotResidentPromptUsage | null;
+}
+
 /**
  * Pluggable agent runtime contract isolating SchedulingOrchestrator / Engine
  * from any specific CLI host (self-hosted ACP vs legacy Orca).
@@ -311,6 +375,19 @@ export interface AgentRuntimeDriver {
     modelId?: string | null;
     modelEffort?: string | null;
   }): Promise<void>;
+  startBotResidentTurn?(
+    spec: BotResidentTurnSpecLike,
+  ): Promise<BotResidentTurnResultLike>;
+  hibernateBotResidentSession?(
+    projectId: string,
+    memberId: string,
+    reason?: BotResidentHibernationInfoLike["reason"],
+    now?: number,
+  ): Promise<BotResidentHibernationInfoLike | boolean | null>;
+  evictIdleBotResidentSessions?(
+    maxIdleMs: number,
+    now?: number,
+  ): Promise<BotResidentHibernationInfoLike[] | number>;
   listProviders(forceRefresh?: boolean): Promise<DiscoveredProviderInfo[]>;
   checkHealth(forceRefresh?: boolean): Promise<RuntimeHealthStatus>;
   close(): Promise<void>;
