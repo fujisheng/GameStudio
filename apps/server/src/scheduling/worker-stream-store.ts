@@ -533,18 +533,25 @@ export class WorkerStreamStore {
        SET delivery_status = ?, updated_at = ?
        WHERE id = ?`,
     );
-    for (const trig of triggerIds) {
-      const rows = selectStmt.all(ticketId, trig) as StreamRow[];
-      for (const row of rows) {
-        if (row.delivery_status === status) continue;
-        updateStmt.run(status, now, row.id);
-        const updated = mapStreamRow({
-          ...row,
-          delivery_status: status,
-          updated_at: now,
-        });
-        this.emit(projectId, updated, null);
+    const updatedEntries: WorkerStreamEntry[] = [];
+    this.db.transaction(() => {
+      for (const trig of triggerIds) {
+        const rows = selectStmt.all(ticketId, trig) as StreamRow[];
+        for (const row of rows) {
+          if (row.delivery_status === status) continue;
+          updateStmt.run(status, now, row.id);
+          updatedEntries.push(
+            mapStreamRow({
+              ...row,
+              delivery_status: status,
+              updated_at: now,
+            }),
+          );
+        }
       }
+    })();
+    for (const updated of updatedEntries) {
+      this.emit(projectId, updated, null);
     }
   }
 
@@ -920,25 +927,29 @@ export class WorkerStreamStore {
 
     const now = Date.now();
     const updatedList: WorkerStreamEntry[] = [];
-    for (const row of targets) {
-      const nextDuration = row.tool_duration_ms ?? Math.max(0, now - row.created_at);
-      const nextBody = /^\[(?:tool_call|tool_call_update):running\]/i.test(row.body)
-        ? row.body.replace(
-            /^\[(?:tool_call|tool_call_update):running\]/i,
-            `[tool_call_update:${params.status}]`,
-          )
-        : row.body;
-      const updated: WorkerStreamEntry = {
-        ...mapStreamRow(row),
-        body: nextBody,
-        toolStatus: params.status,
-        toolDurationMs: nextDuration,
-        streaming: false,
-        updatedAt: now,
-      };
-      this.persistEntry(params.projectId, updated);
+    this.db.transaction(() => {
+      for (const row of targets) {
+        const nextDuration = row.tool_duration_ms ?? Math.max(0, now - row.created_at);
+        const nextBody = /^\[(?:tool_call|tool_call_update):running\]/i.test(row.body)
+          ? row.body.replace(
+              /^\[(?:tool_call|tool_call_update):running\]/i,
+              `[tool_call_update:${params.status}]`,
+            )
+          : row.body;
+        const updated: WorkerStreamEntry = {
+          ...mapStreamRow(row),
+          body: nextBody,
+          toolStatus: params.status,
+          toolDurationMs: nextDuration,
+          streaming: false,
+          updatedAt: now,
+        };
+        this.persistEntry(params.projectId, updated);
+        updatedList.push(updated);
+      }
+    })();
+    for (const updated of updatedList) {
       this.emit(params.projectId, updated, params.liveActivity ?? null);
-      updatedList.push(updated);
     }
     return updatedList;
   }
@@ -1321,37 +1332,52 @@ export class WorkerStreamStore {
   ): { prunedRows: number } {
     const safeDays = Math.max(1, retentionDays);
     const cutoff = now - safeDays * 86_400_000;
-    const prunedThinking = this.db
-      .prepare(
-        `UPDATE worker_stream_entries
-         SET body = ''
-         WHERE kind = 'thinking'
-           AND length(body) > 0
-           AND ticket_id IN (
-             SELECT id FROM scheduling_tickets
-             WHERE status IN ('merged', 'stopped')
-               AND ended_at IS NOT NULL
-               AND ended_at < ?
-           )`,
-      )
-      .run(cutoff);
-    const prunedToolOut = this.db
-      .prepare(
-        `UPDATE worker_stream_entries
-         SET tool_output_preview = NULL
-         WHERE kind = 'tool_call'
-           AND tool_output_preview IS NOT NULL
-           AND ticket_id IN (
-             SELECT id FROM scheduling_tickets
-             WHERE status IN ('merged', 'stopped')
-               AND ended_at IS NOT NULL
-               AND ended_at < ?
-           )`,
-      )
-      .run(cutoff);
-    return {
-      prunedRows: prunedThinking.changes + prunedToolOut.changes,
-    };
+    return this.db.transaction(() => {
+      const prunedThinking = this.db
+        .prepare(
+          `UPDATE worker_stream_entries
+           SET body = ''
+           WHERE kind = 'thinking'
+             AND length(body) > 0
+             AND ticket_id IN (
+               SELECT id FROM scheduling_tickets
+               WHERE status IN ('merged', 'stopped')
+                 AND ended_at IS NOT NULL
+                 AND ended_at < ?
+             )`,
+        )
+        .run(cutoff);
+      const prunedToolOut = this.db
+        .prepare(
+          `UPDATE worker_stream_entries
+           SET tool_output_preview = NULL
+           WHERE kind = 'tool_call'
+             AND tool_output_preview IS NOT NULL
+             AND ticket_id IN (
+               SELECT id FROM scheduling_tickets
+               WHERE status IN ('merged', 'stopped')
+                 AND ended_at IS NOT NULL
+                 AND ended_at < ?
+             )`,
+        )
+        .run(cutoff);
+      return {
+        prunedRows: prunedThinking.changes + prunedToolOut.changes,
+      };
+    })();
+  }
+
+  /** Releases the cached sequence counter for a finished/stopped/archived ticket (re-hydrated from SQLite if reopened). */
+  releaseTicketSeqCounter(ticketId: string): void {
+    this.seqCounters.delete(ticketId);
+  }
+
+  hasSeqCounter(ticketId: string): boolean {
+    return this.seqCounters.has(ticketId);
+  }
+
+  getSeqCounterSize(): number {
+    return this.seqCounters.size;
   }
 
   clearInMemory(ticketId?: string): void {
@@ -1370,6 +1396,6 @@ export class WorkerStreamStore {
     this.activeAssistantBuf.delete(ticketId);
     this.activeThinkingBuf.delete(ticketId);
     this.emittedAssistantInTurn.delete(ticketId);
-    this.seqCounters.delete(ticketId);
+    this.releaseTicketSeqCounter(ticketId);
   }
 }

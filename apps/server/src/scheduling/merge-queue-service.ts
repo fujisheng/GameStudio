@@ -1,7 +1,45 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+function execGitBuffer(
+  cwd: string,
+  args: string[],
+  opts?: { maxBuffer?: number; input?: string },
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      "git",
+      args,
+      {
+        cwd,
+        encoding: "buffer",
+        maxBuffer: opts?.maxBuffer ?? 16 * 1024 * 1024,
+        windowsHide: true,
+      },
+      (err, stdout) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(stdout);
+      },
+    );
+    if (opts?.input !== undefined) {
+      child.stdin?.end(opts.input, "utf8");
+    }
+  });
+}
+
+async function execGitText(
+  cwd: string,
+  args: string[],
+  opts?: { maxBuffer?: number; input?: string },
+): Promise<string> {
+  const buf = await execGitBuffer(cwd, args, opts);
+  return buf.toString("utf8");
+}
 import type Database from "better-sqlite3";
 import type {
   FunctionalConflictPoint,
@@ -271,6 +309,8 @@ export class MergeQueueService {
            conflict_classification = NULL,
            escalation_reason = NULL,
            resolution_audit_json = '[]',
+           merged_commit_sha = NULL,
+           merged_at = NULL,
            last_error = NULL,
            updated_at = excluded.updated_at`,
       )
@@ -460,18 +500,20 @@ export class MergeQueueService {
     const finalSha = commitSha || "external_merged";
     const now = Date.now();
 
-    if (!this.getItem(ticketId)) {
-      this.enqueueMerge(ticketId);
-    }
-    this.updateQueueRow(ticketId, {
-      status: "merged",
-      mergedCommitSha: finalSha,
-      mergedAt: now,
-      lastError: null,
-      conflictingFiles: [],
-      escalationReason: null,
-    });
-    this.engine.markTicketMerged(ticketId, finalSha);
+    this.db.transaction(() => {
+      if (!this.getItem(ticketId)) {
+        this.enqueueMerge(ticketId);
+      }
+      this.updateQueueRow(ticketId, {
+        status: "merged",
+        mergedCommitSha: finalSha,
+        mergedAt: now,
+        lastError: null,
+        conflictingFiles: [],
+        escalationReason: null,
+      });
+      this.engine.markTicketMerged(ticketId, finalSha);
+    })();
 
     if (
       options.projectRoot &&
@@ -583,22 +625,23 @@ export class MergeQueueService {
     }
     return this.runSerialized(ticket.projectId, async () => {
       const now = Date.now();
-      this.db
-        .prepare(
-          `UPDATE scheduling_merge_queue
-           SET status = 'discarded', updated_at = ?
-           WHERE ticket_id = ?`,
-        )
-        .run(now, ticketId);
-
       await this.worktrees.removeWorktree({
         projectRoot: context.projectRoot,
         worktreePath: ticket.worktreePath,
         branchName: ticket.branchName,
         forceDeleteBranch: true,
       });
-      this.engine.stopTicket(ticketId, "discarded_by_user");
-      this.engine.markWorktreeCleaned(ticketId);
+      this.db.transaction(() => {
+        this.db
+          .prepare(
+            `UPDATE scheduling_merge_queue
+             SET status = 'discarded', updated_at = ?
+             WHERE ticket_id = ?`,
+          )
+          .run(now, ticketId);
+        this.engine.stopTicket(ticketId, "discarded_by_user");
+        this.engine.markWorktreeCleaned(ticketId);
+      })();
       return this.getItem(ticketId);
     });
   }
@@ -729,20 +772,22 @@ export class MergeQueueService {
       escalationReason?: MergeEscalationDecision | null;
     },
   ): MergeQueueItem {
-    this.updateQueueRow(ticketId, {
-      status: "needs_human",
-      tier: "L2",
-      conflictingFiles,
-      ...(gateReport !== undefined ? { gateReport } : {}),
-      ...(meta?.conflictClassification !== undefined
-        ? { conflictClassification: meta.conflictClassification }
-        : {}),
-      ...(meta?.escalationReason !== undefined
-        ? { escalationReason: meta.escalationReason }
-        : {}),
-      lastError: reason,
-    });
-    this.engine.markTicketMergeBlocked(ticketId, reason);
+    this.db.transaction(() => {
+      this.updateQueueRow(ticketId, {
+        status: "needs_human",
+        tier: "L2",
+        conflictingFiles,
+        ...(gateReport !== undefined ? { gateReport } : {}),
+        ...(meta?.conflictClassification !== undefined
+          ? { conflictClassification: meta.conflictClassification }
+          : {}),
+        ...(meta?.escalationReason !== undefined
+          ? { escalationReason: meta.escalationReason }
+          : {}),
+        lastError: reason,
+      });
+      this.engine.markTicketMergeBlocked(ticketId, reason);
+    })();
     return this.getItem(ticketId)!;
   }
 
@@ -826,12 +871,14 @@ export class MergeQueueService {
 
     await this.worktrees.ensureGitExclude(rootReal);
 
-    this.engine.markTicketMerging(ticketId);
-    this.updateQueueRow(ticketId, {
-      status: "rebasing",
-      tier: "L0",
-      lastError: null,
-    });
+    this.db.transaction(() => {
+      this.engine.markTicketMerging(ticketId);
+      this.updateQueueRow(ticketId, {
+        status: "rebasing",
+        tier: "L0",
+        lastError: null,
+      });
+    })();
     context.onMergeStageChange?.({
       stage: "rebasing",
       tier: "L0",
@@ -883,13 +930,15 @@ export class MergeQueueService {
         (await runGitExec(rootReal, ["rev-parse", "HEAD"], { throwOnError: false }))
           .stdout ||
         "noop";
-      this.updateQueueRow(ticketId, {
-        status: "merged",
-        mergedCommitSha: targetHead,
-        mergedAt: Date.now(),
-        lastError: null,
-      });
-      this.engine.markTicketMerged(ticketId, targetHead);
+      this.db.transaction(() => {
+        this.updateQueueRow(ticketId, {
+          status: "merged",
+          mergedCommitSha: targetHead,
+          mergedAt: Date.now(),
+          lastError: null,
+        });
+        this.engine.markTicketMerged(ticketId, targetHead);
+      })();
       await this.worktrees.removeWorktree({
         projectRoot: rootReal,
         worktreePath: wtReal,
@@ -937,13 +986,15 @@ export class MergeQueueService {
         mainDirty: mainInitiallyDirty,
       });
       if (newDocDelivery.delivered) {
-        this.updateQueueRow(ticketId, {
-          status: "merged",
-          mergedCommitSha: newDocDelivery.commitSha,
-          mergedAt: Date.now(),
-          lastError: null,
-        });
-        this.engine.markTicketMerged(ticketId, newDocDelivery.commitSha);
+        this.db.transaction(() => {
+          this.updateQueueRow(ticketId, {
+            status: "merged",
+            mergedCommitSha: newDocDelivery.commitSha,
+            mergedAt: Date.now(),
+            lastError: null,
+          });
+          this.engine.markTicketMerged(ticketId, newDocDelivery.commitSha);
+        })();
         await this.worktrees.removeWorktree({
           projectRoot: rootReal,
           worktreePath: wtReal,
@@ -1202,17 +1253,19 @@ export class MergeQueueService {
     // Step 3: Optional producer approval toggle before pushing to main
     const latestQueue = this.getItem(ticketId)!;
     if (latestQueue.requireApproval) {
-      this.updateQueueRow(ticketId, {
-        status: "needs_human",
-        tier: currentIntegratorAttempts > 0 ? "L1" : "L0",
-        gateReport,
-        conflictClassification: "environment_or_policy",
-        escalationReason: "producer_approval_required",
-      });
-      this.engine.markTicketMergeBlocked(
-        ticketId,
-        "已通过门禁验证，等待制作人审批合入主干",
-      );
+      this.db.transaction(() => {
+        this.updateQueueRow(ticketId, {
+          status: "needs_human",
+          tier: currentIntegratorAttempts > 0 ? "L1" : "L0",
+          gateReport,
+          conflictClassification: "environment_or_policy",
+          escalationReason: "producer_approval_required",
+        });
+        this.engine.markTicketMergeBlocked(
+          ticketId,
+          "已通过门禁验证，等待制作人审批合入主干",
+        );
+      })();
       return this.getItem(ticketId)!;
     }
 
@@ -1351,13 +1404,15 @@ export class MergeQueueService {
       await runGitExec(rootReal, ["rev-parse", "HEAD"])
     ).stdout;
 
-    this.updateQueueRow(ticketId, {
-      status: "merged",
-      mergedCommitSha,
-      mergedAt: Date.now(),
-      lastError: null,
-    });
-    this.engine.markTicketMerged(ticketId, mergedCommitSha);
+    this.db.transaction(() => {
+      this.updateQueueRow(ticketId, {
+        status: "merged",
+        mergedCommitSha,
+        mergedAt: Date.now(),
+        lastError: null,
+      });
+      this.engine.markTicketMerged(ticketId, mergedCommitSha);
+    })();
 
     // Step 6: Automatic safe cleanup only AFTER verified merge commit
     await this.worktrees.removeWorktree({
@@ -1424,21 +1479,17 @@ export class MergeQueueService {
     return false;
   }
 
-  private isHydratedNodeModulesBlobEntry(
+  private async isHydratedNodeModulesBlobEntry(
     rootReal: string,
     wtReal: string,
     entry: { status: string; newMode: string; newSha: string; relPath: string },
-  ): boolean {
+  ): Promise<boolean> {
     const norm = entry.relPath.replace(/\\/g, "/").replace(/\/+$/, "");
     if (norm !== "node_modules" || entry.newMode !== "120000" || entry.status !== "A") {
       return false;
     }
     try {
-      const targetRaw = execFileSync("git", ["cat-file", "blob", entry.newSha], {
-        cwd: wtReal,
-        encoding: "utf8",
-        windowsHide: true,
-      }).trim();
+      const targetRaw = (await execGitText(wtReal, ["cat-file", "blob", entry.newSha])).trim();
       const resolvedTarget = path.resolve(wtReal, targetRaw);
       const rootNm = path.join(rootReal, "node_modules");
       if (resolvedTarget === rootNm) return true;
@@ -2378,15 +2429,15 @@ export class MergeQueueService {
     };
   }
 
-  private computeTreeDeltaEntries(
+  private async computeTreeDeltaEntries(
     wtReal: string,
     baseCommit: string,
     targetCommit: string,
-  ): Array<{ oldMode: string; newMode: string; oldSha: string; newSha: string; status: string; relPath: string }> {
-    const diffBuf = execFileSync(
-      "git",
+  ): Promise<Array<{ oldMode: string; newMode: string; oldSha: string; newSha: string; status: string; relPath: string }>> {
+    const diffBuf = await execGitBuffer(
+      wtReal,
       ["diff", "--raw", "--no-abbrev", "-z", "--no-renames", baseCommit, targetCommit],
-      { cwd: wtReal, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+      { maxBuffer: 64 * 1024 * 1024 },
     );
     const tokens = diffBuf.toString("utf8").split("\0");
     const entries: Array<{
@@ -2416,42 +2467,39 @@ export class MergeQueueService {
     return entries;
   }
 
-  private getWorkingTreeObjectHash(
+  private async getWorkingTreeObjectHash(
     rootReal: string,
     absPath: string,
-  ): { exists: boolean; isSymlink: boolean; hash: string | null } {
+  ): Promise<{ exists: boolean; isSymlink: boolean; hash: string | null }> {
     let stat: fs.Stats;
     try {
-      stat = fs.lstatSync(absPath);
+      stat = await fs.promises.lstat(absPath);
     } catch {
       return { exists: false, isSymlink: false, hash: null };
     }
     if (stat.isSymbolicLink()) {
-      const linkTarget = fs.readlinkSync(absPath);
-      const hash = execFileSync("git", ["hash-object", "--stdin"], {
-        cwd: rootReal,
-        input: linkTarget,
-        encoding: "utf8",
-        windowsHide: true,
-      }).trim();
+      const linkTarget = await fs.promises.readlink(absPath);
+      const hash = (
+        await execGitText(rootReal, ["hash-object", "--stdin"], {
+          input: linkTarget,
+        })
+      ).trim();
       return { exists: true, isSymlink: true, hash };
     }
     if (stat.isFile()) {
-      const hash = execFileSync("git", ["hash-object", "--", absPath], {
-        cwd: rootReal,
-        encoding: "utf8",
-        windowsHide: true,
-      }).trim();
+      const hash = (
+        await execGitText(rootReal, ["hash-object", "--", absPath])
+      ).trim();
       return { exists: true, isSymlink: false, hash };
     }
     return { exists: true, isSymlink: false, hash: null };
   }
 
-  private materializeTreeDelta(
+  private async materializeTreeDelta(
     rootReal: string,
     wtReal: string,
     entries: Array<{ oldMode: string; newMode: string; oldSha: string; newSha: string; status: string; relPath: string }>,
-  ): { applied: boolean; driftMessage?: string } {
+  ): Promise<{ applied: boolean; driftMessage?: string }> {
     const resolvedOps: Array<{
       dstPath: string;
       status: string;
@@ -2475,7 +2523,7 @@ export class MergeQueueService {
         return { applied: false, driftMessage: `Path escapes repository root: ${cleanRel}` };
       }
 
-      const cur = this.getWorkingTreeObjectHash(rootReal, dstPath);
+      const cur = await this.getWorkingTreeObjectHash(rootReal, dstPath);
       if (entry.status === "A") {
         if (cur.exists) {
           if (cur.hash === entry.newSha) {
@@ -2498,10 +2546,8 @@ export class MergeQueueService {
       if (entry.status === "D") {
         resolvedOps.push({ dstPath, status: "D", newMode: entry.newMode });
       } else {
-        const blobBuf = execFileSync("git", ["cat-file", "blob", entry.newSha], {
-          cwd: wtReal,
+        const blobBuf = await execGitBuffer(wtReal, ["cat-file", "blob", entry.newSha], {
           maxBuffer: 64 * 1024 * 1024,
-          windowsHide: true,
         });
         resolvedOps.push({ dstPath, status: entry.status, newMode: entry.newMode, blobBuf });
       }
@@ -2788,17 +2834,19 @@ export class MergeQueueService {
       const freshQueue = this.getItem(ticketId) ?? latestQueue;
       if (freshQueue.requireApproval) {
         await restoreWorktree();
-        this.updateQueueRow(ticketId, {
-          status: "needs_human",
-          tier: currentAttempts > 0 ? "L1" : "L0",
-          gateReport,
-          conflictClassification: "environment_or_policy",
-          escalationReason: "producer_approval_required",
-        });
-        this.engine.markTicketMergeBlocked(
-          ticketId,
-          "已通过门禁验证，等待制作人审批合入主干",
-        );
+        this.db.transaction(() => {
+          this.updateQueueRow(ticketId, {
+            status: "needs_human",
+            tier: currentAttempts > 0 ? "L1" : "L0",
+            gateReport,
+            conflictClassification: "environment_or_policy",
+            escalationReason: "producer_approval_required",
+          });
+          this.engine.markTicketMergeBlocked(
+            ticketId,
+            "已通过门禁验证，等待制作人审批合入主干",
+          );
+        })();
         return this.getItem(ticketId)!;
       }
 
@@ -2814,12 +2862,18 @@ export class MergeQueueService {
       }
 
       const mergedWtHead = (await runGitExec(wtReal, ["rev-parse", "HEAD"])).stdout.trim();
-      const deltaEntries = this.computeTreeDeltaEntries(
+      const rawDeltaEntries = await this.computeTreeDeltaEntries(
         wtReal,
         liveMainSnap.commitSha,
         mergedWtHead,
-      ).filter((e) => !this.isHydratedNodeModulesBlobEntry(rootReal, wtReal, e));
-      const materialized = this.materializeTreeDelta(rootReal, wtReal, deltaEntries);
+      );
+      const deltaEntries: typeof rawDeltaEntries = [];
+      for (const e of rawDeltaEntries) {
+        if (!(await this.isHydratedNodeModulesBlobEntry(rootReal, wtReal, e))) {
+          deltaEntries.push(e);
+        }
+      }
+      const materialized = await this.materializeTreeDelta(rootReal, wtReal, deltaEntries);
       if (!materialized.applied) {
         await restoreWorktree();
         const msg = materialized.driftMessage || "Main workspace modified during merge";
@@ -2832,14 +2886,16 @@ export class MergeQueueService {
       }
 
       const usedTier: MergeTier = currentAttempts > 0 ? "L1" : "L0";
-      this.updateQueueRow(ticketId, {
-        status: "merged",
-        tier: usedTier,
-        mergedCommitSha: mergedWtHead,
-        mergedAt: Date.now(),
-        lastError: null,
-      });
-      this.engine.markTicketMerged(ticketId, mergedWtHead);
+      this.db.transaction(() => {
+        this.updateQueueRow(ticketId, {
+          status: "merged",
+          tier: usedTier,
+          mergedCommitSha: mergedWtHead,
+          mergedAt: Date.now(),
+          lastError: null,
+        });
+        this.engine.markTicketMerged(ticketId, mergedWtHead);
+      })();
 
       await this.worktrees.removeWorktree({
         projectRoot: rootReal,

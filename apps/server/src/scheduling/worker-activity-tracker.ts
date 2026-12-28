@@ -367,6 +367,56 @@ export class WorkerActivityTracker {
     return null;
   }
 
+  listTrackedTicketIds(): string[] {
+    return Array.from(this.entries.keys());
+  }
+
+  checkAllStallProgress(
+    now = Date.now(),
+    thresholdMs = 30 * 60_000,
+  ): Array<{ ticketId: string; warning: ToolLoopWarning }> {
+    const out: Array<{ ticketId: string; warning: ToolLoopWarning }> = [];
+    for (const ticketId of this.entries.keys()) {
+      const warning = this.checkStallProgress(ticketId, now, thresholdMs);
+      if (warning) {
+        out.push({ ticketId, warning });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Detects strictly silent hung Workers (no ACP event at all for >= hardThresholdMs).
+   * Never fires for Workers waiting on human input or still emitting streaming updates.
+   */
+  checkHardStall(
+    ticketId: string,
+    now = Date.now(),
+    hardThresholdMs = 60 * 60_000,
+  ): {
+    stalled: true;
+    silentMs: number;
+    noProgressMs: number;
+    phase: WorkerLivePhase;
+    currentToolTitle: string | null;
+  } | null {
+    const state = this.entries.get(ticketId);
+    if (!state || state.phase === "waiting_human") {
+      return null;
+    }
+    const silentMs = now - state.lastEventAt;
+    if (silentMs >= hardThresholdMs) {
+      return {
+        stalled: true,
+        silentMs,
+        noProgressMs: now - state.lastProgressAdvanceAt,
+        phase: state.phase,
+        currentToolTitle: state.currentToolTitle,
+      };
+    }
+    return null;
+  }
+
   get(ticketId: string): WorkerLiveActivity | null {
     const state = this.entries.get(ticketId);
     return state ? toPublicActivity(state) : null;

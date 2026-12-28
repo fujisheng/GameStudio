@@ -12,8 +12,30 @@ export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_POSIX = 15_000;
 export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_WIN32 = 25_000;
 export const DEFAULT_ACP_SESSION_TIMEOUT_MS_POSIX = 20_000;
 export const DEFAULT_ACP_SESSION_TIMEOUT_MS_WIN32 = 30_000;
+export const DEFAULT_ACP_MAX_PROMPT_CHARS = 2 * 1024 * 1024;
 const MIN_ACP_ENV_TIMEOUT_MS = 1_000;
 const MAX_ACP_ENV_TIMEOUT_MS = 180_000;
+
+export function resolveAcpMaxPromptChars(opts?: {
+  explicitChars?: number;
+  env?: NodeJS.ProcessEnv;
+}): number {
+  if (
+    typeof opts?.explicitChars === "number" &&
+    Number.isFinite(opts.explicitChars) &&
+    opts.explicitChars > 0
+  ) {
+    return Math.max(64, Math.floor(opts.explicitChars));
+  }
+  const raw = (opts?.env ?? process.env).STUDIO_ACP_MAX_PROMPT_CHARS;
+  if (raw?.trim()) {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.max(1_024, Math.floor(parsed));
+    }
+  }
+  return DEFAULT_ACP_MAX_PROMPT_CHARS;
+}
 
 function parseEnvTimeoutMs(raw: string | undefined): number | null {
   if (!raw?.trim()) return null;
@@ -608,6 +630,7 @@ export interface AcpPromptOptions {
   idleTimeoutMs?: number;
   sessionLogWatch?: AcpSessionLogWatchOptions;
   failFastGraceMs?: number;
+  maxOutputChars?: number;
 }
 
 export interface AcpClientOptions {
@@ -619,6 +642,7 @@ export interface AcpClientOptions {
   defaultRequestTimeoutMs?: number;
   sessionLogWatch?: AcpSessionLogWatchOptions;
   failFastGraceMs?: number;
+  maxOutputChars?: number;
 }
 
 interface PendingRpc {
@@ -797,10 +821,72 @@ export class AcpClient {
     }
   }
 
+  private async discoverLogFilesAsync(
+    logDirs: string[],
+    explicitFiles: string[],
+  ): Promise<string[]> {
+    const out = new Set<string>(explicitFiles);
+    for (const dir of logDirs) {
+      try {
+        const entries = await fs.promises.readdir(dir);
+        const logEntries: Array<{ filePath: string; mtimeMs: number; isPrimary: boolean }> = [];
+        for (const entry of entries) {
+          if (!entry.endsWith(".log")) continue;
+          const filePath = path.join(dir, entry);
+          try {
+            const st = await fs.promises.stat(filePath);
+            if (!st.isFile()) continue;
+            logEntries.push({
+              filePath,
+              mtimeMs: st.mtimeMs,
+              isPrimary: entry.toLowerCase() === "opencode.log",
+            });
+          } catch {
+            continue;
+          }
+        }
+        logEntries.sort((a, b) => {
+          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+          return b.mtimeMs - a.mtimeMs;
+        });
+        for (const item of logEntries.slice(0, 3)) {
+          out.add(item.filePath);
+        }
+      } catch {
+        continue;
+      }
+    }
+    return Array.from(out);
+  }
+
+  private async snapshotInitialLogOffsetsAsync(
+    watch: AcpSessionLogWatchOptions,
+  ): Promise<{ offsets: Map<string, number>; knownDirFiles: Set<string> }> {
+    const logDirs = (watch.logDirs ?? []).filter((d) => Boolean(d?.trim()));
+    const explicitFiles = (watch.logFiles ?? []).filter((f) => Boolean(f?.trim()));
+    const offsets = new Map<string, number>();
+    const knownDirFiles = new Set<string>();
+    if (logDirs.length === 0 && explicitFiles.length === 0) {
+      return { offsets, knownDirFiles };
+    }
+    const files = await this.discoverLogFilesAsync(logDirs, explicitFiles);
+    for (const filePath of files) {
+      knownDirFiles.add(filePath);
+      try {
+        const st = await fs.promises.stat(filePath);
+        offsets.set(filePath, st.size);
+      } catch {
+        offsets.set(filePath, 0);
+      }
+    }
+    return { offsets, knownDirFiles };
+  }
+
   private startSessionLogTailer(
     sessionId: string,
     watch: AcpSessionLogWatchOptions,
     onError: (parsed: ParsedAcpProviderError) => void,
+    initialSnapshot?: { offsets: Map<string, number>; knownDirFiles: Set<string> },
   ): () => void {
     const logDirs = (watch.logDirs ?? []).filter((d) => Boolean(d?.trim()));
     const explicitFiles = (watch.logFiles ?? []).filter((f) => Boolean(f?.trim()));
@@ -808,115 +894,80 @@ export class AcpClient {
       return () => undefined;
     }
     const pollMs = Math.max(20, watch.pollIntervalMs ?? 500);
-    const offsets = new Map<string, number>();
+    const offsets = new Map<string, number>(initialSnapshot?.offsets ?? []);
     const remainders = new Map<string, string>();
-    const knownDirFiles = new Set<string>();
-
-    const discoverLogFiles = (): string[] => {
-      const out = new Set<string>(explicitFiles);
-      for (const dir of logDirs) {
-        try {
-          if (!fs.existsSync(dir)) continue;
-          const entries = fs.readdirSync(dir);
-          const logEntries: Array<{ filePath: string; mtimeMs: number; isPrimary: boolean }> = [];
-          for (const entry of entries) {
-            if (!entry.endsWith(".log")) continue;
-            const filePath = path.join(dir, entry);
-            try {
-              const st = fs.statSync(filePath);
-              if (!st.isFile()) continue;
-              logEntries.push({
-                filePath,
-                mtimeMs: st.mtimeMs,
-                isPrimary: entry.toLowerCase() === "opencode.log",
-              });
-            } catch {
-              continue;
-            }
-          }
-          logEntries.sort((a, b) => {
-            if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-            return b.mtimeMs - a.mtimeMs;
-          });
-          for (const item of logEntries.slice(0, 3)) {
-            out.add(item.filePath);
-          }
-        } catch {
-          continue;
-        }
-      }
-      return Array.from(out);
-    };
-
-    // Snapshot initial EOF positions so historical errors never trigger false aborts
-    for (const filePath of discoverLogFiles()) {
-      knownDirFiles.add(filePath);
-      try {
-        offsets.set(filePath, fs.statSync(filePath).size);
-      } catch {
-        offsets.set(filePath, 0);
-      }
-    }
+    const knownDirFiles = new Set<string>(initialSnapshot?.knownDirFiles ?? []);
 
     let stopped = false;
-    const pollOnce = () => {
-      if (stopped || this.exited) return;
-      for (const filePath of discoverLogFiles()) {
-        if (!knownDirFiles.has(filePath)) {
-          // Newly created log file after prompt started: read from byte 0
-          knownDirFiles.add(filePath);
-          offsets.set(filePath, 0);
-        }
-        let stat: fs.Stats;
-        try {
-          stat = fs.statSync(filePath);
-        } catch {
-          continue;
-        }
-        let prevOffset = offsets.get(filePath) ?? 0;
-        if (stat.size < prevOffset) {
-          prevOffset = 0;
-          remainders.set(filePath, "");
-        }
-        if (stat.size <= prevOffset) continue;
-        const startOffset =
-          stat.size - prevOffset > MAX_LOG_POLL_READ_BYTES
-            ? stat.size - MAX_LOG_POLL_READ_BYTES
-            : prevOffset;
-        const bytesToRead = stat.size - startOffset;
-        let fd: number | null = null;
-        try {
-          fd = fs.openSync(filePath, "r");
-          const buf = Buffer.alloc(bytesToRead);
-          const read = fs.readSync(fd, buf, 0, bytesToRead, startOffset);
-          offsets.set(filePath, startOffset + read);
-          if (read <= 0) continue;
-          const chunk = (remainders.get(filePath) ?? "") + buf.subarray(0, read).toString("utf8");
-          const parts = chunk.split(/\r?\n/);
-          remainders.set(filePath, parts.pop() ?? "");
-          for (const line of parts) {
-            const parsed = detectAcpFatalProviderError(line, {
-              requireSessionId: sessionId,
-              source: "provider_log",
-            });
-            if (parsed) {
-              onError(parsed);
-              return;
+    let inFlight = false;
+    const pollOnce = async () => {
+      if (stopped || this.exited || inFlight) return;
+      inFlight = true;
+      try {
+        const files = await this.discoverLogFilesAsync(logDirs, explicitFiles);
+        if (stopped || this.exited) return;
+        for (const filePath of files) {
+          if (stopped || this.exited) return;
+          if (!knownDirFiles.has(filePath)) {
+            // Newly created log file after prompt started: read from byte 0
+            knownDirFiles.add(filePath);
+            offsets.set(filePath, 0);
+          }
+          let stat: fs.Stats;
+          try {
+            stat = await fs.promises.stat(filePath);
+          } catch {
+            continue;
+          }
+          let prevOffset = offsets.get(filePath) ?? 0;
+          if (stat.size < prevOffset) {
+            prevOffset = 0;
+            remainders.set(filePath, "");
+          }
+          if (stat.size <= prevOffset) continue;
+          const startOffset =
+            stat.size - prevOffset > MAX_LOG_POLL_READ_BYTES
+              ? stat.size - MAX_LOG_POLL_READ_BYTES
+              : prevOffset;
+          const bytesToRead = stat.size - startOffset;
+          let fh: fs.promises.FileHandle | null = null;
+          try {
+            fh = await fs.promises.open(filePath, "r");
+            const buf = Buffer.alloc(bytesToRead);
+            const { bytesRead } = await fh.read(buf, 0, bytesToRead, startOffset);
+            if (stopped || this.exited) return;
+            offsets.set(filePath, startOffset + bytesRead);
+            if (bytesRead <= 0) continue;
+            const chunk =
+              (remainders.get(filePath) ?? "") + buf.subarray(0, bytesRead).toString("utf8");
+            const parts = chunk.split(/\r?\n/);
+            remainders.set(filePath, parts.pop() ?? "");
+            for (const line of parts) {
+              const parsed = detectAcpFatalProviderError(line, {
+                requireSessionId: sessionId,
+                source: "provider_log",
+              });
+              if (parsed) {
+                onError(parsed);
+                return;
+              }
+            }
+          } catch {
+            continue;
+          } finally {
+            if (fh !== null) {
+              await fh.close().catch(() => undefined);
             }
           }
-        } catch {
-          continue;
-        } finally {
-          if (fd !== null) {
-            try {
-              fs.closeSync(fd);
-            } catch {}
-          }
         }
+      } finally {
+        inFlight = false;
       }
     };
 
-    const timer = setInterval(pollOnce, pollMs);
+    const timer = setInterval(() => {
+      void pollOnce();
+    }, pollMs);
     timer.unref?.();
     return () => {
       stopped = true;
@@ -1113,7 +1164,13 @@ export class AcpClient {
         : {
             timeoutMs: timeoutOrOptions.timeoutMs ?? 0,
             idleTimeoutMs: timeoutOrOptions.idleTimeoutMs ?? 0,
+            sessionLogWatch: timeoutOrOptions.sessionLogWatch,
+            failFastGraceMs: timeoutOrOptions.failFastGraceMs,
+            maxOutputChars: timeoutOrOptions.maxOutputChars,
           };
+    const maxOutputChars = resolveAcpMaxPromptChars({
+      explicitChars: promptOpts.maxOutputChars ?? this.options.maxOutputChars,
+    });
     const promptBlocks: Array<Record<string, unknown>> = [{ type: "text", text }];
     if (this.supportsImagePrompt && images && images.length > 0) {
       for (const img of images) {
@@ -1127,6 +1184,8 @@ export class AcpClient {
       }
     }
     const chunks: string[] = [];
+    let totalChars = 0;
+    let outputTruncated = false;
     const unsubscribe = this.onUpdate((event) => {
       if (event.sessionId && event.sessionId !== sessionId) return;
       const update = (event.update ?? {}) as Record<string, unknown>;
@@ -1140,15 +1199,31 @@ export class AcpClient {
         const content = update.content as { type?: string; text?: string };
         if (
           sessionUpdate === "agent_message_chunk" &&
-          typeof content.text === "string"
+          typeof content.text === "string" &&
+          !outputTruncated
         ) {
-          chunks.push(content.text);
+          const remaining = maxOutputChars - totalChars;
+          if (remaining <= 0) {
+            outputTruncated = true;
+            chunks.push(`\n[...output truncated at ${maxOutputChars} chars...]`);
+          } else if (content.text.length > remaining) {
+            chunks.push(content.text.slice(0, remaining));
+            chunks.push(`\n[...output truncated at ${maxOutputChars} chars...]`);
+            totalChars = maxOutputChars;
+            outputTruncated = true;
+          } else {
+            chunks.push(content.text);
+            totalChars += content.text.length;
+          }
         }
       }
     });
 
     try {
       const logWatch = promptOpts.sessionLogWatch ?? this.options.sessionLogWatch;
+      const initialLogSnapshot = logWatch
+        ? await this.snapshotInitialLogOffsetsAsync(logWatch)
+        : undefined;
       const explicitGraceMs = promptOpts.failFastGraceMs ?? this.options.failFastGraceMs;
       let detachFailFast: (() => void) | null = null;
       const raw = (await this.requestInternal(
@@ -1214,9 +1289,14 @@ export class AcpClient {
           this.providerErrorListeners.add(onProviderErr);
           this.activityListeners.add(onHealthyActivity);
           const stopLogTailer = logWatch
-            ? this.startSessionLogTailer(sessionId, logWatch, (parsed) => {
-                scheduleAbort(new AcpProviderStreamError(parsed));
-              })
+            ? this.startSessionLogTailer(
+                sessionId,
+                logWatch,
+                (parsed) => {
+                  scheduleAbort(new AcpProviderStreamError(parsed));
+                },
+                initialLogSnapshot,
+              )
             : () => undefined;
 
           detachFailFast = () => {

@@ -52,6 +52,8 @@ import {
   resolveProjectGamestudioSubdir,
 } from "../services/gamestudio-paths.js";
 
+export const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60 * 60_000;
+
 export interface AcpRuntimeDriverOptions {
   dataDir: string;
   registry?: AcpProviderRegistry;
@@ -69,6 +71,8 @@ export interface AcpRuntimeDriverOptions {
   sessionTimeoutMs?: number;
   initializeMaxAttempts?: number;
   initializeRetryBackoffMs?: number;
+  /** Idle timeout (ms) for silent hung worker prompts; 0 disables. Defaults to 60 minutes. */
+  workerIdleTimeoutMs?: number;
 }
 
 interface WarmCoordinatorEntry {
@@ -848,17 +852,24 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     const normalizedEffort = spec.modelEffort?.trim() || null;
     const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
 
-    const { activeEntry, run } = await this.enqueueCoordOp(
-      spec.projectId,
-      async () => {
+    // Deadlock-free acquisition loop: never await entry.turnChain while holding enqueueCoordOp,
+    // so the turn's finally block can safely serialize teardownWarmEntry/applySwitchToIdleEntry via enqueueCoordOp.
+    let run!: Promise<DriverSessionHandle>;
+    for (;;) {
+      const existingBefore = this.warmCoordinators.get(spec.projectId);
+      if (existingBefore && existingBefore.activeTurnCount > 0) {
+        await existingBefore.turnChain.catch(() => undefined);
+        continue;
+      }
+
+      const acquired = await this.enqueueCoordOp(spec.projectId, async () => {
         const pendingWarmup = this.pendingWarmups.get(spec.projectId);
         if (pendingWarmup) {
           await pendingWarmup.catch(() => undefined);
         }
         let entry = this.warmCoordinators.get(spec.projectId);
         if (entry && entry.activeTurnCount > 0) {
-          await entry.turnChain.catch(() => undefined);
-          entry = this.warmCoordinators.get(spec.projectId);
+          return { retryWait: entry.turnChain, run: null as Promise<DriverSessionHandle> | null };
         }
 
         const expectedCoordDir = this.resolveCoordinatorDir(
@@ -938,8 +949,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         const prevChain = targetEntry.turnChain;
         const turnRun = prevChain
           .catch(() => undefined)
-          .then(async () => {
+          .then(async (): Promise<DriverSessionHandle> => {
             const turnModelId = targetEntry.resolvedModelId ?? targetEntry.modelId;
+            let turnResult: DriverSessionHandle | undefined;
+            let turnError: unknown = null;
+            let hasTurnError = false;
             try {
               targetEntry.turnCount += 1;
               const res = await targetEntry.client.prompt(
@@ -948,7 +962,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
                 { timeoutMs: 0, idleTimeoutMs: 180_000 },
                 spec.images,
               );
-              return {
+              turnResult = {
                 sessionId: targetEntry.sessionId,
                 providerId: targetEntry.providerId,
                 modelId: turnModelId,
@@ -956,49 +970,65 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
                 stopReason: res.stopReason,
               };
             } catch (err) {
-              await this.teardownWarmEntry(spec.projectId, targetEntry).catch(
-                () => undefined,
-              );
-              throw err;
+              hasTurnError = true;
+              turnError = err;
             } finally {
-              targetEntry.activeTurnCount = Math.max(
-                0,
-                targetEntry.activeTurnCount - 1,
-              );
-              if (
-                targetEntry.activeTurnCount === 0 &&
-                this.warmCoordinators.get(spec.projectId) === targetEntry
-              ) {
-                if (targetEntry.pendingInvalidation) {
-                  targetEntry.pendingInvalidation = false;
-                  targetEntry.pendingSwitch = null;
+              await this.enqueueCoordOp(spec.projectId, async () => {
+                targetEntry.activeTurnCount = Math.max(
+                  0,
+                  targetEntry.activeTurnCount - 1,
+                );
+                if (hasTurnError) {
                   await this.teardownWarmEntry(spec.projectId, targetEntry).catch(
                     () => undefined,
                   );
-                } else if (targetEntry.pendingSwitch) {
-                  const pending = targetEntry.pendingSwitch;
-                  targetEntry.pendingSwitch = null;
-                  await this.applySwitchToIdleEntry(targetEntry, pending).catch(
-                    async () => {
-                      await this.teardownWarmEntry(spec.projectId, targetEntry).catch(
-                        () => undefined,
-                      );
-                    },
-                  );
+                  return;
                 }
-              }
+                if (
+                  targetEntry.activeTurnCount === 0 &&
+                  this.warmCoordinators.get(spec.projectId) === targetEntry
+                ) {
+                  if (targetEntry.pendingInvalidation) {
+                    targetEntry.pendingInvalidation = false;
+                    targetEntry.pendingSwitch = null;
+                    await this.teardownWarmEntry(spec.projectId, targetEntry).catch(
+                      () => undefined,
+                    );
+                  } else if (targetEntry.pendingSwitch) {
+                    const pending = targetEntry.pendingSwitch;
+                    targetEntry.pendingSwitch = null;
+                    await this.applySwitchToIdleEntry(targetEntry, pending).catch(
+                      async () => {
+                        await this.teardownWarmEntry(spec.projectId, targetEntry).catch(
+                          () => undefined,
+                        );
+                      },
+                    );
+                  }
+                }
+              });
             }
+            if (hasTurnError) {
+              throw turnError;
+            }
+            return turnResult!;
           });
 
         targetEntry.turnChain = turnRun.then(
           () => undefined,
           () => undefined,
         );
-        return { activeEntry: targetEntry, run: turnRun };
-      },
-    );
+        return { retryWait: null as Promise<unknown> | null, run: turnRun };
+      });
 
-    void activeEntry;
+      if (acquired.retryWait) {
+        await acquired.retryWait.catch(() => undefined);
+        continue;
+      }
+      run = acquired.run!;
+      break;
+    }
+
     return run;
   }
 
@@ -1016,6 +1046,24 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       platform: this.options.platform,
       env: this.options.env,
     });
+  }
+
+  private resolveWorkerIdleTimeoutMs(): number {
+    if (
+      typeof this.options.workerIdleTimeoutMs === "number" &&
+      Number.isFinite(this.options.workerIdleTimeoutMs) &&
+      this.options.workerIdleTimeoutMs >= 0
+    ) {
+      return Math.round(this.options.workerIdleTimeoutMs);
+    }
+    const raw = (this.options.env ?? process.env).STUDIO_ACP_WORKER_IDLE_TIMEOUT_MS;
+    if (raw?.trim()) {
+      const parsed = Number(raw.trim());
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        return Math.round(parsed);
+      }
+    }
+    return DEFAULT_WORKER_IDLE_TIMEOUT_MS;
   }
 
   private buildDefaultModelSelectionContext(
@@ -1605,7 +1653,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         effectivePrompt,
         {
           timeoutMs: 0,
-          idleTimeoutMs: 0,
+          idleTimeoutMs: this.resolveWorkerIdleTimeoutMs(),
         },
         spec.images,
       );
@@ -1689,7 +1737,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
             text,
             {
               timeoutMs: 0,
-              idleTimeoutMs: 0,
+              idleTimeoutMs: this.resolveWorkerIdleTimeoutMs(),
             },
             options?.images,
           );
