@@ -136,8 +136,64 @@ interface TrackedDiscussionRun {
   agentId: string;
   externalSessionId: string | null;
   bufferText: string;
+  bufferTruncated: boolean;
   toolEvents: DiscussionToolEvent[];
   settled: boolean;
+  startedAt: number;
+  lastActivityAt: number;
+}
+
+const MAX_DISCUSSION_BUFFER_CHARS = 512 * 1024;
+const MAX_DISCUSSION_TOOL_EVENTS = 200;
+const MAX_DISCUSSION_TOOL_EVENT_TEXT_CHARS = 4096;
+const MAX_TRACKED_DISCUSSION_RUNS = 200;
+const MAX_DISCUSSION_RUN_IDLE_MS = 30 * 60 * 1000;
+
+function releaseDiscussionRunBuffers(discRun: TrackedDiscussionRun): void {
+  discRun.bufferText = "";
+  discRun.toolEvents.length = 0;
+}
+
+function appendDiscussionDeltaToRun(
+  discRun: TrackedDiscussionRun,
+  msg: Extract<RunnerToServerMessage, { type: "transcript.delta" }>,
+): void {
+  discRun.lastActivityAt = msg.ts || Date.now();
+  if (msg.externalSessionId) {
+    discRun.externalSessionId = msg.externalSessionId;
+  }
+  if (msg.eventKind === "assistant_delta" && msg.text) {
+    if (!discRun.bufferTruncated) {
+      const remaining = MAX_DISCUSSION_BUFFER_CHARS - discRun.bufferText.length;
+      if (remaining <= 0) {
+        discRun.bufferTruncated = true;
+      } else if (msg.text.length > remaining) {
+        discRun.bufferText += msg.text.slice(0, remaining);
+        discRun.bufferTruncated = true;
+      } else {
+        discRun.bufferText += msg.text;
+      }
+    }
+  } else if (
+    msg.eventKind === "tool_use" ||
+    msg.eventKind === "tool_result" ||
+    msg.eventKind === "thinking_summary"
+  ) {
+    if (discRun.toolEvents.length < MAX_DISCUSSION_TOOL_EVENTS) {
+      const cappedText =
+        typeof msg.text === "string" &&
+        msg.text.length > MAX_DISCUSSION_TOOL_EVENT_TEXT_CHARS
+          ? msg.text.slice(0, MAX_DISCUSSION_TOOL_EVENT_TEXT_CHARS)
+          : msg.text;
+      discRun.toolEvents.push({
+        seq: msg.seq,
+        eventKind: msg.eventKind,
+        toolName: msg.toolName,
+        text: cappedText,
+        payload: msg.payload,
+      });
+    }
+  }
 }
 
 const WAITING_WAKEABLE_RUN_STATUSES = new Set<RunStatus>([
@@ -330,6 +386,59 @@ export class WsHub {
     });
   }
 
+  /** 返回当前内存中追踪的讨论运行实例数量（供运维监控与单测验证无泄漏） */
+  getTrackedDiscussionRunCount(): number {
+    return this.discussionRuns.size;
+  }
+
+  private evictDiscussionRun(runId: string): TrackedDiscussionRun | undefined {
+    const tracked = this.discussionRuns.get(runId);
+    if (tracked) {
+      this.discussionRuns.delete(runId);
+    }
+    return tracked;
+  }
+
+  private evictStaleDiscussionRuns(graceMs: number, nowMs: number): void {
+    for (const [discRunId, disc] of Array.from(this.discussionRuns.entries())) {
+      const idleMs = nowMs - disc.lastActivityAt;
+      const runnerOffline = !this.isRunnerConnected(disc.runnerId);
+      const shouldEvict =
+        disc.settled ||
+        idleMs >= MAX_DISCUSSION_RUN_IDLE_MS ||
+        (runnerOffline && idleMs >= graceMs);
+      if (!shouldEvict) {
+        continue;
+      }
+      this.discussionRuns.delete(discRunId);
+      if (!disc.settled) {
+        disc.settled = true;
+        const reason = runnerOffline
+          ? `Runner '${disc.runnerId}' 已离线超时`
+          : "讨论回合长时间无活动已自动回收";
+        const updated = this.deps.discussionService?.recordDiscussionSystemError(
+          disc.discussionId,
+          discRunId,
+          reason,
+        );
+        this.deps.blueprintService?.clearPendingActionByDiscussionId(
+          disc.discussionId,
+        );
+        if (updated) {
+          this.broadcastToWeb(updated.projectId, {
+            type: "discussion.updated",
+            discussionId: updated.id,
+            projectId: updated.projectId,
+            status: updated.status,
+            activeRunId: updated.activeRunId,
+            ts: nowMs,
+          });
+        }
+      }
+      releaseDiscussionRunBuffers(disc);
+    }
+  }
+
   /** 派发独立方案讨论运行实例给指定在线 Runner */
   startDiscussionRun(params: {
     discussionId: string;
@@ -338,6 +447,45 @@ export class WsHub {
     agentId: string;
     startMessage: RunStartMsg;
   }): boolean {
+    const now = Date.now();
+    // Evict any stale entry already tracking the same discussionId
+    for (const [existingRunId, existing] of Array.from(this.discussionRuns.entries())) {
+      if (existing.discussionId === params.discussionId) {
+        this.discussionRuns.delete(existingRunId);
+        if (!existing.settled) {
+          existing.settled = true;
+          this.deps.discussionService?.clearActiveRun(
+            existing.discussionId,
+            existingRunId,
+          );
+          this.deps.blueprintService?.clearPendingActionByDiscussionId(
+            existing.discussionId,
+          );
+        }
+        releaseDiscussionRunBuffers(existing);
+      }
+    }
+    // Enforce hard upper bound on tracked discussion runs
+    while (this.discussionRuns.size >= MAX_TRACKED_DISCUSSION_RUNS) {
+      const oldest = this.discussionRuns.entries().next().value as
+        | [string, TrackedDiscussionRun]
+        | undefined;
+      if (!oldest) break;
+      const [oldestRunId, oldestEntry] = oldest;
+      this.discussionRuns.delete(oldestRunId);
+      if (!oldestEntry.settled) {
+        oldestEntry.settled = true;
+        this.deps.discussionService?.clearActiveRun(
+          oldestEntry.discussionId,
+          oldestRunId,
+        );
+        this.deps.blueprintService?.clearPendingActionByDiscussionId(
+          oldestEntry.discussionId,
+        );
+      }
+      releaseDiscussionRunBuffers(oldestEntry);
+    }
+
     const tracked: TrackedDiscussionRun = {
       discussionId: params.discussionId,
       projectId: params.projectId,
@@ -345,12 +493,16 @@ export class WsHub {
       agentId: params.agentId,
       externalSessionId: params.startMessage.externalSessionId ?? null,
       bufferText: "",
+      bufferTruncated: false,
       toolEvents: [],
       settled: false,
+      startedAt: now,
+      lastActivityAt: now,
     };
     this.discussionRuns.set(params.startMessage.runId, tracked);
     if (!this.sendToRunner(params.runnerId, params.startMessage)) {
       this.discussionRuns.delete(params.startMessage.runId);
+      releaseDiscussionRunBuffers(tracked);
       this.deps.discussionService?.clearActiveRun(
         params.discussionId,
         params.startMessage.runId,
@@ -367,7 +519,7 @@ export class WsHub {
         projectId: existing.projectId,
         status: existing.status,
         activeRunId: existing.activeRunId,
-        ts: Date.now(),
+        ts: now,
       });
     }
     return true;
@@ -375,29 +527,32 @@ export class WsHub {
 
   /** 中断并结束方案讨论正在运行的流式回合 */
   cancelDiscussionRun(discussionId: string, runId: string): void {
-    const tracked = this.discussionRuns.get(runId);
+    const tracked = this.evictDiscussionRun(runId);
     if (tracked) {
       tracked.settled = true;
-      if (tracked.bufferText.trim()) {
-        this.deps.discussionService?.finalizeDiscussionTurn({
-          discussionId: tracked.discussionId,
-          runId,
-          agentId: tracked.agentId,
-          bodyMd: `${tracked.bufferText.trim()}\n\n*(已手动停止生成)*`,
-          toolEvents: tracked.toolEvents,
-          externalSessionId: tracked.externalSessionId,
-          clearActiveRun: true,
-        });
-        this.deps.blueprintService?.clearPendingActionByDiscussionId(
-          tracked.discussionId,
-        );
-      } else {
-        this.deps.discussionService?.clearActiveRun(discussionId, runId);
-        this.deps.blueprintService?.clearPendingActionByDiscussionId(
-          discussionId,
-        );
+      try {
+        if (tracked.bufferText.trim()) {
+          this.deps.discussionService?.finalizeDiscussionTurn({
+            discussionId: tracked.discussionId,
+            runId,
+            agentId: tracked.agentId,
+            bodyMd: `${tracked.bufferText.trim()}\n\n*(已手动停止生成)*`,
+            toolEvents: tracked.toolEvents,
+            externalSessionId: tracked.externalSessionId,
+            clearActiveRun: true,
+          });
+          this.deps.blueprintService?.clearPendingActionByDiscussionId(
+            tracked.discussionId,
+          );
+        } else {
+          this.deps.discussionService?.clearActiveRun(discussionId, runId);
+          this.deps.blueprintService?.clearPendingActionByDiscussionId(
+            discussionId,
+          );
+        }
+      } finally {
+        releaseDiscussionRunBuffers(tracked);
       }
-      this.discussionRuns.delete(runId);
       this.sendToRunner(tracked.runnerId, {
         type: "run.cancel",
         runId,
@@ -408,6 +563,7 @@ export class WsHub {
         discussionId,
         runId,
       );
+      this.deps.blueprintService?.clearPendingActionByDiscussionId(discussionId);
       if (existing?.runnerId) {
         this.sendToRunner(existing.runnerId, {
           type: "run.cancel",
@@ -1055,6 +1211,7 @@ export class WsHub {
     }
 
     this.reclaimOrphanedRunsBeyondGrace(graceMs, nowMs);
+    this.evictStaleDiscussionRuns(graceMs, nowMs);
 
     const escalations = this.deps.conversationService.sweepTimedOutQuestions(nowMs);
     for (const esc of escalations) {
@@ -1347,14 +1504,20 @@ export class WsHub {
           );
         }
       }
-      for (const [discRunId, disc] of this.discussionRuns) {
-        if (disc.runnerId === runnerId && !disc.settled) {
+      for (const [discRunId, disc] of Array.from(this.discussionRuns.entries())) {
+        if (disc.runnerId !== runnerId) {
+          continue;
+        }
+        this.discussionRuns.delete(discRunId);
+        if (!disc.settled) {
           disc.settled = true;
-          this.discussionRuns.delete(discRunId);
           const updated = this.deps.discussionService?.recordDiscussionSystemError(
             disc.discussionId,
             discRunId,
             `Runner '${runnerId}' 已离线断开`,
+          );
+          this.deps.blueprintService?.clearPendingActionByDiscussionId(
+            disc.discussionId,
           );
           if (updated) {
             this.broadcastToWeb(updated.projectId, {
@@ -1367,6 +1530,7 @@ export class WsHub {
             });
           }
         }
+        releaseDiscussionRunBuffers(disc);
       }
       const now = Date.now();
       this.deps.db
@@ -1610,24 +1774,7 @@ export class WsHub {
       case "transcript.delta": {
         const discRun = this.discussionRuns.get(msg.runId);
         if (discRun && discRun.runnerId === runnerId) {
-          if (msg.externalSessionId) {
-            discRun.externalSessionId = msg.externalSessionId;
-          }
-          if (msg.eventKind === "assistant_delta" && msg.text) {
-            discRun.bufferText += msg.text;
-          } else if (
-            msg.eventKind === "tool_use" ||
-            msg.eventKind === "tool_result" ||
-            msg.eventKind === "thinking_summary"
-          ) {
-            discRun.toolEvents.push({
-              seq: msg.seq,
-              eventKind: msg.eventKind,
-              toolName: msg.toolName,
-              text: msg.text,
-              payload: msg.payload,
-            });
-          }
+          appendDiscussionDeltaToRun(discRun, msg);
 
           this.broadcastToWeb(discRun.projectId, {
             type: "discussion.delta",
@@ -1645,19 +1792,27 @@ export class WsHub {
 
           if (msg.eventKind === "turn_done" && !discRun.settled) {
             discRun.settled = true;
-            this.deps.discussionService?.finalizeDiscussionTurn({
-              discussionId: discRun.discussionId,
-              runId: msg.runId,
-              agentId: discRun.agentId,
-              bodyMd: discRun.bufferText,
-              toolEvents: discRun.toolEvents,
-              externalSessionId: discRun.externalSessionId,
-              clearActiveRun: true,
-            });
-            this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
-              discRun.discussionId,
-              discRun.bufferText,
-            );
+            this.discussionRuns.delete(msg.runId);
+            const finalBody = discRun.bufferTruncated
+              ? `${discRun.bufferText}\n\n*(输出超出上限已截断)*`
+              : discRun.bufferText;
+            try {
+              this.deps.discussionService?.finalizeDiscussionTurn({
+                discussionId: discRun.discussionId,
+                runId: msg.runId,
+                agentId: discRun.agentId,
+                bodyMd: finalBody,
+                toolEvents: discRun.toolEvents,
+                externalSessionId: discRun.externalSessionId,
+                clearActiveRun: true,
+              });
+              this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
+                discRun.discussionId,
+                finalBody,
+              );
+            } finally {
+              releaseDiscussionRunBuffers(discRun);
+            }
             const updated = this.deps.discussionService?.getDiscussionById(
               discRun.discussionId,
             );
@@ -1871,29 +2026,39 @@ export class WsHub {
         discRun.externalSessionId = msg.externalSessionId;
       }
       this.discussionRuns.delete(msg.runId);
-      if (!discRun.settled) {
-        discRun.settled = true;
-        if (msg.exitCode === 0) {
-          this.deps.discussionService?.finalizeDiscussionTurn({
-            discussionId: discRun.discussionId,
-            runId: msg.runId,
-            agentId: discRun.agentId,
-            bodyMd: discRun.bufferText,
-            toolEvents: discRun.toolEvents,
-            externalSessionId: discRun.externalSessionId,
-            clearActiveRun: true,
-          });
-          this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
-            discRun.discussionId,
-            discRun.bufferText,
-          );
-        } else {
-          this.deps.discussionService?.recordDiscussionSystemError(
-            discRun.discussionId,
-            msg.runId,
-            `CLI 进程以退出码 ${msg.exitCode} 异常结束`,
-          );
+      try {
+        if (!discRun.settled) {
+          discRun.settled = true;
+          if (msg.exitCode === 0) {
+            const finalBody = discRun.bufferTruncated
+              ? `${discRun.bufferText}\n\n*(输出超出上限已截断)*`
+              : discRun.bufferText;
+            this.deps.discussionService?.finalizeDiscussionTurn({
+              discussionId: discRun.discussionId,
+              runId: msg.runId,
+              agentId: discRun.agentId,
+              bodyMd: finalBody,
+              toolEvents: discRun.toolEvents,
+              externalSessionId: discRun.externalSessionId,
+              clearActiveRun: true,
+            });
+            this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
+              discRun.discussionId,
+              finalBody,
+            );
+          } else {
+            this.deps.discussionService?.recordDiscussionSystemError(
+              discRun.discussionId,
+              msg.runId,
+              `CLI 进程以退出码 ${msg.exitCode} 异常结束`,
+            );
+            this.deps.blueprintService?.clearPendingActionByDiscussionId(
+              discRun.discussionId,
+            );
+          }
         }
+      } finally {
+        releaseDiscussionRunBuffers(discRun);
       }
       const updated = this.deps.discussionService?.getDiscussionById(
         discRun.discussionId,
@@ -1963,16 +2128,20 @@ export class WsHub {
     const discRun = this.discussionRuns.get(msg.runId);
     if (discRun && discRun.runnerId === runnerId) {
       this.discussionRuns.delete(msg.runId);
-      if (!discRun.settled) {
-        discRun.settled = true;
-        this.deps.discussionService?.recordDiscussionSystemError(
-          discRun.discussionId,
-          msg.runId,
-          msg.reason,
-        );
-        this.deps.blueprintService?.clearPendingActionByDiscussionId(
-          discRun.discussionId,
-        );
+      try {
+        if (!discRun.settled) {
+          discRun.settled = true;
+          this.deps.discussionService?.recordDiscussionSystemError(
+            discRun.discussionId,
+            msg.runId,
+            msg.reason,
+          );
+          this.deps.blueprintService?.clearPendingActionByDiscussionId(
+            discRun.discussionId,
+          );
+        }
+      } finally {
+        releaseDiscussionRunBuffers(discRun);
       }
       const updated = this.deps.discussionService?.getDiscussionById(
         discRun.discussionId,
