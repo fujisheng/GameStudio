@@ -10,20 +10,27 @@ import {
   notifyCommThreadsChanged,
   type OrgThreadV3,
 } from "../api-v3/threads";
+import {
+  memberAgentRecordToWorkerJobLike,
+  type SpawnMemberAgentsResponse,
+} from "../api-v3/member-agents";
 import { useOptionalRightDockActions } from "../right-dock";
 import { useOptionalStudio } from "../store";
 import {
   CHILD_SESSION_PAGE_STEP,
+  buildBotChildSectionSlices,
   buildBotChildSessionSlice,
   buildChatSidebarModel,
   computeEffectiveHumanPrefs,
   formatRelativeCommTime,
   resolveBotNodeExpanded,
+  sliceVisibleChildSessions,
   type BotChildSessionEntry,
   type ChatBotTreeNode,
   type ChatFilterMode,
   type ChatSidebarModel,
   type ChatSortMode,
+  type PersonalAgentsTreeNode,
   type VisibleChildSessionsSlice,
 } from "./chat-bot-tree";
 import { getProjectEngineLabel } from "./project-presentation";
@@ -67,16 +74,43 @@ export interface CommBotTreeItemVM {
   showPendingDot: boolean;
   showUnreadDot: boolean;
   childSlice: VisibleChildSessionsSlice<BotChildSessionEntry>;
+  threadSlice: VisibleChildSessionsSlice<Extract<BotChildSessionEntry, { kind: "thread" }>>;
+  workerSlice: VisibleChildSessionsSlice<Extract<BotChildSessionEntry, { kind: "worker" }>>;
   onSelectMain: () => void;
   onSelectSession: (threadId: string) => void;
   onSelectWorker: (workerId: string) => void;
   onToggleExpand: () => void;
   onExpandMoreChildren: () => void;
+  onExpandMoreThreads: () => void;
   onOpenProfile: (tab: "profile" | "memory" | "config") => void;
   onNewSession: () => void;
   onTogglePin: () => void;
   onToggleMute: () => void;
   onRequestRemove?: () => void;
+}
+
+export interface SpawnMemberAgentModalTarget {
+  projectId: string;
+  projectName?: string;
+  memberId: string;
+  memberDisplayName: string;
+  memberRoleTitle?: string;
+}
+
+export interface CommPersonalAgentsItemVM {
+  projectId: string;
+  node: PersonalAgentsTreeNode;
+  prefs: CommMemberPrefs;
+  isExpanded: boolean;
+  canExpand: boolean;
+  hasActiveChildWorker: boolean;
+  activeWorkerId?: string;
+  timeText: string;
+  workerSlice: VisibleChildSessionsSlice<Extract<BotChildSessionEntry, { kind: "worker" }>>;
+  onToggleExpand: () => void;
+  onSelectWorker: (workerId: string) => void;
+  onExpandMoreWorkers: () => void;
+  onOpenSpawnModal: () => void;
 }
 
 export interface CommGroupItemVM {
@@ -95,6 +129,7 @@ export interface GlobalCommProjectTreeVM {
   isRunning: boolean;
   engineLabel: string;
   memberItems: CommBotTreeItemVM[];
+  myAgentsItem: CommPersonalAgentsItemVM | null;
   groups: OrgThreadV3[];
   totalRunningWorkers: number;
   hasChildMatch: boolean;
@@ -147,12 +182,20 @@ export interface CommTreeViewModel {
   projectNeedsYouCount: number;
   focusedWorkerJobId: string | null;
   botItems: CommBotTreeItemVM[];
+  myAgentsItem: CommPersonalAgentsItemVM | null;
   groupItems: CommGroupItemVM[];
   projectGroups: GlobalCommProjectTreeVM[];
   noSearchMatches: boolean;
   addMemberOpen: boolean;
   setAddMemberOpen: (open: boolean) => void;
   handleMemberAdded: () => void;
+  spawnAgentTarget: SpawnMemberAgentModalTarget | null;
+  openSpawnAgentModal: (target: SpawnMemberAgentModalTarget) => void;
+  closeSpawnAgentModal: () => void;
+  handleMemberAgentsSpawned: (
+    result: SpawnMemberAgentsResponse,
+    opts?: { openFirstAgent?: boolean },
+  ) => Promise<void>;
   localCreateGroupOpen: boolean;
   setLocalCreateGroupOpen: (open: boolean) => void;
   handleCreateGroupClick: () => void;
@@ -197,6 +240,8 @@ export function useCommTreeViewModel(
   const [activeOnly, setActiveOnly] = useState(false);
   const [sortMode, setSortMode] = useState<ChatSortMode>("recent");
   const [extraHistoryByKey, setExtraHistoryByKey] = useState<Record<string, number>>({});
+  const [extraThreadHistoryByKey, setExtraThreadHistoryByKey] = useState<Record<string, number>>({});
+  const [extraPersonalHistoryByKey, setExtraPersonalHistoryByKey] = useState<Record<string, number>>({});
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
   const [localSelection, setLocalSelection] = useState<CommSelection>({ kind: "supervisor" });
   const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
@@ -204,6 +249,7 @@ export function useCommTreeViewModel(
     Record<string, Record<string, CommMemberPrefs>>
   >({});
   const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [spawnAgentTarget, setSpawnAgentTarget] = useState<SpawnMemberAgentModalTarget | null>(null);
   const [localCreateGroupOpen, setLocalCreateGroupOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
 
@@ -271,8 +317,28 @@ export function useCommTreeViewModel(
   const focusedWorkerJobId = studio?.focusedWorkerSessionJobId ?? null;
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
+  const currentUser = studio?.user ?? null;
   const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
   const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
+
+  const selfHumanMember = useMemo(
+    () =>
+      enabledMembers.find(
+        (m) =>
+          !isBotMemberKind(m.kind) &&
+          Boolean(
+            (currentMemberId && m.memberId === currentMemberId) ||
+              (currentUserId && m.userId === currentUserId),
+          ),
+      ) ?? null,
+    [currentMemberId, currentUserId, enabledMembers],
+  );
+
+  const personalAgentJobs = useMemo(() => {
+    if (isGlobal || !projectId || !selfHumanMember) return [];
+    const list = scopedData.memberAgentsByMemberId[selfHumanMember.memberId] ?? [];
+    return list.map((rec) => memberAgentRecordToWorkerJobLike(rec, projectId));
+  }, [isGlobal, projectId, scopedData.memberAgentsByMemberId, selfHumanMember]);
 
   const projectSelection: CommSelection = v3?.commSelection ?? localSelection;
   const setProjectSelection = useCallback(
@@ -370,12 +436,15 @@ export function useCommTreeViewModel(
             memberPrefs: {},
             currentMemberId,
             currentUserId,
+            currentUser,
           })
         : buildChatSidebarModel({
             members,
             threads,
             jobs,
+            personalAgentJobs,
             dagTasks,
+            supervisorDispatchState: scopedData.dispatchState?.thread ?? null,
             liveActivityByJobId: liveActivityMap,
             query,
             filter: mode === "mobile" ? "all" : filter,
@@ -384,11 +453,13 @@ export function useCommTreeViewModel(
             memberPrefs: commMemberPrefs,
             currentMemberId,
             currentUserId,
+            currentUser,
           }),
     [
       activeOnly,
       commMemberPrefs,
       currentMemberId,
+      currentUser,
       currentUserId,
       dagTasks,
       filter,
@@ -397,7 +468,9 @@ export function useCommTreeViewModel(
       liveActivityMap,
       members,
       mode,
+      personalAgentJobs,
       query,
+      scopedData.dispatchState?.thread,
       sortMode,
       threads,
     ],
@@ -664,6 +737,49 @@ export function useCommTreeViewModel(
     }));
   }, []);
 
+  const expandMoreThreads = useCallback((key: string) => {
+    setExtraThreadHistoryByKey((prev) => ({
+      ...prev,
+      [key]: (prev[key] ?? 0) + CHILD_SESSION_PAGE_STEP,
+    }));
+  }, []);
+
+  const expandMorePersonalWorkers = useCallback((key: string) => {
+    setExtraPersonalHistoryByKey((prev) => ({
+      ...prev,
+      [key]: (prev[key] ?? 0) + CHILD_SESSION_PAGE_STEP,
+    }));
+  }, []);
+
+  const openSpawnAgentModal = useCallback((target: SpawnMemberAgentModalTarget) => {
+    setSpawnAgentTarget(target);
+  }, []);
+
+  const closeSpawnAgentModal = useCallback(() => {
+    setSpawnAgentTarget(null);
+  }, []);
+
+  const handleMemberAgentsSpawned = useCallback(
+    async (
+      result: SpawnMemberAgentsResponse,
+      opts?: { openFirstAgent?: boolean },
+    ) => {
+      const targetPid = spawnAgentTarget?.projectId ?? projectId;
+      const targetMid = spawnAgentTarget?.memberId ?? result.memberId;
+      if (targetPid && targetMid) {
+        updateCommMemberPref(targetMid, { expanded: true }, targetPid);
+        await scopedData.refreshMemberAgents(targetPid, targetMid);
+        studio?.bumpProjectDispatchVersion?.(targetPid);
+      }
+      setSpawnAgentTarget(null);
+      const firstTicketId = result.tickets?.[0]?.ticketId ?? result.ticketId;
+      if (opts?.openFirstAgent && firstTicketId && targetPid) {
+        openWorker(firstTicketId, targetPid);
+      }
+    },
+    [openWorker, projectId, scopedData, spawnAgentTarget, studio, updateCommMemberPref],
+  );
+
   const handleCreateGroupClick = useCallback(() => {
     if (options.onOpenCreateGroup) {
       options.onOpenCreateGroup();
@@ -749,13 +865,17 @@ export function useCommTreeViewModel(
   const botItems = useMemo<CommBotTreeItemVM[]>(() => {
     if (isGlobal) return [];
     return sidebarModel.botNodes.map((node) => {
+      const isSupervisorMemberSelected =
+        node.isSupervisor &&
+        inComm &&
+        projectSelection.kind === "member" &&
+        projectSelection.memberId === node.botKey;
       const isMainChatActive = node.isSupervisor
-        ? inComm && projectSelection.kind === "supervisor"
+        ? inComm && (projectSelection.kind === "supervisor" || isSupervisorMemberSelected)
         : inComm &&
           projectSelection.kind === "member" &&
           projectSelection.memberId === node.botKey;
       const matchedSelectedThreadId =
-        !node.isSupervisor &&
         isMainChatActive &&
         projectSelection.kind === "member" &&
         projectSelection.threadId &&
@@ -775,7 +895,8 @@ export function useCommTreeViewModel(
         hasExpandableChildren: node.hasExpandableChildren,
       });
       const canExpand = node.hasExpandableChildren || isExpanded;
-      const isBotRowHighlighted = isMainChatActive && !isExpanded;
+      const isBotRowHighlighted =
+        isMainChatActive && !matchedSelectedThreadId && !hasActiveChildWorker && !isExpanded;
       const childKey = `${projectId}:${node.botKey}`;
       const activeChildId = hasActiveChildWorker
         ? focusedWorkerJobId
@@ -785,6 +906,16 @@ export function useCommTreeViewModel(
         node.workers,
         extraHistoryByKey[childKey] ?? 0,
         activeChildId,
+      );
+      const { threadSlice, workerSlice } = buildBotChildSectionSlices(
+        node.sessions,
+        node.workers,
+        {
+          extraThreadHistory: extraThreadHistoryByKey[childKey] ?? 0,
+          extraWorkerHistory: extraHistoryByKey[childKey] ?? 0,
+          activeThreadId: matchedSelectedThreadId ?? null,
+          activeWorkerId: hasActiveChildWorker ? focusedWorkerJobId : null,
+        },
       );
 
       return {
@@ -804,6 +935,8 @@ export function useCommTreeViewModel(
         showPendingDot: node.isSupervisor && projectNeedsYouCount > 0,
         showUnreadDot: !node.muted && node.unreadCount > 0,
         childSlice,
+        threadSlice,
+        workerSlice,
         onSelectMain: () => {
           if (node.isSupervisor) {
             openSupervisor(projectId);
@@ -816,6 +949,7 @@ export function useCommTreeViewModel(
         onToggleExpand: () =>
           updateCommMemberPref(node.botKey, { expanded: !isExpanded }, projectId),
         onExpandMoreChildren: () => expandMoreChildren(childKey),
+        onExpandMoreThreads: () => expandMoreThreads(childKey),
         onOpenProfile: (tab) => {
           if (node.member) handleOpenMemberProfile(node.member, tab, projectId);
         },
@@ -835,7 +969,9 @@ export function useCommTreeViewModel(
   }, [
     commMemberPrefs,
     expandMoreChildren,
+    expandMoreThreads,
     extraHistoryByKey,
+    extraThreadHistoryByKey,
     filter,
     focusedWorkerJobId,
     handleCreateMemberSession,
@@ -850,6 +986,75 @@ export function useCommTreeViewModel(
     projectNeedsYouCount,
     projectSelection,
     sidebarModel.botNodes,
+    updateCommMemberPref,
+  ]);
+
+  const myAgentsItem = useMemo<CommPersonalAgentsItemVM | null>(() => {
+    if (isGlobal || !projectId || !sidebarModel.myAgentsNode) return null;
+    const node = sidebarModel.myAgentsNode;
+    const prefs = commMemberPrefs[node.memberId] ?? {};
+    const hasActiveChildWorker =
+      Boolean(focusedWorkerJobId) &&
+      node.workers.some((w) => w.id === focusedWorkerJobId);
+    const isExpanded = resolveBotNodeExpanded({
+      explicitExpanded: prefs.expanded,
+      isActiveBot: hasActiveChildWorker,
+      hasRunningWorker: node.runningWorkerCount > 0,
+      forceExpandForSearch: node.forceExpandForSearch,
+      filterWorkersOnly: mode !== "mobile" && filter === "workers",
+      hasExpandableChildren: node.hasExpandableChildren,
+    });
+    const childKey = `${projectId}:${node.memberId}`;
+    const workerEntries = node.workers.map((worker) => ({
+      kind: "worker" as const,
+      id: worker.id,
+      isActive: worker.isRunning,
+      timestamp: worker.activityTimestamp ?? 0,
+      worker,
+    }));
+    const workerSlice = sliceVisibleChildSessions(
+      workerEntries,
+      extraPersonalHistoryByKey[childKey] ?? 0,
+      hasActiveChildWorker ? focusedWorkerJobId : null,
+    );
+    const projName = studio?.projects?.find((p) => p.id === projectId)?.name;
+
+    return {
+      projectId,
+      node,
+      prefs,
+      isExpanded,
+      canExpand: node.hasExpandableChildren || isExpanded,
+      hasActiveChildWorker,
+      activeWorkerId: hasActiveChildWorker ? (focusedWorkerJobId ?? undefined) : undefined,
+      timeText: formatRelativeCommTime(node.latestActivityAt),
+      workerSlice,
+      onToggleExpand: () =>
+        updateCommMemberPref(node.memberId, { expanded: !isExpanded }, projectId),
+      onSelectWorker: (workerId) => openWorker(workerId, projectId),
+      onExpandMoreWorkers: () => expandMorePersonalWorkers(childKey),
+      onOpenSpawnModal: () =>
+        openSpawnAgentModal({
+          projectId,
+          projectName: projName,
+          memberId: node.memberId,
+          memberDisplayName: node.displayName,
+          memberRoleTitle: node.roleTitle,
+        }),
+    };
+  }, [
+    commMemberPrefs,
+    expandMorePersonalWorkers,
+    extraPersonalHistoryByKey,
+    filter,
+    focusedWorkerJobId,
+    isGlobal,
+    mode,
+    openSpawnAgentModal,
+    openWorker,
+    projectId,
+    sidebarModel.myAgentsNode,
+    studio?.projects,
     updateCommMemberPref,
   ]);
 
@@ -875,12 +1080,28 @@ export function useCommTreeViewModel(
         const pMembers = (slice?.members ?? []).filter((m) => m.enabled);
         const pThreads = slice?.threads ?? [];
         const pJobs = slice?.jobs ?? [];
+        const pSelfHuman =
+          pMembers.find(
+            (m) =>
+              !isBotMemberKind(m.kind) &&
+              Boolean(
+                (currentMemberId && m.memberId === currentMemberId) ||
+                  (currentUserId && m.userId === currentUserId),
+              ),
+          ) ?? null;
+        const pPersonalAgentJobs = pSelfHuman
+          ? (slice?.memberAgentsByMemberId?.[pSelfHuman.memberId] ?? []).map((rec) =>
+              memberAgentRecordToWorkerJobLike(rec, proj.id),
+            )
+          : [];
         const pDagTasks = studio?.dagByProject?.[proj.id]?.tasks ?? [];
         const model = buildChatSidebarModel({
           members: pMembers,
           threads: pThreads,
           jobs: pJobs,
+          personalAgentJobs: pPersonalAgentJobs,
           dagTasks: pDagTasks,
+          supervisorDispatchState: slice?.dispatchState?.thread ?? null,
           liveActivityByJobId: liveActivityMap,
           query: "",
           filter: "all",
@@ -889,6 +1110,7 @@ export function useCommTreeViewModel(
           memberPrefs: {},
           currentMemberId,
           currentUserId,
+          currentUser,
         });
         const activeGroups = model.groups;
 
@@ -933,8 +1155,19 @@ export function useCommTreeViewModel(
         const matchedGroups = qTrimmed
           ? activeGroups.filter((g) => (g.title || "群聊").toLowerCase().includes(qTrimmed))
           : activeGroups;
+        const myAgentsMatchesQuery = Boolean(
+          qTrimmed &&
+            model.myAgentsNode &&
+            (`${model.myAgentsNode.displayName} ${model.myAgentsNode.roleTitle} 我的 AI Agents`
+              .toLowerCase()
+              .includes(qTrimmed) ||
+              model.myAgentsNode.workers.some((w) =>
+                `${w.title} ${w.roleLabel} ${w.liveSummary}`.toLowerCase().includes(qTrimmed),
+              )),
+        );
         const hasChildMatch =
-          Boolean(qTrimmed) && (matchedNodes.length > 0 || matchedGroups.length > 0);
+          Boolean(qTrimmed) &&
+          (matchedNodes.length > 0 || matchedGroups.length > 0 || myAgentsMatchesQuery);
         if (qTrimmed && !projectMatchesQuery && !hasChildMatch) continue;
 
         const visibleNodes = projectMatchesQuery ? baseMemberNodes : matchedNodes;
@@ -946,13 +1179,17 @@ export function useCommTreeViewModel(
         const isRunning =
           Boolean(attn?.isRunning) ||
           model.totalRunningWorkers > 0 ||
-          visibleNodes.some((n) => n.hasRunningActivity);
+          visibleNodes.some((n) => n.hasRunningActivity) ||
+          Boolean(model.myAgentsNode?.hasRunningActivity);
 
         const memberItems: CommBotTreeItemVM[] = visibleNodes.map((node) => {
           const member = node.member!;
           const isBot = node.isSupervisor ? true : isBotMemberKind(member.kind);
           const isActive = node.isSupervisor
-            ? commTarget.kind === "project_supervisor" && commTarget.projectId === proj.id
+            ? (commTarget.kind === "project_supervisor" && commTarget.projectId === proj.id) ||
+              (commTarget.kind === "project_member" &&
+                commTarget.projectId === proj.id &&
+                commTarget.memberId === member.memberId)
             : commTarget.kind === "project_member" &&
               commTarget.projectId === proj.id &&
               commTarget.memberId === member.memberId;
@@ -963,7 +1200,9 @@ export function useCommTreeViewModel(
               ? commTarget.threadId
               : undefined;
           const activeWorkerId =
-            commTarget.kind === "project_worker" && commTarget.projectId === proj.id
+            commTarget.kind === "project_worker" &&
+            commTarget.projectId === proj.id &&
+            node.workers.some((w) => w.id === commTarget.jobId)
               ? commTarget.jobId
               : undefined;
           const childKey = `${proj.id}:${member.memberId}`;
@@ -975,6 +1214,20 @@ export function useCommTreeViewModel(
             extraHistoryByKey[childKey] ?? 0,
             activeChildId,
           );
+          const { threadSlice, workerSlice } = buildBotChildSectionSlices(
+            node.sessions,
+            node.workers,
+            {
+              extraThreadHistory: extraThreadHistoryByKey[childKey] ?? 0,
+              extraWorkerHistory: extraHistoryByKey[childKey] ?? 0,
+              activeThreadId: activeThreadId ?? null,
+              activeWorkerId: activeWorkerId ?? null,
+            },
+          );
+          const isNodeExpanded =
+            typeof prefs.expanded === "boolean"
+              ? prefs.expanded
+              : childSlice.visible.length > 0;
 
           return {
             projectId: proj.id,
@@ -983,16 +1236,18 @@ export function useCommTreeViewModel(
             isBot,
             isSupervisor: node.isSupervisor,
             prefs,
-            isExpanded: childSlice.visible.length > 0,
+            isExpanded: isNodeExpanded,
             canExpand: node.hasExpandableChildren,
             isMainChatActive: isActive,
-            isBotRowHighlighted: isActive,
+            isBotRowHighlighted: isActive && !activeThreadId && !activeWorkerId,
             selectedThreadId: activeThreadId,
             activeWorkerId,
             timeText: formatRelativeCommTime(node.latestActivityAt),
             showPendingDot: false,
             showUnreadDot: !prefs.muted && node.unreadCount > 0,
             childSlice,
+            threadSlice,
+            workerSlice,
             onSelectMain: () =>
               node.isSupervisor
                 ? openSupervisor(proj.id)
@@ -1003,10 +1258,11 @@ export function useCommTreeViewModel(
             onToggleExpand: () =>
               updateCommMemberPref(
                 member.memberId,
-                { expanded: !prefs.expanded },
+                { expanded: !isNodeExpanded },
                 proj.id,
               ),
             onExpandMoreChildren: () => expandMoreChildren(childKey),
+            onExpandMoreThreads: () => expandMoreThreads(childKey),
             onOpenProfile: () => handleOpenMemberProfile(member, "profile", proj.id),
             onNewSession: () => void handleCreateMemberSession(member, proj.id),
             onTogglePin: () =>
@@ -1016,6 +1272,62 @@ export function useCommTreeViewModel(
           };
         });
 
+        let myAgentsItemForProj: CommPersonalAgentsItemVM | null = null;
+        if (model.myAgentsNode && (projectMatchesQuery || myAgentsMatchesQuery)) {
+          const pNode = model.myAgentsNode;
+          const pPrefs = getGlobalMemberPrefs(proj.id, pNode.memberId);
+          const pChildKey = `${proj.id}:${pNode.memberId}`;
+          const activePersonalWorkerId =
+            commTarget.kind === "project_worker" &&
+            commTarget.projectId === proj.id &&
+            pNode.workers.some((w) => w.id === commTarget.jobId)
+              ? commTarget.jobId
+              : undefined;
+          const workerEntries = pNode.workers.map((worker) => ({
+            kind: "worker" as const,
+            id: worker.id,
+            isActive: worker.isRunning,
+            timestamp: worker.activityTimestamp ?? 0,
+            worker,
+          }));
+          const workerSlice = sliceVisibleChildSessions(
+            workerEntries,
+            extraPersonalHistoryByKey[pChildKey] ?? 0,
+            activePersonalWorkerId ?? null,
+          );
+          const isPersonalExpanded =
+            typeof pPrefs.expanded === "boolean"
+              ? pPrefs.expanded
+              : Boolean(activePersonalWorkerId) || myAgentsMatchesQuery || pNode.workers.length > 0;
+          myAgentsItemForProj = {
+            projectId: proj.id,
+            node: pNode,
+            prefs: pPrefs,
+            isExpanded: isPersonalExpanded,
+            canExpand: pNode.hasExpandableChildren || isPersonalExpanded,
+            hasActiveChildWorker: Boolean(activePersonalWorkerId),
+            activeWorkerId: activePersonalWorkerId,
+            timeText: formatRelativeCommTime(pNode.latestActivityAt),
+            workerSlice,
+            onToggleExpand: () =>
+              updateCommMemberPref(
+                pNode.memberId,
+                { expanded: !isPersonalExpanded },
+                proj.id,
+              ),
+            onSelectWorker: (jobId) => openWorker(jobId, proj.id),
+            onExpandMoreWorkers: () => expandMorePersonalWorkers(pChildKey),
+            onOpenSpawnModal: () =>
+              openSpawnAgentModal({
+                projectId: proj.id,
+                projectName: proj.name,
+                memberId: pNode.memberId,
+                memberDisplayName: pNode.displayName,
+                memberRoleTitle: pNode.roleTitle,
+              }),
+          };
+        }
+
         results.push({
           project: proj,
           slice,
@@ -1024,6 +1336,7 @@ export function useCommTreeViewModel(
           isRunning,
           engineLabel: getProjectEngineLabel(proj.engineType),
           memberItems,
+          myAgentsItem: myAgentsItemForProj,
           groups: visibleGroups,
           totalRunningWorkers: model.totalRunningWorkers,
           hasChildMatch,
@@ -1042,10 +1355,15 @@ export function useCommTreeViewModel(
   }, [
     commTarget,
     currentMemberId,
+    currentUser,
     currentUserId,
     expandMoreChildren,
+    expandMorePersonalWorkers,
+    expandMoreThreads,
     expandedProjectIds,
     extraHistoryByKey,
+    extraPersonalHistoryByKey,
+    extraThreadHistoryByKey,
     getGlobalMemberPrefs,
     handleCreateMemberSession,
     handleOpenMemberProfile,
@@ -1053,6 +1371,7 @@ export function useCommTreeViewModel(
     liveActivityMap,
     openGroup,
     openMember,
+    openSpawnAgentModal,
     openSupervisor,
     openWorker,
     projects,
@@ -1068,7 +1387,8 @@ export function useCommTreeViewModel(
     : Boolean(qTrimmed || (mode !== "mobile" && activeOnly)) &&
       !sidebarModel.showGroupsSection &&
       !sidebarModel.showBotsSection &&
-      !sidebarModel.showHumansSection;
+      !sidebarModel.showHumansSection &&
+      !sidebarModel.showMyAgentsSection;
 
   return {
     scope,
@@ -1095,12 +1415,17 @@ export function useCommTreeViewModel(
     projectNeedsYouCount,
     focusedWorkerJobId,
     botItems,
+    myAgentsItem,
     groupItems,
     projectGroups,
     noSearchMatches,
     addMemberOpen,
     setAddMemberOpen,
     handleMemberAdded,
+    spawnAgentTarget,
+    openSpawnAgentModal,
+    closeSpawnAgentModal,
+    handleMemberAgentsSpawned,
     localCreateGroupOpen,
     setLocalCreateGroupOpen,
     handleCreateGroupClick,

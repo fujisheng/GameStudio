@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ProjectOrgMember } from "@gamestudio/protocol";
+import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import {
   api,
   STUDIO_GLOBAL_SCOPE_ID,
@@ -7,6 +7,11 @@ import {
   type StudioGlobalDispatchState,
   type WorkerJob,
 } from "../api";
+import {
+  listMemberAgents,
+  subscribeMemberAgentsChanged,
+  type MemberAgentRecord,
+} from "../api-v3/member-agents";
 import {
   GLOBAL_COMM_SCOPE,
   areCommScopesEqual,
@@ -63,6 +68,9 @@ export interface ScopedCommSlice {
   directorMember: ProjectOrgMember | null;
   threads: OrgThreadV3[];
   jobs: WorkerJob[];
+  memberAgentsByMemberId: Record<string, MemberAgentRecord[]>;
+  loadedMemberAgentsByMemberId: Record<string, boolean>;
+  loadingMemberAgentsByMemberId: Record<string, boolean>;
   dispatchState: ProjectDispatchState | null;
   globalDispatchState: StudioGlobalDispatchState | null;
   loaded: boolean;
@@ -78,6 +86,8 @@ export interface ScopedCommSlice {
 interface InternalCommCacheEntry extends ScopedCommSlice {
   membersThreadsVersionKey: string;
   jobsVersionKey: string;
+  memberAgentsVersionKeyByMemberId: Record<string, string>;
+  memberAgentsSeqByMemberId: Record<string, number>;
   staleAfterIdle: boolean;
   membersThreadsSeq: number;
   jobsSeq: number;
@@ -89,10 +99,12 @@ const cacheListeners = new Set<() => void>();
 const subscriberCountByKey = new Map<string, number>();
 const inFlightMembersThreads = new Map<string, Promise<void>>();
 const inFlightJobs = new Map<string, Promise<void>>();
+const inFlightMemberAgents = new Map<string, Promise<void>>();
 const inFlightGlobalDispatch = new Map<string, Promise<void>>();
 const latestVersionKeyByKey = new Map<string, { mt: string; jobs: string }>();
 let cacheRevision = 0;
 let threadsChangedBridgeInstalled = false;
+let memberAgentsChangedBridgeInstalled = false;
 
 function emitCacheChange(): void {
   cacheRevision += 1;
@@ -111,6 +123,9 @@ function createEntry(scope: CommScope): InternalCommCacheEntry {
     directorMember: null,
     threads: [],
     jobs: [],
+    memberAgentsByMemberId: {},
+    loadedMemberAgentsByMemberId: {},
+    loadingMemberAgentsByMemberId: {},
     dispatchState: null,
     globalDispatchState: null,
     loaded: false,
@@ -123,6 +138,8 @@ function createEntry(scope: CommScope): InternalCommCacheEntry {
     fetchedAt: 0,
     membersThreadsVersionKey: "",
     jobsVersionKey: "",
+    memberAgentsVersionKeyByMemberId: {},
+    memberAgentsSeqByMemberId: {},
     staleAfterIdle: false,
     membersThreadsSeq: 0,
     jobsSeq: 0,
@@ -165,6 +182,12 @@ function evictScopeKey(key: string): void {
   inFlightMembersThreads.delete(key);
   inFlightJobs.delete(key);
   inFlightGlobalDispatch.delete(key);
+  const prefix = `${key}::`;
+  for (const agentKey of Array.from(inFlightMemberAgents.keys())) {
+    if (agentKey.startsWith(prefix)) {
+      inFlightMemberAgents.delete(agentKey);
+    }
+  }
   latestVersionKeyByKey.delete(key);
 }
 
@@ -404,6 +427,116 @@ function fetchGlobalDispatchSnapshot(
   return promise;
 }
 
+function resolveSelfHumanMemberId(
+  entry: Pick<ScopedCommSlice, "enabledMembers"> | undefined,
+  currentMemberId?: string | null,
+  currentUserId?: string | null,
+): string | null {
+  if (!entry || (!currentMemberId && !currentUserId)) return null;
+  const match = entry.enabledMembers.find(
+    (m) =>
+      !isBotMemberKind(m.kind) &&
+      Boolean(
+        (currentMemberId && m.memberId === currentMemberId) ||
+          (currentUserId && m.userId === currentUserId),
+      ),
+  );
+  return match?.memberId ?? null;
+}
+
+function fetchProjectMemberAgents(
+  projectId: string,
+  memberId: string,
+  versionKey: string,
+  opts?: { force?: boolean },
+): Promise<void> {
+  const pid = projectId.trim();
+  const mid = memberId.trim();
+  if (!pid || !mid) return Promise.resolve();
+  const scope: CommScope = { kind: "project", projectId: pid };
+  const key = commScopeKey(scope);
+  const agentKey = `${key}::${mid}`;
+  const entry = getOrCreateEntry(scope);
+  const force = Boolean(opts?.force || entry.staleAfterIdle);
+
+  if (
+    !force &&
+    entry.loadedMemberAgentsByMemberId[mid] &&
+    entry.memberAgentsVersionKeyByMemberId[mid] === versionKey
+  ) {
+    return Promise.resolve();
+  }
+
+  const existing = inFlightMemberAgents.get(agentKey);
+  if (existing && !force) {
+    return existing;
+  }
+
+  entry.staleAfterIdle = false;
+  entry.loadingMemberAgentsByMemberId = {
+    ...entry.loadingMemberAgentsByMemberId,
+    [mid]: true,
+  };
+  const nextSeq = (entry.memberAgentsSeqByMemberId[mid] ?? 0) + 1;
+  entry.memberAgentsSeqByMemberId = {
+    ...entry.memberAgentsSeqByMemberId,
+    [mid]: nextSeq,
+  };
+  emitCacheChange();
+
+  const promise = (async () => {
+    try {
+      const res = await listMemberAgents(pid, mid);
+      const current = getOrCreateEntry(scope);
+      if ((current.memberAgentsSeqByMemberId[mid] ?? 0) !== nextSeq) return;
+      current.memberAgentsByMemberId = {
+        ...current.memberAgentsByMemberId,
+        [mid]: Array.isArray(res?.agents) ? res.agents : [],
+      };
+      current.memberAgentsVersionKeyByMemberId = {
+        ...current.memberAgentsVersionKeyByMemberId,
+        [mid]: versionKey,
+      };
+      current.loadedMemberAgentsByMemberId = {
+        ...current.loadedMemberAgentsByMemberId,
+        [mid]: true,
+      };
+      current.loadingMemberAgentsByMemberId = {
+        ...current.loadingMemberAgentsByMemberId,
+        [mid]: false,
+      };
+      emitCacheChange();
+    } catch {
+      const current = getOrCreateEntry(scope);
+      if ((current.memberAgentsSeqByMemberId[mid] ?? 0) !== nextSeq) return;
+      current.memberAgentsByMemberId = {
+        ...current.memberAgentsByMemberId,
+        [mid]: current.memberAgentsByMemberId[mid] ?? [],
+      };
+      current.memberAgentsVersionKeyByMemberId = {
+        ...current.memberAgentsVersionKeyByMemberId,
+        [mid]: versionKey,
+      };
+      current.loadedMemberAgentsByMemberId = {
+        ...current.loadedMemberAgentsByMemberId,
+        [mid]: true,
+      };
+      current.loadingMemberAgentsByMemberId = {
+        ...current.loadingMemberAgentsByMemberId,
+        [mid]: false,
+      };
+      emitCacheChange();
+    }
+  })().finally(() => {
+    if (inFlightMemberAgents.get(agentKey) === promise) {
+      inFlightMemberAgents.delete(agentKey);
+    }
+  });
+
+  inFlightMemberAgents.set(agentKey, promise);
+  return promise;
+}
+
 function ensureThreadsChangedBridge(): void {
   if (threadsChangedBridgeInstalled) return;
   threadsChangedBridgeInstalled = true;
@@ -418,7 +551,29 @@ function ensureThreadsChangedBridge(): void {
   });
 }
 
+function ensureMemberAgentsChangedBridge(): void {
+  if (memberAgentsChangedBridgeInstalled) return;
+  memberAgentsChangedBridgeInstalled = true;
+  subscribeMemberAgentsChanged(({ projectId, memberId }) => {
+    const scope = toCommScope(projectId);
+    if (scope.kind !== "project") return;
+    const key = commScopeKey(scope);
+    if ((subscriberCountByKey.get(key) ?? 0) === 0) {
+      return;
+    }
+    const entry = commCache.get(key);
+    const jobsVer = latestVersionKeyByKey.get(key)?.jobs ?? "0";
+    const targetIds = memberId
+      ? [memberId]
+      : Object.keys(entry?.loadedMemberAgentsByMemberId ?? {});
+    for (const mid of targetIds) {
+      void fetchProjectMemberAgents(scope.projectId, mid, jobsVer, { force: true });
+    }
+  });
+}
+
 ensureThreadsChangedBridge();
+ensureMemberAgentsChangedBridge();
 
 function buildProjectMtVersionKey(
   projectId: string,
@@ -464,6 +619,9 @@ function snapshotEntry(entry: InternalCommCacheEntry): ScopedCommSlice {
     directorMember: entry.directorMember,
     threads: entry.threads,
     jobs: entry.jobs,
+    memberAgentsByMemberId: entry.memberAgentsByMemberId,
+    loadedMemberAgentsByMemberId: entry.loadedMemberAgentsByMemberId,
+    loadingMemberAgentsByMemberId: entry.loadingMemberAgentsByMemberId,
     dispatchState: entry.dispatchState,
     globalDispatchState: entry.globalDispatchState,
     loaded: entry.loaded,
@@ -553,12 +711,17 @@ export function invalidateScopedCommCache(scopeInput?: CommScopeInput): void {
       entry.loadedJobs = false;
       entry.membersThreadsVersionKey = "";
       entry.jobsVersionKey = "";
+      entry.loadedMemberAgentsByMemberId = {};
+      entry.memberAgentsVersionKeyByMemberId = {};
       syncDerivedFlags(entry);
       const latest = latestVersionKeyByKey.get(key) ?? { mt: "0:0:0", jobs: "0" };
       if ((subscriberCountByKey.get(key) ?? 0) > 0) {
         if (entry.scope.kind === "project") {
           void fetchMembersAndThreads(entry.scope, latest.mt, { force: true });
           void fetchProjectJobs(entry.scope.projectId, latest.jobs, { force: true });
+          for (const mid of Object.keys(entry.memberAgentsByMemberId)) {
+            void fetchProjectMemberAgents(entry.scope.projectId, mid, latest.jobs, { force: true });
+          }
         } else if (isGlobalOrgThreadsEnabled()) {
           void fetchMembersAndThreads(GLOBAL_COMM_SCOPE, latest.mt, { force: true });
         }
@@ -570,6 +733,8 @@ export function invalidateScopedCommCache(scopeInput?: CommScopeInput): void {
       entry.loadedJobs = false;
       entry.membersThreadsVersionKey = "";
       entry.jobsVersionKey = "";
+      entry.loadedMemberAgentsByMemberId = {};
+      entry.memberAgentsVersionKeyByMemberId = {};
       syncDerivedFlags(entry);
     }
   }
@@ -581,6 +746,7 @@ export function resetScopedCommDataCacheForTests(): void {
   subscriberCountByKey.clear();
   inFlightMembersThreads.clear();
   inFlightJobs.clear();
+  inFlightMemberAgents.clear();
   inFlightGlobalDispatch.clear();
   latestVersionKeyByKey.clear();
   cacheRevision = 0;
@@ -590,6 +756,7 @@ export interface UseScopedCommDataOptions {
   enabled?: boolean;
   includeMembersThreads?: boolean;
   includeJobs?: boolean;
+  includeMemberAgents?: boolean;
   includeGlobalDispatch?: boolean;
   projectIds?: ReadonlyArray<string>;
   activeProjectIds?: ReadonlyArray<string>;
@@ -602,6 +769,10 @@ export interface ScopedCommSnapshot extends ScopedCommSlice {
     opts?: { force?: boolean; includeJobs?: boolean },
   ) => Promise<void>;
   refresh: (targetProjectId?: string) => Promise<void>;
+  refreshMemberAgents: (
+    targetProjectId?: string,
+    targetMemberId?: string,
+  ) => Promise<void>;
   updateThreads: (
     updater: (prev: OrgThreadV3[]) => OrgThreadV3[],
     targetProjectId?: string,
@@ -624,7 +795,10 @@ export function useScopedCommData(
   const enabled = options?.enabled ?? true;
   const includeMembersThreads = options?.includeMembersThreads ?? true;
   const includeJobs = options?.includeJobs ?? true;
+  const includeMemberAgents = options?.includeMemberAgents ?? includeJobs;
   const includeGlobalDispatch = options?.includeGlobalDispatch ?? false;
+  const currentMemberId = studio?.currentMemberId ?? null;
+  const currentUserId = studio?.user?.id ?? null;
 
   const scope = useMemo(() => toCommScope(scopeInput), [scopeInput.kind, scopeInput.kind === "project" ? scopeInput.projectId : ""]);
   const scopeKey = commScopeKey(scope);
@@ -808,6 +982,105 @@ export function useScopedCommData(
     scope.kind,
   ]);
 
+  const memberAgentsSyncSignature = useMemo(() => {
+    void rev;
+    if (!enabled || !includeMemberAgents) return "";
+    if (scope.kind === "project") {
+      if (!projectId) return "";
+      const entry = commCache.get(scopeKey);
+      if (!entry?.loadedMembersThreads) return "";
+      const selfMid = resolveSelfHumanMemberId(entry, currentMemberId, currentUserId);
+      if (!selfMid) return "";
+      const jobsVer = buildProjectJobsVersionKey(
+        projectId,
+        studioDispatchVersions,
+        busSnapshot,
+      );
+      return `${projectId}::${selfMid}::${jobsVer}`;
+    }
+    const activeIds = activeGlobalProjectIdsKey ? activeGlobalProjectIdsKey.split("|") : [];
+    const parts: string[] = [];
+    for (const pid of activeIds) {
+      const entry = commCache.get(commScopeKey({ kind: "project", projectId: pid }));
+      if (!entry?.loadedMembersThreads) continue;
+      const selfMid = resolveSelfHumanMemberId(entry, currentMemberId, currentUserId);
+      if (!selfMid) continue;
+      const jobsVer = buildProjectJobsVersionKey(
+        pid,
+        studioDispatchVersions,
+        busSnapshot,
+      );
+      parts.push(`${pid}::${selfMid}::${jobsVer}`);
+    }
+    return parts.join("||");
+  }, [
+    activeGlobalProjectIdsKey,
+    busSnapshot,
+    currentMemberId,
+    currentUserId,
+    enabled,
+    includeMemberAgents,
+    projectId,
+    rev,
+    scope.kind,
+    scopeKey,
+    studioDispatchVersions,
+  ]);
+
+  useEffect(() => {
+    if (!memberAgentsSyncSignature) return;
+    for (const part of memberAgentsSyncSignature.split("||")) {
+      const [pid, mid, jobsVer] = part.split("::");
+      if (pid && mid) {
+        void fetchProjectMemberAgents(pid, mid, jobsVer ?? "0");
+      }
+    }
+  }, [memberAgentsSyncSignature]);
+
+  const refreshMemberAgents = useCallback(
+    async (targetProjectId?: string, targetMemberId?: string) => {
+      const tasks: Array<Promise<void>> = [];
+      const queueProject = (pid: string) => {
+        if (!pid) return;
+        const entry = commCache.get(commScopeKey({ kind: "project", projectId: pid }));
+        const jobsVer = buildProjectJobsVersionKey(
+          pid,
+          studioDispatchVersions,
+          busSnapshot,
+        );
+        const resolvedMid =
+          targetMemberId?.trim() ||
+          resolveSelfHumanMemberId(entry, currentMemberId, currentUserId);
+        if (resolvedMid) {
+          tasks.push(
+            fetchProjectMemberAgents(pid, resolvedMid, jobsVer, { force: true }),
+          );
+        }
+        tasks.push(fetchProjectJobs(pid, jobsVer, { force: true }));
+      };
+      if (targetProjectId) {
+        queueProject(targetProjectId);
+      } else if (scope.kind === "project") {
+        queueProject(projectId);
+      } else {
+        const activeIds = activeGlobalProjectIdsKey ? activeGlobalProjectIdsKey.split("|") : [];
+        for (const pid of activeIds) {
+          queueProject(pid);
+        }
+      }
+      await Promise.allSettled(tasks);
+    },
+    [
+      activeGlobalProjectIdsKey,
+      busSnapshot,
+      currentMemberId,
+      currentUserId,
+      projectId,
+      scope.kind,
+      studioDispatchVersions,
+    ],
+  );
+
   const ensureProjectLoaded = useCallback(
     async (
       targetPid: string,
@@ -945,6 +1218,9 @@ export function useScopedCommData(
           directorMember: null,
           threads: [],
           jobs: [],
+          memberAgentsByMemberId: {},
+          loadedMemberAgentsByMemberId: {},
+          loadingMemberAgentsByMemberId: {},
           dispatchState: null,
           globalDispatchState:
             scope.kind === "global" ? getCachedGlobalDispatch() ?? null : null,
@@ -972,6 +1248,7 @@ export function useScopedCommData(
     projectSlices: snapshot.projectSlices,
     ensureProjectLoaded,
     refresh,
+    refreshMemberAgents,
     updateThreads,
     upsertThread,
     removeThread,

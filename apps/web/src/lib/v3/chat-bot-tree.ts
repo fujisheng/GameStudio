@@ -1,6 +1,12 @@
 import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
 import type { WorkerLiveActivity } from "../api";
 import type { OrgThreadV3 } from "../api-v3/threads";
+import {
+  DEFAULT_USER_DISPLAY_NAME_FALLBACK,
+  DEFAULT_USER_ROLE_TITLE,
+  resolveCurrentUserIdentity,
+  type CurrentUserIdentityInput,
+} from "../user-identity";
 import type { CommMemberPrefs } from "./workspace-state";
 
 export const SUPERVISOR_FALLBACK_KEY = "__supervisor__";
@@ -149,6 +155,7 @@ export interface GroupWorkersByParentBotInput {
   dagTasks?: ReadonlyArray<DagTaskLike>;
   bots: ReadonlyArray<ProjectOrgMember>;
   supervisorKey: string;
+  extraOwnerMemberIds?: ReadonlySet<string>;
   liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
 }
 
@@ -194,24 +201,31 @@ export function groupWorkersByParentBot({
   dagTasks = [],
   bots,
   supervisorKey,
+  extraOwnerMemberIds,
   liveActivityByJobId = {},
 }: GroupWorkersByParentBotInput): GroupedWorkersByParentBot {
-  const botIdSet = new Set<string>();
+  const knownOwnerIdSet = new Set<string>();
   for (const member of bots) {
     if (member.enabled && isBotMemberKind(member.kind)) {
-      botIdSet.add(member.memberId);
+      knownOwnerIdSet.add(member.memberId);
+    }
+  }
+  if (extraOwnerMemberIds) {
+    for (const ownerId of extraOwnerMemberIds) {
+      const trimmed = ownerId?.trim();
+      if (trimmed) knownOwnerIdSet.add(trimmed);
     }
   }
   if (supervisorKey && supervisorKey !== SUPERVISOR_FALLBACK_KEY) {
-    botIdSet.add(supervisorKey);
+    knownOwnerIdSet.add(supervisorKey);
   }
 
   const byBotKey: Record<string, BotChildWorkerItem[]> = {
     [supervisorKey]: [],
   };
-  for (const botId of botIdSet) {
-    if (!byBotKey[botId]) {
-      byBotKey[botId] = [];
+  for (const ownerId of knownOwnerIdSet) {
+    if (!byBotKey[ownerId]) {
+      byBotKey[ownerId] = [];
     }
   }
 
@@ -236,7 +250,7 @@ export function groupWorkersByParentBot({
       0;
     const { parentBotKey, attributedExplicitly } = resolveWorkerParentMemberId(
       job,
-      botIdSet,
+      knownOwnerIdSet,
       supervisorKey,
     );
     const item: BotChildWorkerItem = {
@@ -324,11 +338,38 @@ export function hasBotExpandableSubtree(
   return node.isSupervisor || node.sessions.length > 0 || node.workers.length > 0;
 }
 
+export interface SupervisorDispatchStateLike {
+  status?: string | null;
+  latestDigest?: string | null;
+  activeGoal?: string | null;
+  updatedAt?: number | null;
+}
+
+export interface PersonalAgentsTreeNode {
+  memberId: string;
+  member: ProjectOrgMember | null;
+  displayName: string;
+  roleTitle: string;
+  avatar: Record<string, unknown> | null;
+  avatarId: string | null;
+  avatarTone: string | null;
+  avatarUrl: string | null;
+  workers: BotChildWorkerItem[];
+  runningWorkerCount: number;
+  hasRunningActivity: boolean;
+  latestActivityAt: number;
+  latestSummary: string;
+  forceExpandForSearch: boolean;
+  hasExpandableChildren: boolean;
+}
+
 export interface BuildChatSidebarModelInput {
   members: ReadonlyArray<ProjectOrgMember>;
   threads: ReadonlyArray<OrgThreadV3>;
   jobs: ReadonlyArray<WorkerJobLike>;
+  personalAgentJobs?: ReadonlyArray<WorkerJobLike>;
   dagTasks?: ReadonlyArray<DagTaskLike>;
+  supervisorDispatchState?: SupervisorDispatchStateLike | null;
   liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
   query?: string;
   filter?: ChatFilterMode;
@@ -337,6 +378,7 @@ export interface BuildChatSidebarModelInput {
   memberPrefs?: Readonly<Record<string, CommMemberPrefs>>;
   currentMemberId?: string | null;
   currentUserId?: string | null;
+  currentUser?: CurrentUserIdentityInput;
   now?: number;
 }
 
@@ -351,6 +393,8 @@ export interface ChatSidebarModel {
   humanMembers: ProjectOrgMember[];
   threadsByMemberId: Record<string, OrgThreadV3[]>;
   showHumansSection: boolean;
+  myAgentsNode: PersonalAgentsTreeNode | null;
+  showMyAgentsSection: boolean;
   totalWorkers: number;
   totalRunningWorkers: number;
 }
@@ -411,7 +455,9 @@ export function buildChatSidebarModel({
   members,
   threads,
   jobs,
+  personalAgentJobs,
   dagTasks = [],
+  supervisorDispatchState = null,
   liveActivityByJobId = {},
   query = "",
   filter = "all",
@@ -420,6 +466,7 @@ export function buildChatSidebarModel({
   memberPrefs = {},
   currentMemberId = null,
   currentUserId = null,
+  currentUser,
 }: BuildChatSidebarModelInput): ChatSidebarModel {
   const q = query.trim().toLowerCase();
   const enabledMembers = members.filter((m) => m.enabled);
@@ -431,6 +478,13 @@ export function buildChatSidebarModel({
     );
 
   const directorMember = resolveDirectorMember(enabledMembers);
+  const selfMember =
+    enabledMembers.find((m) => !isBotMemberKind(m.kind) && isSelf(m)) ?? null;
+  const selfMemberId =
+    selfMember?.memberId ??
+    (personalAgentJobs && personalAgentJobs.length > 0 && currentMemberId
+      ? currentMemberId
+      : null);
 
   const supervisorKey = directorMember?.memberId ?? SUPERVISOR_FALLBACK_KEY;
   const homeThread = threads.find((t) => t.kind === "home" && t.archivedAt == null) ?? null;
@@ -440,11 +494,39 @@ export function buildChatSidebarModel({
     (m) => !isSelf(m) && (!directorMember || m.memberId !== directorMember.memberId),
   );
 
+  // Merge personalAgentJobs + jobs, preferring explicit personal owner attribution without losing liveActivity
+  const mergedJobs: WorkerJobLike[] = [];
+  if (personalAgentJobs && personalAgentJobs.length > 0) {
+    const baseById = new Map<string, WorkerJobLike>();
+    for (const j of jobs) {
+      if (j.id) baseById.set(j.id, j);
+    }
+    const seenPersonalIds = new Set<string>();
+    for (const pj of personalAgentJobs) {
+      if (!pj.id || seenPersonalIds.has(pj.id)) continue;
+      seenPersonalIds.add(pj.id);
+      const base = baseById.get(pj.id);
+      mergedJobs.push({
+        ...(base ?? {}),
+        ...pj,
+        ownerMemberId: pj.ownerMemberId ?? selfMemberId ?? base?.ownerMemberId ?? null,
+        liveActivity: pj.liveActivity ?? base?.liveActivity ?? null,
+      });
+    }
+    for (const j of jobs) {
+      if (!j.id || seenPersonalIds.has(j.id)) continue;
+      mergedJobs.push(j);
+    }
+  } else {
+    mergedJobs.push(...jobs);
+  }
+
   const groupedWorkers = groupWorkersByParentBot({
-    jobs,
+    jobs: mergedJobs,
     dagTasks,
     bots: allBots,
     supervisorKey,
+    extraOwnerMemberIds: selfMemberId ? new Set([selfMemberId]) : undefined,
     liveActivityByJobId,
   });
 
@@ -478,11 +560,21 @@ export function buildChatSidebarModel({
     const allNodeWorkers = groupedWorkers.byBotKey[botKey] ?? [];
     const runningWorkerCount = groupedWorkers.runningCountByBotKey[botKey] ?? 0;
     const hasRunningSession = allSessions.some((s) => isRunningThreadStatus(s.activeTurnStatus));
-    const hasRunningHome = isSupervisor && isRunningThreadStatus(homeThread?.activeTurnStatus);
+    const isDispatchRunning =
+      isSupervisor &&
+      Boolean(
+        supervisorDispatchState?.status &&
+          ACTIVE_CHILD_SESSION_STATUSES.has(supervisorDispatchState.status),
+      );
+    const hasRunningHome =
+      isSupervisor &&
+      (isRunningThreadStatus(homeThread?.activeTurnStatus) || isDispatchRunning);
     const hasRunningActivity = runningWorkerCount > 0 || hasRunningSession || hasRunningHome;
     const unreadCount =
-      allSessions.reduce((sum, s) => sum + (s.unreadCount ?? 0), 0) +
-      (isSupervisor ? homeThread?.unreadCount ?? 0 : 0);
+      allSessions.reduce(
+        (sum, s) => sum + (homeThread && s.id === homeThread.id ? 0 : s.unreadCount ?? 0),
+        0,
+      ) + (isSupervisor ? homeThread?.unreadCount ?? 0 : 0);
 
     if (filter === "workers" && allNodeWorkers.length === 0) {
       return null;
@@ -523,19 +615,56 @@ export function buildChatSidebarModel({
       latestWorker?.activityTimestamp ?? 0,
       latestSession?.updatedAt ?? 0,
       isSupervisor ? homeThread?.updatedAt ?? 0 : 0,
+      isSupervisor ? supervisorDispatchState?.updatedAt ?? 0 : 0,
     );
 
     let latestSummary: string;
     if (isSupervisor) {
       const topRunning = allNodeWorkers.find((w) => w.isRunning);
       if (topRunning) {
-        latestSummary = topRunning.liveSummary
-          ? `${topRunning.title} · ${topRunning.liveSummary}`
-          : topRunning.title;
+        if (runningWorkerCount > 1) {
+          latestSummary = `${runningWorkerCount} 个 Agent 运行中 · ${topRunning.title}`;
+        } else {
+          latestSummary = topRunning.liveSummary
+            ? `${topRunning.title} · ${topRunning.liveSummary}`
+            : topRunning.title;
+        }
+      } else if (hasRunningHome) {
+        latestSummary = homeThread?.lastMessagePreview?.trim()
+          ? sanitizeSupervisorPreview(homeThread.lastMessagePreview)
+          : "主管处理中…";
       } else {
-        latestSummary = sanitizeSupervisorPreview(
-          homeThread?.lastMessagePreview ?? latestSession?.lastMessagePreview ?? latestWorker?.title,
-        );
+        const candidates: Array<{ ts: number; text: string }> = [];
+        if (homeThread?.lastMessagePreview?.trim()) {
+          candidates.push({
+            ts: homeThread.updatedAt ?? 0,
+            text: homeThread.lastMessagePreview,
+          });
+        }
+        if (latestSession?.lastMessagePreview?.trim()) {
+          candidates.push({
+            ts: latestSession.updatedAt ?? 0,
+            text: latestSession.lastMessagePreview,
+          });
+        }
+        const dispatchPreview =
+          supervisorDispatchState?.latestDigest?.trim() ||
+          supervisorDispatchState?.activeGoal?.trim() ||
+          "";
+        if (dispatchPreview) {
+          candidates.push({
+            ts: supervisorDispatchState?.updatedAt ?? 0,
+            text: dispatchPreview,
+          });
+        }
+        if (latestWorker?.title?.trim()) {
+          candidates.push({
+            ts: latestWorker.activityTimestamp ?? 0,
+            text: latestWorker.title,
+          });
+        }
+        candidates.sort((a, b) => b.ts - a.ts);
+        latestSummary = sanitizeSupervisorPreview(candidates[0]?.text);
       }
     } else {
       const topRunning = allNodeWorkers.find((w) => w.isRunning);
@@ -632,6 +761,80 @@ export function buildChatSidebarModel({
           })
       : [];
 
+  let myAgentsNode: PersonalAgentsTreeNode | null = null;
+  if (selfMemberId && (filter === "all" || filter === "bots" || filter === "workers")) {
+    const allPersonalWorkers = groupedWorkers.byBotKey[selfMemberId] ?? [];
+    const runningPersonalCount = groupedWorkers.runningCountByBotKey[selfMemberId] ?? 0;
+    const identity = currentUser ? resolveCurrentUserIdentity(currentUser) : null;
+    const displayName =
+      identity?.displayName ||
+      selfMember?.displayName?.trim() ||
+      DEFAULT_USER_DISPLAY_NAME_FALLBACK;
+    const roleTitle =
+      currentUser?.roleTitle?.trim() ||
+      selfMember?.title?.trim() ||
+      identity?.roleTitle ||
+      DEFAULT_USER_ROLE_TITLE;
+    const mergedAvatar: Record<string, unknown> | null = identity
+      ? {
+          ...(selfMember?.avatar ?? {}),
+          presetId: identity.avatar.presetId,
+          avatarId: identity.avatar.presetId,
+          ...(identity.avatar.tone ? { tone: identity.avatar.tone, avatarTone: identity.avatar.tone } : {}),
+          ...(identity.avatar.customUrl
+            ? { customUrl: identity.avatar.customUrl, avatarUrl: identity.avatar.customUrl }
+            : {}),
+        }
+      : selfMember?.avatar ?? null;
+
+    const passesFilter = filter !== "workers" || allPersonalWorkers.length > 0;
+    const passesActiveOnly = !activeOnly || runningPersonalCount > 0;
+    const selfMatchesQuery =
+      !q ||
+      `${displayName} ${roleTitle} 我的 AI Agents`.toLowerCase().includes(q);
+    const matchingWorkers = q
+      ? allPersonalWorkers.filter((w) =>
+          `${w.title} ${w.roleLabel} ${w.liveSummary}`.toLowerCase().includes(q),
+        )
+      : allPersonalWorkers;
+    const passesQuery = !q || selfMatchesQuery || matchingWorkers.length > 0;
+
+    if (passesFilter && passesActiveOnly && passesQuery) {
+      const visibleWorkers = q && !selfMatchesQuery ? matchingWorkers : allPersonalWorkers;
+      const topRunning = allPersonalWorkers.find((w) => w.isRunning) ?? null;
+      const latestWorker = allPersonalWorkers[0] ?? null;
+      let latestSummary = "我的 AI Agents";
+      if (runningPersonalCount > 1 && topRunning) {
+        latestSummary = `${runningPersonalCount} 个运行中 · ${topRunning.title}`;
+      } else if (topRunning) {
+        latestSummary = topRunning.liveSummary
+          ? `${topRunning.title} · ${topRunning.liveSummary}`
+          : topRunning.title;
+      } else if (latestWorker) {
+        latestSummary = latestWorker.liveSummary
+          ? `${latestWorker.title} · ${latestWorker.liveSummary}`
+          : latestWorker.title;
+      }
+      myAgentsNode = {
+        memberId: selfMemberId,
+        member: selfMember,
+        displayName,
+        roleTitle,
+        avatar: mergedAvatar,
+        avatarId: identity?.avatarId ?? null,
+        avatarTone: identity?.avatar.tone ?? null,
+        avatarUrl: identity?.avatarUrl ?? null,
+        workers: visibleWorkers,
+        runningWorkerCount: runningPersonalCount,
+        hasRunningActivity: runningPersonalCount > 0,
+        latestActivityAt: latestWorker?.activityTimestamp ?? 0,
+        latestSummary,
+        forceExpandForSearch: Boolean(q && !selfMatchesQuery && matchingWorkers.length > 0),
+        hasExpandableChildren: visibleWorkers.length > 0,
+      };
+    }
+  }
+
   return {
     directorMember,
     supervisorKey,
@@ -644,6 +847,8 @@ export function buildChatSidebarModel({
     humanMembers,
     threadsByMemberId,
     showHumansSection: (filter === "all" || filter === "bots") && humanMembers.length > 0,
+    myAgentsNode,
+    showMyAgentsSection: Boolean(myAgentsNode),
     totalWorkers: groupedWorkers.totalWorkers,
     totalRunningWorkers: groupedWorkers.totalRunning,
   };
@@ -835,6 +1040,53 @@ export function buildBotChildSessionSlice(
   const combined = buildBotChildSessions(sessions, workers);
   const slice = sliceVisibleChildSessions(combined, extraHistoryCount, activeChildId);
   return { combined, slice };
+}
+
+export interface BotChildSectionSlices {
+  threadSlice: VisibleChildSessionsSlice<Extract<BotChildSessionEntry, { kind: "thread" }>>;
+  workerSlice: VisibleChildSessionsSlice<Extract<BotChildSessionEntry, { kind: "worker" }>>;
+}
+
+export function buildBotChildSectionSlices(
+  sessions: ReadonlyArray<OrgThreadV3>,
+  workers: ReadonlyArray<BotChildWorkerItem>,
+  options?: {
+    extraThreadHistory?: number;
+    extraWorkerHistory?: number;
+    activeThreadId?: string | null;
+    activeWorkerId?: string | null;
+  },
+): BotChildSectionSlices {
+  const threadEntries: Array<Extract<BotChildSessionEntry, { kind: "thread" }>> = sessions.map(
+    (thread) => ({
+      kind: "thread",
+      id: thread.id,
+      isActive: isRunningThreadStatus(thread.activeTurnStatus),
+      timestamp: thread.updatedAt ?? thread.createdAt ?? 0,
+      thread,
+    }),
+  );
+  const workerEntries: Array<Extract<BotChildSessionEntry, { kind: "worker" }>> = workers.map(
+    (worker) => ({
+      kind: "worker",
+      id: worker.id,
+      isActive: worker.isRunning,
+      timestamp: worker.activityTimestamp ?? 0,
+      worker,
+    }),
+  );
+  return {
+    threadSlice: sliceVisibleChildSessions(
+      threadEntries,
+      options?.extraThreadHistory ?? 0,
+      options?.activeThreadId ?? null,
+    ),
+    workerSlice: sliceVisibleChildSessions(
+      workerEntries,
+      options?.extraWorkerHistory ?? 0,
+      options?.activeWorkerId ?? null,
+    ),
+  };
 }
 
 export function resolveBotNodeExpanded({
