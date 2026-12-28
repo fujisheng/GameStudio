@@ -144,6 +144,9 @@ export interface SchedulingTicket {
   originMessageId: string | null;
   ownerMemberId?: string | null;
   itemId?: string | null;
+  missionId?: string | null;
+  batchId?: string | null;
+  worktreeGcAfter?: number | null;
   activeAssignmentId: string | null;
   providerId: string;
   modelId: string | null;
@@ -238,6 +241,7 @@ export type RouteDecisionItem =
       dependencySpec?: Partial<TicketDependencySpec>;
       providerId?: string;
       modelId?: string | null;
+      modelEffort?: string | null;
       priorityHuman?: boolean;
       intentLane?: IntentLane | null;
       sprintContract?: SprintContract | null;
@@ -245,6 +249,9 @@ export type RouteDecisionItem =
       hookDepth?: number;
       ownerMemberId?: string | null;
       itemId?: string | null;
+      missionId?: string | null;
+      batchId?: string | null;
+      worktreeGcAfter?: number | null;
     }
   | {
       kind: "update_deps";

@@ -9,6 +9,7 @@ import fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from "fastify";
+import { isBotMemberKind } from "@gamestudio/protocol";
 import { AuthService } from "./auth/auth-service.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
@@ -80,6 +81,14 @@ import {
   shouldEnableStartupWarmup,
   type SchedulingResilienceOptions,
 } from "./scheduling/scheduling-orchestrator.js";
+import {
+  createBatchTicketsForMember,
+  createDirectTicketForMember,
+  createExplorePlanForMember,
+  messageTicketForMember,
+  retryTicketForMember,
+  stopTicketForMember,
+} from "./scheduling/orchestrator/harness-workers.js";
 import { ProjectService } from "./services/project-service.js";
 import { RunnerService } from "./services/runner-service.js";
 import { SchedulerService } from "./services/scheduler-service.js";
@@ -1179,6 +1188,48 @@ export async function buildServer(
         onInboxUpdated: (userId) => {
           emitInboxUpdatedForUser(userId);
         },
+        onAssigneeWakeRequested: (event) => {
+          try {
+            const assignee = memberIdentityService.getMemberById(event.assigneeMemberId);
+            if (!assignee || !isBotMemberKind(assignee.kind)) return;
+            const actorMember = event.actorMemberId
+              ? memberIdentityService.getMemberById(event.actorMemberId)
+              : null;
+            const thread = orgMessageBus.ensureHomeThread(
+              event.projectId,
+              event.assigneeMemberId,
+              assignee.displayName || "任务指派",
+            );
+            const bodyMd =
+              event.summary.length > 300 ? `${event.summary.slice(0, 299)}…` : event.summary;
+            orgMessageBus.postMessage(
+              event.projectId,
+              thread.id,
+              {
+                msgType: "assign",
+                subject: `任务指派 · ${event.title}`.slice(0, 160),
+                bodyMd,
+                workItemId: event.workItemId,
+                recipientMemberIds: [event.assigneeMemberId],
+                payload: {
+                  workItemId: event.workItemId,
+                  missionId: event.missionId,
+                  source: "work_item_assign",
+                },
+                idempotencyKey: `wi-assign:${event.workItemId}:${event.assigneeMemberId}:${Date.now()}`,
+              },
+              actorMember
+                ? {
+                    memberId: actorMember.id,
+                    userId: actorMember.userId ?? null,
+                    isBot: isBotMemberKind(actorMember.kind),
+                  }
+                : { isSystem: true },
+            );
+          } catch {
+            // Non-fatal: assignment already committed
+          }
+        },
         dispatchTicketForWorkItem: (input) =>
           schedulingOrchestrator.createDirectTicketForWorkItem({
             projectId: input.projectId,
@@ -1277,7 +1328,28 @@ export async function buildServer(
       memoryFreshnessService,
       {
         createDirectTicketForWorkItem: (input) =>
-          schedulingOrchestrator.createDirectTicketForWorkItem(input),
+          createDirectTicketForMember(schedulingOrchestrator, input),
+        createBatchTicketsForMember: (input) =>
+          createBatchTicketsForMember(schedulingOrchestrator, input),
+        createExplorePlan: (input) =>
+          createExplorePlanForMember(schedulingOrchestrator, input),
+        retryTicket: (input) =>
+          retryTicketForMember(schedulingOrchestrator, input),
+        stopTicket: (input) =>
+          stopTicketForMember(schedulingOrchestrator, input),
+        messageTicket: (input) =>
+          messageTicketForMember(schedulingOrchestrator, input),
+        getTicketForMember: (projectId, ticketId) => {
+          const ticket = schedulingOrchestrator.engine.getTicket(ticketId);
+          return ticket && ticket.projectId === projectId
+            ? {
+                id: ticket.id,
+                projectId: ticket.projectId,
+                ownerMemberId: ticket.ownerMemberId ?? null,
+                taskType: ticket.taskType ?? null,
+              }
+            : null;
+        },
       },
     );
     const effectiveBotDriver: BotDriver =

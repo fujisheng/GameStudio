@@ -3,6 +3,7 @@ import {
   DISPATCH_ACTIVITY_IDS,
   SCHEDULING_TASK_TYPES,
   TASK_REPORT_TYPES,
+  getAllowedGsorgToolNames,
   getTaskReportTypeSpec,
   resolveTaskReportType,
 } from "@gamestudio/protocol";
@@ -1092,14 +1093,179 @@ export const BOT_TOOLS: McpToolDefinition[] = [
   { name: "org_item_link", description: "在 Work Item 上添加关联引用。", inputSchema: { type: "object", required: ["itemId", "kind", "ref"], properties: { itemId: { type: "string" }, kind: { type: "string" }, ref: { type: "string" } } } },
   { name: "org_item_done", description: "标记 Work Item 为已完成。", inputSchema: { type: "object", required: ["itemId", "expectedVersion"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, force: { type: "boolean" }, reason: { type: "string" } } } },
   { name: "org_item_cancel", description: "取消 Work Item（需填写原因）。", inputSchema: { type: "object", required: ["itemId", "expectedVersion", "reason"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, reason: { type: "string" } } } },
-  { name: "org_route_ticket", description: "为 Work Item 派发 CLI Worker 执行工单（禁止在 mandate 中夹带技术方案预览）。", inputSchema: { type: "object", required: ["itemId", "title", "mandate"], properties: { itemId: { type: "string" }, title: { type: "string" }, mandate: { type: "string" }, roleLabel: { type: "string" }, taskType: { type: "string" }, providerId: { type: "string" }, modelId: { type: "string" } } } },
-  { name: "org_explore", description: "发起只读 Explorer 探索计划。", inputSchema: { type: "object", required: ["goal"], properties: { goal: { type: "string" } } } },
-  { name: "org_retry_ticket", description: "重试已失败的工单。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" } } } },
-  { name: "org_stop_ticket", description: "停止运行中的工单。", inputSchema: { type: "object", required: ["ticketId"], properties: { ticketId: { type: "string" }, reason: { type: "string" } } } },
+  {
+    name: "org_route_ticket",
+    description:
+      "为当前成员派发单个或批量 DAG CLI Worker 执行工单（支持单工单参数与 items[] 批量 DAG、missionId/batchId/dependsOnTicketIds；禁止在 mandate 中夹带技术方案预览）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        itemId: { type: "string" },
+        title: { type: "string" },
+        mandate: { type: "string" },
+        roleLabel: { type: "string" },
+        taskType: { type: "string" },
+        providerId: { type: "string" },
+        modelId: { type: "string" },
+        modelEffort: { type: "string" },
+        dependsOnTicketIds: { type: "array", items: { type: "string" } },
+        summaryRef: { type: "string" },
+        artifactIds: { type: "array", items: { type: "string" } },
+        missionId: { type: "string" },
+        batchId: { type: "string" },
+        localKey: { type: "string" },
+        dependsOnKeys: { type: "array", items: { type: "string" } },
+        dependencySpec: {
+          type: "object",
+          properties: {
+            barrier: { type: "string", enum: ["none", "snapshot_active", "drain_writes"] },
+            barrierScope: { type: "string", enum: ["write_tickets", "all_active"] },
+            condition: { type: "string", enum: ["merged", "settled", "artifact_ready"] },
+            onFailure: { type: "string", enum: ["hold_and_ask", "fail_fast", "proceed_on_settled"] },
+            explicitNoWait: { type: "boolean" },
+            maxDrainDefers: { type: "integer", minimum: 0, maximum: 50 },
+          },
+        },
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["title", "mandate"],
+            properties: {
+              itemId: { type: "string" },
+              title: { type: "string" },
+              mandate: { type: "string" },
+              roleLabel: { type: "string" },
+              taskType: { type: "string" },
+              providerId: { type: "string" },
+              modelId: { type: "string" },
+              modelEffort: { type: "string" },
+              dependsOnTicketIds: { type: "array", items: { type: "string" } },
+              summaryRef: { type: "string" },
+              artifactIds: { type: "array", items: { type: "string" } },
+              localKey: { type: "string" },
+              dependsOnKeys: { type: "array", items: { type: "string" } },
+              dependencySpec: {
+                type: "object",
+                properties: {
+                  barrier: { type: "string", enum: ["none", "snapshot_active", "drain_writes"] },
+                  barrierScope: { type: "string", enum: ["write_tickets", "all_active"] },
+                  condition: { type: "string", enum: ["merged", "settled", "artifact_ready"] },
+                  onFailure: { type: "string", enum: ["hold_and_ask", "fail_fast", "proceed_on_settled"] },
+                  explicitNoWait: { type: "boolean" },
+                  maxDrainDefers: { type: "integer", minimum: 0, maximum: 50 },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "org_explore",
+    description: "发起只读 Explorer 探索计划。",
+    inputSchema: {
+      type: "object",
+      required: ["goal"],
+      properties: {
+        goal: { type: "string" },
+        itemId: { type: "string" },
+        missionId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "org_retry_ticket",
+    description: "重试已失败或已停止的工单。",
+    inputSchema: {
+      type: "object",
+      required: ["ticketId"],
+      properties: {
+        ticketId: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "org_stop_ticket",
+    description: "停止运行中或排队中的工单。",
+    inputSchema: {
+      type: "object",
+      required: ["ticketId"],
+      properties: {
+        ticketId: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "org_message_ticket",
+    description: "向自己或有权管理的执行工单实时插话或无损唤醒续聊（支持 interrupt）。",
+    inputSchema: {
+      type: "object",
+      required: ["ticketId", "message"],
+      properties: {
+        ticketId: { type: "string" },
+        message: { type: "string" },
+        interrupt: { type: "boolean" },
+        artifactIds: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "org_create_group",
+    description: "发起本项目内受护栏约束的动态对齐群聊（须具备 create_group 权限且受 auto_group_mode 控制）。",
+    inputSchema: {
+      type: "object",
+      required: ["title", "participantMemberIds"],
+      properties: {
+        title: { type: "string" },
+        description: { type: "string" },
+        participantMemberIds: { type: "array", minItems: 1, maxItems: 20, items: { type: "string" } },
+        missionId: { type: "string" },
+        workItemId: { type: "string" },
+        maxMessages: { type: "integer", minimum: 1, maximum: 50 },
+        maxTurnsPerMember: { type: "integer", minimum: 1, maximum: 10 },
+        mentionOnly: { type: "boolean" },
+        initialPromptMd: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "org_conclude_group",
+    description: "结束并可选归档动态对齐群聊，以 <=300 字精简结论按引用回贴父线程或关联任务。",
+    inputSchema: {
+      type: "object",
+      required: ["threadId", "summaryMd"],
+      properties: {
+        threadId: { type: "string" },
+        summaryMd: { type: "string" },
+        archive: { type: "boolean" },
+        missionId: { type: "string" },
+      },
+    },
+  },
   { name: "org_propose_member", description: "提议新增项目成员（须经具备 manage_org 权限的人类审批，绝不直接创建）。", inputSchema: { type: "object", required: ["displayName"], properties: { kind: { type: "string" }, templateIdOrSlug: { type: "string" }, archetypeId: { type: "string" }, displayName: { type: "string" }, title: { type: "string" }, orgRole: { type: "string" }, purposeMd: { type: "string" }, reportsToMemberId: { type: "string" } } } },
 ];
 
-export const BOT_TOOL_NAMES: readonly string[] = ALL_GSORG_TOOL_NAMES;
+export const EXTRA_BOT_COORD_TOOL_NAMES: readonly string[] = [
+  "org_message_ticket",
+  "org_create_group",
+  "org_conclude_group",
+];
+
+export function getAllowedBotToolNamesForScope(readScopeTier: "R0" | "R1" | "R2"): string[] {
+  return Array.from(
+    new Set([...getAllowedGsorgToolNames(readScopeTier), ...EXTRA_BOT_COORD_TOOL_NAMES]),
+  );
+}
+
+export const BOT_TOOL_NAMES: readonly string[] = Array.from(
+  new Set([...ALL_GSORG_TOOL_NAMES, ...BOT_TOOLS.map((t) => t.name)]),
+);
 
 export const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   coordinator: COORDINATOR_TOOLS,
