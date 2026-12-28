@@ -58,6 +58,7 @@ export function registerOrgWorkItemRoutes(
           q.priority && q.priority !== "all"
             ? validateInput(WorkItemPrioritySchema, q.priority, "INVALID_PRIORITY_FILTER")
             : "all",
+        missionId: q.missionId,
         phaseName: q.phaseName,
         label: q.label,
         q: q.q,
@@ -71,8 +72,17 @@ export function registerOrgWorkItemRoutes(
     const { projectId } = req.params as { projectId: string };
     assertProjectVisible(ctx, req.authUser!, projectId);
     ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
-    const body = validateInput(CreateWorkItemInputSchema, req.body);
-    const item = ctx.workItemService.createWorkItem(projectId, body, actorFromRequest(ctx, req));
+    const body = validateInput(
+      CreateWorkItemInputSchema.extend({ notifyAssignee: z.boolean().optional() }),
+      req.body,
+    );
+    const { notifyAssignee, ...createInput } = body;
+    const item = ctx.workItemService.createWorkItem(
+      projectId,
+      createInput,
+      actorFromRequest(ctx, req),
+      { notifyAssignee },
+    );
     return reply.status(201).send({ item });
   });
 
@@ -106,7 +116,10 @@ export function registerOrgWorkItemRoutes(
       const { projectId, itemId } = req.params as { projectId: string; itemId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
-      const body = validateInput(UpdateWorkItemInputSchema, req.body);
+      const body = validateInput(
+        UpdateWorkItemInputSchema.extend({ notifyAssignee: z.boolean().optional() }),
+        req.body,
+      );
       return {
         item: ctx.workItemService.updateWorkItem(projectId, itemId, body, actorFromRequest(ctx, req)),
       };
@@ -160,6 +173,7 @@ export function registerOrgWorkItemRoutes(
         z.object({
           expectedVersion: z.number().int().positive(),
           assigneeMemberId: z.string().trim().min(1).nullable(),
+          notifyAssignee: z.boolean().optional().default(true),
         }),
         req.body,
       );

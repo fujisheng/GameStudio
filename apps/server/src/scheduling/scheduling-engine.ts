@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
+import { ServiceError } from "../services/json-helpers.js";
 import {
   DEFAULT_TICKET_DEPENDENCY_SPEC,
   DispatchActivityIdSchema,
@@ -108,6 +109,9 @@ interface TicketRow {
   origin_message_id: string | null;
   owner_member_id?: string | null;
   item_id?: string | null;
+  mission_id?: string | null;
+  batch_id?: string | null;
+  worktree_gc_after?: number | null;
   active_assignment_id: string | null;
   provider_id: string;
   model_id: string | null;
@@ -254,6 +258,9 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     originMessageId: row.origin_message_id,
     ownerMemberId: row.owner_member_id ?? null,
     itemId: row.item_id ?? null,
+    missionId: row.mission_id ?? null,
+    batchId: row.batch_id ?? null,
+    worktreeGcAfter: row.worktree_gc_after ?? null,
     activeAssignmentId: row.active_assignment_id,
     providerId: row.provider_id,
     modelId: row.model_id,
@@ -318,6 +325,45 @@ function shortId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
+export interface MemberBatchTicketItemInput {
+  itemId?: string | null;
+  title: string;
+  mandate: string;
+  roleLabel?: string;
+  taskType?: SchedulingTaskType;
+  providerId?: string;
+  modelId?: string | null;
+  modelEffort?: string | null;
+  dependsOnTicketIds?: string[];
+  localKey?: string;
+  dependsOnKeys?: string[];
+  dependencySpec?: Partial<TicketDependencySpec>;
+  summaryRef?: string;
+  artifactIds?: string[];
+  worktreeGcAfter?: number | null;
+}
+
+export interface CreateBatchTicketsForMemberInput {
+  projectId: string;
+  ownerMemberId: string;
+  missionId?: string | null;
+  batchId?: string | null;
+  items: MemberBatchTicketItemInput[];
+  isHumanActor?: boolean;
+}
+
+export interface CreateBatchTicketsForMemberResult {
+  batchId: string;
+  missionId: string | null;
+  tickets: Array<{
+    ticketId: string;
+    title: string;
+    status: TicketStatus;
+    itemId: string | null;
+    dependsOnTicketIds: string[];
+  }>;
+}
+
 export interface SchedulingEngineDefaults {
   defaultProviderId?: string;
   defaultModelId?: string | null;
@@ -365,7 +411,13 @@ export class SchedulingEngine {
 
   attachTicketOrgMetadata(
     ticketId: string,
-    patch: { ownerMemberId?: string | null; itemId?: string | null },
+    patch: {
+      ownerMemberId?: string | null;
+      itemId?: string | null;
+      missionId?: string | null;
+      batchId?: string | null;
+      worktreeGcAfter?: number | null;
+    },
   ): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
@@ -377,12 +429,81 @@ export class SchedulingEngine {
       sets.push("item_id = ?");
       vals.push(patch.itemId);
     }
+    if (patch.missionId !== undefined) {
+      sets.push("mission_id = ?");
+      vals.push(patch.missionId);
+    }
+    if (patch.batchId !== undefined) {
+      sets.push("batch_id = ?");
+      vals.push(patch.batchId);
+    }
+    if (patch.worktreeGcAfter !== undefined) {
+      sets.push("worktree_gc_after = ?");
+      vals.push(patch.worktreeGcAfter);
+    }
     if (sets.length === 0) return;
     sets.push("updated_at = ?");
     vals.push(Date.now(), ticketId);
     this.db
       .prepare(`UPDATE scheduling_tickets SET ${sets.join(", ")} WHERE id = ?`)
       .run(...vals);
+  }
+
+  /** Resolves unfinished upstream work_item_dependencies into ticket IDs and optional intra-batch localKeys. */
+  private resolveWorkItemUpstreamTicketDeps(
+    projectId: string,
+    itemId: string | null | undefined,
+    batchItemKeyMap?: ReadonlyMap<string, string>,
+  ): { ticketIds: string[]; localKeys: string[] } {
+    if (!itemId?.trim()) {
+      return { ticketIds: [], localKeys: [] };
+    }
+    const cleanItemId = itemId.trim();
+    const ticketIds = new Set<string>();
+    const localKeys = new Set<string>();
+    try {
+      const upstreamItems = this.db
+        .prepare(
+          `SELECT d.depends_on_item_id
+           FROM work_item_dependencies d
+           JOIN work_items u ON u.id = d.depends_on_item_id
+           WHERE d.item_id = ?
+             AND u.project_id = ?
+             AND u.archived_at IS NULL
+             AND u.status NOT IN ('done', 'canceled')`,
+        )
+        .all(cleanItemId, projectId) as Array<{ depends_on_item_id: string }>;
+
+      const linkedDirectStmt = this.db.prepare(
+        `SELECT id FROM scheduling_tickets
+         WHERE project_id = ? AND item_id = ? AND archived_at IS NULL AND status != 'merged'`,
+      );
+      const linkedViaTableStmt = this.db.prepare(
+        `SELECT t.id
+         FROM work_item_links l
+         JOIN scheduling_tickets t ON t.id = l.ref
+         WHERE l.item_id = ? AND l.kind = 'ticket'
+           AND t.project_id = ? AND t.archived_at IS NULL AND t.status != 'merged'`,
+      );
+
+      for (const up of upstreamItems) {
+        const upItemId = up.depends_on_item_id;
+        const batchKey = batchItemKeyMap?.get(upItemId);
+        if (batchKey) {
+          localKeys.add(batchKey);
+        }
+        const directRows = linkedDirectStmt.all(projectId, upItemId) as Array<{ id: string }>;
+        for (const r of directRows) ticketIds.add(r.id);
+        const linkRows = linkedViaTableStmt.all(upItemId, projectId) as Array<{ id: string }>;
+        for (const r of linkRows) ticketIds.add(r.id);
+      }
+    } catch {
+      // ignore stripped schemas missing work_item_dependencies/work_items/work_item_links
+    }
+    return {
+      ticketIds: Array.from(ticketIds),
+      localKeys: Array.from(localKeys),
+    };
   }
 
   /** Creates a direct worker ticket linked to a Work Item without coordinator boundary routing. */
@@ -394,8 +515,13 @@ export class SchedulingEngine {
     taskType?: SchedulingTaskType;
     providerId?: string;
     modelId?: string | null;
+    modelEffort?: string | null;
     ownerMemberId: string;
-    itemId: string;
+    itemId?: string | null;
+    missionId?: string | null;
+    batchId?: string | null;
+    worktreeGcAfter?: number | null;
+    dependsOnTicketIds?: string[];
   }): { ticketId: string } {
     const now = Date.now();
     const ticketId = shortId("tkt");
@@ -416,6 +542,69 @@ export class SchedulingEngine {
       profilesByProvider: dispatchCtx?.profilesByProvider,
       cooldowns: dispatchCtx?.cooldowns,
     });
+    const effectiveModelEffort = input.modelEffort?.trim() || liveRouting.modelEffort || "";
+    const explicitDeps = Array.isArray(input.dependsOnTicketIds)
+      ? input.dependsOnTicketIds.map((d) => d.trim()).filter(Boolean)
+      : [];
+    const wiDeps = this.resolveWorkItemUpstreamTicketDeps(input.projectId, input.itemId);
+    const resolvedDependsOn = Array.from(
+      new Set([...explicitDeps, ...wiDeps.ticketIds].filter((id) => id !== ticketId)),
+    );
+    const depSpec: TicketDependencySpec = TicketDependencySpecSchema.parse(
+      DEFAULT_TICKET_DEPENDENCY_SPEC,
+    );
+
+    if (resolvedDependsOn.length > 0) {
+      const graphValidation = validateNewDependencyEdges(this.db, {
+        projectId: input.projectId,
+        ticketId,
+        dependsOnIds: resolvedDependsOn,
+      });
+      if (!graphValidation.valid) {
+        throw new ServiceError(
+          graphValidation.reason ?? "Invalid dependency edges",
+          400,
+          "INVALID_DEPENDENCY_UPDATE",
+        );
+      }
+    }
+
+    let hasUnmetDep = false;
+    for (const depId of resolvedDependsOn) {
+      const depRow = this.db
+        .prepare(
+          `SELECT id, project_id, title, mandate, role_label, task_type, status, retained_reason,
+                  provider_id, model_id, active_assignment_id, archived_at, ended_at,
+                  dependency_spec_json, dependency_blocked_json, drain_defer_count
+           FROM scheduling_tickets WHERE id = ?`,
+        )
+        .get(depId) as
+        | {
+            id: string;
+            project_id: string;
+            title: string;
+            mandate: string;
+            role_label: string;
+            task_type: string | null;
+            status: TicketStatus;
+            retained_reason: string | null;
+            provider_id: string;
+            model_id: string | null;
+            active_assignment_id: string | null;
+            archived_at: number | null;
+            ended_at: number | null;
+            dependency_spec_json: string | null;
+            dependency_blocked_json: string | null;
+            drain_defer_count: number | null;
+          }
+        | undefined;
+      if (!isUpstreamEdgeSatisfied("merged", depRow)) {
+        hasUnmetDep = true;
+        break;
+      }
+    }
+    const initialStatus: TicketStatus = hasUnmetDep ? "waiting_deps" : "queued";
+    let postCreateDepActions: DependencyEvalAction[] = [];
 
     this.db.transaction(() => {
       this.db
@@ -425,8 +614,8 @@ export class SchedulingEngine {
              role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
              status, workspace_mode, depends_on_json, active_assignment_id,
              provider_id, model_id, model_effort, model_tier, model_source,
-             owner_member_id, item_id, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'isolated_worktree', '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             owner_member_id, item_id, mission_id, batch_id, worktree_gc_after, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           ticketId,
@@ -441,40 +630,168 @@ export class SchedulingEngine {
           liveRouting.taskDifficulty ?? "medium",
           JSON.stringify(liveRouting.requiredCapabilities ?? []),
           liveRouting.dispatchDecision ? JSON.stringify(liveRouting.dispatchDecision) : null,
-          assignmentId,
+          initialStatus,
+          JSON.stringify(resolvedDependsOn),
+          hasUnmetDep ? null : assignmentId,
           liveRouting.providerId,
           liveRouting.modelId,
-          liveRouting.modelEffort ?? "",
+          effectiveModelEffort,
           liveRouting.modelTier,
           liveRouting.modelSource,
           input.ownerMemberId,
-          input.itemId,
+          input.itemId ?? null,
+          input.missionId ?? null,
+          input.batchId ?? null,
+          input.worktreeGcAfter ?? null,
           now,
           now,
         );
-      this.db
-        .prepare(
-          `INSERT INTO scheduling_assignments (
-             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
-           ) VALUES (?, ?, 1, 'worker', ?, ?, ?, 'pending', ?)`,
-        )
-        .run(assignmentId, ticketId, liveRouting.providerId, liveRouting.modelId, liveRouting.modelEffort ?? "", now);
+
+      if (resolvedDependsOn.length > 0) {
+        upsertDependencyEdges(this.db, ticketId, resolvedDependsOn, depSpec, now);
+      }
+
+      if (!hasUnmetDep) {
+        this.db
+          .prepare(
+            `INSERT INTO scheduling_assignments (
+               id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+             ) VALUES (?, ?, 1, 'worker', ?, ?, ?, 'pending', ?)`,
+          )
+          .run(assignmentId, ticketId, liveRouting.providerId, liveRouting.modelId, effectiveModelEffort, now);
+      }
+
       this.db
         .prepare(
           `INSERT INTO scheduling_inputs (
              id, ticket_id, trigger_id, kind, from_human, text, created_at
            ) VALUES (?, ?, ?, 'origin', 1, ?, ?)`,
         )
-        .run(inputId, ticketId, `wi-${input.itemId}`, input.mandate.trim(), now);
-      this.effects.enqueue("launch_assignment", ticketId, {
-        projectId: input.projectId,
-        ticketId,
-        assignmentId,
-        priorityHuman: true,
-      });
+        .run(inputId, ticketId, input.itemId ? `wi-${input.itemId}` : `direct-${ticketId}`, input.mandate.trim(), now);
+
+      if (!hasUnmetDep) {
+        this.effects.enqueue("launch_assignment", ticketId, {
+          projectId: input.projectId,
+          ticketId,
+          assignmentId,
+          priorityHuman: true,
+        });
+      } else {
+        postCreateDepActions = evaluateTicketDependencies(
+          this.db,
+          this.effects,
+          ticketId,
+          now,
+        );
+      }
       this.onTicketChanged?.(ticketId);
     })();
+    if (postCreateDepActions.length > 0) {
+      this.onDependencyActions?.(postCreateDepActions);
+    }
     return { ticketId };
+  }
+
+  /** Creates a batch DAG of execution tickets for any human or bot member, propagating work_item_dependencies. */
+  createBatchTicketsForMember(
+    input: CreateBatchTicketsForMemberInput,
+  ): CreateBatchTicketsForMemberResult {
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throw new ServiceError("items must contain at least 1 ticket", 400, "INVALID_BATCH_INPUT");
+    }
+    const batchId = input.batchId?.trim() || shortId("batch");
+    const missionId = input.missionId ?? null;
+
+    const batchItemKeyMap = new Map<string, string>();
+    const effectiveKeys = input.items.map((item) => {
+      const explicitKey = item.localKey?.trim();
+      const itemId = item.itemId?.trim() || null;
+      const key = explicitKey || (itemId ? `__wi:${itemId}` : undefined);
+      if (itemId && key && !batchItemKeyMap.has(itemId)) {
+        batchItemKeyMap.set(itemId, key);
+      }
+      return key;
+    });
+
+    const decisions: RouteDecisionItem[] = input.items.map((item, idx) => {
+      const itemId = item.itemId?.trim() || null;
+      const selfKey = effectiveKeys[idx];
+      const wiDeps = this.resolveWorkItemUpstreamTicketDeps(
+        input.projectId,
+        itemId,
+        batchItemKeyMap,
+      );
+      const mergedDependsOn = Array.from(
+        new Set([...(item.dependsOnTicketIds ?? []), ...wiDeps.ticketIds]),
+      );
+      const mergedDepKeys = Array.from(
+        new Set(
+          [...(item.dependsOnKeys ?? []), ...wiDeps.localKeys].filter(
+            (k) => !selfKey || k !== selfKey,
+          ),
+        ),
+      );
+      const parsedTaskType = item.taskType
+        ? SchedulingTaskTypeSchema.safeParse(item.taskType)
+        : null;
+      return {
+        kind: "accept" as const,
+        triggerId: itemId ? `wi-${itemId}` : `member-batch-${batchId}-${idx}`,
+        title: item.title,
+        mandate: item.mandate,
+        roleLabel: item.roleLabel,
+        taskType: parsedTaskType?.success ? parsedTaskType.data : undefined,
+        providerId: item.providerId,
+        modelId: item.modelId,
+        modelEffort: item.modelEffort,
+        localKey: selfKey,
+        dependsOn: mergedDependsOn.length > 0 ? mergedDependsOn : undefined,
+        dependsOnKeys: mergedDepKeys.length > 0 ? mergedDepKeys : undefined,
+        dependencySpec: item.dependencySpec,
+        priorityHuman: input.isHumanActor === true,
+        ownerMemberId: input.ownerMemberId,
+        itemId,
+        missionId,
+        batchId,
+        worktreeGcAfter: item.worktreeGcAfter ?? null,
+      };
+    });
+
+    const results = this.routeBatch(input.projectId, decisions, {
+      missionId,
+      batchId,
+      skipCoordinatorBoundaryAudit: input.isHumanActor === true,
+      skipDependencyIntentAudit: true,
+    });
+
+    const refused = results.find((r) => !r.accepted);
+    if (refused) {
+      throw new ServiceError(
+        refused.refusedReason || "Failed to dispatch batch ticket",
+        400,
+        "BATCH_DISPATCH_REFUSED",
+      );
+    }
+
+    const tickets: CreateBatchTicketsForMemberResult["tickets"] = [];
+    for (const r of results) {
+      if (!r.ticketId) continue;
+      const t = this.getTicket(r.ticketId);
+      if (!t) continue;
+      tickets.push({
+        ticketId: t.id,
+        title: t.title,
+        status: t.status,
+        itemId: t.itemId ?? null,
+        dependsOnTicketIds: t.dependsOn,
+      });
+    }
+
+    return {
+      batchId,
+      missionId,
+      tickets,
+    };
   }
 
   private hasImageAttachmentsForTriggers(
@@ -1214,6 +1531,10 @@ export class SchedulingEngine {
       producerUtterances?: ProducerUtterance[];
       replyText?: string | null;
       sharedLocalKeyMap?: Map<string, string>;
+      missionId?: string | null;
+      batchId?: string | null;
+      skipCoordinatorBoundaryAudit?: boolean;
+      skipDependencyIntentAudit?: boolean;
     },
   ): RouteDecisionResult[] {
     const localKeyToTicketId = options?.sharedLocalKeyMap ?? new Map<string, string>();
@@ -1285,6 +1606,10 @@ export class SchedulingEngine {
       producerTexts?: string[];
       producerUtterances?: ProducerUtterance[];
       replyText?: string | null;
+      missionId?: string | null;
+      batchId?: string | null;
+      skipCoordinatorBoundaryAudit?: boolean;
+      skipDependencyIntentAudit?: boolean;
     },
     batchIndex = 0,
     batchCtx?: {
@@ -1321,25 +1646,36 @@ export class SchedulingEngine {
             refusedReason: `DUPLICATE_LOCAL_KEY: localKey '${item.localKey}' 在同一批次中重复`,
           };
         }
-        const mandateAudit = auditCoordinatorBoundary({
-          channel: isGlobal ? "global_coord_route_mandate" : "coord_route_mandate",
-          text: item.mandate,
-          producerTexts,
-        });
-        if (!mandateAudit.allowed) {
-          return {
-            kind: "accept",
-            triggerId: item.triggerId,
-            accepted: false,
-            refusedReason: formatCoordinatorBoundaryRejection(mandateAudit),
-          };
+        if (!options?.skipCoordinatorBoundaryAudit) {
+          const mandateAudit = auditCoordinatorBoundary({
+            channel: isGlobal ? "global_coord_route_mandate" : "coord_route_mandate",
+            text: item.mandate,
+            producerTexts,
+          });
+          if (!mandateAudit.allowed) {
+            return {
+              kind: "accept",
+              triggerId: item.triggerId,
+              accepted: false,
+              refusedReason: formatCoordinatorBoundaryRejection(mandateAudit),
+            };
+          }
         }
         const now = Date.now();
-        const composed = composeFidelityMandate({
-          coordinatorText: item.mandate,
-          producerUtterances,
-          now,
-        });
+        const composed = options?.skipCoordinatorBoundaryAudit
+          ? {
+              allowed: true as const,
+              mandate: item.mandate.trim(),
+              producerVerbatim: item.mandate.trim(),
+              coordinatorSummary: item.title.trim(),
+              metadata: null,
+              audit: { issues: [] as Array<{ severity: string; reason: string }> },
+            }
+          : composeFidelityMandate({
+              coordinatorText: item.mandate,
+              producerUtterances,
+              now,
+            });
         if (!composed.allowed) {
           return {
             kind: "accept",
@@ -1437,25 +1773,27 @@ export class SchedulingEngine {
           }),
         }));
 
-        const intentAudit = auditDependencyIntent({
-          producerTexts,
-          title: item.title.trim(),
-          mandate: item.mandate.trim(),
-          replyText: options?.replyText ?? null,
-          resolvedDependsOn,
-          barrier: depSpec.barrier,
-          explicitNoWait: depSpec.explicitNoWait,
-          isParallelResearch: isResearch,
-          activeWritableTickets,
-          batchAcceptCount: batchCtx?.batchAcceptCount ?? 1,
-        });
-        if (!intentAudit.allowed) {
-          return {
-            kind: "accept",
-            triggerId: item.triggerId,
-            accepted: false,
-            refusedReason: formatDependencyIntentRejection(intentAudit),
-          };
+        if (!options?.skipDependencyIntentAudit) {
+          const intentAudit = auditDependencyIntent({
+            producerTexts,
+            title: item.title.trim(),
+            mandate: item.mandate.trim(),
+            replyText: options?.replyText ?? null,
+            resolvedDependsOn,
+            barrier: depSpec.barrier,
+            explicitNoWait: depSpec.explicitNoWait,
+            isParallelResearch: isResearch,
+            activeWritableTickets,
+            batchAcceptCount: batchCtx?.batchAcceptCount ?? 1,
+          });
+          if (!intentAudit.allowed) {
+            return {
+              kind: "accept",
+              triggerId: item.triggerId,
+              accepted: false,
+              refusedReason: formatDependencyIntentRejection(intentAudit),
+            };
+          }
         }
 
         // 4) 静态图安全校验（自环、存在性、跨项目隔离、DFS 环检测）
@@ -1498,7 +1836,7 @@ export class SchedulingEngine {
         });
         const providerId = liveRouting.providerId;
         const modelId = liveRouting.modelId;
-        const modelEffort = liveRouting.modelEffort ?? "";
+        const modelEffort = item.modelEffort?.trim() || liveRouting.modelEffort || "";
         const taskType: SchedulingTaskType = liveRouting.taskType;
         const activityId = liveRouting.activityId ?? "";
         const taskDifficulty = liveRouting.taskDifficulty ?? "medium";
@@ -1521,6 +1859,9 @@ export class SchedulingEngine {
         const hookDepthVal = typeof item.hookDepth === "number" ? item.hookDepth : 0;
         const ownerMemberIdVal = item.ownerMemberId ?? null;
         const itemIdVal = item.itemId ?? null;
+        const missionIdVal = item.missionId ?? options?.missionId ?? null;
+        const batchIdVal = item.batchId ?? options?.batchId ?? null;
+        const worktreeGcAfterVal = item.worktreeGcAfter ?? null;
         const hasCustomDepSpec = Boolean(item.dependencySpec);
         const depSpecJson =
           hasCustomDepSpec || depSpec.barrier !== "none"
@@ -1583,9 +1924,9 @@ export class SchedulingEngine {
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
-                 owner_member_id, item_id,
+                 owner_member_id, item_id, mission_id, batch_id, worktree_gc_after,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -1620,6 +1961,9 @@ export class SchedulingEngine {
               hookDepthVal,
               ownerMemberIdVal,
               itemIdVal,
+              missionIdVal,
+              batchIdVal,
+              worktreeGcAfterVal,
               now,
               now,
             );

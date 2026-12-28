@@ -2,9 +2,15 @@ import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import {
+  AutoGroupPolicyModeSchema,
   BotTurnStatusSchema,
   CreateOrgThreadInputSchema,
+  DEFAULT_RUNTIME_POLICY_MODES,
+  DelegationPolicyModeSchema,
+  DynamicGroupStatusSchema,
   ListOrgThreadsQuerySchema,
+  OrgConcludeGroupInputSchema,
+  OrgCreateGroupInputSchema,
   OrgDeliveryReasonSchema,
   OrgDeliveryStatusSchema,
   OrgMessageTypeSchema,
@@ -12,6 +18,8 @@ import {
   OrgThreadSettingsSchema,
   PostOrgMessageInputSchema,
   StructuredMentionSchema,
+  SummaryCadenceModeSchema,
+  TokenEconomyModeSchema,
   UpdateOrgThreadInputSchema,
   auditCoordinatorBoundary,
   evaluateOrgMessageWake,
@@ -21,8 +29,14 @@ import {
   formatCoordinatorBoundaryRejection,
   isBotMemberKind,
   isOffsetInsideRanges,
+  resolveMemberRuntimePolicy,
+  type AutoGroupPolicyMode,
   type BotTurnStatus,
+  type DelegationPolicyMode,
+  type DynamicGroupMeta,
+  type DynamicGroupStatus,
   type ListOrgThreadsQuery,
+  type MemberRuntimeTokenPolicy,
   type MentionEntityKind,
   type OrgDelivery,
   type OrgDeliveryReason,
@@ -33,6 +47,8 @@ import {
   type OrgThreadSettings,
   type ProjectOrgMember,
   type StructuredMention,
+  type SummaryCadenceMode,
+  type TokenEconomyMode,
 } from "@gamestudio/protocol";
 
 export const PostOrgMessageWithMentionsInputSchema = PostOrgMessageInputSchema.extend({
@@ -106,6 +122,8 @@ function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
 }
 
+export type DynamicGroupOrgThread = OrgThread & DynamicGroupMeta;
+
 interface ThreadRow {
   id: string;
   project_id: string;
@@ -120,6 +138,12 @@ interface ThreadRow {
   version: number;
   created_by_member_id: string | null;
   archived_at?: number | null;
+  is_dynamic_group?: number | null;
+  group_max_messages?: number | null;
+  group_max_turns_per_member?: number | null;
+  group_status?: string | null;
+  mission_id?: string | null;
+  concluded_at?: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -166,7 +190,7 @@ function parseThreadSettings(raw?: string | null): OrgThreadSettings {
   return result.success ? result.data : OrgThreadSettingsSchema.parse({});
 }
 
-function mapThreadRow(row: ThreadRow): OrgThread {
+function mapThreadRow(row: ThreadRow): DynamicGroupOrgThread {
   return {
     id: row.id,
     projectId: row.project_id,
@@ -181,9 +205,27 @@ function mapThreadRow(row: ThreadRow): OrgThread {
     version: Math.max(1, row.version ?? 1),
     createdByMemberId: row.created_by_member_id ?? null,
     archivedAt: row.archived_at ?? null,
+    isDynamicGroup: row.is_dynamic_group === 1,
+    groupMaxMessages:
+      typeof row.group_max_messages === "number" && row.group_max_messages > 0
+        ? row.group_max_messages
+        : null,
+    groupMaxTurnsPerMember:
+      typeof row.group_max_turns_per_member === "number" && row.group_max_turns_per_member > 0
+        ? row.group_max_turns_per_member
+        : null,
+    groupStatus: DynamicGroupStatusSchema.catch("active").parse(row.group_status ?? "active"),
+    missionId: row.mission_id ?? null,
+    concludedAt: typeof row.concluded_at === "number" ? row.concluded_at : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function truncateSummaryRef(raw: string, maxChars: number): string {
+  const limit = Math.max(1, Math.min(300, maxChars));
+  const clean = raw.trim();
+  return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
 }
 
 function mapMessageRow(row: MessageRow): OrgMessage {
@@ -845,13 +887,343 @@ export class OrgMessageBus {
     return threads;
   }
 
-  getThread(projectId: string, threadId: string, actor: OrgMessageBusActor): OrgThread {
+  getProjectRuntimePolicyConfig(projectId: string): {
+    tokenEconomyMode: TokenEconomyMode;
+    delegationMode: DelegationPolicyMode;
+    autoGroupMode: AutoGroupPolicyMode;
+    summaryCadence: SummaryCadenceMode;
+    policy: MemberRuntimeTokenPolicy;
+  } {
+    let row:
+      | {
+          token_economy_mode?: string | null;
+          delegation_mode?: string | null;
+          auto_group_mode?: string | null;
+          summary_cadence?: string | null;
+        }
+      | undefined;
+    try {
+      row = this.db
+        .prepare(
+          `SELECT token_economy_mode, delegation_mode, auto_group_mode, summary_cadence
+           FROM project_org_configs
+           WHERE project_id = ?
+           LIMIT 1`,
+        )
+        .get(projectId) as typeof row;
+    } catch {
+      row = undefined;
+    }
+    const tokenEconomyMode = TokenEconomyModeSchema.catch(
+      DEFAULT_RUNTIME_POLICY_MODES.tokenEconomyMode,
+    ).parse(row?.token_economy_mode ?? DEFAULT_RUNTIME_POLICY_MODES.tokenEconomyMode);
+    const delegationMode = DelegationPolicyModeSchema.catch(
+      DEFAULT_RUNTIME_POLICY_MODES.delegationMode,
+    ).parse(row?.delegation_mode ?? DEFAULT_RUNTIME_POLICY_MODES.delegationMode);
+    const autoGroupMode = AutoGroupPolicyModeSchema.catch(
+      DEFAULT_RUNTIME_POLICY_MODES.autoGroupMode,
+    ).parse(row?.auto_group_mode ?? DEFAULT_RUNTIME_POLICY_MODES.autoGroupMode);
+    const summaryCadence = SummaryCadenceModeSchema.catch(
+      DEFAULT_RUNTIME_POLICY_MODES.summaryCadence,
+    ).parse(row?.summary_cadence ?? DEFAULT_RUNTIME_POLICY_MODES.summaryCadence);
+    return {
+      tokenEconomyMode,
+      delegationMode,
+      autoGroupMode,
+      summaryCadence,
+      policy: resolveMemberRuntimePolicy(tokenEconomyMode),
+    };
+  }
+
+  private assertMissionBelongsToProject(projectId: string, missionId?: string | null): void {
+    if (!missionId?.trim()) return;
+    const row = this.db
+      .prepare("SELECT id, project_id FROM supervisor_missions WHERE id = ? LIMIT 1")
+      .get(missionId.trim()) as { id: string; project_id: string | null } | undefined;
+    if (!row) {
+      throw new ServiceError(`Mission '${missionId}' not found`, 404, "MISSION_NOT_FOUND");
+    }
+    if (row.project_id && row.project_id !== projectId) {
+      throw new ServiceError(
+        `Mission '${missionId}' does not belong to project '${projectId}'`,
+        403,
+        "MISSION_PROJECT_MISMATCH",
+      );
+    }
+  }
+
+  createDynamicGroupThread(
+    projectId: string,
+    input: unknown,
+    actor: OrgMessageBusActor,
+  ): {
+    thread: DynamicGroupOrgThread;
+    initialMessage: HydratedOrgMessage | null;
+    deliveries: OrgDelivery[];
+  } {
+    const data = parseWithSchema(
+      OrgCreateGroupInputSchema,
+      input,
+      "INVALID_DYNAMIC_GROUP_INPUT",
+    );
+    this.assertMissionBelongsToProject(projectId, data.missionId);
+
+    const activeMembers = this.memberTemplateService
+      .listProjectOrgMembers(projectId)
+      .filter((m) => m.enabled && m.isActive);
+    const activeById = new Map(activeMembers.map((m) => [m.memberId, m]));
+
+    for (const memberId of data.participantMemberIds) {
+      if (!activeById.has(memberId)) {
+        const exists = this.db
+          .prepare("SELECT 1 FROM members WHERE id = ? LIMIT 1")
+          .get(memberId);
+        if (exists) {
+          throw new ServiceError(
+            `动态群聊禁止跨项目或停用成员注入: '${memberId}'`,
+            403,
+            "CROSS_PROJECT_MEMBER_FORBIDDEN",
+          );
+        }
+        throw new ServiceError(`成员不存在: '${memberId}'`, 404, "MEMBER_NOT_FOUND");
+      }
+    }
+
+    const participants = Array.from(
+      new Set([
+        ...data.participantMemberIds,
+        ...(actor.memberId && activeById.has(actor.memberId) ? [actor.memberId] : []),
+      ]),
+    );
+    const runtimeCfg = this.getProjectRuntimePolicyConfig(projectId);
+    const groupMaxMessages =
+      data.maxMessages ?? runtimeCfg.policy.maxGroupMessagesPerDynamicGroup;
+    const groupMaxTurnsPerMember =
+      data.maxTurnsPerMember ?? runtimeCfg.policy.maxGroupTurnsPerMember;
+    const settings = OrgThreadSettingsSchema.parse({
+      mentionOnly: data.mentionOnly ?? false,
+    });
+    const now = Date.now();
+    const id = newId("othread");
+
+    this.db
+      .prepare(
+        `INSERT INTO org_threads (
+           id, project_id, kind, title, description, settings_json, owner_member_id, work_item_id,
+           is_private, participants_json, version, created_by_member_id, archived_at,
+           is_dynamic_group, group_max_messages, group_max_turns_per_member,
+           group_status, mission_id, concluded_at, created_at, updated_at
+         ) VALUES (?, ?, 'channel', ?, ?, ?, ?, ?, 0, ?, 1, ?, NULL, 1, ?, ?, 'active', ?, NULL, ?, ?)`,
+      )
+      .run(
+        id,
+        projectId,
+        data.title,
+        data.description ?? "",
+        stringifyJson(settings),
+        actor.memberId ?? null,
+        data.workItemId ?? null,
+        stringifyJson(participants),
+        actor.memberId ?? null,
+        groupMaxMessages,
+        groupMaxTurnsPerMember,
+        data.missionId ?? null,
+        now,
+        now,
+      );
+
+    let initialMessage: HydratedOrgMessage | null = null;
+    let deliveries: OrgDelivery[] = [];
+    if (data.initialPromptMd?.trim()) {
+      const invitedNonSelf = Array.from(
+        new Set(data.participantMemberIds.filter((mid) => mid !== actor.memberId)),
+      );
+      const posted = this.postMessage(
+        projectId,
+        id,
+        {
+          msgType: "question",
+          subject: data.title.slice(0, 160),
+          bodyMd: data.initialPromptMd.trim(),
+          workItemId: data.workItemId ?? undefined,
+          recipientMemberIds: invitedNonSelf,
+          payload: {
+            dynamicGroupKickoff: true,
+            ...(data.missionId ? { missionId: data.missionId } : {}),
+          },
+          idempotencyKey: `dyn-group-init:${id}`,
+        },
+        actor,
+        { isDynamicGroupKickoff: true },
+      );
+      initialMessage = posted.message;
+      deliveries = posted.deliveries;
+    }
+
+    const freshRow = this.loadThreadRowOrThrow(projectId, id);
+    const thread = this.attachActiveTurnStatus(
+      projectId,
+      mapThreadRow(freshRow),
+    ) as DynamicGroupOrgThread;
+    return { thread, initialMessage, deliveries };
+  }
+
+  concludeDynamicGroupThread(
+    projectId: string,
+    threadId: string,
+    input: {
+      summaryMd: string;
+      archive?: boolean;
+      missionId?: string | null;
+      parentThreadId?: string | null;
+    },
+    actor: OrgMessageBusActor,
+  ): {
+    thread: DynamicGroupOrgThread;
+    summaryMd: string;
+    parentMessageId: string | null;
+    alreadyConcluded: boolean;
+  } {
+    const parsed = parseWithSchema(
+      OrgConcludeGroupInputSchema,
+      { ...input, threadId },
+      "INVALID_CONCLUDE_GROUP_INPUT",
+    );
+    const row = this.loadThreadRowOrThrow(projectId, threadId);
+    const thread = mapThreadRow(row);
+    if (row.is_dynamic_group !== 1) {
+      throw new ServiceError(`线程 '${threadId}' 不是动态协作群聊`, 400, "NOT_A_DYNAMIC_GROUP");
+    }
+    if (!this.canManageThread(thread, actor)) {
+      throw new ServiceError("无权结束此动态群聊", 403, "THREAD_FORBIDDEN");
+    }
+    this.assertMissionBelongsToProject(projectId, parsed.missionId);
+
+    const runtimeCfg = this.getProjectRuntimePolicyConfig(projectId);
+    const truncatedSummary = truncateSummaryRef(
+      parsed.summaryMd,
+      Math.min(300, runtimeCfg.policy.passByReferenceMaxSummaryChars),
+    );
+    const shouldArchive = parsed.archive !== false;
+    const effectiveMissionId = parsed.missionId ?? row.mission_id ?? null;
+    const now = Date.now();
+
+    if (row.group_status === "concluded" || row.group_status === "archived") {
+      if (shouldArchive && row.group_status !== "archived") {
+        this.db
+          .prepare(
+            `UPDATE org_threads SET
+               group_status = 'archived',
+               archived_at = COALESCE(archived_at, ?),
+               concluded_at = COALESCE(concluded_at, ?),
+               version = version + 1,
+               updated_at = ?
+             WHERE id = ? AND project_id = ?`,
+          )
+          .run(now, now, now, threadId, projectId);
+      }
+      const fresh = this.attachActiveTurnStatus(
+        projectId,
+        mapThreadRow(this.loadThreadRowOrThrow(projectId, threadId)),
+      ) as DynamicGroupOrgThread;
+      return {
+        thread: fresh,
+        summaryMd: truncatedSummary,
+        parentMessageId: null,
+        alreadyConcluded: true,
+      };
+    }
+
+    const nextStatus: DynamicGroupStatus = shouldArchive ? "archived" : "concluded";
+    this.db
+      .prepare(
+        `UPDATE org_threads SET
+           group_status = ?,
+           concluded_at = ?,
+           archived_at = CASE WHEN ? = 1 THEN COALESCE(archived_at, ?) ELSE archived_at END,
+           mission_id = COALESCE(?, mission_id),
+           version = version + 1,
+           updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      )
+      .run(
+        nextStatus,
+        now,
+        shouldArchive ? 1 : 0,
+        now,
+        effectiveMissionId,
+        now,
+        threadId,
+        projectId,
+      );
+
+    let targetParentThreadId: string | null = null;
+    if (input.parentThreadId?.trim() && input.parentThreadId.trim() !== threadId) {
+      const candidate = this.db
+        .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(input.parentThreadId.trim(), projectId) as { id: string } | undefined;
+      if (candidate) targetParentThreadId = candidate.id;
+    }
+    if (!targetParentThreadId && effectiveMissionId) {
+      const mRow = this.db
+        .prepare("SELECT origin_thread_id FROM supervisor_missions WHERE id = ? LIMIT 1")
+        .get(effectiveMissionId) as { origin_thread_id: string | null } | undefined;
+      const originTid = mRow?.origin_thread_id?.trim() || null;
+      if (originTid && originTid !== threadId) {
+        const candidate = this.db
+          .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+          .get(originTid, projectId) as { id: string } | undefined;
+        if (candidate) targetParentThreadId = candidate.id;
+      }
+    }
+    if (!targetParentThreadId && row.work_item_id) {
+      const itemThread = this.ensureItemThread(projectId, row.work_item_id);
+      if (itemThread.id !== threadId) {
+        targetParentThreadId = itemThread.id;
+      }
+    }
+
+    let parentMessageId: string | null = null;
+    if (targetParentThreadId) {
+      const posted = this.postMessage(
+        projectId,
+        targetParentThreadId,
+        {
+          msgType: "report",
+          subject: `动态群结论 · ${thread.title}`.slice(0, 160),
+          bodyMd: truncatedSummary,
+          workItemId: row.work_item_id ?? undefined,
+          payload: {
+            concludedGroupThreadId: threadId,
+            missionId: effectiveMissionId,
+            groupStatus: nextStatus,
+          },
+          idempotencyKey: `conclude-group:${threadId}`,
+        },
+        { isSystem: true },
+      );
+      parentMessageId = posted.message.id;
+    }
+
+    const fresh = this.attachActiveTurnStatus(
+      projectId,
+      mapThreadRow(this.loadThreadRowOrThrow(projectId, threadId)),
+    ) as DynamicGroupOrgThread;
+    return {
+      thread: fresh,
+      summaryMd: truncatedSummary,
+      parentMessageId,
+      alreadyConcluded: false,
+    };
+  }
+
+  getThread(projectId: string, threadId: string, actor: OrgMessageBusActor): DynamicGroupOrgThread {
     const row = this.loadThreadRowOrThrow(projectId, threadId);
     const thread = mapThreadRow(row);
     if (!this.canViewThread(thread, actor)) {
       throw new ServiceError("无权访问此私信线程", 403, "DM_FORBIDDEN");
     }
-    return this.attachActiveTurnStatus(projectId, thread);
+    return this.attachActiveTurnStatus(projectId, thread) as DynamicGroupOrgThread;
   }
 
   updateThread(
@@ -1037,6 +1409,7 @@ export class OrgMessageBus {
     threadId: string,
     input: unknown,
     actor: OrgMessageBusActor,
+    internalOpts?: { isDynamicGroupKickoff?: boolean },
   ): { message: HydratedOrgMessage; deliveries: OrgDelivery[]; deduplicated: boolean } {
     const data = parseWithSchema(
       PostOrgMessageWithMentionsInputSchema,
@@ -1077,6 +1450,10 @@ export class OrgMessageBus {
 
     if (thread.archivedAt !== null && thread.archivedAt !== undefined && !actor.isSystem) {
       throw new ServiceError("线程已归档，请先恢复后再发送消息", 409, "THREAD_ARCHIVED");
+    }
+
+    if (thread.isDynamicGroup && thread.groupStatus !== "active" && !actor.isSystem) {
+      throw new ServiceError("动态群聊已结束，无法继续发言", 409, "DYNAMIC_GROUP_CONCLUDED");
     }
 
     if (data.expectedThreadVersion !== undefined && thread.version !== data.expectedThreadVersion) {
@@ -1573,6 +1950,11 @@ export class OrgMessageBus {
         const pm = byId.get(recipientMemberId);
         if (!pm) continue;
 
+        // Strictly restrict dynamic group deliveries to explicitly invited participants
+        if (thread.isDynamicGroup && !thread.participants.includes(recipientMemberId)) {
+          continue;
+        }
+
         // Enforce private thread participant restriction on delivery too
         if (
           (thread.kind === "dm" || thread.isPrivate) &&
@@ -1582,11 +1964,17 @@ export class OrgMessageBus {
         }
 
         // Group mentionOnly gate: unmentioned bots never receive deliveries in mentionOnly channels
+        // (except explicit direct kickoff invitations during dynamic group creation)
+        const isKickoffDirect =
+          Boolean(internalOpts?.isDynamicGroupKickoff) &&
+          thread.isDynamicGroup &&
+          reason === "direct";
         if (
           thread.kind === "channel" &&
           Boolean(thread.settings?.mentionOnly) &&
           isBotMemberKind(pm.kind) &&
           !actor.isSystem &&
+          !isKickoffDirect &&
           !explicitlyMentionedMemberIds.has(recipientMemberId)
         ) {
           continue;

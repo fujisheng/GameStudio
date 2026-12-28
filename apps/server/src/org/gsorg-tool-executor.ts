@@ -1,12 +1,22 @@
 import {
+  OrgAgentDispatchBatchInputSchema,
+  OrgAgentDispatchDecisionSchema,
+  OrgConcludeGroupInputSchema,
+  OrgCreateGroupInputSchema,
+  OrgExploreInputSchema,
+  OrgMessageTicketInputSchema,
   OrgMessageTypeSchema,
+  OrgRetryTicketInputSchema,
+  OrgStopTicketInputSchema,
+  TicketDependencySpecSchema,
   auditCoordinatorBoundary,
   formatCoordinatorBoundaryRejection,
-  getAllowedGsorgToolNames,
   type BotTurnActionRecord,
   type OrgProjectPermission,
   type ReadScopeTier,
+  type TicketDependencySpec,
 } from "@gamestudio/protocol";
+import { getAllowedBotToolNamesForScope } from "../scheduling/mcp-gateway/tool-schemas.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type { MemberOrgAclService } from "./member-org-acl.js";
 import type { MemberProfileService } from "./member-profile-service.js";
@@ -36,22 +46,126 @@ export interface GsorgToolCallContext {
 export interface GsorgDispatchBridge {
   createDirectTicketForWorkItem: (input: {
     projectId: string;
-    itemId: string;
+    itemId?: string | null;
     title: string;
     mandate: string;
     roleLabel?: string;
     taskType?: string;
     providerId?: string;
     modelId?: string | null;
+    modelEffort?: string | null;
+    dependsOnTicketIds?: string[];
+    missionId?: string | null;
+    batchId?: string | null;
     ownerMemberId: string;
-  }) => { ticketId: string };
-  stopTicket?: (ticketId: string, reason?: string) => Promise<void> | void;
-  retryTicket?: (ticketId: string) => Promise<void> | void;
+  }) => {
+    ticketId: string;
+    title?: string;
+    status?: string;
+    batchId?: string | null;
+    missionId?: string | null;
+    dependsOnTicketIds?: string[];
+  };
+  createBatchTicketsForMember?: (input: {
+    projectId: string;
+    ownerMemberId: string;
+    missionId?: string | null;
+    batchId?: string | null;
+    items: Array<{
+      itemId?: string | null;
+      title: string;
+      mandate: string;
+      roleLabel?: string;
+      taskType?: string;
+      providerId?: string;
+      modelId?: string | null;
+      modelEffort?: string | null;
+      dependsOnTicketIds?: string[];
+      localKey?: string;
+      dependsOnKeys?: string[];
+      dependencySpec?: Partial<TicketDependencySpec>;
+      summaryRef?: string;
+      artifactIds?: string[];
+    }>;
+  }) => {
+    batchId: string;
+    missionId: string | null;
+    tickets: Array<{
+      ticketId: string;
+      title: string;
+      status: string;
+      itemId: string | null;
+      dependsOnTicketIds: string[];
+    }>;
+  };
   createExplorePlan?: (input: {
     projectId: string;
     goal: string;
     ownerMemberId: string;
-  }) => { planId: string } | Promise<{ planId: string }>;
+    itemId?: string | null;
+    missionId?: string | null;
+  }) =>
+    | { planId: string; status?: string; summary?: string }
+    | Promise<{ planId: string; status?: string; summary?: string }>;
+  retryTicket?: (input: {
+    projectId: string;
+    ticketId: string;
+    reason?: string;
+  }) =>
+    | { ticketId: string; status: string; title: string }
+    | Promise<{ ticketId: string; status: string; title: string }>;
+  stopTicket?: (input: {
+    projectId: string;
+    ticketId: string;
+    reason?: string;
+  }) =>
+    | { ticketId: string; status: string; title: string }
+    | Promise<{ ticketId: string; status: string; title: string }>;
+  messageTicket?: (input: {
+    projectId: string;
+    ticketId: string;
+    message: string;
+    interrupt?: boolean;
+    artifactIds?: string[];
+  }) =>
+    | {
+        ticketId: string;
+        status: string;
+        entryId: string;
+        deliveryStatus: string;
+        sendMode: string;
+      }
+    | Promise<{
+        ticketId: string;
+        status: string;
+        entryId: string;
+        deliveryStatus: string;
+        sendMode: string;
+      }>;
+  getTicketForMember?: (
+    projectId: string,
+    ticketId: string,
+  ) => {
+    id: string;
+    projectId: string;
+    ownerMemberId?: string | null;
+    taskType?: string | null;
+  } | null;
+}
+
+const ExtendedDispatchItemSchema = OrgAgentDispatchDecisionSchema.extend({
+  localKey: OrgAgentDispatchDecisionSchema.shape.roleLabel,
+  dependsOnKeys: OrgAgentDispatchDecisionSchema.shape.dependsOnTicketIds,
+  dependencySpec: TicketDependencySpecSchema.partial().optional(),
+});
+
+const ExtendedDispatchBatchSchema = OrgAgentDispatchBatchInputSchema.extend({
+  items: ExtendedDispatchItemSchema.array().min(1).max(20),
+});
+
+function truncateRef(raw: string, maxChars: number): string {
+  const clean = raw.trim();
+  return clean.length > maxChars ? `${clean.slice(0, Math.max(0, maxChars - 1))}…` : clean;
 }
 
 const READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES = new Set([
@@ -141,13 +255,86 @@ export class GsorgToolExecutor {
     }
   }
 
+  private assertCircuitBreakerClear(ctx: GsorgToolCallContext, itemId: string): void {
+    const cb = this.orgGuardrailService.checkTicketFailureCircuitBreaker(
+      ctx.projectId,
+      itemId,
+    );
+    if (cb.tripped) {
+      this.orgGuardrailService.recordEvent({
+        projectId: ctx.projectId,
+        memberId: ctx.memberId,
+        turnId: ctx.botTurnId,
+        workItemId: itemId,
+        guardrailCode: "ticket_circuit_breaker",
+        severity: "critical",
+        summary: `同指纹失败达 ${cb.count} 次，已熔断自动派单`,
+        detail: cb,
+      });
+      throw new ServiceError(
+        `工单同指纹失败已达上限 (${cb.count}/${cb.threshold})，已触发熔断`,
+        409,
+        "CIRCUIT_BREAKER_TRIPPED",
+      );
+    }
+  }
+
+  private assertCanOperateTicket(
+    ctx: GsorgToolCallContext,
+    ticketId: string,
+    toolName: string,
+  ): void {
+    this.assertPermission(ctx, "dispatch", toolName);
+    const ticket = this.dispatchBridge.getTicketForMember?.(ctx.projectId, ticketId);
+    if (this.dispatchBridge.getTicketForMember && !ticket) {
+      throw new ServiceError(
+        `Ticket '${ticketId}' not found in project '${ctx.projectId}'`,
+        404,
+        "TICKET_NOT_FOUND",
+      );
+    }
+    if (!ticket) return;
+    const profile = this.memberProfileService.getBotProfile(ctx.memberId);
+    if (profile?.autonomy === "read_only") {
+      const tt = (ticket.taskType ?? "").toLowerCase();
+      if (!READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES.has(tt)) {
+        throw new ServiceError(
+          "read_only 自治级别仅允许操作只读/盲审/QA 验证工单",
+          403,
+          "BOT_READ_ONLY_DISPATCH_DENIED",
+        );
+      }
+    }
+    if (ticket.ownerMemberId && ticket.ownerMemberId !== ctx.memberId) {
+      const perms = this.memberOrgAclService.getEffectivePermissionsForMember(
+        ctx.projectId,
+        ctx.memberId,
+        {
+          onBehalfOfMemberId: ctx.onBehalfOfMemberId,
+          onBehalfOfUserId: ctx.onBehalfOfUserId,
+        },
+      ).effective;
+      const canManageOwner =
+        perms.manage_org === true ||
+        perms.assign === true ||
+        this.orgGraphService.isSubordinate(ctx.projectId, ctx.memberId, ticket.ownerMemberId);
+      if (!canManageOwner) {
+        throw new ServiceError(
+          `无权操作成员 '${ticket.ownerMemberId}' 的工单 '${ticketId}'`,
+          403,
+          "TICKET_OPERATION_FORBIDDEN",
+        );
+      }
+    }
+  }
+
   async execute(
     ctx: GsorgToolCallContext,
     toolName: string,
     rawArgs: Record<string, unknown>,
   ): Promise<unknown> {
     const startMs = Date.now();
-    const allowed = new Set(getAllowedGsorgToolNames(ctx.readScopeTier));
+    const allowed = new Set(getAllowedBotToolNamesForScope(ctx.readScopeTier));
     try {
       if (!allowed.has(toolName)) {
         throw new ServiceError(
@@ -517,15 +704,89 @@ export class GsorgToolExecutor {
       // ===== CLI Execution Dispatch Tools =====
       case "org_route_ticket": {
         this.assertPermission(ctx, "dispatch", toolName);
-        const itemId = String(args.itemId ?? "");
+        const profile = this.memberProfileService.getBotProfile(ctx.memberId);
+        const dispatchPrefs = (profile?.dispatchPrefs ?? {}) as Record<string, unknown>;
+        const defaultTaskType =
+          typeof dispatchPrefs.taskType === "string" ? dispatchPrefs.taskType : undefined;
+
+        if (Array.isArray(args.items)) {
+          const parsedBatch = ExtendedDispatchBatchSchema.safeParse(args);
+          if (!parsedBatch.success) {
+            throw new ServiceError(
+              `Invalid batch dispatch arguments: ${parsedBatch.error.issues
+                .map((i) => `${i.path.join(".") || "args"}: ${i.message}`)
+                .join("; ")}`,
+              400,
+              "INVALID_BATCH_INPUT",
+            );
+          }
+          if (!this.dispatchBridge.createBatchTicketsForMember) {
+            throw new ServiceError(
+              "Batch dispatch bridge is not configured",
+              503,
+              "DISPATCH_BRIDGE_UNAVAILABLE",
+            );
+          }
+          for (const item of parsedBatch.data.items) {
+            this.assertBoundary("org_route_ticket_mandate", item.mandate);
+            const tt = (item.taskType ?? defaultTaskType ?? "").toLowerCase();
+            if (profile?.autonomy === "read_only" && !READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES.has(tt)) {
+              throw new ServiceError(
+                "read_only 自治级别仅允许派发只读/盲审/QA 验证工单",
+                403,
+                "BOT_READ_ONLY_DISPATCH_DENIED",
+              );
+            }
+            if (item.itemId) {
+              this.assertCircuitBreakerClear(ctx, item.itemId);
+            }
+          }
+          const created = this.dispatchBridge.createBatchTicketsForMember({
+            projectId: ctx.projectId,
+            ownerMemberId: ctx.memberId,
+            missionId: parsedBatch.data.missionId ?? null,
+            batchId: parsedBatch.data.batchId,
+            items: parsedBatch.data.items.map((item) => ({
+              ...item,
+              taskType: item.taskType ?? defaultTaskType,
+            })),
+          });
+          for (const ticket of created.tickets) {
+            if (ticket.itemId && this.workItemService.getWorkItem(ctx.projectId, ticket.itemId)) {
+              this.workItemService.addLink(
+                ctx.projectId,
+                ticket.itemId,
+                "ticket",
+                ticket.ticketId,
+                { dispatchedByTurnId: ctx.botTurnId, batchId: created.batchId },
+                { memberId: ctx.memberId },
+              );
+            }
+          }
+          return {
+            batchId: created.batchId,
+            missionId: created.missionId,
+            tickets: created.tickets.map((t) => ({
+              ticketId: t.ticketId,
+              title: truncateRef(t.title, 120),
+              status: t.status,
+              itemId: t.itemId,
+              dependsOnTicketIds: t.dependsOnTicketIds,
+            })),
+          };
+        }
+
+        const itemId = typeof args.itemId === "string" && args.itemId.trim() ? args.itemId.trim() : null;
         const title = String(args.title ?? "");
         const mandate = String(args.mandate ?? "");
+        if (!title.trim() || !mandate.trim()) {
+          throw new ServiceError("title and mandate are required", 400, "INVALID_DISPATCH_INPUT");
+        }
         const taskType = typeof args.taskType === "string" ? args.taskType : undefined;
         this.assertBoundary("org_route_ticket_mandate", mandate);
 
-        const profile = this.memberProfileService.getBotProfile(ctx.memberId);
         if (profile?.autonomy === "read_only") {
-          const tt = (taskType ?? "").toLowerCase();
+          const tt = (taskType ?? defaultTaskType ?? "").toLowerCase();
           if (!READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES.has(tt)) {
             throw new ServiceError(
               "read_only 自治级别仅允许派发只读/盲审/QA 验证工单",
@@ -535,80 +796,261 @@ export class GsorgToolExecutor {
           }
         }
 
-        const cb = this.orgGuardrailService.checkTicketFailureCircuitBreaker(
-          ctx.projectId,
-          itemId,
-        );
-        if (cb.tripped) {
-          this.orgGuardrailService.recordEvent({
-            projectId: ctx.projectId,
-            memberId: ctx.memberId,
-            turnId: ctx.botTurnId,
-            workItemId: itemId,
-            guardrailCode: "ticket_circuit_breaker",
-            severity: "critical",
-            summary: `同指纹失败达 ${cb.count} 次，已熔断自动派单`,
-            detail: cb,
-          });
-          throw new ServiceError(
-            `工单同指纹失败已达上限 (${cb.count}/${cb.threshold})，已触发熔断`,
-            409,
-            "CIRCUIT_BREAKER_TRIPPED",
-          );
+        if (itemId) {
+          this.assertCircuitBreakerClear(ctx, itemId);
         }
 
-        const dispatchPrefs = (profile?.dispatchPrefs ?? {}) as Record<string, unknown>;
+        const missionId =
+          typeof args.missionId === "string" && args.missionId.trim() ? args.missionId.trim() : null;
+        const batchId =
+          typeof args.batchId === "string" && args.batchId.trim() ? args.batchId.trim() : null;
+        const dependsOnTicketIds = Array.isArray(args.dependsOnTicketIds)
+          ? (args.dependsOnTicketIds as unknown[])
+              .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+              .map((v) => v.trim())
+          : undefined;
+
         const ticket = this.dispatchBridge.createDirectTicketForWorkItem({
           projectId: ctx.projectId,
           itemId,
           title,
           mandate,
           roleLabel: typeof args.roleLabel === "string" ? args.roleLabel : undefined,
-          taskType:
-            taskType ?? (typeof dispatchPrefs.taskType === "string" ? dispatchPrefs.taskType : undefined),
+          taskType: taskType ?? defaultTaskType,
           providerId: typeof args.providerId === "string" ? args.providerId : undefined,
           modelId: typeof args.modelId === "string" ? args.modelId : undefined,
+          modelEffort: typeof args.modelEffort === "string" ? args.modelEffort : undefined,
+          dependsOnTicketIds,
+          missionId,
+          batchId,
           ownerMemberId: ctx.memberId,
         });
-        this.workItemService.addLink(
-          ctx.projectId,
-          itemId,
-          "ticket",
-          ticket.ticketId,
-          { dispatchedByTurnId: ctx.botTurnId },
-          { memberId: ctx.memberId },
-        );
-        return ticket;
+        if (itemId && this.workItemService.getWorkItem(ctx.projectId, itemId)) {
+          this.workItemService.addLink(
+            ctx.projectId,
+            itemId,
+            "ticket",
+            ticket.ticketId,
+            { dispatchedByTurnId: ctx.botTurnId, ...(ticket.batchId ? { batchId: ticket.batchId } : {}) },
+            { memberId: ctx.memberId },
+          );
+        }
+        return {
+          ticketId: ticket.ticketId,
+          title: truncateRef(ticket.title ?? title, 120),
+          status: ticket.status ?? "queued",
+          batchId: ticket.batchId ?? batchId,
+          missionId: ticket.missionId ?? missionId,
+          dependsOnTicketIds: ticket.dependsOnTicketIds ?? dependsOnTicketIds ?? [],
+        };
       }
       case "org_explore": {
         this.assertPermission(ctx, "dispatch", toolName);
         if (!this.dispatchBridge.createExplorePlan) {
-          return { supported: false };
+          throw new ServiceError(
+            "Explore plan bridge is not configured",
+            503,
+            "DISPATCH_BRIDGE_UNAVAILABLE",
+          );
         }
-        return this.dispatchBridge.createExplorePlan({
+        const parsed = OrgExploreInputSchema.parse(args);
+        const created = await this.dispatchBridge.createExplorePlan({
           projectId: ctx.projectId,
-          goal: String(args.goal ?? ""),
+          goal: parsed.goal,
           ownerMemberId: ctx.memberId,
+          itemId: parsed.itemId ?? null,
+          missionId: parsed.missionId ?? null,
         });
+        if (parsed.itemId && this.workItemService.getWorkItem(ctx.projectId, parsed.itemId)) {
+          this.workItemService.addLink(
+            ctx.projectId,
+            parsed.itemId,
+            "explore_plan",
+            created.planId,
+            { dispatchedByTurnId: ctx.botTurnId },
+            { memberId: ctx.memberId },
+          );
+        }
+        return {
+          planId: created.planId,
+          status: created.status ?? "exploring",
+          summary: truncateRef(created.summary ?? parsed.goal, 300),
+        };
       }
       case "org_retry_ticket": {
-        this.assertPermission(ctx, "dispatch", toolName);
         if (!this.dispatchBridge.retryTicket) {
-          return { supported: false };
+          throw new ServiceError(
+            "Retry ticket bridge is not configured",
+            503,
+            "DISPATCH_BRIDGE_UNAVAILABLE",
+          );
         }
-        await this.dispatchBridge.retryTicket(String(args.ticketId ?? ""));
-        return { ok: true };
+        const parsed = OrgRetryTicketInputSchema.parse(args);
+        this.assertCanOperateTicket(ctx, parsed.ticketId, toolName);
+        const res = await this.dispatchBridge.retryTicket({
+          projectId: ctx.projectId,
+          ticketId: parsed.ticketId,
+          reason: parsed.reason,
+        });
+        return {
+          ok: true,
+          ticketId: res.ticketId,
+          status: res.status,
+          title: truncateRef(res.title, 120),
+        };
       }
       case "org_stop_ticket": {
-        this.assertPermission(ctx, "dispatch", toolName);
         if (!this.dispatchBridge.stopTicket) {
-          return { supported: false };
+          throw new ServiceError(
+            "Stop ticket bridge is not configured",
+            503,
+            "DISPATCH_BRIDGE_UNAVAILABLE",
+          );
         }
-        await this.dispatchBridge.stopTicket(
-          String(args.ticketId ?? ""),
-          typeof args.reason === "string" ? args.reason : undefined,
+        const parsed = OrgStopTicketInputSchema.parse(args);
+        this.assertCanOperateTicket(ctx, parsed.ticketId, toolName);
+        const res = await this.dispatchBridge.stopTicket({
+          projectId: ctx.projectId,
+          ticketId: parsed.ticketId,
+          reason: parsed.reason,
+        });
+        return {
+          ok: true,
+          ticketId: res.ticketId,
+          status: res.status,
+          title: truncateRef(res.title, 120),
+        };
+      }
+      case "org_message_ticket": {
+        if (!this.dispatchBridge.messageTicket) {
+          throw new ServiceError(
+            "Message ticket bridge is not configured",
+            503,
+            "DISPATCH_BRIDGE_UNAVAILABLE",
+          );
+        }
+        const parsed = OrgMessageTicketInputSchema.parse(args);
+        this.assertCanOperateTicket(ctx, parsed.ticketId, toolName);
+        const res = await this.dispatchBridge.messageTicket({
+          projectId: ctx.projectId,
+          ticketId: parsed.ticketId,
+          message: parsed.message,
+          interrupt: parsed.interrupt,
+          artifactIds: parsed.artifactIds,
+        });
+        return {
+          ok: true,
+          ticketId: res.ticketId,
+          status: res.status,
+          entryId: res.entryId,
+          deliveryStatus: res.deliveryStatus,
+          sendMode: res.sendMode,
+        };
+      }
+
+      // ===== Dynamic Alignment Group Tools =====
+      case "org_create_group": {
+        this.assertPermission(ctx, "create_group", toolName);
+        const parsed = OrgCreateGroupInputSchema.parse(args);
+        const runtimeCfg = this.orgMessageBus.getProjectRuntimePolicyConfig(ctx.projectId);
+        if (runtimeCfg.autoGroupMode === "manual_only") {
+          throw new ServiceError(
+            "当前项目动态群聊模式为 manual_only，禁止 Bot 自动发起动态群聊，请由人类手动创建",
+            403,
+            "AUTO_GROUP_MANUAL_ONLY",
+          );
+        }
+        if (runtimeCfg.autoGroupMode === "propose_first") {
+          return {
+            created: false,
+            requiresApproval: true,
+            mode: "propose_first",
+            proposal: {
+              title: parsed.title,
+              participantMemberIds: parsed.participantMemberIds,
+              missionId: parsed.missionId ?? null,
+              workItemId: parsed.workItemId ?? null,
+              hint: "当前项目要求先经人类确认后创建动态群聊",
+            },
+          };
+        }
+        const created = this.orgMessageBus.createDynamicGroupThread(
+          ctx.projectId,
+          {
+            ...parsed,
+            maxMessages: parsed.maxMessages ?? runtimeCfg.policy.maxGroupMessagesPerDynamicGroup,
+            maxTurnsPerMember:
+              parsed.maxTurnsPerMember ?? runtimeCfg.policy.maxGroupTurnsPerMember,
+          },
+          { memberId: ctx.memberId, isBot: true },
         );
-        return { ok: true };
+        return {
+          created: true,
+          threadId: created.thread.id,
+          title: created.thread.title,
+          groupStatus: created.thread.groupStatus,
+          participantMemberIds: created.thread.participants,
+          maxMessages: created.thread.groupMaxMessages,
+          maxTurnsPerMember: created.thread.groupMaxTurnsPerMember,
+          missionId: created.thread.missionId,
+          ...(created.initialMessage ? { initialMessageId: created.initialMessage.id } : {}),
+        };
+      }
+      case "org_conclude_group": {
+        this.assertPermission(ctx, "message", toolName);
+        const parsed = OrgConcludeGroupInputSchema.parse(args);
+        const thread = this.orgMessageBus.getThread(ctx.projectId, parsed.threadId, {
+          memberId: ctx.memberId,
+          isBot: true,
+        });
+        if (!thread.isDynamicGroup) {
+          throw new ServiceError(
+            `线程 '${parsed.threadId}' 不是动态协作群聊`,
+            400,
+            "NOT_A_DYNAMIC_GROUP",
+          );
+        }
+        const profile = this.memberProfileService.getBotProfile(ctx.memberId);
+        const effective = this.memberOrgAclService.getEffectivePermissionsForMember(
+          ctx.projectId,
+          ctx.memberId,
+          {
+            onBehalfOfMemberId: ctx.onBehalfOfMemberId,
+            onBehalfOfUserId: ctx.onBehalfOfUserId,
+          },
+        ).effective;
+        const canConclude =
+          profile?.autonomy !== "read_only" &&
+          (effective.create_group === true ||
+            thread.createdByMemberId === ctx.memberId ||
+            thread.ownerMemberId === ctx.memberId);
+        if (!canConclude) {
+          throw new ServiceError("无权结束此动态群聊", 403, "GROUP_CONCLUDE_FORBIDDEN");
+        }
+        const concluded = this.orgMessageBus.concludeDynamicGroupThread(
+          ctx.projectId,
+          parsed.threadId,
+          {
+            summaryMd: parsed.summaryMd,
+            archive: parsed.archive,
+            missionId: parsed.missionId ?? null,
+            parentThreadId:
+              ctx.triggerThreadId && ctx.triggerThreadId !== parsed.threadId
+                ? ctx.triggerThreadId
+                : null,
+          },
+          { memberId: ctx.memberId, isBot: true },
+        );
+        return {
+          threadId: concluded.thread.id,
+          groupStatus: concluded.thread.groupStatus,
+          concludedAt: concluded.thread.concludedAt,
+          archivedAt: concluded.thread.archivedAt ?? null,
+          summaryMd: concluded.summaryMd,
+          parentMessageId: concluded.parentMessageId,
+          missionId: concluded.thread.missionId,
+          alreadyConcluded: concluded.alreadyConcluded,
+        };
       }
 
       // ===== Member Proposal Tool (NEVER creates member directly) =====

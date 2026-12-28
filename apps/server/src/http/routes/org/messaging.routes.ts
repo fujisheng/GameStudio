@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
   CreateOrgThreadInputSchema,
   ListOrgThreadsQuerySchema,
+  OrgConcludeGroupInputSchema,
+  OrgCreateGroupInputSchema,
   UpdateOrgDeliveryInputSchema,
   UpdateOrgThreadInputSchema,
 } from "@gamestudio/protocol";
@@ -14,7 +16,7 @@ import {
   type AppContext,
 } from "../../middleware.js";
 import { ServiceError } from "../../../services/json-helpers.js";
-import { actorFromRequest, type OrgRouteGuards } from "./shared.js";
+import { actorFromRequest, isProjectOwnerUser, type OrgRouteGuards } from "./shared.js";
 
 /** Registers Org Inbox, Threads, Messages, Deliveries, and Director Digest routes (12 routes). */
 export function registerOrgMessagingRoutes(
@@ -93,6 +95,54 @@ export function registerOrgMessagingRoutes(
         user: req.authUser!,
       });
       return reply.status(201).send({ thread });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/groups/dynamic",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "create_group", projectId);
+      const body = validateInput(OrgCreateGroupInputSchema, req.body);
+      const actor = actorFromRequest(ctx, req);
+      const created = ctx.orgMessageBus.createDynamicGroupThread(projectId, body, {
+        ...actor,
+        user: req.authUser!,
+      });
+      return reply.status(201).send(created);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads/:threadId/conclude",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as { projectId: string; threadId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      const body = validateInput(
+        OrgConcludeGroupInputSchema.omit({ threadId: true }),
+        req.body ?? {},
+      );
+      const actor = actorFromRequest(ctx, req);
+      const thread = ctx.orgMessageBus.getThread(projectId, threadId, {
+        ...actor,
+        user: req.authUser!,
+      });
+      const canConclude =
+        isProjectOwnerUser(ctx, projectId, actor.userId, actor.memberId) ||
+        ctx.memberOrgAclService.hasOrgPermission(req.authUser!, "create_group", projectId) ||
+        thread.createdByMemberId === actor.memberId ||
+        thread.ownerMemberId === actor.memberId;
+      if (!canConclude) {
+        throw new ServiceError("无权结束此动态群聊", 403, "GROUP_CONCLUDE_FORBIDDEN");
+      }
+      return ctx.orgMessageBus.concludeDynamicGroupThread(projectId, threadId, body, {
+        ...actor,
+        user: req.authUser!,
+      });
     },
   );
 

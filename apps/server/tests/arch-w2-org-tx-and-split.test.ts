@@ -78,7 +78,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
     };
   }
 
-  it("registers all 142 org routes across the 8 domains with raw webhook scope intact", async () => {
+  it("registers all 146 org routes across the 9 domains with raw webhook scope intact", async () => {
     const { server } = await bootFixture();
     const collected: Array<{ method: string; url: string }> = [];
     const probeApp = Fastify();
@@ -97,7 +97,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
     await registerOrgRoutes(probeApp, server.ctx);
     await probeApp.ready();
 
-    expect(collected).toHaveLength(142);
+    expect(collected).toHaveLength(146);
 
     const routeSet = new Set(collected.map((r) => `${r.method} ${r.url}`));
     const representatives = [
@@ -126,6 +126,11 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
       "GET /api/org/inbox",
       "POST /api/projects/:projectId/org/threads/:threadId/messages",
       "POST /api/projects/:projectId/org/director/digest/deliver",
+      "POST /api/projects/:projectId/org/groups/dynamic",
+      "POST /api/projects/:projectId/org/threads/:threadId/conclude",
+      // Member Agents
+      "GET /api/projects/:projectId/members/:memberId/agents",
+      "POST /api/projects/:projectId/members/:memberId/agents",
       // Governance
       "GET /api/org/feature-flags",
       "GET /api/projects/:projectId/org/graph",

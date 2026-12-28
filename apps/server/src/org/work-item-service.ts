@@ -24,6 +24,7 @@ import {
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
   isActiveLinkedTicketStatus,
+  isBotMemberKind,
   normalizeTaskReportType,
   rollupWorkItemProgress,
   validateWorkItemTransition,
@@ -76,6 +77,7 @@ interface WorkItemRow {
   project_id: string;
   number: number;
   parent_item_id: string | null;
+  mission_id?: string | null;
   milestone_id: string | null;
   origin_message_id: string | null;
   legacy_task_id: string | null;
@@ -187,6 +189,7 @@ export interface WorkItemListFilter {
   unclaimedOnly?: boolean;
   itemType?: WorkItemType | "all";
   priority?: WorkItemPriority | "all";
+  missionId?: string;
   phaseName?: string;
   label?: string;
   q?: string;
@@ -198,6 +201,15 @@ export interface WorkItemServiceOptions {
   onWorkItemUpdated?: (item: WorkItem) => void;
   onWorkItemClosed?: (item: WorkItem) => void;
   onInboxUpdated?: (userId: string) => void;
+  onAssigneeWakeRequested?: (event: {
+    projectId: string;
+    workItemId: string;
+    missionId: string | null;
+    title: string;
+    summary: string;
+    assigneeMemberId: string;
+    actorMemberId: string | null;
+  }) => void | Promise<void>;
   dispatchTicketForWorkItem?: (input: {
     projectId: string;
     item: WorkItem;
@@ -628,6 +640,7 @@ export class WorkItemService {
         projectId: row.project_id,
         number: row.number,
         parentItemId: row.parent_item_id,
+        missionId: row.mission_id ?? null,
         milestoneId: row.milestone_id,
         originMessageId: row.origin_message_id,
         legacyTaskId: row.legacy_task_id,
@@ -824,6 +837,61 @@ export class WorkItemService {
     }
   }
 
+  private ensureMissionValidForProject(projectId: string, missionId?: string | null): void {
+    if (!missionId?.trim()) return;
+    const row = this.db
+      .prepare("SELECT id, project_id FROM supervisor_missions WHERE id = ? LIMIT 1")
+      .get(missionId.trim()) as { id: string; project_id: string | null } | undefined;
+    if (!row) {
+      throw new ServiceError(`Mission '${missionId}' not found`, 404, "MISSION_NOT_FOUND");
+    }
+    if (row.project_id && row.project_id !== projectId) {
+      throw new ServiceError(
+        `Mission '${missionId}' does not belong to project '${projectId}'`,
+        403,
+        "MISSION_PROJECT_MISMATCH",
+      );
+    }
+  }
+
+  private maybeTriggerAssigneeWake(
+    item: WorkItem,
+    actor: WorkItemActor,
+    notifyAssignee?: boolean,
+  ): void {
+    if (notifyAssignee === false) return;
+    if (!item.assigneeMemberId) return;
+    if (actor.memberId && actor.memberId === item.assigneeMemberId) return;
+    if (!this.options.onAssigneeWakeRequested) return;
+    const member = this.memberIdentityService.getMemberById(item.assigneeMemberId);
+    if (!member || !isBotMemberKind(member.kind)) return;
+    const pm = this.db
+      .prepare(
+        "SELECT 1 FROM project_members WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1",
+      )
+      .get(item.projectId, item.assigneeMemberId);
+    if (!pm) return;
+    const detail = (item.descriptionMd || item.doneMeans || "").trim().replace(/\s+/g, " ");
+    const prefix = `工作项 #${item.number} (${item.id})：${item.title}`;
+    const raw = detail ? `${prefix} — ${detail}` : prefix;
+    const summary = raw.length > 300 ? `${raw.slice(0, 299)}…` : raw;
+    try {
+      Promise.resolve(
+        this.options.onAssigneeWakeRequested({
+          projectId: item.projectId,
+          workItemId: item.id,
+          missionId: item.missionId ?? null,
+          title: item.title,
+          summary,
+          assigneeMemberId: item.assigneeMemberId,
+          actorMemberId: actor.memberId ?? null,
+        }),
+      ).catch(() => {});
+    } catch {
+      // Non-fatal: assignment already committed
+    }
+  }
+
   // ==================== Queries ====================
 
   listWorkItems(projectId: string, filter: WorkItemListFilter = {}): WorkItem[] {
@@ -856,6 +924,10 @@ export class WorkItemService {
     if (filter.priority && filter.priority !== "all") {
       clauses.push("priority = ?");
       params.push(filter.priority);
+    }
+    if (filter.missionId?.trim()) {
+      clauses.push("mission_id = ?");
+      params.push(filter.missionId.trim());
     }
     if (filter.phaseName) {
       clauses.push("phase_name = ?");
@@ -1242,8 +1314,14 @@ export class WorkItemService {
     projectId: string,
     input: unknown,
     actor: WorkItemActor = {},
-    extraMeta?: { originMessageId?: string | null; legacyTaskId?: string | null },
+    extraMeta?: { originMessageId?: string | null; legacyTaskId?: string | null; notifyAssignee?: boolean },
   ): WorkItem {
+    const rawNotify =
+      extraMeta?.notifyAssignee !== undefined
+        ? extraMeta.notifyAssignee
+        : typeof (input as { notifyAssignee?: unknown } | null)?.notifyAssignee === "boolean"
+          ? (input as { notifyAssignee: boolean }).notifyAssignee
+          : true;
     const data = parseWithSchema(CreateWorkItemInputSchema, input, "INVALID_WORK_ITEM_INPUT");
     const ownerMemberId =
       data.ownerMemberId ??
@@ -1256,6 +1334,7 @@ export class WorkItemService {
     if (data.assigneeMemberId) {
       this.ensureMemberExists(data.assigneeMemberId);
     }
+    this.ensureMissionValidForProject(projectId, data.missionId);
     if (data.startAt != null && data.dueAt != null && data.dueAt < data.startAt) {
       throw new ServiceError("截止时间不能早于开始时间", 400, "INVALID_DATE_RANGE");
     }
@@ -1271,13 +1350,13 @@ export class WorkItemService {
       this.db
         .prepare(
           `INSERT INTO work_items (
-             id, project_id, number, parent_item_id, milestone_id, origin_message_id, legacy_task_id,
+             id, project_id, number, parent_item_id, mission_id, milestone_id, origin_message_id, legacy_task_id,
              title, description_md, done_means, item_type, status, priority, labels_json, phase_name,
              owner_member_id, assignee_member_id, claimed_at, requester_member_id, reviewer_member_id,
              start_at, due_at, estimate_hours, is_milestone, progress_pct, progress_mode,
              version, created_at, updated_at
            ) VALUES (
-             ?, ?, ?, ?, ?, ?, ?,
+             ?, ?, ?, ?, ?, ?, ?, ?,
              ?, ?, ?, ?, 'planned', ?, ?, ?,
              ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?,
@@ -1289,6 +1368,7 @@ export class WorkItemService {
           projectId,
           itemNumber,
           data.parentItemId ?? null,
+          data.missionId ?? null,
           data.milestoneId ?? null,
           extraMeta?.originMessageId ?? null,
           extraMeta?.legacyTaskId ?? null,
@@ -1332,10 +1412,16 @@ export class WorkItemService {
         priority: data.priority,
         ownerMemberId,
         assigneeMemberId: data.assigneeMemberId ?? null,
+        missionId: data.missionId ?? null,
       });
     })();
 
-    return this.emitUpdated(projectId, id);
+    const created = this.emitUpdated(projectId, id);
+    if (created.assigneeMemberId) {
+      this.notifyMemberInbox(created.assigneeMemberId);
+      this.maybeTriggerAssigneeWake(created, actor, rawNotify);
+    }
+    return created;
   }
 
   updateWorkItem(
@@ -1344,6 +1430,10 @@ export class WorkItemService {
     input: unknown,
     actor: WorkItemActor = {},
   ): WorkItem {
+    const rawNotify =
+      typeof (input as { notifyAssignee?: unknown } | null)?.notifyAssignee === "boolean"
+        ? (input as { notifyAssignee: boolean }).notifyAssignee
+        : true;
     const data = parseWithSchema(UpdateWorkItemInputSchema, input, "INVALID_WORK_ITEM_PATCH");
     const assigneeNotifyId = this.db.transaction(() => {
       const existing = assertFound(
@@ -1365,13 +1455,14 @@ export class WorkItemService {
       }
       if (data.ownerMemberId) this.ensureMemberExists(data.ownerMemberId);
       if (data.assigneeMemberId) this.ensureMemberExists(data.assigneeMemberId);
+      if (data.missionId !== undefined) this.ensureMissionValidForProject(projectId, data.missionId);
 
       const now = Date.now();
       const res = this.db
         .prepare(
           `UPDATE work_items SET
              title = ?, description_md = ?, done_means = ?, item_type = ?, priority = ?,
-             labels_json = ?, phase_name = ?, parent_item_id = ?, milestone_id = ?,
+             labels_json = ?, phase_name = ?, parent_item_id = ?, mission_id = ?, milestone_id = ?,
              owner_member_id = ?, assignee_member_id = ?, reviewer_member_id = ?,
              start_at = ?, due_at = ?, estimate_hours = ?, actual_hours = ?,
              is_milestone = ?, progress_pct = ?, progress_mode = ?,
@@ -1387,6 +1478,7 @@ export class WorkItemService {
           data.labels !== undefined ? stringifyJson(data.labels) : existing.labels_json,
           data.phaseName ?? existing.phase_name,
           data.parentItemId !== undefined ? data.parentItemId : existing.parent_item_id,
+          data.missionId !== undefined ? data.missionId : (existing.mission_id ?? null),
           data.milestoneId !== undefined ? data.milestoneId : existing.milestone_id,
           data.ownerMemberId ?? existing.owner_member_id,
           data.assigneeMemberId !== undefined ? data.assigneeMemberId : existing.assignee_member_id,
@@ -1433,10 +1525,12 @@ export class WorkItemService {
       }
       return notifyTarget;
     })();
+    const updated = this.emitUpdated(projectId, itemId);
     if (assigneeNotifyId) {
       this.notifyMemberInbox(assigneeNotifyId);
+      this.maybeTriggerAssigneeWake(updated, actor, rawNotify);
     }
-    return this.emitUpdated(projectId, itemId);
+    return updated;
   }
 
   /** Atomic single-SQL optimistic-locked claim (guarantees 1 winner + 409 conflict on race). */
@@ -1528,7 +1622,7 @@ export class WorkItemService {
   assignWorkItem(
     projectId: string,
     itemId: string,
-    input: { expectedVersion: number; assigneeMemberId: string | null },
+    input: { expectedVersion: number; assigneeMemberId: string | null; notifyAssignee?: boolean },
     actor: WorkItemActor,
   ): WorkItem {
     this.db.transaction(() => {
@@ -1567,7 +1661,11 @@ export class WorkItemService {
       );
     })();
     this.notifyMemberInbox(input.assigneeMemberId);
-    return this.emitUpdated(projectId, itemId);
+    const updated = this.emitUpdated(projectId, itemId);
+    if (input.assigneeMemberId) {
+      this.maybeTriggerAssigneeWake(updated, actor, input.notifyAssignee);
+    }
+    return updated;
   }
 
   transitionWorkItem(

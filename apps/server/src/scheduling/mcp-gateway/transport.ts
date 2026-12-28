@@ -3,7 +3,6 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { z } from "zod";
-import { getAllowedGsorgToolNames } from "@gamestudio/protocol";
 import type {
   StudioPluginAgentCallerContext,
   StudioPluginMcpCallerContext,
@@ -15,6 +14,7 @@ import {
   TOOLS_BY_ROLE,
   TOOL_NAMES_BY_ROLE,
   buildWorkerToolsForSession,
+  getAllowedBotToolNamesForScope,
 } from "./tool-schemas.js";
 import type {
   PluginAgentCliProvider,
@@ -717,7 +717,7 @@ async function handleJsonRpcMessage(
           ? buildWorkerToolsForSession(state.deps.engine, session)
           : session.role === "bot"
             ? BOT_TOOLS.filter((t) =>
-                getAllowedGsorgToolNames(session.readScopeTier ?? "R0").includes(t.name),
+                getAllowedBotToolNamesForScope(session.readScopeTier ?? "R0").includes(t.name),
               )
             : TOOLS_BY_ROLE[session.role];
       return {
