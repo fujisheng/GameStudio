@@ -1,14 +1,17 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChatQuote } from "@gamestudio/protocol";
 import {
   ApiError,
   api,
-  hasSendableChatQuoteContent,
   type WorkerLiveActivity,
   type WorkerLogEntry,
-  type WorkerSessionSummary,
   type WorkerStreamEntry,
 } from "../../lib/api";
+import {
+  useWorkerLiveSession,
+  type WorkerLogsResponseCompat,
+  type WorkerSendMode,
+  type WorkerStreamEventPayload,
+} from "../../lib/use-worker-live-session";
 import {
   getWorkerStatusLabel,
   getWorkerStatusTone,
@@ -41,6 +44,7 @@ interface AssignmentLogBucket {
   entries: WorkerStreamEntry[];
   loading: boolean;
   canSendMessage: boolean | null;
+  sendMode: WorkerSendMode | null;
   cannotSendReason: string | null;
   liveActivity: WorkerLiveActivity | null;
 }
@@ -73,24 +77,12 @@ export function WorkerSessionRightDockPane({
     loadState,
   } = useProjectTaskData(projectId);
 
-  const [logs, setLogs] = useState<WorkerLogEntry[]>([]);
-  const [streamEntries, setStreamEntries] = useState<WorkerStreamEntry[]>([]);
-  const [workerSessions, setWorkerSessions] = useState<WorkerSessionSummary[]>([]);
   const [expandedAssignmentId, setExpandedAssignmentId] = useState<string | null>(
     null,
   );
   const [assignmentBuckets, setAssignmentBuckets] = useState<
     Record<string, AssignmentLogBucket>
   >({});
-  const [canSendMessage, setCanSendMessage] = useState<boolean | null>(null);
-  const [cannotSendReason, setCannotSendReason] = useState<string | null>(null);
-  const [liveActivityOverride, setLiveActivityOverride] =
-    useState<WorkerLiveActivity | null>(null);
-  const [loadingLogs, setLoadingLogs] = useState(false);
-  const [draftText, setDraftText] = useState("");
-  const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
-  const [sending, setSending] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
   const [bannerOverflowItems, setBannerOverflowItems] = useState<RightDockOverflowMenuItem[]>([]);
   const [linkedWorkItem, setLinkedWorkItem] = useState<{
     id: string;
@@ -99,8 +91,9 @@ export function WorkerSessionRightDockPane({
     legacyTaskId?: string | null;
     status?: string;
   } | null>(null);
-  const reqSeqRef = useRef(0);
   const expandedInitRef = useRef<string | null>(null);
+  const expandedAssignmentIdRef = useRef<string | null>(null);
+  expandedAssignmentIdRef.current = expandedAssignmentId;
 
   const job = useMemo(
     () => sortedJobs.find((j) => j.id === jobId) ?? null,
@@ -108,6 +101,184 @@ export function WorkerSessionRightDockPane({
   );
   const ticket = ticketById.get(jobId) ?? null;
   const mergeItem = mergeByTicketId.get(jobId) ?? null;
+
+  const isStandaloneMissingJob =
+    hasLoaded && dispatchState !== null && !job && !ticket;
+
+  const loadAssignmentLogs = useCallback(
+    async (assignmentId: string) => {
+      if (
+        !projectId ||
+        !jobId ||
+        isStandaloneMissingJob ||
+        typeof api.getDispatchWorkerLogs !== "function"
+      ) {
+        return;
+      }
+      setAssignmentBuckets((prev) => ({
+        ...prev,
+        [assignmentId]: {
+          logs: prev[assignmentId]?.logs ?? [],
+          entries: prev[assignmentId]?.entries ?? [],
+          loading: true,
+          canSendMessage: prev[assignmentId]?.canSendMessage ?? null,
+          sendMode: prev[assignmentId]?.sendMode ?? null,
+          cannotSendReason: prev[assignmentId]?.cannotSendReason ?? null,
+          liveActivity: prev[assignmentId]?.liveActivity ?? null,
+        },
+      }));
+      try {
+        const res = (await api.getDispatchWorkerLogs(
+          projectId,
+          jobId,
+          120,
+          false,
+          assignmentId,
+        )) as WorkerLogsResponseCompat;
+        setAssignmentBuckets((prev) => ({
+          ...prev,
+          [assignmentId]: {
+            logs: preserveIfUnchanged(
+              prev[assignmentId]?.logs ?? [],
+              res.messages ?? [],
+            ),
+            entries: preserveIfUnchanged(
+              prev[assignmentId]?.entries ?? [],
+              res.entries ?? [],
+            ),
+            loading: false,
+            canSendMessage:
+              typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
+            sendMode: res.sendMode ?? null,
+            cannotSendReason: res.cannotSendReason ?? null,
+            liveActivity: res.liveActivity ?? null,
+          },
+        }));
+      } catch (err) {
+        setAssignmentBuckets((prev) => ({
+          ...prev,
+          [assignmentId]: {
+            logs: prev[assignmentId]?.logs ?? [],
+            entries: prev[assignmentId]?.entries ?? [],
+            loading: false,
+            canSendMessage: prev[assignmentId]?.canSendMessage ?? null,
+            sendMode: prev[assignmentId]?.sendMode ?? null,
+            cannotSendReason: prev[assignmentId]?.cannotSendReason ?? null,
+            liveActivity: prev[assignmentId]?.liveActivity ?? null,
+          },
+        }));
+        if (err instanceof ApiError && err.status === 404) {
+          setActionError(null);
+        } else {
+          setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
+        }
+      }
+    },
+    [isStandaloneMissingJob, jobId, projectId],
+  );
+
+  const handleLogsLoaded = useCallback(
+    (res: WorkerLogsResponseCompat) => {
+      const incomingWorkers = Array.isArray(res.workers) ? res.workers : [];
+      if (incomingWorkers.length > 1) {
+        const ordered = sortWorkerSessionsActiveFirst(incomingWorkers);
+        const firstId = ordered[0]?.assignmentId ?? null;
+        if (firstId && expandedInitRef.current !== jobId) {
+          expandedInitRef.current = jobId;
+          setExpandedAssignmentId(firstId);
+          setAssignmentBuckets((prev) => ({
+            ...prev,
+            [firstId]: {
+              logs: res.messages ?? [],
+              entries: res.entries ?? [],
+              loading: false,
+              canSendMessage:
+                typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
+              sendMode: res.sendMode ?? null,
+              cannotSendReason: res.cannotSendReason ?? null,
+              liveActivity: res.liveActivity ?? null,
+            },
+          }));
+        }
+      }
+    },
+    [jobId],
+  );
+
+  const handleStreamEvent = useCallback((ev: WorkerStreamEventPayload) => {
+    if (!ev.assignmentId) return;
+    setAssignmentBuckets((prev) => {
+      const existing = prev[ev.assignmentId!];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [ev.assignmentId!]: {
+          ...existing,
+          entries: upsertWorkerStreamEntry(existing.entries, ev.entry),
+          liveActivity: ev.liveActivity ?? existing.liveActivity,
+        },
+      };
+    });
+  }, []);
+
+  const handleAfterSend = useCallback(
+    async ({ reopened, entry }: { reopened: boolean; entry?: WorkerStreamEntry }) => {
+      const targetAsgId =
+        reopened && entry?.assignmentId
+          ? entry.assignmentId
+          : expandedAssignmentIdRef.current;
+      if (reopened && entry?.assignmentId) {
+        setExpandedAssignmentId(entry.assignmentId);
+      }
+      if (targetAsgId) {
+        await loadAssignmentLogs(targetAsgId);
+      }
+      await loadState();
+      if (projectId) {
+        bumpProjectDispatchVersion(projectId);
+      }
+    },
+    [bumpProjectDispatchVersion, loadAssignmentLogs, loadState, projectId],
+  );
+
+  const session = useWorkerLiveSession({
+    projectId,
+    jobId,
+    surface: "right_dock",
+    fallbackJob: job,
+    ticketStatus: ticket?.status ?? null,
+    logLimit: 120,
+    enabled: hasLoaded && !isStandaloneMissingJob,
+    subscribeWorkerStream,
+    onLogsLoaded: handleLogsLoaded,
+    onStreamEvent: handleStreamEvent,
+    onAfterSend: handleAfterSend,
+  });
+
+  const {
+    workers: workerSessions,
+    entries: streamEntries,
+    rawLogs: logs,
+    liveActivity: sessionLiveActivity,
+    capability,
+    loading: loadingLogs,
+    draftText,
+    setDraftText,
+    pendingQuotes,
+    setPendingQuotes,
+    sending,
+    error: actionError,
+    setError: setActionError,
+    loadLogs,
+    sendMessage,
+    resetReadonlyMissing,
+  } = session;
+
+  useEffect(() => {
+    if (isStandaloneMissingJob) {
+      resetReadonlyMissing("该报告未关联后台派发任务会话。");
+    }
+  }, [isStandaloneMissingJob, resetReadonlyMissing]);
 
   useEffect(() => {
     if (!projectId || typeof api.listWorkItems !== "function") {
@@ -161,179 +332,6 @@ export function WorkerSessionRightDockPane({
   );
   const isMultiSession = sortedSessions.length > 1;
 
-  const isStandaloneMissingJob =
-    hasLoaded && dispatchState !== null && !job && !ticket;
-
-  const loadAssignmentLogs = useCallback(
-    async (assignmentId: string) => {
-      if (
-        !projectId ||
-        !jobId ||
-        isStandaloneMissingJob ||
-        typeof api.getDispatchWorkerLogs !== "function"
-      ) {
-        return;
-      }
-      setAssignmentBuckets((prev) => ({
-        ...prev,
-        [assignmentId]: {
-          logs: prev[assignmentId]?.logs ?? [],
-          entries: prev[assignmentId]?.entries ?? [],
-          loading: true,
-          canSendMessage: prev[assignmentId]?.canSendMessage ?? null,
-          cannotSendReason: prev[assignmentId]?.cannotSendReason ?? null,
-          liveActivity: prev[assignmentId]?.liveActivity ?? null,
-        },
-      }));
-      try {
-        const res = await api.getDispatchWorkerLogs(
-          projectId,
-          jobId,
-          120,
-          false,
-          assignmentId,
-        );
-        setAssignmentBuckets((prev) => ({
-          ...prev,
-          [assignmentId]: {
-            logs: preserveIfUnchanged(
-              prev[assignmentId]?.logs ?? [],
-              res.messages ?? [],
-            ),
-            entries: preserveIfUnchanged(
-              prev[assignmentId]?.entries ?? [],
-              res.entries ?? [],
-            ),
-            loading: false,
-            canSendMessage:
-              typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-            cannotSendReason: res.cannotSendReason ?? null,
-            liveActivity: res.liveActivity ?? null,
-          },
-        }));
-      } catch (err) {
-        setAssignmentBuckets((prev) => ({
-          ...prev,
-          [assignmentId]: {
-            logs: prev[assignmentId]?.logs ?? [],
-            entries: prev[assignmentId]?.entries ?? [],
-            loading: false,
-            canSendMessage: prev[assignmentId]?.canSendMessage ?? null,
-            cannotSendReason: prev[assignmentId]?.cannotSendReason ?? null,
-            liveActivity: prev[assignmentId]?.liveActivity ?? null,
-          },
-        }));
-        if (err instanceof ApiError && err.status === 404) {
-          setActionError(null);
-        } else {
-          setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
-        }
-      }
-    },
-    [isStandaloneMissingJob, jobId, projectId],
-  );
-
-  const loadLogs = useCallback(async () => {
-    if (!projectId || !jobId || typeof api.getDispatchWorkerLogs !== "function") {
-      return;
-    }
-    if (!hasLoaded) {
-      return;
-    }
-    if (isStandaloneMissingJob) {
-      setLogs([]);
-      setStreamEntries([]);
-      setWorkerSessions([]);
-      setCanSendMessage(false);
-      setCannotSendReason("该报告未关联后台派发任务会话。");
-      setActionError(null);
-      setLoadingLogs(false);
-      return;
-    }
-    const seq = ++reqSeqRef.current;
-    setLoadingLogs(true);
-    try {
-      const res = await api.getDispatchWorkerLogs(projectId, jobId, 120, false);
-      if (reqSeqRef.current !== seq) return;
-      const incomingWorkers = Array.isArray(res.workers) ? res.workers : [];
-      setLogs((prev) => preserveIfUnchanged(prev, res.messages ?? []));
-      setStreamEntries((prev) => preserveIfUnchanged(prev, res.entries ?? []));
-      setWorkerSessions((prev) => preserveIfUnchanged(prev, incomingWorkers));
-      setCanSendMessage(
-        typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-      );
-      setCannotSendReason(res.cannotSendReason ?? null);
-      if (res.liveActivity) {
-        setLiveActivityOverride(res.liveActivity);
-      }
-      if (incomingWorkers.length > 1) {
-        const ordered = sortWorkerSessionsActiveFirst(incomingWorkers);
-        const firstId = ordered[0]?.assignmentId ?? null;
-        if (firstId && expandedInitRef.current !== jobId) {
-          expandedInitRef.current = jobId;
-          setExpandedAssignmentId(firstId);
-          setAssignmentBuckets((prev) => ({
-            ...prev,
-            [firstId]: {
-              logs: res.messages ?? [],
-              entries: res.entries ?? [],
-              loading: false,
-              canSendMessage:
-                typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-              cannotSendReason: res.cannotSendReason ?? null,
-              liveActivity: res.liveActivity ?? null,
-            },
-          }));
-        }
-      }
-    } catch (err) {
-      if (reqSeqRef.current === seq) {
-        if (err instanceof ApiError && err.status === 404) {
-          setLogs([]);
-          setStreamEntries([]);
-          setWorkerSessions([]);
-          setCanSendMessage(false);
-          setCannotSendReason("该报告未关联后台派发任务会话。");
-          setActionError(null);
-        } else {
-          setActionError(err instanceof Error ? err.message : "加载 Worker 会话失败");
-        }
-      }
-    } finally {
-      if (reqSeqRef.current === seq) {
-        setLoadingLogs(false);
-      }
-    }
-  }, [hasLoaded, isStandaloneMissingJob, jobId, projectId]);
-
-  useEffect(() => {
-    void loadLogs();
-  }, [loadLogs]);
-
-  useEffect(() => {
-    if (!jobId || typeof subscribeWorkerStream !== "function") return;
-    return subscribeWorkerStream(jobId, (ev) => {
-      setStreamEntries((prev) => upsertWorkerStreamEntry(prev, ev.entry));
-      if (ev.assignmentId) {
-        setAssignmentBuckets((prev) => {
-          const existing = prev[ev.assignmentId!];
-          if (!existing) return prev;
-          return {
-            ...prev,
-            [ev.assignmentId!]: {
-              ...existing,
-              entries: upsertWorkerStreamEntry(existing.entries, ev.entry),
-              liveActivity: ev.liveActivity ?? existing.liveActivity,
-            },
-          };
-        });
-      }
-      if (ev.liveActivity) {
-        setLiveActivityOverride(ev.liveActivity);
-      }
-    });
-  }, [jobId, subscribeWorkerStream]);
-
   useEffect(() => {
     const resolvedTitle = job?.taskTitle ?? ticket?.title ?? job?.roleLabel;
     if (resolvedTitle) {
@@ -342,71 +340,14 @@ export function WorkerSessionRightDockPane({
   }, [job?.roleLabel, job?.taskTitle, ticket?.title, updateTab]);
 
   const effectiveLiveActivity =
-    liveActivityOverride ??
+    sessionLiveActivity ??
     ticket?.liveActivity ??
     job?.liveActivity ??
     null;
 
-  const effectiveCanSend =
-    canSendMessage !== null
-      ? canSendMessage
-      : [
-          "queued",
-          "starting",
-          "running",
-          "needs_input",
-          "waiting_human",
-          "ready_to_merge",
-          "merging",
-          "merge_blocked",
-        ].includes(job?.status ?? ticket?.status ?? "");
-
-  const handleSend = async (params?: {
-    text: string;
-    quotes: ChatQuote[];
-    attachmentIds?: string[];
-  }) => {
-    if (!projectId || sending) return;
-    const text = (params?.text ?? draftText).trim();
-    const quotes = params?.quotes ?? pendingQuotes;
-    const hasQuoteContent = quotes.some((q) =>
-      hasSendableChatQuoteContent(q.quoteText ?? q.note ?? ""),
-    );
-    if (!text && !hasQuoteContent) return;
-    setSending(true);
-    setActionError(null);
-    try {
-      if (typeof api.sendDispatchWorkerMessage === "function") {
-        await api.sendDispatchWorkerMessage(
-          projectId,
-          jobId,
-          text,
-          false,
-          quotes.length > 0 ? quotes : undefined,
-          params?.attachmentIds?.length ? params.attachmentIds : undefined,
-        );
-      } else {
-        await api.steerDispatchWorker(
-          projectId,
-          jobId,
-          text,
-          false,
-          quotes.length > 0 ? quotes : undefined,
-        );
-      }
-      setDraftText("");
-      setPendingQuotes([]);
-      await loadLogs();
-      if (expandedAssignmentId) {
-        await loadAssignmentLogs(expandedAssignmentId);
-      }
-      bumpProjectDispatchVersion(projectId);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "发送消息失败");
-    } finally {
-      setSending(false);
-    }
-  };
+  const effectiveCanSend = capability.canSendMessage;
+  const effectiveSendMode = capability.sendMode;
+  const cannotSendReason = capability.cannotSendReason;
 
   const handleToggleSessionCard = (assignmentId: string) => {
     setExpandedAssignmentId((prev) => {
@@ -613,7 +554,10 @@ export function WorkerSessionRightDockPane({
             const wsCanSend =
               bucket?.canSendMessage !== undefined && bucket.canSendMessage !== null
                 ? bucket.canSendMessage
-                : effectiveCanSend && ws.isActive;
+                : effectiveCanSend && (ws.isActive || effectiveSendMode === "reopen_session");
+            const wsSendMode: WorkerSendMode = !wsCanSend
+              ? "readonly"
+              : bucket?.sendMode ?? effectiveSendMode;
             return (
               <div
                 key={ws.assignmentId}
@@ -660,39 +604,47 @@ export function WorkerSessionRightDockPane({
                     className="border-t border-[var(--gs-hairline)] pt-2"
                   >
                     <WorkerLiveChatPanel
-                      projectId={projectId}
-                      taskTitle={job?.taskTitle ?? ticket?.title ?? jobId}
-                      roleLabel={ws.roleLabel}
-                      jobStatus={ws.status}
-                      entries={wsEntries}
-                      rawLogs={wsLogs}
-                      loading={Boolean(bucket?.loading)}
-                      onRefresh={() => void loadAssignmentLogs(ws.assignmentId)}
-                      liveActivity={bucket?.liveActivity ?? (ws.isActive ? effectiveLiveActivity : null)}
-                      canSendMessage={wsCanSend}
-                      cannotSendReason={bucket?.cannotSendReason ?? cannotSendReason}
-                      showComposer={wsCanSend || Boolean(ws.isActive && job?.orcaDispatchId)}
-                      draftText={draftText}
-                      onDraftChange={setDraftText}
-                      sending={sending}
-                      onSend={() => void handleSend()}
-                      onSendWithQuotes={(p) => handleSend(p)}
-                      fallbackEmptySummary={ws.isActive ? (job?.resultSummary ?? null) : null}
-                      compact
-                      embedded
-                      hideHeaderContext
-                      variant="drawer"
-                      sendShortcut={sendShortcut}
-                      pendingQuotes={pendingQuotes}
-                      onPendingQuotesChange={setPendingQuotes}
-                      skills={skills}
-                      projectEngine={project?.engineType ?? null}
-                      onRunCapabilityResult={(result) =>
-                        openPane({
-                          kind: "capability_run",
-                          payload: { result },
-                        })
-                      }
+                      session={{
+                        projectId,
+                        taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
+                        roleLabel: ws.roleLabel,
+                        jobStatus: ws.status,
+                        entries: wsEntries,
+                        rawLogs: wsLogs,
+                        loading: Boolean(bucket?.loading),
+                        onRefresh: () => void loadAssignmentLogs(ws.assignmentId),
+                        liveActivity: bucket?.liveActivity ?? (ws.isActive ? effectiveLiveActivity : null),
+                      }}
+                      composer={{
+                        canSendMessage: wsCanSend,
+                        cannotSendReason: bucket?.cannotSendReason ?? cannotSendReason,
+                        sendMode: wsSendMode,
+                        showComposer: wsCanSend || Boolean(ws.isActive && job?.orcaDispatchId),
+                        draftText,
+                        onDraftChange: setDraftText,
+                        sending,
+                        onSend: () => void sendMessage(),
+                        onSendWithQuotes: (p) => sendMessage(p),
+                        sendShortcut,
+                        pendingQuotes,
+                        onPendingQuotesChange: setPendingQuotes,
+                        skills,
+                        projectEngine: project?.engineType ?? null,
+                        onRunCapabilityResult: (result) =>
+                          openPane({
+                            kind: "capability_run",
+                            payload: { result },
+                          }),
+                      }}
+                      slots={{
+                        fallbackEmptySummary: ws.isActive ? (job?.resultSummary ?? null) : null,
+                      }}
+                      ui={{
+                        compact: true,
+                        embedded: true,
+                        hideHeaderContext: true,
+                        variant: "drawer",
+                      }}
                     />
                   </div>
                 )}
@@ -703,42 +655,49 @@ export function WorkerSessionRightDockPane({
       ) : (
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
           <WorkerLiveChatPanel
-            projectId={projectId}
-            taskTitle={job?.taskTitle ?? ticket?.title ?? jobId}
-            roleLabel={job?.roleLabel ?? "Worker"}
-            jobStatus={job?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found")}
-            entries={streamEntries}
-            rawLogs={logs}
-            loading={loadingLogs}
-            onRefresh={() => void loadLogs()}
-            liveActivity={effectiveLiveActivity}
-            canSendMessage={effectiveCanSend}
-            cannotSendReason={cannotSendReason}
-            showComposer={effectiveCanSend || Boolean(job?.orcaDispatchId)}
-            draftText={draftText}
-            onDraftChange={setDraftText}
-            sending={sending}
-            onSend={() => void handleSend()}
-            onSendWithQuotes={(p) => handleSend(p)}
-            fallbackEmptySummary={job?.resultSummary ?? null}
-            jobErrorBanner={
-              job?.status === "failed" ? (job.lastError ?? null) : null
-            }
-            compact
-            embedded
-            hideHeaderContext
-            variant="drawer"
-            sendShortcut={sendShortcut}
-            pendingQuotes={pendingQuotes}
-            onPendingQuotesChange={setPendingQuotes}
-            skills={skills}
-            projectEngine={project?.engineType ?? null}
-            onRunCapabilityResult={(result) =>
-              openPane({
-                kind: "capability_run",
-                payload: { result },
-              })
-            }
+            session={{
+              projectId,
+              taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
+              roleLabel: job?.roleLabel ?? "Worker",
+              jobStatus: job?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found"),
+              entries: streamEntries,
+              rawLogs: logs,
+              loading: loadingLogs,
+              onRefresh: () => void loadLogs(),
+              liveActivity: effectiveLiveActivity,
+              jobErrorBanner:
+                job?.status === "failed" ? (job.lastError ?? null) : null,
+            }}
+            composer={{
+              canSendMessage: effectiveCanSend,
+              cannotSendReason,
+              sendMode: effectiveSendMode,
+              showComposer: effectiveCanSend || Boolean(job?.orcaDispatchId),
+              draftText,
+              onDraftChange: setDraftText,
+              sending,
+              onSend: () => void sendMessage(),
+              onSendWithQuotes: (p) => sendMessage(p),
+              sendShortcut,
+              pendingQuotes,
+              onPendingQuotesChange: setPendingQuotes,
+              skills,
+              projectEngine: project?.engineType ?? null,
+              onRunCapabilityResult: (result) =>
+                openPane({
+                  kind: "capability_run",
+                  payload: { result },
+                }),
+            }}
+            slots={{
+              fallbackEmptySummary: job?.resultSummary ?? null,
+            }}
+            ui={{
+              compact: true,
+              embedded: true,
+              hideHeaderContext: true,
+              variant: "drawer",
+            }}
           />
         </div>
       )}

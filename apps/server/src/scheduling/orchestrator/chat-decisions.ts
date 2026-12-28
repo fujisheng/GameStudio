@@ -754,7 +754,7 @@ export async function resolveDecision(
         "请按保留双方功能的原则自动解决当前合并冲突，校验通过后提交并重新申请合入主干。";
       const triggerId = `steer-${crypto.randomUUID().slice(0, 8)}`;
       host.deps.db.transaction(() => {
-        host.engine.reopenMergeBlockedTicket(ticketId, triggerId, guidanceText, {
+        host.engine.reopenTicketWithHumanInput(ticketId, triggerId, guidanceText, {
           forceEscalateModel: true,
           priorityHuman: true,
         });

@@ -37,9 +37,30 @@ const TERMINAL_WORKER_JOB_STATUSES = new Set([
   "blocked",
 ]);
 
+const REOPENABLE_WORKER_STATUSES = new Set([
+  ...TERMINAL_WORKER_JOB_STATUSES,
+  "merge_blocked",
+]);
+
+const READONLY_WORKER_STATUSES = new Set([
+  "merging",
+  "ready_to_merge",
+  "not_found",
+]);
+
 export function isTerminalWorkerJobStatus(status?: string | null): boolean {
   if (!status) return false;
   return TERMINAL_WORKER_JOB_STATUSES.has(status.trim().toLowerCase());
+}
+
+export function isReopenableWorkerStatus(status?: string | null): boolean {
+  if (!status) return false;
+  return REOPENABLE_WORKER_STATUSES.has(status.trim().toLowerCase());
+}
+
+export function isReadonlyWorkerStatus(status?: string | null): boolean {
+  if (!status) return false;
+  return READONLY_WORKER_STATUSES.has(status.trim().toLowerCase());
 }
 
 export type ProcessRunPresentation =

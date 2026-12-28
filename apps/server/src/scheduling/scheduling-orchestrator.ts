@@ -356,6 +356,16 @@ export class SchedulingOrchestrator {
           worktreePath: string | null;
           branchName: string | null;
         };
+        const currentTicket = this.engine.getTicket(p.ticketId);
+        if (
+          currentTicket &&
+          currentTicket.archivedAt === null &&
+          currentTicket.endedAt === null &&
+          currentTicket.status !== "merged" &&
+          currentTicket.status !== "stopped"
+        ) {
+          return;
+        }
         const projectRoot = this.resolveProjectRoot(p.projectId);
         if (projectRoot) {
           await this.worktrees.removeWorktree({
@@ -928,7 +938,7 @@ export class SchedulingOrchestrator {
   getWorkerLiveActivity(ticketId: string): WorkerLiveActivity | null {
     return workerRunner.getWorkerLiveActivity(this, ticketId);
   }
-  getWorkerSendCapability(ticket: SchedulingTicket | null) {
+  getWorkerSendCapability(ticket: SchedulingTicket | null): workerRunner.WorkerSendCapability {
     return workerRunner.getWorkerSendCapability(this, ticket);
   }
   getWorkerSessionSummaries(ticketId: string): WorkerSessionSummary[] {

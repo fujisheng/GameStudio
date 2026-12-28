@@ -301,43 +301,58 @@ export function getWorkerLiveActivity(
   return host.state.activityTracker.get(ticketId);
 }
 
-export function getWorkerSendCapability(
-  host: OrchestratorHost,
-  ticket: SchedulingTicket | null): {
+export type WorkerSendMode = "live" | "reopen_session" | "readonly";
+
+export interface WorkerSendCapability {
   canSendMessage: boolean;
   cannotSendReason: string | null;
-} {
+  sendMode: WorkerSendMode;
+}
+
+export function getWorkerSendCapability(
+  host: OrchestratorHost,
+  ticket: SchedulingTicket | null,
+): WorkerSendCapability {
   if (!ticket) {
     return {
       canSendMessage: false,
       cannotSendReason: "未找到对应的 Worker 工单",
+      sendMode: "readonly",
     };
   }
   if (ticket.archivedAt != null) {
     return {
       canSendMessage: false,
       cannotSendReason: "该任务已归档，恢复后可重新启动会话",
+      sendMode: "readonly",
     };
   }
-  if (ticket.status === "merged") {
+  if (ticket.status === "merging" || ticket.status === "ready_to_merge") {
     return {
       canSendMessage: false,
-      cannotSendReason: "该 Worker 已完成交付并合入主干，当前为只读对话回看",
+      cannotSendReason: "该 Worker 正在合入主干，合并完成后可继续发送消息迭代",
+      sendMode: "readonly",
     };
   }
-  if (ticket.status === "stopped") {
+  if (
+    ticket.status === "merged" ||
+    ticket.status === "stopped" ||
+    ticket.status === "failed" ||
+    ticket.status === "blocked" ||
+    ticket.status === "merge_blocked" ||
+    ticket.endedAt != null
+  ) {
     return {
-      canSendMessage: false,
-      cannotSendReason: "该 Worker 会话已停止，如需继续微调请先续跑或重派",
+      canSendMessage: true,
+      cannotSendReason: null,
+      sendMode: "reopen_session",
     };
   }
-  if (ticket.status === "failed" || ticket.status === "blocked") {
-    return {
-      canSendMessage: false,
-      cannotSendReason: "该 Worker 已受阻退出，请先点击增量续跑后继续发送会话",
-    };
-  }
-  return { canSendMessage: true, cannotSendReason: null };
+  return {
+    canSendMessage: true,
+    cannotSendReason: null,
+    sendMode: "live",
+  };
 }
 
 export function getWorkerSessionSummaries(
@@ -348,6 +363,7 @@ export function getWorkerSessionSummaries(
   const assignments = host.engine.listAssignments(ticketId);
   const liveActivity = host.state.activityTracker.get(ticketId);
   const sendCap = host.getWorkerSendCapability(ticket);
+  const latestAttemptNo = assignments.reduce((m, a) => Math.max(m, a.attemptNo), 0);
   const isTicketActive =
     ticket.archivedAt == null &&
     ticket.endedAt == null &&
@@ -367,6 +383,12 @@ export function getWorkerSessionSummaries(
         (ticket.activeAssignmentId === asg.id ||
           asg.status === "running" ||
           asg.status === "pending");
+      const canSendForAssignment =
+        sendCap.canSendMessage &&
+        (isCurrentActive ||
+          (sendCap.sendMode === "reopen_session" &&
+            (ticket.activeAssignmentId === asg.id ||
+              asg.attemptNo === latestAttemptNo)));
       return {
         assignmentId: asg.id,
         ticketId: ticket.id,
@@ -382,7 +404,7 @@ export function getWorkerSessionSummaries(
         status: asg.status,
         ticketStatus: ticket.status,
         isActive: isCurrentActive,
-        canSendMessage: isCurrentActive && sendCap.canSendMessage,
+        canSendMessage: canSendForAssignment,
         liveActivity: isCurrentActive ? liveActivity : null,
         worktreeMode: ticket.worktreePath
           ? `path:${ticket.worktreePath}`
@@ -514,10 +536,32 @@ export async function sendWorkerDirectMessage(
       resolvedAttachments.map((a) => a.id),
     );
   }
+  const attachmentSummary = formatDispatchAttachmentSummary(resolvedAttachments);
+  const composedText = composeWorkerDirectMessageWithQuotes(
+    cleanMessage,
+    validQuotes,
+  );
+  const deliveredText = composedText || attachmentSummary;
+  const priorActiveAssignmentId = existing.activeAssignmentId;
+  const priorSessionId = priorActiveAssignmentId
+    ? host.engine.getAssignment(priorActiveAssignmentId)?.driverSessionId ?? null
+    : null;
+  const updated = host.engine.deliverHumanReply(
+    ticketId,
+    triggerId,
+    deliveredText,
+  );
+  const didReopen =
+    sendCap.sendMode === "reopen_session" ||
+    existing.status === "merge_blocked" ||
+    existing.endedAt != null ||
+    (updated.activeAssignmentId !== null &&
+      updated.activeAssignmentId !== priorActiveAssignmentId);
+
   const entry = host.workerStreams.recordUserMessage({
     projectId,
     ticketId,
-    assignmentId: existing.activeAssignmentId,
+    assignmentId: updated.activeAssignmentId,
     subject: "human_reply",
     body: cleanMessage,
     triggerId,
@@ -528,24 +572,19 @@ export async function sendWorkerDirectMessage(
       : {}),
   });
 
-  const attachmentSummary = formatDispatchAttachmentSummary(resolvedAttachments);
-  const composedText = composeWorkerDirectMessageWithQuotes(
-    cleanMessage,
-    validQuotes,
-  );
-  const deliveredText = composedText || attachmentSummary;
-  const wasMergeBlocked = existing.status === "merge_blocked";
-  const updated = host.engine.deliverHumanReply(
-    ticketId,
-    triggerId,
-    deliveredText,
-  );
-
-  if (wasMergeBlocked) {
-    cleanupTicketRuntimeState(host, ticketId, { reason: "reopen", projectId, clearStreamSeqCounter: false });
+  if (didReopen) {
+    cleanupTicketRuntimeState(host, ticketId, {
+      reason: "reopen",
+      projectId,
+      sessionId: priorSessionId,
+      clearStreamSeqCounter: false,
+    });
     supersedePendingDecisionCards(host.deps.db, projectId, {
       ticketId,
-      reason: "制作人已在子会话发送冲突解决指令，工单已重新唤醒",
+      reason:
+        existing.status === "merge_blocked"
+          ? "制作人已在子会话发送冲突解决指令，工单已重新唤醒"
+          : "制作人已在子会话发送续聊指令，工单已重新唤醒",
     });
     reconcileGlobalDecisionCards(host.deps.db);
     host.syncProjectThreadState(projectId);
@@ -553,7 +592,7 @@ export async function sendWorkerDirectMessage(
     host.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
   }
 
-  if (!wasMergeBlocked && interrupt && existing.activeAssignmentId) {
+  if (!didReopen && interrupt && existing.activeAssignmentId) {
     const asg = host.engine.getAssignment(existing.activeAssignmentId);
     if (asg?.driverSessionId) {
       host.state.interruptedForSteerTickets.add(ticketId);
@@ -609,6 +648,7 @@ export async function handleLaunchAssignmentEffect(
   isCrossCliHandoff?: boolean;
   handoffInteractionId?: string | null;
   recovery?: boolean;
+  reopenFromStatus?: TicketStatus | null;
 }): Promise<void> {
   if (host.state.closed) {
     throw new EffectShutdownAbortError("Server shutting down");
@@ -1004,6 +1044,15 @@ export async function handleLaunchAssignmentEffect(
         ? formatSprintContractPromptSection(refreshedTicket.sprintContract)
         : "";
       const tastePromptBlock = host.harness.buildTastePromptBlock(projectRoot);
+      const isPostCompletionFollowUp = payload.reopenFromStatus === "merged";
+      const postCompletionFollowUpSection = isPostCompletionFollowUp
+        ? [
+            "",
+            "## 合入后续聊迭代上下文（基于最新主干增量开发）",
+            `- 前置改动**已合入**目标主干分支 \`${refreshedTicket.targetBranch || "main"}\`（当前工作区已基于最新 HEAD${refreshedTicket.baseGitRef ? ` \`${refreshedTicket.baseGitRef.slice(0, 10)}\`` : ""} 检出）。`,
+            "- 执行要求：请不要回滚或推翻此前已合入的改动；先核对当前最新代码状态，严格围绕下方制作人最新追问做增量迭代并完成自测与 `git commit`，完成后重新调用 `worker_request_merge`（隔离分支）或 `worker_report(state='ready', ...)` 提交合入。",
+          ].join("\n")
+        : "";
       const mergeResumeSection =
         refreshedTicket.retainedReason === "merge_conflict_user_resume"
           ? (() => {
@@ -1055,13 +1104,15 @@ export async function handleLaunchAssignmentEffect(
           toProviderId: refreshedTicket.providerId,
           toModelId: refreshedTicket.modelId,
           reason:
-            refreshedTicket.retainedReason === "quota_failover"
-              ? "前任模型达到订阅上限，由同款/达标备选模型无损接力"
-              : refreshedTicket.retainedReason === "stage_delegate"
-                ? "前一阶段专家完成并主动交棒给当前执行器"
-                : refreshedTicket.retainedReason === "manual_handoff"
-                  ? "制作人手动指定当前执行器接棒"
-                  : "工单重排恢复执行",
+            isPostCompletionFollowUp
+              ? "前置改动已合入主干，制作人在会话中发起增量续聊迭代"
+              : refreshedTicket.retainedReason === "quota_failover"
+                ? "前任模型达到订阅上限，由同款/达标备选模型无损接力"
+                : refreshedTicket.retainedReason === "stage_delegate"
+                  ? "前一阶段专家完成并主动交棒给当前执行器"
+                  : refreshedTicket.retainedReason === "manual_handoff"
+                    ? "制作人手动指定当前执行器接棒"
+                    : "工单重排恢复执行",
           worktreeCwd: workerCwd,
           outputLanguage: settings.outputLanguage,
         });
@@ -1122,6 +1173,7 @@ export async function handleLaunchAssignmentEffect(
         ...(imageGenContractSection ? ["", imageGenContractSection] : []),
         ...(videoGenContractSection ? ["", videoGenContractSection] : []),
         ...(tastePromptBlock ? ["", tastePromptBlock] : []),
+        ...(postCompletionFollowUpSection ? [postCompletionFollowUpSection] : []),
         ...(mergeResumeSection ? [mergeResumeSection] : []),
         "",
         buildOutputLanguageDirective(settings.outputLanguage, "worker"),
@@ -1205,12 +1257,17 @@ export async function handleLaunchAssignmentEffect(
     );
     const isHostRestartResume = Boolean(payload.recovery && !isNetworkResume);
     const resumeLines = [
-      isNetworkResume
-        ? "此前运行因网络或进程中断暂停，现已恢复。请接着之前的进度继续完成本工单，完成后请调用收尾 MCP 工具汇报。"
-        : isHostRestartResume
-          ? `服务因升级或重启短暂中断，现已恢复执行（工单 [${refreshedTicket.id}]「${refreshedTicket.title}」第 ${assignment.attemptNo} 次尝试）。请先核对当前工作区已有进度，接着中断前的工作继续完成本工单，切勿重头重做；全部完成后请调用收尾 MCP 工具汇报。`
-          : `工单 [${refreshedTicket.id}]（「${refreshedTicket.title}」）已恢复执行（第 ${assignment.attemptNo} 次尝试）。请先检查当前工作区已有变更，结合以下最新输入继续完成本工单。`,
+      isPostCompletionFollowUp
+        ? `工单 [${refreshedTicket.id}]（「${refreshedTicket.title}」）此前已合入主干 \`${refreshedTicket.targetBranch || "main"}\`，现由制作人唤醒继续增量迭代（第 ${assignment.attemptNo} 次尝试）。当前工作区已基于最新 HEAD 检出，请先核对已有合并结果，结合下方最新指令完成增量修改。`
+        : isNetworkResume
+          ? "此前运行因网络或进程中断暂停，现已恢复。请接着之前的进度继续完成本工单，完成后请调用收尾 MCP 工具汇报。"
+          : isHostRestartResume
+            ? `服务因升级或重启短暂中断，现已恢复执行（工单 [${refreshedTicket.id}]「${refreshedTicket.title}」第 ${assignment.attemptNo} 次尝试）。请先核对当前工作区已有进度，接着中断前的工作继续完成本工单，切勿重头重做；全部完成后请调用收尾 MCP 工具汇报。`
+            : `工单 [${refreshedTicket.id}]（「${refreshedTicket.title}」）已恢复执行（第 ${assignment.attemptNo} 次尝试）。请先检查当前工作区已有变更，结合以下最新输入继续完成本工单。`,
     ];
+    if (postCompletionFollowUpSection) {
+      resumeLines.push(postCompletionFollowUpSection);
+    }
     if (mergeResumeSection) {
       resumeLines.push(mergeResumeSection);
     }
@@ -1319,12 +1376,25 @@ export async function handleLaunchAssignmentEffect(
           pendingInputs.map((i) => i.triggerId),
           "delivered",
         );
+        const resumeAttempted = Boolean(priorSessionId);
+        const sessionModeLabel = resumeAttempted
+          ? meta?.resumed
+            ? `已热恢复原会话（loadSession 命中: ${priorSessionId}）`
+            : `loadSession 回退新建会话（原会话 ${priorSessionId} 不可恢复，已注入高保真交接上下文）`
+          : meta?.resumed
+            ? "已热恢复原会话"
+            : "已启动会话";
+        const loadSessionTag = resumeAttempted
+          ? meta?.resumed
+            ? "hit"
+            : "fallback"
+          : "fresh";
         host.workerStreams.recordSystemEvent({
           projectId: refreshedTicket.projectId,
           ticketId: ticket.id,
           assignmentId: assignment.id,
           subject: "session_started",
-          body: `Worker #${assignment.attemptNo} (${refreshedTicket.providerId}${refreshedTicket.modelId ? ` · ${refreshedTicket.modelId}` : ""}) ${meta?.resumed ? "已热恢复原会话" : "已启动会话"}`,
+          body: `Worker #${assignment.attemptNo} (${refreshedTicket.providerId}${refreshedTicket.modelId ? ` · ${refreshedTicket.modelId}` : ""}) ${sessionModeLabel}`,
         });
         recordExecutionEvent(host.deps.db, {
           projectId: refreshedTicket.projectId,
@@ -1339,7 +1409,7 @@ export async function handleLaunchAssignmentEffect(
           effectiveModelLabel: refreshedTicket.modelId || "默认模型",
           modelTier: refreshedTicket.modelTier ?? "t2",
           title: `启动 ${refreshedTicket.roleLabel}：${refreshedTicket.title}`,
-          detailMd: `会话 ${sid} @ ${workerCwd}`,
+          detailMd: `会话 ${sid} @ ${workerCwd} (loadSession=${loadSessionTag})`,
           status: "running",
         });
         host.projectTicketState(ticket.id);

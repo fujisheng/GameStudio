@@ -433,7 +433,8 @@ describe("Worker Live Conversation Stream & Direct Messaging (TDD)", () => {
       { timeout: 5000 },
     );
 
-    // Stop worker -> sending another message returns 409 WORKER_SESSION_ENDED cleanly
+    // Stop worker -> history stays readable AND stopped session can be woken (canSendMessage=true);
+    // once archived, sending another message returns 409 WORKER_SESSION_ENDED cleanly.
     await fetch(
       `${httpBase}/api/projects/${projectId}/dispatch/workers/${workerTicketId}/stop`,
       {
@@ -442,15 +443,6 @@ describe("Worker Live Conversation Stream & Direct Messaging (TDD)", () => {
         body: JSON.stringify({}),
       },
     );
-    const endedRes = await fetch(
-      `${httpBase}/api/projects/${projectId}/dispatch/workers/${workerTicketId}/messages`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ message: "再改一下" }),
-      },
-    );
-    expect(endedRes.status).toBe(409);
 
     // Persisted conversation history remains readable from SQLite even after clearing in-memory buffers
     server.schedulingOrchestrator.workerStreams.clearInMemory(workerTicketId);
@@ -463,7 +455,7 @@ describe("Worker Live Conversation Stream & Direct Messaging (TDD)", () => {
       canSendMessage: boolean;
       entries: Array<{ body: string }>;
     };
-    expect(persistedJson.canSendMessage).toBe(false);
+    expect(persistedJson.canSendMessage).toBe(true);
     expect(
       persistedJson.entries.some((e) =>
         e.body.includes("把卡片阴影再柔化一点，圆角改成 16px"),
@@ -474,6 +466,31 @@ describe("Worker Live Conversation Stream & Direct Messaging (TDD)", () => {
         e.body.includes("已将阴影柔化并将圆角调整为 16px"),
       ),
     ).toBe(true);
+
+    // Archive worker -> strictly readonly (409 WORKER_SESSION_ENDED and canSendMessage=false)
+    await server.schedulingOrchestrator.archiveOrDeleteWorkerJob(
+      projectId,
+      workerTicketId,
+      { mode: "archive" },
+    );
+    const endedRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${workerTicketId}/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ message: "再改一下" }),
+      },
+    );
+    expect(endedRes.status).toBe(409);
+    const archivedLogsRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${workerTicketId}/logs`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(archivedLogsRes.status).toBe(200);
+    const archivedLogsJson = (await archivedLogsRes.json()) as {
+      canSendMessage: boolean;
+    };
+    expect(archivedLogsJson.canSendMessage).toBe(false);
   });
 
   it("supports interrupt=true mid-turn steer cleanly without triggering silent-exit failure", async () => {
