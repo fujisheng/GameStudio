@@ -1,12 +1,15 @@
+import fs from "node:fs";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { DiscussionModeSchema } from "@gamestudio/protocol";
 import {
   BlueprintDocKeySchema,
   BlueprintStageSchema,
   PlannedTaskItemSchema,
-  type ActiveExecutionRunTarget,
 } from "../../services/blueprint-service.js";
+import { ServiceError } from "../../services/json-helpers.js";
 import {
+  assertProjectVisible,
   assertUserPermission,
   requireUserSession,
   validateInput,
@@ -49,18 +52,38 @@ const ReviseMidFlightBodySchema = z.object({
   notifyActiveRuns: z.enum(["none", "queue", "interrupt"]).optional(),
 });
 
+const UpdateBlueprintChatBodySchema = z.object({
+  mode: DiscussionModeSchema.optional(),
+  capabilityIds: z.array(z.string().min(1)).optional(),
+  preferredAgentId: z.string().min(1).nullable().optional(),
+  runnerId: z.string().min(1).nullable().optional(),
+});
+
+const SendBlueprintChatMessageBodySchema = z
+  .object({
+    bodyMd: z.string().default(""),
+    attachmentIds: z.array(z.string().min(1)).default([]),
+    capabilityIds: z.array(z.string().min(1)).optional(),
+    preferredAgentId: z.string().min(1).nullable().optional(),
+    mode: DiscussionModeSchema.optional(),
+    runnerId: z.string().min(1).nullable().optional(),
+  })
+  .refine(
+    (data) => data.bodyMd.trim().length > 0 || data.attachmentIds.length > 0,
+    {
+      message: "Message bodyMd or attachmentIds is required",
+      path: ["bodyMd"],
+    },
+  );
+
 function cancelSupersededBlueprintTurn(
   ctx: AppContext,
   projectId: string,
   userId: string,
 ): void {
-  const bp = ctx.blueprintService.getOrCreateBlueprint(projectId, userId);
-  if (!bp.discussionId) {
-    return;
-  }
-  const disc = ctx.discussionService.getDiscussionById(bp.discussionId);
-  if (disc?.activeRunId) {
-    ctx.wsHub.cancelDiscussionRun(disc.id, disc.activeRunId);
+  const active = ctx.blueprintService.getActiveChatRun(projectId, userId);
+  if (active.activeRunId) {
+    ctx.wsHub.cancelDiscussionRun(active.sessionId, active.activeRunId);
   }
 }
 
@@ -107,12 +130,188 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "view", id);
-      const blueprint = ctx.blueprintService.getOrCreateBlueprint(
+      return ctx.blueprintService.getBlueprintChat(id, req.authUser!.id);
+    },
+  );
+
+  app.get(
+    "/api/projects/:id/blueprint/chat",
+    { preHandler: userGuard },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "view", id);
+      return ctx.blueprintService.getBlueprintChat(id, req.authUser!.id);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:id/blueprint/chat",
+    { preHandler: userGuard },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "discuss", id);
+      const body = validateInput(
+        UpdateBlueprintChatBodySchema,
+        req.body ?? {},
+        "INVALID_BLUEPRINT_CHAT_PATCH",
+      );
+      const result = ctx.blueprintService.updateBlueprintChat(
+        id,
+        body,
+        req.authUser!.id,
+      );
+      ctx.wsHub.broadcastToWeb(id, {
+        type: "discussion.updated",
+        discussionId: result.chat.sessionId,
+        projectId: id,
+        status: result.chat.status,
+        activeRunId: result.chat.activeRunId,
+        ts: Date.now(),
+      });
+      return result;
+    },
+  );
+
+  app.post(
+    "/api/projects/:id/blueprint/chat/messages",
+    { preHandler: userGuard },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "discuss", id);
+      const body = validateInput(
+        SendBlueprintChatMessageBodySchema,
+        req.body ?? {},
+        "INVALID_BLUEPRINT_CHAT_MESSAGE",
+      );
+      const prepared = ctx.blueprintService.sendBlueprintChatMessage({
+        projectId: id,
+        user: req.authUser!,
+        bodyMd: body.bodyMd,
+        attachmentIds: body.attachmentIds,
+        capabilityIds: body.capabilityIds,
+        preferredAgentId: body.preferredAgentId,
+        mode: body.mode,
+        runnerId: body.runnerId,
+        isRunnerOnline: (rid) => ctx.wsHub.isRunnerConnected(rid),
+      });
+
+      let dispatched = false;
+      let warning = prepared.warning;
+      if (prepared.runnerId && prepared.runStart && prepared.agentId) {
+        dispatched = ctx.wsHub.startDiscussionRun({
+          discussionId: prepared.sessionId,
+          projectId: id,
+          runnerId: prepared.runnerId,
+          agentId: prepared.agentId,
+          startMessage: prepared.runStart,
+        });
+        if (!dispatched) {
+          warning = `Runner '${prepared.runnerId}' 当前连接异常，未成功发送给 CLI`;
+        }
+      }
+
+      const refreshed = ctx.blueprintService.getBlueprintChat(
         id,
         req.authUser!.id,
       );
-      return { blueprint };
+      return {
+        blueprint: refreshed.blueprint,
+        chat: refreshed.chat,
+        humanMessage: prepared.humanMessage,
+        dispatched,
+        runId: dispatched ? (prepared.runStart?.runId ?? null) : null,
+        warning,
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:id/blueprint/chat/cancel",
+    { preHandler: userGuard },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "discuss", id);
+      const active = ctx.blueprintService.getActiveChatRun(
+        id,
+        req.authUser!.id,
+      );
+      if (active.activeRunId) {
+        ctx.wsHub.cancelDiscussionRun(active.sessionId, active.activeRunId);
+      }
+      if (active.blueprint.pendingAiAction) {
+        ctx.blueprintService.updateBlueprint(id, { pendingAiAction: null });
+      }
+      const refreshed = ctx.blueprintService.getBlueprintChat(
+        id,
+        req.authUser!.id,
+      );
+      return {
+        ok: true,
+        blueprint: refreshed.blueprint,
+        chat: refreshed.chat,
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:id/blueprint/chat/attachments",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "discuss", id);
+      const filePart = await req.file();
+      if (!filePart) {
+        throw new ServiceError(
+          "Attachment multipart file is required",
+          400,
+          "MISSING_UPLOAD_FILE",
+        );
+      }
+      const attachment = await ctx.blueprintService.saveBlueprintAttachmentStream(
+        id,
+        req.authUser!.id,
+        filePart.filename || "attachment",
+        filePart.mimetype || "application/octet-stream",
+        filePart.file,
+      );
+      return reply.status(201).send({ attachment });
+    },
+  );
+
+  app.get(
+    "/api/projects/:id/blueprint/chat/attachments/:attachmentId",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { id, attachmentId } = req.params as {
+        id: string;
+        attachmentId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, id);
+      assertUserPermission(ctx, req.authUser!, "view", id);
+      const resolved = ctx.blueprintService.getBlueprintAttachmentFile(
+        id,
+        attachmentId,
+        req.authUser!.id,
+      );
+      const safeAsciiName = resolved.attachment.name.replace(
+        /[^\x20-\x7e]|["\\]/g,
+        "_",
+      );
+      const encodedName = encodeURIComponent(resolved.attachment.name);
+      reply.header("Content-Type", resolved.attachment.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header(
+        "Content-Disposition",
+        `${resolved.attachment.isImage ? "inline" : "attachment"}; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
+      );
+      return reply.send(fs.createReadStream(resolved.absPath));
     },
   );
 
@@ -121,6 +320,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "discuss", id);
       const body = validateInput(
         UpdateBlueprintBodySchema,
@@ -147,6 +347,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "discuss", id);
       const body = validateInput(
         ResearchConceptBodySchema,
@@ -177,6 +378,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "discuss", id);
       const body = validateInput(
         GenerateSpecsBodySchema,
@@ -208,6 +410,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "discuss", id);
       const body = validateInput(
         GenerateTasksBodySchema,
@@ -238,6 +441,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req, reply) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "task_manage", id);
       cancelSupersededBlueprintTurn(ctx, id, req.authUser!.id);
 
@@ -276,6 +480,7 @@ export async function registerBlueprintRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { id } = req.params as { id: string };
+      assertProjectVisible(ctx, req.authUser!, id);
       assertUserPermission(ctx, req.authUser!, "discuss", id);
       const body = validateInput(
         ReviseMidFlightBodySchema,
@@ -291,26 +496,8 @@ export async function registerBlueprintRoutes(
           req.authUser,
           ctx.producerMemberId,
         ),
-        getActiveProjectRuns: (projectId): ActiveExecutionRunTarget[] => {
-          const rows = ctx.db
-            .prepare(
-              `SELECT tr.id AS run_id, tr.task_id AS task_id, tr.runner_id AS runner_id
-               FROM task_runs tr
-               WHERE tr.project_id = ?
-                 AND tr.run_kind = 'execution'
-                 AND tr.status IN ('starting', 'running', 'waiting_input')`,
-            )
-            .all(projectId) as Array<{
-            run_id: string;
-            task_id: string;
-            runner_id: string;
-          }>;
-          return rows.map((r) => ({
-            runId: r.run_id,
-            taskId: r.task_id,
-            runnerId: r.runner_id,
-          }));
-        },
+        getActiveProjectRuns: (projectId) =>
+          ctx.blueprintService.getActiveExecutionRuns(projectId),
         notifyActiveRun: (target, mode, noteMd) => {
           const conv = ctx.conversationService.getOrCreateConversation(
             id,

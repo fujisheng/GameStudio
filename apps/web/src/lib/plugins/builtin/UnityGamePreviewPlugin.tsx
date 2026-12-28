@@ -8,7 +8,11 @@ import {
 import { StudioIcon } from "../../../components/icons";
 import { PreviewDeviceOverlay } from "../../../components/PreviewDeviceOverlay";
 import { Button } from "../../../components/ui/Button";
-import { api, unityPreviewSandboxUrl } from "../../api";
+import {
+  api,
+  resolvePluginSandboxPreviewUrl,
+  unityPreviewSandboxUrl,
+} from "../../api";
 import { useOptionalStudio } from "../../store";
 import { useOptionalWorkspaceV3 } from "../../v3/workspace-context";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
@@ -77,6 +81,12 @@ export function UnityGamePreviewStage({
   const [bindPathInput, setBindPathInput] = useState("");
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [webglStarted, setWebglStarted] = useState(false);
+  const [resolvedSandboxUrl, setResolvedSandboxUrl] = useState<string | null>(
+    null,
+  );
+  const [externalSandboxUrl, setExternalSandboxUrl] = useState<string | null>(
+    null,
+  );
   const [localNonce, setLocalNonce] = useState(0);
   const [telemetry, setTelemetry] = useState<UnityTelemetryState | null>(null);
   const explicitDefaultMode = readExplicitUnityPreviewMode(pluginRecord);
@@ -106,6 +116,8 @@ export function UnityGamePreviewStage({
       prevInitialModeRef.current = initialMode;
       setModeTouched(Boolean(initialMode));
       setWebglStarted(false);
+      setResolvedSandboxUrl(null);
+      setExternalSandboxUrl(null);
       setLiveMode(initialMode === "packaged" ? "packaged" : "editor_play");
       setPreviewMode(
         initialMode === "webgl"
@@ -136,10 +148,7 @@ export function UnityGamePreviewStage({
   }, [project.id, pluginRecord, explicitDefaultMode, modeTouched, initialMode]);
 
   const effectiveNonce = reloadNonce + localNonce;
-  const sandboxUrl = unityPreviewSandboxUrl(
-    project.id,
-    effectiveNonce > 0 ? effectiveNonce : undefined,
-  );
+  const fallbackNonce = effectiveNonce > 0 ? effectiveNonce : undefined;
 
   const loadStatus = useCallback(async () => {
     setLoadingStatus(true);
@@ -185,10 +194,10 @@ export function UnityGamePreviewStage({
       const canWebgl = Boolean(status.pluginEnabled && status.build?.available);
       onCanPreviewChange?.(
         canWebgl,
-        canWebgl ? unityPreviewSandboxUrl(project.id) : null,
+        canWebgl ? (externalSandboxUrl ?? unityPreviewSandboxUrl(project.id)) : null,
       );
     }
-  }, [previewMode, status, project.id, onCanPreviewChange]);
+  }, [previewMode, status, project.id, externalSandboxUrl, onCanPreviewChange]);
 
   useEffect(() => {
     setIframeLoaded(false);
@@ -197,6 +206,66 @@ export function UnityGamePreviewStage({
   }, [loadStatus, reloadNonce]);
 
   const webglAvailable = previewMode === "webgl" && Boolean(status?.build?.available);
+
+  useEffect(() => {
+    if (!webglAvailable || !webglStarted) {
+      setResolvedSandboxUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setResolvedSandboxUrl(null);
+    const fallbackUrl = unityPreviewSandboxUrl(project.id, fallbackNonce);
+    const fallbackBase = unityPreviewSandboxUrl(project.id);
+
+    const acquireToken = async () => {
+      let nextUrl = fallbackUrl;
+      let nextBase = fallbackBase;
+      try {
+        if (typeof api.requestPluginSandboxToken === "function") {
+          const res = await api.requestPluginSandboxToken(
+            project.id,
+            UNITY_GAME_PREVIEW_PLUGIN_ID,
+          );
+          if (
+            res &&
+            typeof res.unityPreviewUrl === "string" &&
+            res.unityPreviewUrl.trim()
+          ) {
+            nextUrl = resolvePluginSandboxPreviewUrl(
+              res.unityPreviewUrl.trim(),
+              fallbackNonce,
+            );
+            nextBase = resolvePluginSandboxPreviewUrl(
+              res.unityPreviewUrl.trim(),
+            );
+          } else if (res && typeof res.token === "string" && res.token.trim()) {
+            nextUrl = unityPreviewSandboxUrl(
+              project.id,
+              fallbackNonce,
+              res.token.trim(),
+            );
+            nextBase = unityPreviewSandboxUrl(
+              project.id,
+              undefined,
+              res.token.trim(),
+            );
+          }
+        }
+      } catch {
+        nextUrl = fallbackUrl;
+        nextBase = fallbackBase;
+      }
+      if (!cancelled) {
+        setResolvedSandboxUrl(nextUrl);
+        setExternalSandboxUrl(nextBase);
+      }
+    };
+
+    void acquireToken();
+    return () => {
+      cancelled = true;
+    };
+  }, [webglAvailable, webglStarted, project.id, fallbackNonce]);
 
   useEffect(() => {
     if (!webglAvailable) {
@@ -614,23 +683,25 @@ export function UnityGamePreviewStage({
               />
             ) : (
               <>
-                {!iframeLoaded && (
+                {(!resolvedSandboxUrl || !iframeLoaded) && (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-[var(--gs-terminal-muted)]">
                     <StudioIcon name="loader" size="sm" spin />
                     <span>正在加载 WebGL…</span>
                   </div>
                 )}
-                <iframe
-                  ref={iframeRef}
-                  key={`${project.id}:unity:${effectiveNonce}`}
-                  title={`Unity 游戏预览: ${project.name}`}
-                  data-testid="unity-preview-iframe"
-                  src={sandboxUrl}
-                  sandbox="allow-scripts allow-pointer-lock"
-                  allow="fullscreen; pointer-lock"
-                  onLoad={() => setIframeLoaded(true)}
-                  className="block h-full w-full border-0 bg-transparent"
-                />
+                {resolvedSandboxUrl && (
+                  <iframe
+                    ref={iframeRef}
+                    key={`${project.id}:unity:${effectiveNonce}`}
+                    title={`Unity 游戏预览: ${project.name}`}
+                    data-testid="unity-preview-iframe"
+                    src={resolvedSandboxUrl}
+                    sandbox="allow-scripts allow-pointer-lock"
+                    allow="fullscreen; pointer-lock"
+                    onLoad={() => setIframeLoaded(true)}
+                    className="block h-full w-full border-0 bg-transparent"
+                  />
+                )}
                 {webglStageSize &&
                   webglStageSize.width > 0 &&
                   webglStageSize.height > 0 && (

@@ -14,17 +14,16 @@ import { StudioIcon } from "./icons";
 import "../styles/v3/pages.css";
 import "../styles/v3/settings-global-v2.css";
 import type {
-  Discussion,
   DiscussionAttachment,
-  DiscussionMessage,
   TaskType,
 } from "@gamestudio/protocol";
 import {
   ApiError,
   api,
-  discussionAttachmentUrl,
+  blueprintAttachmentUrl,
   projectLivePreviewUrl,
   type ArtifactRecord,
+  type BlueprintChatSession,
   type BlueprintDocKey,
   type BlueprintStage,
   type PlannedTaskItem,
@@ -156,7 +155,6 @@ export function GameCreatorStudioView() {
     projects,
     selectedProjectId,
     setSelectedProjectId,
-    selectedDiscussionId,
     discussionDeltasById,
     discussionVersionById,
     clearDiscussionDeltas,
@@ -189,11 +187,8 @@ export function GameCreatorStudioView() {
   const [specSubTab, setSpecSubTab] = useState<SpecSubTab>("tech");
   const [loadingBlueprint, setLoadingBlueprint] = useState(false);
 
-  const [discussionDetail, setDiscussionDetail] = useState<{
-    discussion: Discussion;
-    messages: DiscussionMessage[];
-    attachments: DiscussionAttachment[];
-  } | null>(null);
+  const [blueprintChat, setBlueprintChat] =
+    useState<BlueprintChatSession | null>(null);
 
   const [hasLiveWebPreview, setHasLiveWebPreview] = useState(false);
   const [projectArtifacts, setProjectArtifacts] = useState<ArtifactRecord[]>([]);
@@ -343,15 +338,21 @@ export function GameCreatorStudioView() {
           lastStageRef.current = bp.stage;
         }
 
-        const discId = bp.discussionId ?? selectedDiscussionId;
-        if (discId) {
-          const detail = await api.getDiscussion(discId);
-          setDiscussionDetail(detail);
-          if (!detail.discussion.activeRunId) {
-            clearDiscussionDeltas(discId);
+        if (bpRes.chat) {
+          setBlueprintChat(bpRes.chat);
+          if (!bpRes.chat.activeRunId) {
+            clearDiscussionDeltas(bpRes.chat.sessionId);
           }
         } else {
-          setDiscussionDetail(null);
+          try {
+            const chatRes = await api.getBlueprintChat(projectId);
+            setBlueprintChat(chatRes.chat);
+            if (!chatRes.chat.activeRunId) {
+              clearDiscussionDeltas(chatRes.chat.sessionId);
+            }
+          } catch {
+            setBlueprintChat(null);
+          }
         }
       } catch (err) {
         setErrorMsg(
@@ -361,18 +362,19 @@ export function GameCreatorStudioView() {
         setLoadingBlueprint(false);
       }
     },
-    [clearDiscussionDeltas, selectedDiscussionId],
+    [clearDiscussionDeltas],
   );
 
-  const activeDiscId = blueprint?.discussionId ?? selectedDiscussionId ?? null;
-  const discVersion = activeDiscId
-    ? (discussionVersionById[activeDiscId] ?? 0)
+  const activeStreamId =
+    blueprintChat?.sessionId ?? blueprint?.discussionId ?? null;
+  const streamVersion = activeStreamId
+    ? (discussionVersionById[activeStreamId] ?? 0)
     : 0;
 
   useEffect(() => {
     if (!activeProject) {
       setBlueprint(null);
-      setDiscussionDetail(null);
+      setBlueprintChat(null);
       return;
     }
     const projectChanged = lastProjectIdRef.current !== activeProject.id;
@@ -381,17 +383,17 @@ export function GameCreatorStudioView() {
     void refreshProjectDag(activeProject.id).catch(() => undefined);
   }, [
     activeProject,
-    discVersion,
+    streamVersion,
     taskDetailsVersion,
     loadStudioState,
     refreshProjectDag,
   ]);
 
   useEffect(() => {
-    if (discVersion > 0 && hasLiveWebPreview) {
+    if (streamVersion > 0 && hasLiveWebPreview) {
       setPreviewNonce((n) => n + 1);
     }
-  }, [discVersion, hasLiveWebPreview]);
+  }, [streamVersion, hasLiveWebPreview]);
 
   if (!activeProject) {
     return (
@@ -420,12 +422,12 @@ export function GameCreatorStudioView() {
     );
   }
 
-  const activeDiscussion = discussionDetail?.discussion ?? null;
-  const liveDeltas = activeDiscussion
-    ? (discussionDeltasById[activeDiscussion.id] ?? [])
+  const activeChat = blueprintChat;
+  const liveDeltas = activeStreamId
+    ? (discussionDeltasById[activeStreamId] ?? [])
     : [];
   const isAiRunning = Boolean(
-    activeDiscussion?.activeRunId || blueprint?.pendingAiAction,
+    activeChat?.activeRunId || blueprint?.pendingAiAction,
   );
   const canDiscuss = can("discuss", activeProject.id);
   const canTaskManage = can("task_manage", activeProject.id);
@@ -449,7 +451,7 @@ export function GameCreatorStudioView() {
     inbox.blockers.filter((b) => b.projectId === activeProject.id).length;
 
   const handleToggleCapsule = async (categories: ReadonlyArray<string>) => {
-    if (!activeDiscussion || !canDiscuss) return;
+    if (!activeChat || !canDiscuss) return;
     const matching = skills.filter(
       (sk) =>
         categories.includes(sk.category ?? "general") &&
@@ -458,13 +460,13 @@ export function GameCreatorStudioView() {
     if (matching.length === 0) return;
     const matchIds = matching.map((s) => s.id);
     const allIncluded = matchIds.every((id) =>
-      activeDiscussion.capabilityIds.includes(id),
+      activeChat.capabilityIds.includes(id),
     );
     const next = allIncluded
-      ? activeDiscussion.capabilityIds.filter((id) => !matchIds.includes(id))
-      : Array.from(new Set([...activeDiscussion.capabilityIds, ...matchIds]));
+      ? activeChat.capabilityIds.filter((id) => !matchIds.includes(id))
+      : Array.from(new Set([...activeChat.capabilityIds, ...matchIds]));
     try {
-      await api.updateDiscussion(activeDiscussion.id, { capabilityIds: next });
+      await api.updateBlueprintChat(activeProject.id, { capabilityIds: next });
       await loadStudioState(activeProject.id, false);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "切换能力失败");
@@ -472,13 +474,13 @@ export function GameCreatorStudioView() {
   };
 
   const handleToggleSingleSkill = async (skillId: string) => {
-    if (!activeDiscussion || !canDiscuss) return;
-    const exists = activeDiscussion.capabilityIds.includes(skillId);
+    if (!activeChat || !canDiscuss) return;
+    const exists = activeChat.capabilityIds.includes(skillId);
     const next = exists
-      ? activeDiscussion.capabilityIds.filter((id) => id !== skillId)
-      : [...activeDiscussion.capabilityIds, skillId];
+      ? activeChat.capabilityIds.filter((id) => id !== skillId)
+      : [...activeChat.capabilityIds, skillId];
     try {
-      await api.updateDiscussion(activeDiscussion.id, { capabilityIds: next });
+      await api.updateBlueprintChat(activeProject.id, { capabilityIds: next });
       await loadStudioState(activeProject.id, false);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "切换能力失败");
@@ -486,11 +488,11 @@ export function GameCreatorStudioView() {
   };
 
   const handleToggleMode = async () => {
-    if (!activeDiscussion || !canDiscuss) return;
+    if (!activeChat || !canDiscuss) return;
     const nextMode =
-      activeDiscussion.mode === "readonly_plan" ? "editable" : "readonly_plan";
+      activeChat.mode === "readonly_plan" ? "editable" : "readonly_plan";
     try {
-      await api.updateDiscussion(activeDiscussion.id, { mode: nextMode });
+      await api.updateBlueprintChat(activeProject.id, { mode: nextMode });
       await loadStudioState(activeProject.id, false);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "切换操作权限失败");
@@ -498,16 +500,13 @@ export function GameCreatorStudioView() {
   };
 
   const handleUploadFiles = async (files: FileList | null) => {
-    if (!files || !activeDiscussion || !canDiscuss) return;
+    if (!files || !activeChat || !canDiscuss) return;
     setUploading(true);
     setErrorMsg(null);
     try {
       const uploaded: DiscussionAttachment[] = [];
       for (const file of Array.from(files)) {
-        const att = await api.uploadDiscussionAttachment(
-          activeDiscussion.id,
-          file,
-        );
+        const att = await api.uploadBlueprintAttachment(activeProject.id, file);
         uploaded.push(att);
       }
       setPendingAttachments((prev) => [...prev, ...uploaded]);
@@ -521,7 +520,7 @@ export function GameCreatorStudioView() {
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.files;
-    if (items && items.length > 0 && activeDiscussion) {
+    if (items && items.length > 0 && activeChat) {
       e.preventDefault();
       void handleUploadFiles(items);
     }
@@ -529,14 +528,14 @@ export function GameCreatorStudioView() {
 
   const handleSendChat = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!activeDiscussion || !composerText.trim() || sending || !canDiscuss) {
+    if (!activeChat || !composerText.trim() || sending || !canDiscuss) {
       return;
     }
     setSending(true);
     setErrorMsg(null);
     setStatusBanner(null);
     try {
-      const res = await api.sendDiscussionMessage(activeDiscussion.id, {
+      const res = await api.sendBlueprintChatMessage(activeProject.id, {
         bodyMd: composerText.trim(),
         attachmentIds: pendingAttachments.map((a) => a.id),
       });
@@ -554,10 +553,12 @@ export function GameCreatorStudioView() {
   };
 
   const handleStopAi = async () => {
-    if (!activeDiscussion) return;
+    if (!activeChat) return;
     try {
-      await api.cancelDiscussionRun(activeDiscussion.id);
-      clearDiscussionDeltas(activeDiscussion.id);
+      await api.cancelBlueprintRun(activeProject.id);
+      if (activeStreamId) {
+        clearDiscussionDeltas(activeStreamId);
+      }
       await loadStudioState(activeProject.id, false);
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : "停止失败");
@@ -863,17 +864,17 @@ export function GameCreatorStudioView() {
               }))}
             />
           </div>
-          {activeDiscussion && (
+          {activeChat && (
               <button
                 type="button"
                 onClick={() => void handleToggleMode()}
                 disabled={!canDiscuss}
                 className="hidden md:inline-flex h-[28px] shrink-0 items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-50"
               >
-                {activeDiscussion.mode === "editable" && (
+                {activeChat.mode === "editable" && (
                   <StatusDot tone="warning" size={5} />
                 )}
-                <span>{activeDiscussion.mode === "editable" ? "可改文件" : "仅出方案"}</span>
+                <span>{activeChat.mode === "editable" ? "可改文件" : "仅出方案"}</span>
               </button>
           )}
         </div>
@@ -983,7 +984,7 @@ export function GameCreatorStudioView() {
                 创意对话
               </h2>
               <div className="flex shrink-0 items-center gap-1.5">
-                {activeDiscussion && (() => {
+                {activeChat && (() => {
                   const availableSkills = skills.filter(
                     (sk) => sk.scope === "studio" || sk.projectId === activeProject.id,
                   );
@@ -1009,9 +1010,9 @@ export function GameCreatorStudioView() {
                       >
                         <StudioIcon name="filter" size="xs" />
                         <span>本步能力</span>
-                        {activeDiscussion.capabilityIds.length > 0 ? (
+                        {activeChat.capabilityIds.length > 0 ? (
                           <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">
-                            {activeDiscussion.capabilityIds.length}
+                            {activeChat.capabilityIds.length}
                           </span>
                         ) : null}
                         <StudioIcon name="chevron-down" size="xs" className="opacity-70" />
@@ -1061,7 +1062,7 @@ export function GameCreatorStudioView() {
                                       const enabled =
                                         matching.length > 0 &&
                                         matching.some((s) =>
-                                          activeDiscussion.capabilityIds.includes(s.id),
+                                          activeChat.capabilityIds.includes(s.id),
                                         );
                                       const isDisabled = !canDiscuss || matching.length === 0;
                                       return (
@@ -1092,7 +1093,7 @@ export function GameCreatorStudioView() {
                                 </>
                               ) : null}
                               <div className="px-2 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                                全部技能 ({activeDiscussion.capabilityIds.length}/{availableSkills.length})
+                                全部技能 ({activeChat.capabilityIds.length}/{availableSkills.length})
                               </div>
                               <div className="max-h-[210px] overflow-y-auto overscroll-contain">
                                 {filteredSkills.length === 0 ? (
@@ -1101,7 +1102,7 @@ export function GameCreatorStudioView() {
                                   </div>
                                 ) : (
                                   filteredSkills.map((sk) => {
-                                    const active = activeDiscussion.capabilityIds.includes(sk.id);
+                                    const active = activeChat.capabilityIds.includes(sk.id);
                                     return (
                                       <button
                                         key={sk.id}
@@ -1150,7 +1151,7 @@ export function GameCreatorStudioView() {
 
             {/* 对话消息流 */}
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden px-4 py-4 space-y-4">
-              {(discussionDetail?.messages ?? []).length === 0 && liveDeltas.length === 0 && (
+              {(blueprintChat?.messages ?? []).length === 0 && liveDeltas.length === 0 && (
                 <div className="flex flex-col items-start gap-4 py-8">
                   <div className="space-y-1.5">
                     <div className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-hover))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
@@ -1183,7 +1184,7 @@ export function GameCreatorStudioView() {
                 </div>
               )}
 
-              {(discussionDetail?.messages ?? []).map((msg) => {
+              {(blueprintChat?.messages ?? []).map((msg) => {
                 const isHuman = msg.senderKind === "human";
                 const isSystem = msg.senderKind === "system";
                 const toolExpanded = Boolean(expandedTools[msg.id]);
@@ -1264,17 +1265,17 @@ export function GameCreatorStudioView() {
                         />
                       </div>
 
-                      {msg.attachmentIds.length > 0 && activeDiscussion && (() => {
+                      {msg.attachmentIds.length > 0 && activeChat && (() => {
                         const imageGallery: MediaLightboxItem[] = msg.attachmentIds
                           .map((attId) =>
-                            discussionDetail?.attachments.find((a) => a.id === attId),
+                            activeChat.attachments.find((a) => a.id === attId),
                           )
                           .filter((att): att is NonNullable<typeof att> =>
                             Boolean(att?.isImage),
                           )
                           .map((att) => ({
                             id: `creator-att:${att.id}`,
-                            src: discussionAttachmentUrl(activeDiscussion.id, att.id),
+                            src: blueprintAttachmentUrl(activeProject.id, att.id),
                             alt: att.name,
                             title: att.name,
                             sourcePath: att.name,
@@ -1286,7 +1287,7 @@ export function GameCreatorStudioView() {
                         return (
                           <div className="flex flex-wrap gap-2">
                             {msg.attachmentIds.map((attId) => {
-                              const att = discussionDetail?.attachments.find(
+                              const att = activeChat.attachments.find(
                                 (a) => a.id === attId,
                               );
                               if (att?.isImage) {
@@ -1312,8 +1313,8 @@ export function GameCreatorStudioView() {
                               return (
                                 <a
                                   key={attId}
-                                  href={discussionAttachmentUrl(
-                                    activeDiscussion.id,
+                                  href={blueprintAttachmentUrl(
+                                    activeProject.id,
                                     attId,
                                   )}
                                   target="_blank"

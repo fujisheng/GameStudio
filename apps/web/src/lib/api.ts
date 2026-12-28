@@ -4,6 +4,7 @@ import type {
   Artifact,
   BlindReviewResult,
   Blocker,
+  BoardWorkerJobStatus,
   ActivityRoutingConfig,
   CapabilityPoolsConfig,
   CapabilityCategory,
@@ -17,6 +18,8 @@ import type {
   Conversation,
   ConversationKind,
   DiscoveredLocalSkill,
+  DiscoveredModelEffortOption,
+  DiscoveredProviderModel,
   Discussion,
   DiscussionAttachment,
   DiscussionMessage,
@@ -58,10 +61,16 @@ import type {
   ExecutionTraceStep,
   ExecutionTraceStepKind,
   Gate,
+  GlobalCoordStarterGenre,
   KnowledgeAdmissionScope,
   KnowledgeAdmissionStatus,
+  KnowledgeCategory,
+  KnowledgeDocStatus,
   KnowledgeDocType,
   KnowledgeExclusionReason,
+  KnowledgeFileKind,
+  KnowledgeSortBy,
+  KnowledgeSourceGroup,
   LanDiscoveryStatusResponse,
   LanPairingRequestPublic,
   LanPairingStatus,
@@ -209,8 +218,13 @@ import type {
   RunnerProjectBinding,
   SchedulingTaskType,
   ManualHandoffRequest,
+  MergeConflictBrief,
+  MergeConflictCategory,
+  MergeEscalationDecision,
+  MergeResolutionAttemptRecord,
   ModelAuthStatus,
   ModelCapabilityId,
+  ModelCapabilityTier,
   ModelPoolConfig,
   ModelCatalogOverride,
   ModelCatalogOverrides,
@@ -245,14 +259,17 @@ import type {
   StudioGlobalBoardTaskItem,
   StudioGlobalTaskReportBrief,
   StudioGlobalThreadStatus,
+  StudioGlobalTicketStatus,
   SubscriptionQuotaItem,
   SubscriptionUsageSummary,
+  SystemFontsResponse,
   TaskTypeRoutingConfig,
   TaskTypeRoutingRule,
   Task,
   TaskDependency,
   TaskDependencyCondition,
   TaskPriority,
+  TrustLevel,
   TaskReportArchitecture,
   TaskReportArchitectureModule,
   TaskReportArtAssetKind,
@@ -317,6 +334,8 @@ import type {
   WorkflowTemplate,
   WorkerSessionSummary,
   WorkerStreamEntry,
+  WorkerLiveActivityProtocol,
+  WorkerLivePhaseProtocol,
   WorkspaceDirEntry,
   WorkspaceMode,
   WorkspaceQuickRoot,
@@ -455,15 +474,16 @@ export type {
   OnboardingStepStatus,
   OnboardingSummary,
   PatchOnboardingBody,
+  TrustLevel,
+  KnowledgeCategory,
+  KnowledgeFileKind,
+  KnowledgeDocStatus,
+  KnowledgeSourceGroup,
+  KnowledgeSortBy,
+  WorkspaceMode,
 };
 
-export type StarterGameGenre =
-  | "tower_defense"
-  | "roguelike"
-  | "card"
-  | "puzzle"
-  | "adventure"
-  | "custom";
+export type StarterGameGenre = GlobalCoordStarterGenre;
 
 export type BlueprintStage =
   | "ideation"
@@ -642,7 +662,6 @@ export interface LockSnapshot {
   waitQueue: LockWaitQueueItem[];
 }
 
-export type TrustLevel = "confirm_every_step" | "key_decisions" | "full_auto";
 export type DispatchThreadStatus =
   | "idle"
   | "planning"
@@ -663,19 +682,7 @@ export type DispatchMessageStatus =
   | "pending_decision"
   | "resolved"
   | "superseded";
-export type WorkerJobStatus =
-  | "queued"
-  | "starting"
-  | "running"
-  | "needs_input"
-  | "done"
-  | "failed"
-  | "stopped";
-
-import type {
-  DiscoveredModelEffortOption,
-  DiscoveredProviderModel,
-} from "@gamestudio/protocol";
+export type WorkerJobStatus = BoardWorkerJobStatus;
 
 export type { DiscoveredModelEffortOption, DiscoveredProviderModel };
 
@@ -790,21 +797,9 @@ export interface RuntimeStatus {
   error?: string | null;
 }
 
-export type WorkerLivePhase =
-  | "initializing"
-  | "thinking"
-  | "tool_running"
-  | "responding"
-  | "waiting_human";
+export type WorkerLivePhase = WorkerLivePhaseProtocol;
 
-export interface WorkerLiveActivity {
-  phase: WorkerLivePhase;
-  currentToolTitle: string | null;
-  lastEventAt: number;
-  phaseStartedAt: number;
-  toolCallCount: number;
-  consecutiveFailureStreak: number;
-}
+export type WorkerLiveActivity = WorkerLiveActivityProtocol;
 
 export interface TicketRecoveryInfo {
   state: "waiting_network" | "auto_retrying";
@@ -823,18 +818,7 @@ export interface SchedulingTicket {
   mandateFidelity?: MandateFidelityMetadata | null;
   roleLabel: string;
   taskType?: SchedulingTaskType;
-  status:
-    | "waiting_deps"
-    | "queued"
-    | "running"
-    | "waiting_human"
-    | "ready_to_merge"
-    | "merging"
-    | "merge_blocked"
-    | "merged"
-    | "blocked"
-    | "failed"
-    | "stopped";
+  status: StudioGlobalTicketStatus;
   workspaceMode: "isolated_worktree" | "serial_shared";
   worktreePath: string | null;
   branchName: string | null;
@@ -889,20 +873,16 @@ export interface MergeQueueItem {
   integratorAttempts: number;
   mergedCommitSha: string | null;
   lastError: string | null;
-  conflictClassification?:
-    | import("@gamestudio/protocol").MergeConflictCategory
-    | null;
-  escalationReason?:
-    | import("@gamestudio/protocol").MergeEscalationDecision
-    | null;
-  resolutionAudit?: import("@gamestudio/protocol").MergeResolutionAttemptRecord[];
+  conflictClassification?: MergeConflictCategory | null;
+  escalationReason?: MergeEscalationDecision | null;
+  resolutionAudit?: MergeResolutionAttemptRecord[];
   createdAt: number;
   updatedAt: number;
   mergedAt: number | null;
 }
 
-export type ModelTier = "t1" | "t2" | "t3";
-export type KnowledgeDocStatus = "canonical" | "draft" | "superseded" | "archived";
+/** Legacy routing model tier ("t1" | "t2" | "t3"), distinct from protocol v3 ModelTier ("high" | "medium" | "low" | "free"). */
+export type ModelTier = Exclude<ModelCapabilityTier, "free">;
 
 export interface GateCheckItem {
   name: string;
@@ -1131,22 +1111,6 @@ export interface WorkerJob {
   activeWorkersCount?: number;
   workerSessions?: WorkerSessionSummary[];
 }
-
-export type KnowledgeCategory = "design" | "tech" | "art" | "qa" | "general";
-export type KnowledgeFileKind =
-  | "markdown"
-  | "json"
-  | "text"
-  | "image"
-  | "video"
-  | "audio";
-export type KnowledgeSourceGroup = "ledger" | "docs" | "superpowers" | "root";
-export type KnowledgeSortBy =
-  | "recommended"
-  | "updated_desc"
-  | "updated_asc"
-  | "title_asc"
-  | "path_asc";
 
   export type {
   ApplyProjectStandardizationBody,
@@ -1475,7 +1439,7 @@ export interface PendingDecisionItem {
   mergeQueueDecision?: boolean;
   conflictingFiles?: string[];
   worktreePath?: string | null;
-  mergeConflictBrief?: import("@gamestudio/protocol").MergeConflictBrief | null;
+  mergeConflictBrief?: MergeConflictBrief | null;
 }
 
 export interface StudioGlobalOverviewThread {
@@ -1820,6 +1784,29 @@ export interface DiscussionDetailResponse {
   attachments: DiscussionAttachment[];
 }
 
+export interface PluginSandboxTokenResponse {
+  token: string;
+  expiresAt: number;
+  unityPreviewUrl: string;
+  customPreviewUrl?: string;
+}
+
+export interface BlueprintChatSession {
+  sessionId: string;
+  projectId: string;
+  title: string;
+  mode: DiscussionMode;
+  status: DiscussionStatus;
+  capabilityIds: string[];
+  preferredAgentId: string | null;
+  runnerId: string | null;
+  activeRunId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  messages: DiscussionMessage[];
+  attachments: DiscussionAttachment[];
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -2016,6 +2003,26 @@ export function discussionAttachmentUrl(
   );
 }
 
+export function blueprintAttachmentUrl(
+  projectId: string,
+  attachmentId: string,
+): string {
+  return resolveMediaUrl(
+    `/api/projects/${encodeURIComponent(projectId)}/blueprint/chat/attachments/${encodeURIComponent(attachmentId)}`,
+  );
+}
+
+export function resolvePluginSandboxPreviewUrl(
+  serverPreviewUrl: string,
+  nonce?: number,
+): string {
+  const withNonce =
+    nonce !== undefined
+      ? `${serverPreviewUrl}${serverPreviewUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(String(nonce))}`
+      : serverPreviewUrl;
+  return resolveSandboxUrl(withNonce);
+}
+
 export function projectLivePreviewUrl(
   projectId: string,
   nonce?: number,
@@ -2027,9 +2034,18 @@ export function projectLivePreviewUrl(
 export function unityPreviewSandboxUrl(
   projectId: string,
   nonce?: number,
+  previewToken?: string | null,
 ): string {
   const base = `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/`;
-  return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+  const params = new URLSearchParams();
+  if (previewToken && previewToken.trim()) {
+    params.set("previewToken", previewToken.trim());
+  }
+  if (nonce !== undefined) {
+    params.set("v", String(nonce));
+  }
+  const qs = params.toString();
+  return resolveSandboxUrl(qs ? `${base}?${qs}` : base);
 }
 
 export function resolveUnityLiveWsUrl(projectId: string): string {
@@ -2042,9 +2058,18 @@ export function customPluginPreviewSandboxUrl(
   projectId: string,
   pluginId: string,
   nonce?: number,
+  previewToken?: string | null,
 ): string {
   const base = `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(pluginId)}/preview/`;
-  return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+  const params = new URLSearchParams();
+  if (previewToken && previewToken.trim()) {
+    params.set("previewToken", previewToken.trim());
+  }
+  if (nonce !== undefined) {
+    params.set("v", String(nonce));
+  }
+  const qs = params.toString();
+  return resolveSandboxUrl(qs ? `${base}?${qs}` : base);
 }
 
 export interface ClientConnectInfo {
@@ -3171,9 +3196,100 @@ export const api = {
   },
 
   getProjectBlueprint(projectId: string) {
-    return requestJson<{ blueprint: ProjectBlueprint }>(
+    return requestJson<{ blueprint: ProjectBlueprint; chat?: BlueprintChatSession }>(
       `/api/projects/${encodeURIComponent(projectId)}/blueprint`,
     );
+  },
+
+  getBlueprintChat(projectId: string) {
+    return requestJson<{ blueprint: ProjectBlueprint; chat: BlueprintChatSession }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint/chat`,
+    );
+  },
+
+  updateBlueprintChat(
+    projectId: string,
+    patch: Partial<{
+      mode: DiscussionMode;
+      capabilityIds: string[];
+      preferredAgentId: string | null;
+      runnerId: string | null;
+    }>,
+  ) {
+    return requestJson<{ blueprint: ProjectBlueprint; chat: BlueprintChatSession }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint/chat`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  async uploadBlueprintAttachment(
+    projectId: string,
+    file: File,
+  ): Promise<DiscussionAttachment> {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    const endpoint = `/api/projects/${encodeURIComponent(projectId)}/blueprint/chat/attachments`;
+    const res = await fetch(resolveApiUrl(endpoint), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAppAuthHeaders(),
+      body: fd,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      attachment?: DiscussionAttachment;
+      message?: string;
+    };
+    if (!res.ok || !body.attachment) {
+      notifyUnauthorizedApi(
+        endpoint,
+        res.status,
+        `HTTP_${res.status}`,
+        body.message || "上传附件失败",
+      );
+      throw new ApiError(
+        res.status,
+        `HTTP_${res.status}`,
+        body.message || "上传附件失败",
+      );
+    }
+    return body.attachment;
+  },
+
+  sendBlueprintChatMessage(
+    projectId: string,
+    payload: {
+      bodyMd: string;
+      attachmentIds?: string[];
+      capabilityIds?: string[];
+      preferredAgentId?: string | null;
+      mode?: DiscussionMode;
+      runnerId?: string | null;
+    },
+  ) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      chat: BlueprintChatSession;
+      humanMessage: DiscussionMessage;
+      dispatched: boolean;
+      runId: string | null;
+      warning: string | null;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/blueprint/chat/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelBlueprintRun(projectId: string) {
+    return requestJson<{
+      ok: boolean;
+      blueprint: ProjectBlueprint;
+      chat: BlueprintChatSession;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/blueprint/chat/cancel`, {
+      method: "POST",
+    });
   },
 
   updateProjectBlueprint(
@@ -3454,9 +3570,7 @@ export const api = {
 
   getSystemFonts(refresh = false) {
     const query = refresh ? "?refresh=1" : "";
-    return requestJson<import("@gamestudio/protocol").SystemFontsResponse>(
-      `/api/system/fonts${query}`,
-    );
+    return requestJson<SystemFontsResponse>(`/api/system/fonts${query}`);
   },
 
   getSubscriptionUsage(refresh = false) {
@@ -4717,6 +4831,24 @@ export const api = {
       `/api/plugins/${encodeURIComponent(pluginId)}`,
       {
         method: "DELETE",
+      },
+    );
+  },
+
+  /** 签发插件预览沙箱短期 HMAC 令牌 */
+  requestPluginSandboxToken(
+    projectId: string,
+    pluginId?: string,
+    ttlSec?: number,
+  ) {
+    return requestJson<PluginSandboxTokenResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/sandbox-token`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(pluginId ? { pluginId } : {}),
+          ...(ttlSec !== undefined ? { ttlSec } : {}),
+        }),
       },
     );
   },

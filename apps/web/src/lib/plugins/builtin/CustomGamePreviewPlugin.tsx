@@ -5,7 +5,11 @@ import type {
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
 import { Button } from "../../../components/ui/Button";
-import { api, customPluginPreviewSandboxUrl } from "../../api";
+import {
+  api,
+  customPluginPreviewSandboxUrl,
+  resolvePluginSandboxPreviewUrl,
+} from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { PreviewStartScreen } from "./PreviewStartScreen";
 
@@ -25,13 +29,15 @@ function CustomGamePreviewStage({
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [started, setStarted] = useState(false);
+  const [resolvedSandboxUrl, setResolvedSandboxUrl] = useState<string | null>(
+    null,
+  );
+  const [externalSandboxUrl, setExternalSandboxUrl] = useState<string | null>(
+    null,
+  );
 
   const pluginId = record.manifest.id;
-  const sandboxUrl = customPluginPreviewSandboxUrl(
-    project.id,
-    pluginId,
-    reloadNonce > 0 ? reloadNonce : undefined,
-  );
+  const fallbackNonce = reloadNonce > 0 ? reloadNonce : undefined;
 
   const loadStatus = useCallback(async () => {
     setLoadingStatus(true);
@@ -55,8 +61,98 @@ function CustomGamePreviewStage({
   useEffect(() => {
     setIframeLoaded(false);
     setStarted(false);
+    setResolvedSandboxUrl(null);
+    setExternalSandboxUrl(null);
     void loadStatus();
   }, [loadStatus, reloadNonce]);
+
+  useEffect(() => {
+    if (!status?.available || !started) {
+      setResolvedSandboxUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setResolvedSandboxUrl(null);
+    const fallbackUrl = customPluginPreviewSandboxUrl(
+      project.id,
+      pluginId,
+      fallbackNonce,
+    );
+    const fallbackBase = customPluginPreviewSandboxUrl(project.id, pluginId);
+
+    const acquireToken = async () => {
+      let nextUrl = fallbackUrl;
+      let nextBase = fallbackBase;
+      try {
+        if (typeof api.requestPluginSandboxToken === "function") {
+          const res = await api.requestPluginSandboxToken(project.id, pluginId);
+          if (
+            res &&
+            typeof res.customPreviewUrl === "string" &&
+            res.customPreviewUrl.trim()
+          ) {
+            nextUrl = resolvePluginSandboxPreviewUrl(
+              res.customPreviewUrl.trim(),
+              fallbackNonce,
+            );
+            nextBase = resolvePluginSandboxPreviewUrl(
+              res.customPreviewUrl.trim(),
+            );
+          } else if (res && typeof res.token === "string" && res.token.trim()) {
+            nextUrl = customPluginPreviewSandboxUrl(
+              project.id,
+              pluginId,
+              fallbackNonce,
+              res.token.trim(),
+            );
+            nextBase = customPluginPreviewSandboxUrl(
+              project.id,
+              pluginId,
+              undefined,
+              res.token.trim(),
+            );
+          }
+        }
+      } catch {
+        nextUrl = fallbackUrl;
+        nextBase = fallbackBase;
+      }
+      if (!cancelled) {
+        setResolvedSandboxUrl(nextUrl);
+        setExternalSandboxUrl(nextBase);
+        onCanPreviewChange?.(
+          Boolean(status.pluginEnabled && status.available),
+          nextBase,
+        );
+      }
+    };
+
+    void acquireToken();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    status?.available,
+    status?.pluginEnabled,
+    started,
+    project.id,
+    pluginId,
+    fallbackNonce,
+    onCanPreviewChange,
+  ]);
+
+  useEffect(() => {
+    if (!status?.available || !externalSandboxUrl) return;
+    onCanPreviewChange?.(
+      Boolean(status.pluginEnabled && status.available),
+      externalSandboxUrl,
+    );
+  }, [
+    status?.available,
+    status?.pluginEnabled,
+    externalSandboxUrl,
+    onCanPreviewChange,
+  ]);
 
   if (loadingStatus && !status) {
     return (
@@ -87,22 +183,24 @@ function CustomGamePreviewStage({
             />
           ) : (
             <>
-              {!iframeLoaded && (
+              {(!resolvedSandboxUrl || !iframeLoaded) && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-[var(--gs-terminal-muted)]">
                   <StudioIcon name="loader" size="sm" spin />
                   <span>正在加载预览…</span>
                 </div>
               )}
-              <iframe
-                key={`${project.id}:${pluginId}:${reloadNonce}`}
-                title={`${record.manifest.name}: ${project.name}`}
-                data-testid="custom-plugin-preview-iframe"
-                src={sandboxUrl}
-                sandbox="allow-scripts allow-pointer-lock"
-                allow="fullscreen; pointer-lock"
-                onLoad={() => setIframeLoaded(true)}
-                className="block h-full w-full border-0 bg-transparent"
-              />
+              {resolvedSandboxUrl && (
+                <iframe
+                  key={`${project.id}:${pluginId}:${reloadNonce}`}
+                  title={`${record.manifest.name}: ${project.name}`}
+                  data-testid="custom-plugin-preview-iframe"
+                  src={resolvedSandboxUrl}
+                  sandbox="allow-scripts allow-pointer-lock"
+                  allow="fullscreen; pointer-lock"
+                  onLoad={() => setIframeLoaded(true)}
+                  className="block h-full w-full border-0 bg-transparent"
+                />
+              )}
             </>
           )}
         </div>
