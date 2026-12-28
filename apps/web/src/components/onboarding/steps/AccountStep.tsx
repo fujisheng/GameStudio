@@ -3,7 +3,10 @@ import { ApiError, api } from "../../../lib/api";
 import { useStudio } from "../../../lib/store";
 import { StudioIcon } from "../../icons";
 import { UserAvatar } from "../../UserAvatar";
-import { getOnboardingSlot } from "../registry";
+import {
+  ensureBuiltinOnboardingSlotsLoaded,
+  useOnboardingSlot,
+} from "../slot-helpers";
 import type { OnboardingStepProps } from "../types";
 
 export function AccountStep({
@@ -11,7 +14,12 @@ export function AccountStep({
   onRegisterBeforeNext,
 }: OnboardingStepProps) {
   const { user, setUser } = useStudio();
-  const AvatarSlot = getOnboardingSlot("account.avatar");
+  const AvatarSlot = useOnboardingSlot("account.avatar");
+  useEffect(() => {
+    if (!AvatarSlot) {
+      void ensureBuiltinOnboardingSlotsLoaded();
+    }
+  }, [AvatarSlot]);
 
   const [displayName, setDisplayName] = useState(() => user?.displayName ?? "");
   const prefilledDisplayNameRef = useRef(Boolean(user?.displayName));

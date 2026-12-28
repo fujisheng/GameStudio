@@ -9,7 +9,6 @@ export {
   resolveIndependentRightDockTools,
   type IndependentRightDockToolSpec,
 } from "./independentTools";
-export { KnowledgeDocRightDockPane } from "./KnowledgeDocRightDockPane";
 export {
   HeaderUtilityClusterProvider,
   RightDockUtilityCluster,

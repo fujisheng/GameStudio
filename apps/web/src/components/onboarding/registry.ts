@@ -1,15 +1,24 @@
-import type { ComponentType } from "react";
+import type { OnboardingStepDefinition } from "./types";
+import {
+  clearOnboardingSlotsForTests,
+  ensureBuiltinOnboardingSlotsLoaded,
+  getOnboardingSlot,
+  registerOnboardingSlot,
+  useOnboardingSlot,
+} from "./slot-helpers";
+
+export {
+  ensureBuiltinOnboardingSlotsLoaded,
+  getOnboardingSlot,
+  registerOnboardingSlot,
+  useOnboardingSlot,
+};
 import { WelcomeStep } from "./steps/WelcomeStep";
 import { AccountStep } from "./steps/AccountStep";
 import { RuntimeStep } from "./steps/RuntimeStep";
 import { AppearanceStep } from "./steps/AppearanceStep";
 import { ProjectStep } from "./steps/ProjectStep";
 import { FinishStep } from "./steps/FinishStep";
-import type {
-  OnboardingSlotId,
-  OnboardingSlotProps,
-  OnboardingStepDefinition,
-} from "./types";
 
 const CORE_ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDefinition> = [
   {
@@ -88,30 +97,7 @@ const CORE_ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDefinition> = [
   },
 ];
 
-const slotRegistry = new Map<
-  OnboardingSlotId,
-  ComponentType<OnboardingSlotProps>
->();
 const extensionSteps = new Map<string, OnboardingStepDefinition>();
-
-/** 注册可扩展插槽（如后续 UI 分支接入头像选择器、Phase 1A 接入组织模板选择器） */
-export function registerOnboardingSlot(
-  slotId: OnboardingSlotId,
-  component: ComponentType<OnboardingSlotProps>,
-): () => void {
-  slotRegistry.set(slotId, component);
-  return () => {
-    if (slotRegistry.get(slotId) === component) {
-      slotRegistry.delete(slotId);
-    }
-  };
-}
-
-export function getOnboardingSlot(
-  slotId: OnboardingSlotId,
-): ComponentType<OnboardingSlotProps> | null {
-  return slotRegistry.get(slotId) ?? null;
-}
 
 /** 注册或覆写扩展步骤，供后续分支模块化接入 */
 export function registerOnboardingStepExtension(
@@ -137,6 +123,6 @@ export function getResolvedOnboardingSteps(): OnboardingStepDefinition[] {
 }
 
 export function resetOnboardingRegistryForTests(): void {
-  slotRegistry.clear();
+  clearOnboardingSlotsForTests();
   extensionSteps.clear();
 }

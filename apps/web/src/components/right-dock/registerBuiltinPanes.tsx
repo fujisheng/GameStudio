@@ -1,4 +1,4 @@
-import { Suspense, lazy } from "react";
+import { Suspense, createElement, lazy, type ComponentType } from "react";
 import { extractResourceFileName } from "../../lib/markdown-plugins/resource-resolver";
 import { splitDiffFilePath } from "../../lib/report-diff-utils";
 import {
@@ -32,18 +32,10 @@ import {
   type WorkItemPanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
-import { NeedsYouQueuePane } from "../v3/global/NeedsYouQueuePane";
-import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
-import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
-import { GamePreviewRightDockPane } from "./GamePreviewRightDockPane";
-import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
 import {
   dispatchRightDockOpenMain,
   dispatchRightDockShellAction,
 } from "./RightDockShellBridge";
-import { TaskReportRightDockPane } from "./TaskReportRightDockPane";
-import { TraceRightDockPane } from "./TraceRightDockPane";
-import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
 
 const DockLoadingFallback = (
   <div className="p-4 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -111,6 +103,113 @@ const LazyThreadRepliesPane = lazy(() =>
     default: m.ThreadRepliesPane,
   })),
 );
+function createPreloadableLazy<P extends object>(
+  loader: () => Promise<{ default: ComponentType<P> }>,
+): { Component: ComponentType<P>; preload: () => Promise<void> } {
+  let Resolved: ComponentType<P> | null = null;
+  let pending: Promise<{ default: ComponentType<P> }> | null = null;
+  const load = () => {
+    if (!pending) {
+      pending = loader()
+        .then((mod) => {
+          Resolved = mod.default;
+          return mod;
+        })
+        .catch((err) => {
+          pending = null;
+          throw err;
+        });
+    }
+    return pending;
+  };
+  const LazyInner = lazy(load);
+  const Component: ComponentType<P> = (props) =>
+    Resolved ? createElement(Resolved, props) : createElement(LazyInner, props);
+  return {
+    Component,
+    preload: () => load().then(() => undefined),
+  };
+}
+
+const needsYouQueuePaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<NeedsYouQueuePanePayload>
+>(() =>
+  import("../v3/global/NeedsYouQueuePane").then((m) => ({
+    default: m.NeedsYouQueuePane,
+  })),
+);
+const connectorsPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<ConnectorsPanePayload>
+>(() =>
+  import("./ConnectorsRightDockPane").then((m) => ({
+    default: m.ConnectorsRightDockPane,
+  })),
+);
+const fileDiffPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<FileDiffPanePayload>
+>(() =>
+  import("./FileDiffRightDockPane").then((m) => ({
+    default: m.FileDiffRightDockPane,
+  })),
+);
+const gamePreviewPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<GamePreviewPanePayload>
+>(() =>
+  import("./GamePreviewRightDockPane").then((m) => ({
+    default: m.GamePreviewRightDockPane,
+  })),
+);
+const projectOverviewPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<ProjectOverviewPanePayload>
+>(() =>
+  import("./ProjectOverviewRightDockPane").then((m) => ({
+    default: m.ProjectOverviewRightDockPane,
+  })),
+);
+const taskReportPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<TaskReportPanePayload>
+>(() =>
+  import("./TaskReportRightDockPane").then((m) => ({
+    default: m.TaskReportRightDockPane,
+  })),
+);
+const tracePaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<TracePanePayload>
+>(() =>
+  import("./TraceRightDockPane").then((m) => ({
+    default: m.TraceRightDockPane,
+  })),
+);
+const workerSessionPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<WorkerSessionPanePayload>
+>(() =>
+  import("./WorkerSessionRightDockPane").then((m) => ({
+    default: m.WorkerSessionRightDockPane,
+  })),
+);
+
+const LazyNeedsYouQueuePane = needsYouQueuePaneLoader.Component;
+const LazyConnectorsRightDockPane = connectorsPaneLoader.Component;
+const LazyFileDiffRightDockPane = fileDiffPaneLoader.Component;
+const LazyGamePreviewRightDockPane = gamePreviewPaneLoader.Component;
+const LazyProjectOverviewRightDockPane = projectOverviewPaneLoader.Component;
+const LazyTaskReportRightDockPane = taskReportPaneLoader.Component;
+const LazyTraceRightDockPane = tracePaneLoader.Component;
+const LazyWorkerSessionRightDockPane = workerSessionPaneLoader.Component;
+
+/** 预加载 8 个按需拆分 Builtin Pane 分包并缓存引用，消除二次切换或测试首帧等待 */
+export async function preloadBuiltinRightDockPanes(): Promise<void> {
+  await Promise.allSettled([
+    needsYouQueuePaneLoader.preload(),
+    connectorsPaneLoader.preload(),
+    fileDiffPaneLoader.preload(),
+    gamePreviewPaneLoader.preload(),
+    projectOverviewPaneLoader.preload(),
+    taskReportPaneLoader.preload(),
+    tracePaneLoader.preload(),
+    workerSessionPaneLoader.preload(),
+  ]);
+}
 
 const PREFIX_STRIP_RE = /^(?:报告|方案|会话|任务|概览|预览|文档|回合回放)\s*·\s*/;
 const SUFFIX_STRIP_RE = /\s*·\s*档案与设置$/;
@@ -275,7 +374,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     })),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <ConnectorsRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyConnectorsRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<GamePreviewPanePayload>({
@@ -297,7 +400,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <GamePreviewRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyGamePreviewRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<ImageViewerPanePayload>({
@@ -364,7 +471,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <TaskReportRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyTaskReportRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<KnowledgeDocPanePayload>({
@@ -464,7 +575,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <WorkerSessionRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyWorkerSessionRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<TracePanePayload>({
@@ -482,7 +597,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     resolveOpenInMain: () => null,
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <TraceRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyTraceRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<FileDiffPanePayload>({
@@ -514,7 +633,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     ),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <FileDiffRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyFileDiffRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<CapabilityRunPanePayload>({
@@ -690,7 +813,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     })),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <NeedsYouQueuePane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyNeedsYouQueuePane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<OrgThreadPanePayload>({
@@ -738,7 +865,11 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     })),
     resolveRefresh: defaultRefreshHook,
     resolveOverflowMenu: defaultOverflowHook(),
-    render: (ctx) => <ProjectOverviewRightDockPane {...ctx} />,
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyProjectOverviewRightDockPane {...ctx} />
+      </Suspense>
+    ),
   });
 
   registerRightDockPane<PluginDockPanePayload>({
