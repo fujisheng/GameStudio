@@ -1,10 +1,18 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
-- **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 发布多端正式版 v0.8.1 (b38) —— 合入 `feat/v081-integration`（`392dc0b` → `e03e000`）：补齐 G-13 跨项目全文搜索（`GET /api/search` + 桌面 `⌘K`/`/` 与移动搜索 Sheet）、G-15 纯 Web 二维码配对（桌面 SVG + 移动拍照/相册/可选实时相机本地扫码，零上传/无新原生插件）、G-14 原生本地通知（复用 `@capacitor/local-notifications`，明确远程 APNs/FCM 未做）、G-23 设置中心项目级自动化与成本护栏项目选择器、盲审尾项（`P1-03`/`P1-05`/`P2`），并包含真机验证修复（`0477bfc`：Android `IMAGE_CAPTURE` `<queries>`、Unity 无 `com.unity.ugui` 裸工程自动 `GAMESTUDIO_DISABLE_UGUI` 编译宏、Android `Keyboard.setStyle` iOS 平台守卫）；总计 **45 个唯一迁移（`001..045`）**；保留 v0.8.0 UI v3 全界面重构、v0.7.0 与 v0.6.x 全部能力。
-- **最新进展**: v0.8.1 (b38) 完成跨端版本号同步（含 `packages/browser-cli`、`README.md`、Android `versionCode=38`、iOS `CURRENT_PROJECT_VERSION=38`）；`apps/mobile` 无新增原生插件（仅补充 `AndroidManifest.xml` `IMAGE_CAPTURE` `<queries>` 声明），Mobile OTA 兼容门禁保持 `minNativeVersion=0.5.0` / `minServerApiVersion=0.5.0` / `ios.minVersion=0.5.0`。
+- **引擎类型**: web | **会话状态**: arch-wave1 | **任务进度**: 97/97 | **基线提交**: `a47e4e1`（R7 收官 · v0.8.1 b38 之上）
+- **当前主线目标**: 基线已推进至 **`a47e4e1`（UI v8.0 / R7 收官）** —— 在正式版 v0.8.1 (b38) 之上依次合入 Multica UI v2、Style Unification v4、`3+1` 全出血空间架构、v8.0 7 域拆分及 **R1–R7 试用精修**；总计 **48 个唯一迁移（`001..048`）**（新增 `046_model_pool_tag_dispatch.sql`、`047_work_item_lifecycle_stage.sql`、`048_user_role_title.sql`）；Vitest 基线 **`386` 个测试文件 / `2,257` 个用例**（架构治理波次推进中可能动态变化）；桌面主壳为 **`apps/desktop-electron/`（Electron `45.8.2`）**（旧 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役）。
+- **最新进展（R1–R7 里程碑）**:
+  - **R1**：Inbox Zero（移除 working 分组与空分类头，Col 3 原地完整报告/决策）、Orca 会话树（`40×40px` 大头像 + 右侧展开箭头）、看板移除 `needs_you` 列与已完成折叠条、纯化文档（单筛选 + 全组默认折叠）、极简预览 Col 2。
+  - **R2**：左上「全部项目」统一 `WorkspaceScope` 全 7 域原地保持全局态、全站正圆头像、账户菜单 `top-start` 紧贴触发器正上方弹出。
+  - **R3**：全局↔单项目 7 域数据强同步、看板/团队 IA 去重（工作流编排唯一归属团队与治理）、创意工作室唯一入口置项目切换器底部。
+  - **R4**：Col 4 方案 A 按需辅助面板（冷启动关闭、收起态单 `[◫]` 切换钮、展开态 `36px` 纯 A 类独立工具轨、20 类内置 Pane、`C1–C8` 契约、去方向文案）。
+  - **R5**：Col 1 `52/180px` 右缘拖拽（移除折叠钮，冷启动默认值收口 `settings-rail-default-mode`）、Col 2 禁止折叠仅可拖、精简会话顶栏、移除「方案讨论室」。
+  - **R6**：顶栏全宽拖拽、全站 `5px` 自动隐藏滚动条、固定高度弹框、**36 款风格 A 统一职业正圆头像**（`apps/web/public/avatars/studio-a/`）、用户 `roleTitle`（`048_user_role_title.sql`）、聊天流 `36×36px` 真实身份与内联 `SupervisorBriefCard`。
+  - **R7（`a47e4e1`）**：设置中心重整为 **3 组 12 分类**（偏好 / AI 与团队 / 扩展与系统）、**统一 9 插件服务端持久化**（SQLite `studio_plugins`，移除旧 `#settings-markdown-plugins-section`）、清除 `proMode` 与 6 个死开关，同步 8 项静态与全量 R1–R7 DOM 门禁；Mobile OTA 维持 `minNativeVersion=0.5.0`。
 
 ## 近期任务记录
+- [R1–R7 UI Consolidation · `a47e4e1`] 完成 Multica UI v2、Style v4、7 域 `3+1`、v8.0 及 R1–R7 试用精修（含 R7 3 组 12 分类设置中心与统一 9 插件 SQLite 持久化）；新增迁移 `046`–`048`（共 48 个唯一迁移 `001..048`），Vitest 基线 `386` 文件 / `2,257` 用例，8 项 UI 静态门禁 `0 hits` (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.8.1 (b38)：`--no-ff` 合入 `feat/v081-integration`（`392dc0b` → `e03e000`，零冲突），涵盖 G-13 跨项目全文搜索、G-15 纯 Web 二维码配对、G-14 原生本地通知、G-23 设置项目选择器、盲审尾项（`P1-03`/`P1-05`/`P2`）与真机修复（`0477bfc`）；同步全仓版本至 `0.8.1`（b38，Android `versionCode=38`），保持 45 个唯一迁移与 OTA 门禁 `0.5.0` (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.8.0 (b37)：`--no-ff` 合入 `feat/ui-v3`（`ff0c4f5` → `ba7a08d`，零冲突），含 UI v3 全界面重构、盲审复审修复（0 Hard Fail）、P7-B 224 屏视觉验收（PASS `2278` / FAIL `0`）与 2 个新迁移（`044_user_avatar_tone.sql`、`045_org_thread_group_settings.sql`，共 45 个唯一迁移 `001..045`）；修复 `updater.test.ts` 动态解析 `latest.json` 产物路径校验 Minisign 签名（`934c976`）；同步全仓版本至 `0.8.0`（b37，Android `versionCode=37`），保持 OTA 门禁 `0.5.0` (done, T1)
 - [P7-A Finalization Worker] UI v3 P7-A 全量回归、覆盖率门禁与文档升级（分支 `feat/ui-v3-p7-final`，未合并/未推送/未改版本）：`screen-coverage.json` 收口至 `P7/closed`（224 屏全覆盖，`ui-v3-screen-coverage.test.ts` 9/9 通过）；移除死文件 `MobileGlobalHomeView.tsx`，保留 7 个安全按需右栏懒加载并新增 `studio-catalogs`/`vendor-icons` 分包（主入口 `index-DrJVDQb_.js` `1,570,561 B` → `1,426,118 B`，距 1.6 MB 余量 `173,882 B`）；升级 `ui-design-system.md` v4（`supersedes: 3.1`）、`CONSTRAINTS.md`、`REPO_MAP.md`、`AGENTS.md`、`gamestudio-ui-design/SKILL.md`，新增 `ui-v3-architecture.md` 与 `ui-v3-acceptance.md`，复制 13 张参考图至 `docs/art/ui-reference/v3/`；编译 `gs_unity_surface.node`（`desktop:electron:build` 通过，`unity-surface.test.ts` 转绿），`npm test` 329/330 文件（1863/1864 用例）通过，校验 45 个唯一迁移、`verify:ui-real`、`verify-browser-import-login-qa` 与 `minNativeVersion=0.5.0`（`cap sync` 冒烟通过且已还原 `apps/mobile`）；待合入 `feat/ui-v3-remediation` 后由协调者重跑全量 224 屏视觉 QA (done, T1)

@@ -45,7 +45,7 @@
 ### 4. 构建、门禁与验收硬约束
 - **TDD（测试驱动开发）铁律**：任何新增功能与 Bug 修复必须遵循 Red -> Green -> Refactor：先编写能复现问题/约束的自动化测试并观察其失败（RED），再编写最小实现代码令其通过（GREEN），禁止仅靠人工手测代替单测回归。
 - **确定性门禁**：`.gamestudio/gate.json` 仅收录快速确定性检查命令（单条不超过 30 秒），所有代码修改必须保证门禁全绿。
-- **合入前全量基线**：提交/交付前须跑通 `TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run build && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test`；UI 与 API 改动须执行 `scripts/verify-ui-v3-visual.mjs`（v7.0 `3+1` 桌面 `1440×900` / `1280×800` + 移动 `390×844`、`0 console errors`、7 项静态 + 5 项 `3+1` DOM 门禁、OKLCH+`--gs-*` 令牌/禁用文案断言）与 `npm run verify:ui-real` 真实接口冒烟。
+- **合入前全量基线**：提交/交付前须跑通 `TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run build && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test`；UI 与 API 改动须执行 `npm run verify:ui-static`（`scripts/verify-ui-v3-visual.mjs --static-gates`，8 项静态门禁 0 hits）、`npm run verify:ui-selftest`（v8.0 / R7 7 域 `3+1` 桌面 `1440×900` / `1280×800` + 移动 `390×844`、`0 console errors`、Style v4 + 5 项 `3+1` + 4 项 v8 + R1–R7 全量 DOM 门禁、OKLCH 令牌/禁用文案断言）与 `npm run verify:ui-real` 真实接口冒烟。
 
 ### 5. Superintend（总控调度器）角色边界硬约束
 - **仅调度分配与信息中转，严禁产出方案/决策**：Superintend 总控（`SchedulingOrchestrator` / `SchedulingMcpGateway` / `gs-coordinator`）仅允许受理制作人消息、执行 `accept / attach / stop / ignore` 调度决策、撰写仅含制作人诉求/已拍板硬约束/验收要求与「由 Worker 自主设计」授权的 `mandate`，以及进行工单状态回报、进度转呈与缺失信息提问。

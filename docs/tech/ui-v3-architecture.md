@@ -1,141 +1,88 @@
 ---
 status: canonical
-version: 1.0
-scope: ui-v3-architecture
+version: 2.0
+scope: ui-architecture
 ---
 
-# GameStudio UI v3 定稿技术架构
+# GameStudio UI 技术架构（UI v3 → v8.0 / R7 现行演进）
 
-本文档沉淀 UI v3（P0–P7，224 屏）落地后的最终前端外壳、状态机、主题令牌、组件原语、服务端聚合/线程接口、数据库迁移与桌面/移动壳集成规范。视觉与几何硬约束见 [ui-design-system.md](../art/ui-design-system.md)，验收覆盖率与门禁结果见 [ui-v3-acceptance.md](../qa/ui-v3-acceptance.md)。
+> **现行状态说明（`a47e4e1`）**：本模块目录延续 `components/v3/`、`styles/v3/` 历史命名，但实际架构已从早期 UI v3（P0–P7）演进为 **Multica UI v2 → Style Unification v4 → `3+1` 全出血空间架构 → v8.0 7 域拆分 → R1–R7 试用精修**。所有视觉与几何硬约束以 [ui-design-system.md](../art/ui-design-system.md)（v8.0）与 [CONSTRAINTS.md](../_ledger/CONSTRAINTS.md) 为唯一权威源。
 
-## 1. 总体外壳与导航流
+## 1. 总体外壳与导航流（v8.0 / R7 7 域 `3+1` 全出血外壳）
 
-桌面端（`>=1024px`）将历史单体 `AppShell.tsx` 拆分为组合层 + `components/v3/shell/*` 模块：
+桌面端（`>=1024px`）已废除早期 UI v3 五件套外壳（旧 `TitleBar 32px` / `ProjectRail 56px` / `ProjectSidebar 268px` / `UtilityRail 40px` / `BottomStatusBar 26px` / `ModeSwitcher` 均已 `superseded`，严禁复现），统一采用三阶 OKLCH 表面全出血 **`3+1` 空间架构**（`--app-shell` → `--sidebar` → `--page-canvas` + `0.5px` Retina 细线）：
 
-- **TitleBar（32px）**：`components/v3/shell/TitleBar.tsx` — 窗口拖拽 chrome 与居中 `⌘K` 命令面板入口，不含导航 Tab。
-- **ProjectRail（56px）**：`components/v3/shell/ProjectRail.tsx` — 顶部「全局总览」（琥珀角标 = 跨项目待拍板数）、置顶优先项目图标（3px 钢蓝激活条 + 状态点）、虚线「+」新建项目、底部模板库/帮助/账户头像（`account-menu-trigger` + `account-menu-popover`）。
-- **ProjectSidebar（268px，可拖拽 `200..420px`）**：`components/v3/shell/ProjectSidebar.tsx` — 全局态挂载 `GlobalSidebar`；项目态顶部挂载项目标题/菜单与 **P-B 50/50 分段器**（`ModeSwitcher`，高 `30px`），按模式渲染 `BoardSidebar`（看板）或 `CommSidebar`（沟通）。
-- **WorkspaceOutlet（主区自适应，最小宽 `340px`）**：`components/v3/shell/WorkspaceOutlet.tsx` — 极简标题行（标题 + 副标题 + ≤3 个动作，禁止应用 Tab、计数芯片及「项目总管/添加」芯片）。
-- **RightDockHost（默认 `382px`，拖拽范围 `340..680px`）**：非遮挡 flex 停靠多标签栏；`<1024px` 切换为全屏查看器/Sheet。
-- **UtilityRail（40px）**：`RightDockUtilityRail` 常驻浏览器/预览/连接器/插件入口（预览自动跟随当前项目）。
-- **BottomStatusBar（26px）**：左侧「连接状态 · N 运行中 · 版本」及插件项；右侧订阅额度 CD 冷却盘（`subscription-quota-trigger`）与通知铃铛。
+- **Col 1 纯图标域导航轨（`col1-rail` / `PrimaryIconRail.tsx`）**：默认 **`52px`**，取消折叠按钮，仅保留右缘 `col1-resize-handle` 在 **`52px ↔ 180px`** 间拖拽展开/收起（阈值 `116px`，支持双击与 `⌘⇧\` / `Ctrl+Shift+\`）；冷启动默认态由设置中心「通用 → 左侧导航栏默认状态」（`settings-rail-default-mode`）独立控制；`col4Open && vw <= 1680` 自动折叠 `180 → 52px`。Zone A（左上「全部项目」`WorkspaceScope` 切换器 + `⌘K` 全局搜索）+ Zone B（7 核心域：收件箱［全站唯一数字角标 `v1-nav-inbox-badge`］/ 会话 / 任务 / 看板 / 文档 / 团队与治理 / 游戏预览）+ Zone C（单个干净 `account-menu-trigger`，弹出 `top-start` Codex 风格账户菜单）。进入设置态全程驻留。
+- **Col 2 统一上下文主列表（`col2-list` / `Col2DomainHost.tsx` + `ContextualMasterListShell.tsx`）**：默认 **`260px`**（拖拽 `220..320px`），**R5 禁止折叠，仅保留拖拽调宽**；单项目全宽「看板」与「创意工作室」保持声明式无 Col 2 布局。各域共用 4 槽模板（`44px` 标题头 + `32px` `/` 搜索 + `28px` 无框筛排 + 分组列表）。
+- **Col 3 主工作 / 详情画布（`col3-canvas` / `.gs-main-canvas`）**：`flex-1`（舒适下限 `520px`）；`1440×900` 默认 **`1128px / 78.3%`**、`3+1` 全开 `728px`；全站统一显式 **`h-[48px]`** `PageHeader`；收起态右上仅留 **1 枚 `[◫]`**（`header-tool-dock-toggle`）。
+- **Col 4 按需辅助面板（`col4-dock` / `RightDockHost.tsx` · 方案 A）**：冷启动默认关闭，按需打开 **`400px`**（`320..680px`，Win 无框下限 `340px`），收起态保留挂起实例零重载瞬时恢复；展开态顶部为 `48px` 单层多标签栏 + 下方 `flex-1` 内容区 + 最右附着 **`36px` 纯 A 类独立工具轨**（`right-dock-tool-rail`，仅收 `内置浏览器` / `游戏预览` / `连接器` 3 项）；完整保留 **20 类内置 Pane** 注册与 `C1–C8` 超链接契约；全站禁用方向性文案（展开右侧 / 右侧栏 / 右侧查看器）。
 
-```mermaid
-flowchart LR
-  Start["启动"] --> Pref{"gamestudio_v3_startup"}
-  Pref -->|"last_project_board(默认) 且项目可访问"| PB["项目 · 看板模式 · 概览+重点任务"]
-  Pref -->|"无历史/项目失效/global_overview"| GO["全局总览 · 全部项目"]
-  GO -->|"进入看板"| PB
-  GO -->|"进入沟通"| PC["项目 · 沟通模式 · 置顶主管汇报"]
-  PB <-->|"P-B 50/50 分段器"| PC
-  PB --> V["概览/看板/列表/甘特/依赖 + Wiki/报告/能力/成员"]
-  PC --> G["群聊(默认空,可建)"]
-  PC --> D["成员 1v1 多会话"]
-  Rail["ProjectRail 顶部 全局总览"] --> GO
-```
+### 按需加载与分包策略
 
-### 按需加载与分包策略（P7 收口）
+- `apps/web/src/components/right-dock/registerBuiltinPanes.tsx` 对低频面板采用 `React.lazy` + `<Suspense>` 懒加载（如 `BrowserRightDockPane`、`CapabilityRunRightDockPane`、`CreativePlanRightDockPane`、`DagTaskRightDockPane`、`GlobalQueueRightDockPane`、`ImageViewerPane`、`PluginRightDockPane`、`WorkItem` / `MemberProfile` / `BotTurnReplay` / `ThreadReplies`），保持首屏轻量化。
+- `apps/web/vite.config.ts` 使用 `@tailwindcss/vite` 插件（Tailwind v4）并配置 `manualChunks` 分包策略（含 `vendor-icons`、`studio-catalogs` 等），保留 1 代旧 chunk 防 404。
 
-- `apps/web/src/components/right-dock/registerBuiltinPanes.tsx` 将 7 个低频按需打开的右侧停靠栏面板改为 `React.lazy` + `<Suspense fallback={DockLoadingFallback}>`（`BrowserRightDockPane`、`CapabilityRunRightDockPane`、`CreativePlanRightDockPane`、`DagTaskRightDockPane`、`GlobalQueueRightDockPane`、`ImageViewerPane`、`PluginRightDockPane`，延续既有 `WorkItem` / `MemberProfile` / `BotTurnReplay` / `ThreadReplies` 4 个懒加载面板）；`ConnectorsRightDockPane`、`FileDiffRightDockPane`、`GamePreviewRightDockPane`、`NeedsYouQueuePane`、`ProjectOverviewRightDockPane`、`TaskReportRightDockPane`、`TraceRightDockPane`、`WorkerSessionRightDockPane` 保持同步导入，确保零同步断言回归并消除 `RightDockHost.tsx` 静态/动态混引告警。
-- `apps/web/vite.config.ts` 的 `manualChunks` 将纯叶子图标注册/字形模块（`apps/web/src/components/icons/`）并入 `vendor-icons`，并将纯静态目录（`lib/themes.ts`、`lib/settings-catalog.ts`、`lib/v3/avatar-presets.ts`）独立拆分为 `studio-catalogs`（不含依赖 `api`/`runtime` 的 `font-catalog.ts`）。
-- 为保持子视图未读信号上报、`WorkerLiveSession` 上下文兼容以及与并行修复分支 `feat/ui-v3-remediation` 零冲突，`App.tsx`、`AppShell.tsx`、`ProjectDispatcherChatView.tsx` 与 `CommunicationHome.tsx` 在 P7-A 保持原状（`App.tsx` 内的 `P6aOverlayGallery` / `P6bMobileGallery` dev 守卫与双 `ToastProvider` 收口由 `feat/ui-v3-remediation` HF-01 处理）。
-- 已确认零生产引用的 `apps/web/src/components/MobileGlobalHomeView.tsx` 已删除并同步更新相关测试；`DashboardView.tsx` 因仍被 `CommandPalette`（`游戏大厅`）、`AppShell`（`case "dashboard"`）及 `web-app.test.tsx` 端到端用例引用而保留（懒加载，零主入口膨胀）。
-- 主入口 `apps/web/dist/assets/index-DrJVDQb_.js` 由基线 `1,570,561 B` 降至 **`1,426,118 B`**（减少 **144,443 B / 141.1 KB**，距 `1,600,000 B` 门禁阈值留有 **173,882 B / 169.8 KB** 安全余量；新增 `studio-catalogs` `52,095 B`、`vendor-icons` `50,894 B`）。
+## 2. 主题、字体与 CSS 分域管线
 
-## 2. 主题与 Token 管线
+- **主题与 OKLCH 令牌**：`apps/web/src/styles/multica-tokens.css` 与 `apps/web/src/lib/themes.ts`（`STUDIO_THEME_VERSION = "4"`，默认 Multica Light/Dark，共 **34 套主题**）。
+- **字体目录**：`apps/web/src/styles/fonts.css` 与 `apps/web/src/lib/font-catalog.ts` 全量加载 **38 个自宿主开源 `@fontsource*` 字体族** 并衔接系统/移动端平台字体目录。
+- **Style Unification v4 与 R6 交互精修**：严守零左竖条、零杂散带框按钮、去胶囊化三铁律；全站桌面顶栏空白区启用 `-webkit-app-region: drag`、控件显式 `no-drag`；滚动容器统一挂载 `5px` 自动隐藏滚动条（`auto-hide-scrollbars.ts/css`，零触碰 `scrollTop`/`overflow` 守住 `1fe9316` 防黑屏不变量）；多页签/列表弹框使用 `.gs-modal-fixed-height` 固定高度内部滚动。
+- **样式分域文件**：`styles/{multica-tokens,layout-3plus1,fonts,mobile-v2,mobile-app,work-detail-v5,message-feedback}.css` 与 `styles/v3/{shell,board,comm,inbox,reports-wiki-v2,preview-team-v2,settings,settings-global-v2,overlays,pages,mobile,mobile-ext,auto-hide-scrollbars}.css`。
 
-- **默认主题**：新增 `studio-quiet-dark`（`DEFAULT_DARK_THEME_ID`）与 `studio-quiet-light`（`DEFAULT_LIGHT_THEME_ID`），保留全部 32 套既有主题，共计 **34 套主题**（`apps/web/src/lib/themes.ts`）。
-- **新增语义令牌**：`StudioThemeTokens` 增加可选字段 `rail`、`card`、`input`、`accentText`、`segmentTrack`、`segmentThumb`，由 `buildThemeCssVariables()` 输出为 `--gs-rail`、`--gs-card`、`--gs-input`、`--gs-accent-text`、`--gs-segment-track`、`--gs-segment-thumb`；旧 32 套主题缺省时自动回退至既有变量（零视觉变化）。
-- **头像底色变量**：`apps/web/src/index.css` 为 `html[data-theme=dark|light]` 定义 `--gs-avatar-{slate|stone|sage|sand|dusk|iron}-{bg|fg|mid}` 三元组。
-- **版本迁移**：`apps/web/src/lib/theme-tokens.ts` 升级 `STUDIO_THEME_VERSION = "4"`；从版本 `"3"` 迁移时，仅将旧默认 `vs-code-dark-modern` / `vs-code-light-modern` 或空值迁至对应 Quiet，显式选择的其他主题完整保留。
-- **跟随系统模式**：`apps/web/src/lib/v3/theme-mode.ts` + `theme-mode-bootstrap.ts` + `components/v3/settings/SystemThemeSync.tsx`，偏好持久化在 `gamestudio_v3_theme_mode`（`light | dark | system`），首屏挂载前同步预写主题 ID 避免闪烁。
-- **分域样式文件**：新样式隔离在 `apps/web/src/styles/v3/{shell,board,comm,mobile,mobile-ext,overlays,pages,settings}.css`，不再继续堆入 `index.css`。
+## 3. 工作区状态、设置中心 IA（R7）与统一插件
 
-## 3. 工作区状态、持久化键与兼容映射
+- **统一作用域（R2 / R3）**：左上项目切换器置顶「全部项目」，基于统一 **`WorkspaceScope`**（`{ kind: "all" } | { kind: "project"; projectId }`）在全部 7 域（桌面 + 移动）原地交互并强同步隔离数据；「创意工作室」唯一入口位于项目切换器底部。
+- **Col 1 默认状态（R5）**：设置项「通用 → 左侧导航栏默认状态」（`settings-rail-default-mode`，默认收起）独立控制冷启动状态，与运行期拖拽解耦。
+- **设置中心 IA（R7 · 3 组 12 分类）**：`apps/web/src/lib/settings-catalog.ts` 重整为：
+  - **`偏好`（`preferences`）**：`general`（通用）、`appearance`（外观与字体）、`account`（账户与安全）
+  - **`AI 与团队`（`agents`）**：`models`（CLI 与模型，原位保留）、`dispatch`（调度与执行）、`quotas`（额度与预算）、`templates`（角色模板与协作，保留模板库）、`studio_members`（工作室成员）
+  - **`扩展与系统`（`connections`）**：`plugins`（插件与扩展）、`channels`（外部渠道与桥接）、`network`（网络与中转）、`updates`（更新与维护）
+  - 旧深链别名通过 `normalizeSettingsSection()` 无损映射；已清除「专业工程视图」（`proMode` / `pro-mode-toggle`）与 6 个死 `orgFeatureFlags` 开关。
+- **统一 9 插件服务端持久化（R7）**：工具 1（`gs.browser`）+ 游戏预览 2 + `markdown_renderer` 6 全部归口 `PluginStoreSection` 与 SQLite `studio_plugins` 持久化（无损迁移旧 `gamestudio_markdown_plugins_v1`，彻底移除 `#settings-markdown-plugins-section`）。
 
-核心纯函数与存储键集中在 `apps/web/src/lib/v3/workspace-state.ts`，运行时上下文由 `WorkspaceV3Provider`（`apps/web/src/lib/v3/workspace-context.tsx`）提供，避免继续膨胀 `lib/store.tsx`。
+## 4. 组件原语与 36 款风格 A 统一正圆头像
 
-| 状态 | 类型 | localStorage 键 | 默认值 / 兼容规则 |
-| :--- | :--- | :--- | :--- |
-| 启动偏好 | `"last_project_board" \| "global_overview" \| "last_location"` | `gamestudio_v3_startup` | 默认 `last_project_board`；上次项目被删/归档/无权限时回退 `global_board` |
-| 项目视图 | `ProjectViewMode`（追加 `"overview" \| "comm"`） | `gamestudio_project_view` | 旧值 `"chat"` 规范化为 `"comm"`（主管汇报）；`"global_home"` 别名映射至 `"global_board"` |
-| 看板子视图 | `"overview" \| "kanban" \| "list" \| "gantt" \| "dependency"` | `gamestudio_v3_board_view:{projectId}` | 默认 `"overview"`（概览与重点任务） |
-| 看板上次子页 | `ProjectViewMode` | `gamestudio_v3_board_subview:{projectId}` | 在看板/沟通模式切换时恢复上次位置 |
-| 沟通选中项 | `{kind:"supervisor"} \| {kind:"group",threadId} \| {kind:"member",memberId,threadId?}` | `gamestudio_v3_comm_sel:{projectId}` | 失效线程/成员自动回退 `supervisor` |
-| 成员沟通偏好 | `Record<memberId, {expanded?, pinned?, muted?}>` | `gamestudio_v3_comm_prefs:{projectId}` | 本机存储 |
-| 全局总览筛选 | `"all" \| "attention" \| "running" \| "needs_you"` | `gamestudio_v3_global_filter` | 默认 `"all"` |
-| 主题模式 | `"light" \| "dark" \| "system"` | `gamestudio_v3_theme_mode` | 未设置时沿用当前主题明暗 |
-| 通知历史 | `NotificationsSnapshot`（最多 100 条） | `gamestudio_v3_notifications_v1` / `gamestudio_v3_read_external_notifs_v1` | 与 `org inbox` 合并展示，无系统推送 |
-| 项目置顶/归档 | `string[]` | `gamestudio_pinned_projects` / `gamestudio_archived_projects` | Rail 置顶项目优先排序 |
-
-- **设置中心 IA（4 组 12 分类）**：`apps/web/src/lib/settings-catalog.ts` 重组为 `preferences`（`general`, `appearance`, `account`）、`agents`（`models`, `dispatch`, `quotas`）、`connections`（`network`, `updates`, `plugins`）、`studio`（`templates`, `studio_members`, `channels`）；`normalizeSettingsSection()` 将旧别名 `members`/`member_templates` → `templates`、`efficiency` → `quotas`、`external_channels` → `channels`。
-
-## 4. 组件原语、24 预设头像与右栏/弹层
-
-- **通用原语（`apps/web/src/components/ui/`）**：新增 `ActionSheet`、`Badge`（`CountBadge`）、`Button`（`IconButton`）、`Card`、`ConfirmDialog`（支持输入名称确认）、`Dialog`、`EmptyState`、`ErrorState`、`Menu`、`ProgressBar`、`SegmentedControl`、`Sheet`（`<1024px` 自动切换）、`Skeleton`、`StatusDot`、`Toast`（`ToastProvider` / `ToastStackPortal`）。
-- **24 款几何预设头像**：
-  - 协议 `packages/protocol/src/user-avatars.ts` 追加 `V3_HUMAN_AVATAR_PRESET_IDS`（`h01..h12`）、`V3_BOT_AVATAR_PRESET_IDS`（`b01..b12`）与 `AVATAR_TONE_IDS`（`slate | stone | sage | sand | dusk | iron`），`mapLegacyAvatarPresetId()` 无损映射旧 `preset-1..8` → `h01..h08`、`bot-1..8` → `b01..b08`。
-  - 渲染 `components/v3/avatar/PresetAvatar.tsx`（Bot 圆角方形、人类正圆，纯 CSS 变量着色）与 `AvatarPickerModal.tsx`（预设 + 6 底色 + 上传 `≤2MB` + 重置）；`UserAvatar` / `MemberAvatar` 内部委托 `PresetAvatar` 保持外部 API 不变。
-- **右栏注册表新增**：`apps/web/src/components/right-dock/registerBuiltinPanes.tsx` 追加 `needs_you_queue`（跨项目待拍板队列）、`org_thread`（群聊话题线程回复，懒加载 `ThreadRepliesPane`）；空态由 `components/v3/dock/RightDockEmptyState.tsx` 承载。
-- **弹层与恢复**：`CommandPalette`（`⌘K` 项目/视图/动作/当前项目数据）、`NotificationCenter`（应用内历史 + 待拍板联动）、`StaleServerRecoveryDialog`（前端过期/断连恢复）、`ConnectionBanner`（顶部轻横幅）。
+- **通用原语（`apps/web/src/components/ui/`）**：`ActionSheet`、`Badge`、`Button`、`Card`、`ConfirmDialog`、`Dialog`、`EmptyState`、`ErrorState`、`Menu`、`ProgressBar`、`SegmentedControl`、`Sheet`（`<1024px` 自动切换）、`Skeleton`、`StatusDot`、`Toast` 等。
+- **36 款风格 A 统一职业正圆头像（R6）**：9 大游戏职业 × 4 款 `256×256` WebP，存放于 `apps/web/public/avatars/studio-a/`，人类与机器人 100% 通用，全站头像、项目徽标与群聊 `#` 徽标统一 **`100%` 正圆形**（`rounded-full`、`data-avatar-shape="circle"`）；禁止点击头部头像直改头像，统一经显式「头像设置」触发；历史旧预设 ID 保持无损兼容映射。
+- **用户统一身份（R6）**：显示名称 + 36 款头像 + 可配置职位头衔 `roleTitle`（迁移 `048_user_role_title.sql`），实时同步设置、账户菜单、团队与 `36×36px` 聊天流（`ChatSenderIdentity` 消费 `resolveCurrentUserIdentity`）。
 
 ## 5. 服务端接口、协议与数据库迁移
 
-### 5.1 全局总览聚合接口（G-01）
-- **路由**：`GET /api/studio/overview?filter=all|attention|running|needs_you`（`apps/server/src/http/routes/studio.routes.ts`，`requireUserSession` + 可访问项目隔离）。
-- **Schema**：`packages/protocol/src/studio-overview.ts`（`StudioOverviewQuerySchema`、`StudioOverviewResponseSchema`）。
-- **服务**：`apps/server/src/services/studio-overview-service.ts`（默认 **5s TTL 内存缓存**、最多 64 项），聚合项目脉搏、当前里程碑、重点任务、主管摘要片段（来自 `director digest` / `report`）、运行中成员头像、待我拍板工作项列表与今日花费/预算余量（无数据时严格返回 `null`）。
-- **前端降级**：`apps/web/src/lib/api-v3/overview.ts` 的 `fetchStudioOverview(filter)` 在离线或旧服务端下回退 `buildFallbackStudioOverview()`（不编造里程碑与金额）。
+### 5.1 核心聚合与线程接口
+- `GET /api/studio/overview?filter=all|attention|running|needs_you`（`studio.routes.ts` / `studio-overview-service.ts`，5s TTL 内存缓存）
+- `PATCH /api/auth/me` 与 `PATCH /api/projects/:projectId/org/members/:memberId`（支持统一头像与 `roleTitle`）
+- `/api/projects/:projectId/org/threads`（列表/创建/PATCH/archive/restore，`mentionOnly` 投递语义）
+- `/api/plugins/*`（R7 统一 9 插件 SQLite `studio_plugins` 持久化）
 
-### 5.2 头像底色接口（G-05）
-- `PATCH /api/auth/me` 支持 `avatarId`（`h01..h12` 与兼容旧 ID）及 `avatarTone`（6 套枚举，非法值返回 `400`）。
-- `PATCH /api/projects/:projectId/org/members/:memberId` 校验 `avatar.presetId` / `avatar.tone`。
-
-### 5.3 Org 线程管理 v3 契约（G-06 / G-07）
-- **Schema**：`packages/protocol/src/org-bus.ts` 扩展 `OrgThreadSettingsSchema`（`{ mentionOnly: boolean }`，旧线程向后兼容默认 `false`，新建群聊弹窗显式传 `true`）、`OrgThreadSchema`（追加 `description`、`settings`、`archivedAt`、`activeTurnStatus`）、`CreateOrgThreadInputSchema`、`UpdateOrgThreadInputSchema`（支持 `participants` 或 `addParticipants`/`removeParticipants` 互斥更新及 `expectedVersion` 乐观锁）、`ListOrgThreadsQuerySchema`（支持 `memberId`、`kinds`、`includeArchived`）。
-- **路由**（`apps/server/src/http/routes/org.routes.ts`）：
-  - `GET /api/projects/:projectId/org/threads?memberId=&kinds=&includeArchived=`
-  - `POST /api/projects/:projectId/org/threads`
-  - `PATCH /api/projects/:projectId/org/threads/:threadId`
-  - `POST /api/projects/:projectId/org/threads/:threadId/archive`
-  - `POST /api/projects/:projectId/org/threads/:threadId/restore`
-- **投递语义**：`kind='channel' && settings.mentionOnly === true` 时，未被 `@` 提及的 Bot 不生成投递（delivery）；归档线程默认不出现在列表，仅 `includeArchived=true` 返回。
-- **前端封装**：`apps/web/src/lib/api-v3/threads.ts`（含防御性客户端过滤与草稿本机键 `commDraftStorageKey`）。
-
-### 5.4 数据库迁移（总计 45 个唯一迁移 `001..045`）
-- `apps/server/src/db/migrations/044_user_avatar_tone.sql`：`users` 表新增 `avatar_tone TEXT`。
-- `apps/server/src/db/migrations/045_org_thread_group_settings.sql`：`org_threads` 表新增 `description TEXT NOT NULL DEFAULT ''`、`settings_json TEXT NOT NULL DEFAULT '{}'`、`archived_at INTEGER`，并创建索引 `idx_org_threads_project_active` 与 `idx_bot_turns_project_thread`；`activeTurnStatus` 在读取时由 `bot_turns` 实时派生。
+### 5.2 数据库迁移（总计 `48` 个唯一迁移 `001..048`）
+- `044_user_avatar_tone.sql`：`users` 表新增 `avatar_tone TEXT`。
+- `045_org_thread_group_settings.sql`：`org_threads` 表新增 `description`、`settings_json`、`archived_at` 与索引。
+- `046_model_pool_tag_dispatch.sql`：`studio_settings` 表新增 `model_pool_json TEXT NOT NULL DEFAULT '{}'`（模型池与标签调度）。
+- `047_work_item_lifecycle_stage.sql`：`work_items` 表新增 `lifecycle_stage TEXT`（工作项生命周期阶段）。
+- `048_user_role_title.sql`：`users` 表新增 `role_title TEXT`（用户可配置职位头衔）。
 
 ## 6. 桌面 Electron 与移动 Capacitor 壳
 
-- **Electron（`apps/desktop-electron/src/window-controller.ts`）**：
-  - 窗口底色统一 `#141517`（浅色回退 `#f1f3f6`）。
-  - macOS：`titleBarStyle: "hiddenInset"`，`trafficLightPosition: { x: 14, y: 10 }`，`TitleBar` 左侧预留 `pl-[72px]`。
-  - Windows：`titleBarStyle: "hidden"` + `titleBarOverlay` 高度 `32px`，符号色按背景亮度在 `#eceef2` / `#171a1f` 间切换。
-- **Capacitor（`apps/mobile/capacitor.config.ts`）**：
-  - `webDir: "../web/dist"` 不变；`StatusBar.backgroundColor: "#141517"`（运行时同步主题色）。
-  - 零新增原生插件，Mobile OTA 兼容门禁维持 `minNativeVersion = 0.5.0`。
-  - 移动视口（`390×844`）采用 4-Tab `MobileTabBar`（总览 / 项目 / 拍板 / 我的）+ 26px 状态与额度细条，`MobileProjectHeader`（P-B 分段器 `358×32`），保留 `resolveMobileBackAction`、`back-overlay-registry` LIFO 返回拦截与 Capacitor 物理返回键。
+- **Electron `45.8.2`（`apps/desktop-electron/src/window-controller.ts`）**：
+  - macOS：预留 **`36px`** 原生红绿灯顶部安全区（`mac-traffic-light-inset`）。
+  - Windows / Linux：无框 `32px` 标题栏拖拽条与动态 **`138px`** 右安全内收路由（`data-col4-open="false"` → Col 3 顶栏；`data-col4-open="true"` → 迁移至 Col 4 顶栏，最小宽 `340px`）；全站顶栏空白区启用 `drag`、交互控件显式 `no-drag`。
+- **Capacitor `7.2.0`（`apps/mobile/capacitor.config.ts`）**：
+  - `webDir: "../web/dist"`，零新增原生插件，Mobile OTA 兼容门禁维持 `minNativeVersion = 0.5.0`。
+  - 移动视口（`390×844`）采用 **`44px` `MobileProjectHeader`** Bottom-Sheet 项目切换器 + **5 等分 `MobileTabBar`**（**`收件箱`［唯一数字角标］/ `会话` / `任务` / `预览` / `更多`**）+ `MobileMorePopover` + 单一 LIFO `MobileHyperlinkSheet`；严禁泄漏桌面 `right-dock-utility-cluster`。
 
-## 7. v3 核心文件地图
+## 7. 现行核心文件地图
 
 | 目录 / 文件 | 职责 |
 | :--- | :--- |
-| `apps/web/src/components/v3/shell/` | `TitleBar`, `ProjectRail`, `ProjectSidebar`, `ModeSwitcher`, `WorkspaceOutlet`, `ConnectionBanner`, `MobileShell` |
+| `apps/web/src/components/v3/shell/` | `PrimaryIconRail`, `Col2DomainHost`, `ContextualMasterListShell`, `col2/*`, `ProjectSwitcherPopover`, `WorkspaceOutlet`, `ConnectionBanner`, `MobileShell` |
 | `apps/web/src/components/v3/global/` | `GlobalOverviewView`, `GlobalSidebar`, `NeedsYouQueuePane`, `ProjectPulseCard` |
-| `apps/web/src/components/v3/board/` | `ProjectBoardHome`, `ProjectOverviewHome`, `BoardSidebar`, `BoardHeader`, `BoardFilterBar`, `BoardKanbanView`, `BoardDependencyView`, `KeyTasksList`, `MilestoneSummaryCard` |
-| `apps/web/src/components/v3/comm/` | `CommunicationHome`, `CommSidebar`, `SupervisorReportView`, `SupervisorBriefCard`, `GroupChatView`, `GroupEmptyState`, `CreateGroupModal`, `MemberChatView`, `MemberSessionList`, `MemberContextMenu`, `OrgMessageCard`, `ThreadRepliesPane` |
+| `apps/web/src/components/v3/board/` | `ProjectBoardHome`, `ProjectOverviewHome`, `BoardHeader`, `BoardFilterBar`, `BoardKanbanView`, `BoardDependencyView`, `KeyTasksList`, `MilestoneSummaryCard` |
+| `apps/web/src/components/v3/comm/` | `CommunicationHome`, `SupervisorReportView`, `SupervisorBriefCard`, `GroupChatView`, `CreateGroupModal`, `MemberChatView`, `MemberSessionList`, `MemberContextMenu`, `OrgMessageCard`, `ThreadRepliesPane` |
 | `apps/web/src/components/v3/mobile/` | `MobileTabBar`, `MobileProjectHeader`, `MobileCommPage`, `MobileNeedsYouPage`, `MobileMePage`, `MobileSettingsHome`, `MobileStudioPagesList`, `MobileWorkItemPage` |
-| `apps/web/src/components/v3/avatar/` | `PresetAvatar`, `AvatarPickerModal` |
-| `apps/web/src/components/v3/overlays/` | `CommandPalette`, `NotificationCenter`, `StaleServerRecoveryDialog` |
-| `apps/web/src/components/v3/pages/` | `PageHeader`, `InboxCardsView`, `ProjectTurnsCostTrendPanel`, `turns-cost-utils` |
-| `apps/web/src/components/v3/dock/` | `RightDockEmptyState` |
-| `apps/web/src/components/v3/settings/` | `SystemThemeSync` |
-| `apps/web/src/components/v3/qa/` | `P6aOverlayGallery`, `P6bMobileGallery`（仅懒加载用于视觉 QA） |
-| `apps/web/src/components/ui/` | 15 个新增 UI 原语及既有 `StudioSelect`、`PanelResizeHandle` 等 |
-| `apps/web/src/lib/v3/` | `workspace-state`, `workspace-context`, `needs-you`, `key-tasks`, `critical-path`, `project-activity`, `use-project-overview-data`, `avatar-presets`, `theme-mode`, `theme-mode-bootstrap`, `settings-startup`, `notifications` |
-| `apps/web/src/lib/api-v3/` | `overview.ts`, `threads.ts` |
-| `apps/web/src/styles/v3/` | `shell.css`, `board.css`, `comm.css`, `mobile.css`, `mobile-ext.css`, `overlays.css`, `pages.css`, `settings.css` |
-| `packages/protocol/src/` | `studio-overview.ts`, `user-avatars.ts`, `org-bus.ts` |
-| `apps/server/src/` | `services/studio-overview-service.ts`, `http/routes/studio.routes.ts`, `http/routes/org.routes.ts`, `db/migrations/044_*.sql`, `db/migrations/045_*.sql` |
-| `scripts/` & `docs/qa/` | `verify-ui-v3-visual.mjs`, `seed-ui-v3-demo.mjs`, `docs/qa/ui-v3/screen-coverage.json`, `docs/qa/ui-v3-acceptance.md` |
+| `apps/web/src/components/right-dock/` | `RightDockHost`, `registerBuiltinPanes`（20 类内置 Pane + `36px` 纯 A 类独立工具轨） |
+| `apps/web/public/avatars/studio-a/` | **36 款风格 A 统一职业正圆头像**（9 职业 × 4 款 `256×256` WebP） |
+| `apps/web/src/lib/` | `themes.ts`（34 套主题）, `font-catalog.ts`（38 款开源字体）, `settings-catalog.ts`（R7 3 组 12 分类）, `auto-hide-scrollbars.ts`, `v3/*`, `api-v3/*` |
+| `apps/web/src/styles/` | `multica-tokens.css`, `layout-3plus1.css`, `fonts.css`, `mobile-v2.css`, `work-detail-v5.css`, `v3/*` |
+| `packages/protocol/src/` | `studio-overview.ts`, `user-avatars.ts`, `org-bus.ts`, `plugins.ts` |
+| `apps/server/src/db/migrations/` | `001..048_*.sql`（共 48 个唯一迁移，含 `046`–`048`） |
+| `scripts/` & `docs/qa/` | `verify-ui-v3-visual.mjs`（`verify:ui-static` / `verify:ui-selftest`）, `verify-web-real.mjs`（`verify:ui-real`）, `seed-ui-v3-demo.mjs`, `docs/qa/verification-baseline.md` |

@@ -8,62 +8,58 @@ supersedes: docs/superpowers/plans/2026-12-05-phase1-core-server.md
 
 ## 1. Monorepo 分层结构
 
-GameStudio 采用 npm Workspaces 组织前后端与跨端外壳（`packages/*`、`apps/*`）：
+GameStudio 采用 npm Workspaces 组织前后端与跨端外壳（`packages/*` 3 项、`apps/*` 7 项，另有 `native/` 与 `plugins/`）：
 
 | 模块路径 | 技术栈 | 核心职责 |
 | :--- | :--- | :--- |
-| `packages/*` | TypeScript / Zod | 共享协议 Schema（如 `@gamestudio/protocol`）、MCP 协议与跨包基础契约 |
-| `apps/server` | Fastify 5.2.2 + `better-sqlite3` 11.9.1 | 控制面 API、Orca CLI 调度桥接、知识库/三账本引擎、Gate 门禁与自进化服务 |
-| `apps/web` | React 19 + Vite 7.3.8 + Tailwind 4 | 极简三栏 Web 工作台，同时作为 Tauri `apps/desktop` 的 `frontendDist`（`../../web/dist`） |
-| `apps/desktop` | Tauri 2.4.0 | macOS 桌面应用 `GameStudio.app`（`com.gamestudio.workbench`，默认 `1320x860`、`Overlay` 标题栏） |
-| `apps/mobile` | Capacitor 7.2.0 | 移动端 PWA / 原生壳工程 |
+| `packages/protocol` | TypeScript / Zod | 共享领域模型、调度状态机、插件清单、头像/总控边界审计与更新清单 Schema |
+| `packages/studio-mcp` | TypeScript | Stdio MCP 服务、`gs-org` 与 `gs-preview` CLI 桥接 |
+| `packages/browser-cli` | TypeScript | 零 MCP 税内置浏览器 CLI（`gs-browser`） |
+| `apps/server` | Fastify 5.2.2 + `better-sqlite3` 11.9.1 | 控制面 API、48 个唯一迁移（`001..048`）、ACP 调度、组织协作、统一插件宿主、知识库/三账本与热更分发 |
+| `apps/web` | React 19 + Vite 7.3.8 + Tailwind 4 | **v8.0 / R7 7 域 `3+1` 全出血工作台**（34 套 Multica OKLCH 主题、36 款风格 A 职业正圆头像、38 款开源自宿主字体） |
+| `apps/desktop-electron` | **Electron 45.8.2** | 现行桌面主壳（`com.gamestudio.workbench`）：原生直渲浏览器、N-API Unity 零拷贝表面 `gs_unity_surface.node`、纯 Node Minisign Ed25519 更新器 |
+| `apps/desktop` | Tauri 2.4.0（已废弃遗壳） | 历史回滚遗壳，**计划于架构治理 Wave 2 正式退役**，不再作为现行主壳或打包入口 |
+| `apps/mobile` | Capacitor 7.2.0 | Android / iOS 原生壳（L1 Web OTA 10s 回滚 + L2 Android `FileProvider` 升级，OTA `minNativeVersion=0.5.0`） |
+| `apps/runner` | TypeScript / Node.js | 远程/本地 Runner Agent 与原生 CLI 执行器适配 |
+| `apps/relay` | TypeScript / `ws` | 轻量自建外网 WSS 中转服务（GSRB v2 二进制隧道，无未用 `zod` 依赖） |
+| `native/unity-bridge` & `plugins/gs.browser` | ObjC++ / C++ / JSON | 跨平台 Unity 原生桥接源码与内置浏览器声明式清单 |
 
 ## 2. 服务端核心引擎（`apps/server/src/`）
 
-### 2.1 调度与长周期执行
-- **总控与 Worker 调度（`services/dispatcher-service.ts`）**：接入 Orca Runtime，按 DAG 依赖拓扑调度各角色 Worker；支持模型分级（`tierT1Model` / `tierT2Model` / `tierT3Model`）、Fast Router、信任级别（`confirm_every_step | key_decisions | full_auto`）、每日预算（`dailyBudgetUsd`）与停滞超时回收（`workerStallTimeoutSec`）。
-- **断点续跑与增量保护（`services/durable-execution-service.ts`）**：
-  - 启动前通过 `captureGitBaseline` 采集基线 SHA（脏工作区使用无侵入 `git stash create`）；
-  - 恢复中断线程时通过 `collectIncrementalWorkSummary` 注入未提交改动与 diff 统计；
-  - 支持三种 Worker 重试模式：`incremental`、`escalate_t3`、`rollback_fresh`；支持对话历史无损压缩（`compactProjectHistory`）。
-- **确定性 0-Token 门禁（`.gamestudio/gate.json`）**：`durable-execution-service.ts` 读取 `.gamestudio/gate.json`（最多 5 条 `{ name, command, timeoutSec }`，`timeoutSec` 限制在 `1s..30s`，默认 `25s`），产出结构化 `GateReport`（`passed | failed | skipped`）及逐条 `GateCheckItem`。
+### 2.1 ACP 调度、长周期执行与组织协作
+- **自研 ACP 调度引擎（`scheduling/`）**：`SchedulingOrchestrator`、`SchedulingEngine`、`AcpRuntimeDriver`、`AcpProviderRegistry`、`WorktreeManager`、`MergeQueueService` 与 `SchedulingMcpGateway`，支持隔离 Git Worktree、前置依赖锁集屏障与模型池/标签调度（迁移 `046`）。
+- **总控与 Worker 调度（`services/dispatcher-service.ts`）**：按 DAG 拓扑调度各角色 Worker，支持能力矩阵、信任级别、每日预算与停滞超时回收。
+- **多成员组织协作（`org/`）**：支持独立 `BotTurnPool` / `BotTurnRunner`、`OrgGraphService`、`MemberReadContextGateway`、`OrgAutomationService`、外部渠道适配与跨项目工作室成员；迁移 `047` 增加工作项生命周期阶段，迁移 `048` 增加用户职位头衔 `roleTitle`。
+- **断点续跑与确定性门禁（`services/durable-execution-service.ts`）**：基线采集、增量工作摘要、`incremental / escalate_t3 / rollback_fresh` 重试、历史压缩，以及 `.gamestudio/gate.json` 0-Token 快速门禁。
 
-### 2.2 项目知识库与三账本体系
-- **知识库扫描与关联（`services/project-knowledge-service.ts`）**：
-  - 扫描根目录白名单（`AGENTS.md`、`README.md`、`GAME_DESIGN.md`、`CHANGELOG.md`）以及 `docs/`、`Docs/`、`Client/Docs/`（最大深度 `4`，上限 `200` 条）；
-  - 通过 `(stat.dev, stat.ino)` 与大小写无关路径双重去重，彻底消除 macOS APFS 大小写冲突导致的重复扫描；
-  - 分类规则：路径含 `design|plan|gdd|gameplay|config|balance|narrative` 归为 `design`；含 `tech|impl|arch|architecture|engineering|spec|rfc` 及 `_ledger/REPO_MAP.md` 归为 `tech`；含 `art|visual|ui-design|concept|assets|style|prompt|storyboard` 归为 `art`；含 `qa|test|verify|verification|screenshot|smoke|bug` 归为 `qa`；其余归为 `general`；
-  - `parseKnowledgeFrontmatter` 解析文件开头 `--- ... ---` 中的 `status`（`canonical | draft | superseded | archived`）、`version`、`supersedes`、`superseded_by`；
-  - 自动按时间窗与摘要引用绑定任务 `deliverables` 与 `referencedDocs`，通过 `buildKnowledgeIndexMarkdown` 与 `buildRoleKnowledgeContract` 注入 Agent 提示词。
-- **三账本记忆（`services/project-ledger-service.ts`）**：
-  - `docs/_ledger/CONSTRAINTS.md`：通过 `ensureProjectLedgers` 初始化，`appendProjectConstraint` 去重追加，刷新时保留已有内容不被覆盖；
-  - `docs/_ledger/REPO_MAP.md`：由 `refreshProjectLedgers` 基于实时目录重新生成，归类为 `tech`；
-  - `docs/_ledger/STATE_DIGEST.md`：仅在缺失时初始化，刷新不覆盖已有正文，供持续追踪当前状态。
+### 2.2 统一插件宿主与更新分发
+- **插件宿主（`plugins/`）**：通过 `StudioPluginHost` 统一装配工具、游戏预览（Unity 实时预览 / Web 预览）与 6 项 `markdown_renderer` 内容渲染插件，共 **9 项内置插件** 持久化于 SQLite `studio_plugins`（无损迁移旧 `gamestudio_markdown_plugins_v1`）。
+- **更新分发（`/api/updates/*`）**：支持局域网控制面（`LanHttp`）、自有 HTTPS 镜像与 GitHub Releases 三源优先级解析、Ed25519 + SHA-256 校验与服务端同步（见 [update-distribution-architecture.md](update-distribution-architecture.md)）。
 
-### 2.3 Skill 扫描与受控自进化
-- **本地 Skill 同步（`services/local-skill-scanner.ts`）**：扫描工作区 `.agents/skills/<dir>/SKILL.md`，要求首行 `---` 含 `name:` 与 `description:`，自动推断 `category` 与 `requiredLocks` 并通过 `POST /api/orca/sync-projects` 挂载到项目。
-- **自进化与健康度**：支持按 `auto_heal_success | qa_fix_cycle | human_steer | milestone | manual` 触发 `/api/projects/:projectId/evolution/reflect` 生成提案，并经 `/api/evolution/proposals/:proposalId/approve|reject` 审批；`/api/skills/health` 与 `/api/skills/:skillId/status`（`active | deprecated | archived`）管理技能质量。
+### 2.3 项目知识库、三账本与自进化
+- **知识库扫描与关联（`services/project-knowledge-service.ts`）**：`(stat.dev, stat.ino)` 与大小写无关路径双重去重，`parseKnowledgeFrontmatter` 解析 `status / version / supersedes / superseded_by`，并支持按任务绑定交付物。
+- **三账本记忆（`services/project-ledger-service.ts`）**：`CONSTRAINTS.md`（不可压缩硬约束）、`REPO_MAP.md`（实时活地图）、`STATE_DIGEST.md`（现状摘要）。
+- **Skill 扫描与自进化（`services/local-skill-scanner.ts`）**：同步 `.agents/skills/<dir>/SKILL.md` 并支持反思提案审批与技能健康度管理。
 
-## 3. 核心 HTTP API 路由（`apps/server/src/http/`）
+## 3. 核心 HTTP / RPC API 路由（`apps/server/src/http/`）
 
-| 路由分组 | 关键端点（`routes/orca-dispatcher.routes.ts`） | 说明 |
+| 路由分组 | 关键端点 | 说明 |
 | :--- | :--- | :--- |
-| 项目与同步 | `POST /api/orca/sync-projects`、`PATCH /api/projects/:projectId` | 同步 Orca 本地仓库与 `.agents/skills`，更新项目描述等元数据 |
-| 调度与恢复 | `GET /api/projects/:projectId/dispatch`、`POST .../dispatch/recover`、`POST .../dispatch/compact`、`GET .../dispatch/metrics` | 线程恢复、历史压缩与 FinOps 指标 |
-| 任务重试 | `POST /api/projects/:projectId/dispatch/workers/:jobId/retry` | 支持 `incremental | escalate_t3 | rollback_fresh` |
-| 知识库读写 | `GET /api/projects/:projectId/knowledge`、`/knowledge/file`、`/knowledge/raw`、`POST /knowledge/file`、`PATCH /knowledge/status` | `/knowledge/raw` 附带 `nosniff` 与 CSP 沙箱头；`middleware.ts` 支持 `?sessionToken=` 供图片直接加载 |
-| 三账本接口 | `GET /api/projects/:projectId/knowledge/ledgers`、`POST .../knowledge/ledgers/refresh` | 读取或刷新 `REPO_MAP.md` 并初始化缺失账本 |
-| 进化与技能 | `GET /api/evolution/proposals`、`POST .../evolution/reflect`、`POST .../approve|reject`、`GET /api/skills/health`、`PATCH /api/skills/:skillId/status` | 受控提案审批与技能生命周期管理 |
+| 健康与聚合 | `GET /healthz`、`GET /api/studio/overview`、`GET /api/search` | 构建漂移探针、全局/单项目脉搏与跨项目全文搜索 |
+| 项目与调度 | `POST /api/orca/sync-projects`、`GET /api/projects/:projectId/dispatch`、`POST .../workers/:jobId/retry` | 同步本地仓库与 Skills、任务调度、恢复与 FinOps 指标 |
+| 组织与线程 | `/api/projects/:projectId/org/*` | 成员档案、多线程创建/归档/恢复、提案审批与消息总线 |
+| 插件与浏览器 | `/api/plugins/*`、`/agent/browser/rpc`（含 `0600` Unix Socket） | R7 统一 9 插件管理与 `gs-browser` 零 MCP 税 RPC |
+| 更新分发 | `/api/updates/status`、`/api/updates/desktop/:target/:arch/:ver`、`/api/updates/mobile/manifest.json`、`POST /api/updates/sync-github` | Electron / Capacitor 同构清单托管与 GitHub 同步 |
+| 知识库与三账本 | `GET/POST /api/projects/:projectId/knowledge*`、`/knowledge/raw`、`/knowledge/ledgers*` | `/knowledge/raw` 附 `nosniff` 与沙箱 CSP 头 |
+| 进化与技能 | `GET /api/evolution/proposals`、`POST .../approve|reject`、`GET /api/skills/health` | 受控提案审批与技能生命周期管理 |
 
-## 4. 前端三栏工作台架构（`apps/web/src/`）
+## 4. 前端 v8.0 / R7 7 域 `3+1` 工作台架构（`apps/web/src/`）
 
 | 组件 / 模块 | 职责与交互边界 |
 | :--- | :--- |
-| `components/AppShell.tsx` | 极简三栏容器：左侧 `252px`（`lg:w-[252px]`）项目折叠树、左下角极简头像触发器及弹出菜单、右侧受控停靠检查栏宿主 |
-| `components/ProjectDispatcherChatView.tsx` | 中间纯净主会话流（极简上下文标题，禁止顶部堆叠多 Tab 或底部杂乱工具按钮） |
-| `components/ProjectTaskKanbanBoard.tsx` | 项目看板视图，任务卡内嵌交付物标签、引用文档数与一键打开报告入口 |
-| `components/ProjectKnowledgeBaseView.tsx` | 项目知识库双栏视图：分类过滤、“仅现行”切换、Markdown/图片预览、新建/编辑及“查看产出任务” |
-| `components/ExecutionInspectorDrawer.tsx` | 右侧非遮挡停靠栏（默认 `420px`，`clampRightPanelWidth` 范围 `340..680px`；任务依赖/报告/能力包/沙箱预览），含实时日志轮询 |
-| `components/StudioSettingsView.tsx` | Codex 风格 3 组 9 分类设置中心（工作台［常规、外观与排版］、AI 与调度［CLI 与模型、调度与自动化、额度与容灾］、扩展与系统［插件与扩展、多端与连接、版本与更新、账户与安全］） |
-| `components/MarkdownContent.tsx` | 统一 Markdown 渲染与图片/代码块安全展示 |
-| `lib/api.ts`、`lib/store.tsx`、`index.css` | 统一 HTTP/WS 客户端、全局状态管理与 Light/Dark 双主题 CSS 令牌 |
+| `components/AppShell.tsx` & `components/v3/shell/*` | 全出血 `3+1` 容器：Col 1 `PrimaryIconRail`（`52/180px` 右缘拖拽无折叠钮、左上「全部项目」`WorkspaceScope` 切换、7 核心域、底部单头像菜单）、Col 2 `Col2DomainHost` + `ContextualMasterListShell`（`260px` 禁折叠仅可拖；全宽看板与创意工作室声明式无 Col 2）、`MobileShell`（`390×844` 5-Tab 底栏） |
+| `components/v3/comm/` & `UnifiedChat*` | Orca 机器人会话树（`40×40px` 头像 + 右侧展开箭头）、`36×36px` 正圆聊天流真实身份、内联 `SupervisorBriefCard`、单 `[+]` 输入框与右缘 `16px` 刻度大纲 |
+| `components/v3/board/` & `docs` | 独立「任务」主从详情与独立全宽 4 列「看板」（无 `needs_you` 列与已完成折叠条）；纯化「文档」（单筛选 + 全组默认折叠，零任务报告） |
+| `components/right-dock/RightDockHost.tsx` | **方案 A 按需辅助面板（Col 4）**：冷启动关闭，打开 `400px`（`320..680px`，Win 无框下限 `340px`），收起态 Col 3 仅留单 `[◫]`，展开态附 `36px` 纯 A 类独立工具轨（内置浏览器 / 游戏预览 / 连接器），完整注册 20 类内置 Pane |
+| `components/StudioSettingsView.tsx` & `lib/settings-catalog.ts` | **R7 3 组 12 分类设置中心**（偏好 / AI 与团队 / 扩展与系统）与统一 9 插件 `PluginStoreSection`（清除 `proMode` 与死开关） |
+| `lib/themes.ts`、`lib/font-catalog.ts`、`styles/` | 34 套 Multica OKLCH 主题（`multica-tokens.css`）、38 款开源自宿主字体（`fonts.css`）、36 款风格 A 统一职业正圆头像（`public/avatars/studio-a/`）、`layout-3plus1.css`、`auto-hide-scrollbars.css`、`mobile-v2.css` |

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="apps/desktop/src-tauri/icons/128x128@2x.png" alt="GameStudio Logo" width="88" height="88" />
+<img src="apps/desktop-electron/assets/icon.png" alt="GameStudio Logo" width="88" height="88" />
 
 # GameStudio
 
@@ -29,10 +29,10 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/art/readme/hero-workbench-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="docs/art/readme/hero-workbench-light.png" />
-  <img src="docs/art/readme/hero-workbench-dark.png" alt="GameStudio 三栏协同工作台" width="960" />
+  <img src="docs/art/readme/hero-workbench-dark.png" alt="GameStudio 7 域 3+1 协同工作台" width="960" />
 </picture>
 
-<sub>自动适配深色 / 浅色主题 · 极简三栏协同流（左侧项目树 · 纯净主会话画布 · 非遮挡右侧执行检查栏）</sub>
+<sub>自动适配深色 / 浅色主题 · v8.0 / R7 7 域 3+1 全出血协同工作台（`52/180px` 可拖域导航轨 · `260px` 禁折叠上下文主列表 · 纯净主画布 · 方案 A 按需辅助面板）</sub>
 
 </div>
 
@@ -77,17 +77,17 @@ flowchart LR
     C --> D["4. 自动发包与热更<br/>macOS · Windows · Android<br/>Ed25519 验签一键同步"]
 ```
 
-- **多成员组织协作体系（Phase 0–3，Migrations `039`–`043`）**：补齐多用户归属与成员身份映射、系统/自定义组织与成员模板（快照版本化、默认 `starter-solo`）、Work Items 四视图看板与甘特图及个人 Needs You 收件箱/全局看板筛选；引入仅存人设/偏好/约定的 Bot 档案与记忆新鲜度机制（5 道写入守卫、TTL/衰减/清理/压缩提案/审阅界面，项目 Wiki、报告与工作项始终实时读取）、显式总监回填、`OrgMessageBus` 唤醒矩阵与总监日报；落地独立于 `WorkerSlots` 的多 Bot 运行时（`BotTurnPool` / `BotTurnRunner`）、`OrgGraphService` 限额、`MemberReadContextGateway`（R0–R2）、9 项护栏/权限交集/透传、`bot_turns` 回放与成本账本、人工审批成员提案及多线程协作；并支持跨项目工作室成员（共享人设、隔离项目上下文）、可配置最大层级深度 4、`OrgAutomationService`（定时/事件/回查/`watch_merge` 与 24h 防风暴仿真）、外部渠道适配（AES-GCM 加密凭据、HMAC Webhook、Slack/飞书/Telegram/通用/`orca_bridge`）、`OrgBridgeService` 作用域令牌与 `gs org` CLI。
+- **多成员组织协作体系与模型池演化（Migrations `001`–`048`）**：在多用户归属与成员模板（`039`–`043`）基础上持续演进至 `048` 迁移（新增 `046` 模型池与标签调度、`047` 工作项生命周期阶段、`048` 用户职位头衔 `roleTitle`）；涵盖 Work Items 四视图看板与甘特图、Inbox Zero 收件箱、Bot 档案与记忆新鲜度守卫、独立 `BotTurnPool` 运行时、`OrgGraphService` 限额、`MemberReadContextGateway`、`OrgAutomationService`、外部渠道适配与 `gs org` CLI。
 - **Super Agent Harness v2（低心智负担与目标一致闭环）**：自动识别 L1/L2/L3 意图车道，支持 `Shift+Tab` 在「自动 | 探索」间无缝切换；复杂任务经 C2 只读 `Explorer` 共创活方案并附带 `Sprint Contract` 验收边界，结合 0-Token 受保护路径门禁、分级异构盲审、双层品味档案（Taste Profile）与单跳项目钩子持续防跑偏。
 - **八类任务报告分型与内联划词批注/引用**：针对功能架构、缺陷修复、界面交互、美术视听、玩法策划、调研评估、QA 验收与发布运维提供专属版式渲染；支持在任务报告、Wiki 文档与会话流中进行卡片右键引用或划词内联批注锚定，并一键忠实编译直达总控拆单执行。
 - **任务前置依赖调度与快照锁集屏障**：支持多工单前置依赖（`dependsOn`）编排、快照锁集屏障阻塞校验与异常决策卡审批放行，防止未就绪前置任务串联导致的主干污染。
 - **极简输入与统一返回导航**：收口精简 `Composer` 附件与模式控制区、优化会话流与产物列表展开体验，并引入 `BackOverlayRegistry` 统一管理全端返回栈与面包屑导航。
-- **Electron 桌面壳迁移（原生直渲与 Minisign 热更）**：采用 Electron 桌面主壳，内置原生直渲浏览器视图、不受后台节流限制的 AI 后台 Space、N-API Unity 零拷贝预览表面（macOS IOSurface / Windows DXGI）以及兼容 Ed25519 验签的纯 Node Minisign 自动更新器（保留旧版 Tauri 源码作回滚参考）。
+- **Electron 45.8.2 桌面主壳（原生直渲与 Minisign 热更）**：现行桌面主壳位于 `apps/desktop-electron/`，内置原生直渲浏览器视图、不受后台节流限制的 AI 后台 Space、N-API Unity 零拷贝预览表面（macOS IOSurface / Windows DXGI）以及兼容 Ed25519 验签的纯 Node Minisign 自动更新器（旧版 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役）。
 - **能力 / 档位 / 活动模型调度与容灾热切换**：支持自发现本地订阅制 CLI（如 `opencode acp`、`agy acp`），设置中心按能力 / 档位 / 活动维度（含 Phase 4 生图能力 Provider 与视觉附件路由，已移除旧版「岗位」措辞）及 CLI / 模型 / 推理档位（`model_effort`）分层配置并自动保存；单模型额度受限时按冷却池自动切换同等级备选模型，并支持运行中无缝切换总控模型与任务目标保真（Mandate Fidelity）原文透传。
 - **全链路零回退性能优化**：涵盖 SQLite WAL/索引调优与队列语句缓存（Migration 032）、RBAC/WS 广播鉴权剪枝、非阻塞异步门禁与 Worktree 准备钩子、流存储 SQL LIMIT 下推与 ACP 游标流解析、知识库/任务报告 Diff 缓存与 N+1 消除，以及前端 WS 感知轮询退避、局部 1s 耗时时钟、O(N) 批注索引与 Vite 18-chunk 按需分包（首包主入口缩减约 40%）。
 - **Unity 静默后台实时预览与高分设备遮罩**：默认自动拉起 Unity Play 预览并支持后台静默托管 Editor（`-batchmode` + 模式 3 隐身），支持打包模式切换、原生零拷贝表面宿主（macOS IOSurface / Windows DXGI）与硬件 H.264 串流（WebCodecs/MSE + Relay GSRB v2），以及高分辨率分组设备预设与刘海/安全区叠加层。
-- **Orca 风格极简界面、32 套主题与跨平台字体目录**：采用 Geist 字体、Lucide 图标引擎、克制三栏卡片壳与扁平边框/分割线，内置 32 套实时预览主题预设、系统/移动端平台字体目录与自动保存设置体验。
-- **可扩展多标签右侧停靠栏与引用路由解耦**：右侧停靠栏升级为可扩展自适应多标签容器（统一承载 Worker 会话、任务报告、Diff、Trace、DAG、插件、浏览器与图片查看器），并彻底解耦列表选中态与右侧内容引用。
+- **v8.0 / R7 7 域 `3+1` 空间架构、34 套主题与 36 款统一头像**：采用全出血 `3+1` 空间架构（`52/180px` 可拖域导航轨 + `260px` 禁折叠主列表 + `h-[48px]` 主画布 + 方案 A 辅助面板）、`lucide-react` 图标与 Style Unification v4 语法，内置 **34 套 Multica OKLCH 主题**、**38 款开源自宿主 `@fontsource*` 字体 + 系统字体目录**、**36 款风格 A 职业正圆头像**（人机通用）、**3 组 12 分类设置中心**与**统一 9 插件服务端持久化**（SQLite `studio_plugins`）。
+- **方案 A 按需辅助面板（Col 4）与 `36px` 纯独立工具轨**：冷启动默认关闭、收起态仅留单 `[◫]` 切换钮，展开态附着 `36px` 纯 A 类独立工具轨（内置浏览器 / 游戏预览 / 连接器），完整保留 20 类内置 Pane 注册与 `C1–C8` 超链接契约。
 - **内置浏览器插件（`gs.browser`）**：独立完整 Chromium 运行时（Electron 原生直渲 / Chrome for Testing 双模），极简 `36px` 单行工具栏 + Portal 溢出菜单，支持用户空间延迟挂载 CDP（防反自动化拦截）、智能标签与递归 OAuth 弹窗、HTTP Basic/Digest/Proxy 认证弹窗、Electron 主进程加密密码库（`safeStorage` + AES-256-GCM + Touch ID 查看保护 + 用户空间隔离 Preload 保存/填充）、Chrome/Edge/Arc 同内核本地数据导入（含 CSV/HTML 兜底）、AI 空间共享登录态开关、`storageState` 导入导出、隔离的 AI 后台 Space / 只读监看 / 人工接管（handoff），并通过零 MCP 税的 `gs-browser` CLI（`gs-browser run` / `gs-browser skill` + `/agent/browser/rpc`）仅向 `worker`/`integrator` 提供受控脚本化自动化（严禁注入总控与无 Shell 的 `explorer` 角色）。
 - **移动端 Capacitor 架构适配与原生修复**：适配移动端平台字体目录、焦点与弹层交互、桌面专属能力与 `gs.browser` 门控，启用 Android 15 edge-to-edge 并接入 iOS `LanDiscoveryPlugin`，同时将 OTA 最低原生壳 / 服务端 API 版本门禁动态对齐发版版本（Migrations 036/037）。
 - **内置游戏研发能力包（Capability Packs v2）**：开箱附带 GDD 规格、数值/经济/抽卡/心流仿真、2D 切图、3D glTF/Blender、Unity Bridge 与 L0–L4 独立盲审工具链。
@@ -103,16 +103,16 @@ flowchart LR
     <td width="50%" align="center" valign="top">
       <img src="docs/art/readme/hero-workbench-light.png" alt="浅色主题三栏工作台" />
       <br />
-      <strong>浅色暖调工作台（Warm Light）</strong>
+      <strong>浅色暖调工作台（Multica Light）</strong>
       <br />
-      <sub>6 套离线自宿主调色板 + 7 款本地字体，长时间创作舒适不刺眼</sub>
+      <sub>34 套 Multica OKLCH 主题 + 38 款开源自宿主字体与系统字体目录，长时间创作舒适不刺眼</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="docs/art/readme/settings-updates-dark.png" alt="多端协同与 GitHub 热更新设置中心" />
       <br />
       <strong>多端与远程 · 一键同步 GitHub 热更</strong>
       <br />
-      <sub>全部设置统一收口至 3 组 9 分类设置中心，支持局域网 / 自有镜像 / GitHub 多源协同与历史回滚</sub>
+      <sub>全部设置统一收口至 3 组 12 分类设置中心（偏好 / AI 与团队 / 扩展与系统）与统一 9 插件服务端持久化，支持局域网 / 自有镜像 / GitHub 多源协同与历史回滚</sub>
     </td>
   </tr>
 </table>
@@ -122,7 +122,7 @@ flowchart LR
   <br />
   <strong>移动端原生 App 体验（Android / iOS Capacitor Shell）</strong>
   <br />
-  <sub>全视口 App 化交互 · 局域网 6 位核对码自动配对 · 外网自动切自有 Relay · L1 Web OTA 2 秒热切（含 10 秒看门狗防砖回滚）</sub>
+  <sub>`390×844` 全视口 App 化交互 · 5-Tab 底栏（收件箱 / 会话 / 任务 / 预览 / 更多）· 局域网 6 位核对码自动配对 · 外网自动切自有 Relay · L1 Web OTA 2 秒热切（含 10 秒看门狗防砖回滚）</sub>
 </div>
 
 ---
@@ -164,9 +164,9 @@ flowchart LR
 GameStudio 支持**公开仓库直连**与**控制面服务端安全同步（兼容私有派生仓库）**两种模式，全程强制校验 **Ed25519 签名 + 全文件 SHA-256**：
 
 1. **公开仓库直连模式（当前默认 `fujisheng/GameStudio`）**：
-   - 本仓库现已设为公开，桌面端（`tauri.github.conf.json`）与手机端在 **「设置 → 多端与远程 → 版本与自动更新」** 中保持 `fujisheng/GameStudio`，即可直接通过 HTTPS 匿名拉取 `releases/latest/download/{latest.json,mobile-manifest.json}` 并完成 Ed25519 验签升级。
+   - 本仓库现已设为公开，桌面端（Electron 纯 Node Minisign Updater）与手机端在 **「设置 → 扩展与系统 → 更新与维护」** 中保持 `fujisheng/GameStudio`，即可直接通过 HTTPS 匿名拉取 `releases/latest/download/{latest.json,mobile-manifest.json}` 并完成 Ed25519 验签升级。
 2. **控制面服务端同步模式（局域网加速 / 私有派生仓库适用）**：
-   - **界面一键同步**：打开工作台 **「设置 → 多端与远程 → 版本与自动更新」**，点击 **「从 GitHub 同步」**；
+   - **界面一键同步**：打开工作台 **「设置 → 扩展与系统 → 更新与维护」**，点击 **「从 GitHub 同步」**；
    - **或命令行同步**：
      ```bash
      TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio \
@@ -177,7 +177,7 @@ GameStudio 支持**公开仓库直连**与**控制面服务端安全同步（兼
 
 ### 4. 安全凭据与已知限制说明
 
-- **零明文凭据**：全部签名密钥均托管在 GitHub Actions Repository Secrets（`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），与本地外置盘受控签名目录保持同一指纹，保证 Android 终身免卸载覆盖升级。
+- **零明文凭据**：全部签名密钥均托管在 GitHub Actions Repository Secrets（`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY`［历史保留密钥名，现由 Electron 纯 Node Minisign Ed25519 签名器 `sign-minisign.mjs` 复用］、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），与本地外置盘受控签名目录保持同一指纹，保证 Android 终身免卸载覆盖升级。
 - **平台限制透明说明**：
   1. **公开仓库与私有派生仓库**：主仓 `fujisheng/GameStudio` 已为公开仓库，客户端可直接通过 HTTPS 匿名拉取更新清单与产物；若团队基于私有 Fork 部署，可由本机控制面服务端通过 `gh auth` / `STUDIO_GITHUB_TOKEN` 验签同步后分发。
   2. **macOS 公证（Notarization）**：如未配置付费 Apple Developer ID Secrets（`APPLE_SIGNING_IDENTITY` / `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`），CI 产物采用 Ad-hoc + Minisign 签名；首次手动打开 `.dmg` 可能触发系统 Gatekeeper 确认，安装至 `~/Applications/GameStudio.app` 后即可正常享受 Minisign 验签原地热更新。
@@ -190,7 +190,7 @@ GameStudio 支持**公开仓库直连**与**控制面服务端安全同步（兼
 
 ### 基础环境
 - **Node.js** `>= 22` + `npm`（仓库根使用 npm Workspaces）
-- 原生打包按需安装：Rust toolchain（桌面端）、JDK 21 + Android SDK（Android 端）
+- 原生打包按需安装：Xcode Command Line Tools（macOS 原生插件） / MSVC + NSIS（Windows 打包）、JDK 21 + Android SDK（Android 端）
 
 ### 安装、构建与启动
 
@@ -217,13 +217,13 @@ node apps/server/dist/index.js
 ```text
 +-----------------------------------------------------------------------+
 |                       多端客户端 (apps/web/dist)                       |
-|   Web 工作台   |   Tauri 2.4 (macOS / Windows)   |  Capacitor Android |
+|   Web 工作台   |  Electron 45.8 (macOS / Windows) |  Capacitor Android |
 +-----------------------------------------------------------------------+
                  |  HTTP REST + WebSocket (/ws/client)
                  v  (外网可选经 @gamestudio/relay 出站 WSS 隧道)
 +-----------------------------------------------------------------------+
 |                    控制面服务端 (@gamestudio/server)                    |
-|  Fastify 5 + better-sqlite3 (Migrations 001..030)                     |
+|  Fastify 5 + better-sqlite3 (Migrations 001..048)                     |
 |  - SchedulingOrchestrator / EffectsQueue / Worktree & MergeQueue      |
 |  - ProjectKnowledgeService / ProjectLedgerService / TaskReportService |
 |  - UpdateDistributionService & GitHub Release Sync (/api/updates/*)   |
@@ -245,8 +245,8 @@ node apps/server/dist/index.js
 | :--- | :--- |
 | **共享协议与 MCP** | TypeScript 5.7、`zod` 3.24 |
 | **控制面服务端** | Node.js `>=22`、Fastify 5.2.2、`better-sqlite3` 11.9.1、`ws` 8.18、`sharp` 0.33 |
-| **Web 工作台** | React 19、Vite 7.3.8、Tailwind CSS 4、`react-markdown`、`@phosphor-icons/react`、`@fontsource*` |
-| **桌面端与移动端** | Tauri 2.4.0（macOS / Windows）、Capacitor 7.2.0（Android / iOS） |
+| **Web 工作台** | React 19、Vite 7.3.8、Tailwind CSS 4、`react-markdown`、`lucide-react`、38 个 `@fontsource*` 字体包 |
+| **桌面端与移动端** | **Electron 45.8.2**（macOS / Windows 主壳；旧 Tauri 2.4 遗壳待 Wave 2 退役）、Capacitor 7.2.0（Android / iOS） |
 | **测试与工程化** | npm Workspaces、Vitest 3.x、Chromium CDP 零 Mock 实机校验、GitHub Actions |
 
 ### 仓库目录结构
@@ -258,12 +258,15 @@ GameStudio/
 │   ├── studio-mcp/             # Stdio MCP 服务与 studio-cli 桥接
 │   └── browser-cli/            # 内置浏览器本地 CLI（gs-browser，零 MCP 上下文税）
 ├── apps/
-│   ├── server/                 # Fastify 控制面、SQLite 迁移 (001..030)、ACP 调度与热更分发服务
-│   ├── web/                    # React 19 极简三栏前端工作台
-│   ├── desktop/                # Tauri 2.4 桌面端（macOS / Windows）
+│   ├── server/                 # Fastify 控制面、SQLite 迁移 (001..048)、ACP 调度、插件宿主与热更分发服务
+│   ├── web/                    # React 19 v8.0 / R7 7 域 3+1 前端工作台
+│   ├── desktop-electron/       # Electron 45.8.2 桌面主壳、N-API Unity 表面、内置浏览器与 Minisign 更新器
+│   ├── desktop/                # 旧版 Tauri 2.4 遗壳（计划于 Wave 2 正式退役）
 │   ├── mobile/                 # Capacitor 7 移动端（Android / iOS）
 │   ├── runner/                 # 远程/本地 Runner Agent
-│   └── relay/                  # 零第三方依赖自建外网 WSS 中转服务
+│   └── relay/                  # 轻量自建外网 WSS 中转服务
+├── native/                     # 跨平台 Unity 原生桥接源码（unity-bridge）
+├── plugins/                    # 声明式内置插件清单（gs.browser）
 ├── scripts/
 │   ├── assemble-github-release.mjs  # GitHub Actions 多平台清单组装与 Ed25519 自验签
 │   ├── sync-github-release.mjs      # 从 GitHub Releases 验签同步至本机热更槽位
@@ -286,10 +289,14 @@ GameStudio/
 | :--- | :--- |
 | `npm run build` | 编译 `packages/*`、`apps/server`（含 SQLite 迁移复制）与 `apps/web` |
 | `npm run typecheck` | 全仓 TypeScript 类型检查（`tsc -b` + `@gamestudio/web`） |
-| `npm test` | 运行 Vitest 全量自动化测试（228 个测试文件 / 1286 个用例） |
-| `node scripts/check-migrations.mjs` | 校验所有 SQLite 迁移文件前缀唯一性 |
+| `npm test` | 运行 Vitest 全量自动化测试（基线 386 个测试文件 / 2,257 个用例，随架构治理波次动态变化） |
+| `node scripts/check-migrations.mjs` | 校验所有 SQLite 迁移文件前缀唯一性（`001..048`，共 48 个） |
 | `node scripts/sync-versions.mjs --check` | 校验全仓与桌面/移动原生工程版本号一致性 |
+| `npm run verify:ui-static` | 执行 8 项 UI 静态规则门禁扫描（须 `0 hits`） |
+| `npm run verify:ui-selftest` | 运行视觉门禁自测（`--self-test --port 3992`） |
 | `npm run verify:ui-real` | 启动零 Mock 真实服务端并使用本机无头 Chromium 执行实机 UI 与几何验收 |
+| `npm run desktop:electron:build` | 编译 Electron 主进程/Preload 与 `gs_unity_surface.node` 原生插件 |
+| `npm run desktop:electron:package:mac` / `desktop:electron:package:win` | 打包 macOS / Windows Electron 桌面安装产物 |
 | `npm run release:sync-github` | 从 GitHub Releases 验签拉取最新版本至本机热更槽位 |
 | `npm run release:web` / `release:lan -- --full` | 本地局域网 Web OTA 快车道 / 全量发包 |
 | `npm run server:install-agent` / `server:status` / `server:restart` | macOS `launchd` 后台守护管理 |
@@ -314,4 +321,4 @@ GameStudio/
 
 - **协作与长期记忆**：[AGENTS.md](AGENTS.md) · [CONSTRAINTS.md](docs/_ledger/CONSTRAINTS.md) · [REPO_MAP.md](docs/_ledger/REPO_MAP.md) · [STATE_DIGEST.md](docs/_ledger/STATE_DIGEST.md)
 - **产品与架构**：[产品规划 v2](docs/design/gamestudio-product-plan.md) · [技术架构 v2](docs/tech/gamestudio-architecture-v2.md) · [Super Agent Harness v2 架构](docs/tech/super-agent-harness-v2-architecture.md) · [开发者与发包手册](docs/tech/developer-guide.md) · [ACP 调度架构](docs/tech/scheduling-acp-architecture.md) · [多端同构更新分发架构](docs/tech/update-distribution-architecture.md) · [自建外网 Relay 部署手册](docs/tech/self-hosted-relay-deploy-runbook.md)
-- **设计与质量**：[UI 设计规范 v2](docs/art/ui-design-system.md) · [图标体系规范](docs/art/icon-system-upgrade-v1.md) · [质量验收基线](docs/qa/verification-baseline.md)
+- **设计与质量**：[UI 设计规范 v8.0](docs/art/ui-design-system.md) · [图标体系规范](docs/art/icon-system-upgrade-v1.md) · [质量验收基线](docs/qa/verification-baseline.md)
