@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { MemberKindSchema, type MemberKind, type UserPermission, type UserRole } from "./enums.js";
 import {
+  ALL_ORG_PROJECT_PERMISSIONS,
+  ALL_TRUE_ORG_PERMISSIONS,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   OrgGuardrailConfigSchema,
+  OrgProjectPermissionsMapSchema,
+  makeOrgPermissionsMap,
   normalizeOrgGuardrailConfig,
-} from "./org-phase2.js";
+  type OrgProjectPermissionsMap,
+} from "./org-primitives.js";
 import {
   AnyAvatarPresetIdSchema,
   AvatarToneIdSchema,
@@ -81,92 +86,15 @@ export function normalizeOrgSettings(raw: unknown): OrgSettings {
       };
 }
 
-/** Fine-grained project-level org permissions (16 keys covering templates, claim, schedule, memory & org). */
-export const OrgProjectPermissionSchema = z.enum([
-  "message",
-  "edit_items",
-  "claim",
-  "plan_schedule",
-  "manage_timeline",
-  "assign",
-  "dispatch",
-  "approve_merge",
-  "approve_gate",
-  "manage_org",
-  "edit_charter",
-  "memory_review",
-  "memory_admin",
-  "budget",
-  "template_manage",
-  "template_use",
-]);
-export type OrgProjectPermission = z.infer<typeof OrgProjectPermissionSchema>;
-
-export const ALL_ORG_PROJECT_PERMISSIONS: ReadonlyArray<OrgProjectPermission> =
-  OrgProjectPermissionSchema.options;
-
-export const OrgProjectPermissionsMapSchema = z.object({
-  message: z.boolean().default(true),
-  edit_items: z.boolean().default(false),
-  claim: z.boolean().default(false),
-  plan_schedule: z.boolean().default(false),
-  manage_timeline: z.boolean().default(false),
-  assign: z.boolean().default(false),
-  dispatch: z.boolean().default(false),
-  approve_merge: z.boolean().default(false),
-  approve_gate: z.boolean().default(false),
-  manage_org: z.boolean().default(false),
-  edit_charter: z.boolean().default(false),
-  memory_review: z.boolean().default(false),
-  memory_admin: z.boolean().default(false),
-  budget: z.boolean().default(false),
-  template_manage: z.boolean().default(false),
-  template_use: z.boolean().default(false),
-});
-export type OrgProjectPermissionsMap = z.infer<typeof OrgProjectPermissionsMapSchema>;
-
-export function makeOrgPermissionsMap(
-  overrides: Partial<OrgProjectPermissionsMap> = {},
-): OrgProjectPermissionsMap {
-  return OrgProjectPermissionsMapSchema.parse({
-    message: false,
-    edit_items: false,
-    claim: false,
-    plan_schedule: false,
-    manage_timeline: false,
-    assign: false,
-    dispatch: false,
-    approve_merge: false,
-    approve_gate: false,
-    manage_org: false,
-    edit_charter: false,
-    memory_review: false,
-    memory_admin: false,
-    budget: false,
-    template_manage: false,
-    template_use: false,
-    ...overrides,
-  });
-}
-
-export const ALL_TRUE_ORG_PERMISSIONS: OrgProjectPermissionsMap = makeOrgPermissionsMap({
-  message: true,
-  edit_items: true,
-  claim: true,
-  plan_schedule: true,
-  manage_timeline: true,
-  assign: true,
-  dispatch: true,
-  approve_merge: true,
-  approve_gate: true,
-  manage_org: true,
-  edit_charter: true,
-  memory_review: true,
-  memory_admin: true,
-  budget: true,
-  template_manage: true,
-  template_use: true,
-});
+export {
+  ALL_ORG_PROJECT_PERMISSIONS,
+  ALL_TRUE_ORG_PERMISSIONS,
+  OrgProjectPermissionSchema,
+  OrgProjectPermissionsMapSchema,
+  makeOrgPermissionsMap,
+  type OrgProjectPermission,
+  type OrgProjectPermissionsMap,
+} from "./org-primitives.js";
 
 /** Default permissions by behavior profile / role (OD-8: human collaborator dispatch defaults false). */
 export const DEFAULT_ORG_PERMISSIONS_BY_ROLE: Readonly<

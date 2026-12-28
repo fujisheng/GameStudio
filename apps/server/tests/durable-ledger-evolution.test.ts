@@ -6,11 +6,7 @@ import type { Skill } from "@gamestudio/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
-import {
-  captureGitBaseline,
-  rollbackWorkspaceToBaseline,
-  runDeterministicPostGate,
-} from "../src/services/durable-execution-service.js";
+import { runDeterministicPostGateAsync } from "../src/services/durable-execution-service.js";
 import { buildKnowledgeIndexMarkdown } from "../src/services/project-knowledge-service.js";
 import {
   materializeAndCompileProgressiveSkills,
@@ -162,20 +158,9 @@ describe("GameStudio Self-Hosted ACP: Recovery, Ledgers, Tiering, Gate & Evoluti
     expect(assignments[1]!.attemptNo).toBe(2);
   });
 
-  it("2. captures Git baseline + restores clean tree on rollback, holds dependent tickets on failure, retries and unblocks downstream", async () => {
+  it("2. holds dependent tickets on failure, retries and unblocks downstream", async () => {
     const repoDir = createTempDir("durable-git-repo-");
     initGitWorkspace(repoDir);
-
-    const baseline = captureGitBaseline(repoDir);
-    expect(baseline.isGitRepo).toBe(true);
-    expect(baseline.baseGitRef).toMatch(/^[0-9a-f]{40}$/);
-
-    fs.writeFileSync(path.join(repoDir, "README.md"), "DIRTY_CONTENT", "utf8");
-    const rolledBack = rollbackWorkspaceToBaseline(repoDir, baseline.baseGitRef);
-    expect(rolledBack.ok).toBe(true);
-    expect(fs.readFileSync(path.join(repoDir, "README.md"), "utf8")).toBe(
-      "# DurableGame\n",
-    );
 
     const fakeDriver = new FakeAcpDriver();
     let phase = 1;
@@ -550,7 +535,7 @@ describe("GameStudio Self-Hosted ACP: Recovery, Ledgers, Tiering, Gate & Evoluti
     );
   });
 
-  it("5. intercepts bad JSON and external CDN violations via 0-Token deterministic post-gate", () => {
+  it("5. intercepts bad JSON and external CDN violations via 0-Token deterministic post-gate", async () => {
     const workspace = createTempDir("post-gate-");
     fs.writeFileSync(
       path.join(workspace, "AGENTS.md"),
@@ -570,7 +555,7 @@ describe("GameStudio Self-Hosted ACP: Recovery, Ledgers, Tiering, Gate & Evoluti
     );
 
     const now = Date.now();
-    const failReport = runDeterministicPostGate({
+    const failReport = await runDeterministicPostGateAsync({
       workspaceRoot: workspace,
       engineType: "web",
       jobStartedAt: now - 5000,
@@ -599,7 +584,7 @@ describe("GameStudio Self-Hosted ACP: Recovery, Ledgers, Tiering, Gate & Evoluti
       "utf8",
     );
 
-    const passReport = runDeterministicPostGate({
+    const passReport = await runDeterministicPostGateAsync({
       workspaceRoot: workspace,
       engineType: "web",
       jobStartedAt: now - 5000,

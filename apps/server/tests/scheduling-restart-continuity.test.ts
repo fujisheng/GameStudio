@@ -646,4 +646,150 @@ describe("Scheduling Restart & App-Upgrade Continuity (TDD)", () => {
     expect(row.last_error).toBeNull();
     expect(row.generation).toBe(2);
   });
+
+  it("isolates runtime recoverInterruptedThread(projectA) / POST /dispatch/recover to projectA without interrupting projectB running workers", async () => {
+    const envA = createTestEnv();
+    const envB = createTestEnv();
+    const driver = new FakeAcpDriver();
+    driver.onWorkerSession = async ({ mcpHttpUrl }) => {
+      await callMcpTool(mcpHttpUrl!, "worker_report", {
+        state: "ready",
+        summary: "recovered ok",
+      });
+    };
+
+    const server = await buildServer(envA.config, { runtimeDriver: driver });
+    cleanups.push(async () => {
+      await server.close();
+    });
+    const httpBase = await server.app.listen({ port: 0, host: "127.0.0.1" });
+    const { cookie, projectId: projectA } = await loginAndCreateProject(
+      httpBase,
+      envA.repoDir,
+    );
+    const projBRes = await fetch(`${httpBase}/api/dispatch/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        name: "Project B Continuity",
+        idea: "Must stay untouched during projectA recover",
+        engineType: "web",
+        localPath: envB.repoDir,
+        autoStart: false,
+      }),
+    });
+    expect(projBRes.status).toBe(201);
+    const projectB = ((await projBRes.json()) as { project: { id: string } }).project.id;
+
+    const now = Date.now() - 5000;
+    // Project A: running ticket to recover
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+          id, project_id, title, mandate, role_label, workspace_mode, status,
+          active_assignment_id, provider_id, depends_on_json, created_at, updated_at
+        ) VALUES ('tkt-rec-a', ?, 'Recover A', 'Finish A', '技术', 'serial_shared', 'running', 'asg-rec-a', 'antigravity', '[]', ?, ?)`,
+      )
+      .run(projectA, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_assignments (
+          id, ticket_id, attempt_no, role, provider_id, driver_session_id, status, started_at, created_at
+        ) VALUES ('asg-rec-a', 'tkt-rec-a', 1, 'worker', 'antigravity', 'sess-a-1', 'running', ?, ?)`,
+      )
+      .run(now, now);
+
+    // Project B: running + stranded queued + waiting_human tickets that MUST stay untouched
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+          id, project_id, title, mandate, role_label, workspace_mode, status,
+          active_assignment_id, provider_id, depends_on_json, created_at, updated_at
+        ) VALUES
+          ('tkt-rec-b', ?, 'Running B', 'Keep B running', '技术', 'serial_shared', 'running', 'asg-rec-b', 'antigravity', '[]', ?, ?),
+          ('tkt-rec-b-queued', ?, 'Queued B', 'Keep B queued', '技术', 'serial_shared', 'queued', 'asg-rec-b-q', 'antigravity', '[]', ?, ?),
+          ('tkt-rec-b-wh', ?, 'WaitingHuman B', 'Keep B waiting_human', '技术', 'serial_shared', 'waiting_human', 'asg-rec-b-wh', 'antigravity', '[]', ?, ?)`,
+      )
+      .run(projectB, now, now, projectB, now, now, projectB, now, now);
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_assignments (
+          id, ticket_id, attempt_no, role, provider_id, driver_session_id, status, started_at, created_at
+        ) VALUES
+          ('asg-rec-b', 'tkt-rec-b', 1, 'worker', 'antigravity', 'sess-b-1', 'running', ?, ?),
+          ('asg-rec-b-q', 'tkt-rec-b-queued', 1, 'worker', 'antigravity', NULL, 'pending', NULL, ?),
+          ('asg-rec-b-wh', 'tkt-rec-b-wh', 1, 'worker', 'antigravity', 'sess-b-wh', 'running', ?, ?)`,
+      )
+      .run(now, now, now, now, now);
+
+    // Runtime recover scoped to project A
+    const recoverRes = await fetch(
+      `${httpBase}/api/projects/${projectA}/dispatch/recover`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: "{}",
+      },
+    );
+    expect(recoverRes.status).toBe(200);
+    expect(((await recoverRes.json()) as { recovered: boolean }).recovered).toBe(true);
+
+    // Project A recovered cleanly
+    const asgA = server.db
+      .prepare("SELECT status FROM scheduling_assignments WHERE id = 'asg-rec-a'")
+      .get() as { status: string };
+    expect(asgA.status).toBe("interrupted");
+    await waitFor(
+      () => server.schedulingOrchestrator.engine.listTickets(projectA),
+      (list) => list.find((t) => t.id === "tkt-rec-a")?.status === "merged",
+      5000,
+    );
+
+    // Project B MUST remain completely untouched
+    const ticketB = server.db
+      .prepare("SELECT status, active_assignment_id FROM scheduling_tickets WHERE id = 'tkt-rec-b'")
+      .get() as { status: string; active_assignment_id: string | null };
+    expect(ticketB.status).toBe("running");
+    expect(ticketB.active_assignment_id).toBe("asg-rec-b");
+
+    const asgB = server.db
+      .prepare("SELECT status, ended_at FROM scheduling_assignments WHERE id = 'asg-rec-b'")
+      .get() as { status: string; ended_at: number | null };
+    expect(asgB.status).toBe("running");
+    expect(asgB.ended_at).toBeNull();
+    expect(server.schedulingOrchestrator.engine.listAssignments("tkt-rec-b")).toHaveLength(1);
+
+    const bRecoveryInputs = (
+      server.db
+        .prepare("SELECT COUNT(*) AS c FROM scheduling_inputs WHERE ticket_id = 'tkt-rec-b' AND kind = 'recovery'")
+        .get() as { c: number }
+    ).c;
+    expect(bRecoveryInputs).toBe(0);
+
+    const bLaunchEffects = (
+      server.db
+        .prepare(
+          "SELECT COUNT(*) AS c FROM scheduling_effects WHERE kind = 'launch_assignment' AND effect_key IN ('tkt-rec-b', 'tkt-rec-b-queued')",
+        )
+        .get() as { c: number }
+    ).c;
+    expect(bLaunchEffects).toBe(0);
+
+    const ticketBWh = server.db
+      .prepare("SELECT active_assignment_id FROM scheduling_tickets WHERE id = 'tkt-rec-b-wh'")
+      .get() as { active_assignment_id: string | null };
+    expect(ticketBWh.active_assignment_id).toBe("asg-rec-b-wh");
+    const asgBWh = server.db
+      .prepare("SELECT status FROM scheduling_assignments WHERE id = 'asg-rec-b-wh'")
+      .get() as { status: string };
+    expect(asgBWh.status).toBe("running");
+
+    // Cold-start parity: reconcileInterrupted() without args still recovers project B
+    const coldRec = server.schedulingOrchestrator.engine.reconcileInterrupted();
+    expect(coldRec.recoveredTickets).toBe(1);
+    const asgBAfterCold = server.db
+      .prepare("SELECT status FROM scheduling_assignments WHERE id = 'asg-rec-b'")
+      .get() as { status: string };
+    expect(asgBAfterCold.status).toBe("interrupted");
+  });
 });

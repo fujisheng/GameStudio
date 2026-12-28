@@ -137,11 +137,28 @@ export class CapabilityRunnerService {
       windowsHide: true,
       env: { ...process.env, TMPDIR: EXTERNAL_TMPDIR },
     });
-    const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stdout.trim());
+    } catch (err) {
+      throw new ServiceError(
+        `Capability doctor returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+        "CAPABILITY_DOCTOR_INVALID_OUTPUT",
+      );
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ServiceError(
+        "Capability doctor returned unexpected JSON payload",
+        502,
+        "CAPABILITY_DOCTOR_INVALID_OUTPUT",
+      );
+    }
+    const obj = parsed as Record<string, unknown>;
     return CapabilityDoctorReportSchema.parse({
-      checkedAt: typeof parsed.checkedAt === "number" ? parsed.checkedAt : Date.now(),
-      hostTools: Array.isArray(parsed.hostTools) ? parsed.hostTools : [],
-      packs: Array.isArray(parsed.packs) ? parsed.packs : [],
+      checkedAt: typeof obj.checkedAt === "number" ? obj.checkedAt : Date.now(),
+      hostTools: Array.isArray(obj.hostTools) ? obj.hostTools : [],
+      packs: Array.isArray(obj.packs) ? obj.packs : [],
     });
   }
 

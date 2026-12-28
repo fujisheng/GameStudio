@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  CapabilityCategorySchema,
+  SkillScopeSchema,
   TaskPrioritySchema,
   WorkflowStageDefSchema,
 } from "@gamestudio/protocol";
@@ -15,6 +17,21 @@ import {
   validateInput,
   type AppContext,
 } from "../middleware.js";
+
+const CreateWorkflowTemplateBodySchema = z.object({
+  slug: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  description: z.string().default(""),
+  category: CapabilityCategorySchema.default("workflow"),
+  scope: SkillScopeSchema.default("studio"),
+  projectId: z.string().min(1).nullable().default(null),
+  stages: z.array(WorkflowStageDefSchema).min(1),
+});
+
+const UpdateWorkflowTemplateBodySchema = CreateWorkflowTemplateBodySchema.omit({
+  scope: true,
+  projectId: true,
+}).partial();
 
 const StartWorkflowRunBodySchema = z.object({
   templateId: z.string().min(1).optional(),
@@ -56,7 +73,11 @@ export async function registerWorkflowRoutes(
     "/api/workflows/templates",
     { preHandler: userGuard },
     async (req, reply) => {
-      const body = (req.body ?? {}) as CreateWorkflowTemplateInput;
+      const body = validateInput(
+        CreateWorkflowTemplateBodySchema,
+        req.body ?? {},
+        "INVALID_WORKFLOW_TEMPLATE_INPUT",
+      ) as CreateWorkflowTemplateInput;
       assertUserPermission(
         ctx,
         req.authUser!,
@@ -80,10 +101,12 @@ export async function registerWorkflowRoutes(
         "capability_manage",
         existing.projectId ?? undefined,
       );
-      const template = ctx.workflowService.updateTemplate(
-        id,
-        (req.body ?? {}) as UpdateWorkflowTemplateInput,
-      );
+      const body = validateInput(
+        UpdateWorkflowTemplateBodySchema,
+        req.body ?? {},
+        "INVALID_WORKFLOW_TEMPLATE_PATCH",
+      ) as UpdateWorkflowTemplateInput;
+      const template = ctx.workflowService.updateTemplate(id, body);
       return { template };
     },
   );

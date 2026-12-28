@@ -365,9 +365,17 @@ export async function syncReleaseFromGitHub(
   const desktopManifestAsset = assetByName.get("latest.json");
   if (desktopManifestAsset) {
     const rawDesktopBuf = await downloadGitHubAssetBytes(desktopManifestAsset, token, timeoutMs);
-    desktopManifest = DesktopUpdateManifestSchema.parse(
-      JSON.parse(rawDesktopBuf.toString("utf8")),
-    );
+    try {
+      desktopManifest = DesktopUpdateManifestSchema.parse(
+        JSON.parse(rawDesktopBuf.toString("utf8")),
+      );
+    } catch (err) {
+      throw new ServiceError(
+        `GitHub Release latest.json 格式校验失败: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+        "INVALID_GITHUB_DESKTOP_MANIFEST",
+      );
+    }
   }
 
   let shaSums = new Map<string, string>();

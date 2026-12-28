@@ -4241,7 +4241,7 @@ export class DispatcherService {
     projectId: string,
   ): Promise<{ recovered: boolean; thread: ProjectDispatchThread }> {
     this.ensureThread(projectId);
-    const rec = this.schedulingOrchestrator.engine.reconcileInterrupted();
+    const rec = this.schedulingOrchestrator.engine.reconcileInterrupted({ projectId });
     this.broadcastUpdate(projectId);
     return {
       recovered: rec.recoveredTickets > 0,

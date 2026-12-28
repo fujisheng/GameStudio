@@ -168,6 +168,27 @@ describe("Server Update Distribution API (/api/updates/*)", () => {
       expect(status.hasDesktopLatest).toBe(false);
       expect(status.hasMobileManifest).toBe(false);
       expect(status.history).toEqual([]);
+
+      // Format A error consistency on unpublished manifests
+      const desktopMissing = await server.app.inject({
+        method: "GET",
+        url: "/api/updates/desktop/latest.json?channel=stable",
+      });
+      expect(desktopMissing.statusCode).toBe(404);
+      expect(desktopMissing.json()).toMatchObject({
+        error: "DESKTOP_MANIFEST_NOT_FOUND",
+        message: expect.any(String),
+      });
+
+      const mobileMissing = await server.app.inject({
+        method: "GET",
+        url: "/api/updates/mobile/manifest.json?channel=stable",
+      });
+      expect(mobileMissing.statusCode).toBe(404);
+      expect(mobileMissing.json()).toMatchObject({
+        error: "MOBILE_MANIFEST_NOT_FOUND",
+        message: expect.any(String),
+      });
     } finally {
       await server.close();
     }
@@ -309,6 +330,55 @@ describe("Server Update Distribution API (/api/updates/*)", () => {
       expect((mobileAfter.json() as { webBundle: { buildId: string } }).webBundle.buildId).toBe(
         "build-040",
       );
+
+      // Corrupt history manifest (desktop valid, mobile corrupt JSON) must reject with 400 Format A without clobbering active slot
+      const badHistDir = path.join(dataDir, "releases", "history", "stable", "rel-bad-json");
+      fs.mkdirSync(badHistDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(badHistDir, "latest.json"),
+        JSON.stringify({
+          version: "9.9.9",
+          notes: "Should never overwrite active slot",
+          pub_date: "2026-12-15T10:00:00Z",
+          platforms: {},
+        }),
+      );
+      fs.writeFileSync(path.join(badHistDir, "mobile-manifest.json"), "{corrupt-json");
+
+      const badRollback = await server.app.inject({
+        method: "POST",
+        url: "/api/updates/rollback",
+        headers: { authorization: `Bearer ${token}` },
+        payload: { channel: "stable", releaseId: "rel-bad-json" },
+      });
+      expect(badRollback.statusCode).toBe(400);
+      expect(badRollback.json()).toMatchObject({
+        error: "UPDATE_HISTORY_CORRUPT_MANIFEST",
+        message: expect.any(String),
+      });
+
+      const desktopStill = await server.app.inject({
+        method: "GET",
+        url: "/api/updates/desktop/latest.json?channel=stable",
+      });
+      expect(desktopStill.statusCode).toBe(200);
+      expect((desktopStill.json() as { version: string }).version).toBe("0.4.0");
+
+      // Route Zod validation on restart endpoints (all return 400 Format A in repo_dev mode)
+      for (const [url, payload] of [
+        ["/api/updates/announce-restart", { mode: "bogus_mode" }],
+        ["/api/updates/restart-server", { drainTimeoutMs: 5 }],
+        ["/api/updates/self-rebuild-and-restart", { mode: "bogus_mode" }],
+      ] as const) {
+        const res = await server.app.inject({
+          method: "POST",
+          url,
+          headers: { authorization: `Bearer ${token}` },
+          payload,
+        });
+        expect(res.statusCode).toBe(400);
+        expect(typeof (res.json() as { error?: unknown }).error).toBe("string");
+      }
     } finally {
       await server.close();
     }

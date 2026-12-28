@@ -1,20 +1,5 @@
 import { z } from "zod";
-import type { BotTurnStatus } from "./org-phase2.js";
-
-/**
- * 镜像 `BotTurnStatusSchema`（`org-phase2.ts`）。
- * 不直接 runtime import `org-phase2.js`，避免独立导入 `org-bus.js` 时触发
- * `org-phase2.ts <-> org.ts` 循环依赖导致 `OrgGuardrailConfigSchema` 尚未初始化。
- */
-const ThreadActiveTurnStatusSchema: z.ZodType<BotTurnStatus> = z.enum([
-  "queued",
-  "running",
-  "completed",
-  "held",
-  "failed",
-  "canceled",
-  "noop",
-]);
+import { BotTurnStatusSchema } from "./org-primitives.js";
 
 export const OrgThreadKindSchema = z.enum(["home", "channel", "dm", "item"]);
 export type OrgThreadKind = z.infer<typeof OrgThreadKindSchema>;
@@ -82,7 +67,7 @@ export const OrgThreadSchema = z.object({
   version: z.number().int().positive().default(1),
   createdByMemberId: z.string().nullable().default(null),
   archivedAt: z.number().int().nonnegative().nullable().optional(),
-  activeTurnStatus: ThreadActiveTurnStatusSchema.nullable().optional(),
+  activeTurnStatus: BotTurnStatusSchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   lastMessagePreview: z.string().nullable().optional(),

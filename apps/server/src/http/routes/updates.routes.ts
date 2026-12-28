@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
 import {
   GithubReleaseSyncInputSchema,
   RollbackReleaseInputSchema,
@@ -17,13 +19,34 @@ import {
 
 const execFileAsync = promisify(execFile);
 
+const AnnounceRestartBodySchema = z.object({
+  reason: z.string().trim().max(120).optional(),
+  mode: z.enum(["immediate", "drain", "daemon_restart"]).optional(),
+});
+
+const RestartServerBodySchema = z.object({
+  reason: z.string().trim().max(120).optional(),
+  mode: z.enum(["immediate", "drain"]).optional(),
+  drainTimeoutMs: z.number().finite().min(100).max(120_000).optional(),
+});
+
+const SelfRebuildAndRestartBodySchema = z.object({
+  reason: z.string().trim().max(120).optional(),
+  mode: z.enum(["immediate", "drain"]).optional(),
+  drainTimeoutMs: z.number().finite().min(100).max(120_000).optional(),
+});
+
 async function runDefaultRepoSelfRebuild(
   monorepoRoot: string,
 ): Promise<SelfRebuildResult> {
   const startedAt = Date.now();
   const env: NodeJS.ProcessEnv = { ...process.env };
-  if (!env.TMPDIR && fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")) {
-    env.TMPDIR = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+  if (!env.TMPDIR?.trim()) {
+    env.TMPDIR =
+      process.env.STUDIO_TMPDIR?.trim() ||
+      process.env.TEMP?.trim() ||
+      process.env.TMP?.trim() ||
+      os.tmpdir();
   }
   const chunks: string[] = [];
   const checkMigrationsScript = path.join(monorepoRoot, "scripts", "check-migrations.mjs");
@@ -139,10 +162,8 @@ export async function registerUpdateRoutes(
     );
     if (!manifest) {
       return reply.status(404).send({
-        error: {
-          code: "DESKTOP_MANIFEST_NOT_FOUND",
-          message: "尚未发布桌面端更新清单",
-        },
+        error: "DESKTOP_MANIFEST_NOT_FOUND",
+        message: "尚未发布桌面端更新清单",
       });
     }
     return manifest;
@@ -157,10 +178,8 @@ export async function registerUpdateRoutes(
     );
     if (!manifest) {
       return reply.status(404).send({
-        error: {
-          code: "MOBILE_MANIFEST_NOT_FOUND",
-          message: "尚未发布移动端更新清单",
-        },
+        error: "MOBILE_MANIFEST_NOT_FOUND",
+        message: "尚未发布移动端更新清单",
       });
     }
     return manifest;
@@ -226,11 +245,12 @@ export async function registerUpdateRoutes(
     "/api/updates/announce-restart",
     { preHandler: manageGuard },
     async (req, reply) => {
-      const body = (req.body ?? {}) as { reason?: unknown; mode?: unknown };
-      const reason =
-        typeof body.reason === "string" && body.reason.trim()
-          ? body.reason.trim().slice(0, 120)
-          : "desktop_local_restart";
+      const body = validateInput(
+        AnnounceRestartBodySchema,
+        req.body ?? {},
+        "INVALID_ANNOUNCE_RESTART_INPUT",
+      );
+      const reason = body.reason || "desktop_local_restart";
       const scheduledAt = Date.now();
       const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
       reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -259,21 +279,15 @@ export async function registerUpdateRoutes(
     "/api/updates/restart-server",
     { preHandler: manageGuard },
     async (req, reply) => {
-      const body = (req.body ?? {}) as {
-        reason?: unknown;
-        mode?: unknown;
-        drainTimeoutMs?: unknown;
-      };
-      const reason =
-        typeof body.reason === "string" && body.reason.trim()
-          ? body.reason.trim().slice(0, 120)
-          : "manual_update_restart";
+      const body = validateInput(
+        RestartServerBodySchema,
+        req.body ?? {},
+        "INVALID_RESTART_SERVER_INPUT",
+      );
+      const reason = body.reason || "manual_update_restart";
       const restartStrategy: "immediate" | "drain" =
         body.mode === "drain" ? "drain" : "immediate";
-      const rawDrainTimeout = Number(body.drainTimeoutMs);
-      const drainTimeoutMs = Number.isFinite(rawDrainTimeout)
-        ? Math.min(Math.max(rawDrainTimeout, 100), 120_000)
-        : 30_000;
+      const drainTimeoutMs = body.drainTimeoutMs ?? 30_000;
       reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
       const scheduledAt = Date.now();
       const preContinuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
@@ -372,15 +386,12 @@ export async function registerUpdateRoutes(
           message: "已有本地构建任务正在执行，请稍候完成后再试",
         });
       }
-      const body = (req.body ?? {}) as {
-        reason?: unknown;
-        mode?: unknown;
-        drainTimeoutMs?: unknown;
-      };
-      const reason =
-        typeof body.reason === "string" && body.reason.trim()
-          ? body.reason.trim().slice(0, 120)
-          : "self_rebuild_and_restart";
+      const body = validateInput(
+        SelfRebuildAndRestartBodySchema,
+        req.body ?? {},
+        "INVALID_SELF_REBUILD_INPUT",
+      );
+      const reason = body.reason || "self_rebuild_and_restart";
       const preContinuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
       const restartStrategy: "immediate" | "drain" =
         body.mode === "immediate"
@@ -428,10 +439,7 @@ export async function registerUpdateRoutes(
       let drained: boolean | undefined;
       if (restartStrategy === "drain") {
         ctx.schedulingOrchestrator.setDrainingForRestart(true);
-        const rawDrainTimeout = Number(body.drainTimeoutMs);
-        const drainTimeoutMs = Number.isFinite(rawDrainTimeout)
-          ? Math.min(Math.max(rawDrainTimeout, 100), 120_000)
-          : 30_000;
+        const drainTimeoutMs = body.drainTimeoutMs ?? 30_000;
         const drainRes = await ctx.schedulingOrchestrator.waitForDrain({
           timeoutMs: drainTimeoutMs,
           pollIntervalMs: 80,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ModelCapabilityId } from "./capability-dispatch.js";
+import { ProbedModelCapabilitySchema } from "./capability-ids.js";
 
 /** 调度任务类型枚举：决定默认匹配哪套 CLI（Provider）与模型 */
 export const SchedulingTaskTypeSchema = z.enum([
@@ -47,22 +47,6 @@ export const ModelAuthStatusSchema = z.enum([
   "unknown",
 ]);
 export type ModelAuthStatus = z.infer<typeof ModelAuthStatusSchema>;
-
-const ProbedModelCapabilitySchema = z.union([
-  z.enum([
-    "text",
-    "reasoning",
-    "coding",
-    "vision",
-    "image_generation",
-    "video_generation",
-    "tool_calling",
-    "long_context",
-    "fast_low_cost",
-  ]),
-  z.string().trim().regex(/^custom:[\p{L}\p{N}_-]{1,40}$/u).max(80),
-  z.string().trim().regex(/^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i).max(80),
-]) as z.ZodType<ModelCapabilityId>;
 
 /** ACP Provider 探测出的基础模型元信息（与推理档位严格分离） */
 export const DiscoveredProviderModelSchema = z.object({

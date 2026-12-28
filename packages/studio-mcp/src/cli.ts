@@ -68,13 +68,25 @@ function coerceFlagValue(
   if (propType === "array") {
     const trimmed = rawValue.trim();
     if (trimmed.startsWith("[")) {
-      return JSON.parse(trimmed);
+      try {
+        return JSON.parse(trimmed);
+      } catch (err) {
+        throw new Error(
+          `Invalid JSON array: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
     return [rawValue];
   }
 
   if (propType === "object") {
-    return JSON.parse(rawValue);
+    try {
+      return JSON.parse(rawValue);
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON object: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 
   if (propType === "string") {

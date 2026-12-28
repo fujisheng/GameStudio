@@ -57,6 +57,7 @@ async function startFakeGitHubServers(options: {
   privateKey: crypto.KeyObject;
   tamperWebBytes?: boolean;
   tamperWebSig?: boolean;
+  corruptDesktopJson?: boolean;
 }) {
   const webZipBytes = Buffer.from("PK\x03\x04real-web-ota-bundle-0.4.12");
   const apkBytes = Buffer.from("PK\x03\x04real-android-apk-0.4.12");
@@ -115,23 +116,25 @@ async function startFakeGitHubServers(options: {
     ),
   );
 
-  const latestJsonBuf = Buffer.from(
-    JSON.stringify(
-      {
-        version: "0.4.12",
-        notes: "GitHub Actions v0.4.12",
-        pub_date: "2026-12-15T15:30:00Z",
-        platforms: {
-          "darwin-aarch64": {
-            signature: "minisign-sig-v0412",
-            url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${tarName}`,
+  const latestJsonBuf = options.corruptDesktopJson
+    ? Buffer.from("{malformed-desktop-manifest")
+    : Buffer.from(
+        JSON.stringify(
+          {
+            version: "0.4.12",
+            notes: "GitHub Actions v0.4.12",
+            pub_date: "2026-12-15T15:30:00Z",
+            platforms: {
+              "darwin-aarch64": {
+                signature: "minisign-sig-v0412",
+                url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${tarName}`,
+              },
+            },
           },
-        },
-      },
-      null,
-      2,
-    ),
-  );
+          null,
+          2,
+        ),
+      );
 
   const checksumsBuf = Buffer.from(
     [
@@ -363,6 +366,25 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
       }),
     ).rejects.toThrow(/Ed25519|签名/i);
     expect(new UpdateDistributionService({ dataDir: path.dirname(releasesDir2) }).getMobileManifest("stable", null)).toBeNull();
+
+    const corruptDesktopGh = await startFakeGitHubServers({
+      privateKey,
+      corruptDesktopJson: true,
+    });
+    const releasesDir3 = path.join(createTempDir("gs-gh-baddesktop-"), "releases");
+    await expect(
+      syncReleaseFromGitHub({
+        repo: "fujisheng/GameStudio",
+        channel: "stable",
+        releasesDir: releasesDir3,
+        token: "test-gh-token",
+        apiBaseUrl: corruptDesktopGh.apiBaseUrl,
+        publicKeyBase64: pubBase64,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 502,
+      code: "INVALID_GITHUB_DESKTOP_MANIFEST",
+    });
   });
 
   it("requires admin permission on POST /api/updates/sync-github", async () => {

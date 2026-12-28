@@ -416,15 +416,38 @@ export class UpdateDistributionService {
       );
     }
 
+    let desktopRaw: string | null = null;
     if (fs.existsSync(desktopSrc)) {
-      const raw = fs.readFileSync(desktopSrc, "utf8");
-      DesktopUpdateManifestSchema.parse(JSON.parse(raw));
-      atomicWriteFile(path.join(slotDir, "latest.json"), raw);
+      desktopRaw = fs.readFileSync(desktopSrc, "utf8");
+      try {
+        DesktopUpdateManifestSchema.parse(JSON.parse(desktopRaw));
+      } catch (err) {
+        throw new ServiceError(
+          `历史快照 ${releaseId} 的 desktop 清单格式损坏: ${err instanceof Error ? err.message : String(err)}`,
+          400,
+          "UPDATE_HISTORY_CORRUPT_MANIFEST",
+        );
+      }
     }
+    let mobileRaw: string | null = null;
     if (fs.existsSync(mobileSrc)) {
-      const raw = fs.readFileSync(mobileSrc, "utf8");
-      MobileUpdateManifestSchema.parse(JSON.parse(raw));
-      atomicWriteFile(path.join(slotDir, "mobile-manifest.json"), raw);
+      mobileRaw = fs.readFileSync(mobileSrc, "utf8");
+      try {
+        MobileUpdateManifestSchema.parse(JSON.parse(mobileRaw));
+      } catch (err) {
+        throw new ServiceError(
+          `历史快照 ${releaseId} 的 mobile 清单格式损坏: ${err instanceof Error ? err.message : String(err)}`,
+          400,
+          "UPDATE_HISTORY_CORRUPT_MANIFEST",
+        );
+      }
+    }
+
+    if (desktopRaw !== null) {
+      atomicWriteFile(path.join(slotDir, "latest.json"), desktopRaw);
+    }
+    if (mobileRaw !== null) {
+      atomicWriteFile(path.join(slotDir, "mobile-manifest.json"), mobileRaw);
     }
 
     return this.getStatus(channel, baseOrigin);
