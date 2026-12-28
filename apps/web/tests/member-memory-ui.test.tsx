@@ -298,6 +298,7 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
         budget: false,
         template_manage: false,
         template_use: true,
+        create_group: false,
       },
     });
     const rollbackSpy = vi
@@ -357,6 +358,7 @@ describe("MemberMemoryPanel & MemberProfileRightDockPane", () => {
         budget: true,
         template_manage: true,
         template_use: true,
+        create_group: true,
       },
     });
     render(<MemberProfileRightDockPane {...makeCtx()} />);

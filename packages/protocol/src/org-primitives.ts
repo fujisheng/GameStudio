@@ -51,9 +51,10 @@ export function normalizeOrgGuardrailConfig(raw: unknown): OrgGuardrailConfig {
 
 // ==================== Org Project Permission Primitives ====================
 
-/** Fine-grained project-level org permissions (16 keys covering templates, claim, schedule, memory & org). */
+/** Fine-grained project-level org permissions (17 keys covering templates, claim, schedule, groups, memory & org). */
 export const OrgProjectPermissionSchema = z.enum([
   "message",
+  "create_group",
   "edit_items",
   "claim",
   "plan_schedule",
@@ -77,6 +78,7 @@ export const ALL_ORG_PROJECT_PERMISSIONS: ReadonlyArray<OrgProjectPermission> =
 
 export const OrgProjectPermissionsMapSchema = z.object({
   message: z.boolean().default(true),
+  create_group: z.boolean().default(false),
   edit_items: z.boolean().default(false),
   claim: z.boolean().default(false),
   plan_schedule: z.boolean().default(false),
@@ -100,6 +102,7 @@ export function makeOrgPermissionsMap(
 ): OrgProjectPermissionsMap {
   return OrgProjectPermissionsMapSchema.parse({
     message: false,
+    create_group: false,
     edit_items: false,
     claim: false,
     plan_schedule: false,
@@ -121,6 +124,7 @@ export function makeOrgPermissionsMap(
 
 export const ALL_TRUE_ORG_PERMISSIONS: OrgProjectPermissionsMap = makeOrgPermissionsMap({
   message: true,
+  create_group: true,
   edit_items: true,
   claim: true,
   plan_schedule: true,

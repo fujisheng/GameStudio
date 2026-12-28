@@ -35,6 +35,7 @@ export const DEFAULT_ORG_PERMISSIONS: OrgProjectPermissionsMap = {
   budget: true,
   template_manage: true,
   template_use: true,
+  create_group: true,
 };
 
 export function makeProject(overrides: Partial<Project> = {}): Project {

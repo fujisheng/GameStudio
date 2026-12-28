@@ -84,6 +84,7 @@ describe("[layout-3plus1-t1-inbox-chat]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   const PROJECT_A: Project = {
@@ -1072,6 +1073,7 @@ describe("[multica-v2-inbox-supervisor]", () => {
     budget: true,
     template_manage: true,
     template_use: true,
+    create_group: true,
   };
 
   const DIRECTOR: ProjectOrgMember = {

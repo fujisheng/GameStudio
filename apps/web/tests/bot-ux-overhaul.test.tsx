@@ -46,6 +46,7 @@ const SAMPLE_DIRECTOR: ProjectOrgMember = {
     budget: false,
     template_manage: false,
     template_use: false,
+    create_group: false,
   },
   notifyPrefs: {},
   avatar: { avatarId: "bot-1", icon: "bot" },

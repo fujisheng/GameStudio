@@ -52,6 +52,7 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
     budget: true,
     template_manage: true,
     template_use: true,
+    create_group: true,
   };
 
   const CUSTOM_USER: User = {
@@ -1181,6 +1182,7 @@ describe("[ui-v3-dm-sessions]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   const DEV_MEMBER: ProjectOrgMember = {
@@ -1400,6 +1402,7 @@ describe("[ui-v3-groups]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   const MEMBERS: ProjectOrgMember[] = [

@@ -42,6 +42,7 @@ describe("[ui-v3-comm-sidebar]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   function makeMember(
@@ -278,6 +279,7 @@ describe("[ui-v3-member-menu]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   const PROJECT_STAR = {
@@ -475,6 +477,7 @@ describe("[ui-v3-supervisor-report]", () => {
     budget: true,
     template_manage: true,
     template_use: true,
+    create_group: true,
   };
 
   const DIRECTOR: ProjectOrgMember = {
