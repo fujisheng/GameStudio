@@ -7,12 +7,18 @@ import {
   type StudioContextValue,
 } from "../../../lib/store";
 import type { NeedsYouItem } from "../../../lib/v3/needs-you";
+import {
+  peekScopedCommSlice,
+  toCommScope,
+  type CommScope,
+} from "../../../lib/v3/use-scoped-comm-data";
 import { MemberAvatar } from "../../MemberAvatar";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import { SupervisorBriefCard } from "./SupervisorBriefCard";
 
 export interface SupervisorReportViewProps {
+  scope?: CommScope;
   projectId: string;
   directorMember?: ProjectOrgMember | null;
   initialDigest?: DirectorDailyDigest | null;
@@ -30,8 +36,9 @@ export interface SupervisorReportViewProps {
  * UI v3 沟通模式「主管汇报」视图（统一 48px/44px UnifiedChatHeader + 1 行折叠简报条 + 统一输入浮卡）。
  */
 export function SupervisorReportView({
+  scope,
   projectId,
-  directorMember = null,
+  directorMember,
   initialDigest,
   needsYouItems,
   todaySpendUsd,
@@ -42,6 +49,14 @@ export function SupervisorReportView({
 }: SupervisorReportViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
+  const resolvedScope = useMemo(
+    () => scope ?? toCommScope(projectId),
+    [projectId, scope],
+  );
+  const effectiveDirector =
+    directorMember !== undefined
+      ? directorMember
+      : (peekScopedCommSlice(resolvedScope)?.directorMember ?? null);
 
   const bridgedStudio = useMemo<StudioContextValue | null>(() => {
     if (!studio) return null;
@@ -64,7 +79,7 @@ export function SupervisorReportView({
     };
   }, [projectId, studio]);
 
-  const directorName = directorMember?.displayName || "主管";
+  const directorName = effectiveDirector?.displayName || "主管";
   const projectName = useMemo(
     () => studio?.projects?.find((p) => p.id === projectId)?.name ?? null,
     [projectId, studio?.projects],
@@ -74,7 +89,7 @@ export function SupervisorReportView({
     <SupervisorBriefCard
       key={projectId}
       projectId={projectId}
-      directorMember={directorMember}
+      directorMember={effectiveDirector}
       initialDigest={initialDigest}
       needsYouItems={needsYouItems}
       todaySpendUsd={todaySpendUsd}
@@ -103,6 +118,7 @@ export function SupervisorReportView({
   return (
     <div
       data-testid="supervisor-report-view"
+      data-comm-scope={resolvedScope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       {!compactMobile ? (
@@ -113,7 +129,7 @@ export function SupervisorReportView({
           onBack={onBack}
           backLabel={backLabel}
           leading={
-            directorMember ? (
+            effectiveDirector ? (
               <button
                 type="button"
                 data-testid="supervisor-leading-avatar-btn"
@@ -121,10 +137,10 @@ export function SupervisorReportView({
                 onClick={() =>
                   rightDock?.openRightDockPane({
                     kind: "member_profile",
-                    title: `${directorMember.displayName} · 档案与设置`,
+                    title: `${effectiveDirector.displayName} · 档案与设置`,
                     payload: {
                       projectId,
-                      memberId: directorMember.memberId,
+                      memberId: effectiveDirector.memberId,
                       initialTab: "profile",
                     },
                   })
@@ -132,8 +148,8 @@ export function SupervisorReportView({
                 className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
               >
                 <MemberAvatar
-                  kind={directorMember.kind}
-                  avatar={directorMember.avatar}
+                  kind={effectiveDirector.kind}
+                  avatar={effectiveDirector.avatar}
                   displayName={directorName}
                   size="sm"
                   status="running"

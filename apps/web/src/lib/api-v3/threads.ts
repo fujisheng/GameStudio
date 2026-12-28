@@ -3,7 +3,209 @@ import type {
   OrgThreadKind,
   ProjectOrgMember,
 } from "@gamestudio/protocol";
-import { requestJson } from "../api";
+import { requestJson, STUDIO_GLOBAL_SCOPE_ID } from "../api";
+import type { GlobalCommInlineTarget } from "../v3/workspace-scope";
+import type { CommSelection } from "../v3/workspace-state";
+
+export type CommScope =
+  | { kind: "global" }
+  | { kind: "project"; projectId: string };
+
+export type UnifiedCommSelection =
+  | { kind: "supervisor"; scope: CommScope }
+  | { kind: "member"; scope: CommScope; memberId: string; threadId?: string }
+  | { kind: "group"; scope: CommScope; threadId: string }
+  | { kind: "worker"; scope: CommScope; jobId: string };
+
+export const GLOBAL_COMM_SCOPE: CommScope = Object.freeze({ kind: "global" });
+
+export type CommScopeInput = string | CommScope;
+
+export function toCommScope(input: CommScopeInput): CommScope {
+  if (typeof input !== "string") {
+    return input.kind === "global"
+      ? GLOBAL_COMM_SCOPE
+      : { kind: "project", projectId: input.projectId };
+  }
+  const trimmed = input.trim();
+  if (!trimmed || trimmed === "all" || trimmed === STUDIO_GLOBAL_SCOPE_ID) {
+    return GLOBAL_COMM_SCOPE;
+  }
+  return { kind: "project", projectId: trimmed };
+}
+
+export function resolveCommScopeId(input: CommScopeInput): string {
+  const scope = toCommScope(input);
+  return scope.kind === "global" ? STUDIO_GLOBAL_SCOPE_ID : scope.projectId;
+}
+
+export function commScopeKey(input: CommScopeInput): string {
+  const scope = toCommScope(input);
+  return scope.kind === "global" ? "global" : `project:${scope.projectId}`;
+}
+
+export function isGlobalCommScope(input: CommScopeInput): boolean {
+  return toCommScope(input).kind === "global";
+}
+
+export function areCommScopesEqual(a: CommScope, b: CommScope): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "global") return true;
+  return b.kind === "project" && a.projectId === b.projectId;
+}
+
+export function areUnifiedCommSelectionsEqual(
+  a: UnifiedCommSelection,
+  b: UnifiedCommSelection,
+): boolean {
+  if (a.kind !== b.kind || !areCommScopesEqual(a.scope, b.scope)) return false;
+  switch (a.kind) {
+    case "supervisor":
+      return true;
+    case "member":
+      return (
+        b.kind === "member" &&
+        a.memberId === b.memberId &&
+        a.threadId === b.threadId
+      );
+    case "group":
+      return b.kind === "group" && a.threadId === b.threadId;
+    case "worker":
+      return b.kind === "worker" && a.jobId === b.jobId;
+  }
+}
+
+export function fromProjectCommSelection(
+  projectId: string,
+  selection: CommSelection,
+  focusedWorkerJobId?: string | null,
+): UnifiedCommSelection {
+  const scope = toCommScope(projectId);
+  if (focusedWorkerJobId) {
+    return { kind: "worker", scope, jobId: focusedWorkerJobId };
+  }
+  if (selection.kind === "group") {
+    return { kind: "group", scope, threadId: selection.threadId };
+  }
+  if (selection.kind === "member") {
+    return {
+      kind: "member",
+      scope,
+      memberId: selection.memberId,
+      ...(selection.threadId ? { threadId: selection.threadId } : {}),
+    };
+  }
+  return { kind: "supervisor", scope };
+}
+
+export function toProjectCommSelection(
+  selection: UnifiedCommSelection,
+): CommSelection {
+  if (selection.kind === "group") {
+    return { kind: "group", threadId: selection.threadId };
+  }
+  if (selection.kind === "member") {
+    return {
+      kind: "member",
+      memberId: selection.memberId,
+      ...(selection.threadId ? { threadId: selection.threadId } : {}),
+    };
+  }
+  return { kind: "supervisor" };
+}
+
+export function fromGlobalCommInlineTarget(
+  target: GlobalCommInlineTarget,
+): UnifiedCommSelection {
+  switch (target.kind) {
+    case "project_supervisor":
+      return {
+        kind: "supervisor",
+        scope: { kind: "project", projectId: target.projectId },
+      };
+    case "project_member":
+      return {
+        kind: "member",
+        scope: { kind: "project", projectId: target.projectId },
+        memberId: target.memberId,
+        ...(target.threadId ? { threadId: target.threadId } : {}),
+      };
+    case "project_group":
+      return {
+        kind: "group",
+        scope: { kind: "project", projectId: target.projectId },
+        threadId: target.threadId,
+      };
+    case "project_worker":
+      return {
+        kind: "worker",
+        scope: { kind: "project", projectId: target.projectId },
+        jobId: target.jobId,
+      };
+    case "global_chat":
+    case "discussions":
+    default:
+      return { kind: "supervisor", scope: GLOBAL_COMM_SCOPE };
+  }
+}
+
+export function toGlobalCommInlineTarget(
+  selection: UnifiedCommSelection,
+): GlobalCommInlineTarget {
+  if (selection.scope.kind === "global") {
+    return { kind: "global_chat" };
+  }
+  const projectId = selection.scope.projectId;
+  switch (selection.kind) {
+    case "member":
+      return {
+        kind: "project_member",
+        projectId,
+        memberId: selection.memberId,
+        ...(selection.threadId ? { threadId: selection.threadId } : {}),
+      };
+    case "group":
+      return {
+        kind: "project_group",
+        projectId,
+        threadId: selection.threadId,
+      };
+    case "worker":
+      return {
+        kind: "project_worker",
+        projectId,
+        jobId: selection.jobId,
+      };
+    case "supervisor":
+    default:
+      return { kind: "project_supervisor", projectId };
+  }
+}
+
+let globalOrgThreadsEnabled = false;
+
+export function isGlobalOrgThreadsEnabled(): boolean {
+  return globalOrgThreadsEnabled;
+}
+
+export function setGlobalOrgThreadsEnabled(enabled: boolean): void {
+  globalOrgThreadsEnabled = Boolean(enabled);
+}
+
+/**
+ * Resolves the org threads base REST path for a project or global CommScope.
+ * Routes global scopes through `STUDIO_GLOBAL_SCOPE_ID` without altering project routes.
+ */
+export function resolveCommThreadsBaseUrl(scope: CommScopeInput): string {
+  const scopeId = resolveCommScopeId(scope);
+  return `/api/projects/${encodeURIComponent(scopeId)}/org/threads`;
+}
+
+function assertGlobalOrgThreadsWriteAllowed(scope: CommScopeInput): void {
+  if (isGlobalCommScope(scope) && !globalOrgThreadsEnabled) {
+    throw new Error("全局会话线程接口尚未在当前服务端启用");
+  }
+}
 
 export interface OrgThreadSettings {
   mentionOnly: boolean;
@@ -58,9 +260,12 @@ export const GROUPS_EMPTY_THREAD_ID = "__empty__";
  * defensive client-side filtering so pre-P3-B servers still behave consistently.
  */
 export async function listThreads(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   options?: ListThreadsOptions,
 ): Promise<OrgThreadV3[]> {
+  if (isGlobalCommScope(scopeOrProjectId) && !globalOrgThreadsEnabled) {
+    return [];
+  }
   const qs = new URLSearchParams();
   if (options?.memberId?.trim()) {
     qs.set("memberId", options.memberId.trim());
@@ -73,7 +278,7 @@ export async function listThreads(
   }
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   const res = await requestJson<{ threads?: OrgThreadV3[] }>(
-    `/api/projects/${encodeURIComponent(projectId)}/org/threads${suffix}`,
+    `${resolveCommThreadsBaseUrl(scopeOrProjectId)}${suffix}`,
   );
   const raw = Array.isArray(res?.threads) ? res.threads : [];
 
@@ -106,9 +311,10 @@ export async function listThreads(
 }
 
 export async function createGroup(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   input: CreateGroupInput,
 ): Promise<OrgThreadV3> {
+  assertGlobalOrgThreadsWriteAllowed(scopeOrProjectId);
   const title = input.title.trim();
   if (!title) {
     throw new Error("请填写群聊名称");
@@ -130,7 +336,7 @@ export async function createGroup(
   const mentionOnly = input.mentionOnly ?? true;
 
   const res = await requestJson<{ thread: OrgThreadV3 }>(
-    `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
+    resolveCommThreadsBaseUrl(scopeOrProjectId),
     {
       method: "POST",
       body: JSON.stringify({
@@ -151,10 +357,11 @@ export async function createGroup(
 }
 
 export async function updateThread(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   threadId: string,
   patch: UpdateThreadPatch,
 ): Promise<OrgThreadV3> {
+  assertGlobalOrgThreadsWriteAllowed(scopeOrProjectId);
   const payload: UpdateThreadPatch = {};
   if (patch.title !== undefined) {
     const trimmed = patch.title.trim();
@@ -198,7 +405,7 @@ export async function updateThread(
   }
 
   const res = await requestJson<{ thread: OrgThreadV3 }>(
-    `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}`,
+    `${resolveCommThreadsBaseUrl(scopeOrProjectId)}/${encodeURIComponent(threadId)}`,
     {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -211,10 +418,11 @@ export async function updateThread(
  * Archive a thread via P3-B `POST /api/projects/:projectId/org/threads/:threadId/archive`.
  */
 export async function archiveThread(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   threadId: string,
 ): Promise<{ archived: boolean; thread?: OrgThreadV3 }> {
-  const basePath = `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}`;
+  assertGlobalOrgThreadsWriteAllowed(scopeOrProjectId);
+  const basePath = `${resolveCommThreadsBaseUrl(scopeOrProjectId)}/${encodeURIComponent(threadId)}`;
   const res = await requestJson<{ archived?: boolean; thread?: OrgThreadV3 }>(
     `${basePath}/archive`,
     {
@@ -232,10 +440,11 @@ export async function archiveThread(
  * Restore an archived thread via P3-B `POST /api/projects/:projectId/org/threads/:threadId/restore`.
  */
 export async function restoreThread(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   threadId: string,
 ): Promise<OrgThreadV3> {
-  const basePath = `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}`;
+  assertGlobalOrgThreadsWriteAllowed(scopeOrProjectId);
+  const basePath = `${resolveCommThreadsBaseUrl(scopeOrProjectId)}/${encodeURIComponent(threadId)}`;
   const res = await requestJson<{ thread: OrgThreadV3 }>(
     `${basePath}/restore`,
     {
@@ -247,11 +456,12 @@ export async function restoreThread(
 }
 
 export async function createMemberSession(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   memberId: string,
   title?: string,
   currentMemberId?: string | null,
 ): Promise<OrgThreadV3> {
+  assertGlobalOrgThreadsWriteAllowed(scopeOrProjectId);
   const trimmedMemberId = memberId.trim();
   if (!trimmedMemberId) {
     throw new Error("缺少成员 ID");
@@ -264,7 +474,7 @@ export async function createMemberSession(
     ),
   );
   const res = await requestJson<{ thread: OrgThreadV3 }>(
-    `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
+    resolveCommThreadsBaseUrl(scopeOrProjectId),
     {
       method: "POST",
       body: JSON.stringify({
@@ -282,13 +492,25 @@ export async function createMemberSession(
 
 const memoryDrafts = new Map<string, string>();
 
-export function commDraftStorageKey(projectId: string, scopeKey: string): string {
-  return `gamestudio_v3_comm_draft:${projectId}:${scopeKey}`;
+function resolveNonEmptyScopeId(input: CommScopeInput): string {
+  if (typeof input === "string" && !input.trim()) return "";
+  return resolveCommScopeId(input);
 }
 
-export function readCommDraft(projectId: string, scopeKey: string): string {
-  if (!projectId || !scopeKey) return "";
-  const key = commDraftStorageKey(projectId, scopeKey);
+export function commDraftStorageKey(
+  scopeOrProjectId: CommScopeInput,
+  scopeKey: string,
+): string {
+  return `gamestudio_v3_comm_draft:${resolveNonEmptyScopeId(scopeOrProjectId)}:${scopeKey}`;
+}
+
+export function readCommDraft(
+  scopeOrProjectId: CommScopeInput,
+  scopeKey: string,
+): string {
+  const scopeId = resolveNonEmptyScopeId(scopeOrProjectId);
+  if (!scopeId || !scopeKey) return "";
+  const key = `gamestudio_v3_comm_draft:${scopeId}:${scopeKey}`;
   if (typeof window !== "undefined") {
     try {
       const saved = window.localStorage.getItem(key);
@@ -304,12 +526,13 @@ export function readCommDraft(projectId: string, scopeKey: string): string {
 }
 
 export function writeCommDraft(
-  projectId: string,
+  scopeOrProjectId: CommScopeInput,
   scopeKey: string,
   value: string,
 ): void {
-  if (!projectId || !scopeKey) return;
-  const key = commDraftStorageKey(projectId, scopeKey);
+  const scopeId = resolveNonEmptyScopeId(scopeOrProjectId);
+  if (!scopeId || !scopeKey) return;
+  const key = `gamestudio_v3_comm_draft:${scopeId}:${scopeKey}`;
   if (value) {
     memoryDrafts.set(key, value);
   } else {
@@ -335,10 +558,11 @@ type ProjectEventListener = (projectId: string) => void;
 const threadsChangedListeners = new Set<ProjectEventListener>();
 const openCreateGroupListeners = new Set<ProjectEventListener>();
 
-export function notifyCommThreadsChanged(projectId: string): void {
-  if (!projectId) return;
+export function notifyCommThreadsChanged(scopeOrProjectId: CommScopeInput): void {
+  const scopeId = resolveNonEmptyScopeId(scopeOrProjectId);
+  if (!scopeId) return;
   for (const listener of threadsChangedListeners) {
-    listener(projectId);
+    listener(scopeId);
   }
 }
 
@@ -351,10 +575,11 @@ export function subscribeCommThreadsChanged(
   };
 }
 
-export function notifyCommOpenCreateGroup(projectId: string): void {
-  if (!projectId) return;
+export function notifyCommOpenCreateGroup(scopeOrProjectId: CommScopeInput): void {
+  const scopeId = resolveNonEmptyScopeId(scopeOrProjectId);
+  if (!scopeId) return;
   for (const listener of openCreateGroupListeners) {
-    listener(projectId);
+    listener(scopeId);
   }
 }
 

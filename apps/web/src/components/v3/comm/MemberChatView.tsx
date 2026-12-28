@@ -23,6 +23,11 @@ import {
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import {
+  toCommScope,
+  upsertScopedCommThread,
+  type CommScope,
+} from "../../../lib/v3/use-scoped-comm-data";
+import {
   DISPATCH_IMAGE_ACCEPT,
   useComposerImages,
 } from "../../../lib/use-composer-images";
@@ -57,6 +62,7 @@ import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { OrgMessageCard } from "./OrgMessageCard";
 
 export interface MemberChatViewProps {
+  scope?: CommScope;
   projectId: string;
   member: ProjectOrgMember;
   sessions: ReadonlyArray<OrgThreadV3>;
@@ -71,6 +77,7 @@ export interface MemberChatViewProps {
  * UI v3 1v1 成员私聊视图（统一 max-w-[760px]、48px/44px 顶栏、无框消息流与 UnifiedChatComposer）。
  */
 export function MemberChatView({
+  scope,
   projectId,
   member,
   sessions,
@@ -82,6 +89,10 @@ export function MemberChatView({
 }: MemberChatViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
+  const resolvedScope = useMemo(
+    () => scope ?? toCommScope(projectId),
+    [projectId, scope],
+  );
   const isBot = isBotMemberKind(member.kind);
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
 
@@ -98,7 +109,7 @@ export function MemberChatView({
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState(() => readCommDraft(projectId, draftScope));
+  const [draft, setDraft] = useState(() => readCommDraft(resolvedScope, draftScope));
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -140,14 +151,14 @@ export function MemberChatView({
   });
 
   useEffect(() => {
-    setDraft(readCommDraft(projectId, draftScope));
+    setDraft(readCommDraft(resolvedScope, draftScope));
     setPendingLinks([]);
     setSendError(null);
-  }, [projectId, draftScope]);
+  }, [resolvedScope, draftScope]);
 
   const updateDraft = (next: string) => {
     setDraft(next);
-    writeCommDraft(projectId, draftScope, next);
+    writeCommDraft(resolvedScope, draftScope, next);
   };
 
   const reqSeqRef = useRef(0);
@@ -220,7 +231,8 @@ export function MemberChatView({
         `与${member.displayName}的新会话`,
         studio?.currentMemberId ?? null,
       );
-      notifyCommThreadsChanged(projectId);
+      upsertScopedCommThread(resolvedScope, created);
+      notifyCommThreadsChanged(resolvedScope);
       onSessionCreated?.(created);
       onSelectSession?.(created.id);
     } catch (err) {
@@ -254,6 +266,7 @@ export function MemberChatView({
           draft.trim().slice(0, 28) || `与${member.displayName}的对话`,
           studio?.currentMemberId ?? null,
         );
+        upsertScopedCommThread(resolvedScope, targetThread);
         onSessionCreated?.(targetThread);
         onSelectSession?.(targetThread.id);
       }
@@ -389,6 +402,7 @@ export function MemberChatView({
   return (
     <div
       data-testid="member-chat-view"
+      data-comm-scope={resolvedScope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       <UnifiedChatHeader

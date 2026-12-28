@@ -1,16 +1,12 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
-import {
-  GROUPS_EMPTY_THREAD_ID,
-  listThreads,
-  subscribeCommThreadsChanged,
-  type OrgThreadV3,
-} from "../../../lib/api-v3/threads";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { GROUPS_EMPTY_THREAD_ID } from "../../../lib/api-v3/threads";
 import { useOptionalStudio } from "../../../lib/store";
+import { getMemberDmSessions } from "../../../lib/v3/chat-bot-tree";
+import { useScopedCommData } from "../../../lib/v3/use-scoped-comm-data";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
+
 const LazyMobileCommPage = lazy(() =>
   import("../mobile/MobileCommPage").then((m) => ({
     default: m.MobileCommPage,
@@ -43,9 +39,7 @@ const LazySupervisorReportView = lazy(() =>
 );
 
 /**
- * UI v3 沟通模式主工作区（替换 P1 占位包装）。
- * 按 `commSelection` 路由至主管汇报 / 群聊（含默认空态） / 成员 1v1 多会话；
- * 失效 selection 自动回退 supervisor。
+ * UI v3 沟通模式主工作区（消费共享 `useScopedCommData`，与 Col 2 零重复拉取）。
  */
 export function CommunicationHome() {
   const studio = useOptionalStudio();
@@ -59,65 +53,27 @@ export function CommunicationHome() {
     return studio.projects[0]?.id ?? "";
   }, [studio]);
 
-  const [members, setMembers] = useState<ProjectOrgMember[]>([]);
-  const [threads, setThreads] = useState<OrgThreadV3[]>([]);
-  const [loadedProjectId, setLoadedProjectId] = useState<string | null>(null);
+  const scope = useMemo(
+    () => ({ kind: "project" as const, projectId: activeProjectId }),
+    [activeProjectId],
+  );
+  const scopedData = useScopedCommData(scope, {
+    enabled: Boolean(activeProjectId),
+    includeMembersThreads: true,
+    includeJobs: false,
+  });
+
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const isCompact = useIsCompactViewport();
-
-  const membersVersion = activeProjectId
-    ? studio?.orgMembersVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-  const messagesVersion = activeProjectId
-    ? studio?.orgMessagesVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-
-  const loadData = useCallback(async () => {
-    if (!activeProjectId) return;
-    try {
-      const [memRes, threadList] = await Promise.all([
-        api
-          .listProjectOrgMembers(activeProjectId)
-          .catch(() => ({ members: [] as ProjectOrgMember[] })),
-        listThreads(activeProjectId).catch(() => [] as OrgThreadV3[]),
-      ]);
-      setMembers(memRes.members ?? []);
-      setThreads(threadList);
-    } finally {
-      setLoadedProjectId(activeProjectId);
-    }
-  }, [activeProjectId]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData, membersVersion, messagesVersion]);
-
-  useEffect(() => {
-    if (!activeProjectId) return;
-    return subscribeCommThreadsChanged((changedId) => {
-      if (changedId === activeProjectId) {
-        void loadData();
-      }
-    });
-  }, [activeProjectId, loadData]);
 
   const commSelection = v3?.commSelection ?? { kind: "supervisor" as const };
   const setCommSelection = v3?.setCommSelection;
 
-  const enabledMembers = useMemo(
-    () => members.filter((m) => m.enabled),
-    [members],
-  );
-
-  const directorMember = useMemo(
-    () =>
-      enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
-      enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
-      null,
-    [enabledMembers],
-  );
-
-  const isLoaded = loadedProjectId === activeProjectId;
+  const { enabledMembers, directorMember, threads } = scopedData;
+  const isLoaded =
+    Boolean(activeProjectId) &&
+    scopedData.loadedMembersThreads &&
+    !scopedData.loadingMembersThreads;
 
   // Fallback invalid persisted selection back to supervisor once project data loads
   useEffect(() => {
@@ -151,6 +107,7 @@ export function CommunicationHome() {
     return (
       <div
         data-testid="v3-communication-home"
+        data-comm-scope={scope.kind}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <Suspense
@@ -165,8 +122,8 @@ export function CommunicationHome() {
             members={enabledMembers}
             directorMember={directorMember}
             threads={threads}
-            onThreadsChange={setThreads}
-            onReload={() => void loadData()}
+            onThreadsChange={(updater) => scopedData.updateThreads(updater)}
+            onReload={() => void scopedData.refresh()}
             onOpenCreateGroup={() => setCreateGroupOpen(true)}
           />
         </Suspense>
@@ -178,10 +135,7 @@ export function CommunicationHome() {
               members={enabledMembers}
               onClose={() => setCreateGroupOpen(false)}
               onCreated={(created) => {
-                setThreads((prev) => [
-                  created,
-                  ...prev.filter((t) => t.id !== created.id),
-                ]);
+                scopedData.upsertThread(created);
                 setCommSelection?.({ kind: "group", threadId: created.id });
               }}
             />
@@ -210,12 +164,12 @@ export function CommunicationHome() {
             thread={groupThread}
             members={enabledMembers}
             onThreadUpdated={(updated) => {
-              setThreads((prev) =>
+              scopedData.updateThreads((prev) =>
                 prev.map((t) => (t.id === updated.id ? updated : t)),
               );
             }}
             onThreadArchived={(archivedId) => {
-              setThreads((prev) => prev.filter((t) => t.id !== archivedId));
+              scopedData.removeThread(archivedId);
               setCommSelection?.({ kind: "supervisor" });
             }}
           />
@@ -223,6 +177,7 @@ export function CommunicationHome() {
       } else {
         body = (
           <LazySupervisorReportView
+            scope={scope}
             projectId={activeProjectId}
             directorMember={directorMember}
           />
@@ -234,17 +189,10 @@ export function CommunicationHome() {
       (m) => m.memberId === commSelection.memberId,
     );
     if (member) {
-      const memberSessions = threads
-        .filter(
-          (t) =>
-            (t.kind === "dm" || t.kind === "item") &&
-            t.archivedAt == null &&
-            ((t.participants ?? []).includes(member.memberId) ||
-              t.ownerMemberId === member.memberId),
-        )
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      const memberSessions = getMemberDmSessions(threads, member.memberId);
       body = (
         <LazyMemberChatView
+          scope={scope}
           projectId={activeProjectId}
           member={member}
           sessions={memberSessions}
@@ -256,17 +204,13 @@ export function CommunicationHome() {
               threadId,
             })
           }
-          onSessionCreated={(created) => {
-            setThreads((prev) => [
-              created,
-              ...prev.filter((t) => t.id !== created.id),
-            ]);
-          }}
+          onSessionCreated={(created) => scopedData.upsertThread(created)}
         />
       );
     } else {
       body = (
         <LazySupervisorReportView
+          scope={scope}
           projectId={activeProjectId}
           directorMember={directorMember}
         />
@@ -275,6 +219,7 @@ export function CommunicationHome() {
   } else {
     body = (
       <LazySupervisorReportView
+        scope={scope}
         projectId={activeProjectId}
         directorMember={directorMember}
       />
@@ -284,6 +229,7 @@ export function CommunicationHome() {
   return (
     <div
       data-testid="v3-communication-home"
+      data-comm-scope={scope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <Suspense
@@ -303,10 +249,7 @@ export function CommunicationHome() {
             members={enabledMembers}
             onClose={() => setCreateGroupOpen(false)}
             onCreated={(created) => {
-              setThreads((prev) => [
-                created,
-                ...prev.filter((t) => t.id !== created.id),
-              ]);
+              scopedData.upsertThread(created);
               setCommSelection?.({ kind: "group", threadId: created.id });
             }}
           />

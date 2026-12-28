@@ -1,17 +1,11 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  isBotMemberKind,
-  type Project,
-  type ProjectOrgMember,
-} from "@gamestudio/protocol";
-import { api, type WorkerJob } from "../../../lib/api";
-import {
-  listThreads,
-  subscribeCommThreadsChanged,
-  type OrgThreadV3,
-} from "../../../lib/api-v3/threads";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { type Project } from "@gamestudio/protocol";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
-import { useOptionalStudio } from "../../../lib/store";
+import { getMemberDmSessions } from "../../../lib/v3/chat-bot-tree";
+import {
+  fromGlobalCommInlineTarget,
+  useScopedCommData,
+} from "../../../lib/v3/use-scoped-comm-data";
 import {
   setAllProjectsCommSubView,
   setGlobalCommTarget,
@@ -53,143 +47,31 @@ export interface AllProjectsCommViewProps {
 }
 
 /**
- * Global ("全部项目") Comm Stage:
- * Reuses the exact same StudioGlobalDispatcherChatView, DiscussionsView, SupervisorReportView,
- * MemberChatView, and GroupChatView in Col 3 without exiting `isAllProjectsScope`.
+ * Global ("全部项目") Comm Stage sharing `useScopedCommData` with `GlobalCommCol2Panel`.
  */
 export function AllProjectsCommView({
   projects,
   isMobileViewport,
 }: AllProjectsCommViewProps) {
-  const studio = useOptionalStudio();
   const subView = useAllProjectsSubView();
   const { commTarget } = useAllProjectsInlineState();
   const [mobileListOpen, setMobileListOpen] = useState(false);
 
+  const activeSelection = useMemo(
+    () => fromGlobalCommInlineTarget(commTarget),
+    [commTarget],
+  );
   const activeProjectId =
-    commTarget.kind === "project_supervisor" ||
-    commTarget.kind === "project_member" ||
-    commTarget.kind === "project_group" ||
-    commTarget.kind === "project_worker"
-      ? commTarget.projectId
-      : null;
+    activeSelection.scope.kind === "project" ? activeSelection.scope.projectId : null;
 
-  const [dataByProject, setDataByProject] = useState<
-    Record<
-      string,
-      {
-        members: ProjectOrgMember[];
-        threads: OrgThreadV3[];
-        jobs: WorkerJob[];
-        loaded: boolean;
-      }
-    >
-  >({});
-  const reqSeqByProjectRef = useRef<Record<string, number>>({});
+  const scopedData = useScopedCommData(activeSelection.scope, {
+    enabled: activeSelection.scope.kind === "project" && Boolean(activeProjectId),
+    includeMembersThreads: activeSelection.scope.kind === "project",
+    includeJobs: activeSelection.kind === "worker",
+  });
 
-  const membersVersion = activeProjectId
-    ? studio?.orgMembersVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-  const messagesVersion = activeProjectId
-    ? studio?.orgMessagesVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-  const turnsVersion = activeProjectId
-    ? studio?.orgTurnsVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-  const dispatchVersion = activeProjectId
-    ? studio?.dispatchVersionByProject?.[activeProjectId] ?? 0
-    : 0;
-
-  const loadTargetProjectData = useCallback(async () => {
-    if (!activeProjectId) return;
-    const seq = (reqSeqByProjectRef.current[activeProjectId] ?? 0) + 1;
-    reqSeqByProjectRef.current[activeProjectId] = seq;
-    const [memRes, threadList, dispatchRes] = await Promise.all([
-      typeof api.listProjectOrgMembers === "function"
-        ? api
-            .listProjectOrgMembers(activeProjectId)
-            .catch(() => ({ members: [] as ProjectOrgMember[] }))
-        : Promise.resolve({ members: [] as ProjectOrgMember[] }),
-      listThreads(activeProjectId).catch(() => [] as OrgThreadV3[]),
-      typeof api.getProjectDispatch === "function"
-        ? api
-            .getProjectDispatch(activeProjectId, { messageLimit: 1 })
-            .catch(() => ({ jobs: [] as WorkerJob[] }))
-        : Promise.resolve({ jobs: [] as WorkerJob[] }),
-    ]);
-    if (reqSeqByProjectRef.current[activeProjectId] !== seq) return;
-    setDataByProject((prev) => ({
-      ...prev,
-      [activeProjectId]: {
-        members: Array.isArray(memRes?.members) ? memRes.members : [],
-        threads: Array.isArray(threadList) ? threadList : [],
-        jobs: Array.isArray(dispatchRes?.jobs) ? dispatchRes.jobs : [],
-        loaded: true,
-      },
-    }));
-  }, [activeProjectId]);
-
-  useEffect(() => {
-    if (!activeProjectId) return;
-    void loadTargetProjectData();
-  }, [
-    activeProjectId,
-    loadTargetProjectData,
-    membersVersion,
-    messagesVersion,
-    turnsVersion,
-    dispatchVersion,
-  ]);
-
-  useEffect(() => {
-    if (!activeProjectId) return;
-    return subscribeCommThreadsChanged((changedId) => {
-      if (changedId === activeProjectId) {
-        void loadTargetProjectData();
-      }
-    });
-  }, [activeProjectId, loadTargetProjectData]);
-
-  const activeSlice = activeProjectId ? dataByProject[activeProjectId] : undefined;
-  const loadedProjectId = activeSlice?.loaded ? activeProjectId : null;
-  const members = activeSlice?.members ?? [];
-  const threads = activeSlice?.threads ?? [];
-  const jobs = activeSlice?.jobs ?? [];
-
-  const updateActiveThreads = useCallback(
-    (updater: (prev: OrgThreadV3[]) => OrgThreadV3[]) => {
-      if (!activeProjectId) return;
-      setDataByProject((prev) => {
-        const cur = prev[activeProjectId] ?? {
-          members: [],
-          threads: [],
-          jobs: [],
-          loaded: true,
-        };
-        return {
-          ...prev,
-          [activeProjectId]: {
-            ...cur,
-            threads: updater(cur.threads),
-          },
-        };
-      });
-    },
-    [activeProjectId],
-  );
-
-  const enabledMembers = useMemo(
-    () => members.filter((m) => m.enabled),
-    [members],
-  );
-
-  const directorMember = useMemo(
-    () =>
-      enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
-      enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
-      null,
-    [enabledMembers],
-  );
+  const loadedProjectId = scopedData.loadedMembersThreads ? activeProjectId : null;
+  const { enabledMembers, directorMember, threads, jobs } = scopedData;
 
   useEffect(() => {
     if (commTarget.kind === "discussions") {
@@ -210,34 +92,38 @@ export function AllProjectsCommView({
       );
     }
 
-    if (commTarget.kind === "project_supervisor") {
+    if (activeSelection.kind === "supervisor" && activeSelection.scope.kind === "project") {
+      const pid = activeSelection.scope.projectId;
       return (
         <SupervisorReportView
-          key={`sup:${commTarget.projectId}`}
-          projectId={commTarget.projectId}
-          directorMember={loadedProjectId === commTarget.projectId ? directorMember : null}
+          key={`sup:${pid}`}
+          scope={activeSelection.scope}
+          projectId={pid}
+          directorMember={loadedProjectId === pid ? directorMember : null}
           onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
           backLabel="项目会话"
         />
       );
     }
 
-    if (commTarget.kind === "project_worker") {
-      const targetProj = projects.find((p) => p.id === commTarget.projectId);
+    if (activeSelection.kind === "worker" && activeSelection.scope.kind === "project") {
+      const pid = activeSelection.scope.projectId;
+      const targetProj = projects.find((p) => p.id === pid);
       return (
         <ProjectWorkerLiveSessionView
-          key={`wrk:${commTarget.projectId}:${commTarget.jobId}`}
-          projectId={commTarget.projectId}
+          key={`wrk:${pid}:${activeSelection.jobId}`}
+          projectId={pid}
           projectName={targetProj?.name}
-          jobId={commTarget.jobId}
-          jobs={loadedProjectId === commTarget.projectId ? jobs : []}
-          onRefreshDispatch={() => void loadTargetProjectData()}
+          jobId={activeSelection.jobId}
+          jobs={scopedData.loadedJobs && activeProjectId === pid ? jobs : []}
+          onRefreshDispatch={() => void scopedData.refresh(pid)}
         />
       );
     }
 
-    if (commTarget.kind === "project_member") {
-      if (loadedProjectId !== commTarget.projectId) {
+    if (activeSelection.kind === "member" && activeSelection.scope.kind === "project") {
+      const pid = activeSelection.scope.projectId;
+      if (loadedProjectId !== pid) {
         return (
           <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground)]">
             正在加载成员对话…
@@ -245,7 +131,7 @@ export function AllProjectsCommView({
         );
       }
       const targetMember = enabledMembers.find(
-        (m) => m.memberId === commTarget.memberId,
+        (m) => m.memberId === activeSelection.memberId,
       );
       if (!targetMember) {
         return (
@@ -262,55 +148,49 @@ export function AllProjectsCommView({
           </div>
         );
       }
-      if (!commTarget.threadId && directorMember && targetMember.memberId === directorMember.memberId) {
+      if (
+        !activeSelection.threadId &&
+        directorMember &&
+        targetMember.memberId === directorMember.memberId
+      ) {
         return (
           <SupervisorReportView
-            key={`sup:${commTarget.projectId}`}
-            projectId={commTarget.projectId}
+            key={`sup:${pid}`}
+            scope={activeSelection.scope}
+            projectId={pid}
             directorMember={directorMember}
             onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
             backLabel="项目会话"
           />
         );
       }
-      const memberSessions = threads
-        .filter(
-          (t) =>
-            (t.kind === "dm" || t.kind === "item") &&
-            t.archivedAt == null &&
-            ((t.participants ?? []).includes(targetMember.memberId) ||
-              t.ownerMemberId === targetMember.memberId),
-        )
-        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      const memberSessions = getMemberDmSessions(threads, targetMember.memberId);
       return (
         <MemberChatView
-          key={`dm:${commTarget.projectId}:${targetMember.memberId}`}
-          projectId={commTarget.projectId}
+          key={`dm:${pid}:${targetMember.memberId}`}
+          scope={activeSelection.scope}
+          projectId={pid}
           member={targetMember}
           sessions={memberSessions}
-          activeThreadId={commTarget.threadId}
+          activeThreadId={activeSelection.threadId}
           onSelectSession={(threadId) =>
             setGlobalCommTarget({
               kind: "project_member",
-              projectId: commTarget.projectId,
+              projectId: pid,
               memberId: targetMember.memberId,
               threadId,
             })
           }
-          onSessionCreated={(created) => {
-            updateActiveThreads((prev) => [
-              created,
-              ...prev.filter((t) => t.id !== created.id),
-            ]);
-          }}
+          onSessionCreated={(created) => scopedData.upsertThread(created, pid)}
           onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
           backLabel="项目会话"
         />
       );
     }
 
-    if (commTarget.kind === "project_group") {
-      if (loadedProjectId !== commTarget.projectId) {
+    if (activeSelection.kind === "group" && activeSelection.scope.kind === "project") {
+      const pid = activeSelection.scope.projectId;
+      if (loadedProjectId !== pid) {
         return (
           <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground)]">
             正在加载群聊…
@@ -319,7 +199,7 @@ export function AllProjectsCommView({
       }
       const groupThread = threads.find(
         (t) =>
-          t.id === commTarget.threadId &&
+          t.id === activeSelection.threadId &&
           t.kind === "channel" &&
           t.archivedAt == null,
       );
@@ -335,7 +215,7 @@ export function AllProjectsCommView({
                 onClick: () =>
                   setGlobalCommTarget({
                     kind: "project_supervisor",
-                    projectId: commTarget.projectId,
+                    projectId: pid,
                   }),
               }}
             />
@@ -344,20 +224,21 @@ export function AllProjectsCommView({
       }
       return (
         <GroupChatView
-          key={`grp:${commTarget.projectId}:${groupThread.id}`}
-          projectId={commTarget.projectId}
+          key={`grp:${pid}:${groupThread.id}`}
+          projectId={pid}
           thread={groupThread}
           members={enabledMembers}
           onThreadUpdated={(updated) => {
-            updateActiveThreads((prev) =>
-              prev.map((t) => (t.id === updated.id ? updated : t)),
+            scopedData.updateThreads(
+              (prev) => prev.map((t) => (t.id === updated.id ? updated : t)),
+              pid,
             );
           }}
           onThreadArchived={() => {
-            updateActiveThreads((prev) => prev.filter((t) => t.id !== groupThread.id));
+            scopedData.removeThread(groupThread.id, pid);
             setGlobalCommTarget({
               kind: "project_supervisor",
-              projectId: commTarget.projectId,
+              projectId: pid,
             });
           }}
           onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
@@ -366,12 +247,13 @@ export function AllProjectsCommView({
       );
     }
 
-    return <StudioGlobalDispatcherChatView />;
+    return <StudioGlobalDispatcherChatView scope={activeSelection.scope} />;
   };
 
   return (
     <div
       data-testid="all-projects-comm-view"
+      data-comm-scope={activeSelection.scope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       {isMobileViewport ? (

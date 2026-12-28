@@ -1,7 +1,6 @@
 import {
   Suspense,
   lazy,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -9,26 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { type ProjectOrgMember } from "@gamestudio/protocol";
-import { api, type WorkerJob } from "../../../lib/api";
-import {
-  createMemberSession,
-  notifyCommThreadsChanged,
-  type OrgThreadV3,
-} from "../../../lib/api-v3/threads";
+import { type OrgThreadV3 } from "../../../lib/api-v3/threads";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
-import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { formatRelativeCommTime } from "../../../lib/v3/chat-bot-tree";
 import {
-  CHILD_SESSION_PAGE_STEP,
-  buildBotChildSessions,
-  buildChatSidebarModel,
-  formatRelativeCommTime,
-  resolveBotNodeExpanded,
-  sliceVisibleChildSessions,
-  type ChatBotTreeNode,
-} from "../../../lib/v3/chat-bot-tree";
-import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
-import type { CommMemberPrefs, CommSelection } from "../../../lib/v3/workspace-state";
+  useCommTreeViewModel,
+  type CommBotTreeItemVM,
+} from "../../../lib/v3/use-comm-tree-view-model";
 import { AddMemberModal } from "../../team/AddMemberModal";
 import { StudioIcon } from "../../icons";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -63,57 +50,37 @@ export interface MobileCommPageProps {
 }
 
 interface MobileBotRowShellProps {
-  node: ChatBotTreeNode;
-  isExpanded: boolean;
-  canExpand: boolean;
-  isMainChatActive: boolean;
-  isBotRowHighlighted: boolean;
-  selectedThreadId?: string;
+  item: CommBotTreeItemVM;
   focusedWorkerJobId: string | null;
-  projectNeedsYouCount: number;
   contextTriggerProps?: Record<string, unknown>;
   moreButtonProps?: Record<string, unknown>;
   menuNode?: ReactNode;
-  onSelectBotMain: () => void;
-  onSelectSession: (threadId: string) => void;
-  onSelectWorker: (workerId: string) => void;
-  onToggleExpand: () => void;
 }
 
 function MobileBotRowShell({
-  node,
-  isExpanded,
-  canExpand,
-  isMainChatActive,
-  isBotRowHighlighted,
-  selectedThreadId,
+  item,
   focusedWorkerJobId,
-  projectNeedsYouCount,
   contextTriggerProps,
   moreButtonProps,
   menuNode,
-  onSelectBotMain,
-  onSelectSession,
-  onSelectWorker,
-  onToggleExpand,
 }: MobileBotRowShellProps) {
-  const [extraHistoryCount, setExtraHistoryCount] = useState(0);
-  const timeText = formatRelativeCommTime(node.latestActivityAt);
-  const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
-  const showUnreadDot = !node.muted && node.unreadCount > 0;
-
-  const combinedChildren = useMemo(
-    () => buildBotChildSessions(node.sessions, node.workers),
-    [node.sessions, node.workers],
-  );
-  const activeChildId =
-    focusedWorkerJobId && node.workers.some((w) => w.id === focusedWorkerJobId)
-      ? focusedWorkerJobId
-      : selectedThreadId ?? null;
-  const childSlice = useMemo(
-    () => sliceVisibleChildSessions(combinedChildren, extraHistoryCount, activeChildId),
-    [activeChildId, combinedChildren, extraHistoryCount],
-  );
+  const {
+    node,
+    isExpanded,
+    canExpand,
+    isMainChatActive,
+    isBotRowHighlighted,
+    selectedThreadId,
+    timeText,
+    showPendingDot,
+    showUnreadDot,
+    childSlice,
+    onSelectMain,
+    onSelectSession,
+    onSelectWorker,
+    onToggleExpand,
+    onExpandMoreChildren,
+  } = item;
 
   return (
     <div className="space-y-0.5">
@@ -128,11 +95,11 @@ function MobileBotRowShell({
         role="button"
         tabIndex={0}
         {...(contextTriggerProps ?? {})}
-        onClick={onSelectBotMain}
+        onClick={onSelectMain}
         onKeyDown={(ev) => {
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
-            onSelectBotMain();
+            onSelectMain();
           }
         }}
         className={`gs-comm-member-row-mobile flex min-h-[60px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
@@ -256,7 +223,7 @@ function MobileBotRowShell({
             type="button"
             data-testid={`mobile-comm-bot-main-${node.botKey}`}
             data-active={isMainChatActive && !selectedThreadId ? "true" : "false"}
-            onClick={onSelectBotMain}
+            onClick={onSelectMain}
             className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
               isMainChatActive && !selectedThreadId
                 ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
@@ -366,7 +333,7 @@ function MobileBotRowShell({
               type="button"
               data-testid={`mobile-comm-children-more-${node.botKey}`}
               data-hidden-count={childSlice.hiddenCount}
-              onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+              onClick={onExpandMoreChildren}
               className="flex h-[32px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
               <span>查看更多 ({childSlice.hiddenCount})</span>
@@ -380,47 +347,30 @@ function MobileBotRowShell({
   );
 }
 
-interface MobileBotTreeNodeWithMenuProps
-  extends Omit<MobileBotRowShellProps, "contextTriggerProps" | "moreButtonProps" | "menuNode"> {
-  member: ProjectOrgMember;
-  prefs: CommMemberPrefs;
-  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker?: (member: ProjectOrgMember) => void;
-  onNewSession: (member: ProjectOrgMember) => void;
-  onTogglePin: (memberId: string, nextPinned: boolean) => void;
-  onToggleMute: (memberId: string, nextMuted: boolean) => void;
-  onRemoveMember?: (member: ProjectOrgMember) => void;
-}
-
 function MobileBotTreeNodeWithMenu({
+  item,
   member,
-  prefs,
-  onOpenProfile,
-  onOpenAvatarPicker,
-  onNewSession,
-  onTogglePin,
-  onToggleMute,
-  onRemoveMember,
-  ...rest
-}: MobileBotTreeNodeWithMenuProps) {
+  focusedWorkerJobId,
+}: {
+  item: CommBotTreeItemVM;
+  member: ProjectOrgMember;
+  focusedWorkerJobId: string | null;
+}) {
   const menuTrigger = useMemberContextMenu({
     member,
-    prefs,
-    onOpenProfile: (tab) => onOpenProfile(member, tab),
-    onOpenAvatarPicker: onOpenAvatarPicker ? () => onOpenAvatarPicker(member) : undefined,
-    onNewSession: () => onNewSession(member),
-    onSendMessage: rest.onSelectBotMain,
-    onTogglePin: () => onTogglePin(member.memberId, !prefs.pinned),
-    onToggleMute: () => onToggleMute(member.memberId, !prefs.muted),
-    onRemove:
-      member.orgRole !== "director" && onRemoveMember
-        ? () => onRemoveMember(member)
-        : undefined,
+    prefs: item.prefs,
+    onOpenProfile: item.onOpenProfile,
+    onNewSession: item.onNewSession,
+    onSendMessage: item.onSelectMain,
+    onTogglePin: item.onTogglePin,
+    onToggleMute: item.onToggleMute,
+    onRemove: item.onRequestRemove,
   });
 
   return (
     <MobileBotRowShell
-      {...rest}
+      item={item}
+      focusedWorkerJobId={focusedWorkerJobId}
       contextTriggerProps={menuTrigger.contextTriggerProps as unknown as Record<string, unknown>}
       moreButtonProps={menuTrigger.moreButtonProps as unknown as Record<string, unknown>}
       menuNode={menuTrigger.menu}
@@ -429,10 +379,7 @@ function MobileBotTreeNodeWithMenu({
 }
 
 /**
- * Orca-style mobile communication list synchronized with ChatCol2Panel:
- * - No empty Groups tab or placeholder (renders `群聊` only when groups.length > 0).
- * - Unified `机器人` tree nesting `主聊天`, DM/item sessions, and child Worker sessions under their parent bot.
- * - Preserves single-back UnifiedChatHeader detail wiring for Group, Member, and Supervisor conversations.
+ * Orca-style mobile communication list powered by unified `useCommTreeViewModel`.
  */
 export function MobileCommPage({
   projectId,
@@ -446,64 +393,30 @@ export function MobileCommPage({
   onDetailChange,
 }: MobileCommPageProps) {
   const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const rightDock = useOptionalRightDockActions();
-
-  const [localSelection, setLocalSelection] = useState<CommSelection>({ kind: "supervisor" });
-  const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
-  const [query, setQuery] = useState("");
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [dispatchJobs, setDispatchJobs] = useState<WorkerJob[]>([]);
   const [inDetail, setInDetail] = useState(false);
-  const [addMemberOpen, setAddMemberOpen] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
-
   const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const commSelection = v3?.commSelection ?? localSelection;
-  const setCommSelection = (next: CommSelection) => {
-    if (v3) v3.setCommSelection(next);
-    else setLocalSelection(next);
-  };
+  const scope = useMemo(() => ({ kind: "project" as const, projectId }), [projectId]);
+  const vm = useCommTreeViewModel(scope, {
+    mode: "mobile",
+    externalMembers: members,
+    externalThreads: threads,
+    externalDirectorMember: directorMember,
+    includeMembersThreadsFetch: false,
+    includeJobsFetch: true,
+    onOpenCreateGroup,
+    onThreadsMutated: onThreadsChange,
+    onReload,
+    onSelectionNavigate: () => setInDetail(true),
+  });
 
-  const commMemberPrefs = v3?.commMemberPrefs ?? localPrefs;
-  const updateCommMemberPref = (memberId: string, patch: Partial<CommMemberPrefs>) => {
-    if (v3) {
-      v3.updateCommMemberPref(memberId, patch);
-    } else {
-      setLocalPrefs((prev) => ({
-        ...prev,
-        [memberId]: { ...(prev[memberId] ?? {}), ...patch },
-      }));
-    }
-  };
-
-  const dispatchVersion = projectId
-    ? studio?.dispatchVersionByProject?.[projectId] ?? 0
-    : 0;
-
-  const loadJobs = useCallback(async () => {
-    if (!projectId || typeof api.getProjectDispatch !== "function") {
-      setDispatchJobs([]);
-      return;
-    }
-    try {
-      const res = await api.getProjectDispatch(projectId, { messageLimit: 1 });
-      setDispatchJobs(Array.isArray(res?.jobs) ? res.jobs : []);
-    } catch {
-      setDispatchJobs([]);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    void loadJobs();
-  }, [loadJobs, dispatchVersion]);
-
+  const { projectSelection } = vm;
   const commSelectionKey =
-    commSelection.kind === "group"
-      ? `group:${commSelection.threadId ?? ""}`
-      : commSelection.kind === "member"
-        ? `member:${commSelection.memberId ?? ""}:${commSelection.threadId ?? ""}`
+    projectSelection.kind === "group"
+      ? `group:${projectSelection.threadId ?? ""}`
+      : projectSelection.kind === "member"
+        ? `member:${projectSelection.memberId ?? ""}:${projectSelection.threadId ?? ""}`
         : "supervisor";
   const lastExternalSelectionKeyRef = useRef<string>(commSelectionKey);
 
@@ -513,130 +426,48 @@ export function MobileCommPage({
     if (!selectionChanged) return;
 
     if (
-      commSelection.kind === "group" &&
-      commSelection.threadId &&
-      commSelection.threadId !== "__empty__"
+      projectSelection.kind === "group" &&
+      projectSelection.threadId &&
+      projectSelection.threadId !== "__empty__"
     ) {
       const exists = threads.some(
         (t) =>
-          t.id === commSelection.threadId &&
+          t.id === projectSelection.threadId &&
           t.kind === "channel" &&
           t.archivedAt == null,
       );
       if (exists) {
         setInDetail(true);
       }
-    } else if (commSelection.kind === "member" && commSelection.memberId) {
+    } else if (projectSelection.kind === "member" && projectSelection.memberId) {
       const exists = members.some(
-        (m) => m.memberId === commSelection.memberId && m.enabled,
+        (m) => m.memberId === projectSelection.memberId && m.enabled,
       );
       if (exists) {
         setInDetail(true);
       }
     }
-  }, [commSelection, commSelectionKey, members, threads]);
+  }, [commSelectionKey, members, projectSelection, threads]);
 
   useBackOverlay(inDetail, () => setInDetail(false), "mobile-comm-detail");
 
-  const enabledMembers = useMemo(() => members.filter((m) => m.enabled), [members]);
-  const currentMemberId = studio?.currentMemberId ?? null;
-  const currentUserId = studio?.user?.id ?? null;
-  const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
-  const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
-  const focusedWorkerJobId = studio?.focusedWorkerSessionJobId ?? null;
-
-  const sidebarModel = useMemo(
-    () =>
-      buildChatSidebarModel({
-        members,
-        threads,
-        jobs: dispatchJobs,
-        dagTasks,
-        liveActivityByJobId: liveActivityMap,
-        query,
-        filter: "all",
-        activeOnly: false,
-        sortMode: "recent",
-        memberPrefs: commMemberPrefs,
-        currentMemberId,
-        currentUserId,
-      }),
-    [
-      commMemberPrefs,
-      currentMemberId,
-      currentUserId,
-      dagTasks,
-      dispatchJobs,
-      liveActivityMap,
-      members,
-      query,
-      threads,
-    ],
-  );
-
-  const effectiveDirector = directorMember ?? sidebarModel.directorMember;
-
-  const projectNeedsYouCount = useMemo(() => {
-    if (!projectId) return 0;
-    return (v3?.needsYouItems ?? []).filter((item) => item.projectId === projectId).length;
-  }, [projectId, v3?.needsYouItems]);
-
-  const handleOpenMemberProfile = (
-    member: ProjectOrgMember,
-    initialTab: "profile" | "memory" | "config",
-  ) => {
-    rightDock?.openRightDockPane({
-      kind: "member_profile",
-      title: `${member.displayName} · 档案与设置`,
-      payload: { projectId, memberId: member.memberId, initialTab },
-    });
-  };
-
-  const handleCreateMemberSession = async (member: ProjectOrgMember) => {
-    try {
-      const created = await createMemberSession(
-        projectId,
-        member.memberId,
-        `与${member.displayName}的新会话`,
-        currentMemberId,
-      );
-      onThreadsChange((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      updateCommMemberPref(member.memberId, { expanded: true });
-      setCommSelection({ kind: "member", memberId: member.memberId, threadId: created.id });
-      setInDetail(true);
-      notifyCommThreadsChanged(projectId);
-    } catch {
-      setCommSelection({ kind: "member", memberId: member.memberId });
-      setInDetail(true);
-    }
-  };
-
-  const handleOpenWorker = (workerId: string) => {
-    studio?.openWorkerLiveSession?.(workerId, {
-      projectId,
-      returnView: "comm",
-      replace: Boolean(focusedWorkerJobId),
-      target: "center",
-    });
-  };
-
   const activeGroup =
-    commSelection.kind === "group"
+    projectSelection.kind === "group"
       ? threads.find(
           (t) =>
-            t.id === commSelection.threadId &&
+            t.id === projectSelection.threadId &&
             t.kind === "channel" &&
             t.archivedAt == null,
         ) ?? null
       : null;
 
   const activeMember =
-    commSelection.kind === "member"
-      ? enabledMembers.find((m) => m.memberId === commSelection.memberId) ?? null
+    projectSelection.kind === "member"
+      ? vm.enabledMembers.find((m) => m.memberId === projectSelection.memberId) ?? null
       : null;
 
   const isShowingDetail = Boolean(
-    inDetail && (activeGroup || activeMember || commSelection.kind === "supervisor"),
+    inDetail && (activeGroup || activeMember || projectSelection.kind === "supervisor"),
   );
 
   useEffect(() => {
@@ -662,11 +493,11 @@ export function MobileCommPage({
     };
   }, []);
 
-  // Detail screen for active Group, 1v1 Member, or Supervisor conversation (single UnifiedChatHeader back bar)
   if (inDetail && activeGroup) {
     return (
       <div
         data-testid="mobile-comm-page"
+        data-comm-scope={scope.kind}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -674,7 +505,7 @@ export function MobileCommPage({
             <LazyGroupChatView
               projectId={projectId}
               thread={activeGroup}
-              members={enabledMembers}
+              members={vm.enabledMembers}
               onBack={() => setInDetail(false)}
               backLabel="返回群聊"
               onThreadUpdated={(updated) =>
@@ -684,7 +515,7 @@ export function MobileCommPage({
               }
               onThreadArchived={(archivedId) => {
                 onThreadsChange((prev) => prev.filter((t) => t.id !== archivedId));
-                setCommSelection({ kind: "supervisor" });
+                vm.openSupervisor(projectId);
                 setInDetail(false);
               }}
             />
@@ -695,29 +526,27 @@ export function MobileCommPage({
   }
 
   if (inDetail && activeMember) {
-    const memberSessions = sidebarModel.threadsByMemberId[activeMember.memberId] ?? [];
+    const memberSessions = vm.sidebarModel.threadsByMemberId[activeMember.memberId] ?? [];
     return (
       <div
         data-testid="mobile-comm-page"
+        data-comm-scope={scope.kind}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazyMemberChatView
+              scope={scope}
               projectId={projectId}
               member={activeMember}
               sessions={memberSessions}
               activeThreadId={
-                commSelection.kind === "member" ? commSelection.threadId : undefined
+                projectSelection.kind === "member" ? projectSelection.threadId : undefined
               }
               onBack={() => setInDetail(false)}
               backLabel="返回成员"
               onSelectSession={(threadId) =>
-                setCommSelection({
-                  kind: "member",
-                  memberId: activeMember.memberId,
-                  threadId,
-                })
+                vm.openMember(activeMember.memberId, threadId, projectId)
               }
               onSessionCreated={(created) =>
                 onThreadsChange((prev) => [
@@ -732,17 +561,19 @@ export function MobileCommPage({
     );
   }
 
-  if (inDetail && commSelection.kind === "supervisor") {
+  if (inDetail && projectSelection.kind === "supervisor") {
     return (
       <div
         data-testid="mobile-comm-page"
+        data-comm-scope={scope.kind}
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
       >
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazySupervisorReportView
+              scope={scope}
               projectId={projectId}
-              directorMember={effectiveDirector}
+              directorMember={vm.effectiveDirector}
               chatSlot={supervisorChatSlot}
               onBack={() => setInDetail(false)}
               backLabel="返回会话"
@@ -761,7 +592,7 @@ export function MobileCommPage({
       testId: "mobile-comm-add-member-btn",
       onSelect: () => {
         setAddMenuOpen(false);
-        setAddMemberOpen(true);
+        vm.setAddMemberOpen(true);
       },
     },
     {
@@ -771,35 +602,15 @@ export function MobileCommPage({
       testId: "mobile-comm-create-group-btn",
       onSelect: () => {
         setAddMenuOpen(false);
-        onOpenCreateGroup();
+        vm.handleCreateGroupClick();
       },
     },
   ];
 
-  const effectiveHumanPrefs = (() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commMemberPrefs;
-    const expanded: Record<string, CommMemberPrefs> = { ...commMemberPrefs };
-    for (const member of sidebarModel.humanMembers) {
-      const hasSessionMatch = (sidebarModel.threadsByMemberId[member.memberId] ?? []).some((s) =>
-        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
-      );
-      if (hasSessionMatch) {
-        expanded[member.memberId] = { ...(expanded[member.memberId] ?? {}), expanded: true };
-      }
-    }
-    return expanded;
-  })();
-
-  const noSearchMatches =
-    Boolean(query.trim()) &&
-    !sidebarModel.showGroupsSection &&
-    !sidebarModel.showBotsSection &&
-    !sidebarModel.showHumansSection;
-
   return (
     <div
       data-testid="mobile-comm-page"
+      data-comm-scope={scope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
       {/* Compact 40px control band: recessed search + single [+] create menu */}
@@ -818,16 +629,16 @@ export function MobileCommPage({
             data-testid="mobile-comm-search-input"
             aria-label="搜索机器人、群聊或 Worker"
             placeholder="搜索机器人、群聊或 Worker…"
-            value={query}
-            onChange={(ev) => setQuery(ev.target.value)}
+            value={vm.query}
+            onChange={(ev) => vm.setQuery(ev.target.value)}
             className="min-w-0 flex-1 border-0 bg-transparent text-[13px] leading-[18px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
           />
-          {query ? (
+          {vm.query ? (
             <button
               type="button"
               data-testid="mobile-comm-search-clear"
               aria-label="清空搜索"
-              onClick={() => setQuery("")}
+              onClick={() => vm.setQuery("")}
               className="ml-1 inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
               <StudioIcon name="close" size="xs" />
@@ -859,24 +670,21 @@ export function MobileCommPage({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2">
-        {sidebarModel.showGroupsSection ? (
+        {vm.sidebarModel.showGroupsSection ? (
           <section
             data-testid="mobile-comm-group-channels"
             className={`space-y-0.5 ${
-              sidebarModel.showBotsSection || sidebarModel.showHumansSection
+              vm.sidebarModel.showBotsSection || vm.sidebarModel.showHumansSection
                 ? "mb-0.5 pb-1.5 gs-hairline-b"
                 : ""
             }`}
           >
-            {sidebarModel.groups.map((group) => (
+            {vm.groupItems.map(({ group, timeText, hasUnread, onSelect }) => (
               <button
                 key={group.id}
                 type="button"
                 data-testid={`comm-group-row-${group.id}`}
-                onClick={() => {
-                  setCommSelection({ kind: "group", threadId: group.id });
-                  setInDetail(true);
-                }}
+                onClick={onSelect}
                 className="flex min-h-[60px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-2 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <span
@@ -897,14 +705,14 @@ export function MobileCommPage({
                       "暂无消息"}
                   </div>
                 </div>
-                {group.updatedAt || (group.unreadCount ?? 0) > 0 ? (
+                {timeText || hasUnread ? (
                   <div className="flex shrink-0 flex-col items-end justify-center gap-1 pr-0.5">
-                    {group.updatedAt ? (
+                    {timeText ? (
                       <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
-                        {formatRelativeCommTime(group.updatedAt)}
+                        {timeText}
                       </span>
                     ) : null}
-                    {(group.unreadCount ?? 0) > 0 ? (
+                    {hasUnread ? (
                       <StatusDot
                         tone="accent"
                         size={6}
@@ -918,143 +726,61 @@ export function MobileCommPage({
           </section>
         ) : null}
 
-        {sidebarModel.showBotsSection ? (
+        {vm.sidebarModel.showBotsSection ? (
           <section data-testid="mobile-comm-group-bots" className="space-y-0.5">
-            {sidebarModel.botNodes.map((node) => {
-              const isMainChatActive = node.isSupervisor
-                ? commSelection.kind === "supervisor"
-                : commSelection.kind === "member" &&
-                  commSelection.memberId === node.botKey;
-              const matchedSelectedThreadId =
-                !node.isSupervisor &&
-                isMainChatActive &&
-                commSelection.kind === "member" &&
-                commSelection.threadId &&
-                node.sessions.some((s) => s.id === commSelection.threadId)
-                  ? commSelection.threadId
-                  : undefined;
-              const hasActiveChildWorker =
-                Boolean(focusedWorkerJobId) &&
-                node.workers.some((w) => w.id === focusedWorkerJobId);
-              const prefs = commMemberPrefs[node.botKey] ?? {};
-              const isExpanded = resolveBotNodeExpanded({
-                explicitExpanded: prefs.expanded,
-                isActiveBot: isMainChatActive || hasActiveChildWorker,
-                hasRunningWorker: node.runningWorkerCount > 0,
-                forceExpandForSearch: node.forceExpandForSearch,
-                filterWorkersOnly: false,
-                hasExpandableChildren: node.hasExpandableChildren,
-              });
-              const canExpand = node.hasExpandableChildren || isExpanded;
-              const isBotRowHighlighted = isMainChatActive && !isExpanded;
-              const handleSelectMain = () => {
-                if (node.isSupervisor) {
-                  setCommSelection({ kind: "supervisor" });
-                  setInDetail(true);
-                } else {
-                  setCommSelection({ kind: "member", memberId: node.botKey });
-                  setInDetail(true);
-                }
-              };
-              const handleSelectSession = (threadId: string) => {
-                setCommSelection({
-                  kind: "member",
-                  memberId: node.botKey,
-                  threadId,
-                });
-                setInDetail(true);
-              };
-              const handleToggle = () => {
-                updateCommMemberPref(node.botKey, { expanded: !isExpanded });
-              };
-
-              if (node.member) {
-                return (
-                  <MobileBotTreeNodeWithMenu
-                    key={`${projectId}:${node.botKey}`}
-                    node={node}
-                    member={node.member}
-                    prefs={prefs}
-                    isExpanded={isExpanded}
-                    canExpand={canExpand}
-                    isMainChatActive={isMainChatActive}
-                    isBotRowHighlighted={isBotRowHighlighted}
-                    selectedThreadId={matchedSelectedThreadId}
-                    focusedWorkerJobId={focusedWorkerJobId}
-                    projectNeedsYouCount={projectNeedsYouCount}
-                    onSelectBotMain={handleSelectMain}
-                    onSelectSession={handleSelectSession}
-                    onSelectWorker={handleOpenWorker}
-                    onToggleExpand={handleToggle}
-                    onOpenProfile={handleOpenMemberProfile}
-                    onNewSession={(member) => void handleCreateMemberSession(member)}
-                    onTogglePin={(memberId, nextPinned) =>
-                      updateCommMemberPref(memberId, { pinned: nextPinned })
-                    }
-                    onToggleMute={(memberId, nextMuted) =>
-                      updateCommMemberPref(memberId, { muted: nextMuted })
-                    }
-                    onRemoveMember={(member) => setRemoveTarget(member)}
-                  />
-                );
-              }
-
-              return (
-                <MobileBotRowShell
-                  key={`${projectId}:${node.botKey}`}
-                  node={node}
-                  isExpanded={isExpanded}
-                  canExpand={canExpand}
-                  isMainChatActive={isMainChatActive}
-                  isBotRowHighlighted={isBotRowHighlighted}
-                  selectedThreadId={matchedSelectedThreadId}
-                  focusedWorkerJobId={focusedWorkerJobId}
-                  projectNeedsYouCount={projectNeedsYouCount}
-                  onSelectBotMain={handleSelectMain}
-                  onSelectSession={handleSelectSession}
-                  onSelectWorker={handleOpenWorker}
-                  onToggleExpand={handleToggle}
+            {vm.botItems.map((item) =>
+              item.member ? (
+                <MobileBotTreeNodeWithMenu
+                  key={`${projectId}:${item.node.botKey}`}
+                  item={item}
+                  member={item.member}
+                  focusedWorkerJobId={vm.focusedWorkerJobId}
                 />
-              );
-            })}
+              ) : (
+                <MobileBotRowShell
+                  key={`${projectId}:${item.node.botKey}`}
+                  item={item}
+                  focusedWorkerJobId={vm.focusedWorkerJobId}
+                />
+              ),
+            )}
           </section>
         ) : null}
 
-        {sidebarModel.showHumansSection ? (
+        {vm.sidebarModel.showHumansSection ? (
           <section data-testid="mobile-comm-group-humans" className="space-y-0.5">
             <MemberSessionList
-              members={sidebarModel.humanMembers}
-              threadsByMemberId={sidebarModel.threadsByMemberId}
+              members={vm.sidebarModel.humanMembers}
+              threadsByMemberId={vm.sidebarModel.threadsByMemberId}
               selectedMemberId={
-                commSelection.kind === "member" ? commSelection.memberId : null
+                projectSelection.kind === "member" ? projectSelection.memberId : null
               }
               selectedThreadId={
-                commSelection.kind === "member" ? commSelection.threadId : undefined
+                projectSelection.kind === "member" ? projectSelection.threadId : undefined
               }
-              memberPrefs={effectiveHumanPrefs}
+              memberPrefs={vm.effectiveHumanPrefs}
               unreadDisplay="dot"
               layoutVariant="mobile"
-              onSelectMember={(memberId, threadId) => {
-                setCommSelection({ kind: "member", memberId, threadId });
-                setInDetail(true);
-              }}
-              onNewSession={(member) => void handleCreateMemberSession(member)}
-              onToggleExpand={(memberId, nextExpanded) =>
-                updateCommMemberPref(memberId, { expanded: nextExpanded })
+              onSelectMember={(memberId, threadId) =>
+                vm.openMember(memberId, threadId, projectId)
               }
-              onOpenProfile={handleOpenMemberProfile}
+              onNewSession={(member) => void vm.handleCreateMemberSession(member, projectId)}
+              onToggleExpand={(memberId, nextExpanded) =>
+                vm.updateCommMemberPref(memberId, { expanded: nextExpanded }, projectId)
+              }
+              onOpenProfile={(member, tab) => vm.handleOpenMemberProfile(member, tab, projectId)}
               onTogglePin={(memberId, nextPinned) =>
-                updateCommMemberPref(memberId, { pinned: nextPinned })
+                vm.updateCommMemberPref(memberId, { pinned: nextPinned }, projectId)
               }
               onToggleMute={(memberId, nextMuted) =>
-                updateCommMemberPref(memberId, { muted: nextMuted })
+                vm.updateCommMemberPref(memberId, { muted: nextMuted }, projectId)
               }
-              onRemoveMember={(member) => setRemoveTarget(member)}
+              onRemoveMember={(member) => vm.setRemoveTarget(member)}
             />
           </section>
         ) : null}
 
-        {noSearchMatches ? (
+        {vm.noSearchMatches ? (
           <div
             data-testid="mobile-comm-search-empty"
             className="px-3 py-4 text-[12px] text-[var(--muted-foreground)]"
@@ -1064,38 +790,33 @@ export function MobileCommPage({
         ) : null}
       </div>
 
-      {addMemberOpen ? (
+      {vm.addMemberOpen ? (
         <AddMemberModal
-          open={addMemberOpen}
+          open={vm.addMemberOpen}
           projectId={projectId}
           projectName={studio?.projects.find((p) => p.id === projectId)?.name}
-          existingMembers={enabledMembers}
-          onClose={() => setAddMemberOpen(false)}
-          onAdded={() => onReload?.()}
+          existingMembers={vm.enabledMembers}
+          onClose={() => vm.setAddMemberOpen(false)}
+          onAdded={vm.handleMemberAdded}
         />
       ) : null}
 
       <ConfirmDialog
-        open={Boolean(removeTarget)}
-        title={`确认移除「${removeTarget?.displayName ?? ""}」？`}
+        open={Boolean(vm.removeTarget)}
+        title={`确认移除「${vm.removeTarget?.displayName ?? ""}」？`}
         description="移除后将停止其在本项目中的协作，历史记录会保留。"
         confirmLabel="确认移除"
         tone="danger"
         testId="comm-remove-member-confirm"
-        onCancel={() => setRemoveTarget(null)}
+        onCancel={() => vm.setRemoveTarget(null)}
         onConfirm={async () => {
-          if (!removeTarget) return;
-          await api.removeProjectOrgMember(projectId, removeTarget.memberId);
-          studio?.bumpOrgMembersVersion?.(projectId);
-          if (
-            commSelection.kind === "member" &&
-            commSelection.memberId === removeTarget.memberId
-          ) {
-            setCommSelection({ kind: "supervisor" });
+          const wasActive =
+            vm.projectSelection.kind === "member" &&
+            vm.projectSelection.memberId === vm.removeTarget?.memberId;
+          await vm.confirmRemoveMember();
+          if (wasActive) {
             setInDetail(false);
           }
-          setRemoveTarget(null);
-          onReload?.();
         }}
       />
     </div>
