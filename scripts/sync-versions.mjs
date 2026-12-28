@@ -6,9 +6,9 @@
  * - package.json
  * - apps/server/package.json
  * - apps/web/package.json
- * - apps/desktop/package.json
- * - apps/desktop/src-tauri/tauri.conf.json
- * - apps/desktop/src-tauri/Cargo.toml
+ * - apps/desktop-electron/package.json
+ * - packages/browser-cli/package.json
+ * - apps/desktop/* (optional legacy Tauri files, updated only when present)
  * - apps/mobile/package.json (version + androidVersionCode)
  * - apps/mobile/ios/App/App.xcodeproj/project.pbxproj (MARKETING_VERSION + CURRENT_PROJECT_VERSION)
  *
@@ -162,7 +162,8 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
   const rootPkg = readJson(path.join(repoRoot, "package.json"));
   const serverPkg = readJson(path.join(repoRoot, "apps/server/package.json"));
   const webPkg = readJson(path.join(repoRoot, "apps/web/package.json"));
-  const desktopPkg = readJson(path.join(repoRoot, "apps/desktop/package.json"));
+  const desktopPkgPath = path.join(repoRoot, "apps/desktop/package.json");
+  const desktopPkg = fs.existsSync(desktopPkgPath) ? readJson(desktopPkgPath) : null;
   const desktopElectronPkgPath = path.join(repoRoot, "apps/desktop-electron/package.json");
   const desktopElectronPkg = fs.existsSync(desktopElectronPkgPath)
     ? readJson(desktopElectronPkgPath)
@@ -171,12 +172,10 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
   const browserCliPkg = fs.existsSync(browserCliPkgPath)
     ? readJson(browserCliPkgPath)
     : null;
-  const desktopTauri = readJson(
-    path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"),
-  );
-  const desktopCargo = readCargoVersion(
-    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
-  );
+  const desktopTauriPath = path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json");
+  const desktopTauri = fs.existsSync(desktopTauriPath) ? readJson(desktopTauriPath) : null;
+  const desktopCargoPath = path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml");
+  const desktopCargo = fs.existsSync(desktopCargoPath) ? readCargoVersion(desktopCargoPath) : null;
   const desktopCargoLock = readCargoLockVersion(
     path.join(repoRoot, "apps/desktop/src-tauri/Cargo.lock"),
   );
@@ -190,11 +189,11 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     root: rootPkg.version ?? null,
     server: serverPkg.version ?? null,
     web: webPkg.version ?? null,
-    desktopPackage: desktopPkg.version ?? null,
+    ...(desktopPkg ? { desktopPackage: desktopPkg.version ?? null } : {}),
     ...(desktopElectronPkg ? { desktopElectronPackage: desktopElectronPkg.version ?? null } : {}),
     ...(browserCliPkg ? { browserCliPackage: browserCliPkg.version ?? null } : {}),
-    desktopTauri: desktopTauri.version ?? null,
-    desktopCargo,
+    ...(desktopTauri ? { desktopTauri: desktopTauri.version ?? null } : {}),
+    ...(desktopCargo !== null ? { desktopCargo } : {}),
     ...(desktopCargoLock !== null ? { desktopCargoLock } : {}),
     ...(packageLock.present ? { packageLockRoot: packageLock.root } : {}),
     mobilePackage: mobilePkg.version ?? null,
@@ -206,16 +205,20 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     iosProjectVersion: ios.iosProjectVersion,
   };
 
-  const expectedVersion = versions.desktopTauri || versions.mobilePackage || versions.root;
+  const expectedVersion =
+    versions.desktopElectronPackage ||
+    versions.desktopTauri ||
+    versions.mobilePackage ||
+    versions.root;
   const semverValues = [
     versions.root,
     versions.server,
     versions.web,
-    versions.desktopPackage,
+    ...(desktopPkg ? [versions.desktopPackage] : []),
     ...(desktopElectronPkg ? [versions.desktopElectronPackage] : []),
     ...(browserCliPkg ? [versions.browserCliPackage] : []),
-    versions.desktopTauri,
-    versions.desktopCargo,
+    ...(desktopTauri ? [versions.desktopTauri] : []),
+    ...(desktopCargo !== null ? [versions.desktopCargo] : []),
     ...(desktopCargoLock !== null ? [desktopCargoLock] : []),
     ...(packageLock.present ? [packageLock.root] : []),
     versions.mobilePackage,
@@ -242,6 +245,7 @@ export function syncRepoVersions(options) {
   const repoRoot = path.resolve(options.repoRoot || DEFAULT_REPO_ROOT);
   const before = inspectRepoVersions(repoRoot);
   const currentVersion =
+    before.versions.desktopElectronPackage ||
     before.versions.desktopTauri ||
     before.versions.mobilePackage ||
     before.versions.root ||
@@ -277,9 +281,13 @@ export function syncRepoVersions(options) {
     "package.json",
     "apps/server/package.json",
     "apps/web/package.json",
-    "apps/desktop/package.json",
-    "apps/desktop/src-tauri/tauri.conf.json",
   ];
+  if (fs.existsSync(path.join(repoRoot, "apps/desktop/package.json"))) {
+    jsonTargets.push("apps/desktop/package.json");
+  }
+  if (fs.existsSync(path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"))) {
+    jsonTargets.push("apps/desktop/src-tauri/tauri.conf.json");
+  }
   if (fs.existsSync(path.join(repoRoot, "apps/desktop-electron/package.json"))) {
     jsonTargets.push("apps/desktop-electron/package.json");
   }
@@ -293,10 +301,10 @@ export function syncRepoVersions(options) {
     writeJson(abs, data);
   }
 
-  writeCargoVersion(
-    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
-    targetVersion,
-  );
+  const cargoTomlPath = path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml");
+  if (fs.existsSync(cargoTomlPath)) {
+    writeCargoVersion(cargoTomlPath, targetVersion);
+  }
   writeCargoLockVersion(
     path.join(repoRoot, "apps/desktop/src-tauri/Cargo.lock"),
     targetVersion,

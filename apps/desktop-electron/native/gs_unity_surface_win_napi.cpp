@@ -1,5 +1,5 @@
-// Pure Win32 N-API wrapper around unmodified
-// apps/desktop/src-tauri/native/windows_surface_host.cpp.
+// Pure Win32 N-API wrapper around
+// native/surface-host/windows_surface_host.cpp.
 // Ready for Windows x64 MSVC compilation; UNVERIFIED-ON-HARDWARE from macOS.
 
 #if defined(_WIN32)
@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -56,9 +57,45 @@ void gs_windows_surface_detach(GsWindowsSurfaceHost* host);
 
 namespace {
 
+struct HostEntry {
+    napi_env owner_env = nullptr;
+    std::mutex op_mutex;
+    GsWindowsSurfaceHost* host = nullptr;
+    bool detached = false;
+};
+
 std::mutex g_mutex;
 uint64_t g_next_handle = 1;
-std::unordered_map<uint64_t, GsWindowsSurfaceHost*> g_hosts;
+std::unordered_map<uint64_t, std::shared_ptr<HostEntry>> g_hosts;
+
+void DetachHostEntry(const std::shared_ptr<HostEntry>& entry) {
+    if (!entry) return;
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return;
+    entry->detached = true;
+    GsWindowsSurfaceHost* raw = entry->host;
+    entry->host = nullptr;
+    gs_windows_surface_detach(raw);
+}
+
+void CleanupEnvResources(void* arg) {
+    napi_env target_env = static_cast<napi_env>(arg);
+    std::vector<std::shared_ptr<HostEntry>> hosts_to_free;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (auto it = g_hosts.begin(); it != g_hosts.end(); ) {
+            if (it->second && it->second->owner_env == target_env) {
+                hosts_to_free.push_back(std::move(it->second));
+                it = g_hosts.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (const auto& entry : hosts_to_free) {
+        DetachHostEntry(entry);
+    }
+}
 
 napi_value MakeString(napi_env env, const char* s) {
     napi_value val;
@@ -165,11 +202,14 @@ napi_value AttachSurface(napi_env env, napi_callback_info info) {
         return out;
     }
 
+    auto entry = std::make_shared<HostEntry>();
+    entry->owner_env = env;
+    entry->host = host;
     uint64_t handle = 0;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         handle = g_next_handle++;
-        g_hosts[handle] = host;
+        g_hosts[handle] = std::move(entry);
     }
     napi_set_named_property(env, out, "ok", MakeBool(env, true));
     napi_set_named_property(env, out, "handle", MakeDouble(env, static_cast<double>(handle)));
@@ -183,16 +223,18 @@ napi_value UpdateSurface(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 7) return MakeInt32(env, -10);
     const uint64_t handle = GetHandleArg(env, args[0]);
-    GsWindowsSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
-        if (it != g_hosts.end()) host = it->second;
+        if (it != g_hosts.end()) entry = it->second;
     }
-    if (!host) return MakeInt32(env, -11);
+    if (!entry) return MakeInt32(env, -11);
     const std::string shared_name = GetStringArg(env, args[1]);
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return MakeInt32(env, -11);
     return MakeInt32(env, gs_windows_surface_update(
-        host,
+        entry->host,
         shared_name.c_str(),
         GetInt32Arg(env, args[2]),
         GetInt32Arg(env, args[3]),
@@ -208,15 +250,17 @@ napi_value UpdateRect(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 6) return MakeInt32(env, -10);
     const uint64_t handle = GetHandleArg(env, args[0]);
-    GsWindowsSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
-        if (it != g_hosts.end()) host = it->second;
+        if (it != g_hosts.end()) entry = it->second;
     }
-    if (!host) return MakeInt32(env, -11);
+    if (!entry) return MakeInt32(env, -11);
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return MakeInt32(env, -11);
     return MakeInt32(env, gs_windows_surface_update_rect(
-        host,
+        entry->host,
         GetInt32Arg(env, args[1]),
         GetInt32Arg(env, args[2]),
         GetInt32Arg(env, args[3]),
@@ -230,17 +274,17 @@ napi_value DetachSurface(napi_env env, napi_callback_info info) {
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     const uint64_t handle = argc >= 1 ? GetHandleArg(env, args[0]) : 0;
-    GsWindowsSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
         if (it != g_hosts.end()) {
-            host = it->second;
+            entry = std::move(it->second);
             g_hosts.erase(it);
         }
     }
-    if (host) gs_windows_surface_detach(host);
-    return MakeBool(env, host != nullptr);
+    DetachHostEntry(entry);
+    return MakeBool(env, entry != nullptr);
 }
 
 std::wstring Utf8ToWide(const std::string& s) {
@@ -653,8 +697,23 @@ napi_value SpawnHiddenDetachedProcess(napi_env env, napi_callback_info info) {
     return out;
 }
 
+#ifdef GS_ENABLE_TEST_EXPORTS
+napi_value GetActiveResourceCounts(napi_env env, napi_callback_info /*info*/) {
+    size_t host_count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        host_count = g_hosts.size();
+    }
+    napi_value out;
+    napi_create_object(env, &out);
+    napi_set_named_property(env, out, "hosts", MakeInt32(env, static_cast<int32_t>(host_count)));
+    return out;
+}
+#endif
+
 napi_value Init(napi_env env, napi_value exports) {
-    napi_property_descriptor descs[] = {
+    napi_add_env_cleanup_hook(env, CleanupEnvResources, static_cast<void*>(env));
+    std::vector<napi_property_descriptor> descs = {
         {"attachSurface", nullptr, AttachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateSurface", nullptr, UpdateSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateRect", nullptr, UpdateRect, nullptr, nullptr, nullptr, napi_default, nullptr},
@@ -662,7 +721,10 @@ napi_value Init(napi_env env, napi_value exports) {
         {"spawnHiddenDetachedProcess", nullptr, SpawnHiddenDetachedProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"inspectProcess", nullptr, InspectProcess, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    napi_define_properties(env, exports, sizeof(descs) / sizeof(descs[0]), descs);
+#ifdef GS_ENABLE_TEST_EXPORTS
+    descs.push_back({"getActiveResourceCounts", nullptr, GetActiveResourceCounts, nullptr, nullptr, nullptr, napi_default, nullptr});
+#endif
+    napi_define_properties(env, exports, descs.size(), descs.data());
     return exports;
 }
 

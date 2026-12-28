@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_STAGE_OUTPUT_DIR,
   resolveTargetArch,
   stageDesktopServerRuntime,
 } from "../../../scripts/stage-desktop-server.mjs";
@@ -265,5 +266,39 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
     expect(result.reason).toBe("arch_mismatch");
     expect(fs.existsSync(path.join(stageDir, ".gitkeep"))).toBe(true);
     expect(fs.existsSync(path.join(stageDir, "stale.txt"))).toBe(false);
+  });
+
+  it("defaults output dir to Electron resources and supports includeWebDist: false", () => {
+    const normalizedDefault = DEFAULT_STAGE_OUTPUT_DIR.replace(/\\/g, "/");
+    expect(normalizedDefault.endsWith("apps/desktop-electron/resources/server-runtime")).toBe(
+      true,
+    );
+    expect(normalizedDefault).not.toContain("apps/desktop/src-tauri");
+
+    const tmpRoot = fs.mkdtempSync(path.join(getTempBase(), "gs-stage-noweb-"));
+    cleanupDirs.push(tmpRoot);
+    const stageDir = path.join(tmpRoot, "server-runtime");
+
+    const result = stageDesktopServerRuntime({
+      repoRoot: REPO_ROOT,
+      outputDir: stageDir,
+      includeWebDist: false,
+    });
+
+    expect(result.skipped).toBe(false);
+    expect(result.webDistStaged).toBe(false);
+    expect(fs.existsSync(path.join(stageDir, "apps/web/dist/index.html"))).toBe(false);
+    expect(fs.existsSync(path.join(stageDir, "apps/server/dist/index.js"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "packages/protocol/dist/index.js"))).toBe(true);
+    expect(fs.existsSync(path.join(stageDir, "node_modules/better-sqlite3/package.json"))).toBe(
+      true,
+    );
+    const nodeBinName = process.platform === "win32" ? "node.exe" : "node";
+    expect(fs.existsSync(path.join(stageDir, "bin", nodeBinName))).toBe(true);
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(stageDir, "runtime-manifest.json"), "utf8"),
+    ) as { webDistStaged?: boolean };
+    expect(manifest.webDistStaged).toBe(false);
   });
 });

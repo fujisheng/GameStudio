@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 将 @gamestudio/server 运行所需最小闭环物化到桌面端 Tauri 资源目录（server-runtime）。
+ * 将 @gamestudio/server 运行所需最小闭环物化到桌面端 Electron 资源目录（server-runtime）。
  *
  * 目标：让打包后的 GameStudio.app 无需依赖本机源码仓库或外部开发路径，
  * 即可在任意干净机器上独立自动拉起本地控制面服务端。
@@ -13,8 +13,9 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 const DEFAULT_OUTPUT_DIR = path.join(
   DEFAULT_REPO_ROOT,
-  "apps/desktop/src-tauri/resources/server-runtime",
+  "apps/desktop-electron/resources/server-runtime",
 );
+export const DEFAULT_STAGE_OUTPUT_DIR = DEFAULT_OUTPUT_DIR;
 
 export function resolveTargetArch(targetTriple) {
   const raw = String(targetTriple || "").trim().toLowerCase();
@@ -163,6 +164,7 @@ export function stageDesktopServerRuntime(options = {}) {
   const repoRoot = path.resolve(options.repoRoot || DEFAULT_REPO_ROOT);
   const outputDir = path.resolve(options.outputDir || DEFAULT_OUTPUT_DIR);
   const targetArch = resolveTargetArch(options.target);
+  const includeWebDist = options.includeWebDist !== false;
   const skipIfArchMismatch = Boolean(options.skipIfArchMismatch);
 
   if (skipIfArchMismatch && targetArch !== process.arch) {
@@ -173,13 +175,14 @@ export function stageDesktopServerRuntime(options = {}) {
       targetArch,
       hostArch: process.arch,
       outputDir,
+      webDistStaged: false,
     };
   }
 
   const requiredFiles = [
     path.join(repoRoot, "apps/server/dist/index.js"),
     path.join(repoRoot, "apps/server/package.json"),
-    path.join(repoRoot, "apps/web/dist/index.html"),
+    ...(includeWebDist ? [path.join(repoRoot, "apps/web/dist/index.html")] : []),
     path.join(repoRoot, "packages/protocol/dist/index.js"),
     path.join(repoRoot, "packages/protocol/package.json"),
     path.join(repoRoot, "packages/browser-cli/dist/cli.js"),
@@ -220,11 +223,13 @@ export function stageDesktopServerRuntime(options = {}) {
   }
 
   // 2. Copy compiled web dist (for standalone server serving / and /build-meta.json)
-  fs.cpSync(
-    path.join(repoRoot, "apps/web/dist"),
-    path.join(outputDir, "apps/web/dist"),
-    { recursive: true, dereference: true },
-  );
+  if (includeWebDist) {
+    fs.cpSync(
+      path.join(repoRoot, "apps/web/dist"),
+      path.join(outputDir, "apps/web/dist"),
+      { recursive: true, dereference: true },
+    );
+  }
 
   // 3. Copy @gamestudio/protocol from current repo/worktree (never via root symlink)
   const srcProtocolPkgJson = path.join(repoRoot, "packages/protocol/package.json");
@@ -391,6 +396,7 @@ export function stageDesktopServerRuntime(options = {}) {
     arch: targetArch,
     nodeVersion: process.version,
     bundledNode: includeNode,
+    webDistStaged: includeWebDist,
     browserCliStaged: true,
     nativePluginsStaged,
     packageCount: runtimePackages.length,
@@ -407,6 +413,7 @@ export function stageDesktopServerRuntime(options = {}) {
     targetArch,
     bundledNode: includeNode,
     bundledNodePath,
+    webDistStaged: includeWebDist,
     packageCount: runtimePackages.length,
   };
 }
@@ -416,6 +423,7 @@ function parseCliArgs(argv) {
     outputDir: DEFAULT_OUTPUT_DIR,
     target: null,
     includeNode: true,
+    includeWebDist: true,
     skipIfArchMismatch: false,
     cleanOnly: false,
   };
@@ -427,6 +435,8 @@ function parseCliArgs(argv) {
       opts.target = argv[++i];
     } else if (arg === "--skip-node") {
       opts.includeNode = false;
+    } else if (arg === "--skip-web-dist") {
+      opts.includeWebDist = false;
     } else if (arg === "--skip-if-arch-mismatch") {
       opts.skipIfArchMismatch = true;
     } else if (arg === "--clean") {

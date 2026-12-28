@@ -51,9 +51,9 @@ const TEMP_BASE =
     ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
     : os.tmpdir());
 const tempDirs: string[] = [];
-const DESKTOP_TAURI_DIR = path.resolve(import.meta.dirname, "../../desktop");
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const TAURI_CLI_ENTRY = require.resolve("@tauri-apps/cli/tauri.js", {
-  paths: [DESKTOP_TAURI_DIR],
+  paths: [REPO_ROOT],
 });
 
 function createTempDir(prefix: string): string {
@@ -80,7 +80,7 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
       process.execPath,
       [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "--ci", "--force"],
       {
-        cwd: DESKTOP_TAURI_DIR,
+        cwd: dir,
         env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
         stdio: "pipe",
         windowsHide: true,
@@ -117,7 +117,7 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
       process.execPath,
       [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "-p", pw, "--ci", "--force"],
       {
-        cwd: DESKTOP_TAURI_DIR,
+        cwd: dir,
         stdio: "pipe",
         windowsHide: true,
       },

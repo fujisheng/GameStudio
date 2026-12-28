@@ -147,17 +147,55 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
     expect(releaseYml).not.toMatch(/stage-desktop-server\.mjs[^\n]*--skip-if-arch-mismatch/);
   });
 
-  it("3. desktop Rust lib.rs enforces anti-downgrade guard, monotonic webBuiltAtMs, and non-fatal updater endpoint fallback", () => {
-    const libRs = fs.readFileSync(
-      path.join(REPO_ROOT, "apps/desktop/src-tauri/src/lib.rs"),
+  it("3. syncs Electron-only repos without apps/desktop and preserves Electron anti-downgrade & webBuiltAtMs contracts", () => {
+    const liveStatus = inspectRepoVersions(REPO_ROOT);
+    expect(liveStatus.inSync).toBe(true);
+    expect(liveStatus.versions.desktopTauri).toBeUndefined();
+    expect(liveStatus.versions.desktopPackage).toBeUndefined();
+
+    fs.mkdirSync(TEMP_BASE, { recursive: true });
+    const electronRepo = fs.mkdtempSync(path.join(TEMP_BASE, "gs-sync-electron-only-"));
+    cleanups.push(() => fs.rmSync(electronRepo, { recursive: true, force: true }));
+    const write = (rel: string, content: string) => {
+      const full = path.join(electronRepo, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content, "utf8");
+    };
+    write("package.json", JSON.stringify({ name: "gamestudio", version: "0.8.1" }, null, 2));
+    write("apps/server/package.json", JSON.stringify({ name: "@gamestudio/server", version: "0.8.1" }, null, 2));
+    write("apps/web/package.json", JSON.stringify({ name: "@gamestudio/web", version: "0.8.1" }, null, 2));
+    write("apps/desktop-electron/package.json", JSON.stringify({ name: "@gamestudio/desktop-electron", version: "0.8.1" }, null, 2));
+    write("packages/browser-cli/package.json", JSON.stringify({ name: "@gamestudio/browser-cli", version: "0.8.1" }, null, 2));
+    write(
+      "apps/mobile/package.json",
+      JSON.stringify({ name: "@gamestudio/mobile", version: "0.8.1", androidVersionCode: 38 }, null, 2),
+    );
+    write(
+      "apps/mobile/ios/App/App.xcodeproj/project.pbxproj",
+      "\t\t\t\tCURRENT_PROJECT_VERSION = 38;\n\t\t\t\tMARKETING_VERSION = 0.8.1;\n",
+    );
+    const synced = syncRepoVersions({
+      repoRoot: electronRepo,
+      version: "0.8.2",
+      buildNumber: 39,
+    });
+    expect(synced.after.inSync).toBe(true);
+    expect(synced.after.versions.desktopElectronPackage).toBe("0.8.2");
+    expect(synced.after.versions.desktopTauri).toBeUndefined();
+
+    const pathsSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/desktop-electron/src/paths.ts"),
       "utf8",
     );
-    expect(libRs).toContain("is_server_version_newer_than_app");
-    expect(libRs).toContain("server_dist_stale");
-    expect(libRs).toContain("server_source_ahead");
-    expect(libRs).toContain("web_built_at_ms");
-    expect(libRs).toContain("GAMESTUDIO_DEV_KEEP_LAUNCHD");
-    // Must NOT early-return with `?` on `.endpoints(vec![url])` inside endpoint fallback loops
-    expect(libRs).not.toContain('.endpoints(vec![url])\n            .map_err(|e| format!("配置更新源失败: {e}"))?;');
+    const serverManagerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/desktop-electron/src/server-manager.ts"),
+      "utf8",
+    );
+    expect(pathsSrc).toContain("webBuiltAtMs");
+    expect(serverManagerSrc).toContain("isServerVersionNewerThanApp");
+    expect(serverManagerSrc).toContain("serverCodeStale");
+    expect(serverManagerSrc).toContain("serverSourceAhead");
+    expect(serverManagerSrc).toContain("webBuiltAtMs");
+    expect(serverManagerSrc).toContain("GAMESTUDIO_DEV_KEEP_LAUNCHD");
   });
 });

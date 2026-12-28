@@ -21,18 +21,12 @@ export function resolveWindowIconPath(opts: {
     if (opts.resourceDir) {
       candidates.push(path.join(opts.resourceDir, "icon.ico"));
     }
-    candidates.push(
-      path.join(opts.appDir, "assets", "icon.ico"),
-      path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.ico"),
-    );
+    candidates.push(path.join(opts.appDir, "assets", "icon.ico"));
   }
   if (opts.resourceDir) {
     candidates.push(path.join(opts.resourceDir, "icon.png"));
   }
-  candidates.push(
-    path.join(opts.appDir, "assets", "icon.png"),
-    path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.png"),
-  );
+  candidates.push(path.join(opts.appDir, "assets", "icon.png"));
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
   }
@@ -50,10 +44,7 @@ export function resolveTrayIconPath(opts: {
     if (opts.resourceDir) {
       candidates.push(path.join(opts.resourceDir, "icon.ico"));
     }
-    candidates.push(
-      path.join(opts.appDir, "assets", "icon.ico"),
-      path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.ico"),
-    );
+    candidates.push(path.join(opts.appDir, "assets", "icon.ico"));
   }
   if (opts.resourceDir) {
     candidates.push(path.join(opts.resourceDir, "tray.png"));
@@ -61,10 +52,8 @@ export function resolveTrayIconPath(opts: {
   }
   candidates.push(
     path.join(opts.appDir, "assets", "tray.png"),
+    path.join(opts.appDir, "assets", "32x32.png"),
     path.join(opts.appDir, "assets", "icon.png"),
-    path.resolve(opts.appDir, "../desktop/src-tauri/icons/32x32.png"),
-    path.resolve(opts.appDir, "../desktop/src-tauri/icons/128x128.png"),
-    path.resolve(opts.appDir, "../desktop/src-tauri/icons/icon.png"),
   );
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;

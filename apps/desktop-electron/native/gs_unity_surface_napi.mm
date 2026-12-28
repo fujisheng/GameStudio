@@ -13,13 +13,14 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
 
-// External C-ABI symbols provided by unmodified apps/desktop/src-tauri/native/macos_surface_host.mm
+// External C-ABI symbols provided by native/surface-host/macos_surface_host.mm
 extern "C" {
 struct GsMacosSurfaceHost;
 struct GsMacosSurfaceOverlay {
@@ -79,14 +80,33 @@ int32_t gs_macos_surface_set_overlay(
     const GsMacosSurfaceOverlay* overlay
 );
 void gs_macos_surface_detach(GsMacosSurfaceHost* host);
+#ifdef GS_ENABLE_TEST_EXPORTS
 int32_t gs_macos_surface_self_test_no_blank_wipe(char* err_buf, int32_t err_buf_len);
 int32_t gs_macos_surface_self_test_aspect_gravity(char* err_buf, int32_t err_buf_len);
 int32_t gs_macos_surface_self_test_device_overlay(char* err_buf, int32_t err_buf_len);
+#endif
 }
 
 namespace {
 
+struct HostEntry {
+    napi_env owner_env = nullptr;
+    std::mutex op_mutex;
+    GsMacosSurfaceHost* host = nullptr;
+    bool detached = false;
+};
+
+struct OverlayEntry {
+    napi_env owner_env = nullptr;
+    std::mutex op_mutex;
+    NSWindow* window = nil;
+    bool destroyed = false;
+};
+
+#ifdef GS_ENABLE_TEST_EXPORTS
 struct ProducerState {
+    napi_env owner_env = nullptr;
+    std::mutex op_mutex;
     uint32_t width = 0;
     uint32_t height = 0;
     IOSurfaceRef surfaces[2] = {nullptr, nullptr};
@@ -94,19 +114,19 @@ struct ProducerState {
     dispatch_queue_t queue = nullptr;
     dispatch_source_t timer = nullptr;
     std::atomic<bool> stopped{false};
+    bool destroyed = false;
     std::atomic<uint64_t> frames_written{0};
     std::chrono::steady_clock::time_point started_at;
 };
-
-struct OverlayWindowState {
-    NSWindow* window = nil;
-};
+#endif
 
 std::mutex g_mutex;
 uint64_t g_next_handle = 1;
-std::unordered_map<uint64_t, GsMacosSurfaceHost*> g_hosts;
-std::unordered_map<uint64_t, ProducerState*> g_producers;
-std::unordered_map<uint64_t, OverlayWindowState*> g_overlays;
+std::unordered_map<uint64_t, std::shared_ptr<HostEntry>> g_hosts;
+std::unordered_map<uint64_t, std::shared_ptr<OverlayEntry>> g_overlays;
+#ifdef GS_ENABLE_TEST_EXPORTS
+std::unordered_map<uint64_t, std::shared_ptr<ProducerState>> g_producers;
+#endif
 
 void RunOnMainSync(void (^block)(void)) {
     if ([NSThread isMainThread]) {
@@ -116,6 +136,111 @@ void RunOnMainSync(void (^block)(void)) {
     }
 }
 
+void DetachHostEntry(const std::shared_ptr<HostEntry>& entry) {
+    if (!entry) return;
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return;
+    entry->detached = true;
+    GsMacosSurfaceHost* raw = entry->host;
+    entry->host = nullptr;
+    gs_macos_surface_detach(raw);
+}
+
+void DestroyOverlayEntry(const std::shared_ptr<OverlayEntry>& entry) {
+    if (!entry) return;
+    NSWindow* win = nil;
+    {
+        std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+        if (entry->destroyed || !entry->window) return;
+        entry->destroyed = true;
+        win = entry->window;
+        entry->window = nil;
+    }
+    RunOnMainSync(^{
+        NSWindow* parent = win.parentWindow;
+        if (parent) {
+            [parent removeChildWindow:win];
+        }
+        [win orderOut:nil];
+        [win close];
+    });
+}
+
+#ifdef GS_ENABLE_TEST_EXPORTS
+void DestroyProducerEntry(const std::shared_ptr<ProducerState>& p) {
+    if (!p) return;
+    std::lock_guard<std::mutex> op_lock(p->op_mutex);
+    if (p->destroyed) return;
+    p->destroyed = true;
+    p->stopped.store(true, std::memory_order_release);
+    if (p->timer) {
+        dispatch_source_cancel(p->timer);
+        if (p->queue) {
+            dispatch_sync(p->queue, ^{});
+        }
+        p->timer = nil;
+    }
+    p->queue = nil;
+    for (int i = 0; i < 2; ++i) {
+        if (p->surfaces[i]) {
+            CFRelease(p->surfaces[i]);
+            p->surfaces[i] = nullptr;
+        }
+    }
+}
+#endif
+
+void CleanupEnvResources(void* arg) {
+    napi_env target_env = static_cast<napi_env>(arg);
+    std::vector<std::shared_ptr<HostEntry>> hosts_to_free;
+    std::vector<std::shared_ptr<OverlayEntry>> overlays_to_free;
+#ifdef GS_ENABLE_TEST_EXPORTS
+    std::vector<std::shared_ptr<ProducerState>> producers_to_free;
+#endif
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (auto it = g_hosts.begin(); it != g_hosts.end(); ) {
+            if (it->second && it->second->owner_env == target_env) {
+                hosts_to_free.push_back(std::move(it->second));
+                it = g_hosts.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto it = g_overlays.begin(); it != g_overlays.end(); ) {
+            if (it->second && it->second->owner_env == target_env) {
+                overlays_to_free.push_back(std::move(it->second));
+                it = g_overlays.erase(it);
+            } else {
+                ++it;
+            }
+        }
+#ifdef GS_ENABLE_TEST_EXPORTS
+        for (auto it = g_producers.begin(); it != g_producers.end(); ) {
+            if (it->second && it->second->owner_env == target_env) {
+                producers_to_free.push_back(std::move(it->second));
+                it = g_producers.erase(it);
+            } else {
+                ++it;
+            }
+        }
+#endif
+    }
+
+    for (const auto& entry : hosts_to_free) {
+        DetachHostEntry(entry);
+    }
+    for (const auto& entry : overlays_to_free) {
+        DestroyOverlayEntry(entry);
+    }
+#ifdef GS_ENABLE_TEST_EXPORTS
+    for (const auto& p : producers_to_free) {
+        DestroyProducerEntry(p);
+    }
+#endif
+}
+
+#ifdef GS_ENABLE_TEST_EXPORTS
 void FillAnimatedPattern(IOSurfaceRef surface, uint32_t w, uint32_t h, uint64_t frame_idx) {
     if (!surface) return;
     IOSurfaceLock(surface, 0, nullptr);
@@ -163,6 +288,7 @@ void FillAnimatedPattern(IOSurfaceRef surface, uint32_t w, uint32_t h, uint64_t 
     }
     IOSurfaceUnlock(surface, 0, nullptr);
 }
+#endif // GS_ENABLE_TEST_EXPORTS
 
 napi_value MakeString(napi_env env, const char* s) {
     napi_value val;
@@ -256,6 +382,7 @@ int32_t GetObjInt32(napi_env env, napi_value obj, const char* key, int32_t fallb
     return GetInt32Arg(env, prop, fallback);
 }
 
+#ifdef GS_ENABLE_TEST_EXPORTS
 napi_value RectToObj(napi_env env, NSRect r) {
     napi_value obj;
     napi_create_object(env, &obj);
@@ -315,7 +442,8 @@ napi_value CreateTestProducer(napi_env env, napi_callback_info info) {
         return nullptr;
     }
 
-    auto* p = new ProducerState();
+    auto p = std::make_shared<ProducerState>();
+    p->owner_env = env;
     p->width = w;
     p->height = h;
     p->surfaces[0] = s0;
@@ -331,10 +459,11 @@ napi_value CreateTestProducer(napi_env env, napi_callback_info info) {
     p->queue = dispatch_queue_create("com.gamestudio.desktop.iosurface-producer", DISPATCH_QUEUE_SERIAL);
     p->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, p->queue);
     dispatch_source_set_timer(p->timer, dispatch_time(DISPATCH_TIME_NOW, 0), 16666667ULL, 1000000ULL);
+    ProducerState* p_raw = p.get();
     dispatch_source_set_event_handler(p->timer, ^{
-        if (p->stopped.load(std::memory_order_acquire)) return;
-        const uint64_t idx = p->frames_written.fetch_add(1, std::memory_order_acq_rel);
-        FillAnimatedPattern(p->surfaces[idx % 2], p->width, p->height, idx);
+        if (p_raw->stopped.load(std::memory_order_acquire)) return;
+        const uint64_t idx = p_raw->frames_written.fetch_add(1, std::memory_order_acq_rel);
+        FillAnimatedPattern(p_raw->surfaces[idx % 2], p_raw->width, p_raw->height, idx);
     });
     dispatch_resume(p->timer);
 
@@ -361,13 +490,19 @@ napi_value GetProducerStats(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     const uint64_t handle = argc >= 1 ? GetHandleArg(env, args[0]) : 0;
 
-    ProducerState* p = nullptr;
+    std::shared_ptr<ProducerState> p;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_producers.find(handle);
         if (it != g_producers.end()) p = it->second;
     }
     if (!p) {
+        napi_value null_val;
+        napi_get_null(env, &null_val);
+        return null_val;
+    }
+    std::lock_guard<std::mutex> op_lock(p->op_mutex);
+    if (p->destroyed || !p->surfaces[0] || !p->surfaces[1]) {
         napi_value null_val;
         napi_get_null(env, &null_val);
         return null_val;
@@ -392,33 +527,37 @@ napi_value DestroyTestProducer(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     const uint64_t handle = argc >= 1 ? GetHandleArg(env, args[0]) : 0;
 
-    ProducerState* p = nullptr;
+    std::shared_ptr<ProducerState> p;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_producers.find(handle);
         if (it != g_producers.end()) {
-            p = it->second;
+            p = std::move(it->second);
             g_producers.erase(it);
         }
     }
-    if (p) {
-        p->stopped.store(true, std::memory_order_release);
-        if (p->timer) {
-            dispatch_source_cancel(p->timer);
-            dispatch_sync(p->queue, ^{});
-            p->timer = nil;
-        }
-        p->queue = nil;
-        for (int i = 0; i < 2; ++i) {
-            if (p->surfaces[i]) {
-                CFRelease(p->surfaces[i]);
-                p->surfaces[i] = nullptr;
-            }
-        }
-        delete p;
-    }
+    DestroyProducerEntry(p);
     return MakeBool(env, p != nullptr);
 }
+
+napi_value GetActiveResourceCounts(napi_env env, napi_callback_info /*info*/) {
+    size_t host_count = 0;
+    size_t producer_count = 0;
+    size_t overlay_count = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        host_count = g_hosts.size();
+        producer_count = g_producers.size();
+        overlay_count = g_overlays.size();
+    }
+    napi_value out;
+    napi_create_object(env, &out);
+    napi_set_named_property(env, out, "hosts", MakeUint32(env, static_cast<uint32_t>(host_count)));
+    napi_set_named_property(env, out, "producers", MakeUint32(env, static_cast<uint32_t>(producer_count)));
+    napi_set_named_property(env, out, "overlays", MakeUint32(env, static_cast<uint32_t>(overlay_count)));
+    return out;
+}
+#endif // GS_ENABLE_TEST_EXPORTS
 
 napi_value AttachSurface(napi_env env, napi_callback_info info) {
     size_t argc = 11;
@@ -462,11 +601,14 @@ napi_value AttachSurface(napi_env env, napi_callback_info info) {
         napi_set_named_property(env, out, "err", MakeString(env, err));
         return out;
     }
+    auto entry = std::make_shared<HostEntry>();
+    entry->owner_env = env;
+    entry->host = host;
     uint64_t handle = 0;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         handle = g_next_handle++;
-        g_hosts[handle] = host;
+        g_hosts[handle] = std::move(entry);
     }
     napi_set_named_property(env, out, "ok", MakeBool(env, true));
     napi_set_named_property(env, out, "handle", MakeDouble(env, static_cast<double>(handle)));
@@ -480,15 +622,17 @@ napi_value UpdateSurface(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 11) return MakeInt32(env, -10);
     const uint64_t handle = GetHandleArg(env, args[0]);
-    GsMacosSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
-        if (it != g_hosts.end()) host = it->second;
+        if (it != g_hosts.end()) entry = it->second;
     }
-    if (!host) return MakeInt32(env, -11);
+    if (!entry) return MakeInt32(env, -11);
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return MakeInt32(env, -11);
     return MakeInt32(env, gs_macos_surface_update(
-        host,
+        entry->host,
         GetUint32Arg(env, args[1]),
         GetUint32Arg(env, args[2]),
         GetInt32Arg(env, args[3]),
@@ -508,15 +652,17 @@ napi_value UpdateRect(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 7) return MakeInt32(env, -10);
     const uint64_t handle = GetHandleArg(env, args[0]);
-    GsMacosSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
-        if (it != g_hosts.end()) host = it->second;
+        if (it != g_hosts.end()) entry = it->second;
     }
-    if (!host) return MakeInt32(env, -11);
+    if (!entry) return MakeInt32(env, -11);
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return MakeInt32(env, -11);
     return MakeInt32(env, gs_macos_surface_update_rect(
-        host,
+        entry->host,
         GetDoubleArg(env, args[1]),
         GetDoubleArg(env, args[2]),
         GetDoubleArg(env, args[3]),
@@ -532,18 +678,20 @@ napi_value SetOverlay(napi_env env, napi_callback_info info) {
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     if (argc < 2) return MakeInt32(env, -10);
     const uint64_t handle = GetHandleArg(env, args[0]);
-    GsMacosSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
-        if (it != g_hosts.end()) host = it->second;
+        if (it != g_hosts.end()) entry = it->second;
     }
-    if (!host) return MakeInt32(env, -11);
+    if (!entry) return MakeInt32(env, -11);
 
     napi_valuetype t;
     napi_typeof(env, args[1], &t);
+    std::lock_guard<std::mutex> op_lock(entry->op_mutex);
+    if (entry->detached || !entry->host) return MakeInt32(env, -11);
     if (t == napi_null || t == napi_undefined) {
-        return MakeInt32(env, gs_macos_surface_set_overlay(host, nullptr));
+        return MakeInt32(env, gs_macos_surface_set_overlay(entry->host, nullptr));
     }
     GsMacosSurfaceOverlay ov{};
     ov.corner_radius = GetObjDouble(env, args[1], "cornerRadius", 0.0);
@@ -558,7 +706,7 @@ napi_value SetOverlay(napi_env env, napi_callback_info info) {
     ov.safe_bottom = GetObjDouble(env, args[1], "safeBottom", 0.0);
     ov.safe_left = GetObjDouble(env, args[1], "safeLeft", 0.0);
     ov.safe_right = GetObjDouble(env, args[1], "safeRight", 0.0);
-    return MakeInt32(env, gs_macos_surface_set_overlay(host, &ov));
+    return MakeInt32(env, gs_macos_surface_set_overlay(entry->host, &ov));
 }
 
 napi_value DetachSurface(napi_env env, napi_callback_info info) {
@@ -566,19 +714,20 @@ napi_value DetachSurface(napi_env env, napi_callback_info info) {
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     const uint64_t handle = argc >= 1 ? GetHandleArg(env, args[0]) : 0;
-    GsMacosSurfaceHost* host = nullptr;
+    std::shared_ptr<HostEntry> entry;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_hosts.find(handle);
         if (it != g_hosts.end()) {
-            host = it->second;
+            entry = std::move(it->second);
             g_hosts.erase(it);
         }
     }
-    if (host) gs_macos_surface_detach(host);
-    return MakeBool(env, host != nullptr);
+    DetachHostEntry(entry);
+    return MakeBool(env, entry != nullptr);
 }
 
+#ifdef GS_ENABLE_TEST_EXPORTS
 napi_value InspectWindow(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
@@ -724,6 +873,7 @@ napi_value TestNativeHitTest(napi_env env, napi_callback_info info) {
     napi_set_named_property(env, out, "appKitY", MakeDouble(env, appkit_pt.y));
     return out;
 }
+#endif // GS_ENABLE_TEST_EXPORTS
 
 napi_value BringUnityViewToFront(napi_env env, napi_callback_info info) {
     size_t argc = 1;
@@ -795,12 +945,14 @@ napi_value CreateOverlayChildWindow(napi_env env, napi_callback_info info) {
         return nullptr;
     }
 
-    auto* st = new OverlayWindowState{overlay_win};
+    auto st = std::make_shared<OverlayEntry>();
+    st->owner_env = env;
+    st->window = overlay_win;
     uint64_t handle = 0;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         handle = g_next_handle++;
-        g_overlays[handle] = st;
+        g_overlays[handle] = std::move(st);
     }
 
     napi_value buf;
@@ -823,19 +975,26 @@ napi_value SyncOverlayChildWindow(napi_env env, napi_callback_info info) {
     const uint64_t handle = GetHandleArg(env, args[0]);
     const char* err = nullptr;
     void* ns_view_ptr = ExtractNativeViewPtr(env, args[1], &err);
-    OverlayWindowState* st = nullptr;
+    if (!ns_view_ptr) return MakeBool(env, false);
+    std::shared_ptr<OverlayEntry> st;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_overlays.find(handle);
         if (it != g_overlays.end()) st = it->second;
     }
-    if (!st || !st->window || !ns_view_ptr) return MakeBool(env, false);
+    if (!st) return MakeBool(env, false);
+    NSWindow* ov_win = nil;
+    {
+        std::lock_guard<std::mutex> op_lock(st->op_mutex);
+        if (st->destroyed || !st->window) return MakeBool(env, false);
+        ov_win = st->window;
+    }
     RunOnMainSync(^{
         NSView* base_view = (__bridge NSView*)ns_view_ptr;
         NSWindow* parent_win = base_view.window;
         if (!parent_win) return;
         NSRect content_rect = [parent_win contentRectForFrameRect:parent_win.frame];
-        [st->window setFrame:content_rect display:YES];
+        [ov_win setFrame:content_rect display:YES];
     });
     return MakeBool(env, true);
 }
@@ -845,51 +1004,42 @@ napi_value DestroyOverlayChildWindow(napi_env env, napi_callback_info info) {
     napi_value args[1];
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
     const uint64_t handle = argc >= 1 ? GetHandleArg(env, args[0]) : 0;
-    OverlayWindowState* st = nullptr;
+    std::shared_ptr<OverlayEntry> st;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         auto it = g_overlays.find(handle);
         if (it != g_overlays.end()) {
-            st = it->second;
+            st = std::move(it->second);
             g_overlays.erase(it);
         }
     }
-    if (st) {
-        RunOnMainSync(^{
-            if (st->window) {
-                NSWindow* parent = st->window.parentWindow;
-                if (parent) {
-                    [parent removeChildWindow:st->window];
-                }
-                [st->window orderOut:nil];
-                [st->window close];
-                st->window = nil;
-            }
-        });
-        delete st;
-    }
+    DestroyOverlayEntry(st);
     return MakeBool(env, st != nullptr);
 }
 
 napi_value Init(napi_env env, napi_value exports) {
-    napi_property_descriptor descs[] = {
-        {"runSelfTests", nullptr, RunSelfTests, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"createTestProducer", nullptr, CreateTestProducer, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"getProducerStats", nullptr, GetProducerStats, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"destroyTestProducer", nullptr, DestroyTestProducer, nullptr, nullptr, nullptr, napi_default, nullptr},
+    napi_add_env_cleanup_hook(env, CleanupEnvResources, static_cast<void*>(env));
+    std::vector<napi_property_descriptor> descs = {
         {"attachSurface", nullptr, AttachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateSurface", nullptr, UpdateSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"updateRect", nullptr, UpdateRect, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setOverlay", nullptr, SetOverlay, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"detachSurface", nullptr, DetachSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"inspectWindow", nullptr, InspectWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
-        {"testNativeHitTest", nullptr, TestNativeHitTest, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"bringUnityViewToFront", nullptr, BringUnityViewToFront, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"createOverlayChildWindow", nullptr, CreateOverlayChildWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"syncOverlayChildWindow", nullptr, SyncOverlayChildWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"destroyOverlayChildWindow", nullptr, DestroyOverlayChildWindow, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
-    napi_define_properties(env, exports, sizeof(descs) / sizeof(descs[0]), descs);
+#ifdef GS_ENABLE_TEST_EXPORTS
+    descs.push_back({"runSelfTests", nullptr, RunSelfTests, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"createTestProducer", nullptr, CreateTestProducer, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"getProducerStats", nullptr, GetProducerStats, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"destroyTestProducer", nullptr, DestroyTestProducer, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"inspectWindow", nullptr, InspectWindow, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"testNativeHitTest", nullptr, TestNativeHitTest, nullptr, nullptr, nullptr, napi_default, nullptr});
+    descs.push_back({"getActiveResourceCounts", nullptr, GetActiveResourceCounts, nullptr, nullptr, nullptr, napi_default, nullptr});
+#endif
+    napi_define_properties(env, exports, descs.size(), descs.data());
     return exports;
 }
 

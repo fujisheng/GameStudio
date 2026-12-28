@@ -336,24 +336,15 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(manifest.webBundle?.minServerApiVersion).toBe("0.5.0");
   });
 
-  it("enforces static config contracts across tauri.github.conf.json, release.yml, and ci.yml", () => {
-    const tauriGithub = JSON.parse(
-      fs.readFileSync(
-        path.join(REPO_ROOT, "apps/desktop/src-tauri/tauri.github.conf.json"),
-        "utf8",
-      ),
-    ) as {
-      plugins?: {
-        updater?: {
-          dangerousInsecureTransportProtocol?: boolean;
-          endpoints?: string[];
-        };
-      };
-    };
-    expect(tauriGithub.plugins?.updater?.dangerousInsecureTransportProtocol).toBe(false);
-    expect(tauriGithub.plugins?.updater?.endpoints?.[0]).toBe(
-      "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json",
+  it("enforces static config contracts across retired Tauri shell, Electron updater, release.yml, and ci.yml", () => {
+    expect(fs.existsSync(path.join(REPO_ROOT, "apps/desktop"))).toBe(false);
+    const updaterSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "apps/desktop-electron/src/updater.ts"),
+      "utf8",
     );
+    expect(updaterSrc).toContain('if (parsed.protocol === "https:")');
+    expect(updaterSrc).toContain("StrictHttps");
+    expect(updaterSrc).toContain("公网更新源必须使用 HTTPS");
 
     const releaseYml = fs.readFileSync(
       path.join(REPO_ROOT, ".github/workflows/release.yml"),

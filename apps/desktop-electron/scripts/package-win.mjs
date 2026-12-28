@@ -35,15 +35,8 @@ export function resolveWindowsCleanupHelperPath(appDir = APP_DIR) {
   return path.join(appDir, "scripts", "windows-cleanup-servers.ps1");
 }
 
-export function resolveWindowsIconAssetPath(repoRoot = REPO_ROOT, appDir = APP_DIR) {
-  const candidates = [
-    path.join(appDir, "assets", "icon.ico"),
-    path.join(repoRoot, "apps", "desktop", "src-tauri", "icons", "icon.ico"),
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-  return candidates[0];
+export function resolveWindowsIconAssetPath(_repoRoot = REPO_ROOT, appDir = APP_DIR) {
+  return path.join(appDir, "assets", "icon.ico");
 }
 
 export function formatWindowsNumericVersion(version) {
@@ -435,7 +428,7 @@ async function main() {
     });
     execFileSync(
       process.execPath,
-      [path.join(APP_DIR, "native", "build-addon.mjs"), "--arch", "x64"],
+      [path.join(APP_DIR, "native", "build-addon.mjs"), "--arch", "x64", "--release"],
       { stdio: "inherit" },
     );
   }
@@ -511,13 +504,11 @@ async function main() {
   const assetsDir = path.join(APP_DIR, "assets");
   const traySrc = fs.existsSync(path.join(assetsDir, "tray.png"))
     ? path.join(assetsDir, "tray.png")
-    : path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "32x32.png");
+    : path.join(assetsDir, "32x32.png");
   if (fs.existsSync(traySrc)) {
     fs.copyFileSync(traySrc, path.join(resourcesDir, "tray.png"));
   }
-  const iconPngSrc = fs.existsSync(path.join(assetsDir, "icon.png"))
-    ? path.join(assetsDir, "icon.png")
-    : path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "icon.png");
+  const iconPngSrc = path.join(assetsDir, "icon.png");
   if (fs.existsSync(iconPngSrc)) {
     fs.copyFileSync(iconPngSrc, path.join(resourcesDir, "icon.png"));
   }
