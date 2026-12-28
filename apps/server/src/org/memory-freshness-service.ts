@@ -166,6 +166,11 @@ export interface MemoryActor {
   isOwner?: boolean;
 }
 
+export interface MemoryResourceScope {
+  projectId: string;
+  memberId: string;
+}
+
 export interface WriteFactResult {
   fact: MemberMemoryFact;
   action: "added" | "refreshed" | "superseded" | "flagged_review";
@@ -970,14 +975,70 @@ export class MemoryFreshnessService {
     return { facts: filtered, summary };
   }
 
+  private assertFactMatchesScope(row: FactRow, scope?: MemoryResourceScope): void {
+    if (!scope) return;
+    if (row.member_id !== scope.memberId) {
+      throw new ServiceError(
+        "Memory fact does not belong to target member",
+        403,
+        "MEMORY_SCOPE_MISMATCH",
+      );
+    }
+    if (row.project_id !== null && row.project_id !== scope.projectId) {
+      throw new ServiceError(
+        "Memory fact does not belong to target project",
+        403,
+        "MEMORY_SCOPE_MISMATCH",
+      );
+    }
+  }
+
+  private assertTopicMatchesScope(row: TopicRow, scope?: MemoryResourceScope): void {
+    if (!scope) return;
+    if (row.member_id !== scope.memberId) {
+      throw new ServiceError(
+        "Memory topic does not belong to target member",
+        403,
+        "TOPIC_SCOPE_MISMATCH",
+      );
+    }
+    if (row.project_id !== null && row.project_id !== scope.projectId) {
+      throw new ServiceError(
+        "Memory topic does not belong to target project",
+        403,
+        "TOPIC_SCOPE_MISMATCH",
+      );
+    }
+  }
+
+  private assertProposalMatchesScope(row: ProposalRow, scope?: MemoryResourceScope): void {
+    if (!scope) return;
+    if (row.member_id !== scope.memberId) {
+      throw new ServiceError(
+        "Compaction proposal does not belong to target member",
+        403,
+        "PROPOSAL_SCOPE_MISMATCH",
+      );
+    }
+    if (row.project_id !== null && row.project_id !== scope.projectId) {
+      throw new ServiceError(
+        "Compaction proposal does not belong to target project",
+        403,
+        "PROPOSAL_SCOPE_MISMATCH",
+      );
+    }
+  }
+
   updateFact(
     factId: string,
     input: unknown,
     actor: MemoryActor,
     nowMs = Date.now(),
+    scope?: MemoryResourceScope,
   ): MemberMemoryFact {
     const data = parseWithSchema(UpdateMemoryFactInputSchema, input, "INVALID_MEMORY_UPDATE");
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     if (actor.actorKind === "bot") {
       this.recordAudit({
         memberId: existing.member_id,
@@ -1088,8 +1149,14 @@ export class MemoryFreshnessService {
     return mapFactRow(this.getFactRow(factId)!, nowMs);
   }
 
-  verifyFact(factId: string, actor: MemoryActor, nowMs = Date.now()): MemberMemoryFact {
+  verifyFact(
+    factId: string,
+    actor: MemoryActor,
+    nowMs = Date.now(),
+    scope?: MemoryResourceScope,
+  ): MemberMemoryFact {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     if (actor.actorKind === "bot") {
       this.recordAudit({
         memberId: existing.member_id,
@@ -1131,11 +1198,18 @@ export class MemoryFreshnessService {
     return mapFactRow(this.getFactRow(factId)!, nowMs);
   }
 
-  setFactPinned(factId: string, pinned: boolean, actor: MemoryActor, nowMs = Date.now()): MemberMemoryFact {
+  setFactPinned(
+    factId: string,
+    pinned: boolean,
+    actor: MemoryActor,
+    nowMs = Date.now(),
+    scope?: MemoryResourceScope,
+  ): MemberMemoryFact {
     if (actor.actorKind === "bot") {
       throw new ServiceError("机器人不能置顶或取消置顶记忆", 403, "FORBIDDEN");
     }
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     const nextExpiresAt = pinned ? null : existing.last_verified_at + existing.ttl_days * DAY_MS;
     this.db
       .prepare(
@@ -1161,8 +1235,10 @@ export class MemoryFreshnessService {
     actor: MemoryActor,
     reason = "",
     nowMs = Date.now(),
+    scope?: MemoryResourceScope,
   ): MemberMemoryFact {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     if (actor.actorKind === "bot") {
       this.recordAudit({
         memberId: existing.member_id,
@@ -1201,7 +1277,12 @@ export class MemoryFreshnessService {
     return mapFactRow(this.getFactRow(factId)!, nowMs);
   }
 
-  restoreFact(factId: string, actor: MemoryActor, nowMs = Date.now()): MemberMemoryFact {
+  restoreFact(
+    factId: string,
+    actor: MemoryActor,
+    nowMs = Date.now(),
+    scope?: MemoryResourceScope,
+  ): MemberMemoryFact {
     if (actor.actorKind !== "human") {
       throw new ServiceError(
         "仅人类可从墓碑回收站恢复被遗忘的记忆",
@@ -1210,6 +1291,7 @@ export class MemoryFreshnessService {
       );
     }
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     const nextExpiresAt = nowMs + existing.ttl_days * DAY_MS;
     this.db
       .prepare(
@@ -1237,8 +1319,10 @@ export class MemoryFreshnessService {
     reason: string,
     actor: MemoryActor,
     nowMs = Date.now(),
+    scope?: MemoryResourceScope,
   ): MemberMemoryFact {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
+    this.assertFactMatchesScope(existing, scope);
     if (existing.freshness_state === "forgotten" || existing.freshness_state === "superseded") {
       return mapFactRow(existing, nowMs);
     }
@@ -1421,6 +1505,7 @@ export class MemoryFreshnessService {
     input: unknown,
     nowMs = Date.now(),
     actor?: MemoryActor,
+    scope?: MemoryResourceScope,
   ): MemberMemoryTopic {
     if (actor?.actorKind === "bot") {
       throw new ServiceError(
@@ -1435,6 +1520,7 @@ export class MemoryFreshnessService {
       `Topic '${topicId}' not found`,
       "TOPIC_NOT_FOUND",
     );
+    this.assertTopicMatchesScope(row, scope);
     if (data.expectedVersion !== undefined && row.version !== data.expectedVersion) {
       throw new ServiceError("主题记忆版本冲突", 409, "TOPIC_VERSION_CONFLICT");
     }
@@ -1936,6 +2022,7 @@ export class MemoryFreshnessService {
     decision: "approved" | "rejected",
     actorUserId: string,
     nowMs = Date.now(),
+    scope?: MemoryResourceScope,
   ): MemoryCompactionProposal {
     const row = assertFound(
       this.db
@@ -1944,6 +2031,7 @@ export class MemoryFreshnessService {
       `Compaction proposal '${proposalId}' not found`,
       "PROPOSAL_NOT_FOUND",
     );
+    this.assertProposalMatchesScope(row, scope);
     if (row.status !== "pending") {
       throw new ServiceError("该整理提案已处理", 409, "PROPOSAL_ALREADY_RESOLVED");
     }

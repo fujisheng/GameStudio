@@ -142,8 +142,12 @@ function findManifestFile(): string | null {
 export function loadBuiltinBrowserManifest(): StudioPluginManifest {
   const filePath = findManifestFile();
   if (filePath) {
-    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
-    return StudioPluginManifestSchema.parse(raw);
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+      return StudioPluginManifestSchema.parse(raw);
+    } catch {
+      // Fall back to embedded manifest when local gs-plugin.json is unreadable or corrupt
+    }
   }
   return StudioPluginManifestSchema.parse(FALLBACK_MANIFEST_RAW);
 }

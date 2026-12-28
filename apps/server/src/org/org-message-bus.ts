@@ -364,34 +364,55 @@ export class OrgMessageBus {
   }
 
   ensureHomeThread(projectId: string, memberId: string, title?: string): OrgThread {
-    const existing = this.db
-      .prepare(
-        `SELECT * FROM org_threads
-         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
-         LIMIT 1`,
-      )
-      .get(projectId, memberId) as ThreadRow | undefined;
+    const findExisting = () =>
+      this.db
+        .prepare(
+          `SELECT * FROM org_threads
+           WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+           LIMIT 1`,
+        )
+        .get(projectId, memberId) as ThreadRow | undefined;
+
+    const existing = findExisting();
     if (existing) {
       return mapThreadRow(existing);
     }
-    const id = `thread-home-${memberId}`;
-    const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT OR IGNORE INTO org_threads (
-           id, project_id, kind, title, owner_member_id, work_item_id,
-           is_private, participants_json, version, created_by_member_id, created_at, updated_at
-         ) VALUES (?, ?, 'home', ?, ?, NULL, 0, ?, 1, ?, ?, ?)`,
-      )
-      .run(id, projectId, title?.trim() || "成员对话", memberId, stringifyJson([memberId]), memberId, now, now);
 
-    const row = this.db
-      .prepare(
-        `SELECT * FROM org_threads
-         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
-         LIMIT 1`,
-      )
-      .get(projectId, memberId) as ThreadRow;
+    const now = Date.now();
+    const insertStmt = this.db.prepare(
+      `INSERT OR IGNORE INTO org_threads (
+         id, project_id, kind, title, owner_member_id, work_item_id,
+         is_private, participants_json, version, created_by_member_id, created_at, updated_at
+       ) VALUES (?, ?, 'home', ?, ?, NULL, 0, ?, 1, ?, ?, ?)`,
+    );
+    const threadTitle = title?.trim() || "成员对话";
+    const participantsJson = stringifyJson([memberId]);
+
+    const primaryId = `thread-home-${projectId}-${memberId}`;
+    insertStmt.run(primaryId, projectId, threadTitle, memberId, participantsJson, memberId, now, now);
+
+    let row = findExisting();
+    if (!row) {
+      const fallbackId = `thread-home-${projectId}-${memberId}-${crypto.randomUUID().slice(0, 8)}`;
+      insertStmt.run(
+        fallbackId,
+        projectId,
+        threadTitle,
+        memberId,
+        participantsJson,
+        memberId,
+        now,
+        now,
+      );
+      row = findExisting();
+    }
+    if (!row) {
+      throw new ServiceError(
+        `Failed to create home thread for member '${memberId}' in project '${projectId}'`,
+        500,
+        "HOME_THREAD_CREATE_FAILED",
+      );
+    }
     return mapThreadRow(row);
   }
 

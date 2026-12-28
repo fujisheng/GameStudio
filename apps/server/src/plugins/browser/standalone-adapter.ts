@@ -184,29 +184,46 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
       this.handleUnexpectedDisconnect(cdp, null);
     });
 
-    await cdp.connect();
-    this.cdp = cdp;
-    this.sessionByTabId.clear();
-    this.tabIdBySessionId.clear();
-    this.tabMetaById.clear();
-    this.downloadMetaByGuid.clear();
+    try {
+      await cdp.connect();
+      this.cdp = cdp;
+      this.sessionByTabId.clear();
+      this.tabIdBySessionId.clear();
+      this.tabMetaById.clear();
+      this.downloadMetaByGuid.clear();
 
-    fs.mkdirSync(this.runtimeManager.downloadsDir, { recursive: true });
-    await Promise.allSettled([
-      cdp.send("Target.setDiscoverTargets", { discover: true }, { timeoutMs: 4_000 }),
-      cdp.send(
-        "Browser.setDownloadBehavior",
-        {
-          behavior: "allowAndName",
-          downloadPath: this.runtimeManager.downloadsDir,
-          eventsEnabled: true,
-        },
-        { timeoutMs: 4_000 },
-      ),
-    ]);
+      fs.mkdirSync(this.runtimeManager.downloadsDir, { recursive: true });
+      await Promise.allSettled([
+        cdp.send("Target.setDiscoverTargets", { discover: true }, { timeoutMs: 4_000 }),
+        cdp.send(
+          "Browser.setDownloadBehavior",
+          {
+            behavior: "allowAndName",
+            downloadPath: this.runtimeManager.downloadsDir,
+            eventsEnabled: true,
+          },
+          { timeoutMs: 4_000 },
+        ),
+      ]);
 
-    const discoveredTabs = await this.discoverAndAttachTargets();
-    return { discoveredTabs, viewport: { ...this.viewport } };
+      const discoveredTabs = await this.discoverAndAttachTargets();
+      return { discoveredTabs, viewport: { ...this.viewport } };
+    } catch (err) {
+      if (this.cdp === cdp) {
+        this.cdp = null;
+      }
+      if (this.browserProcess === proc) {
+        this.browserProcess = null;
+      }
+      this.sessionByTabId.clear();
+      this.tabIdBySessionId.clear();
+      this.tabMetaById.clear();
+      this.downloadMetaByGuid.clear();
+      this.screencastTabId = null;
+      await cdp.close().catch(() => undefined);
+      await proc.stop().catch(() => undefined);
+      throw err;
+    }
   }
 
   private handleUnexpectedDisconnect(
@@ -773,6 +790,51 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
               this.callbacks.onPopupCreated?.({ openerTabId: openerId, tab });
             })
             .catch(() => undefined);
+        }
+      }
+      return;
+    }
+
+    if (evt.method === "Target.targetDestroyed") {
+      const targetId = String(evt.params.targetId ?? "");
+      if (targetId) {
+        const sessionId = this.sessionByTabId.get(targetId);
+        const meta = this.tabMetaById.get(targetId);
+        if (sessionId) {
+          this.tabIdBySessionId.delete(sessionId);
+        }
+        const hadTab = this.sessionByTabId.delete(targetId) || this.tabMetaById.delete(targetId);
+        this.tabMetaById.delete(targetId);
+        if (this.screencastTabId === targetId) {
+          this.screencastTabId = null;
+        }
+        if (hadTab) {
+          this.callbacks.onTabClosed?.(targetId, meta?.spaceId ?? "");
+        }
+      }
+      return;
+    }
+
+    if (evt.method === "Target.detachedFromTarget") {
+      const detachedSessionId = String(evt.params.sessionId ?? "");
+      const paramTargetId = String(evt.params.targetId ?? "");
+      const mappedTargetId = detachedSessionId ? this.tabIdBySessionId.get(detachedSessionId) : undefined;
+      if (detachedSessionId) {
+        this.tabIdBySessionId.delete(detachedSessionId);
+      }
+      const targetId = paramTargetId || mappedTargetId || "";
+      if (targetId) {
+        const curSession = this.sessionByTabId.get(targetId);
+        if (!detachedSessionId || !curSession || curSession === detachedSessionId) {
+          const meta = this.tabMetaById.get(targetId);
+          const hadTab = this.sessionByTabId.delete(targetId) || this.tabMetaById.delete(targetId);
+          this.tabMetaById.delete(targetId);
+          if (this.screencastTabId === targetId) {
+            this.screencastTabId = null;
+          }
+          if (hadTab) {
+            this.callbacks.onTabClosed?.(targetId, meta?.spaceId ?? "");
+          }
         }
       }
       return;

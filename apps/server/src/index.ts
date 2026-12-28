@@ -179,18 +179,33 @@ async function startMain(): Promise<void> {
   };
 
   let shuttingDown = false;
+  const rawShutdownTimeoutMs = Number(process.env.STUDIO_SHUTDOWN_TIMEOUT_MS);
+  const shutdownHardTimeoutMs = Number.isFinite(rawShutdownTimeoutMs)
+    ? Math.max(1_000, Math.round(rawShutdownTimeoutMs))
+    : 10_000;
   const shutdown = async (signal: string) => {
     if (shuttingDown) {
       return;
     }
     shuttingDown = true;
     console.log(`[gamestudio-server] 收到 ${signal}，正在刷盘并优雅关闭...`);
+    const hardTimer = setTimeout(() => {
+      console.error(
+        `[gamestudio-server] 优雅关闭超时 (${shutdownHardTimeoutMs}ms)，强制退出以释放端口`,
+      );
+      removePidFile();
+      dataDirLock.release();
+      process.exit(1);
+    }, shutdownHardTimeoutMs);
+    hardTimer.unref?.();
     try {
       await server.close();
+      clearTimeout(hardTimer);
       removePidFile();
       dataDirLock.release();
       process.exit(0);
     } catch (err) {
+      clearTimeout(hardTimer);
       console.error("[gamestudio-server] 关闭过程发生异常:", err);
       removePidFile();
       dataDirLock.release();

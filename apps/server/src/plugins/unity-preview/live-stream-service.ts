@@ -1833,7 +1833,7 @@ export class UnityLiveStreamService {
     }
     const child = spawn(params.executablePath, params.args, {
       cwd: params.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: "ignore",
       detached: process.platform !== "win32",
       windowsHide: true,
       ...(params.env ? { env: params.env } : {}),
@@ -1847,7 +1847,7 @@ export class UnityLiveStreamService {
     });
     return {
       stop: async () => {
-        if (child.killed || child.exitCode !== null) return;
+        if (child.exitCode !== null || child.signalCode !== null) return;
         const pid = child.pid;
         if (pid && process.platform !== "win32") {
           killPosixProcessTree(pid, "SIGTERM");
@@ -1858,7 +1858,7 @@ export class UnityLiveStreamService {
         }
         await new Promise<void>((resolve) => {
           const timer = setTimeout(() => {
-            if (child.exitCode === null) {
+            if (child.exitCode === null && child.signalCode === null) {
               if (pid && process.platform !== "win32") {
                 killPosixProcessTree(pid, "SIGKILL");
               } else {
@@ -2476,15 +2476,29 @@ export class UnityLiveStreamService {
     }
     this.clearIdleTimer(sess);
 
-    if (sess.buildProcess && sess.buildProcess.exitCode === null) {
-      const pid = sess.buildProcess.pid;
+    if (sess.buildProcess && sess.buildProcess.exitCode === null && sess.buildProcess.signalCode === null) {
+      const buildProc = sess.buildProcess;
+      const pid = buildProc.pid;
       if (pid && process.platform !== "win32") {
         killPosixProcessTree(pid, "SIGTERM");
       } else {
         try {
-          sess.buildProcess.kill("SIGTERM");
+          buildProc.kill("SIGTERM");
         } catch {}
       }
+      const killTimer = setTimeout(() => {
+        if (buildProc.exitCode === null && buildProc.signalCode === null) {
+          if (pid && process.platform !== "win32") {
+            killPosixProcessTree(pid, "SIGKILL");
+          } else {
+            try {
+              buildProc.kill("SIGKILL");
+            } catch {}
+          }
+        }
+      }, 1_500);
+      killTimer.unref?.();
+      buildProc.once("close", () => clearTimeout(killTimer));
       sess.buildProcess = null;
     }
 

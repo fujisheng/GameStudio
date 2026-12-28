@@ -997,25 +997,32 @@ export class UnityPreviewService {
     };
   }
 
+  private isPathInsideDir(rootReal: string, candidatePath: string): boolean {
+    const rel = path.relative(rootReal, candidatePath);
+    return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  }
+
   private resolveConfiguredBuildDir(
     configuredPath: string,
     workspacePath: string | null,
   ): string | null {
     const trimmed = configuredPath.trim();
-    if (!trimmed) return null;
-    if (path.isAbsolute(trimmed)) {
-      return isWebGLBuildDirectory(trimmed) ? fs.realpathSync(trimmed) : null;
-    }
-    if (!workspacePath) return null;
+    if (!trimmed || !workspacePath || !fs.existsSync(workspacePath)) return null;
     const wsReal = fs.realpathSync(workspacePath);
-    const candidate = path.resolve(wsReal, trimmed);
-    if (
-      candidate !== wsReal &&
-      !candidate.startsWith(`${wsReal}${path.sep}`)
-    ) {
+    const candidate = path.isAbsolute(trimmed)
+      ? path.resolve(trimmed)
+      : path.resolve(wsReal, trimmed);
+    if (!this.isPathInsideDir(wsReal, candidate)) {
       return null;
     }
-    return isWebGLBuildDirectory(candidate) ? fs.realpathSync(candidate) : null;
+    if (!isWebGLBuildDirectory(candidate)) {
+      return null;
+    }
+    const candidateReal = fs.realpathSync(candidate);
+    if (!this.isPathInsideDir(wsReal, candidateReal)) {
+      return null;
+    }
+    return candidateReal;
   }
 
   locateWebGLBuild(projectId: string): UnityPreviewBuildInfo {
@@ -1059,11 +1066,21 @@ export class UnityPreviewService {
         ]),
       );
 
+      const wsReal = fs.realpathSync(workspacePath);
       for (const subdir of candidateSubdirs) {
-        const candidate = path.resolve(workspacePath, subdir);
+        const candidate = path.isAbsolute(subdir)
+          ? path.resolve(subdir)
+          : path.resolve(wsReal, subdir);
+        if (!this.isPathInsideDir(wsReal, candidate)) {
+          continue;
+        }
         if (isWebGLBuildDirectory(candidate)) {
+          const candidateReal = fs.realpathSync(candidate);
+          if (!this.isPathInsideDir(wsReal, candidateReal)) {
+            continue;
+          }
           return inspectWebGLBuildDirectory(
-            candidate,
+            candidateReal,
             "workspace_build",
             projectId,
           );
@@ -1125,29 +1142,23 @@ export class UnityPreviewService {
 
     const trimmed = webglBuildPath.trim();
     const workspacePath = this.resolveWorkspaceRoot(projectId);
-    let candidateAbs: string;
-    if (path.isAbsolute(trimmed)) {
-      candidateAbs = path.resolve(trimmed);
-    } else {
-      if (!workspacePath) {
-        throw new ServiceError(
-          "Relative WebGL build path requires a bound workspace directory",
-          400,
-          "WORKSPACE_NOT_BOUND",
-        );
-      }
-      const wsReal = fs.realpathSync(workspacePath);
-      candidateAbs = path.resolve(wsReal, trimmed);
-      if (
-        candidateAbs !== wsReal &&
-        !candidateAbs.startsWith(`${wsReal}${path.sep}`)
-      ) {
-        throw new ServiceError(
-          "WebGL build path escapes workspace directory",
-          400,
-          "INVALID_PATH",
-        );
-      }
+    if (!workspacePath || !fs.existsSync(workspacePath)) {
+      throw new ServiceError(
+        "WebGL build path requires a bound workspace directory",
+        400,
+        "WORKSPACE_NOT_BOUND",
+      );
+    }
+    const wsReal = fs.realpathSync(workspacePath);
+    const candidateAbs = path.isAbsolute(trimmed)
+      ? path.resolve(trimmed)
+      : path.resolve(wsReal, trimmed);
+    if (!this.isPathInsideDir(wsReal, candidateAbs)) {
+      throw new ServiceError(
+        "WebGL build path escapes workspace directory",
+        400,
+        "INVALID_PATH",
+      );
     }
 
     if (!fs.existsSync(candidateAbs) || !fs.statSync(candidateAbs).isDirectory()) {
@@ -1155,6 +1166,15 @@ export class UnityPreviewService {
         `Unity WebGL build directory does not exist: ${trimmed}`,
         400,
         "WEBGL_BUILD_DIR_NOT_FOUND",
+      );
+    }
+
+    const candidateReal = fs.realpathSync(candidateAbs);
+    if (!this.isPathInsideDir(wsReal, candidateReal)) {
+      throw new ServiceError(
+        "WebGL build path escapes workspace directory via symlink",
+        400,
+        "INVALID_PATH",
       );
     }
 
@@ -1743,10 +1763,8 @@ window.createUnityInstance = createUnityInstance;
       const candidate = path.isAbsolute(subdir)
         ? path.resolve(subdir)
         : path.resolve(wsReal, subdir);
-      if (!path.isAbsolute(subdir)) {
-        if (candidate !== wsReal && !candidate.startsWith(`${wsReal}${path.sep}`)) {
-          continue;
-        }
+      if (!this.isPathInsideDir(wsReal, candidate)) {
+        continue;
       }
       try {
         if (
@@ -1754,7 +1772,11 @@ window.createUnityInstance = createUnityInstance;
           fs.statSync(candidate).isDirectory() &&
           fs.existsSync(path.join(candidate, "index.html"))
         ) {
-          return { buildDir: fs.realpathSync(candidate), searchedSubdirs };
+          const candidateReal = fs.realpathSync(candidate);
+          if (!this.isPathInsideDir(wsReal, candidateReal)) {
+            continue;
+          }
+          return { buildDir: candidateReal, searchedSubdirs };
         }
       } catch {
         // ignore invalid dir
@@ -1797,6 +1819,17 @@ window.createUnityInstance = createUnityInstance;
       } catch {
         // ignore
       }
+      const killTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // ignore
+          }
+        }
+      }, 1_500);
+      killTimer.unref?.();
+      child.once("close", () => clearTimeout(killTimer));
     }
     this.runningProcesses.clear();
   }

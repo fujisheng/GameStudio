@@ -557,6 +557,17 @@ export async function buildServer(
   options?: BuildServerOptions,
 ): Promise<BuiltServer> {
   const db = openDatabase(config.dataDir);
+  let cleanupApp: FastifyInstance | null = null;
+  let cleanupLanDiscovery: LanDiscoveryResponder | null = null;
+  let cleanupRelay: RelayService | null = null;
+  let cleanupWsHub: WsHub | null = null;
+  let cleanupOrchestrator: SchedulingOrchestrator | null = null;
+  let cleanupDispatcher: DispatcherService | null = null;
+  let cleanupUnityPreview: UnityPreviewService | null = null;
+  let cleanupPluginHost: StudioPluginHost | null = null;
+  let cleanupSubscriptionUsage: SubscriptionUsageService | null = null;
+  let cleanupMemorySweepTimer: ReturnType<typeof setInterval> | null = null;
+  let cleanupAutomationSweepTimer: ReturnType<typeof setInterval> | null = null;
   try {
     runMigrations(db);
 
@@ -728,8 +739,10 @@ export async function buildServer(
       transcriptCoalescer,
     });
     wsHubRef.current = wsHub;
+    cleanupWsHub = wsHub;
 
     const app = fastify({ logger: false, forceCloseConnections: true });
+    cleanupApp = app;
     await app.register(fastifyCookie);
     await app.register(fastifyMultipart, {
       limits: {
@@ -832,6 +845,7 @@ export async function buildServer(
       enableStartupWarmup,
       ...options?.schedulingOptions,
     });
+    cleanupOrchestrator = schedulingOrchestrator;
     let subscriptionUsageServiceRef: SubscriptionUsageService | null = null;
     let memberTemplateServiceRef: MemberTemplateService | null = null;
     let memberProfileServiceRef: MemberProfileService | null = null;
@@ -847,6 +861,7 @@ export async function buildServer(
     const startBackgroundServices = async () => {
       if (backgroundServicesStarted) return;
       backgroundServicesStarted = true;
+      botTurnRunnerRef?.recoverInterruptedBotTurns();
       await schedulingOrchestrator.start();
       if (enableStartupWarmup) {
         subscriptionUsageServiceRef?.warmupInBackground();
@@ -868,6 +883,7 @@ export async function buildServer(
           );
         }, sweepIntervalMs);
         memorySweepTimer.unref?.();
+        cleanupMemorySweepTimer = memorySweepTimer;
 
         automationSweepTimer = setInterval(() => {
           schedulingOrchestrator.enqueueOrgEffect(
@@ -877,6 +893,7 @@ export async function buildServer(
           );
         }, 60_000);
         automationSweepTimer.unref?.();
+        cleanupAutomationSweepTimer = automationSweepTimer;
       }
     };
 
@@ -1254,6 +1271,7 @@ export async function buildServer(
       orgGraphService,
       schedulingOrchestrator.taskReports,
       orgSettingsService,
+      artifactService,
     );
     const gsorgToolExecutor = new GsorgToolExecutor(
       memberReadContextGateway,
@@ -1638,6 +1656,7 @@ export async function buildServer(
         return sections.length > 0 ? sections.join("\n\n") : null;
       },
     });
+    cleanupDispatcher = dispatcherService;
     const evolutionService = dispatcherService.getEvolutionService();
 
     const resolveLocalPort = () => {
@@ -1651,6 +1670,7 @@ export async function buildServer(
     const relayService = new RelayService(db, {
       resolveLocalPort,
     });
+    cleanupRelay = relayService;
 
     let lanDiscoveryResponder: LanDiscoveryResponder | null = null;
     const lanPairingService = new LanPairingService({
@@ -1672,6 +1692,7 @@ export async function buildServer(
           kind: "announce",
         }),
       });
+      cleanupLanDiscovery = lanDiscoveryResponder;
     }
 
     const startLanDiscovery = async () => {
@@ -1695,6 +1716,7 @@ export async function buildServer(
       probes: subscriptionQuotaProbes,
     });
     subscriptionUsageServiceRef = subscriptionUsageService;
+    cleanupSubscriptionUsage = subscriptionUsageService;
     schedulingOrchestrator.setUsageSummaryProvider(() =>
       Promise.resolve(subscriptionUsageService.getCachedSummaryForHotPath()),
     );
@@ -1715,9 +1737,11 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
+    cleanupUnityPreview = unityPreviewService;
     const systemFontsService = new SystemFontsService();
     const onboardingService = new OnboardingService({ db, config });
     const pluginHost = new StudioPluginHost(config, studioPluginService);
+    cleanupPluginHost = pluginHost;
     registerLocalServerPlugins(pluginHost, {
       config,
       authService,
@@ -1936,20 +1960,27 @@ export async function buildServer(
           if (memorySweepTimer) {
             clearInterval(memorySweepTimer);
             memorySweepTimer = null;
+            cleanupMemorySweepTimer = null;
           }
           if (automationSweepTimer) {
             clearInterval(automationSweepTimer);
             automationSweepTimer = null;
+            cleanupAutomationSweepTimer = null;
           }
           subscriptionUsageService.markClosed();
-          await lanDiscoveryResponder?.close();
-          await relayService.close();
-          await schedulingOrchestrator.close();
-          await pluginHost.closeAll();
-          unityPreviewService.close();
-          await dispatcherService.close();
-          await wsHub.close();
-          await app.close();
+          // Reversed shutdown order: stop accepting HTTP requests first, then tear down downstream services and DB
+          await app.close().catch(() => undefined);
+          await lanDiscoveryResponder?.close().catch(() => undefined);
+          await relayService.close().catch(() => undefined);
+          await wsHub.close().catch(() => undefined);
+          await schedulingOrchestrator.close().catch(() => undefined);
+          await dispatcherService.close().catch(() => undefined);
+          try {
+            unityPreviewService.close();
+          } catch {
+            // ignore
+          }
+          await pluginHost.closeAll().catch(() => undefined);
           if (db.open) {
             db.close();
           }
@@ -1974,6 +2005,27 @@ export async function buildServer(
       close,
     };
   } catch (err) {
+    if (cleanupMemorySweepTimer) {
+      clearInterval(cleanupMemorySweepTimer);
+      cleanupMemorySweepTimer = null;
+    }
+    if (cleanupAutomationSweepTimer) {
+      clearInterval(cleanupAutomationSweepTimer);
+      cleanupAutomationSweepTimer = null;
+    }
+    cleanupSubscriptionUsage?.markClosed();
+    await cleanupApp?.close().catch(() => undefined);
+    await cleanupLanDiscovery?.close().catch(() => undefined);
+    await cleanupRelay?.close().catch(() => undefined);
+    await cleanupWsHub?.close().catch(() => undefined);
+    await cleanupOrchestrator?.close().catch(() => undefined);
+    await cleanupDispatcher?.close().catch(() => undefined);
+    try {
+      cleanupUnityPreview?.close();
+    } catch {
+      // ignore
+    }
+    await cleanupPluginHost?.closeAll().catch(() => undefined);
     if (db.open) {
       db.close();
     }
