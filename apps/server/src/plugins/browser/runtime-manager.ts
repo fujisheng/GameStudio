@@ -1,6 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import type {
   BuiltinBrowserEngineKind,
@@ -10,6 +11,7 @@ import type {
   BuiltinBrowserRuntimeInfo,
   BuiltinBrowserViewport,
 } from "@gamestudio/protocol";
+import { ServiceError } from "../../services/json-helpers.js";
 
 export interface LaunchedIsolatedBrowser {
   wsUrl: string;
@@ -358,15 +360,149 @@ interface MirrorPlanStep {
   buildVersionUrl: (version: string, cftPlatform: string) => string;
 }
 
+function isBlockedIpv4Octets(a: number, b: number, c: number, d: number): boolean {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24, 192.0.2.0/24
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+function isBlockedIpHost(host: string): boolean {
+  const ipVer = net.isIP(host);
+  if (ipVer === 4) {
+    const parts = host.split(".").map((s) => Number.parseInt(s, 10));
+    return parts.length !== 4 || isBlockedIpv4Octets(parts[0]!, parts[1]!, parts[2]!, parts[3]!);
+  }
+  if (ipVer === 6) {
+    const lower = host.toLowerCase();
+    if (lower === "::" || lower === "::1" || lower === "0:0:0:0:0:0:0:0" || lower === "0:0:0:0:0:0:0:1") {
+      return true;
+    }
+    const mappedDotted = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i.exec(lower);
+    if (mappedDotted) {
+      return isBlockedIpv4Octets(
+        Number.parseInt(mappedDotted[1]!, 10),
+        Number.parseInt(mappedDotted[2]!, 10),
+        Number.parseInt(mappedDotted[3]!, 10),
+        Number.parseInt(mappedDotted[4]!, 10),
+      );
+    }
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(lower);
+    if (mappedHex) {
+      const hi = Number.parseInt(mappedHex[1]!, 16);
+      const lo = Number.parseInt(mappedHex[2]!, 16);
+      return isBlockedIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+    }
+    const firstGroup = lower.split(":")[0] ?? "";
+    const firstVal = firstGroup ? Number.parseInt(firstGroup, 16) : 0;
+    if ((firstVal & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((firstVal & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((firstVal & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (lower.startsWith("64:ff9b:")) return true; // NAT64
+    return false;
+  }
+  return false;
+}
+
+/** Strict SSRF guard for custom Chromium mirror URLs: HTTPS public hosts only. */
+export function validateCustomMirrorUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    throw new ServiceError("自定义镜像源未填写 Base URL", 400, "INVALID_MIRROR_URL");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new ServiceError("自定义镜像地址格式无效", 400, "INVALID_MIRROR_URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new ServiceError("自定义镜像地址必须使用 https:// 协议", 400, "INVALID_MIRROR_URL");
+  }
+  if (parsed.username || parsed.password) {
+    throw new ServiceError("自定义镜像地址不允许包含用户名或密码", 400, "INVALID_MIRROR_URL");
+  }
+  const rawHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const unbracketed =
+    rawHost.startsWith("[") && rawHost.endsWith("]")
+      ? rawHost.slice(1, -1)
+      : rawHost;
+  if (!unbracketed) {
+    throw new ServiceError("自定义镜像地址缺少主机名", 400, "INVALID_MIRROR_URL");
+  }
+  if (
+    unbracketed === "localhost" ||
+    unbracketed.endsWith(".localhost") ||
+    unbracketed.endsWith(".local") ||
+    unbracketed.endsWith(".internal") ||
+    unbracketed === "metadata" ||
+    unbracketed === "instance-data" ||
+    unbracketed === "metadata.google.internal"
+  ) {
+    throw new ServiceError("禁止使用本机或内网域名作为自定义镜像地址", 400, "INVALID_MIRROR_URL");
+  }
+  if (isBlockedIpHost(unbracketed)) {
+    throw new ServiceError("禁止使用回环、内网或云元数据 IP 作为自定义镜像地址", 400, "INVALID_MIRROR_URL");
+  }
+  return trimmed;
+}
+
+function killChromiumProcessTree(
+  child: ChildProcess,
+  platform: NodeJS.Platform,
+  signal: NodeJS.Signals,
+): void {
+  const pid = child.pid;
+  if (!pid) {
+    try {
+      child.kill(signal);
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  if (platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      try {
+        child.kill(signal);
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 function buildMirrorPlan(
   mirror: BuiltinBrowserMirrorSource,
   customMirrorUrl?: string | null,
 ): MirrorPlanStep[] {
-  const cleanCustom = customMirrorUrl?.trim().replace(/\/+$/, "");
   if (mirror === "custom") {
-    if (!cleanCustom) {
-      throw new Error("自定义镜像源未填写 Base URL");
-    }
+    const cleanCustom = validateCustomMirrorUrl(customMirrorUrl ?? "");
     return [
       {
         name: "custom",
@@ -752,6 +888,9 @@ export class ManagedChromiumRuntimeManager {
             options.version,
             controller.signal,
           );
+          if (step.name === "custom") {
+            validateCustomMirrorUrl(downloadUrl);
+          }
 
           const zipRes = await this.fetchFn(downloadUrl, {
             signal: controller.signal,
@@ -888,6 +1027,9 @@ export class ManagedChromiumRuntimeManager {
           this.onProgress?.(finalInfo);
           return finalInfo;
         } catch (err) {
+          if (err instanceof ServiceError && err.code === "INVALID_MIRROR_URL") {
+            throw err;
+          }
           lastError = err instanceof Error ? err : new Error(String(err));
           if (/unsafe zip|path traversal|absolute path/i.test(lastError.message)) {
             this.transientState = {
@@ -989,56 +1131,84 @@ export class ManagedChromiumRuntimeManager {
 
     const child: ChildProcess = spawn(opts.executablePath, args, {
       stdio: ["ignore", "pipe", "pipe"],
+      detached: this.platform !== "win32",
       windowsHide: mode === "headless",
       env: isolatedEnv,
     });
 
+    const MAX_STARTUP_BUF = 16 * 1024;
     const wsUrl = await new Promise<string>((resolve, reject) => {
       let stderrBuf = "";
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
 
-      const timer = setTimeout(() => {
+      const cleanupStartupListeners = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        child.stderr?.off("data", checkBuf);
+        child.stdout?.off("data", checkBuf);
+        child.stderr?.resume();
+        child.stdout?.resume();
+        stderrBuf = "";
+      };
+
+      const checkBuf = (chunk: Buffer | string) => {
+        if (settled) return;
+        stderrBuf += chunk.toString("utf8");
+        if (stderrBuf.length > MAX_STARTUP_BUF) {
+          stderrBuf = stderrBuf.slice(-MAX_STARTUP_BUF);
+        }
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m?.[1]) {
+          settled = true;
+          cleanupStartupListeners();
+          resolve(m[1]);
+        }
+      };
+
+      timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            // ignore
+          const tail = stderrBuf.slice(-400);
+          cleanupStartupListeners();
+          killChromiumProcessTree(child, this.platform, "SIGTERM");
+          if (this.platform !== "win32") {
+            const killTimer = setTimeout(() => {
+              if (child.exitCode === null && child.signalCode === null) {
+                killChromiumProcessTree(child, this.platform, "SIGKILL");
+              }
+            }, 1_500);
+            killTimer.unref?.();
+            child.once("exit", () => clearTimeout(killTimer));
           }
           reject(
             new Error(
-              `独立 Chromium 内核未在 15 秒内暴露 CDP 端口。输出摘要: ${stderrBuf.slice(-400)}`,
+              `独立 Chromium 内核未在 15 秒内暴露 CDP 端口。输出摘要: ${tail}`,
             ),
           );
         }
       }, 15_000);
-
-      const checkBuf = (chunk: Buffer | string) => {
-        stderrBuf += chunk.toString("utf8");
-        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-        if (m?.[1] && !settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(m[1]);
-        }
-      };
+      timer.unref?.();
 
       child.stderr?.on("data", checkBuf);
       child.stdout?.on("data", checkBuf);
       child.once("error", (err) => {
         if (!settled) {
           settled = true;
-          clearTimeout(timer);
+          cleanupStartupListeners();
           reject(err);
         }
       });
       child.once("exit", (code) => {
         if (!settled) {
           settled = true;
-          clearTimeout(timer);
+          const tail = stderrBuf.slice(-400);
+          cleanupStartupListeners();
           reject(
             new Error(
-              `独立 Chromium 内核提前退出 (code=${String(code)}): ${stderrBuf.slice(-400)}`,
+              `独立 Chromium 内核提前退出 (code=${String(code)}): ${tail}`,
             ),
           );
         }
@@ -1057,44 +1227,30 @@ export class ManagedChromiumRuntimeManager {
       mode,
       pid: child.pid,
       stop: async () => {
-        if (child.killed || child.exitCode !== null || child.signalCode !== null) {
+        if (child.exitCode !== null || child.signalCode !== null) {
           removeStaleSingletonLocks(this.defaultProfileDir);
           return;
         }
-        const pid = child.pid;
-        if (this.platform === "win32" && pid) {
-          try {
-            execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-              stdio: "ignore",
-              windowsHide: true,
-            });
-            removeStaleSingletonLocks(this.defaultProfileDir);
-            return;
-          } catch {
-            // fall through
-          }
+        if (this.platform === "win32" && child.pid) {
+          killChromiumProcessTree(child, this.platform, "SIGTERM");
+          removeStaleSingletonLocks(this.defaultProfileDir);
+          return;
         }
         let forcedKill = false;
         await new Promise<void>((resolve) => {
           const killTimer = setTimeout(() => {
             forcedKill = true;
-            try {
-              child.kill("SIGKILL");
-            } catch {
-              // ignore
+            if (child.exitCode === null && child.signalCode === null) {
+              killChromiumProcessTree(child, this.platform, "SIGKILL");
             }
             resolve();
           }, 2_500);
+          killTimer.unref?.();
           child.once("exit", () => {
             clearTimeout(killTimer);
             resolve();
           });
-          try {
-            child.kill("SIGTERM");
-          } catch {
-            clearTimeout(killTimer);
-            resolve();
-          }
+          killChromiumProcessTree(child, this.platform, "SIGTERM");
         });
         if (forcedKill) {
           removeStaleSingletonLocks(this.defaultProfileDir);

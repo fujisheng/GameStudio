@@ -214,9 +214,18 @@ export class BuiltinBrowserPluginService {
   private launchingPromise: Promise<BuiltinBrowserStatusResponse> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private controlWaiters = new Map<string, Set<(outcome: "agent" | "finished") => void>>();
-  private popupWaiters = new Map<string, Set<(tab: ManagedTabRuntime) => void>>();
-  private dialogWaiters = new Map<string, Set<(dialog: BrowserDialogInfo) => void>>();
-  private downloadWaiters = new Map<string, Set<(download: BrowserDownloadInfo) => void>>();
+  private popupWaiters = new Map<
+    string,
+    Set<{ resolve: (tab: ManagedTabRuntime) => void; reject: (err: Error) => void }>
+  >();
+  private dialogWaiters = new Map<
+    string,
+    Set<{ resolve: (dialog: BrowserDialogInfo) => void; reject: (err: Error) => void }>
+  >();
+  private downloadWaiters = new Map<
+    string,
+    Set<{ resolve: (download: BrowserDownloadInfo) => void; reject: (err: Error) => void }>
+  >();
 
   constructor(
     pluginDataDir: string,
@@ -304,7 +313,7 @@ export class BuiltinBrowserPluginService {
         const waiters = this.dialogWaiters.get(dialog.tabId);
         if (waiters) {
           this.dialogWaiters.delete(dialog.tabId);
-          for (const resolve of waiters) resolve(info);
+          for (const entry of waiters) entry.resolve(info);
         }
       },
       onDialogClosed: ({ tabId }) => {
@@ -328,14 +337,14 @@ export class BuiltinBrowserPluginService {
         const waiters = this.popupWaiters.get(openerTabId);
         if (waiters) {
           this.popupWaiters.delete(openerTabId);
-          for (const resolve of waiters) resolve(created);
+          for (const entry of waiters) entry.resolve(created);
         }
         this.broadcastState();
       },
       onDownload: (download) => {
         if (!download.tabId) {
           for (const waiters of this.downloadWaiters.values()) {
-            for (const resolve of waiters) resolve(download);
+            for (const entry of waiters) entry.resolve(download);
           }
           this.downloadWaiters.clear();
           return;
@@ -345,7 +354,7 @@ export class BuiltinBrowserPluginService {
           const waiters = this.downloadWaiters.get(k);
           if (!waiters) continue;
           this.downloadWaiters.delete(k);
-          for (const resolve of waiters) resolve(download);
+          for (const entry of waiters) entry.resolve(download);
         }
       },
       onUnexpectedDisconnect: ({ prevMode, wasIntentional }) => {
@@ -1192,6 +1201,34 @@ export class BuiltinBrowserPluginService {
     }
   }
 
+  private clearEventWaiters(reason: string): void {
+    const err = new ServiceError(reason, 503, "BROWSER_STOPPED");
+    for (const waiters of this.popupWaiters.values()) {
+      for (const entry of waiters) {
+        if (typeof entry === "object" && entry !== null && typeof entry.reject === "function") {
+          entry.reject(err);
+        }
+      }
+    }
+    this.popupWaiters.clear();
+    for (const waiters of this.dialogWaiters.values()) {
+      for (const entry of waiters) {
+        if (typeof entry === "object" && entry !== null && typeof entry.reject === "function") {
+          entry.reject(err);
+        }
+      }
+    }
+    this.dialogWaiters.clear();
+    for (const waiters of this.downloadWaiters.values()) {
+      for (const entry of waiters) {
+        if (typeof entry === "object" && entry !== null && typeof entry.reject === "function") {
+          entry.reject(err);
+        }
+      }
+    }
+    this.downloadWaiters.clear();
+  }
+
   async stop(options?: { preserveModeSwitch?: boolean }): Promise<BuiltinBrowserStatusResponse> {
     this.intentionalStop = true;
     this.clearIdleTimer();
@@ -1202,6 +1239,7 @@ export class BuiltinBrowserPluginService {
     for (const spaceId of Array.from(this.controlWaiters.keys())) {
       this.resolveControlWaiters(spaceId, "finished");
     }
+    this.clearEventWaiters("内置浏览器已停止，等待事件已取消");
     this.spaces.clear();
     this.ensureUserSpace();
     this.watchedSpaceId = USER_SPACE_ID;
@@ -1221,6 +1259,7 @@ export class BuiltinBrowserPluginService {
     this.intentionalStop = true;
     this.clearIdleTimer();
     this.runtimeManager.cancelProvision();
+    this.clearEventWaiters("内置浏览器已关闭，等待事件已取消");
     await this.stop();
     if (this.electronAdapter) {
       await this.electronAdapter.close().catch(() => undefined);
@@ -2361,7 +2400,8 @@ export class BuiltinBrowserPluginService {
     clear = false,
     spaceId?: string,
   ): BuiltinBrowserConsoleEntry[] {
-    const safeLimit = Math.max(1, Math.min(MAX_CONSOLE_ENTRIES, Math.round(limit)));
+    const normalizedLimit = Number.isFinite(limit) ? Math.round(limit) : 100;
+    const safeLimit = Math.max(1, Math.min(MAX_CONSOLE_ENTRIES, normalizedLimit));
     if (!spaceId) {
       const result = this.consoleEntries.slice(-safeLimit);
       if (clear) {
@@ -3695,16 +3735,22 @@ export class BuiltinBrowserPluginService {
           }
           const dialog = await new Promise<BrowserDialogInfo>((resolve, reject) => {
             const set = this.dialogWaiters.get(tab.targetId) ?? new Set();
-            const listener = (info: BrowserDialogInfo) => {
-              clearTimeout(timer);
-              resolve(info);
+            const entry = {
+              resolve: (info: BrowserDialogInfo) => {
+                clearTimeout(timer);
+                resolve(info);
+              },
+              reject: (err: Error) => {
+                clearTimeout(timer);
+                reject(err);
+              },
             };
-            set.add(listener);
+            set.add(entry);
             this.dialogWaiters.set(tab.targetId, set);
             const timer = setTimeout(() => {
               const cur = this.dialogWaiters.get(tab.targetId);
               if (cur) {
-                cur.delete(listener);
+                cur.delete(entry);
                 if (cur.size === 0) this.dialogWaiters.delete(tab.targetId);
               }
               reject(new ServiceError(`等待 dialog 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));
@@ -3716,16 +3762,22 @@ export class BuiltinBrowserPluginService {
         if (eventType === "popup") {
           const popupTab = await new Promise<ManagedTabRuntime>((resolve, reject) => {
             const set = this.popupWaiters.get(tab.targetId) ?? new Set();
-            const listener = (created: ManagedTabRuntime) => {
-              clearTimeout(timer);
-              resolve(created);
+            const entry = {
+              resolve: (created: ManagedTabRuntime) => {
+                clearTimeout(timer);
+                resolve(created);
+              },
+              reject: (err: Error) => {
+                clearTimeout(timer);
+                reject(err);
+              },
             };
-            set.add(listener);
+            set.add(entry);
             this.popupWaiters.set(tab.targetId, set);
             const timer = setTimeout(() => {
               const cur = this.popupWaiters.get(tab.targetId);
               if (cur) {
-                cur.delete(listener);
+                cur.delete(entry);
                 if (cur.size === 0) this.popupWaiters.delete(tab.targetId);
               }
               reject(new ServiceError(`等待 popup 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));
@@ -3745,16 +3797,22 @@ export class BuiltinBrowserPluginService {
         if (eventType === "download") {
           const download = await new Promise<BrowserDownloadInfo>((resolve, reject) => {
             const set = this.downloadWaiters.get(tab.targetId) ?? new Set();
-            const listener = (info: BrowserDownloadInfo) => {
-              clearTimeout(timer);
-              resolve(info);
+            const entry = {
+              resolve: (info: BrowserDownloadInfo) => {
+                clearTimeout(timer);
+                resolve(info);
+              },
+              reject: (err: Error) => {
+                clearTimeout(timer);
+                reject(err);
+              },
             };
-            set.add(listener);
+            set.add(entry);
             this.downloadWaiters.set(tab.targetId, set);
             const timer = setTimeout(() => {
               const cur = this.downloadWaiters.get(tab.targetId);
               if (cur) {
-                cur.delete(listener);
+                cur.delete(entry);
                 if (cur.size === 0) this.downloadWaiters.delete(tab.targetId);
               }
               reject(new ServiceError(`等待 download 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));

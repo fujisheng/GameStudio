@@ -140,20 +140,30 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
   }> {
     await this.httpGetJson("/bridge/health");
     this.connected = true;
-    this.startSseLoop();
-    const sync = (await this.rpc("getSyncState", {})) as {
-      running: boolean;
-      instanceId: string | null;
-      devToolsOpen: boolean;
-      watchedSpaceId: string;
-      attachedTabId: string | null;
-      viewport: BuiltinBrowserViewport;
-      tabs: EngineTabState[];
-    };
-    this.running = Boolean(sync.running);
-    this.instanceId = sync.instanceId ?? null;
-    this.devToolsOpen = Boolean(sync.devToolsOpen);
-    return sync;
+    try {
+      const sync = (await this.rpc("getSyncState", {})) as {
+        running: boolean;
+        instanceId: string | null;
+        devToolsOpen: boolean;
+        watchedSpaceId: string;
+        attachedTabId: string | null;
+        viewport: BuiltinBrowserViewport;
+        tabs: EngineTabState[];
+      };
+      this.running = Boolean(sync.running);
+      this.instanceId = sync.instanceId ?? null;
+      this.devToolsOpen = Boolean(sync.devToolsOpen);
+      this.startSseLoop();
+      return sync;
+    } catch (err) {
+      this.connected = false;
+      this.running = false;
+      if (this.sseReq) {
+        this.sseReq.destroy();
+        this.sseReq = null;
+      }
+      throw err;
+    }
   }
 
   private notifyDisconnect(reason: string): void {
@@ -343,6 +353,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
     }
     const body = JSON.stringify({ action, payload });
     return new Promise<T>((resolve, reject) => {
+      let timedOut = false;
       const req = http.request(
         {
           hostname: this.baseUrl.hostname,
@@ -399,9 +410,20 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
         },
       );
       req.on("timeout", () => {
+        timedOut = true;
         req.destroy(new Error(`Electron RPC '${action}' timed out after ${timeoutMs}ms`));
       });
       req.on("error", (err) => {
+        if (timedOut) {
+          reject(
+            new ServiceError(
+              `Electron RPC '${action}' timed out after ${timeoutMs}ms`,
+              504,
+              "ELECTRON_BRIDGE_RPC_TIMEOUT",
+            ),
+          );
+          return;
+        }
         this.notifyDisconnect(err.message);
         reject(
           new ServiceError(

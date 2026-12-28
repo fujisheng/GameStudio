@@ -36,19 +36,40 @@ export class CdpClient extends EventEmitter {
       });
       this.ws = ws;
 
+      let settled = false;
       const timer = setTimeout(() => {
-        ws.terminate();
-        reject(new Error(`CDP WebSocket connect timeout (${timeoutMs}ms)`));
+        if (!settled) {
+          settled = true;
+          ws.terminate();
+          reject(new Error(`CDP WebSocket connect timeout (${timeoutMs}ms)`));
+        }
       }, timeoutMs);
 
       ws.once("open", () => {
-        clearTimeout(timer);
-        resolve();
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        }
       });
 
-      ws.once("error", (err) => {
+      ws.on("error", (err) => {
+        const error = err instanceof Error ? err : new Error(String(err));
         clearTimeout(timer);
-        reject(err instanceof Error ? err : new Error(String(err)));
+        if (!settled) {
+          settled = true;
+          reject(error);
+          return;
+        }
+        this.rejectAllPending(error);
+        if (this.listenerCount("error") > 0) {
+          this.emit("error", error);
+        }
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
       });
 
       ws.on("message", (raw) => {

@@ -168,7 +168,18 @@ export class DirectorDigestService {
     const projRow = this.db
       .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
       .get(projectId) as { settings_json?: string | null } | undefined;
-    const projSettings = parseJson<{ dailyBudgetUsd?: number | null }>(projRow?.settings_json, {});
+    const projSettings = parseJson<{
+      dailyBudgetUsd?: number | null;
+      org?: { dailyBudgetUsd?: number | null } | null;
+    }>(projRow?.settings_json, {});
+    const resolvedDailyBudgetUsd =
+      typeof projSettings.org?.dailyBudgetUsd === "number" &&
+      Number.isFinite(projSettings.org.dailyBudgetUsd)
+        ? projSettings.org.dailyBudgetUsd
+        : typeof projSettings.dailyBudgetUsd === "number" &&
+            Number.isFinite(projSettings.dailyBudgetUsd)
+          ? projSettings.dailyBudgetUsd
+          : null;
     const dispatchedCountRow = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt FROM scheduling_tickets
@@ -222,8 +233,7 @@ export class DirectorDigestService {
       inProgressCount: inProgressRows.length,
       slowestInProgress: slowest,
       budgetSummary: {
-        dailyBudgetUsd:
-          typeof projSettings.dailyBudgetUsd === "number" ? projSettings.dailyBudgetUsd : null,
+        dailyBudgetUsd: resolvedDailyBudgetUsd,
         ticketsDispatchedInWindow: dispatchedCountRow?.cnt ?? 0,
       },
       markdownSummary: "",

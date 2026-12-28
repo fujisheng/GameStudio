@@ -203,9 +203,11 @@ export class WsHub {
   private readonly clientWss = new WebSocketServer({ noServer: true });
   private readonly pluginWss = new WebSocketServer({ noServer: true });
   private readonly pluginWsChannels = new Map<string, RegisteredPluginWsChannel>();
+  private readonly pluginSockets = new Set<WebSocket>();
   private readonly runnerSockets = new Map<string, WebSocket>();
   private readonly activeRunnerSockets = new Set<WebSocket>();
   private readonly runnerStates = new WeakMap<WebSocket, RunnerSocketState>();
+  private readonly runnerMessageChains = new WeakMap<WebSocket, Promise<void>>();
   private readonly clientSockets = new Map<WebSocket, WebClientState>();
   private readonly runMetaCache = new Map<string, CachedRunMeta>();
   private readonly pendingRunMessages = new Map<string, PendingRunMessageEntry[]>();
@@ -215,6 +217,7 @@ export class WsHub {
   private attachedServer: HttpServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private dailyTimer: ReturnType<typeof setInterval> | null = null;
+  private activeBackupPromise: Promise<void> | null = null;
   private closed = false;
 
   private readonly upgradeHandler = (
@@ -590,14 +593,16 @@ export class WsHub {
     let activeRun = run;
 
     if (WAITING_WAKEABLE_RUN_STATUSES.has(run.status)) {
-      this.deps.db
-        .prepare(
-          `UPDATE task_runs
-           SET status = 'running', last_activity_at = ?
-           WHERE id = ? AND status IN ('waiting_input', 'waiting_reply', 'paused_gate')`,
-        )
-        .run(nowMs, run.id);
-      activeRun = this.deps.taskService.requireRunById(run.id);
+      activeRun = this.deps.db.transaction(() => {
+        this.deps.db
+          .prepare(
+            `UPDATE task_runs
+             SET status = 'running', last_activity_at = ?
+             WHERE id = ? AND status IN ('waiting_input', 'waiting_reply', 'paused_gate')`,
+          )
+          .run(nowMs, run.id);
+        return this.deps.taskService.requireRunById(run.id);
+      })();
     }
 
     const msg: RunMessageMsg = {
@@ -613,11 +618,13 @@ export class WsHub {
 
     if (!this.sendToRunner(params.runnerId, msg)) {
       if (WAITING_WAKEABLE_RUN_STATUSES.has(prevStatus)) {
-        this.deps.db
-          .prepare(
-            "UPDATE task_runs SET status = ?, last_activity_at = ? WHERE id = ? AND status = 'running'",
-          )
-          .run(prevStatus, nowMs, activeRun.id);
+        this.deps.db.transaction(() => {
+          this.deps.db
+            .prepare(
+              "UPDATE task_runs SET status = ?, last_activity_at = ? WHERE id = ? AND status = 'running'",
+            )
+            .run(prevStatus, nowMs, activeRun.id);
+        })();
       }
       queuePending(prevStatus);
       return { delivered: false };
@@ -978,9 +985,15 @@ export class WsHub {
     for (const ws of this.clientSockets.keys()) {
       closings.push(closeSocket(ws));
     }
+    for (const ws of this.pluginSockets) {
+      closings.push(closeSocket(ws));
+    }
     this.activeRunnerSockets.clear();
     this.runnerSockets.clear();
     this.clientSockets.clear();
+    this.pluginSockets.clear();
+    this.pluginWsChannels.clear();
+    this.pendingRunMessages.clear();
     this.runMetaCache.clear();
     this.discussionRuns.clear();
     for (const [reqId, pending] of this.pendingInspectRequests) {
@@ -993,6 +1006,9 @@ export class WsHub {
     await new Promise<void>((resolve) => this.runnerWss.close(() => resolve()));
     await new Promise<void>((resolve) => this.clientWss.close(() => resolve()));
     await new Promise<void>((resolve) => this.pluginWss.close(() => resolve()));
+    if (this.activeBackupPromise) {
+      await this.activeBackupPromise.catch(() => undefined);
+    }
     await this.deps.transcriptCoalescer.stop();
   }
 
@@ -1049,19 +1065,31 @@ export class WsHub {
   }
 
   private async runDailyMaintenance(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
     try {
       this.deps.artifactService.pruneExpiredArtifacts(Date.now());
     } catch {
       // 忽略单次清理失败，继续尝试数据库热备
     }
+    if (this.closed) {
+      return;
+    }
+    const backupTask = backupDatabase(
+      this.deps.db,
+      path.join(this.deps.config.dataDir, "backups"),
+      this.deps.config.backupKeepCount,
+    )
+      .then(() => undefined)
+      .catch(() => undefined);
+    this.activeBackupPromise = backupTask;
     try {
-      await backupDatabase(
-        this.deps.db,
-        path.join(this.deps.config.dataDir, "backups"),
-        this.deps.config.backupKeepCount,
-      );
-    } catch {
-      // 忽略后台热备异常，等待下周期重试
+      await backupTask;
+    } finally {
+      if (this.activeBackupPromise === backupTask) {
+        this.activeBackupPromise = null;
+      }
     }
   }
 
@@ -1085,60 +1113,76 @@ export class WsHub {
       }
 
       void this.deps.transcriptCoalescer.flushRun(run.id);
-      this.deps.db
-        .prepare(
-          `UPDATE task_runs
-           SET status = 'lost', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
-           WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
-        )
-        .run(nowMs, nowMs, "Runner disconnected beyond grace period", run.id);
+      const txResult = this.deps.db.transaction(() => {
+        const res = this.deps.db
+          .prepare(
+            `UPDATE task_runs
+             SET status = 'lost', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+             WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+          )
+          .run(nowMs, nowMs, "Runner disconnected beyond grace period", run.id);
+        if (res.changes === 0) {
+          return null;
+        }
+        const txGrants = this.deps.lockService.releaseLocksForRun(run.id, nowMs);
+        let txBlocker: ReturnType<WsHubOptions["blockerService"]["reportBlocker"]> | null = null;
+        let txTask: ReturnType<WsHubOptions["taskService"]["requireTaskById"]> | null = null;
+
+        const task = this.deps.taskService.getTaskById(run.taskId);
+        if (
+          task &&
+          run.runKind === "execution" &&
+          task.activeRunId === run.id &&
+          task.status === "in_progress"
+        ) {
+          txBlocker = this.deps.blockerService.reportBlocker({
+            projectId: task.projectId,
+            taskId: task.id,
+            runId: run.id,
+            reportedByMemberId: run.memberId,
+            ownerMemberId: task.creatorMemberId,
+            category: "tool_or_env_error",
+            title: "Runner disconnected beyond grace period",
+            detailMd: `Runner '${run.runnerId}' remained offline beyond ${this.deps.config.disconnectGraceSec}s while run '${run.id}' was active.`,
+            pauseActiveRun: false,
+          });
+          this.deps.db
+            .prepare(
+              "UPDATE tasks SET active_run_id = NULL, updated_at = ? WHERE id = ? AND active_run_id = ?",
+            )
+            .run(nowMs, task.id, run.id);
+          txTask = this.deps.taskService.requireTaskById(task.id);
+        }
+        const txLostRun = this.deps.taskService.requireRunById(run.id);
+        return {
+          grants: txGrants,
+          reportedBlocker: txBlocker,
+          updatedTask: txTask,
+          lostRun: txLostRun,
+        };
+      })();
+
+      if (!txResult) {
+        continue;
+      }
       this.deps.revocationSet.revoke(run.id);
       this.evictTerminalRun(run.id);
-
-      const grants = this.deps.lockService.releaseLocksForRun(run.id, nowMs);
-      if (grants.length > 0) {
-        this.processReleasedGrants(grants, nowMs);
+      if (txResult.grants.length > 0) {
+        this.processReleasedGrants(txResult.grants, nowMs);
       }
-
-      const task = this.deps.taskService.getTaskById(run.taskId);
-      if (
-        task &&
-        run.runKind === "execution" &&
-        task.activeRunId === run.id &&
-        task.status === "in_progress"
-      ) {
-        const blocker = this.deps.blockerService.reportBlocker({
-          projectId: task.projectId,
-          taskId: task.id,
-          runId: run.id,
-          reportedByMemberId: run.memberId,
-          ownerMemberId: task.creatorMemberId,
-          category: "tool_or_env_error",
-          title: "Runner disconnected beyond grace period",
-          detailMd: `Runner '${run.runnerId}' remained offline beyond ${this.deps.config.disconnectGraceSec}s while run '${run.id}' was active.`,
-          pauseActiveRun: false,
-        });
-        this.deps.db
-          .prepare(
-            "UPDATE tasks SET active_run_id = NULL, updated_at = ? WHERE id = ? AND active_run_id = ?",
-          )
-          .run(nowMs, task.id, run.id);
-
-        const updatedTask = this.deps.taskService.requireTaskById(task.id);
-        this.broadcastTaskUpdated(updatedTask, nowMs);
-        this.broadcastToWeb(blocker.projectId, {
+      if (txResult.updatedTask && txResult.reportedBlocker) {
+        this.broadcastTaskUpdated(txResult.updatedTask, nowMs);
+        this.broadcastToWeb(txResult.reportedBlocker.projectId, {
           type: "blocker.updated",
-          projectId: blocker.projectId,
-          taskId: blocker.taskId,
-          blockerId: blocker.id,
-          status: blocker.status,
-          category: blocker.category,
+          projectId: txResult.reportedBlocker.projectId,
+          taskId: txResult.reportedBlocker.taskId,
+          blockerId: txResult.reportedBlocker.id,
+          status: txResult.reportedBlocker.status,
+          category: txResult.reportedBlocker.category,
           ts: nowMs,
         });
       }
-
-      const lostRun = this.deps.taskService.requireRunById(run.id);
-      this.broadcastRunUpdated(lostRun, nowMs);
+      this.broadcastRunUpdated(txResult.lostRun, nowMs);
     }
   }
 
@@ -1226,7 +1270,28 @@ export class WsHub {
         rejectUpgrade(socket, 403, "PLUGIN_DISABLED");
         return;
       }
+      const targetProjectId = urlObj.searchParams.get("projectId")?.trim() || undefined;
+      if (
+        targetProjectId &&
+        !this.deps.authService.canUserAccessProject(user, targetProjectId)
+      ) {
+        rejectUpgrade(socket, 403, "FORBIDDEN");
+        return;
+      }
+      if (
+        !this.deps.authService.hasPermission(user, "capability_manage", targetProjectId) &&
+        !this.deps.authService.hasPermission(user, "task_manage", targetProjectId)
+      ) {
+        rejectUpgrade(socket, 403, "FORBIDDEN");
+        return;
+      }
       this.pluginWss.handleUpgrade(req, socket, head, (ws) => {
+        this.pluginSockets.add(ws);
+        const untrack = () => {
+          this.pluginSockets.delete(ws);
+        };
+        ws.on("close", untrack);
+        ws.on("error", untrack);
         channel.onConnect(ws, user, urlObj.searchParams);
       });
       return;
@@ -1249,7 +1314,11 @@ export class WsHub {
     });
 
     ws.on("message", (rawData) => {
-      void this.onRunnerMessage(ws, rawData);
+      const prev = this.runnerMessageChains.get(ws) ?? Promise.resolve();
+      const next = prev
+        .catch(() => undefined)
+        .then(() => this.onRunnerMessage(ws, rawData));
+      this.runnerMessageChains.set(ws, next);
     });
 
     ws.on("close", () => {
@@ -1459,31 +1528,33 @@ export class WsHub {
         if (!ownedRun) {
           return;
         }
-        this.deps.schedulerService.markRunStarted(
-          msg.runId,
-          msg.pid ?? null,
-          msg.externalSessionId ?? undefined,
-        );
-        if (
-          msg.branchName !== undefined ||
-          msg.baseCommitSha !== undefined ||
-          msg.worktreePath !== undefined
-        ) {
-          this.deps.db
-            .prepare(
-              `UPDATE task_runs
-               SET branch_name = COALESCE(?, branch_name),
-                   base_commit_sha = COALESCE(?, base_commit_sha),
-                   worktree_path = COALESCE(?, worktree_path)
-               WHERE id = ?`,
-            )
-            .run(
-              msg.branchName ?? null,
-              msg.baseCommitSha ?? null,
-              msg.worktreePath ?? null,
-              msg.runId,
-            );
-        }
+        this.deps.db.transaction(() => {
+          this.deps.schedulerService.markRunStarted(
+            msg.runId,
+            msg.pid ?? null,
+            msg.externalSessionId ?? undefined,
+          );
+          if (
+            msg.branchName !== undefined ||
+            msg.baseCommitSha !== undefined ||
+            msg.worktreePath !== undefined
+          ) {
+            this.deps.db
+              .prepare(
+                `UPDATE task_runs
+                 SET branch_name = COALESCE(?, branch_name),
+                     base_commit_sha = COALESCE(?, base_commit_sha),
+                     worktree_path = COALESCE(?, worktree_path)
+                 WHERE id = ?`,
+              )
+              .run(
+                msg.branchName ?? null,
+                msg.baseCommitSha ?? null,
+                msg.worktreePath ?? null,
+                msg.runId,
+              );
+          }
+        })();
         const run = this.deps.taskService.requireRunById(msg.runId);
         const task = this.deps.taskService.requireTaskById(run.taskId);
         this.cacheRunMeta(run);
@@ -1657,48 +1728,51 @@ export class WsHub {
     state: RunnerSocketState,
     msg: Extract<RunnerToServerMessage, { type: "runner.register" }>,
   ): void {
-    const runner = this.deps.runnerService.registerRunner(state.tokenId, {
-      name: msg.name,
-      os: msg.os,
-      arch: msg.arch,
-      adapterType: msg.adapterType,
-      installedAgents: msg.installedAgents,
-      capabilities: msg.capabilities,
-      maxConcurrentRuns: msg.maxConcurrentRuns,
-      resourcePools: msg.resourcePools,
-      artifactsRoot: msg.artifactsRoot ?? null,
-      cacheRoot: msg.cacheRoot ?? null,
-    });
+    const runner = this.deps.db.transaction(() => {
+      const reg = this.deps.runnerService.registerRunner(state.tokenId, {
+        name: msg.name,
+        os: msg.os,
+        arch: msg.arch,
+        adapterType: msg.adapterType,
+        installedAgents: msg.installedAgents,
+        capabilities: msg.capabilities,
+        maxConcurrentRuns: msg.maxConcurrentRuns,
+        resourcePools: msg.resourcePools,
+        artifactsRoot: msg.artifactsRoot ?? null,
+        cacheRoot: msg.cacheRoot ?? null,
+      });
+
+      // 重连成功立即解除失联宽限倒计时，防止首轮心跳前误回收已持锁
+      this.deps.lockService.handleRunnerReconnect(reg.id);
+
+      for (const binding of msg.bindings) {
+        const project = this.deps.projectService.getProjectById(binding.projectId);
+        if (!project) {
+          continue;
+        }
+        const existing = this.deps.projectService
+          .listBindings(binding.projectId)
+          .find((b) => b.runnerId === reg.id);
+
+        this.deps.projectService.upsertRunnerBinding({
+          projectId: binding.projectId,
+          runnerId: reg.id,
+          localPath: binding.localPath,
+          repoKind: existing?.repoKind,
+          adapterMetadata: existing?.adapterMetadata,
+          projectLocks: existing?.projectLocks,
+          isPrimary: existing?.isPrimary,
+          enabled: binding.accessible,
+        });
+      }
+      return reg;
+    })();
 
     state.runnerId = runner.id;
     const prevSocket = this.runnerSockets.get(runner.id);
     this.runnerSockets.set(runner.id, ws);
     if (prevSocket && prevSocket !== ws && prevSocket.readyState === WebSocket.OPEN) {
       prevSocket.close();
-    }
-
-    // 重连成功立即解除失联宽限倒计时，防止首轮心跳前误回收已持锁
-    this.deps.lockService.handleRunnerReconnect(runner.id);
-
-    for (const binding of msg.bindings) {
-      const project = this.deps.projectService.getProjectById(binding.projectId);
-      if (!project) {
-        continue;
-      }
-      const existing = this.deps.projectService
-        .listBindings(binding.projectId)
-        .find((b) => b.runnerId === runner.id);
-
-      this.deps.projectService.upsertRunnerBinding({
-        projectId: binding.projectId,
-        runnerId: runner.id,
-        localPath: binding.localPath,
-        repoKind: existing?.repoKind,
-        adapterMetadata: existing?.adapterMetadata,
-        projectLocks: existing?.projectLocks,
-        isPrimary: existing?.isPrimary,
-        enabled: binding.accessible,
-      });
     }
 
     this.broadcastToWeb(null, {
@@ -1841,25 +1915,33 @@ export class WsHub {
     }
     await this.deps.transcriptCoalescer.flushRun(msg.runId);
 
-    if (msg.externalSessionId || msg.headCommitSha) {
-      this.deps.db
-        .prepare(
-          `UPDATE task_runs
-           SET external_session_id = COALESCE(?, external_session_id),
-               head_commit_sha = COALESCE(?, head_commit_sha)
-           WHERE id = ?`,
-        )
-        .run(msg.externalSessionId ?? null, msg.headCommitSha ?? null, msg.runId);
-    }
+    let updatedRun!: ReturnType<WsHubOptions["taskService"]["requireRunById"]>;
+    let updatedTask!: ReturnType<WsHubOptions["taskService"]["requireTaskById"]>;
+    let grants: ReturnType<WsHubOptions["lockService"]["releaseLocksForRun"]> = [];
+    this.deps.db.transaction(() => {
+      if (msg.externalSessionId || msg.headCommitSha) {
+        this.deps.db
+          .prepare(
+            `UPDATE task_runs
+             SET external_session_id = COALESCE(?, external_session_id),
+                 head_commit_sha = COALESCE(?, head_commit_sha)
+             WHERE id = ?`,
+          )
+          .run(msg.externalSessionId ?? null, msg.headCommitSha ?? null, msg.runId);
+      }
 
-    this.deps.schedulerService.handleProcessExit(msg.runId, msg.exitCode);
+      this.deps.schedulerService.handleProcessExit(msg.runId, msg.exitCode);
 
-    const updatedRun = this.deps.taskService.requireRunById(msg.runId);
-    const updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
+      updatedRun = this.deps.taskService.requireRunById(msg.runId);
+      updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
+
+      if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
+        grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
+      }
+    })();
 
     if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
       this.evictTerminalRun(msg.runId);
-      const grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
       if (grants.length > 0) {
         this.processReleasedGrants(grants, msg.ts);
       }

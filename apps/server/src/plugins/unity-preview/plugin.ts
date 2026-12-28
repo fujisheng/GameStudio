@@ -13,13 +13,15 @@ import {
   type UnityLiveClientKind,
   type UnityLiveTransport,
 } from "@gamestudio/protocol";
-import type { AuthService } from "../../auth/auth-service.js";
+import type { AuthService, AuthUser } from "../../auth/auth-service.js";
+import { AuthError } from "../../auth/tokens.js";
 import type { ServerConfig } from "../../config.js";
 import {
   assertProjectVisible,
   assertUserPermission,
   requireUserSession,
   validateInput,
+  type AppContext,
 } from "../../http/middleware.js";
 import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import type { ProjectService } from "../../services/project-service.js";
@@ -61,6 +63,31 @@ function parseClientKindParam(raw: string | null): UnityLiveClientKind {
 function parseTransportParam(raw: string | null): UnityLiveTransport {
   const parsed = UnityLiveTransportSchema.safeParse(raw ?? "auto");
   return parsed.success ? parsed.data : "auto";
+}
+
+function hasUnityLiveControlPermission(
+  authService: AuthService,
+  user: AuthUser,
+  projectId: string,
+): boolean {
+  return (
+    authService.hasPermission(user, "capability_manage", projectId) ||
+    authService.hasPermission(user, "task_manage", projectId)
+  );
+}
+
+function assertUnityLiveControlPermission(
+  appCtx: AppContext,
+  user: AuthUser,
+  projectId: string,
+): void {
+  if (!hasUnityLiveControlPermission(appCtx.authService, user, projectId)) {
+    throw new AuthError(
+      "Unity live session control requires editor or admin permission",
+      403,
+      "FORBIDDEN",
+    );
+  }
 }
 
 export interface UnityPreviewServerPlugin extends StudioServerPlugin {
@@ -134,7 +161,7 @@ export function createUnityPreviewServerPlugin(deps: {
       app.post(`${base}/start`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
         const rawBody =
           req.body && typeof req.body === "object"
             ? (req.body as Record<string, unknown>)
@@ -167,7 +194,7 @@ export function createUnityPreviewServerPlugin(deps: {
       app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
         host.assertPluginActive(UNITY_GAME_PREVIEW_PLUGIN_ID);
         return liveService.stopLiveSession(projectId);
       });
@@ -175,7 +202,7 @@ export function createUnityPreviewServerPlugin(deps: {
       app.post(`${base}/control`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveControlBodySchema,
           req.body ?? {},
@@ -187,7 +214,7 @@ export function createUnityPreviewServerPlugin(deps: {
       app.post(`${base}/input`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveInputEventSchema,
           req.body ?? {},
@@ -199,7 +226,7 @@ export function createUnityPreviewServerPlugin(deps: {
       app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveScreenshotBodySchema,
           req.body ?? {},
@@ -357,8 +384,16 @@ export function createUnityPreviewServerPlugin(deps: {
               } else if (msg.type === "request_keyframe") {
                 subscriberHandle.requestKeyframe();
               } else if (msg.type === "input") {
+                if (!hasUnityLiveControlPermission(deps.authService, user, subscribedProjectId)) {
+                  safeSend({ type: "error", message: "无权操控 Unity 实时画面" });
+                  return;
+                }
                 liveService.sendInput(subscribedProjectId, msg.event);
               } else if (msg.type === "control") {
+                if (!hasUnityLiveControlPermission(deps.authService, user, subscribedProjectId)) {
+                  safeSend({ type: "error", message: "无权控制 Unity 实时会话" });
+                  return;
+                }
                 liveService.sendControl(subscribedProjectId, msg.command);
               }
             } catch (err) {

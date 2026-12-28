@@ -1,6 +1,8 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
 import {
   GenerateUnitySampleBodySchema,
   ListStudioPluginsQuerySchema,
@@ -15,11 +17,102 @@ import {
   applyWebGlSandboxSecurityHeaders,
   assertProjectVisible,
   assertUserPermission,
+  extractBearerToken,
   requirePermission,
   requireUserSession,
   validateInput,
   type AppContext,
 } from "../middleware.js";
+
+const SANDBOX_TOKEN_DOMAIN = "plugin-sandbox-v1:";
+const SandboxTokenBodySchema = z.object({
+  pluginId: z.string().trim().min(1).max(120).optional(),
+  ttlSec: z.number().int().min(60).max(3600).default(900),
+});
+
+interface PluginSandboxTokenPayload {
+  projectId: string;
+  pluginId?: string;
+  userId?: string;
+  exp: number;
+}
+
+function parseRawCookieHeader(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+export function signPluginSandboxToken(
+  secret: string,
+  payload: Omit<PluginSandboxTokenPayload, "exp"> & { ttlMs?: number },
+): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + (payload.ttlMs ?? 15 * 60_000);
+  const body: PluginSandboxTokenPayload = {
+    projectId: payload.projectId,
+    ...(payload.pluginId ? { pluginId: payload.pluginId } : {}),
+    ...(payload.userId ? { userId: payload.userId } : {}),
+    exp: expiresAt,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(body), "utf8").toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", secret)
+    .update(`${SANDBOX_TOKEN_DOMAIN}${payloadB64}`)
+    .digest("base64url");
+  return { token: `${payloadB64}.${sig}`, expiresAt };
+}
+
+export function verifyPluginSandboxToken(
+  secret: string,
+  rawToken: string,
+  expectedProjectId: string,
+  expectedPluginId?: string,
+):
+  | { ok: true; payload: PluginSandboxTokenPayload }
+  | { ok: false; statusCode: 401 | 403; code: string; message: string } {
+  const parts = rawToken.trim().split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, statusCode: 401, code: "INVALID_PREVIEW_TOKEN", message: "Malformed preview token" };
+  }
+  const [payloadB64, sigB64] = parts;
+  const expectedSig = crypto
+    .createHmac("sha256", secret)
+    .update(`${SANDBOX_TOKEN_DOMAIN}${payloadB64}`)
+    .digest("base64url");
+  const sigBuf = Buffer.from(sigB64, "utf8");
+  const expBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, statusCode: 401, code: "INVALID_PREVIEW_TOKEN", message: "Invalid preview token signature" };
+  }
+  let parsed: PluginSandboxTokenPayload;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8")) as PluginSandboxTokenPayload;
+  } catch {
+    return { ok: false, statusCode: 401, code: "INVALID_PREVIEW_TOKEN", message: "Invalid preview token payload" };
+  }
+  if (typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp) || parsed.exp <= Date.now()) {
+    return { ok: false, statusCode: 401, code: "PREVIEW_TOKEN_EXPIRED", message: "Preview token has expired" };
+  }
+  if (parsed.projectId !== expectedProjectId) {
+    return { ok: false, statusCode: 403, code: "FORBIDDEN", message: "Preview token project mismatch" };
+  }
+  if (parsed.pluginId && expectedPluginId && parsed.pluginId !== expectedPluginId) {
+    return { ok: false, statusCode: 403, code: "FORBIDDEN", message: "Preview token plugin mismatch" };
+  }
+  return { ok: true, payload: parsed };
+}
 
 const WEBGL_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -229,9 +322,65 @@ export async function registerPluginRoutes(
 
   app.delete("/api/plugins/:pluginId", { preHandler: govGuard }, async (req) => {
     const { pluginId } = req.params as { pluginId: string };
+    const existing = ctx.studioPluginService.getPlugin(pluginId);
     ctx.studioPluginService.removeCustomPlugin(pluginId);
+    if (existing) {
+      await ctx.pluginHost
+        .notifyPluginStateChanged({
+          ...existing,
+          installed: false,
+          enabled: false,
+          status: "not_installed",
+          updatedAt: Date.now(),
+        })
+        .catch(() => undefined);
+    }
+    const hostPlugin = ctx.pluginHost.getPlugin(pluginId) as
+      | (typeof existing extends never ? never : { onUninstall?: () => Promise<void> | void; close?: () => Promise<void> | void })
+      | undefined;
+    if (typeof hostPlugin?.onUninstall === "function") {
+      await Promise.resolve(hostPlugin.onUninstall()).catch(() => undefined);
+    }
+    if (typeof hostPlugin?.close === "function") {
+      await Promise.resolve(hostPlugin.close()).catch(() => undefined);
+    }
+    ctx.wsHub.unregisterPluginWsChannel(pluginId);
     return { deleted: true, pluginId };
   });
+
+  app.post(
+    "/api/projects/:projectId/plugins/sandbox-token",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      ctx.projectService.requireProjectById(projectId);
+      const body = validateInput(
+        SandboxTokenBodySchema,
+        req.body ?? {},
+        "INVALID_SANDBOX_TOKEN_INPUT",
+      );
+      const { token, expiresAt } = signPluginSandboxToken(ctx.config.tokenSecret, {
+        projectId,
+        pluginId: body.pluginId,
+        userId: req.authUser!.id,
+        ttlMs: body.ttlSec * 1000,
+      });
+      const encodedPid = encodeURIComponent(projectId);
+      const encodedTok = encodeURIComponent(token);
+      return {
+        token,
+        expiresAt,
+        unityPreviewUrl: `/sandbox/projects/${encodedPid}/plugins/unity-preview/?previewToken=${encodedTok}`,
+        ...(body.pluginId
+          ? {
+              customPreviewUrl: `/sandbox/projects/${encodedPid}/plugins/${encodeURIComponent(body.pluginId)}/preview/?previewToken=${encodedTok}`,
+            }
+          : {}),
+      };
+    },
+  );
 
   // 2. Unity 游戏预览插件项目级 API
   app.get(
@@ -328,12 +477,89 @@ export async function registerPluginRoutes(
   // 3.5 挂载所有已注册服务端插件声明的 HTTP 路由（与核心路由零耦合）
   await ctx.pluginHost.registerAllRoutes(app, ctx);
 
-  // 4. 独立剥离 Cookie 的 Unity & 自定义游戏预览 WebGL/WASM 沙箱网关
+  // 4. 独立剥离 Cookie 的 Unity & 自定义游戏预览 WebGL/WASM 沙箱网关（先验签/鉴权再剥离 Cookie）
   await app.register(async (pluginSandboxApp) => {
-    pluginSandboxApp.addHook("onRequest", async (req) => {
-      delete req.headers.cookie;
-      req.cookies = {};
+    pluginSandboxApp.addHook("onRequest", async (req, reply) => {
       assertRawSandboxPathSafe(req.raw.url);
+      const params = (req.params ?? {}) as { projectId?: string; pluginId?: string };
+      const projectId = params.projectId ?? "";
+      const expectedPluginId = params.pluginId ?? UNITY_GAME_PREVIEW_PLUGIN_ID;
+      const prefix = params.pluginId
+        ? `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(params.pluginId)}/preview/`
+        : `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/`;
+
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const queryToken = typeof query.previewToken === "string" ? query.previewToken.trim() : "";
+      const headerToken =
+        typeof req.headers["x-preview-token"] === "string"
+          ? req.headers["x-preview-token"].trim()
+          : "";
+      const previewToken = queryToken || headerToken;
+
+      let authenticated = false;
+      if (previewToken) {
+        const verified = verifyPluginSandboxToken(
+          ctx.config.tokenSecret,
+          previewToken,
+          projectId,
+          expectedPluginId,
+        );
+        if (!verified.ok) {
+          delete req.headers.cookie;
+          req.cookies = {};
+          applyWebGlSandboxSecurityHeaders(reply, req, prefix);
+          return reply.status(verified.statusCode).send({
+            error: verified.code,
+            message: verified.message,
+          });
+        }
+        authenticated = true;
+      } else {
+        const rawCookieMap =
+          req.cookies && Object.keys(req.cookies).length > 0
+            ? req.cookies
+            : parseRawCookieHeader(
+                typeof req.headers.cookie === "string" ? req.headers.cookie : undefined,
+              );
+        const cookieToken = rawCookieMap[ctx.config.cookieName]?.trim() || "";
+        const bearerToken = extractBearerToken(req);
+        const candidateTokens = [cookieToken, bearerToken].filter(Boolean);
+        let verifiedUser = null;
+        for (const tok of candidateTokens) {
+          const user = ctx.authService.verifySessionToken(tok);
+          if (user) {
+            verifiedUser = user;
+            break;
+          }
+        }
+        if (!verifiedUser) {
+          delete req.headers.cookie;
+          req.cookies = {};
+          applyWebGlSandboxSecurityHeaders(reply, req, prefix);
+          return reply.status(401).send({
+            error: "UNAUTHORIZED",
+            message: "Valid preview token or session required",
+          });
+        }
+        if (
+          !ctx.authService.canUserAccessProject(verifiedUser, projectId) ||
+          !ctx.authService.hasPermission(verifiedUser, "view", projectId)
+        ) {
+          delete req.headers.cookie;
+          req.cookies = {};
+          applyWebGlSandboxSecurityHeaders(reply, req, prefix);
+          return reply.status(403).send({
+            error: "FORBIDDEN",
+            message: `Project '${projectId}' access denied`,
+          });
+        }
+        authenticated = true;
+      }
+
+      if (authenticated) {
+        delete req.headers.cookie;
+        req.cookies = {};
+      }
     });
 
     // Unity 预览沙箱（无尾斜杠自动 302 重定向到尾斜杠目录，确保 Build/ 相对路径解析正确）

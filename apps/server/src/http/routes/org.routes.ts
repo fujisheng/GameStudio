@@ -24,6 +24,7 @@ import {
   CreateWorkItemInputSchema,
   DecideOrgMemberProposalInputSchema,
   ListOrgThreadsQuerySchema,
+  MemberMemoryExportBundleSchema,
   OrgAutomationStatusSchema,
   OrgBridgeAckInputSchema,
   OrgBridgePollQuerySchema,
@@ -56,6 +57,7 @@ import {
   assertProjectVisible,
   assertUserPermission,
   extractBearerToken,
+  filterVisibleByProject,
   requireUserSession,
   validateInput,
   type AppContext,
@@ -103,6 +105,57 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
   const bridgeSendGuard = makeOrgOrBridgeGuard(ctx, "org:bridge");
   const bridgeAutoGuard = makeOrgOrBridgeGuard(ctx, "org:automations");
   const bridgeChanGuard = makeOrgOrBridgeGuard(ctx, "org:channels");
+
+  const assertOrgModelSelectionAllowed = (
+    appCtx: AppContext,
+    nextPrefs: Record<string, unknown> | undefined,
+    prevPrefs?: Record<string, unknown> | undefined,
+  ): void => {
+    const settings = appCtx.dispatcherService.getSettings();
+    if (settings.dispatchSchemaVersion !== 3 || !nextPrefs) return;
+    const nextProv = typeof nextPrefs.providerId === "string" ? nextPrefs.providerId.trim() : "";
+    const nextModel = typeof nextPrefs.modelId === "string" ? nextPrefs.modelId.trim() : "";
+    if (!nextProv && !nextModel) return;
+    const prevProv = typeof prevPrefs?.providerId === "string" ? prevPrefs.providerId.trim() : "";
+    const prevModel = typeof prevPrefs?.modelId === "string" ? prevPrefs.modelId.trim() : "";
+    if (prevPrefs && nextProv === prevProv && nextModel === prevModel) return;
+    const allowed = nextProv
+      ? isTargetAllowedByPool(settings.modelPool, nextProv, nextModel)
+      : settings.modelPool.entries.some(
+          (e) => e.modelId.toLowerCase() === nextModel.toLowerCase(),
+        );
+    if (!allowed) {
+      const selected = settings.modelPool.entries.map((e) => `${e.providerId}/${e.modelId}`);
+      const targetLabel = nextProv
+        ? `${nextProv}${nextModel ? `/${nextModel}` : ""}`
+        : nextModel;
+      throw new ServiceError(
+        `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}`,
+        400,
+        "MODEL_NOT_SELECTED",
+      );
+    }
+  };
+
+  const assertMemberBelongsToProject = (projectId: string, memberId: string): void => {
+    const bound = ctx.db
+      .prepare(
+        "SELECT 1 FROM project_members WHERE project_id = ? AND member_id = ? LIMIT 1",
+      )
+      .get(projectId, memberId);
+    if (bound) return;
+    const exists = ctx.db
+      .prepare("SELECT 1 FROM members WHERE id = ? LIMIT 1")
+      .get(memberId);
+    if (exists) {
+      throw new ServiceError(
+        `Member '${memberId}' does not belong to project '${projectId}'`,
+        403,
+        "MEMBER_PROJECT_MISMATCH",
+      );
+    }
+    throw new ServiceError(`Member '${memberId}' not found`, 404, "MEMBER_NOT_FOUND");
+  };
 
   // ==================== Feature Flags & Personal Inbox ====================
 
@@ -180,14 +233,18 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       category?: string;
       includeArchived?: string;
     };
+    if (q.projectId) {
+      assertProjectVisible(ctx, req.authUser!, q.projectId);
+    }
+    const templates = ctx.memberTemplateService.listTemplates({
+      scope: q.scope,
+      projectId: q.projectId,
+      kind: q.kind,
+      category: q.category,
+      includeArchived: q.includeArchived === "true",
+    });
     return {
-      templates: ctx.memberTemplateService.listTemplates({
-        scope: q.scope,
-        projectId: q.projectId,
-        kind: q.kind,
-        category: q.category,
-        includeArchived: q.includeArchived === "true",
-      }),
+      templates: filterVisibleByProject(ctx, req.authUser!, templates, (t) => t.projectId),
     };
   });
 
@@ -195,7 +252,12 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     const { id } = req.params as { id: string };
     const template = ctx.memberTemplateService.getTemplate(id);
     if (!template) {
-      return reply.status(404).send({ error: "Template not found", code: "TEMPLATE_NOT_FOUND" });
+      return reply
+        .status(404)
+        .send({ error: "TEMPLATE_NOT_FOUND", message: "Template not found" });
+    }
+    if (template.projectId) {
+      assertProjectVisible(ctx, req.authUser!, template.projectId);
     }
     return { template };
   });
@@ -248,30 +310,62 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
   });
 
   app.post("/api/member-templates/:id/archive", { preHandler: userGuard }, async (req) => {
-    ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "template_manage");
     const { id } = req.params as { id: string };
+    const existing = ctx.memberTemplateService.getTemplate(id);
+    if (existing?.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+    }
+    ctx.memberOrgAclService.assertOrgPermission(
+      req.authUser!,
+      "template_manage",
+      existing?.projectId ?? undefined,
+    );
     return { template: ctx.memberTemplateService.archiveTemplate(id) };
   });
 
   app.post("/api/member-templates/:id/restore", { preHandler: userGuard }, async (req) => {
-    ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "template_manage");
     const { id } = req.params as { id: string };
+    const existing = ctx.memberTemplateService.getTemplate(id);
+    if (existing?.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+    }
+    ctx.memberOrgAclService.assertOrgPermission(
+      req.authUser!,
+      "template_manage",
+      existing?.projectId ?? undefined,
+    );
     return { template: ctx.memberTemplateService.restoreTemplate(id) };
   });
 
   app.post("/api/member-templates/:id/trust", { preHandler: userGuard }, async (req) => {
-    ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "template_manage");
     const { id } = req.params as { id: string };
+    const existing = ctx.memberTemplateService.getTemplate(id);
+    if (existing?.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+    }
+    ctx.memberOrgAclService.assertOrgPermission(
+      req.authUser!,
+      "template_manage",
+      existing?.projectId ?? undefined,
+    );
     return { template: ctx.memberTemplateService.trustTemplate(id) };
   });
 
   app.get("/api/member-templates/:id/versions", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
+    const existing = ctx.memberTemplateService.getTemplate(id);
+    if (existing?.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+    }
     return { versions: ctx.memberTemplateService.listTemplateVersions(id) };
   });
 
   app.get("/api/member-templates/:id/export", { preHandler: bridgeTemplatesGuard }, async (req) => {
     const { id } = req.params as { id: string };
+    const existing = ctx.memberTemplateService.getTemplate(id);
+    if (existing?.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+    }
     return ctx.memberTemplateService.exportTemplate(id);
   });
 
@@ -324,12 +418,16 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.get("/api/org-templates", { preHandler: userGuard }, async (req) => {
     const q = (req.query ?? {}) as { scope?: string; projectId?: string; includeArchived?: string };
+    if (q.projectId) {
+      assertProjectVisible(ctx, req.authUser!, q.projectId);
+    }
+    const templates = ctx.memberTemplateService.listOrgTemplates({
+      scope: q.scope,
+      projectId: q.projectId,
+      includeArchived: q.includeArchived === "true",
+    });
     return {
-      templates: ctx.memberTemplateService.listOrgTemplates({
-        scope: q.scope,
-        projectId: q.projectId,
-        includeArchived: q.includeArchived === "true",
-      }),
+      templates: filterVisibleByProject(ctx, req.authUser!, templates, (t) => t.projectId),
     };
   });
 
@@ -465,6 +563,9 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       }),
       req.body,
     );
+    if (body.turnModelPrefs !== undefined) {
+      assertOrgModelSelectionAllowed(ctx, body.turnModelPrefs);
+    }
     const res = ctx.memberTemplateService.createBlankProjectMember(projectId, {
       ...body,
       userIdActor: req.authUser!.id,
@@ -506,6 +607,19 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
         }),
         req.body,
       );
+      if (body.botProfileOverrides?.turnModelPrefs !== undefined) {
+        assertOrgModelSelectionAllowed(ctx, body.botProfileOverrides.turnModelPrefs);
+      }
+      if (
+        body.overrides &&
+        typeof body.overrides.turnModelPrefs === "object" &&
+        body.overrides.turnModelPrefs !== null
+      ) {
+        assertOrgModelSelectionAllowed(
+          ctx,
+          body.overrides.turnModelPrefs as Record<string, unknown>,
+        );
+      }
       const member = ctx.memberTemplateService.instantiateMemberFromTemplate(projectId, body);
       return reply.status(201).send({ member });
     },
@@ -1334,37 +1448,6 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     return row?.org_role === "owner";
   };
 
-  const assertOrgModelSelectionAllowed = (
-    appCtx: AppContext,
-    nextPrefs: Record<string, unknown> | undefined,
-    prevPrefs?: Record<string, unknown> | undefined,
-  ): void => {
-    const settings = appCtx.dispatcherService.getSettings();
-    if (settings.dispatchSchemaVersion !== 3 || !nextPrefs) return;
-    const nextProv = typeof nextPrefs.providerId === "string" ? nextPrefs.providerId.trim() : "";
-    const nextModel = typeof nextPrefs.modelId === "string" ? nextPrefs.modelId.trim() : "";
-    if (!nextProv && !nextModel) return;
-    const prevProv = typeof prevPrefs?.providerId === "string" ? prevPrefs.providerId.trim() : "";
-    const prevModel = typeof prevPrefs?.modelId === "string" ? prevPrefs.modelId.trim() : "";
-    if (prevPrefs && nextProv === prevProv && nextModel === prevModel) return;
-    const allowed = nextProv
-      ? isTargetAllowedByPool(settings.modelPool, nextProv, nextModel)
-      : settings.modelPool.entries.some(
-          (e) => e.modelId.toLowerCase() === nextModel.toLowerCase(),
-        );
-    if (!allowed) {
-      const selected = settings.modelPool.entries.map((e) => `${e.providerId}/${e.modelId}`);
-      const targetLabel = nextProv
-        ? `${nextProv}${nextModel ? `/${nextModel}` : ""}`
-        : nextModel;
-      throw new ServiceError(
-        `模型 '${targetLabel}' 不在已选「我的模型」矩阵中。当前已选模型：${selected.join(", ") || "(空)"}`,
-        400,
-        "MODEL_NOT_SELECTED",
-      );
-    }
-  };
-
   app.get(
     "/api/projects/:projectId/members/:memberId/profile",
     { preHandler: bridgePersonaGuard },
@@ -1372,6 +1455,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return ctx.memberProfileService.getProfile(projectId, memberId);
     },
   );
@@ -1383,6 +1467,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_charter", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(UpdateBotProfileInputSchema, req.body ?? {});
       if (body.turnModelPrefs !== undefined) {
         const existingView = ctx.memberProfileService.getProfile(projectId, memberId);
@@ -1408,6 +1493,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return { revisions: ctx.memberProfileService.listRevisions(memberId) };
     },
   );
@@ -1419,6 +1505,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_charter", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(
         z.object({
           targetVersion: z.number().int().positive(),
@@ -1443,6 +1530,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const q = (req.query ?? {}) as {
         scope?: "all" | "project" | "studio_shared";
         state?: "active" | "fresh" | "aging" | "stale" | "needs_review" | "pinned" | "superseded" | "forgotten" | "all";
@@ -1465,6 +1553,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(CreateMemoryFactInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const res = ctx.memoryFreshnessService.writeFact(memberId, projectId, body, {
@@ -1481,22 +1570,29 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as {
+      const { projectId, memberId, factId } = req.params as {
         projectId: string;
         memberId: string;
         factId: string;
       };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(UpdateMemoryFactInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       return {
-        fact: ctx.memoryFreshnessService.updateFact(factId, body, {
-          actorKind: "human",
-          userId: actor.userId,
-          memberId: actor.memberId,
-          isOwner: isProjectOwnerUser(projectId, actor.userId, actor.memberId),
-        }),
+        fact: ctx.memoryFreshnessService.updateFact(
+          factId,
+          body,
+          {
+            actorKind: "human",
+            userId: actor.userId,
+            memberId: actor.memberId,
+            isOwner: isProjectOwnerUser(projectId, actor.userId, actor.memberId),
+          },
+          Date.now(),
+          { projectId, memberId },
+        ),
       };
     },
   );
@@ -1505,16 +1601,26 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId/verify",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      const { projectId, memberId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const actor = actorFromRequest(ctx, req);
       return {
-        fact: ctx.memoryFreshnessService.verifyFact(factId, {
-          actorKind: "human",
-          userId: actor.userId,
-          memberId: actor.memberId,
-        }),
+        fact: ctx.memoryFreshnessService.verifyFact(
+          factId,
+          {
+            actorKind: "human",
+            userId: actor.userId,
+            memberId: actor.memberId,
+          },
+          Date.now(),
+          { projectId, memberId },
+        ),
       };
     },
   );
@@ -1523,17 +1629,28 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId/pin",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      const { projectId, memberId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(z.object({ pinned: z.boolean() }), req.body);
       const actor = actorFromRequest(ctx, req);
       return {
-        fact: ctx.memoryFreshnessService.setFactPinned(factId, body.pinned, {
-          actorKind: "human",
-          userId: actor.userId,
-          memberId: actor.memberId,
-        }),
+        fact: ctx.memoryFreshnessService.setFactPinned(
+          factId,
+          body.pinned,
+          {
+            actorKind: "human",
+            userId: actor.userId,
+            memberId: actor.memberId,
+          },
+          Date.now(),
+          { projectId, memberId },
+        ),
       };
     },
   );
@@ -1542,9 +1659,14 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId/forget",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      const { projectId, memberId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(z.object({ reason: z.string().max(300).optional() }), req.body ?? {});
       const actor = actorFromRequest(ctx, req);
       return {
@@ -1552,6 +1674,8 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
           factId,
           { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
           body.reason ?? "",
+          Date.now(),
+          { projectId, memberId },
         ),
       };
     },
@@ -1561,16 +1685,26 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId/restore",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      const { projectId, memberId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const actor = actorFromRequest(ctx, req);
       return {
-        fact: ctx.memoryFreshnessService.restoreFact(factId, {
-          actorKind: "human",
-          userId: actor.userId,
-          memberId: actor.memberId,
-        }),
+        fact: ctx.memoryFreshnessService.restoreFact(
+          factId,
+          {
+            actorKind: "human",
+            userId: actor.userId,
+            memberId: actor.memberId,
+          },
+          Date.now(),
+          { projectId, memberId },
+        ),
       };
     },
   );
@@ -1579,9 +1713,14 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/facts/:factId/flag-review",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, factId } = req.params as { projectId: string; factId: string };
+      const { projectId, memberId, factId } = req.params as {
+        projectId: string;
+        memberId: string;
+        factId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(
         z.object({ reason: z.string().trim().min(1).max(300) }),
         req.body,
@@ -1592,6 +1731,8 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
           factId,
           body.reason,
           { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
+          Date.now(),
+          { projectId, memberId },
         ),
       };
     },
@@ -1604,6 +1745,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return { topics: ctx.memoryFreshnessService.listTopics(memberId, projectId) };
     },
   );
@@ -1615,6 +1757,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(CreateMemoryTopicInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const topic = ctx.memoryFreshnessService.upsertTopic(memberId, projectId, body, {
@@ -1630,17 +1773,28 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/topics/:topicId",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, topicId } = req.params as { projectId: string; topicId: string };
+      const { projectId, memberId, topicId } = req.params as {
+        projectId: string;
+        memberId: string;
+        topicId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(UpdateMemoryTopicInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       return {
-        topic: ctx.memoryFreshnessService.updateTopic(topicId, body, Date.now(), {
-          actorKind: "human",
-          userId: actor.userId,
-          memberId: actor.memberId,
-        }),
+        topic: ctx.memoryFreshnessService.updateTopic(
+          topicId,
+          body,
+          Date.now(),
+          {
+            actorKind: "human",
+            userId: actor.userId,
+            memberId: actor.memberId,
+          },
+          { projectId, memberId },
+        ),
       };
     },
   );
@@ -1652,6 +1806,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const q = (req.query ?? {}) as { monthKey?: string };
       return { entries: ctx.memoryFreshnessService.listJournal(memberId, projectId, q.monthKey) };
     },
@@ -1664,6 +1819,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return { entries: ctx.memoryFreshnessService.listAudit(memberId, projectId) };
     },
   );
@@ -1675,6 +1831,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const q = (req.query ?? {}) as { q?: string };
       return ctx.memoryFreshnessService.searchMemory(memberId, projectId, q.q ?? "");
     },
@@ -1687,6 +1844,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return ctx.memoryFreshnessService.runFreshnessSweep({ memberId, projectId });
     },
   );
@@ -1698,6 +1856,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const actor = actorFromRequest(ctx, req);
       return ctx.memoryFreshnessService.runCompaction(memberId, projectId, {
         actor: { actorKind: "human", userId: actor.userId, memberId: actor.memberId },
@@ -1712,6 +1871,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const q = (req.query ?? {}) as { status?: "pending" | "approved" | "rejected" };
       return {
         proposals: ctx.memoryFreshnessService.listCompactionProposals(
@@ -1727,15 +1887,22 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
     "/api/projects/:projectId/members/:memberId/memory/proposals/:proposalId/decide",
     { preHandler: userGuard },
     async (req) => {
-      const { projectId, proposalId } = req.params as { projectId: string; proposalId: string };
+      const { projectId, memberId, proposalId } = req.params as {
+        projectId: string;
+        memberId: string;
+        proposalId: string;
+      };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_review", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(z.object({ decision: z.enum(["approved", "rejected"]) }), req.body);
       return {
         proposal: ctx.memoryFreshnessService.decideCompactionProposal(
           proposalId,
           body.decision,
           req.authUser!.id,
+          Date.now(),
+          { projectId, memberId },
         ),
       };
     },
@@ -1748,6 +1915,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const actor = actorFromRequest(ctx, req);
       return ctx.memoryFreshnessService.exportMemoryBundle(memberId, projectId, {
         actorKind: "human",
@@ -1764,8 +1932,10 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
+      const body = validateInput(MemberMemoryExportBundleSchema, req.body, "INVALID_MEMORY_BUNDLE");
       const actor = actorFromRequest(ctx, req);
-      return ctx.memoryFreshnessService.importMemoryBundle(memberId, projectId, req.body, {
+      return ctx.memoryFreshnessService.importMemoryBundle(memberId, projectId, body, {
         actorKind: "human",
         userId: actor.userId,
         memberId: actor.memberId,
@@ -1781,6 +1951,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "memory_admin", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       return ctx.memoryFreshnessService.syncWorkspaceMirror(memberId, projectId);
     },
   );
@@ -2024,6 +2195,7 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      assertMemberBelongsToProject(projectId, memberId);
       const body = validateInput(
         z.object({ paused: z.boolean(), reason: z.string().max(240).nullable().optional() }),
         req.body ?? {},
@@ -2386,6 +2558,14 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
       assertUserPermission(ctx, req.authUser!, "governance_manage");
     }
     const body = validateInput(UpdateExternalChannelBindingInputSchema, req.body ?? {});
+    if (body.projectId !== undefined && body.projectId !== existing.projectId) {
+      if (body.projectId) {
+        assertProjectVisible(ctx, req.authUser!, body.projectId);
+        ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", body.projectId);
+      } else {
+        assertUserPermission(ctx, req.authUser!, "governance_manage");
+      }
+    }
     return { binding: ctx.orgExternalChannelService.updateBinding(bindingId, body) };
   });
 
@@ -2488,7 +2668,16 @@ export async function registerOrgRoutes(app: FastifyInstance, ctx: AppContext): 
 
   app.delete("/api/org/bridge/tokens/:tokenId", { preHandler: userGuard }, async (req) => {
     const { tokenId } = req.params as { tokenId: string };
-    assertUserPermission(ctx, req.authUser!, "project_manage");
+    const existing = ctx.orgBridgeService.listTokens(null).find((t) => t.id === tokenId);
+    if (!existing) {
+      throw new ServiceError(`Bridge token '${tokenId}' not found`, 404, "BRIDGE_TOKEN_NOT_FOUND");
+    }
+    if (existing.projectId) {
+      assertProjectVisible(ctx, req.authUser!, existing.projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", existing.projectId);
+    } else {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
+    }
     ctx.orgBridgeService.revokeToken(tokenId);
     return { ok: true };
   });

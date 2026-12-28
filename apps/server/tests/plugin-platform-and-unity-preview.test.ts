@@ -398,7 +398,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
     // 3. No trailing slash redirects cleanly so relative Build/ URLs resolve
     const redirectRes = await fetch(
       `${httpBase}/sandbox/projects/${project.id}/plugins/unity-preview`,
-      { redirect: "manual" },
+      { redirect: "manual", headers: { Cookie: cookie } },
     );
     expect(redirectRes.status).toBe(302);
     expect(redirectRes.headers.get("location")).toBe(
@@ -425,6 +425,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
     // 5. Compressed .wasm.br and .framework.js.gz headers
     const wasmBrRes = await fetch(
       `${httpBase}/sandbox/projects/${project.id}/plugins/unity-preview/Build/Demo.wasm.br`,
+      { headers: { Cookie: cookie } },
     );
     expect(wasmBrRes.status).toBe(200);
     expect(wasmBrRes.headers.get("content-type")).toBe("application/wasm");
@@ -433,6 +434,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
 
     const fwGzRes = await fetch(
       `${httpBase}/sandbox/projects/${project.id}/plugins/unity-preview/Build/Demo.framework.js.gz`,
+      { headers: { Cookie: cookie } },
     );
     expect(fwGzRes.status).toBe(200);
     expect(fwGzRes.headers.get("content-type")).toContain(
@@ -474,6 +476,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
 
     const gatedRes = await fetch(
       `${httpBase}/sandbox/projects/${project.id}/plugins/unity-preview/`,
+      { headers: { Cookie: cookie } },
     );
     expect(gatedRes.status).toBe(403);
     const gatedBody = (await gatedRes.json()) as { error?: string };
@@ -493,6 +496,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
 
     const restoredRes = await fetch(
       `${httpBase}/sandbox/projects/${project.id}/plugins/unity-preview/`,
+      { headers: { Cookie: cookie } },
     );
     expect(restoredRes.status).toBe(200);
     await restoredRes.text();
@@ -533,6 +537,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
     // Fetch & actually execute the served WASM binary!
     const wasmRes = await fetch(
       `${httpBase}/sandbox/projects/${unityProj.id}/plugins/unity-preview/Build/GameStudioSample.wasm`,
+      { headers: { Cookie: cookie } },
     );
     expect(wasmRes.status).toBe(200);
     expect(wasmRes.headers.get("content-type")).toBe("application/wasm");
@@ -552,6 +557,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
     // Verify loader & framework scripts are served cleanly
     const loaderRes = await fetch(
       `${httpBase}/sandbox/projects/${unityProj.id}/plugins/unity-preview/Build/GameStudioSample.loader.js`,
+      { headers: { Cookie: cookie } },
     );
     expect(loaderRes.status).toBe(200);
     expect(await loaderRes.text()).toContain("createUnityInstance");
@@ -609,6 +615,7 @@ describe("Plugin Platform, Settings Store & Built-in Unity Game Preview (TDD)", 
 
     const customHtmlRes = await fetch(
       `${httpBase}/sandbox/projects/${godotProj.id}/plugins/custom.godot-preview/preview/`,
+      { headers: { Cookie: cookie } },
     );
     expect(customHtmlRes.status).toBe(200);
     expect(await customHtmlRes.text()).toContain("Godot Web Export Ready");

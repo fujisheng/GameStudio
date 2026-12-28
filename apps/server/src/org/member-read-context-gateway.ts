@@ -9,6 +9,7 @@ import {
   type ReadScopeTier,
 } from "@gamestudio/protocol";
 import { ServiceError, parseJson } from "../services/json-helpers.js";
+import type { ArtifactService } from "../services/artifact-service.js";
 import type { ProjectService } from "../services/project-service.js";
 import { resolveProjectWorkspaceRoot } from "../services/project-knowledge-service.js";
 import { readPinnedLedgersForPrompt } from "../services/project-ledger-service.js";
@@ -108,6 +109,7 @@ export class MemberReadContextGateway {
     private readonly orgGraphService: OrgGraphService,
     private readonly taskReportService: TaskReportService,
     private readonly orgSettingsService: OrgSettingsService,
+    private readonly artifactService?: ArtifactService,
   ) {}
 
   getEffectiveReadScope(
@@ -146,8 +148,8 @@ export class MemberReadContextGateway {
 
     let maxTier: ReadScopeTier = row?.max_read_scope ?? "R2";
     const limits = this.orgGraphService.getEffectiveProjectLimits(projectId);
-    // R2 requires explicit profile tier === 'R2' AND either project allowR2CodeSummary or studio default
-    if (desiredTier === "R2" && !limits.allowR2CodeSummary && maxTier !== "R2") {
+    // R2 requires explicit project allowR2CodeSummary when clamping R2 ceilings
+    if (!limits.allowR2CodeSummary && maxTier === "R2") {
       maxTier = "R1";
     }
     const clampedRank = Math.min(TIER_RANK[desiredTier], TIER_RANK[maxTier]);
@@ -357,7 +359,7 @@ export class MemberReadContextGateway {
     this.assertTier(projectId, memberId, "R1");
     const row = this.db
       .prepare(
-        `SELECT id, project_id, task_id, kind, title, path, mime_type, size_bytes, created_at
+        `SELECT id, project_id, task_id, kind, name, storage_rel_path, mime_type, size_bytes, created_at
          FROM artifacts
          WHERE id = ? AND project_id = ?
          LIMIT 1`,
@@ -368,8 +370,8 @@ export class MemberReadContextGateway {
           project_id: string;
           task_id: string | null;
           kind: string;
-          title: string;
-          path: string;
+          name: string;
+          storage_rel_path: string;
           mime_type: string;
           size_bytes: number;
           created_at: number;
@@ -380,22 +382,54 @@ export class MemberReadContextGateway {
     }
     let preview: string | null = null;
     let truncated = false;
-    if (
-      row.path &&
-      fs.existsSync(row.path) &&
-      (row.mime_type.startsWith("text/") ||
-        row.mime_type.includes("json") ||
-        row.mime_type.includes("markdown"))
-    ) {
-      const raw = fs.readFileSync(row.path, "utf8");
-      const res = truncateUtf8(redactSecrets(raw), MAX_READ_BYTES);
-      preview = res.content;
-      truncated = res.truncated;
+    const isTextPreviewable =
+      row.mime_type.startsWith("text/") ||
+      row.mime_type.includes("json") ||
+      row.mime_type.includes("markdown");
+    if (isTextPreviewable && row.storage_rel_path) {
+      let safeAbsPath: string | null = null;
+      if (this.artifactService) {
+        try {
+          safeAbsPath = this.artifactService.getArtifactFile(artifactId).absPath;
+        } catch {
+          safeAbsPath = null;
+        }
+      } else {
+        const { rootDir } = this.resolveProjectRoot(projectId);
+        if (rootDir && fs.existsSync(rootDir)) {
+          const artifactsBase = path.join(rootDir, ".gamestudio", "artifacts");
+          if (fs.existsSync(artifactsBase)) {
+            const realBase = fs.realpathSync(artifactsBase);
+            const candidate = path.resolve(realBase, row.storage_rel_path);
+            const relCheck = path.relative(realBase, candidate);
+            if (
+              relCheck !== "" &&
+              !relCheck.startsWith("..") &&
+              !path.isAbsolute(relCheck) &&
+              fs.existsSync(candidate)
+            ) {
+              const realTarget = fs.realpathSync(candidate);
+              const realRel = path.relative(realBase, realTarget);
+              if (realRel !== "" && !realRel.startsWith("..") && !path.isAbsolute(realRel)) {
+                safeAbsPath = realTarget;
+              }
+            }
+          }
+        }
+      }
+      if (safeAbsPath && fs.existsSync(safeAbsPath)) {
+        const raw = fs.readFileSync(safeAbsPath, "utf8");
+        const res = truncateUtf8(redactSecrets(raw), MAX_READ_BYTES);
+        preview = res.content;
+        truncated = res.truncated;
+      }
     }
     return {
       id: row.id,
       kind: row.kind,
-      title: row.title,
+      title: row.name,
+      name: row.name,
+      storageRelPath: row.storage_rel_path,
       mimeType: row.mime_type,
       sizeBytes: row.size_bytes,
       createdAt: row.created_at,

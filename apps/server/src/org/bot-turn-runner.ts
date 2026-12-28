@@ -437,6 +437,82 @@ export class BotTurnRunner {
     this.options.onMemberUpdated?.(projectId, memberId);
   }
 
+  /**
+   * Cold-start recovery: marks bot_turns left in 'running' as failed (releasing stuck
+   * unread+wake_requested deliveries) and re-enqueues orphan 'queued' turns that lack
+   * a pending/running scheduling_effects row.
+   */
+  recoverInterruptedBotTurns(nowMs = Date.now()): {
+    recoveredTurnIds: string[];
+    requeuedTurnIds: string[];
+  } {
+    const recoveredTurnIds: string[] = [];
+    const requeuedTurnIds: string[] = [];
+
+    this.db.transaction(() => {
+      const runningRows = this.db
+        .prepare(
+          `SELECT id, trigger_delivery_id
+           FROM bot_turns
+           WHERE status = 'running'`,
+        )
+        .all() as Array<{ id: string; trigger_delivery_id: string | null }>;
+
+      if (runningRows.length > 0) {
+        const failTurnStmt = this.db.prepare(
+          `UPDATE bot_turns
+           SET status = 'failed',
+               outcome = 'failed',
+               error_message = 'Interrupted by server restart',
+               duration_ms = CASE WHEN started_at IS NOT NULL THEN MAX(0, ? - started_at) ELSE 0 END,
+               ended_at = ?,
+               updated_at = ?
+           WHERE id = ? AND status = 'running'`,
+        );
+        const holdDeliveryStmt = this.db.prepare(
+          `UPDATE org_deliveries
+           SET status = 'held', held_reason = 'interrupted_by_restart', wake_requested = 0, updated_at = ?
+           WHERE id = ? AND status = 'unread'`,
+        );
+        for (const row of runningRows) {
+          const res = failTurnStmt.run(nowMs, nowMs, nowMs, row.id);
+          if (res.changes > 0) {
+            recoveredTurnIds.push(row.id);
+            if (row.trigger_delivery_id) {
+              holdDeliveryStmt.run(nowMs, row.trigger_delivery_id);
+            }
+          }
+        }
+      }
+
+      const orphanQueuedRows = this.db
+        .prepare(
+          `SELECT bt.id, bt.project_id, bt.member_id
+           FROM bot_turns bt
+           WHERE bt.status = 'queued'
+             AND NOT EXISTS (
+               SELECT 1 FROM scheduling_effects se
+               WHERE se.effect_key = 'bot_turn:' || bt.id
+             )`,
+        )
+        .all() as Array<{ id: string; project_id: string; member_id: string }>;
+
+      for (const row of orphanQueuedRows) {
+        this.options.enqueueBotTurnEffect(row.id, row.project_id, row.member_id);
+        requeuedTurnIds.push(row.id);
+      }
+    })();
+
+    for (const turnId of recoveredTurnIds) {
+      const row = this.getTurnRow(turnId);
+      if (row) {
+        this.options.onTurnUpdated?.(mapBotTurnRow(row));
+      }
+    }
+
+    return { recoveredTurnIds, requeuedTurnIds };
+  }
+
   scheduleBotTurn(input: ScheduleBotTurnInput): {
     turn: BotTurn;
     deduplicated: boolean;
@@ -483,73 +559,79 @@ export class BotTurnRunner {
     const status: BotTurn["status"] = check.allowed ? "queued" : "held";
     const outcome: BotTurnOutcome = check.allowed ? "pending" : "held";
 
-    this.db
-      .prepare(
-        `INSERT INTO bot_turns (
-           id, project_id, member_id, trigger_kind, trigger_message_id, trigger_delivery_id,
-           trigger_item_id, trigger_ticket_id, thread_id, on_behalf_of_member_id, on_behalf_of_user_id,
-           idempotency_key, hop_count, status, outcome, held_reason,
-           provider_id, model_id, model_effort, driver_name, read_scope_tier,
-           input_snapshot_json, context_refs_json, actions_json, output_text,
-           created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
-      )
-      .run(
-        turnId,
-        input.projectId,
-        input.memberId,
-        input.triggerKind,
-        input.triggerMessageId ?? null,
-        input.triggerDeliveryId ?? null,
-        input.triggerItemId ?? null,
-        input.triggerTicketId ?? null,
-        input.threadId ?? null,
-        input.onBehalfOfMemberId ?? null,
-        input.onBehalfOfUserId ?? null,
-        input.idempotencyKey ?? null,
-        hopCount,
-        status,
-        outcome,
-        check.heldReason,
-        typeof modelPrefs.providerId === "string" ? modelPrefs.providerId : null,
-        typeof modelPrefs.modelId === "string" ? modelPrefs.modelId : null,
-        typeof modelPrefs.modelEffort === "string" ? modelPrefs.modelEffort : null,
-        this.botDriver.driverName,
-        readScope.tier,
-        stringifyJson({
-          manualPrompt: input.manualPrompt ?? null,
-          guardrailDetail: check.detail ?? null,
-        }),
-        now,
-        now,
-      );
-
-    if (input.triggerDeliveryId && !check.allowed) {
+    this.db.transaction(() => {
       this.db
         .prepare(
-          `UPDATE org_deliveries
-           SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
-           WHERE id = ?`,
+          `INSERT INTO bot_turns (
+             id, project_id, member_id, trigger_kind, trigger_message_id, trigger_delivery_id,
+             trigger_item_id, trigger_ticket_id, thread_id, on_behalf_of_member_id, on_behalf_of_user_id,
+             idempotency_key, hop_count, status, outcome, held_reason,
+             provider_id, model_id, model_effort, driver_name, read_scope_tier,
+             input_snapshot_json, context_refs_json, actions_json, output_text,
+             created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
         )
-        .run(check.heldReason, now, input.triggerDeliveryId);
-    }
+        .run(
+          turnId,
+          input.projectId,
+          input.memberId,
+          input.triggerKind,
+          input.triggerMessageId ?? null,
+          input.triggerDeliveryId ?? null,
+          input.triggerItemId ?? null,
+          input.triggerTicketId ?? null,
+          input.threadId ?? null,
+          input.onBehalfOfMemberId ?? null,
+          input.onBehalfOfUserId ?? null,
+          input.idempotencyKey ?? null,
+          hopCount,
+          status,
+          outcome,
+          check.heldReason,
+          typeof modelPrefs.providerId === "string" ? modelPrefs.providerId : null,
+          typeof modelPrefs.modelId === "string" ? modelPrefs.modelId : null,
+          typeof modelPrefs.modelEffort === "string" ? modelPrefs.modelEffort : null,
+          this.botDriver.driverName,
+          readScope.tier,
+          stringifyJson({
+            manualPrompt: input.manualPrompt ?? null,
+            guardrailDetail: check.detail ?? null,
+          }),
+          now,
+          now,
+        );
+
+      if (!check.allowed) {
+        if (input.triggerDeliveryId) {
+          this.db
+            .prepare(
+              `UPDATE org_deliveries
+               SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(check.heldReason, now, input.triggerDeliveryId);
+        }
+        this.orgGuardrailService.recordEvent({
+          projectId: input.projectId,
+          memberId: input.memberId,
+          turnId,
+          threadId: input.threadId ?? null,
+          messageId: input.triggerMessageId ?? null,
+          workItemId: input.triggerItemId ?? null,
+          guardrailCode: check.heldReason ?? "guardrail_held",
+          severity: check.shouldEscalate ? "critical" : "warning",
+          summary: `Bot 回合已拦截 (${check.heldReason})`,
+          detail: check.detail ?? {},
+        });
+      } else {
+        this.options.enqueueBotTurnEffect(turnId, input.projectId, input.memberId);
+      }
+    })();
 
     const turn = mapBotTurnRow(this.getTurnRow(turnId)!);
     this.options.onTurnUpdated?.(turn);
 
     if (!check.allowed) {
-      this.orgGuardrailService.recordEvent({
-        projectId: input.projectId,
-        memberId: input.memberId,
-        turnId,
-        threadId: input.threadId ?? null,
-        messageId: input.triggerMessageId ?? null,
-        workItemId: input.triggerItemId ?? null,
-        guardrailCode: check.heldReason ?? "guardrail_held",
-        severity: check.shouldEscalate ? "critical" : "warning",
-        summary: `Bot 回合已拦截 (${check.heldReason})`,
-        detail: check.detail ?? {},
-      });
       if (check.shouldEscalate) {
         this.escalateGuardrailToHuman(
           input.projectId,
@@ -563,7 +645,6 @@ export class BotTurnRunner {
       return { turn, deduplicated: false, held: true };
     }
 
-    this.options.enqueueBotTurnEffect(turnId, input.projectId, input.memberId);
     return { turn, deduplicated: false, held: false };
   }
 
@@ -701,42 +782,44 @@ export class BotTurnRunner {
         : null;
       if (resolvedModel && !resolvedModel.ok) {
         const endedAt = Date.now();
-        this.db
-          .prepare(
-            `UPDATE bot_turns
-             SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
-                 duration_ms = ?, ended_at = ?, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(
-            resolvedModel.heldReason,
-            resolvedModel.detail,
-            Math.max(0, endedAt - startedAt),
-            endedAt,
-            endedAt,
-            turnId,
-          );
-        if (initial.trigger_delivery_id) {
+        this.db.transaction(() => {
           this.db
             .prepare(
-              `UPDATE org_deliveries
-               SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
+              `UPDATE bot_turns
+               SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
+                   duration_ms = ?, ended_at = ?, updated_at = ?
                WHERE id = ?`,
             )
-            .run(resolvedModel.heldReason, endedAt, initial.trigger_delivery_id);
-        }
-        this.orgGuardrailService.recordEvent({
-          projectId: initial.project_id,
-          memberId: initial.member_id,
-          turnId,
-          threadId: initial.thread_id,
-          messageId: initial.trigger_message_id,
-          workItemId: initial.trigger_item_id,
-          guardrailCode: resolvedModel.heldReason,
-          severity: "warning",
-          summary: `Bot 回合已挂起 (${resolvedModel.heldReason})`,
-          detail: { detail: resolvedModel.detail },
-        });
+            .run(
+              resolvedModel.heldReason,
+              resolvedModel.detail,
+              Math.max(0, endedAt - startedAt),
+              endedAt,
+              endedAt,
+              turnId,
+            );
+          if (initial.trigger_delivery_id) {
+            this.db
+              .prepare(
+                `UPDATE org_deliveries
+                 SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(resolvedModel.heldReason, endedAt, initial.trigger_delivery_id);
+          }
+          this.orgGuardrailService.recordEvent({
+            projectId: initial.project_id,
+            memberId: initial.member_id,
+            turnId,
+            threadId: initial.thread_id,
+            messageId: initial.trigger_message_id,
+            workItemId: initial.trigger_item_id,
+            guardrailCode: resolvedModel.heldReason,
+            severity: "warning",
+            summary: `Bot 回合已挂起 (${resolvedModel.heldReason})`,
+            detail: { detail: resolvedModel.detail },
+          });
+        })();
         const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
         this.options.onTurnUpdated?.(heldTurn);
         return heldTurn;
@@ -780,51 +863,54 @@ export class BotTurnRunner {
       const totTok = Math.max(0, Math.floor(result.totalTokens ?? inTok + outTok));
       const costUsd = Math.max(0, Number((result.estimatedCostUsd ?? 0).toFixed(6)));
 
-      this.db
-        .prepare(
-          `UPDATE bot_turns
-           SET status = ?, outcome = ?, provider_id = ?, model_id = ?, driver_name = ?,
-               read_scope_tier = ?, input_snapshot_json = ?, context_refs_json = ?,
-               actions_json = ?, output_text = ?, input_tokens = ?, output_tokens = ?,
-               total_tokens = ?, estimated_cost_usd = ?, tool_call_count = ?,
-               duration_ms = ?, ended_at = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          status,
-          outcome,
-          result.providerId ?? effectiveProviderId,
-          result.modelId ?? effectiveModelId,
-          result.driverName,
-          assembled.readScopeTier,
-          stringifyJson(assembled.inputSnapshot),
-          stringifyJson(contextRefs),
-          stringifyJson(actions),
-          outputText,
-          inTok,
-          outTok,
-          totTok,
-          costUsd,
-          actions.length,
-          Math.max(0, endedAt - startedAt),
-          endedAt,
-          endedAt,
-          turnId,
-        );
-
-      if (initial.trigger_delivery_id) {
+      let streakRes = { streak: 0, autoPaused: false };
+      this.db.transaction(() => {
         this.db
           .prepare(
-            `UPDATE org_deliveries SET status = 'acted', acted_at = ?, updated_at = ? WHERE id = ?`,
+            `UPDATE bot_turns
+             SET status = ?, outcome = ?, provider_id = ?, model_id = ?, driver_name = ?,
+                 read_scope_tier = ?, input_snapshot_json = ?, context_refs_json = ?,
+                 actions_json = ?, output_text = ?, input_tokens = ?, output_tokens = ?,
+                 total_tokens = ?, estimated_cost_usd = ?, tool_call_count = ?,
+                 duration_ms = ?, ended_at = ?, updated_at = ?
+             WHERE id = ?`,
           )
-          .run(endedAt, endedAt, initial.trigger_delivery_id);
-      }
+          .run(
+            status,
+            outcome,
+            result.providerId ?? effectiveProviderId,
+            result.modelId ?? effectiveModelId,
+            result.driverName,
+            assembled.readScopeTier,
+            stringifyJson(assembled.inputSnapshot),
+            stringifyJson(contextRefs),
+            stringifyJson(actions),
+            outputText,
+            inTok,
+            outTok,
+            totTok,
+            costUsd,
+            actions.length,
+            Math.max(0, endedAt - startedAt),
+            endedAt,
+            endedAt,
+            turnId,
+          );
 
-      const streakRes = this.orgGuardrailService.recordTurnCompletionAndCheckEmptyStreak(
-        initial.project_id,
-        initial.member_id,
-        outcome,
-      );
+        if (initial.trigger_delivery_id) {
+          this.db
+            .prepare(
+              `UPDATE org_deliveries SET status = 'acted', acted_at = ?, updated_at = ? WHERE id = ?`,
+            )
+            .run(endedAt, endedAt, initial.trigger_delivery_id);
+        }
+
+        streakRes = this.orgGuardrailService.recordTurnCompletionAndCheckEmptyStreak(
+          initial.project_id,
+          initial.member_id,
+          outcome,
+        );
+      })();
       if (streakRes.autoPaused) {
         this.escalateGuardrailToHuman(
           initial.project_id,
@@ -843,22 +929,33 @@ export class BotTurnRunner {
     } catch (err) {
       const endedAt = Date.now();
       const message = err instanceof Error ? err.message : String(err);
-      this.db
-        .prepare(
-          `UPDATE bot_turns
-           SET status = 'failed', outcome = 'failed', error_message = ?,
-               actions_json = ?, tool_call_count = ?, duration_ms = ?, ended_at = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          message.slice(0, 1000),
-          stringifyJson(actions),
-          actions.length,
-          Math.max(0, endedAt - startedAt),
-          endedAt,
-          endedAt,
-          turnId,
-        );
+      this.db.transaction(() => {
+        this.db
+          .prepare(
+            `UPDATE bot_turns
+             SET status = 'failed', outcome = 'failed', error_message = ?,
+                 actions_json = ?, tool_call_count = ?, duration_ms = ?, ended_at = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            message.slice(0, 1000),
+            stringifyJson(actions),
+            actions.length,
+            Math.max(0, endedAt - startedAt),
+            endedAt,
+            endedAt,
+            turnId,
+          );
+        if (initial.trigger_delivery_id) {
+          this.db
+            .prepare(
+              `UPDATE org_deliveries
+               SET status = 'held', held_reason = 'bot_turn_failed', wake_requested = 0, updated_at = ?
+               WHERE id = ? AND status = 'unread'`,
+            )
+            .run(endedAt, initial.trigger_delivery_id);
+        }
+      })();
       const failedTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
       this.options.onTurnUpdated?.(failedTurn);
       return failedTurn;

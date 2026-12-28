@@ -1,5 +1,6 @@
 import path from "node:path";
 import { WebSocket } from "ws";
+import { z } from "zod";
 import {
   BUILTIN_BROWSER_API_PREFIX,
   BUILTIN_BROWSER_PLUGIN_ID,
@@ -25,7 +26,10 @@ import {
   assertUserPermission,
   requireUserSession,
   validateInput,
+  type AppContext,
 } from "../../http/middleware.js";
+import type { AuthUser } from "../../auth/auth-service.js";
+import { AuthError } from "../../auth/tokens.js";
 import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import type { ServerConfig } from "../../config.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
@@ -37,6 +41,36 @@ import {
 import { resolveBrowserCliBinDir } from "./cli-wrapper.js";
 import { migrateLegacyBrowserPluginDataDir } from "./data-migration.js";
 import { loadBuiltinBrowserManifest } from "./manifest.js";
+import { validateCustomMirrorUrl } from "./runtime-manager.js";
+
+const BrowserSpaceOptionalBodySchema = z.object({
+  spaceId: z.string().trim().min(1).optional(),
+});
+
+const BrowserTabTargetBodySchema = z.object({
+  tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
+});
+
+const BrowserScreenshotBodySchema = z.object({
+  tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
+  fullPage: z.boolean().optional(),
+});
+
+function assertBrowserInteractivePermission(appCtx: AppContext, user: AuthUser): void {
+  if (
+    appCtx.authService.hasPermission(user, "capability_manage") ||
+    appCtx.authService.hasPermission(user, "task_manage")
+  ) {
+    return;
+  }
+  throw new AuthError(
+    "Interactive browser operations require editor or admin permission",
+    403,
+    "FORBIDDEN",
+  );
+}
 
 const BROWSER_AGENT_CLI_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
@@ -92,7 +126,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/electron-bridge/register`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const body = validateInput(
             BuiltinBrowserElectronBridgeRegisterBodySchema,
             req.body ?? {},
@@ -106,7 +140,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/electron-bridge/unregister`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const body = validateInput(
             BuiltinBrowserElectronBridgeUnregisterBodySchema,
             req.body ?? {},
@@ -117,27 +151,30 @@ export function createBuiltinBrowserServerPlugin(deps: {
       );
 
       app.post(`${base}/runtime/provision`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserProvisionBodySchema,
           req.body ?? {},
           "INVALID_BROWSER_PROVISION_INPUT",
         );
+        if (body.mirror === "custom" || body.customMirrorUrl !== undefined) {
+          validateCustomMirrorUrl(body.customMirrorUrl ?? "");
+        }
         return service.provisionRuntime(body);
       });
 
       app.delete(`${base}/runtime`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         return service.removeRuntime();
       });
 
       app.post(`${base}/profile/reset`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         return service.resetProfile();
       });
 
       app.post(`${base}/login-window/open`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserLoginWindowBodySchema,
           req.body ?? {},
@@ -147,12 +184,12 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/login-window/close`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         return service.returnToHeadless();
       });
 
       app.post(`${base}/storage/export`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserStorageExportBodySchema,
           req.body ?? {},
@@ -162,7 +199,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/storage/import`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const rawBody = req.body as Record<string, unknown> | undefined;
         const normalizedBody =
           rawBody && typeof rawBody === "object" && "storageState" in rawBody
@@ -177,7 +214,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/launch`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserLaunchBodySchema,
           req.body ?? {},
@@ -187,7 +224,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         service.assertPluginActive();
         return service.stop();
       });
@@ -203,7 +240,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/spaces`, { preHandler: userGuard }, async (req, reply) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserSpaceCreateBodySchema,
           req.body ?? {},
@@ -222,7 +259,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/watch`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.watchSpace(spaceId);
         },
@@ -232,7 +269,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/handoff`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           const body = validateInput(
             BuiltinBrowserSpaceHandoffBodySchema,
@@ -247,7 +284,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/takeover`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.takeOverSpace(spaceId);
         },
@@ -257,7 +294,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/handback`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.handBackSpace(spaceId);
         },
@@ -267,14 +304,14 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/finish`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.finishAgentSpace(spaceId);
         },
       );
 
       app.post(`${base}/run-steps`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserRunStepsBodySchema,
           req.body ?? {},
@@ -284,7 +321,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/tabs`, { preHandler: userGuard }, async (req, reply) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserCreateTabBodySchema,
           req.body ?? {},
@@ -297,9 +334,13 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/tabs/:tabId/activate`,
         { preHandler: userGuard },
         async (req) => {
-          assertUserPermission(host.appCtx, req.authUser!, "view");
+          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
           const { tabId } = req.params as { tabId: string };
-          const body = (req.body ?? {}) as { spaceId?: string };
+          const body = validateInput(
+            BrowserSpaceOptionalBodySchema,
+            req.body ?? {},
+            "INVALID_BROWSER_TAB_INPUT",
+          );
           return service.activateTab(tabId, {
             actor: "user",
             spaceId: body.spaceId,
@@ -308,13 +349,13 @@ export function createBuiltinBrowserServerPlugin(deps: {
       );
 
       app.delete(`${base}/tabs/:tabId`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const { tabId } = req.params as { tabId: string };
         return service.closeTab(tabId, { actor: "user" });
       });
 
       app.post(`${base}/navigate`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserNavigateBodySchema,
           req.body ?? {},
@@ -324,25 +365,37 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/reload`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        const body = validateInput(
+          BrowserTabTargetBodySchema,
+          req.body ?? {},
+          "INVALID_BROWSER_TAB_INPUT",
+        );
         return service.reload(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/back`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        const body = validateInput(
+          BrowserTabTargetBodySchema,
+          req.body ?? {},
+          "INVALID_BROWSER_TAB_INPUT",
+        );
         return service.goBack(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/forward`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        const body = validateInput(
+          BrowserTabTargetBodySchema,
+          req.body ?? {},
+          "INVALID_BROWSER_TAB_INPUT",
+        );
         return service.goForward(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/viewport`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserViewportBodySchema,
           req.body ?? {},
@@ -352,18 +405,22 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/snapshot`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        const body = validateInput(
+          BrowserTabTargetBodySchema,
+          req.body ?? {},
+          "INVALID_BROWSER_TAB_INPUT",
+        );
         return service.captureSnapshot(body.tabId, { spaceId: body.spaceId });
       });
 
       app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as {
-          tabId?: string;
-          spaceId?: string;
-          fullPage?: boolean;
-        };
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        const body = validateInput(
+          BrowserScreenshotBodySchema,
+          req.body ?? {},
+          "INVALID_BROWSER_SCREENSHOT_INPUT",
+        );
         return service.captureScreenshot({
           tabId: body.tabId,
           spaceId: body.spaceId,
@@ -372,7 +429,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/interact`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserInteractBodySchema,
           req.body ?? {},
@@ -382,7 +439,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/eval`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserEvaluateBodySchema,
           req.body ?? {},
@@ -392,7 +449,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/cdp`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
         const body = validateInput(
           BuiltinBrowserCdpBodySchema,
           req.body ?? {},
@@ -405,9 +462,13 @@ export function createBuiltinBrowserServerPlugin(deps: {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         service.assertPluginActive();
         const q = (req.query ?? {}) as { limit?: string; clear?: string };
+        const parsedLimit = q.limit ? Number(q.limit) : 100;
+        const limit = Number.isFinite(parsedLimit)
+          ? Math.max(1, Math.min(200, Math.round(parsedLimit)))
+          : 100;
         return {
           entries: service.getConsoleEntries(
-            q.limit ? Number(q.limit) : 100,
+            limit,
             q.clear === "1" || q.clear === "true",
           ),
         };
