@@ -69,6 +69,13 @@ export interface RegisteredPluginWsChannel {
 
 const SWEEP_INTERVAL_MS = 15_000;
 const DAILY_MAINTENANCE_MS = 24 * 3600 * 1000;
+export const DEFAULT_WS_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+export const DEFAULT_MAX_PENDING_RUN_MESSAGES = 500;
+const DROPPABLE_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "worker.stream",
+  "transcript.delta",
+  "discussion.delta",
+]);
 
 type RunStartMsg = Extract<ServerToRunnerMessage, { type: "run.start" }>;
 type RunMessageMsg = Extract<ServerToRunnerMessage, { type: "run.message" }>;
@@ -92,6 +99,10 @@ export interface WsHubOptions {
   mcpDispatcher: McpDispatcher;
   revocationSet: TaskTokenRevocationSet;
   transcriptCoalescer: TranscriptCoalescer;
+  /** Maximum socket `bufferedAmount` before dropping recoverable stream chunks (default 4 MB). */
+  maxBufferedAmountBytes?: number;
+  /** Maximum global FIFO entries retained in `pendingRunMessages` (default 500). */
+  maxPendingRunMessages?: number;
 }
 
 interface RunnerSocketState {
@@ -118,6 +129,7 @@ interface PendingRunMessageEntry {
   messageMd: string;
   messageId?: string;
   payload?: Record<string, unknown>;
+  enqueuedSeq: number;
 }
 
 interface PendingInspectRequest {
@@ -267,6 +279,12 @@ export class WsHub {
   private readonly clientSockets = new Map<WebSocket, WebClientState>();
   private readonly runMetaCache = new Map<string, CachedRunMeta>();
   private readonly pendingRunMessages = new Map<string, PendingRunMessageEntry[]>();
+  private readonly maxBufferedAmountBytes: number;
+  private readonly maxPendingRunMessages: number;
+  private pendingRunMessageTotal = 0;
+  private nextPendingRunMsgSeq = 1;
+  private droppedBackpressureFrames = 0;
+  private evictedPendingRunMessages = 0;
   private readonly pendingInspectRequests = new Map<string, PendingInspectRequest>();
   private readonly discussionRuns = new Map<string, TrackedDiscussionRun>();
 
@@ -285,9 +303,35 @@ export class WsHub {
   };
 
   constructor(private readonly deps: WsHubOptions) {
+    this.maxBufferedAmountBytes = Math.max(
+      0,
+      Math.trunc(deps.maxBufferedAmountBytes ?? DEFAULT_WS_MAX_BUFFERED_BYTES),
+    );
+    this.maxPendingRunMessages = Math.max(
+      1,
+      Math.trunc(deps.maxPendingRunMessages ?? DEFAULT_MAX_PENDING_RUN_MESSAGES),
+    );
     this.runnerWss.on("error", () => {});
     this.clientWss.on("error", () => {});
     this.pluginWss.on("error", () => {});
+  }
+
+  /** 返回因慢客户端背压而被丢弃的高频可恢复流分片数 */
+  getDroppedBackpressureFrameCount(): number {
+    return this.droppedBackpressureFrames;
+  }
+
+  /** 返回因超过 FIFO 上限而被淘汰的离线 Runner 缓冲消息数 */
+  getEvictedPendingRunMessageCount(): number {
+    return this.evictedPendingRunMessages;
+  }
+
+  /** 返回当前离线 Runner 待投递消息缓冲条数 */
+  getPendingRunMessageCount(runnerId?: string): number {
+    if (runnerId !== undefined) {
+      return this.pendingRunMessages.get(runnerId)?.length ?? 0;
+    }
+    return this.pendingRunMessageTotal;
   }
 
   /** 注册通用插件 WebSocket 通道（挂载路径：/ws/plugins/:pluginId/:channel） */
@@ -731,11 +775,41 @@ export class WsHub {
         messageMd: params.messageMd,
         messageId: params.messageId,
         payload: params.payload,
+        enqueuedSeq: this.nextPendingRunMsgSeq++,
       };
       if (queue) {
         queue.push(entry);
       } else {
         this.pendingRunMessages.set(params.runnerId, [entry]);
+      }
+      this.pendingRunMessageTotal += 1;
+      while (this.pendingRunMessageTotal > this.maxPendingRunMessages) {
+        let oldestRunnerId: string | null = null;
+        let oldestSeq = Number.POSITIVE_INFINITY;
+        for (const [rid, items] of this.pendingRunMessages.entries()) {
+          const head = items[0];
+          if (head && head.enqueuedSeq < oldestSeq) {
+            oldestSeq = head.enqueuedSeq;
+            oldestRunnerId = rid;
+          }
+        }
+        if (!oldestRunnerId) break;
+        const oldestQueue = this.pendingRunMessages.get(oldestRunnerId);
+        if (!oldestQueue || oldestQueue.length === 0) break;
+        oldestQueue.shift();
+        if (oldestQueue.length === 0) {
+          this.pendingRunMessages.delete(oldestRunnerId);
+        }
+        this.pendingRunMessageTotal -= 1;
+        this.evictedPendingRunMessages += 1;
+        if (
+          this.evictedPendingRunMessages === 1 ||
+          this.evictedPendingRunMessages % 50 === 0
+        ) {
+          console.warn(
+            `[WsHub] pendingRunMessages FIFO cap (${this.maxPendingRunMessages}) reached; evicted oldest entry for runner=${oldestRunnerId} (totalEvicted=${this.evictedPendingRunMessages})`,
+          );
+        }
       }
     };
 
@@ -824,9 +898,14 @@ export class WsHub {
       if (payload === null) {
         payload = JSON.stringify(ev);
       }
-      this.safeWsSend(ws, payload, () => {
-        this.clientSockets.delete(ws);
-      });
+      this.safeWsSend(
+        ws,
+        payload,
+        () => {
+          this.clientSockets.delete(ws);
+        },
+        ev.type,
+      );
     }
   }
 
@@ -843,9 +922,14 @@ export class WsHub {
       if (payload === null) {
         payload = JSON.stringify(ev);
       }
-      this.safeWsSend(ws, payload, () => {
-        this.clientSockets.delete(ws);
-      });
+      this.safeWsSend(
+        ws,
+        payload,
+        () => {
+          this.clientSockets.delete(ws);
+        },
+        ev.type,
+      );
     }
   }
 
@@ -1150,6 +1234,7 @@ export class WsHub {
     this.pluginSockets.clear();
     this.pluginWsChannels.clear();
     this.pendingRunMessages.clear();
+    this.pendingRunMessageTotal = 0;
     this.runMetaCache.clear();
     this.discussionRuns.clear();
     for (const [reqId, pending] of this.pendingInspectRequests) {
@@ -1941,6 +2026,10 @@ export class WsHub {
     const queuedMessages = this.pendingRunMessages.get(runner.id);
     if (queuedMessages && queuedMessages.length > 0) {
       this.pendingRunMessages.delete(runner.id);
+      this.pendingRunMessageTotal = Math.max(
+        0,
+        this.pendingRunMessageTotal - queuedMessages.length,
+      );
       for (const queued of queuedMessages) {
         this.deliverWakeupMessage({
           runnerId: runner.id,
@@ -2365,9 +2454,20 @@ export class WsHub {
     ws: WebSocket,
     payload: string,
     onFailure?: () => void,
+    eventType?: string,
   ): boolean {
     if (ws.readyState !== WebSocket.OPEN) {
       return false;
+    }
+    if (eventType && DROPPABLE_STREAM_EVENT_TYPES.has(eventType)) {
+      const buffered =
+        typeof ws.bufferedAmount === "number" && Number.isFinite(ws.bufferedAmount)
+          ? ws.bufferedAmount
+          : 0;
+      if (buffered > this.maxBufferedAmountBytes) {
+        this.droppedBackpressureFrames += 1;
+        return false;
+      }
     }
     try {
       ws.send(payload, (err) => {

@@ -8,6 +8,7 @@ import {
   DEFAULT_RUNTIME_POLICY_MODES,
   DelegationPolicyModeSchema,
   DynamicGroupStatusSchema,
+  INBOX_UNREAD_REASONS,
   ListOrgThreadsQuerySchema,
   OrgConcludeGroupInputSchema,
   OrgCreateGroupInputSchema,
@@ -121,6 +122,11 @@ import type { MemberTemplateService } from "./member-template-service.js";
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
 }
+
+const INBOX_UNREAD_REASON_SET: ReadonlySet<OrgDeliveryReason> = new Set(
+  INBOX_UNREAD_REASONS,
+);
+const INBOX_UNREAD_REASON_PLACEHOLDERS = INBOX_UNREAD_REASONS.map(() => "?").join(", ");
 
 export type DynamicGroupOrgThread = OrgThread & DynamicGroupMeta;
 
@@ -2046,7 +2052,7 @@ export class OrgMessageBus {
         if (row) createdDeliveries.push(mapDeliveryRow(row));
 
         if (pm.kind === "human" && pm.userId) {
-          if (wake.shouldWake || reason === "mention" || reason === "role_mention" || reason === "all_mention" || reason === "digest") {
+          if (wake.shouldWake || INBOX_UNREAD_REASON_SET.has(reason)) {
             notifiedHumanUserIds.add(pm.userId);
           }
         } else if (isBotMemberKind(pm.kind) && wake.shouldWake) {
@@ -2193,16 +2199,17 @@ export class OrgMessageBus {
               `SELECT COUNT(*) AS cnt FROM org_deliveries
                WHERE (recipient_user_id = ? OR recipient_member_id = ?)
                  AND status = 'unread'
-                 AND reason IN ('mention', 'role_mention', 'all_mention', 'direct', 'reply', 'escalation', 'digest')`,
+                 AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
             )
-            .get(userId, memberId)
+            .get(userId, memberId, ...INBOX_UNREAD_REASONS)
         : this.db
             .prepare(
               `SELECT COUNT(*) AS cnt FROM org_deliveries
                WHERE recipient_user_id = ?
-                 AND status = 'unread'`,
+                 AND status = 'unread'
+                 AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
             )
-            .get(userId)
+            .get(userId, ...INBOX_UNREAD_REASONS)
     ) as { cnt: number };
     return row?.cnt ?? 0;
   }
@@ -2230,10 +2237,11 @@ export class OrgMessageBus {
                INNER JOIN projects p ON p.id = d.project_id
                WHERE (d.recipient_user_id = ? OR d.recipient_member_id = ?)
                  AND ${statusClause}
+                 AND d.reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})
                ORDER BY d.created_at DESC
                LIMIT ?`,
             )
-            .all(_user.id, memberId, limit)
+            .all(_user.id, memberId, ...INBOX_UNREAD_REASONS, limit)
         : this.db
             .prepare(
               `SELECT d.*, t.title AS thread_title, t.kind AS thread_kind, p.name AS project_name
@@ -2242,10 +2250,11 @@ export class OrgMessageBus {
                INNER JOIN projects p ON p.id = d.project_id
                WHERE d.recipient_user_id = ?
                  AND ${statusClause}
+                 AND d.reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})
                ORDER BY d.created_at DESC
                LIMIT ?`,
             )
-            .all(_user.id, limit)
+            .all(_user.id, ...INBOX_UNREAD_REASONS, limit)
     ) as Array<
       DeliveryRow & { thread_title: string; thread_kind: string; project_name: string }
     >;
@@ -2282,15 +2291,9 @@ export class OrgMessageBus {
         threadKind: OrgThreadKindSchema.catch("channel").parse(r.thread_kind),
         projectName: r.project_name,
       };
-      if (delivery.status === "unread") {
+      if (delivery.status === "unread" && INBOX_UNREAD_REASON_SET.has(delivery.reason)) {
         unreadMessages += 1;
-        if (
-          delivery.reason === "mention" ||
-          delivery.reason === "role_mention" ||
-          delivery.reason === "all_mention"
-        ) {
-          unreadMentions += 1;
-        }
+        unreadMentions += 1;
       }
       if (delivery.reason === "digest") {
         directorDigests.push(item);
