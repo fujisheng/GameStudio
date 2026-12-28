@@ -12,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const LAUNCH_AGENT_LABEL = "com.gamestudio.server";
+export const ASSOCIATED_BUNDLE_IDENTIFIER = "com.gamestudio.workbench";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
@@ -25,25 +26,41 @@ function escapeXml(raw) {
     .replace(/'/g, "&apos;");
 }
 
-function buildEnrichedPath(nodeBin, homeDir, rawPath = "") {
+export function sanitizePathEntry(rawEntry) {
+  const trimmed = String(rawEntry || "").trim();
+  if (!trimmed || !trimmed.startsWith("/")) {
+    return null;
+  }
+  if (/\/orca\/agy-sessions\//i.test(trimmed)) {
+    return null;
+  }
+  if (/\/Application Support\/orca\/[^/]*sessions\//i.test(trimmed)) {
+    return null;
+  }
+  if (/^\/Volumes\/.*\/node_modules\/\.bin(?:\/|$)/i.test(trimmed)) {
+    return null;
+  }
+  const normalized = path.posix.normalize(trimmed);
+  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+}
+
+export function buildEnrichedPath(nodeBin, homeDir, rawPath = "") {
   const candidates = [
     path.dirname(nodeBin),
     path.join(homeDir, ".local", "bin"),
     "/opt/homebrew/bin",
     "/usr/local/bin",
-    ...String(rawPath || "")
-      .split(path.delimiter)
-      .map((s) => s.trim())
-      .filter(Boolean),
+    ...String(rawPath || "").split(path.delimiter),
     "/usr/bin",
     "/bin",
     "/usr/sbin",
     "/sbin",
   ];
   const deduped = [];
-  for (const item of candidates) {
-    if (item && !deduped.includes(item)) {
-      deduped.push(item);
+  for (const raw of candidates) {
+    const clean = sanitizePathEntry(raw);
+    if (clean && !deduped.includes(clean)) {
+      deduped.push(clean);
     }
   }
   return deduped.join(":");
@@ -68,6 +85,7 @@ export function resolveDaemonConfig(env = process.env, options = {}) {
 
   return {
     label: LAUNCH_AGENT_LABEL,
+    associatedBundleIdentifiers: [ASSOCIATED_BUNDLE_IDENTIFIER],
     repoRoot,
     entryPath: path.join(repoRoot, "apps", "server", "dist", "index.js"),
     webDistDir: path.join(repoRoot, "apps", "web", "dist"),
@@ -114,6 +132,12 @@ export function buildLaunchAgentPlist(config) {
     "<dict>",
     "  <key>Label</key>",
     `  <string>${escapeXml(config.label)}</string>`,
+    "  <key>AssociatedBundleIdentifiers</key>",
+    "  <array>",
+    ...(config.associatedBundleIdentifiers || [ASSOCIATED_BUNDLE_IDENTIFIER]).map(
+      (id) => `    <string>${escapeXml(id)}</string>`,
+    ),
+    "  </array>",
     "  <key>ProgramArguments</key>",
     "  <array>",
     `    <string>${escapeXml(config.nodeBin)}</string>`,
@@ -152,8 +176,8 @@ function atomicWrite(filePath, content) {
   fs.renameSync(tmpFile, filePath);
 }
 
-function sleepMs(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+export function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function domainTarget() {
@@ -216,7 +240,7 @@ function findListeningGameStudioPids(port) {
   return pids;
 }
 
-function stopListeningGameStudioProcesses(port, timeoutMs = 8000) {
+async function stopListeningGameStudioProcesses(port, timeoutMs = 8000) {
   const pids = findListeningGameStudioPids(port);
   for (const pid of pids) {
     try {
@@ -231,7 +255,7 @@ function stopListeningGameStudioProcesses(port, timeoutMs = 8000) {
     if (!alive) {
       return;
     }
-    sleepMs(100);
+    await sleepMs(100);
   }
   for (const pid of findListeningGameStudioPids(port)) {
     try {
@@ -259,7 +283,24 @@ async function fetchHealthz(port, timeoutMs = 1500) {
   }
 }
 
-async function waitForHealthzReady(
+export function formatHealthzTimeoutError(port, timeoutMs, context = {}) {
+  const lines = [
+    `等待 http://127.0.0.1:${port}/healthz 就绪超时（${timeoutMs}ms）。`,
+    "若后台服务或数据目录位于外置磁盘（如 /Volumes/...），进程可能正在等待 macOS「系统设置 → 隐私与安全性 → 文件与文件夹 / 可移除宗卷」授权。",
+  ];
+  const externalPaths = [context.entryPath, context.dataDir].filter(
+    (p) => typeof p === "string" && p.startsWith("/Volumes/"),
+  );
+  if (externalPaths.length > 0) {
+    lines.push(`涉及的外置磁盘路径：${externalPaths.join("、")}。`);
+  }
+  if (context.logPath) {
+    lines.push(`请检查日志：${context.logPath}`);
+  }
+  return lines.join(" ");
+}
+
+export async function waitForHealthzReady(
   port,
   timeoutMs = 8000,
   options = {},
@@ -267,8 +308,10 @@ async function waitForHealthzReady(
   const deadline = Date.now() + timeoutMs;
   const excludeStartedAt =
     typeof options.excludeStartedAt === "number" ? options.excludeStartedAt : null;
+  const fetchHealthzFn = options.fetchHealthzFn ?? fetchHealthz;
+  const sleepFn = options.sleepFn ?? sleepMs;
   while (Date.now() < deadline) {
-    const hz = await fetchHealthz(port, 1200);
+    const hz = await fetchHealthzFn(port, 1200);
     if (
       hz &&
       hz.status === "ok" &&
@@ -276,12 +319,18 @@ async function waitForHealthzReady(
     ) {
       return hz;
     }
-    sleepMs(120);
+    await sleepFn(120);
   }
-  throw new Error(`等待 http://127.0.0.1:${port}/healthz 就绪超时（${timeoutMs}ms）`);
+  throw new Error(
+    formatHealthzTimeoutError(port, timeoutMs, {
+      entryPath: options.entryPath,
+      dataDir: options.dataDir,
+      logPath: options.logPath,
+    }),
+  );
 }
 
-function bootoutIfLoaded(domain, label) {
+async function bootoutIfLoaded(domain, label) {
   spawnSync("launchctl", ["bootout", `${domain}/${label}`], {
     stdio: "pipe",
   });
@@ -290,7 +339,7 @@ function bootoutIfLoaded(domain, label) {
     if (!readLaunchdState(domain, label).loaded) {
       return;
     }
-    sleepMs(100);
+    await sleepMs(100);
   }
 }
 
@@ -306,8 +355,8 @@ async function runInstallOrStart(config) {
   atomicWrite(config.plistPath, buildLaunchAgentPlist(config));
 
   const domain = domainTarget();
-  bootoutIfLoaded(domain, config.label);
-  stopListeningGameStudioProcesses(config.port, 8000);
+  await bootoutIfLoaded(domain, config.label);
+  await stopListeningGameStudioProcesses(config.port, 8000);
 
   execFileSync("launchctl", ["bootstrap", domain, config.plistPath], {
     stdio: "pipe",
@@ -316,7 +365,11 @@ async function runInstallOrStart(config) {
     stdio: "pipe",
   });
 
-  const healthz = await waitForHealthzReady(config.port, 8000);
+  const healthz = await waitForHealthzReady(config.port, 8000, {
+    entryPath: config.entryPath,
+    dataDir: config.dataDir,
+    logPath: config.logPath,
+  });
   const launchState = readLaunchdState(domain, config.label);
   const listeningPids = findListeningGameStudioPids(config.port);
 
@@ -345,13 +398,13 @@ async function runRestart(config) {
   if (state.loaded) {
     if (hasForeignListener) {
       // 若 :3900 当前被 GameStudio.app 内置服务端等非 launchd 进程占用，先优雅停止再由 launchd 接管，避免 EADDRINUSE 假成功
-      stopListeningGameStudioProcesses(config.port, 8000);
+      await stopListeningGameStudioProcesses(config.port, 8000);
     }
     execFileSync("launchctl", ["kickstart", "-k", `${domain}/${config.label}`], {
       stdio: "pipe",
     });
   } else {
-    stopListeningGameStudioProcesses(config.port, 8000);
+    await stopListeningGameStudioProcesses(config.port, 8000);
     execFileSync("launchctl", ["bootstrap", domain, config.plistPath], {
       stdio: "pipe",
     });
@@ -361,6 +414,9 @@ async function runRestart(config) {
   }
   const healthz = await waitForHealthzReady(config.port, 10000, {
     excludeStartedAt: beforeHealthz?.serverStartedAt ?? null,
+    entryPath: config.entryPath,
+    dataDir: config.dataDir,
+    logPath: config.logPath,
   });
   const after = readLaunchdState(domain, config.label);
   const listeningPids = findListeningGameStudioPids(config.port);
@@ -374,10 +430,10 @@ async function runRestart(config) {
   };
 }
 
-function runStop(config) {
+async function runStop(config) {
   const domain = domainTarget();
-  bootoutIfLoaded(domain, config.label);
-  stopListeningGameStudioProcesses(config.port, 8000);
+  await bootoutIfLoaded(domain, config.label);
+  await stopListeningGameStudioProcesses(config.port, 8000);
   return {
     ok: true,
     action: "stop",
@@ -428,7 +484,7 @@ async function runCli() {
     return;
   }
   if (cmd === "stop") {
-    console.log(JSON.stringify(runStop(config), null, 2));
+    console.log(JSON.stringify(await runStop(config), null, 2));
     return;
   }
   if (cmd === "status") {

@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_PORT,
+  ENV_USE_LEGACY_EXTERNAL_DATA_DIR,
+  ENV_USE_LEGACY_EXTERNAL_ROOT,
   LEGACY_LOCAL_DATA_DIR,
   LEGACY_LOCAL_STUDIO_ROOT,
 } from "./contracts.js";
@@ -272,23 +274,54 @@ export function resolveHomeDir(
   return null;
 }
 
+export function isLegacyExternalDataOptIn(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return getEnvCaseInsensitive(env, ENV_USE_LEGACY_EXTERNAL_DATA_DIR)?.trim() === "1";
+}
+
+export function isLegacyExternalRootOptIn(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    getEnvCaseInsensitive(env, ENV_USE_LEGACY_EXTERNAL_ROOT)?.trim() === "1" ||
+    isLegacyExternalDataOptIn(env)
+  );
+}
+
 export function resolveDataDirWith(opts: {
   explicitEnv?: string | null;
   homeDir?: string | null;
-  legacyDirExists: boolean;
+  legacyDirExists?: boolean;
+  allowLegacyExternal?: boolean;
+  platform?: NodeJS.Platform;
 }): string {
   const explicit = opts.explicitEnv?.trim();
   if (explicit) return explicit;
-  if (opts.legacyDirExists) return LEGACY_LOCAL_DATA_DIR;
+  if (opts.allowLegacyExternal === true && opts.legacyDirExists) {
+    return LEGACY_LOCAL_DATA_DIR;
+  }
+  const platform = opts.platform ?? process.platform;
+  if (platform === "darwin") {
+    return opts.homeDir
+      ? path.posix.join(opts.homeDir, "Library", "Application Support", "GameStudio")
+      : path.posix.join(os.tmpdir(), "gamestudio-fallback");
+  }
   if (opts.homeDir) return path.join(opts.homeDir, ".gamestudio");
   return ".gamestudio";
 }
 
-export function resolveDataDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  // Never probe /Volumes/... synchronously by default; external legacy storage requires explicit opt-in.
+  const explicitEnv =
+    env.STUDIO_DATA_DIR ?? (isLegacyExternalDataOptIn(env) ? LEGACY_LOCAL_DATA_DIR : null);
   return resolveDataDirWith({
-    explicitEnv: env.STUDIO_DATA_DIR ?? null,
-    homeDir: resolveHomeDir(env),
-    legacyDirExists: fs.existsSync(LEGACY_LOCAL_DATA_DIR),
+    explicitEnv,
+    homeDir: resolveHomeDir(env, platform === "win32"),
+    platform,
   });
 }
 
@@ -304,6 +337,78 @@ export function resolveUserDataDir(
   const explicit = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
   if (explicit) return path.resolve(explicit);
   return path.join(dataDir, "desktop-electron");
+}
+
+export function formatLegacyElectronUserDataMigrationHint(localUserDataDir: string): string {
+  return [
+    `macOS GUI 数据目录默认已切换至内盘：${localUserDataDir}（避免启动前同步访问外置盘触发可移除宗卷弹窗）。`,
+    `如需迁移历史登录态或密码库，请将 ${LEGACY_LOCAL_DATA_DIR}/desktop-electron 下的文件复制至 ${localUserDataDir}，或显式设置环境变量 GAMESTUDIO_ELECTRON_USER_DATA_DIR 指向原目录。`,
+  ].join(" ");
+}
+
+export interface BootstrapStoragePaths {
+  guiDataDir: string;
+  userDataDir: string;
+  pendingExternalDataDir: string | null;
+  pendingExternalUserDataDir: string | null;
+  migrationHint: string | null;
+}
+
+/**
+ * Pure, zero-/Volumes-I/O storage path resolver safe to execute at ESM module load
+ * before `app.whenReady()`. Any explicit `/Volumes/...` target is deferred to the
+ * async `resolveAccessibleStoragePathsAsync()` probe after `app.whenReady()`.
+ */
+export function resolveBootstrapStoragePaths(opts: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+} = {}): BootstrapStoragePaths {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const joinForPlatform = platform === "win32" ? path.win32.join : path.posix.join;
+  const localDataDir =
+    platform === "darwin"
+      ? resolveLocalFallbackDataDir(env, "darwin")
+      : resolveDataDirWith({
+          explicitEnv: null,
+          homeDir: resolveHomeDir(env, platform === "win32"),
+          platform,
+        });
+  const localUserDataDir = joinForPlatform(localDataDir, "desktop-electron");
+
+  const explicitDataDirRaw =
+    env.STUDIO_DATA_DIR?.trim() ||
+    (isLegacyExternalDataOptIn(env) ? LEGACY_LOCAL_DATA_DIR : "");
+  const explicitUserDataDirRaw = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim() || "";
+
+  const dataIsRemovable =
+    Boolean(explicitDataDirRaw) && isMacOsRemovableVolumePath(explicitDataDirRaw, platform);
+  const userDataIsRemovable =
+    Boolean(explicitUserDataDirRaw) &&
+    isMacOsRemovableVolumePath(explicitUserDataDirRaw, platform);
+
+  const guiDataDir = explicitDataDirRaw && !dataIsRemovable ? explicitDataDirRaw : localDataDir;
+  const pendingExternalDataDir = dataIsRemovable ? explicitDataDirRaw : null;
+
+  let userDataDir = localUserDataDir;
+  if (explicitUserDataDirRaw) {
+    userDataDir = path.resolve(explicitUserDataDirRaw);
+  } else if (explicitDataDirRaw && !dataIsRemovable) {
+    userDataDir = joinForPlatform(explicitDataDirRaw, "desktop-electron");
+  }
+  const pendingExternalUserDataDir = userDataIsRemovable ? userDataDir : null;
+  const migrationHint =
+    platform === "darwin" && !explicitUserDataDirRaw
+      ? formatLegacyElectronUserDataMigrationHint(userDataDir)
+      : null;
+
+  return {
+    guiDataDir,
+    userDataDir,
+    pendingExternalDataDir,
+    pendingExternalUserDataDir,
+    migrationHint,
+  };
 }
 
 export function isMacOsRemovableVolumePath(
@@ -370,6 +475,34 @@ export function probeDirectoryReadWrite(dirPath: string): DirectoryProbeResult {
   }
 }
 
+export async function probeDirectoryReadWriteAsync(
+  dirPath: string,
+): Promise<DirectoryProbeResult> {
+  const probeFile = path.join(
+    dirPath,
+    `.gs-rw-probe-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
+  try {
+    await fs.promises.mkdir(dirPath, { recursive: true });
+    await fs.promises.writeFile(probeFile, "ok", "utf8");
+    await fs.promises.readFile(probeFile, "utf8");
+    await fs.promises.unlink(probeFile);
+    return { ok: true };
+  } catch (err) {
+    try {
+      await fs.promises.unlink(probeFile);
+    } catch {
+      // ignore cleanup failure
+    }
+    const errno = err as NodeJS.ErrnoException;
+    return {
+      ok: false,
+      code: typeof errno?.code === "string" ? errno.code : null,
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export function formatMacOsTccRemovableVolumeGuidance(
   blockedPath: string,
   fallbackPath: string | null,
@@ -400,67 +533,62 @@ export interface AccessibleStorageResolution {
   fallbackNotice: string | null;
 }
 
-export function resolveAccessibleStoragePaths(opts: {
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  probeDir?: (dirPath: string) => DirectoryProbeResult;
+function resolveTargetStorageDirs(opts: {
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
   legacyDirExists?: boolean;
-} = {}): AccessibleStorageResolution {
-  const env = opts.env ?? process.env;
-  const platform = opts.platform ?? process.platform;
+  allowLegacyExternal?: boolean;
+}): {
+  originalDataDir: string;
+  originalUserDataDir: string;
+  explicitUserData: boolean;
+  joinForPlatform: (...paths: string[]) => string;
+} {
+  const { env, platform } = opts;
   const joinForPlatform = platform === "win32" ? path.win32.join : path.posix.join;
-  const probeDir = opts.probeDir ?? probeDirectoryReadWrite;
-  const legacyDirExists =
-    opts.legacyDirExists ?? fs.existsSync(LEGACY_LOCAL_DATA_DIR);
-
+  const allowLegacyExternal =
+    opts.allowLegacyExternal === true || isLegacyExternalDataOptIn(env);
+  const explicitEnv =
+    env.STUDIO_DATA_DIR?.trim() || (allowLegacyExternal ? LEGACY_LOCAL_DATA_DIR : null);
   const originalDataDir = resolveDataDirWith({
-    explicitEnv: env.STUDIO_DATA_DIR ?? null,
+    explicitEnv,
     homeDir: resolveHomeDir(env, platform === "win32"),
-    legacyDirExists,
+    legacyDirExists: opts.legacyDirExists ?? false,
+    allowLegacyExternal,
+    platform,
   });
   const explicitUserDataRaw = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
+  const explicitUserData = Boolean(explicitUserDataRaw);
+  // Keep GUI userData decoupled on internal disk when server dataDir targets a macOS removable volume,
+  // unless GAMESTUDIO_ELECTRON_USER_DATA_DIR is explicitly configured.
   const originalUserDataDir = explicitUserDataRaw
     ? resolveUserDataDir(env, originalDataDir)
-    : joinForPlatform(originalDataDir, "desktop-electron");
+    : isMacOsRemovableVolumePath(originalDataDir, platform)
+      ? resolveLocalFallbackUserDataDir(env, platform)
+      : joinForPlatform(originalDataDir, "desktop-electron");
+  return { originalDataDir, originalUserDataDir, explicitUserData, joinForPlatform };
+}
 
-  let dataDir = originalDataDir;
-  let userDataDir = originalUserDataDir;
-  let dataDirFallbackUsed = false;
-  let userDataDirFallbackUsed = false;
-  const failureNotes: string[] = [];
-
-  const dataProbe = probeDir(originalDataDir);
-  if (!dataProbe.ok) {
-    dataDirFallbackUsed = true;
-    failureNotes.push(
-      `${originalDataDir}: ${[dataProbe.code, dataProbe.message].filter(Boolean).join(" ")}`,
-    );
-    const localFallback = resolveLocalFallbackDataDir(env, platform);
-    const fbProbe = probeDir(localFallback);
-    dataDir = fbProbe.ok ? localFallback : joinForPlatform(os.tmpdir(), "gamestudio-fallback");
-  }
-
-  const explicitUserData = Boolean(explicitUserDataRaw);
-  const shouldProbeUserData = !dataDirFallbackUsed || explicitUserData;
-  if (shouldProbeUserData) {
-    const udProbe = probeDir(originalUserDataDir);
-    if (!udProbe.ok) {
-      userDataDirFallbackUsed = true;
-      failureNotes.push(
-        `${originalUserDataDir}: ${[udProbe.code, udProbe.message].filter(Boolean).join(" ")}`,
-      );
-      const localUdFallback = resolveLocalFallbackUserDataDir(env, platform);
-      const fbUdProbe = probeDir(localUdFallback);
-      userDataDir = fbUdProbe.ok
-        ? localUdFallback
-        : joinForPlatform(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
-    }
-  } else {
-    userDataDirFallbackUsed = true;
-    userDataDir = joinForPlatform(dataDir, "desktop-electron");
-    probeDir(userDataDir);
-  }
-
+function finalizeAccessibleStorageResolution(params: {
+  platform: NodeJS.Platform;
+  originalDataDir: string;
+  originalUserDataDir: string;
+  dataDir: string;
+  userDataDir: string;
+  dataDirFallbackUsed: boolean;
+  userDataDirFallbackUsed: boolean;
+  failureNotes: string[];
+}): AccessibleStorageResolution {
+  const {
+    platform,
+    originalDataDir,
+    originalUserDataDir,
+    dataDir,
+    userDataDir,
+    dataDirFallbackUsed,
+    userDataDirFallbackUsed,
+    failureNotes,
+  } = params;
   const fallbackUsed = dataDirFallbackUsed || userDataDirFallbackUsed;
   const isRemovableVolumeTcc =
     fallbackUsed &&
@@ -493,6 +621,142 @@ export function resolveAccessibleStoragePaths(opts: {
     fallbackReason,
     fallbackNotice,
   };
+}
+
+export function resolveAccessibleStoragePaths(opts: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  probeDir?: (dirPath: string) => DirectoryProbeResult;
+  legacyDirExists?: boolean;
+  allowLegacyExternal?: boolean;
+} = {}): AccessibleStorageResolution {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const probeDir = opts.probeDir ?? probeDirectoryReadWrite;
+  const { originalDataDir, originalUserDataDir, explicitUserData, joinForPlatform } =
+    resolveTargetStorageDirs({
+      env,
+      platform,
+      legacyDirExists: opts.legacyDirExists,
+      allowLegacyExternal: opts.allowLegacyExternal,
+    });
+
+  let dataDir = originalDataDir;
+  let userDataDir = originalUserDataDir;
+  let dataDirFallbackUsed = false;
+  let userDataDirFallbackUsed = false;
+  const failureNotes: string[] = [];
+
+  const dataProbe = probeDir(originalDataDir);
+  if (!dataProbe.ok) {
+    dataDirFallbackUsed = true;
+    failureNotes.push(
+      `${originalDataDir}: ${[dataProbe.code, dataProbe.message].filter(Boolean).join(" ")}`,
+    );
+    const localFallback = resolveLocalFallbackDataDir(env, platform);
+    const fbProbe = probeDir(localFallback);
+    dataDir = fbProbe.ok ? localFallback : joinForPlatform(os.tmpdir(), "gamestudio-fallback");
+  }
+
+  const shouldProbeUserData =
+    !dataDirFallbackUsed || explicitUserData || originalUserDataDir !== joinForPlatform(originalDataDir, "desktop-electron");
+  if (shouldProbeUserData) {
+    const udProbe = probeDir(originalUserDataDir);
+    if (!udProbe.ok) {
+      userDataDirFallbackUsed = true;
+      failureNotes.push(
+        `${originalUserDataDir}: ${[udProbe.code, udProbe.message].filter(Boolean).join(" ")}`,
+      );
+      const localUdFallback = resolveLocalFallbackUserDataDir(env, platform);
+      const fbUdProbe = probeDir(localUdFallback);
+      userDataDir = fbUdProbe.ok
+        ? localUdFallback
+        : joinForPlatform(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
+    }
+  } else {
+    userDataDirFallbackUsed = true;
+    userDataDir = joinForPlatform(dataDir, "desktop-electron");
+    probeDir(userDataDir);
+  }
+
+  return finalizeAccessibleStorageResolution({
+    platform,
+    originalDataDir,
+    originalUserDataDir,
+    dataDir,
+    userDataDir,
+    dataDirFallbackUsed,
+    userDataDirFallbackUsed,
+    failureNotes,
+  });
+}
+
+export async function resolveAccessibleStoragePathsAsync(opts: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  probeDirAsync?: (dirPath: string) => Promise<DirectoryProbeResult>;
+  legacyDirExists?: boolean;
+  allowLegacyExternal?: boolean;
+} = {}): Promise<AccessibleStorageResolution> {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const probeDirAsync = opts.probeDirAsync ?? probeDirectoryReadWriteAsync;
+  const { originalDataDir, originalUserDataDir, explicitUserData, joinForPlatform } =
+    resolveTargetStorageDirs({
+      env,
+      platform,
+      legacyDirExists: opts.legacyDirExists,
+      allowLegacyExternal: opts.allowLegacyExternal,
+    });
+
+  let dataDir = originalDataDir;
+  let userDataDir = originalUserDataDir;
+  let dataDirFallbackUsed = false;
+  let userDataDirFallbackUsed = false;
+  const failureNotes: string[] = [];
+
+  const dataProbe = await probeDirAsync(originalDataDir);
+  if (!dataProbe.ok) {
+    dataDirFallbackUsed = true;
+    failureNotes.push(
+      `${originalDataDir}: ${[dataProbe.code, dataProbe.message].filter(Boolean).join(" ")}`,
+    );
+    const localFallback = resolveLocalFallbackDataDir(env, platform);
+    const fbProbe = await probeDirAsync(localFallback);
+    dataDir = fbProbe.ok ? localFallback : joinForPlatform(os.tmpdir(), "gamestudio-fallback");
+  }
+
+  const shouldProbeUserData =
+    !dataDirFallbackUsed || explicitUserData || originalUserDataDir !== joinForPlatform(originalDataDir, "desktop-electron");
+  if (shouldProbeUserData) {
+    const udProbe = await probeDirAsync(originalUserDataDir);
+    if (!udProbe.ok) {
+      userDataDirFallbackUsed = true;
+      failureNotes.push(
+        `${originalUserDataDir}: ${[udProbe.code, udProbe.message].filter(Boolean).join(" ")}`,
+      );
+      const localUdFallback = resolveLocalFallbackUserDataDir(env, platform);
+      const fbUdProbe = await probeDirAsync(localUdFallback);
+      userDataDir = fbUdProbe.ok
+        ? localUdFallback
+        : joinForPlatform(os.tmpdir(), "gamestudio-fallback", "desktop-electron");
+    }
+  } else {
+    userDataDirFallbackUsed = true;
+    userDataDir = joinForPlatform(dataDir, "desktop-electron");
+    await probeDirAsync(userDataDir);
+  }
+
+  return finalizeAccessibleStorageResolution({
+    platform,
+    originalDataDir,
+    originalUserDataDir,
+    dataDir,
+    userDataDir,
+    dataDirFallbackUsed,
+    userDataDirFallbackUsed,
+    failureNotes,
+  });
 }
 
 export function formatFatalBootstrapErrorMessage(
@@ -612,7 +876,12 @@ export function buildEnrichedPathWith(opts: {
     if (opts.existingPath) {
       for (const raw of opts.existingPath.split(":")) {
         const clean = raw.trim();
-        if (clean) parts.push(clean);
+        if (!clean || !clean.startsWith("/")) continue;
+        if (/\/orca\/agy-sessions\//i.test(clean)) continue;
+        if (/\/Application Support\/orca\/[^/]*sessions\//i.test(clean)) continue;
+        if (/^\/Volumes\/.*\/node_modules\/\.bin(?:\/|$)/i.test(clean)) continue;
+        const normalized = path.posix.normalize(clean);
+        parts.push(normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized);
       }
     }
     for (const sys of ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]) {
@@ -975,6 +1244,7 @@ export function resolveStudioRoot(opts: {
 } = {}): ResolvedServerRoot | null {
   const env = opts.env ?? process.env;
   const disableLegacy = getEnvCaseInsensitive(env, "GAMESTUDIO_DISABLE_LEGACY_ROOT") === "1";
+  const allowLegacyRoot = !disableLegacy && isLegacyExternalRootOptIn(env);
   const allowEnvOverride =
     opts.allowEnvOverride ??
     getEnvCaseInsensitive(env, "GAMESTUDIO_ALLOW_ENV_SERVER") === "1";
@@ -983,7 +1253,7 @@ export function resolveStudioRoot(opts: {
     cwd: opts.cwd ?? process.cwd(),
     exePath: opts.exePath ?? process.execPath,
     resourceDir: opts.resourceDir ?? null,
-    legacyRoot: disableLegacy ? null : LEGACY_LOCAL_STUDIO_ROOT,
+    legacyRoot: allowLegacyRoot ? LEGACY_LOCAL_STUDIO_ROOT : null,
     isPackaged: opts.isPackaged,
     allowEnvOverride,
   });

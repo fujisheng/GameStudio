@@ -18,6 +18,8 @@ import {
   findNodeBinaryForRoot,
   getEnvCaseInsensitive,
   isInstallDirWritable,
+  isLegacyExternalDataOptIn,
+  isMacOsRemovableVolumePath,
   isPathInsideDir,
   mergeEnvCaseInsensitive,
   normalizeWindowsVerbatimPath,
@@ -147,7 +149,9 @@ export function resolveLocalServerSpawnOptions(opts: {
       : resolveTmpDirWith({
           explicitEnv: getEnvCaseInsensitive(opts.env, "TMPDIR") ?? null,
           dataDir: opts.launch.dataDir,
-          legacyDataDirExists: fs.existsSync(LEGACY_LOCAL_DATA_DIR),
+          legacyDataDirExists:
+            opts.launch.dataDir === LEGACY_LOCAL_DATA_DIR ||
+            isLegacyExternalDataOptIn(opts.env),
         });
   if (tmpDir) {
     const cleanTmp = normalizeWindowsVerbatimPath(tmpDir);
@@ -2121,10 +2125,15 @@ export class ServerManager {
     }
 
     const tail = readLaunchFailureExcerpt(logPath, logStartOffset, 10);
+    const tccHint =
+      process.platform === "darwin" &&
+      (isMacOsRemovableVolumePath(launch.dataDir) || isMacOsRemovableVolumePath(launch.root))
+        ? "；若目录位于外置磁盘，请检查「系统设置 → 隐私与安全性 → 文件与文件夹 / 可移除宗卷」授权状态"
+        : "";
     throw new Error(
       tail
-        ? `等待本机服务端 (:${port}) 就绪超时：${tail}（日志: ${logPath}）`
-        : `等待本机服务端 (:${port}) 就绪超时，请查看日志: ${logPath} / ${launchLog}`,
+        ? `等待本机服务端 (:${port}) 就绪超时：${tail}${tccHint}（日志: ${logPath}）`
+        : `等待本机服务端 (:${port}) 就绪超时${tccHint}，请查看日志: ${logPath} / ${launchLog}`,
     );
   }
 
