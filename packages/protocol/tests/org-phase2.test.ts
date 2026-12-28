@@ -104,18 +104,66 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
 
     expect(r0).toContain("org_members");
     expect(r0).toContain("org_route_ticket");
+    expect(r0).toContain("org_message_ticket");
+    expect(r0).toContain("org_create_group");
+    expect(r0).toContain("org_conclude_group");
     expect(r0).toContain("org_propose_member");
+    expect(r0).toHaveLength(25);
     expect(r0).not.toContain("org_read_doc");
     expect(r0).not.toContain("org_read_diff_summary");
 
     expect(r1).toContain("org_read_doc");
     expect(r1).toContain("org_read_artifact");
+    expect(r1).toHaveLength(27);
     expect(r1).not.toContain("org_read_diff_summary");
 
     expect(r2).toContain("org_read_doc");
     expect(r2).toContain("org_read_diff_summary");
+    expect(r2).toContain("org_message_ticket");
+    expect(r2).toContain("org_create_group");
+    expect(r2).toContain("org_conclude_group");
+    expect(r2).toHaveLength(28);
 
-    for (const tools of [r0, r1, r2]) {
+    const readOnlyPermTrue = getAllowedGsorgToolNames("R1", {
+      autonomy: "read_only",
+      permissions: { create_group: true },
+    });
+    expect(readOnlyPermTrue).toContain("org_message_ticket");
+    expect(readOnlyPermTrue).not.toContain("org_create_group");
+    expect(readOnlyPermTrue).not.toContain("org_conclude_group");
+
+    const readOnlyOverrideTrue = getAllowedGsorgToolNames("R1", {
+      autonomy: "read_only",
+      canCreateGroup: true,
+    });
+    expect(readOnlyOverrideTrue).toContain("org_message_ticket");
+    expect(readOnlyOverrideTrue).not.toContain("org_create_group");
+    expect(readOnlyOverrideTrue).not.toContain("org_conclude_group");
+
+    const noGroupPerm = getAllowedGsorgToolNames("R1", {
+      autonomy: "key_decisions",
+      permissions: { create_group: false },
+    });
+    expect(noGroupPerm).toContain("org_message_ticket");
+    expect(noGroupPerm).not.toContain("org_create_group");
+    expect(noGroupPerm).not.toContain("org_conclude_group");
+
+    const noGroupOverride = getAllowedGsorgToolNames("R1", {
+      canCreateGroup: false,
+    });
+    expect(noGroupOverride).toContain("org_message_ticket");
+    expect(noGroupOverride).not.toContain("org_create_group");
+    expect(noGroupOverride).not.toContain("org_conclude_group");
+
+    const withGroupPerm = getAllowedGsorgToolNames("R1", {
+      autonomy: "key_decisions",
+      permissions: { create_group: true },
+    });
+    expect(withGroupPerm).toContain("org_message_ticket");
+    expect(withGroupPerm).toContain("org_create_group");
+    expect(withGroupPerm).toContain("org_conclude_group");
+
+    for (const tools of [r0, r1, r2, readOnlyPermTrue, noGroupPerm, withGroupPerm]) {
       expect(tools.some((t) => t.startsWith("org_memory_"))).toBe(false);
       expect(assertBotToolSurfaceReadOnlyAndCoordination(tools)).toEqual({
         valid: true,

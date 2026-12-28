@@ -5,12 +5,15 @@ import type Database from "better-sqlite3";
 import {
   buildOutputLanguageDirective,
   buildOutputLanguageReminder,
+  evaluateBotEffectivePermissions,
   getAllowedGsorgToolNames,
   isBotMemberKind,
   normalizeOutputLanguage,
+  type BotAutonomyLevel,
   type BotTurnContextRef,
   type MemberMindCheckpoint,
   type MemberResidentSession,
+  type OrgProjectPermissionsMap,
   type OutputLanguage,
   type ReadScopeTier,
 } from "@gamestudio/protocol";
@@ -120,6 +123,9 @@ export interface AssembledBotContext {
   inputSnapshot: Record<string, unknown>;
   contextRefs: BotTurnContextRef[];
   readScopeTier: ReadScopeTier;
+  allowedTools: string[];
+  botAutonomy: BotAutonomyLevel;
+  canCreateGroup: boolean;
   ledgerHash: string | null;
   ledgerUnchangedSkipped: boolean;
   outputLanguage: OutputLanguage;
@@ -684,6 +690,39 @@ export class MemberReadContextGateway {
     });
   }
 
+  resolveBotToolFilter(
+    projectId: string,
+    memberId: string,
+  ): { autonomy: BotAutonomyLevel; canCreateGroup: boolean } {
+    const profile = this.memberProfileService.getBotProfile(memberId);
+    const autonomy: BotAutonomyLevel = profile?.autonomy ?? "key_decisions";
+    const row = this.db
+      .prepare(
+        `SELECT pm.permissions_json, a.default_permissions_json AS arc_perms
+         FROM project_members pm
+         LEFT JOIN member_templates mt ON mt.id = pm.source_template_id
+         LEFT JOIN archetypes a ON a.id = mt.archetype_id
+         WHERE pm.project_id = ? AND pm.member_id = ? AND pm.enabled = 1
+         LIMIT 1`,
+      )
+      .get(projectId, memberId) as
+      | { permissions_json?: string | null; arc_perms?: string | null }
+      | undefined;
+    if (!row) {
+      return { autonomy, canCreateGroup: false };
+    }
+    const botAcl = parseJson<Partial<OrgProjectPermissionsMap>>(row.permissions_json ?? "{}", {});
+    const archetypeCeiling = row.arc_perms
+      ? parseJson<Partial<OrgProjectPermissionsMap>>(row.arc_perms, {})
+      : null;
+    const { effective } = evaluateBotEffectivePermissions({
+      botAcl,
+      archetypeCeiling,
+      autonomy,
+    });
+    return { autonomy, canCreateGroup: effective.create_group === true };
+  }
+
   assembleBotTurnContext(input: {
     projectId: string;
     memberId: string;
@@ -1061,7 +1100,8 @@ export class MemberReadContextGateway {
       }
     }
 
-    const allowedTools = getAllowedGsorgToolNames(readScope.tier);
+    const toolFilter = this.resolveBotToolFilter(input.projectId, input.memberId);
+    const allowedTools = getAllowedGsorgToolNames(readScope.tier, toolFilter);
     if (!isWarm) {
       sections.push(`# 可用 gsorg 工具（${readScope.tier} · 按需实时读取权威来源）\n${allowedTools.join(", ")}`);
     }
@@ -1078,6 +1118,8 @@ export class MemberReadContextGateway {
         triggerIsPrivateDm,
         triggerSummary,
         readScopeTier: readScope.tier,
+        botAutonomy: toolFilter.autonomy,
+        canCreateGroup: toolFilter.canCreateGroup,
         personaPreferenceCount,
         memoryFactCount: personaPreferenceCount,
         liveContextSources,
@@ -1094,6 +1136,9 @@ export class MemberReadContextGateway {
       },
       contextRefs,
       readScopeTier: readScope.tier,
+      allowedTools,
+      botAutonomy: toolFilter.autonomy,
+      canCreateGroup: toolFilter.canCreateGroup,
       ledgerHash,
       ledgerUnchangedSkipped,
       outputLanguage,

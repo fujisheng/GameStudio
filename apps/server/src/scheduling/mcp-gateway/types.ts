@@ -1,5 +1,6 @@
 import type {
   BlindReviewResult,
+  BotAutonomyLevel,
   DispatchActivityId,
   ExploreOpenQuestion,
   ExplorePlan,
@@ -45,6 +46,8 @@ export interface ScopedMcpTokenRecord {
   onBehalfOfMemberId?: string | null;
   onBehalfOfUserId?: string | null;
   readScopeTier?: "R0" | "R1" | "R2";
+  botAutonomy?: BotAutonomyLevel | null;
+  canCreateGroup?: boolean;
   triggerThreadId?: string | null;
   triggerMessageId?: string | null;
   triggerIsPrivateDm?: boolean;

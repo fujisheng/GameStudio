@@ -1444,6 +1444,8 @@ export class BotTurnRunner {
         onBehalfOfMemberId: initial.on_behalf_of_member_id ?? null,
         onBehalfOfUserId: initial.on_behalf_of_user_id ?? null,
         readScopeTier: coldAssembled.readScopeTier,
+        botAutonomy: coldAssembled.botAutonomy,
+        canCreateGroup: coldAssembled.canCreateGroup,
         triggerThreadId: initial.thread_id ?? null,
         triggerMessageId: initial.trigger_message_id ?? null,
         triggerIsPrivateDm,
@@ -1518,15 +1520,14 @@ export class BotTurnRunner {
         explicitMemberModel ?? explicitProjectModel ?? tieredSelection?.modelId ?? null;
       const preferredEffortForTurn = explicitMemberEffort;
 
-      const resolvedModel =
-        !hasExplicitPin && this.options.resolveBotModelTarget
-          ? await this.options.resolveBotModelTarget({
-              preferredProviderId: preferredProviderForTurn,
-              preferredModelId: preferredModelForTurn,
-              preferredEffort: preferredEffortForTurn,
-              modelTier,
-            })
-          : null;
+      const resolvedModel = this.options.resolveBotModelTarget
+        ? await this.options.resolveBotModelTarget({
+            preferredProviderId: preferredProviderForTurn,
+            preferredModelId: preferredModelForTurn,
+            preferredEffort: preferredEffortForTurn,
+            modelTier,
+          })
+        : null;
       if (resolvedModel && !resolvedModel.ok) {
         const endedAt = Date.now();
         this.db.transaction(() => {
@@ -1599,6 +1600,8 @@ export class BotTurnRunner {
           onBehalfOfMemberId: initial.on_behalf_of_member_id ?? null,
           onBehalfOfUserId: initial.on_behalf_of_user_id ?? null,
           readScopeTier: coldAssembled.readScopeTier,
+          botAutonomy: coldAssembled.botAutonomy,
+          canCreateGroup: coldAssembled.canCreateGroup,
           triggerThreadId: initial.thread_id ?? null,
           triggerMessageId: initial.trigger_message_id ?? null,
           triggerIsPrivateDm,

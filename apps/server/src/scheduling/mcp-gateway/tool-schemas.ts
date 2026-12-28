@@ -3,7 +3,6 @@ import {
   DISPATCH_ACTIVITY_IDS,
   SCHEDULING_TASK_TYPES,
   TASK_REPORT_TYPES,
-  getAllowedGsorgToolNames,
   getTaskReportTypeSpec,
   resolveTaskReportType,
 } from "@gamestudio/protocol";
@@ -1251,21 +1250,7 @@ export const BOT_TOOLS: McpToolDefinition[] = [
   { name: "org_propose_member", description: "提议新增项目成员（须经具备 manage_org 权限的人类审批，绝不直接创建）。", inputSchema: { type: "object", required: ["displayName"], properties: { kind: { type: "string" }, templateIdOrSlug: { type: "string" }, archetypeId: { type: "string" }, displayName: { type: "string" }, title: { type: "string" }, orgRole: { type: "string" }, purposeMd: { type: "string" }, reportsToMemberId: { type: "string" } } } },
 ];
 
-export const EXTRA_BOT_COORD_TOOL_NAMES: readonly string[] = [
-  "org_message_ticket",
-  "org_create_group",
-  "org_conclude_group",
-];
-
-export function getAllowedBotToolNamesForScope(readScopeTier: "R0" | "R1" | "R2"): string[] {
-  return Array.from(
-    new Set([...getAllowedGsorgToolNames(readScopeTier), ...EXTRA_BOT_COORD_TOOL_NAMES]),
-  );
-}
-
-export const BOT_TOOL_NAMES: readonly string[] = Array.from(
-  new Set([...ALL_GSORG_TOOL_NAMES, ...BOT_TOOLS.map((t) => t.name)]),
-);
+export const BOT_TOOL_NAMES: readonly string[] = ALL_GSORG_TOOL_NAMES;
 
 export const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   coordinator: COORDINATOR_TOOLS,

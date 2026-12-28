@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { z } from "zod";
+import { getAllowedGsorgToolNames } from "@gamestudio/protocol";
 import type {
   StudioPluginAgentCallerContext,
   StudioPluginMcpCallerContext,
@@ -14,7 +15,6 @@ import {
   TOOLS_BY_ROLE,
   TOOL_NAMES_BY_ROLE,
   buildWorkerToolsForSession,
-  getAllowedBotToolNamesForScope,
 } from "./tool-schemas.js";
 import type {
   PluginAgentCliProvider,
@@ -712,13 +712,22 @@ async function handleJsonRpcMessage(
         state.toolsListedWaiters.delete(session.token);
         for (const resolve of waiters) resolve(true);
       }
+      const allowedBotToolNames =
+        session.role === "bot"
+          ? new Set(
+              getAllowedGsorgToolNames(session.readScopeTier ?? "R0", {
+                autonomy: session.botAutonomy ?? null,
+                ...(typeof session.canCreateGroup === "boolean"
+                  ? { canCreateGroup: session.canCreateGroup }
+                  : {}),
+              }),
+            )
+          : null;
       const tools =
         session.role === "worker"
           ? buildWorkerToolsForSession(state.deps.engine, session)
-          : session.role === "bot"
-            ? BOT_TOOLS.filter((t) =>
-                getAllowedBotToolNamesForScope(session.readScopeTier ?? "R0").includes(t.name),
-              )
+          : allowedBotToolNames
+            ? BOT_TOOLS.filter((t) => allowedBotToolNames.has(t.name))
             : TOOLS_BY_ROLE[session.role];
       return {
         jsonrpc: "2.0",

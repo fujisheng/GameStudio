@@ -11,12 +11,12 @@ import {
   TicketDependencySpecSchema,
   auditCoordinatorBoundary,
   formatCoordinatorBoundaryRejection,
+  getAllowedGsorgToolNames,
   type BotTurnActionRecord,
   type OrgProjectPermission,
   type ReadScopeTier,
   type TicketDependencySpec,
 } from "@gamestudio/protocol";
-import { getAllowedBotToolNamesForScope } from "../scheduling/mcp-gateway/tool-schemas.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type { MemberOrgAclService } from "./member-org-acl.js";
 import type { MemberProfileService } from "./member-profile-service.js";
@@ -334,7 +334,7 @@ export class GsorgToolExecutor {
     rawArgs: Record<string, unknown>,
   ): Promise<unknown> {
     const startMs = Date.now();
-    const allowed = new Set(getAllowedBotToolNamesForScope(ctx.readScopeTier));
+    const allowed = new Set(getAllowedGsorgToolNames(ctx.readScopeTier));
     try {
       if (!allowed.has(toolName)) {
         throw new ServiceError(

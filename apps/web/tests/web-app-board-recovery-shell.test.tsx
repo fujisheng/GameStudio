@@ -327,8 +327,10 @@ describe("@gamestudio/web PWA & Workbench — Board, Recovery & Shell (15-19)", 
     await user.keyboard("{Control>}.{/Control}");
     const rightPanel = await screen.findByTestId("execution-inspector-drawer");
     const strip = await within(rightPanel).findByTestId("dock-overview-milestone-summary");
-    expect(strip).toHaveTextContent("29%");
-    expect(strip).toHaveTextContent("已完成 2/7 项");
+    await waitFor(() => {
+      expect(strip).toHaveTextContent("29%");
+      expect(strip).toHaveTextContent("已完成 2/7 项");
+    });
     await user.keyboard("{Control>}.{/Control}");
 
     // 2. Switch to Project Task Kanban Board

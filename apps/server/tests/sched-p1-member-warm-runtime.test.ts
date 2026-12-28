@@ -1102,6 +1102,7 @@ describe("P1-2: Member Resident Single-Brain Runtime, Strict Sandbox, Real Meter
           entries: [
             { providerId: "opencode2", modelId: "flash-lite-eco", cells: { text: "low" } },
             { providerId: "opencode2", modelId: "sonnet-std", cells: { text: "medium", reasoning: "medium" } },
+            { providerId: "opencode2", modelId: "pinned-model-99", cells: { text: "high", reasoning: "high" } },
           ],
         }),
         now,

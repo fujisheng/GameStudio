@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import {
   DEFAULT_MEMBER_RUNTIME_POLICY,
   normalizeLegacyModelSelection,
+  type BotAutonomyLevel,
 } from "@gamestudio/protocol";
 import {
   AcpClient,
@@ -64,6 +65,8 @@ export interface BotResidentMcpContext {
   onBehalfOfMemberId?: string | null;
   onBehalfOfUserId?: string | null;
   readScopeTier?: "R0" | "R1" | "R2";
+  botAutonomy?: BotAutonomyLevel | null;
+  canCreateGroup?: boolean;
   triggerThreadId?: string | null;
   triggerMessageId?: string | null;
   triggerIsPrivateDm?: boolean;
@@ -755,6 +758,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     if (ctx.onBehalfOfMemberId !== undefined) rec.onBehalfOfMemberId = ctx.onBehalfOfMemberId;
     if (ctx.onBehalfOfUserId !== undefined) rec.onBehalfOfUserId = ctx.onBehalfOfUserId;
     if (ctx.readScopeTier !== undefined) rec.readScopeTier = ctx.readScopeTier;
+    if (ctx.botAutonomy !== undefined) rec.botAutonomy = ctx.botAutonomy;
+    if (ctx.canCreateGroup !== undefined) rec.canCreateGroup = ctx.canCreateGroup;
     if (ctx.triggerThreadId !== undefined) rec.triggerThreadId = ctx.triggerThreadId;
     if (ctx.triggerMessageId !== undefined) rec.triggerMessageId = ctx.triggerMessageId;
     if (ctx.triggerIsPrivateDm !== undefined) rec.triggerIsPrivateDm = ctx.triggerIsPrivateDm;

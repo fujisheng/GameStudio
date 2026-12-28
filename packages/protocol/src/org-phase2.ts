@@ -229,6 +229,9 @@ export const GSORG_COORD_TOOLS: ReadonlyArray<string> = [
   "org_explore",
   "org_retry_ticket",
   "org_stop_ticket",
+  "org_message_ticket",
+  "org_create_group",
+  "org_conclude_group",
   "org_propose_member",
 ];
 
@@ -239,7 +242,17 @@ export const ALL_GSORG_TOOL_NAMES: ReadonlyArray<string> = [
   ...GSORG_COORD_TOOLS,
 ];
 
-export function getAllowedGsorgToolNames(readScopeTier: "R0" | "R1" | "R2"): string[] {
+export interface GsorgToolFilterOptions {
+  autonomy?: BotAutonomyLevel | null;
+  permissions?: Partial<OrgProjectPermissionsMap> | null;
+  /** Explicit create_group capability override; falls back to permissions.create_group when omitted. */
+  canCreateGroup?: boolean;
+}
+
+export function getAllowedGsorgToolNames(
+  readScopeTier: "R0" | "R1" | "R2",
+  options?: GsorgToolFilterOptions,
+): string[] {
   const out = [...GSORG_READ_R0_TOOLS];
   if (readScopeTier === "R1" || readScopeTier === "R2") {
     out.push(...GSORG_READ_R1_TOOLS);
@@ -247,7 +260,20 @@ export function getAllowedGsorgToolNames(readScopeTier: "R0" | "R1" | "R2"): str
   if (readScopeTier === "R2") {
     out.push(...GSORG_READ_R2_TOOLS);
   }
-  out.push(...GSORG_COORD_TOOLS);
+  const isReadOnly = options?.autonomy === "read_only";
+  const explicitCreateGroup =
+    typeof options?.canCreateGroup === "boolean"
+      ? options.canCreateGroup
+      : typeof options?.permissions?.create_group === "boolean"
+        ? options.permissions.create_group
+        : undefined;
+  const allowGroupTools = !isReadOnly && explicitCreateGroup !== false;
+  for (const tool of GSORG_COORD_TOOLS) {
+    if (!allowGroupTools && (tool === "org_create_group" || tool === "org_conclude_group")) {
+      continue;
+    }
+    out.push(tool);
+  }
   return out;
 }
 
