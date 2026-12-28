@@ -1968,11 +1968,14 @@ export async function buildServer(
             cleanupAutomationSweepTimer = null;
           }
           subscriptionUsageService.markClosed();
-          // Reversed shutdown order: stop accepting HTTP requests first, then tear down downstream services and DB
-          await app.close().catch(() => undefined);
+          // Reversed shutdown order: stop accepting HTTP & WS connections first,
+          // close active WS clients concurrently so app.close() never deadlocks waiting
+          // on upgraded WS sockets, then tear down downstream services and DB.
+          const appClosePromise = app.close().catch(() => undefined);
+          await wsHub.close().catch(() => undefined);
+          await appClosePromise;
           await lanDiscoveryResponder?.close().catch(() => undefined);
           await relayService.close().catch(() => undefined);
-          await wsHub.close().catch(() => undefined);
           await schedulingOrchestrator.close().catch(() => undefined);
           await dispatcherService.close().catch(() => undefined);
           try {
@@ -2014,10 +2017,11 @@ export async function buildServer(
       cleanupAutomationSweepTimer = null;
     }
     cleanupSubscriptionUsage?.markClosed();
-    await cleanupApp?.close().catch(() => undefined);
+    const cleanupAppClosePromise = cleanupApp?.close().catch(() => undefined);
+    await cleanupWsHub?.close().catch(() => undefined);
+    await cleanupAppClosePromise;
     await cleanupLanDiscovery?.close().catch(() => undefined);
     await cleanupRelay?.close().catch(() => undefined);
-    await cleanupWsHub?.close().catch(() => undefined);
     await cleanupOrchestrator?.close().catch(() => undefined);
     await cleanupDispatcher?.close().catch(() => undefined);
     try {

@@ -26,7 +26,7 @@
 ## 可用命令脚本
 - `npm run build` -> `tsc -b && npm run copy-assets -w @gamestudio/server && npm run build -w @gamestudio/web`
 - `npm run typecheck` -> `tsc -b && npm run typecheck -w @gamestudio/web`
-- `npm test` -> `vitest run`（基线 `391` 个测试文件 / `2,252` 个用例，随治理波次动态变化）
+- `npm test` -> `vitest run`（基线 `391` 个测试文件 / `2,253` 个用例，随治理波次动态变化）
 - `npm run verify:ui-static` -> `node scripts/verify-ui-v3-visual.mjs --static-gates`（8 项静态门禁 0 hits）
 - `npm run verify:ui-selftest` -> `node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`
 - `npm run verify:ui-real` -> `node scripts/verify-web-real.mjs`

@@ -786,4 +786,34 @@ describe("Wave 1-4: Browser / Unity Live / Plugin WS / Sandbox Security & Stabil
     await server.close();
     expect(getCloseHookSawNotListening()).toBe(true);
   });
+
+  it("closes cleanly without deadlocking when an active WebSocket client is connected", async () => {
+    const { server, httpBase, adminCookie, getCloseHookSawNotListening } =
+      await bootServerWithUsers();
+    const wsBase = httpBase.replace("http://", "ws://");
+    const activeClient = await openWs(`${wsBase}/ws/client`, {
+      Cookie: adminCookie,
+    });
+    expect(activeClient.statusCode).toBe(101);
+    const clientWs = activeClient.ws!;
+    const wsClosed = new Promise<void>((resolve) => {
+      clientWs.once("close", () => resolve());
+    });
+
+    try {
+      const outcome = await Promise.race([
+        server.close().then(() => "closed" as const),
+        new Promise<"timeout">((resolve) =>
+          setTimeout(() => resolve("timeout"), 3_000),
+        ),
+      ]);
+      expect(outcome).toBe("closed");
+      expect(getCloseHookSawNotListening()).toBe(true);
+      await wsClosed;
+    } finally {
+      if (clientWs.readyState !== WebSocket.CLOSED) {
+        clientWs.terminate();
+      }
+    }
+  });
 });
