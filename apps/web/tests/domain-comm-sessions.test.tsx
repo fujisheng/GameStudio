@@ -1300,14 +1300,21 @@ describe("[ui-v3-dm-sessions]", () => {
         thread: SESSIONS[0]!,
         messages: [],
       });
-      vi.spyOn(globalThis, "fetch").mockResolvedValue(
-        new Response(
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes("/org/missions")) {
+          return new Response(JSON.stringify({ missions: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(
           JSON.stringify({
             thread: { ...SESSIONS[0]!, id: "dm-new", title: "与周程序的新会话" },
           }),
           { status: 201, headers: { "Content-Type": "application/json" } },
-        ),
-      );
+        );
+      });
 
       const { rerender } = render(
         <RightDockActionsContext.Provider value={{ openRightDockPane, activateRightDockTab: vi.fn(), closeRightDockTab: vi.fn(), closeRightDock: vi.fn(), openExternalLink: vi.fn() }}>

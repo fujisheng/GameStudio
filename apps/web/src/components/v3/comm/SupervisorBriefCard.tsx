@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { DirectorDailyDigest, ProjectOrgMember } from "@gamestudio/protocol";
+import type {
+  DirectorDailyDigest,
+  ProjectOrgMember,
+  SupervisorMission,
+} from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import {
@@ -16,33 +20,120 @@ import {
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { StatusDot } from "../../ui/StatusDot";
+import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { formatCompactTokens } from "./OrgMessageCard";
 import "../../../styles/v3/comm.css";
+
+const RECENT_COMPLETED_MISSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+const MISSION_STATUS_PRIORITY: Record<string, number> = {
+  blocked: 4,
+  awaiting_summary: 3,
+  in_progress: 2,
+  open: 1,
+};
+
+export function formatMissionStatusZh(status: SupervisorMission["status"]): string {
+  switch (status) {
+    case "blocked":
+      return "待拍板";
+    case "awaiting_summary":
+      return "待汇总";
+    case "in_progress":
+      return "推进中";
+    case "open":
+      return "已开启";
+    case "completed":
+      return "近期完成";
+    case "canceled":
+      return "已取消";
+    default:
+      return status;
+  }
+}
+
+export function missionStatusToTone(status: SupervisorMission["status"]): StatusDotTone {
+  switch (status) {
+    case "blocked":
+      return "danger";
+    case "awaiting_summary":
+      return "warning";
+    case "in_progress":
+      return "accent";
+    case "completed":
+      return "success";
+    default:
+      return "neutral";
+  }
+}
+
+/**
+ * Selects the single highest-priority active or recently completed mission (within 24h).
+ * Ignores canceled missions so quiet/idle chats never show stale placeholder cards.
+ */
+export function selectPrimaryBriefMission(
+  missions: ReadonlyArray<SupervisorMission> | null | undefined,
+  referenceNowMs?: number,
+): SupervisorMission | null {
+  if (!missions || missions.length === 0) return null;
+  const nonCanceled = missions.filter((m) => m.status !== "canceled");
+  if (nonCanceled.length === 0) return null;
+
+  const active = nonCanceled
+    .filter((m) => (MISSION_STATUS_PRIORITY[m.status] ?? 0) > 0)
+    .sort((a, b) => {
+      const pa = MISSION_STATUS_PRIORITY[a.status] ?? 0;
+      const pb = MISSION_STATUS_PRIORITY[b.status] ?? 0;
+      if (pb !== pa) return pb - pa;
+      return b.updatedAt - a.updatedAt;
+    });
+  if (active.length > 0) return active[0]!;
+
+  const nowMs = Date.now();
+  const refMs = typeof referenceNowMs === "number" && Number.isFinite(referenceNowMs)
+    ? referenceNowMs
+    : nowMs;
+  const recentCompleted = nonCanceled
+    .filter((m) => {
+      if (m.status !== "completed") return false;
+      const ts = m.completedAt ?? m.updatedAt;
+      if (!Number.isFinite(ts) || ts <= 0) return false;
+      return (
+        Math.abs(refMs - ts) <= RECENT_COMPLETED_MISSION_WINDOW_MS ||
+        Math.abs(nowMs - ts) <= RECENT_COMPLETED_MISSION_WINDOW_MS
+      );
+    })
+    .sort((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt));
+  return recentCompleted[0] ?? null;
+}
 
 export interface SupervisorBriefCardProps {
   projectId: string;
   directorMember?: ProjectOrgMember | null;
   initialDigest?: DirectorDailyDigest | null;
   needsYouItems?: NeedsYouItem[];
+  missions?: ReadonlyArray<SupervisorMission>;
   todaySpendUsd?: number | null;
   defaultCollapsed?: boolean;
   compactInline?: boolean;
 }
 
 /**
- * 纯函数：仅当确实存在需要向制作人汇报的事项（运行中任务、待拍板事项、风险/阻塞或已完成交付）时返回 true。
+ * 纯函数：仅当确实存在需要向制作人汇报的事项（运行中任务、待拍板事项、风险/阻塞、已完成交付或活跃/近期根任务）时返回 true。
  * 无事发生时返回 false，避免在主管对话流中渲染空简报噪声卡片。
  */
 export function hasSupervisorBriefEvents(
   digest: DirectorDailyDigest | null | undefined,
   needsYouItems: ReadonlyArray<NeedsYouItem> | undefined,
+  missions?: ReadonlyArray<SupervisorMission> | null | undefined,
 ): boolean {
   return (
     (needsYouItems?.length ?? 0) > 0 ||
     (digest?.needsYou?.length ?? 0) > 0 ||
     (digest?.inProgressCount ?? 0) > 0 ||
     (digest?.risksAndBlocked?.length ?? 0) > 0 ||
-    (digest?.completed?.length ?? 0) > 0
+    (digest?.completed?.length ?? 0) > 0 ||
+    selectPrimaryBriefMission(missions, digest?.generatedAt) !== null
   );
 }
 
@@ -56,6 +147,7 @@ export function SupervisorBriefCard({
   directorMember = null,
   initialDigest,
   needsYouItems,
+  missions,
   todaySpendUsd,
   defaultCollapsed = true,
 }: SupervisorBriefCardProps) {
@@ -66,6 +158,9 @@ export function SupervisorBriefCard({
 
   const [digest, setDigest] = useState<DirectorDailyDigest | null>(
     initialDigest ?? null,
+  );
+  const [loadedMissions, setLoadedMissions] = useState<SupervisorMission[]>(
+    missions ? [...missions] : [],
   );
   const [costUsd, setCostUsd] = useState<number | null>(
     todaySpendUsd === undefined ? null : todaySpendUsd,
@@ -80,20 +175,26 @@ export function SupervisorBriefCard({
 
   const loadBrief = useCallback(async () => {
     try {
-      const [digRes, costRes] = await Promise.all([
+      const [digRes, costRes, missionRes] = await Promise.all([
         api.getDirectorDailyDigest(projectId).catch(() => null),
         todaySpendUsd === undefined
           ? api.getProjectOrgCosts(projectId, 1).catch(() => null)
+          : Promise.resolve(null),
+        missions === undefined && typeof api.listProjectMissions === "function"
+          ? api.listProjectMissions(projectId, { limit: 10 }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (digRes?.digest) setDigest(digRes.digest);
       if (costRes) {
         setCostUsd(costRes.totalCostUsd > 0 ? costRes.totalCostUsd : null);
       }
+      if (missions === undefined && Array.isArray(missionRes?.missions)) {
+        setLoadedMissions(missionRes.missions);
+      }
     } catch {
       // Quiet fallback when optional endpoints are unavailable
     }
-  }, [projectId, todaySpendUsd]);
+  }, [missions, projectId, todaySpendUsd]);
 
   useEffect(() => {
     if (initialDigest !== undefined) {
@@ -102,12 +203,21 @@ export function SupervisorBriefCard({
     if (todaySpendUsd !== undefined) {
       setCostUsd(todaySpendUsd);
     }
-  }, [initialDigest, todaySpendUsd]);
+    if (missions !== undefined) {
+      setLoadedMissions([...missions]);
+    }
+  }, [initialDigest, missions, todaySpendUsd]);
 
   useEffect(() => {
     if (initialDigest !== undefined) return;
     void loadBrief();
   }, [initialDigest, loadBrief]);
+
+  const effectiveMissions = missions ?? loadedMissions;
+  const activeMission = useMemo(
+    () => selectPrimaryBriefMission(effectiveMissions, digest?.generatedAt),
+    [digest?.generatedAt, effectiveMissions],
+  );
 
   const effectiveNeedsYou = useMemo(() => {
     if (needsYouItems !== undefined) {
@@ -167,9 +277,23 @@ export function SupervisorBriefCard({
     });
   };
 
-  if (!hasSupervisorBriefEvents(digest, effectiveNeedsYou)) {
+  if (!hasSupervisorBriefEvents(digest, effectiveNeedsYou, effectiveMissions)) {
     return null;
   }
+
+  const hasDigestContent =
+    (digest?.needsYou?.length ?? 0) > 0 ||
+    (digest?.inProgressCount ?? 0) > 0 ||
+    (digest?.risksAndBlocked?.length ?? 0) > 0 ||
+    (digest?.completed?.length ?? 0) > 0;
+  const missionCoordTokens = activeMission?.totalCoordTokens ?? 0;
+  const missionWorkerTokens = activeMission?.totalWorkerTokens ?? 0;
+  const missionCachedTokens = activeMission?.totalCachedTokens ?? 0;
+  const missionTotalTokens = missionCoordTokens + missionWorkerTokens;
+  const missionCacheHitPct =
+    missionTotalTokens > 0
+      ? Math.min(100, Math.round((missionCachedTokens / missionTotalTokens) * 100))
+      : 0;
 
   const directorIdentity = resolveOtherHumanOrBotIdentity({
     kind: directorMember?.kind ?? "bot",
@@ -247,7 +371,35 @@ export function SupervisorBriefCard({
         />
 
         <div className="gs-v2-brief-msg-card rounded-[12px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 py-2.5 space-y-2">
-          {digest ? (
+          {activeMission ? (
+            <div
+              data-testid="supervisor-brief-mission-summary"
+              className="flex flex-wrap items-center justify-between gap-2 text-[12px] leading-[18px]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <StatusDot tone={missionStatusToTone(activeMission.status)} size={6} />
+                <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                  {activeMission.title}
+                </span>
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {formatMissionStatusZh(activeMission.status)}
+                </span>
+              </div>
+              {missionTotalTokens > 0 || activeMission.totalCostUsd > 0 ? (
+                <span
+                  data-testid="supervisor-brief-mission-tokens"
+                  className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
+                  {`协调 ${formatCompactTokens(missionCoordTokens)} / 执行 ${formatCompactTokens(missionWorkerTokens)} Token · 缓存命中 ${missionCacheHitPct}%`}
+                  {activeMission.totalCostUsd > 0
+                    ? ` · $${activeMission.totalCostUsd.toFixed(2)}`
+                    : ""}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
+          {digest && hasDigestContent ? (
             <section data-testid="supervisor-digest-bar">
               <div className="gs-v2-digest-row">
                 <div className="gs-v2-digest-inner">

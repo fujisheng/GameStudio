@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   isBotMemberKind,
+  type DynamicGroupMeta,
   type OrgMessage,
   type ProjectOrgMember,
   type StructuredMention,
@@ -68,13 +69,16 @@ import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
+import { StatusDot } from "../../ui/StatusDot";
 import { OrgMessageCard } from "./OrgMessageCard";
+
+export type GroupChatThread = OrgThreadV3 & Partial<DynamicGroupMeta>;
 
 export interface GroupChatViewProps {
   projectId: string;
-  thread: OrgThreadV3;
+  thread: GroupChatThread;
   members: ReadonlyArray<ProjectOrgMember>;
-  onThreadUpdated?: (thread: OrgThreadV3) => void;
+  onThreadUpdated?: (thread: GroupChatThread) => void;
   onThreadArchived?: (threadId: string) => void;
   onBack?: () => void;
   backLabel?: string;
@@ -110,6 +114,7 @@ export function GroupChatView({
   const draftScope = `thread:${thread.id}`;
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
 
+  const [threadMeta, setThreadMeta] = useState<GroupChatThread>(thread);
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -130,6 +135,15 @@ export function GroupChatView({
   const [memberBusyId, setMemberBusyId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [concludeOpen, setConcludeOpen] = useState(false);
+  const [concludeSummary, setConcludeSummary] = useState("");
+  const [concludeArchive, setConcludeArchive] = useState(true);
+  const [concludeBusy, setConcludeBusy] = useState(false);
+  const [concludeError, setConcludeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setThreadMeta(thread);
+  }, [thread]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -180,6 +194,18 @@ export function GroupChatView({
     try {
       const res = await api.listOrgThreadMessages(projectId, thread.id);
       setMessages(res.messages ?? []);
+      if (res.thread) {
+        setThreadMeta((prev) => {
+          const prevClosed =
+            Boolean(prev.isDynamicGroup) &&
+            (prev.groupStatus === "concluded" || prev.groupStatus === "archived");
+          const nextActive = res.thread.groupStatus === "active" && !res.thread.archivedAt;
+          if (prevClosed && nextActive) {
+            return prev;
+          }
+          return { ...prev, ...res.thread };
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载群聊消息失败");
     } finally {
@@ -302,12 +328,31 @@ export function GroupChatView({
     });
   };
 
+  const isDynamicGroup = Boolean(threadMeta.isDynamicGroup);
+  const dynamicStatus =
+    threadMeta.groupStatus ?? (threadMeta.archivedAt ? "archived" : "active");
+  const isDynamicActive =
+    isDynamicGroup && dynamicStatus === "active" && !threadMeta.archivedAt;
+  const isDynamicClosed = isDynamicGroup && !isDynamicActive;
+  const dynamicMaxMessages =
+    typeof threadMeta.groupMaxMessages === "number" && threadMeta.groupMaxMessages > 0
+      ? threadMeta.groupMaxMessages
+      : null;
+  const dynamicStatusLabel = isDynamicActive
+    ? dynamicMaxMessages !== null
+      ? `动态讨论 · ${messages.length}/${dynamicMaxMessages} 条`
+      : `动态讨论 · ${messages.length} 条`
+    : dynamicStatus === "archived" || Boolean(threadMeta.archivedAt)
+      ? "已归档结项"
+      : "已结项";
+
   const canSubmit =
+    !isDynamicClosed &&
     !hasUploadingAttachments &&
     Boolean(draft.trim() || pendingLinks.length > 0 || readyAttachments.length > 0);
 
   const handleSend = async () => {
-    if (!canSubmit || sending) return;
+    if (isDynamicClosed || !canSubmit || sending) return;
     const textWithLinks = composeMessageTextWithLinks(draft, pendingLinks);
     const imageLines = readyAttachments
       .filter((att) => Boolean(att.id))
@@ -482,10 +527,39 @@ export function GroupChatView({
   );
 
   const openGroupInfo = () => {
-    setEditTitle(thread.title);
-    setEditDesc(thread.description ?? "");
+    setEditTitle(threadMeta.title);
+    setEditDesc(threadMeta.description ?? "");
     setEditError(null);
     setInfoOpen(true);
+  };
+
+  const handleConcludeDynamicGroup = async () => {
+    const trimmed = concludeSummary.trim();
+    if (!trimmed || trimmed.length > 300 || concludeBusy) return;
+    setConcludeBusy(true);
+    setConcludeError(null);
+    try {
+      const res = await api.concludeDynamicGroup(projectId, threadMeta.id, {
+        summaryMd: trimmed,
+        archive: concludeArchive,
+        ...(threadMeta.missionId ? { missionId: threadMeta.missionId } : {}),
+      });
+      const updatedThread: GroupChatThread = {
+        ...threadMeta,
+        ...res.thread,
+        isDynamicGroup: true,
+      };
+      setThreadMeta(updatedThread);
+      onThreadUpdated?.(updatedThread);
+      notifyCommThreadsChanged(projectId);
+      setConcludeOpen(false);
+      setConcludeSummary("");
+      await loadMessages();
+    } catch (err) {
+      setConcludeError(err instanceof Error ? err.message : "结项失败，请重试");
+    } finally {
+      setConcludeBusy(false);
+    }
   };
 
   const subtitle = `${thread.participants?.length ?? 0} 成员 · ${
@@ -529,27 +603,62 @@ export function GroupChatView({
         }
         subtitle={subtitle}
         belowHeader={
-          searchOpen ? (
-            <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
-              <StudioIcon name="search" size="xs" tone="muted" />
-              <input
-                type="text"
-                data-testid="group-search-input"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索消息内容或发言人…"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
-              />
-              {searchQuery ? (
-                <IconActionButton
-                  icon="close"
-                  size="sm"
-                  label="清空搜索"
-                  tooltip="清空搜索"
-                  onClick={() => setSearchQuery("")}
-                />
+          isDynamicGroup || searchOpen ? (
+            <>
+              {isDynamicGroup ? (
+                <div
+                  data-testid="group-dynamic-banner"
+                  className="gs-hairline-b flex h-[36px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4"
+                >
+                  <span
+                    data-testid="group-dynamic-status-pill"
+                    className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-medium tabular-nums text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                  >
+                    <StatusDot
+                      tone={isDynamicActive ? "accent" : "neutral"}
+                      size={6}
+                    />
+                    <span className="truncate">{dynamicStatusLabel}</span>
+                  </span>
+                  {isDynamicActive ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      testId="group-conclude-trigger"
+                      onClick={() => {
+                        setConcludeError(null);
+                        setConcludeArchive(true);
+                        setConcludeOpen(true);
+                      }}
+                    >
+                      结项总结
+                    </Button>
+                  ) : null}
+                </div>
               ) : null}
-            </div>
+              {searchOpen ? (
+                <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
+                  <StudioIcon name="search" size="xs" tone="muted" />
+                  <input
+                    type="text"
+                    data-testid="group-search-input"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜索消息内容或发言人…"
+                    className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  />
+                  {searchQuery ? (
+                    <IconActionButton
+                      icon="close"
+                      size="sm"
+                      label="清空搜索"
+                      tooltip="清空搜索"
+                      onClick={() => setSearchQuery("")}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null
         }
       />
@@ -810,10 +919,16 @@ export function GroupChatView({
         textareaRef={textareaRef}
         value={draft}
         onChange={updateDraft}
-        placeholder={`发消息到 # ${thread.title}，@ 成员触发 AI 回复…`}
+        placeholder={
+          isDynamicClosed
+            ? "动态讨论已结项，无法继续发言"
+            : `发消息到 # ${threadMeta.title}，@ 成员触发 AI 回复…`
+        }
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,
+          disabled: isDynamicClosed,
+          disabledReason: isDynamicClosed ? "动态讨论已结项，无法继续发言" : null,
           canSubmit,
           sendShortcut: studio?.sendShortcut ?? "enter",
         }}
@@ -1116,6 +1231,80 @@ export function GroupChatView({
           {editError ? (
             <div role="alert" className="text-[11px] text-[var(--destructive)]">
               {editError}
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={concludeOpen}
+        onClose={() => {
+          if (!concludeBusy) setConcludeOpen(false);
+        }}
+        title="结项总结"
+        description="填写简洁结论（最多 300 字），结项后将锁定发言。"
+        size="sm"
+        className="gs-modal-fixed-height gs-modal-fixed-height-compact"
+        testId="group-conclude-dialog"
+        dismissOnScrim={!concludeBusy}
+        footer={
+          <>
+            <Button
+              variant="ghost"
+              disabled={concludeBusy}
+              onClick={() => setConcludeOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={concludeBusy}
+              disabled={
+                concludeBusy ||
+                !concludeSummary.trim() ||
+                concludeSummary.trim().length > 300
+              }
+              testId="group-conclude-submit-btn"
+              onClick={() => void handleConcludeDynamicGroup()}
+            >
+              确认结项
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-[12px]">
+          <label className="block space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-[var(--foreground)]">结论摘要</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground)]">
+                {concludeSummary.trim().length}/300
+              </span>
+            </div>
+            <textarea
+              data-testid="group-conclude-summary-input"
+              value={concludeSummary}
+              maxLength={300}
+              rows={5}
+              onChange={(e) => setConcludeSummary(e.target.value)}
+              placeholder="概括已达成的结论、关键取舍与后续动作…"
+              className="gs-ring-hairline w-full resize-none rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-composer))] px-3 py-2 text-[12px] leading-[18px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] focus:ring-1 focus:ring-[var(--brand)]"
+            />
+          </label>
+
+          <label className="flex items-center gap-2 text-[12px] text-[var(--foreground,var(--gs-text-secondary))]">
+            <input
+              type="checkbox"
+              data-testid="group-conclude-archive-checkbox"
+              checked={concludeArchive}
+              onChange={(e) => setConcludeArchive(e.target.checked)}
+              className="gs-checkbox"
+            />
+            <span>结项后归档此动态群聊</span>
+          </label>
+
+          {concludeError ? (
+            <div role="alert" className="text-[11px] text-[var(--destructive)]">
+              {concludeError}
             </div>
           ) : null}
         </div>

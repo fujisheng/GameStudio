@@ -17,6 +17,7 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "../SettingsControls";
+import { ProjectRuntimePolicySection } from "./ProjectRuntimePolicySection";
 import { useStudioServerSettings } from "./useStudioServerSettings";
 
 const DispatchSimulatorDialog = lazy(
@@ -221,6 +222,12 @@ export function DispatchSettingsSection({
           />
         </SettingsRow>
       </SettingsSection>
+
+      <ProjectRuntimePolicySection
+        highlighted={highlightedAnchor === "settings-scheduling-economy-section"}
+        onNotice={onNotice}
+        onError={onError}
+      />
 
       <SettingsSection
         id="settings-collaboration-section"

@@ -4,6 +4,7 @@ import {
   isBotMemberKind,
   type OrgMessage,
   type ProjectOrgMember,
+  type SupervisorMission,
 } from "@gamestudio/protocol";
 import { api, dispatchAttachmentUrl } from "../../../lib/api";
 import {
@@ -59,7 +60,17 @@ import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
-import { OrgMessageCard } from "./OrgMessageCard";
+import { StatusDot } from "../../ui/StatusDot";
+import {
+  OrgMessageCard,
+  formatCompactTokens,
+  type OrgMessageCardProps,
+} from "./OrgMessageCard";
+import {
+  formatMissionStatusZh,
+  missionStatusToTone,
+  selectPrimaryBriefMission,
+} from "./SupervisorBriefCard";
 
 export interface MemberChatViewProps {
   scope?: CommScope;
@@ -67,8 +78,13 @@ export interface MemberChatViewProps {
   member: ProjectOrgMember;
   sessions: ReadonlyArray<OrgThreadV3>;
   activeThreadId?: string;
+  missions?: ReadonlyArray<SupervisorMission>;
   onSelectSession?: (threadId: string) => void;
   onSessionCreated?: (thread: OrgThreadV3) => void;
+  onOpenReport?: (taskId: string) => void;
+  onOpenAgentSession?: (jobId: string) => void;
+  onOpenExplorePlan?: (planId: string) => void;
+  onResolveDecision?: OrgMessageCardProps["onResolveDecision"];
   onBack?: () => void;
   backLabel?: string;
 }
@@ -82,8 +98,13 @@ export function MemberChatView({
   member,
   sessions,
   activeThreadId,
+  missions,
   onSelectSession,
   onSessionCreated,
+  onOpenReport,
+  onOpenAgentSession,
+  onOpenExplorePlan,
+  onResolveDecision,
   onBack,
   backLabel,
 }: MemberChatViewProps) {
@@ -118,6 +139,9 @@ export function MemberChatView({
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+  const [loadedMissions, setLoadedMissions] = useState<SupervisorMission[]>(
+    missions ? [...missions] : [],
+  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -200,6 +224,53 @@ export function MemberChatView({
     });
   }, [loadMessages, projectId]);
 
+  useEffect(() => {
+    if (missions !== undefined) {
+      setLoadedMissions([...missions]);
+      return;
+    }
+    if (typeof api.listProjectMissions !== "function") return;
+    let active = true;
+    void api
+      .listProjectMissions(projectId, {
+        ownerMemberId: member.memberId,
+        limit: 5,
+      })
+      .then((res) => {
+        if (active && Array.isArray(res?.missions)) {
+          setLoadedMissions(res.missions);
+        }
+      })
+      .catch(() => {
+        // Quiet fallback when optional mission endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, [member.memberId, missions, projectId]);
+
+  const effectiveMissions = missions ?? loadedMissions;
+  const activeMission = useMemo(() => {
+    if (activeThread) {
+      const threadMatched = effectiveMissions.filter(
+        (m) => m.originThreadId === activeThread.id,
+      );
+      const pickedFromThread = selectPrimaryBriefMission(threadMatched);
+      if (pickedFromThread) return pickedFromThread;
+    }
+    return selectPrimaryBriefMission(effectiveMissions);
+  }, [activeThread, effectiveMissions]);
+
+  const missionCoordTokens = activeMission?.totalCoordTokens ?? 0;
+  const missionWorkerTokens = activeMission?.totalWorkerTokens ?? 0;
+  const missionTotalTokens = missionCoordTokens + missionWorkerTokens;
+  const missionCoordPct =
+    missionTotalTokens > 0
+      ? Math.round((missionCoordTokens / missionTotalTokens) * 100)
+      : 0;
+  const missionWorkerPct =
+    missionTotalTokens > 0 ? Math.max(0, 100 - missionCoordPct) : 0;
+
   const visibleMessages = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
     const sorted = [...messages].sort((a, b) => a.createdAt - b.createdAt);
@@ -271,10 +342,14 @@ export function MemberChatView({
         onSelectSession?.(targetThread.id);
       }
       const sendSeq = reqSeqRef.current;
+      const attachmentIds = readyAttachments
+        .map((att) => att.id)
+        .filter((id): id is string => Boolean(id));
       await api.postOrgThreadMessage(projectId, targetThread.id, {
         msgType: "chat",
         subject: "",
         bodyMd,
+        ...(attachmentIds.length > 0 ? { payload: { attachmentIds } } : {}),
       });
       updateDraft("");
       setPendingLinks([]);
@@ -450,26 +525,60 @@ export function MemberChatView({
         }
         subtitle={subtitle}
         belowHeader={
-          searchOpen ? (
-            <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
-              <StudioIcon name="search" size="xs" tone="muted" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索私聊消息…"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
-              />
-              {searchQuery ? (
-                <IconActionButton
-                  icon="close"
-                  size="sm"
-                  label="清空搜索"
-                  tooltip="清空搜索"
-                  onClick={() => setSearchQuery("")}
-                />
+          activeMission || searchOpen ? (
+            <>
+              {activeMission ? (
+                <div
+                  data-testid="member-chat-mission-strip"
+                  className="gs-hairline-b flex h-[32px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 text-[11px]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                    <StatusDot
+                      tone={missionStatusToTone(activeMission.status)}
+                      size={6}
+                    />
+                    <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                      {activeMission.title}
+                    </span>
+                    <span className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      · {formatMissionStatusZh(activeMission.status)}
+                    </span>
+                  </span>
+                  {missionTotalTokens > 0 || activeMission.totalCostUsd > 0 ? (
+                    <span
+                      data-testid="member-chat-mission-tokens"
+                      className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                    >
+                      {`协调 ${formatCompactTokens(missionCoordTokens)} (${missionCoordPct}%) · 执行 ${formatCompactTokens(missionWorkerTokens)} (${missionWorkerPct}%)`}
+                      {activeMission.totalCostUsd > 0
+                        ? ` · $${activeMission.totalCostUsd.toFixed(2)}`
+                        : ""}
+                    </span>
+                  ) : null}
+                </div>
               ) : null}
-            </div>
+              {searchOpen ? (
+                <div className="gs-hairline-b flex h-[36px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4">
+                  <StudioIcon name="search" size="xs" tone="muted" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="搜索私聊消息…"
+                    className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  />
+                  {searchQuery ? (
+                    <IconActionButton
+                      icon="close"
+                      size="sm"
+                      label="清空搜索"
+                      tooltip="清空搜索"
+                      onClick={() => setSearchQuery("")}
+                    />
+                  ) : null}
+                </div>
+              ) : null}
+            </>
           ) : null
         }
       />
@@ -542,7 +651,15 @@ export function MemberChatView({
                     />
                     <div className={UNIFIED_USER_BUBBLE_CLASS}>
                       <ChatAutolinkText text={msg.bodyMd} />
-                      <OrgMessageCard projectId={projectId} message={msg} />
+                      <OrgMessageCard
+                        projectId={projectId}
+                        message={msg}
+                        onOpenReport={onOpenReport}
+                        onOpenAgentSession={onOpenAgentSession}
+                        onOpenExplorePlan={onOpenExplorePlan}
+                        onResolveDecision={onResolveDecision}
+                        onActionDone={() => void loadMessages()}
+                      />
                     </div>
                   </div>
                   <div className="mt-0.5 shrink-0">
@@ -601,7 +718,15 @@ export function MemberChatView({
                       context={{ surface: "chat", projectId }}
                     />
                   </div>
-                  <OrgMessageCard projectId={projectId} message={msg} />
+                  <OrgMessageCard
+                    projectId={projectId}
+                    message={msg}
+                    onOpenReport={onOpenReport}
+                    onOpenAgentSession={onOpenAgentSession}
+                    onOpenExplorePlan={onOpenExplorePlan}
+                    onResolveDecision={onResolveDecision}
+                    onActionDone={() => void loadMessages()}
+                  />
                 </div>
               </div>
             );

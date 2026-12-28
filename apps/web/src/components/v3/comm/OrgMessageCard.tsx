@@ -17,7 +17,202 @@ export interface OrgMessageCardProps {
   onOpenWorkItem?: (itemId: string) => void;
   onOpenDiff?: (taskId: string, filePath: string) => void;
   onOpenReport?: (taskId: string) => void;
+  onOpenAgentSession?: (jobId: string) => void;
+  onOpenExplorePlan?: (planId: string) => void;
+  onResolveDecision?: (input: {
+    messageId: string;
+    decisionId?: string | null;
+    choice: string;
+    label?: string;
+    note?: string;
+  }) => void | Promise<void>;
   onActionDone?: () => void;
+}
+
+/** Formats token counts compactly for restrained inline telemetry badges. */
+export function formatCompactTokens(count: number): string {
+  const safe = Number.isFinite(count) ? Math.max(0, Math.round(count)) : 0;
+  if (safe >= 1_000_000) {
+    const m = safe / 1_000_000;
+    return `${Number.isInteger(m) ? m : m.toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (safe >= 1_000) {
+    const k = safe / 1_000;
+    return `${Number.isInteger(k) ? k : k.toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(safe);
+}
+
+interface ParsedReportLink {
+  taskId: string;
+  label: string;
+}
+
+interface ParsedProgressItem {
+  jobId: string;
+  title: string;
+  roleLabel: string | null;
+  status: string;
+}
+
+interface ParsedDecisionOption {
+  value: string;
+  label: string;
+  description: string | null;
+  tone: "primary" | "danger" | "neutral";
+}
+
+function readFirstNumber(obj: Record<string, unknown>, keys: readonly string[]): number | null {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val)) return val;
+  }
+  return null;
+}
+
+function parseUsageSummary(payload: Record<string, unknown>): {
+  coordTokens: number;
+  workerTokens: number;
+  cachedTokens: number;
+  costUsd: number;
+} | null {
+  const nestedUsage =
+    payload.usage && typeof payload.usage === "object"
+      ? (payload.usage as Record<string, unknown>)
+      : null;
+  const nestedTokens =
+    payload.tokens && typeof payload.tokens === "object"
+      ? (payload.tokens as Record<string, unknown>)
+      : null;
+  const sources = [payload, nestedUsage, nestedTokens].filter(
+    (s): s is Record<string, unknown> => s !== null,
+  );
+  const pick = (keys: readonly string[]) => {
+    for (const src of sources) {
+      const val = readFirstNumber(src, keys);
+      if (val !== null) return Math.max(0, val);
+    }
+    return 0;
+  };
+  const coordTokens = pick(["totalCoordTokens", "coordTokens", "coordinationTokens", "coord"]);
+  const workerTokens = pick(["totalWorkerTokens", "workerTokens", "executionTokens", "worker"]);
+  const cachedTokens = pick(["totalCachedTokens", "cachedTokens", "cachedInputTokens", "cached"]);
+  const costUsd = pick(["totalCostUsd", "costUsd", "estimatedCostUsd", "cost"]);
+  if (coordTokens <= 0 && workerTokens <= 0 && costUsd <= 0) {
+    return null;
+  }
+  return { coordTokens, workerTokens, cachedTokens, costUsd };
+}
+
+function parseReportLinks(payload: Record<string, unknown>): ParsedReportLink[] {
+  const out: ParsedReportLink[] = [];
+  if (Array.isArray(payload.reports)) {
+    for (const entry of payload.reports.slice(0, 6)) {
+      if (!entry || typeof entry !== "object") continue;
+      const rec = entry as Record<string, unknown>;
+      const taskId = readString(rec, ["taskId", "reportTaskId", "jobId", "id"]);
+      if (!taskId) continue;
+      const label = readString(rec, ["title", "label", "name"]) || "查看报告";
+      out.push({ taskId, label });
+    }
+  }
+  if (out.length === 0) {
+    const singleTaskId = readString(payload, ["reportTaskId", "taskId"]);
+    if (singleTaskId) {
+      out.push({
+        taskId: singleTaskId,
+        label: readString(payload, ["reportTitle", "reportLabel"]) || "查看任务报告",
+      });
+    }
+  }
+  return out;
+}
+
+function parseProgressItems(payload: Record<string, unknown>): ParsedProgressItem[] {
+  const rawList =
+    Array.isArray(payload.items)
+      ? payload.items
+      : Array.isArray(payload.agents)
+        ? payload.agents
+        : Array.isArray(payload.tickets)
+          ? payload.tickets
+          : Array.isArray(payload.jobs)
+            ? payload.jobs
+            : [];
+  const out: ParsedProgressItem[] = [];
+  for (const entry of rawList.slice(0, 8)) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry as Record<string, unknown>;
+    const jobId = readString(rec, ["jobId", "ticketId", "id"]);
+    if (!jobId) continue;
+    out.push({
+      jobId,
+      title: readString(rec, ["title", "label", "name"]) || jobId,
+      roleLabel: readString(rec, ["roleLabel", "role"]),
+      status: readString(rec, ["status"]) || "in_progress",
+    });
+  }
+  return out;
+}
+
+function parseDecisionOptions(raw: unknown): ParsedDecisionOption[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ParsedDecisionOption[] = [];
+  raw.forEach((entry, idx) => {
+    if (typeof entry === "string") {
+      const clean = entry.trim();
+      if (clean) {
+        out.push({
+          value: `opt-${idx + 1}`,
+          label: clean,
+          description: null,
+          tone: idx === 0 ? "primary" : "neutral",
+        });
+      }
+      return;
+    }
+    if (entry && typeof entry === "object") {
+      const rec = entry as Record<string, unknown>;
+      const label = readString(rec, ["label", "title", "name"]);
+      if (!label) return;
+      const value = readString(rec, ["value", "id"]) || `opt-${idx + 1}`;
+      const description = readString(rec, ["description", "hint"]);
+      const rawTone = readString(rec, ["tone"]);
+      const tone: "primary" | "danger" | "neutral" =
+        rawTone === "primary"
+          ? "primary"
+          : rawTone === "danger"
+            ? "danger"
+            : "neutral";
+      out.push({ value, label, description, tone });
+    }
+  });
+  return out;
+}
+
+function parseKeyPoints(payload: Record<string, unknown>): string[] {
+  const raw =
+    Array.isArray(payload.keyPoints)
+      ? payload.keyPoints
+      : Array.isArray(payload.points)
+        ? payload.points
+        : Array.isArray(payload.highlights)
+          ? payload.highlights
+          : Array.isArray(payload.findings)
+            ? payload.findings
+            : Array.isArray(payload.steps)
+              ? payload.steps
+              : [];
+  const out: string[] = [];
+  for (const entry of raw.slice(0, 6)) {
+    if (typeof entry === "string" && entry.trim()) {
+      out.push(entry.trim());
+    } else if (entry && typeof entry === "object") {
+      const text = readString(entry as Record<string, unknown>, ["text", "title", "summary", "label"]);
+      if (text) out.push(text);
+    }
+  }
+  return out;
 }
 
 interface DiffLine {
@@ -116,16 +311,22 @@ export function OrgMessageCard({
   onOpenWorkItem,
   onOpenDiff,
   onOpenReport,
+  onOpenAgentSession,
+  onOpenExplorePlan,
+  onResolveDecision,
   onActionDone,
 }: OrgMessageCardProps) {
   const rightDock = useOptionalRightDockActions();
   const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
+  const [busyDecisionChoice, setBusyDecisionChoice] = useState<string | null>(null);
+  const [localDecisionChoice, setLocalDecisionChoice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const payload = (message.payload ?? {}) as Record<string, unknown>;
-  const cardKind = readString(payload, ["card", "cardKind"]);
+  const cardKind = readString(payload, ["card", "cardKind", "kind"]);
+  const normalizedCardKind = cardKind?.toLowerCase() ?? null;
   const ticketId = readString(payload, ["ticketId"]);
   const taskId = readString(payload, ["taskId", "reportTaskId"]);
   const filePath = readString(payload, ["filePath"]);
@@ -133,18 +334,36 @@ export function OrgMessageCard({
   const additions = readNumber(payload, "additions");
   const deletions = readNumber(payload, "deletions");
 
+  const hasMissionOutcomeCard =
+    normalizedCardKind === "mission_summary" || normalizedCardKind === "outcome_card";
+  const hasProgressCapsuleCard = normalizedCardKind === "progress_capsule";
+  const hasDecisionCard = normalizedCardKind === "decision_card";
+  const hasExplorePlanCard =
+    normalizedCardKind === "explore_plan_card" || normalizedCardKind === "explore_plan";
+
   const hasDiffCard =
-    cardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
+    normalizedCardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
   const workItemId = message.workItemId || readString(payload, ["workItemId"]);
-  const hasWorkItemCard = cardKind === "work_item" || Boolean(workItemId);
+  const hasWorkItemCard = normalizedCardKind === "work_item" || Boolean(workItemId);
   const hasReportCard =
-    cardKind === "report" || (!hasDiffCard && Boolean(readString(payload, ["reportTaskId"])));
+    !hasMissionOutcomeCard &&
+    (normalizedCardKind === "report" ||
+      (!hasDiffCard && Boolean(readString(payload, ["reportTaskId"]))));
   const artifactObj =
     payload.artifact && typeof payload.artifact === "object"
       ? (payload.artifact as Record<string, unknown>)
       : null;
 
-  if (!hasDiffCard && !hasWorkItemCard && !hasReportCard && !artifactObj) {
+  if (
+    !hasMissionOutcomeCard &&
+    !hasProgressCapsuleCard &&
+    !hasDecisionCard &&
+    !hasExplorePlanCard &&
+    !hasDiffCard &&
+    !hasWorkItemCard &&
+    !hasReportCard &&
+    !artifactObj
+  ) {
     return null;
   }
 
@@ -181,6 +400,136 @@ export function OrgMessageCard({
     });
   };
 
+  const openAgentSession = (targetJobId: string) => {
+    if (onOpenAgentSession) {
+      onOpenAgentSession(targetJobId);
+      return;
+    }
+    rightDock?.openRightDockPane({
+      kind: "worker_session",
+      payload: { projectId, jobId: targetJobId },
+    });
+  };
+
+  const openExplorePlan = (
+    planId: string | null,
+    docPath: string | null,
+    fallbackTaskId: string | null,
+  ) => {
+    if (planId && onOpenExplorePlan) {
+      onOpenExplorePlan(planId);
+      return;
+    }
+    if (planId) {
+      rightDock?.openRightDockPane({
+        kind: "creative_plan",
+        payload: { projectId, planId },
+      });
+      return;
+    }
+    if (docPath) {
+      rightDock?.openRightDockPane({
+        kind: "knowledge_doc",
+        payload: {
+          projectId,
+          path: docPath,
+          title: docPath.split("/").pop() || docPath,
+        },
+      });
+      return;
+    }
+    if (fallbackTaskId) {
+      openReport(fallbackTaskId);
+    }
+  };
+
+  const handleDecisionSelect = async (opt: ParsedDecisionOption) => {
+    if (busyDecisionChoice) return;
+    setBusyDecisionChoice(opt.value);
+    setActionError(null);
+    const decisionId = readString(payload, ["decisionId", "targetId"]);
+    try {
+      if (onResolveDecision) {
+        await onResolveDecision({
+          messageId: message.id,
+          decisionId,
+          choice: opt.value,
+          label: opt.label,
+        });
+      } else {
+        await api.resolveDispatchDecision(
+          projectId,
+          decisionId || message.id,
+          opt.value,
+        );
+      }
+      setLocalDecisionChoice(opt.label);
+      onActionDone?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "提交决策失败");
+    } finally {
+      setBusyDecisionChoice(null);
+    }
+  };
+
+  const usageSummary = hasMissionOutcomeCard ? parseUsageSummary(payload) : null;
+  const missionReportLinks = hasMissionOutcomeCard ? parseReportLinks(payload) : [];
+  const missionStatus = hasMissionOutcomeCard ? readString(payload, ["status"]) : null;
+  const progressItems = hasProgressCapsuleCard ? parseProgressItems(payload) : [];
+  const progressBatchCount = hasProgressCapsuleCard
+    ? readFirstNumber(payload, ["batchCount", "batches"])
+    : null;
+  const progressCompletedCount = hasProgressCapsuleCard
+    ? readFirstNumber(payload, ["completedCount", "doneCount", "completed"])
+    : null;
+  const progressTotalCount = hasProgressCapsuleCard
+    ? readFirstNumber(payload, ["totalCount", "total"])
+    : null;
+  const progressDirectJobId = hasProgressCapsuleCard
+    ? readString(payload, ["jobId", "ticketId"])
+    : null;
+  const derivedDoneCount =
+    progressCompletedCount ??
+    (progressItems.length > 0
+      ? progressItems.filter((it) =>
+          ["done", "completed", "succeeded", "merged"].includes(it.status.toLowerCase()),
+        ).length
+      : null);
+  const derivedTotalCount =
+    progressTotalCount ?? (progressItems.length > 0 ? progressItems.length : null);
+  const decisionOptions = hasDecisionCard ? parseDecisionOptions(payload.options) : [];
+  const decisionStatusRaw = hasDecisionCard
+    ? (readString(payload, ["status"]) ?? "").toLowerCase()
+    : "";
+  const preResolvedChoice = hasDecisionCard
+    ? readString(payload, ["selectedChoice", "resolvedChoice", "decisionChoice"])
+    : null;
+  const isDecisionSuperseded =
+    hasDecisionCard &&
+    ["superseded", "canceled", "cancelled", "expired", "dismissed"].includes(
+      decisionStatusRaw,
+    );
+  const isDecisionResolved =
+    hasDecisionCard &&
+    !isDecisionSuperseded &&
+    (decisionStatusRaw === "resolved" ||
+      Boolean(preResolvedChoice) ||
+      Boolean(localDecisionChoice));
+  const decisionResolvedText = localDecisionChoice || preResolvedChoice || "已确认";
+  const decisionSupersededReason = hasDecisionCard
+    ? readString(payload, ["supersededReason", "reason"])
+    : null;
+  const exploreKeyPoints = hasExplorePlanCard ? parseKeyPoints(payload) : [];
+  const explorePlanId = hasExplorePlanCard
+    ? readString(payload, ["planId", "explorePlanId", "id"])
+    : null;
+  const exploreDocPath = hasExplorePlanCard
+    ? readString(payload, ["docPath", "path"])
+    : null;
+  const exploreTaskId = hasExplorePlanCard
+    ? readString(payload, ["taskId", "reportTaskId"])
+    : null;
+
   const handleMergeAction = async (action: "approve" | "discard") => {
     if (!ticketId || busyAction) return;
     setBusyAction(action);
@@ -203,6 +552,279 @@ export function OrgMessageCard({
 
   return (
     <div className="mt-2 space-y-2" data-testid={`org-msg-card-${message.id}`}>
+      {hasMissionOutcomeCard ? (
+        <div
+          data-testid={`org-msg-mission-summary-${message.id}`}
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-2.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              <StatusDot
+                tone={
+                  payload.anyFailed
+                    ? "warning"
+                    : missionStatus
+                      ? statusToTone(missionStatus)
+                      : "success"
+                }
+                size={6}
+              />
+              <span className="truncate">
+                {readString(payload, ["title", "missionTitle"]) ||
+                  message.subject ||
+                  (normalizedCardKind === "outcome_card" ? "成果验收卡" : "任务交付汇总")}
+              </span>
+            </div>
+            {missionStatus ? (
+              <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {formatStatusZh(missionStatus)}
+              </span>
+            ) : null}
+          </div>
+
+          {readString(payload, ["summary", "summaryMd", "executiveSummary"]) ? (
+            <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <ChatAutolinkText
+                text={readString(payload, ["summary", "summaryMd", "executiveSummary"])!}
+                mentions={msgMentions}
+                members={members}
+                onMentionClick={onMentionClick}
+              />
+            </div>
+          ) : null}
+
+          {missionReportLinks.length > 0 || usageSummary ? (
+            <div className="gs-hairline-t flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {missionReportLinks.map((rep, idx) => (
+                  <button
+                    key={`${rep.taskId}-${idx}`}
+                    type="button"
+                    data-testid={`org-msg-mission-report-link-${message.id}-${idx}`}
+                    onClick={() => openReport(rep.taskId)}
+                    className="gs-comm-link inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  >
+                    <span>{rep.label}</span>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                ))}
+              </div>
+              {usageSummary ? (
+                <span
+                  data-testid={`org-msg-mission-usage-${message.id}`}
+                  className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
+                  {`协调 ${formatCompactTokens(usageSummary.coordTokens)} / 执行 ${formatCompactTokens(usageSummary.workerTokens)}`}
+                  {usageSummary.costUsd > 0 ? ` · $${usageSummary.costUsd.toFixed(2)}` : ""}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasProgressCapsuleCard ? (
+        <div
+          data-testid={`org-msg-progress-capsule-${message.id}`}
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2 text-[12px]">
+            <div className="flex min-w-0 items-center gap-2 font-medium text-[var(--foreground,var(--gs-text-strong))]">
+              <StatusDot
+                tone={
+                  derivedDoneCount !== null &&
+                  derivedTotalCount !== null &&
+                  derivedTotalCount > 0 &&
+                  derivedDoneCount >= derivedTotalCount
+                    ? "success"
+                    : "accent"
+                }
+                size={6}
+              />
+              <span className="truncate">
+                {readString(payload, ["title", "label"]) || message.subject || "执行进度"}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {progressBatchCount !== null ? <span>{progressBatchCount} 批次</span> : null}
+              {derivedDoneCount !== null && derivedTotalCount !== null ? (
+                <span>
+                  {derivedDoneCount}/{derivedTotalCount}
+                </span>
+              ) : null}
+              {progressItems.length === 0 && progressDirectJobId ? (
+                <button
+                  type="button"
+                  data-testid={`org-msg-progress-item-${message.id}-${progressDirectJobId}`}
+                  onClick={() => openAgentSession(progressDirectJobId)}
+                  className="gs-comm-link font-sans text-[11px] font-medium hover:underline"
+                >
+                  查看会话 ›
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {progressItems.length > 0 ? (
+            <div className="space-y-0.5 pt-0.5">
+              {progressItems.map((item) => (
+                <button
+                  key={item.jobId}
+                  type="button"
+                  data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
+                  onClick={() => openAgentSession(item.jobId)}
+                  className="flex min-h-[28px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                >
+                  <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
+                    <StatusDot tone={statusToTone(item.status)} size={6} />
+                    <span className="truncate">{item.title}</span>
+                    {item.roleLabel ? (
+                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        · {item.roleLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {formatStatusZh(item.status)} ›
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasDecisionCard ? (
+        <div
+          data-testid={`org-msg-decision-card-${message.id}`}
+          data-decision-status={
+            isDecisionSuperseded ? "superseded" : isDecisionResolved ? "resolved" : "pending_decision"
+          }
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-2.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              <StatusDot
+                tone={
+                  isDecisionSuperseded
+                    ? "neutral"
+                    : isDecisionResolved
+                      ? "success"
+                      : "warning"
+                }
+                size={6}
+              />
+              <span className="truncate">
+                {readString(payload, ["title"]) || message.subject || "待决策事项"}
+              </span>
+            </div>
+            <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {isDecisionSuperseded ? "已作废" : isDecisionResolved ? "已决策" : "待拍板"}
+            </span>
+          </div>
+
+          {readString(payload, ["rationale", "question", "summary", "reason"]) ? (
+            <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <ChatAutolinkText
+                text={readString(payload, ["rationale", "question", "summary", "reason"])!}
+                mentions={msgMentions}
+                members={members}
+                onMentionClick={onMentionClick}
+              />
+            </div>
+          ) : null}
+
+          {actionError ? (
+            <div
+              role="alert"
+              className="text-[11px] text-[var(--destructive,var(--gs-danger))]"
+            >
+              {actionError}
+            </div>
+          ) : null}
+
+          {isDecisionSuperseded ? (
+            <div className="gs-hairline-t pt-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              已作废{decisionSupersededReason ? ` · ${decisionSupersededReason}` : ""}
+            </div>
+          ) : isDecisionResolved ? (
+            <div className="gs-hairline-t flex items-center gap-1.5 pt-2 text-[11px] font-medium text-[var(--success,var(--gs-success))]">
+              <StatusDot tone="success" size={6} />
+              <span>已决策：{decisionResolvedText}</span>
+            </div>
+          ) : decisionOptions.length > 0 ? (
+            <div className="gs-hairline-t flex flex-wrap items-center gap-1.5 pt-2">
+              {decisionOptions.map((opt, idx) => (
+                <Button
+                  key={opt.value}
+                  variant={
+                    opt.tone === "danger"
+                      ? "danger"
+                      : opt.tone === "primary" && idx === 0
+                        ? "primary"
+                        : "ghost"
+                  }
+                  size="sm"
+                  disabled={busyDecisionChoice !== null}
+                  loading={busyDecisionChoice === opt.value}
+                  testId={`org-msg-decision-opt-${message.id}-${opt.value}`}
+                  onClick={() => void handleDecisionSelect(opt)}
+                >
+                  {opt.label}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {hasExplorePlanCard ? (
+        <div
+          data-testid={`org-msg-explore-plan-${message.id}`}
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-2.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              <StatusDot tone="info" size={6} />
+              <span className="truncate">
+                {readString(payload, ["title", "planTitle", "goal"]) ||
+                  message.subject ||
+                  "探索方案结论"}
+              </span>
+            </div>
+            {(explorePlanId || exploreDocPath || exploreTaskId) ? (
+              <button
+                type="button"
+                data-testid={`org-msg-explore-open-${message.id}`}
+                onClick={() => openExplorePlan(explorePlanId, exploreDocPath, exploreTaskId)}
+                className="gs-comm-link shrink-0 text-[11px] font-medium hover:underline"
+              >
+                查看详情 ›
+              </button>
+            ) : null}
+          </div>
+
+          {readString(payload, ["summary"]) ? (
+            <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              <ChatAutolinkText
+                text={readString(payload, ["summary"])!}
+                mentions={msgMentions}
+                members={members}
+                onMentionClick={onMentionClick}
+              />
+            </div>
+          ) : null}
+
+          {exploreKeyPoints.length > 0 ? (
+            <ul className="m-0 list-disc space-y-1 pl-4 text-[12px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))]">
+              {exploreKeyPoints.map((pt, idx) => (
+                <li key={idx}>{pt}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       {hasDiffCard ? (
         <div
           data-testid={`org-msg-diff-card-${message.id}`}
