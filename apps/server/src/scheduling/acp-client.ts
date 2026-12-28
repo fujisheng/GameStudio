@@ -177,6 +177,242 @@ export interface AcpPermissionDecision {
   reason: string;
 }
 
+export interface AcpPromptUsage {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  usageSource: "provider_actual";
+}
+
+function readFiniteNonNegativeNumber(
+  obj: Record<string, unknown>,
+  keys: ReadonlyArray<string>,
+): number | undefined {
+  for (const key of keys) {
+    const raw = obj[key];
+    if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+      return raw;
+    }
+    if (typeof raw === "string" && raw.trim() !== "") {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function readCostUsd(obj: Record<string, unknown>): number | undefined {
+  const direct = readFiniteNonNegativeNumber(obj, [
+    "costUsd",
+    "cost_usd",
+    "totalCostUsd",
+    "total_cost_usd",
+    "cost",
+  ]);
+  if (direct !== undefined) return direct;
+  const costObj = obj.cost;
+  if (costObj && typeof costObj === "object" && !Array.isArray(costObj)) {
+    return readFiniteNonNegativeNumber(costObj as Record<string, unknown>, [
+      "amount",
+      "usd",
+      "value",
+    ]);
+  }
+  return undefined;
+}
+
+interface ParsedPartialUsage {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  costUsd?: number;
+}
+
+function parseUsageRecord(obj: Record<string, unknown>): ParsedPartialUsage | null {
+  const inputTokens = readFiniteNonNegativeNumber(obj, [
+    "inputTokens",
+    "input_tokens",
+    "promptTokens",
+    "prompt_tokens",
+    "input",
+  ]);
+  let cachedInputTokens = readFiniteNonNegativeNumber(obj, [
+    "cachedInputTokens",
+    "cached_input_tokens",
+    "cacheReadInputTokens",
+    "cache_read_input_tokens",
+    "cachedTokens",
+    "cached_tokens",
+    "cacheReadTokens",
+    "cache_read_tokens",
+  ]);
+  if (cachedInputTokens === undefined) {
+    const nestedSources = [
+      obj.inputTokensDetails,
+      obj.input_tokens_details,
+      obj.promptTokensDetails,
+      obj.prompt_tokens_details,
+      obj.cache,
+    ];
+    for (const src of nestedSources) {
+      if (src && typeof src === "object" && !Array.isArray(src)) {
+        const nested = readFiniteNonNegativeNumber(src as Record<string, unknown>, [
+          "cachedTokens",
+          "cached_tokens",
+          "read",
+          "readTokens",
+          "read_tokens",
+        ]);
+        if (nested !== undefined) {
+          cachedInputTokens = nested;
+          break;
+        }
+      }
+    }
+  }
+  const outputTokens = readFiniteNonNegativeNumber(obj, [
+    "outputTokens",
+    "output_tokens",
+    "completionTokens",
+    "completion_tokens",
+    "output",
+  ]);
+  const totalTokens = readFiniteNonNegativeNumber(obj, [
+    "totalTokens",
+    "total_tokens",
+    "total",
+  ]);
+  const costUsd = readCostUsd(obj);
+
+  const hasAnyTokenField =
+    inputTokens !== undefined ||
+    cachedInputTokens !== undefined ||
+    outputTokens !== undefined ||
+    totalTokens !== undefined;
+  if (!hasAnyTokenField) {
+    return null;
+  }
+  return {
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    totalTokens,
+    costUsd,
+  };
+}
+
+function parseSingleUsageObject(raw: unknown): ParsedPartialUsage | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const directCandidates: unknown[] = [
+    rec.usage,
+    rec.tokenUsage,
+    rec.token_usage,
+    rec.metrics && typeof rec.metrics === "object"
+      ? (rec.metrics as Record<string, unknown>).usage
+      : undefined,
+    rec.meta && typeof rec.meta === "object"
+      ? (rec.meta as Record<string, unknown>).usage
+      : undefined,
+    rec._meta && typeof rec._meta === "object"
+      ? (rec._meta as Record<string, unknown>).usage
+      : undefined,
+    rec.update,
+    rec.update && typeof rec.update === "object"
+      ? (rec.update as Record<string, unknown>).usage
+      : undefined,
+    rec.params && typeof rec.params === "object"
+      ? (rec.params as Record<string, unknown>).update
+      : undefined,
+    rec,
+  ];
+  for (const cand of directCandidates) {
+    if (!cand || typeof cand !== "object" || Array.isArray(cand)) continue;
+    const candRec = cand as Record<string, unknown>;
+    const parsed = parseUsageRecord(candRec);
+    if (parsed) {
+      if (parsed.costUsd === undefined) {
+        const parentCost = readCostUsd(rec);
+        if (parentCost !== undefined) {
+          parsed.costUsd = parentCost;
+        }
+      }
+      return parsed;
+    }
+    if (candRec.usage && typeof candRec.usage === "object" && !Array.isArray(candRec.usage)) {
+      const nestedParsed = parseUsageRecord(candRec.usage as Record<string, unknown>);
+      if (nestedParsed) {
+        if (nestedParsed.costUsd === undefined) {
+          const parentCost = readCostUsd(candRec) ?? readCostUsd(rec);
+          if (parentCost !== undefined) {
+            nestedParsed.costUsd = parentCost;
+          }
+        }
+        return nestedParsed;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts normalized provider-reported token/cost usage from an ACP `session/prompt`
+ * result and/or `session/update` notifications. Returns `null` when the provider did
+ * not report real token usage (callers must NEVER fabricate `provider_actual`).
+ */
+export function extractAcpUsageMetrics(
+  rawResult: unknown,
+  updateUsageCandidates?: ReadonlyArray<unknown>,
+): AcpPromptUsage | null {
+  const fromResult = parseSingleUsageObject(rawResult);
+  let fromUpdates: ParsedPartialUsage | null = null;
+  if (Array.isArray(updateUsageCandidates)) {
+    for (let i = updateUsageCandidates.length - 1; i >= 0; i -= 1) {
+      const parsed = parseSingleUsageObject(updateUsageCandidates[i]);
+      if (parsed) {
+        fromUpdates = parsed;
+        break;
+      }
+    }
+  }
+  const primary = fromResult ?? fromUpdates;
+  if (!primary) return null;
+
+  const inputTokens = Math.max(0, Math.floor(primary.inputTokens ?? fromUpdates?.inputTokens ?? 0));
+  const cachedInputTokens = Math.max(
+    0,
+    Math.floor(primary.cachedInputTokens ?? fromUpdates?.cachedInputTokens ?? 0),
+  );
+  const outputTokens = Math.max(
+    0,
+    Math.floor(primary.outputTokens ?? fromUpdates?.outputTokens ?? 0),
+  );
+  const explicitTotal = primary.totalTokens ?? fromUpdates?.totalTokens;
+  const computedTotal =
+    explicitTotal !== undefined
+      ? Math.max(0, Math.floor(explicitTotal))
+      : inputTokens > 0
+        ? inputTokens + outputTokens
+        : cachedInputTokens + outputTokens;
+  const rawCost = primary.costUsd ?? fromUpdates?.costUsd ?? 0;
+
+  return {
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    totalTokens: computedTotal,
+    costUsd: Number(Math.max(0, rawCost).toFixed(6)),
+    usageSource: "provider_actual",
+  };
+}
+
 const READ_KINDS = new Set(["read", "glob", "grep", "ls", "list_dir", "search"]);
 const WRITE_KINDS = new Set(["write", "edit", "patch", "apply_patch", "delete", "remove"]);
 const SHELL_KINDS = new Set(["execute", "bash", "shell", "terminal", "command", "run_command"]);
@@ -318,7 +554,12 @@ export function evaluatePermissionRequest(
     );
   });
 
-  if (policy.role === "coordinator" || policy.role === "global_coordinator") {
+  if (
+    policy.role === "coordinator" ||
+    policy.role === "global_coordinator" ||
+    policy.role === "bot"
+  ) {
+    const isBot = policy.role === "bot";
     const isCodeModeWrapper = kind === "other" && name === "execute";
     if (
       (matchesMcpWhitelist || isCodeModeWrapper) &&
@@ -331,15 +572,21 @@ export function evaluatePermissionRequest(
       return {
         allowed: true,
         optionId: pickOptionId(options, true),
-        reason: isCodeModeWrapper
-          ? "Allowed coordinator MCP Code-Mode wrapper"
-          : "Allowed coordinator scheduling MCP tool",
+        reason: isBot
+          ? isCodeModeWrapper
+            ? "Allowed bot MCP Code-Mode wrapper"
+            : "Allowed bot gsorg MCP tool"
+          : isCodeModeWrapper
+            ? "Allowed coordinator MCP Code-Mode wrapper"
+            : "Allowed coordinator scheduling MCP tool",
       };
     }
     return {
       allowed: false,
       optionId: pickOptionId(options, false),
-      reason: `Coordinator sandbox denies tool '${kind || name || title || "unknown"}'`,
+      reason: isBot
+        ? `Bot sandbox denies tool '${kind || name || title || "unknown"}'`
+        : `Coordinator sandbox denies tool '${kind || name || title || "unknown"}'`,
     };
   }
 
@@ -1157,7 +1404,12 @@ export class AcpClient {
     text: string,
     timeoutOrOptions: number | AcpPromptOptions = 0,
     images?: PromptImageInput[],
-  ): Promise<{ text: string; stopReason?: string; raw: Record<string, unknown> }> {
+  ): Promise<{
+    text: string;
+    stopReason?: string;
+    usage?: AcpPromptUsage | null;
+    raw: Record<string, unknown>;
+  }> {
     const promptOpts: AcpPromptOptions =
       typeof timeoutOrOptions === "number"
         ? { timeoutMs: timeoutOrOptions, idleTimeoutMs: 0 }
@@ -1184,12 +1436,23 @@ export class AcpClient {
       }
     }
     const chunks: string[] = [];
+    const updateUsageCandidates: unknown[] = [];
     let totalChars = 0;
     let outputTruncated = false;
     const unsubscribe = this.onUpdate((event) => {
       if (event.sessionId && event.sessionId !== sessionId) return;
       const update = (event.update ?? {}) as Record<string, unknown>;
       const sessionUpdate = String(update.sessionUpdate ?? "");
+      if (
+        sessionUpdate === "usage_update" ||
+        sessionUpdate === "usage" ||
+        update.usage !== undefined ||
+        update.tokenUsage !== undefined ||
+        update.token_usage !== undefined ||
+        event.usage !== undefined
+      ) {
+        updateUsageCandidates.push(event);
+      }
       if (
         (sessionUpdate === "agent_message_chunk" ||
           sessionUpdate === "agent_thought_chunk") &&
@@ -1313,6 +1576,7 @@ export class AcpClient {
         text: chunks.join(""),
         stopReason:
           typeof raw.stopReason === "string" ? raw.stopReason : undefined,
+        usage: extractAcpUsageMetrics(raw, updateUsageCandidates),
         raw,
       };
     } finally {

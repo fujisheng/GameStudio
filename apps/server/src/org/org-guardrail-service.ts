@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  DEFAULT_MEMBER_RUNTIME_POLICY,
   OrgGuardrailEventSchema,
+  TokenEconomyModeSchema,
   isBotAckOnlyMessage,
   isBotMemberKind,
+  resolveMemberRuntimePolicy,
   type BotTurnOutcome,
+  type MemberRuntimeTokenPolicy,
   type OrgGuardrailConfig,
   type OrgGuardrailEvent,
   type OrgMessageType,
@@ -105,6 +109,176 @@ export class OrgGuardrailService {
       maxBots: limits.maxBots,
       effectiveProjectDailyBudgetUsd: limits.dailyBudgetUsd ?? studioBudget,
       effectiveAllowR2CodeSummary: limits.allowR2CodeSummary,
+    };
+  }
+
+  private getProjectTokenPolicy(projectId: string): MemberRuntimeTokenPolicy {
+    const row = this.db
+      .prepare(
+        `SELECT token_economy_mode FROM project_org_configs WHERE project_id = ? LIMIT 1`,
+      )
+      .get(projectId) as { token_economy_mode?: string | null } | undefined;
+    const mode = TokenEconomyModeSchema.catch(DEFAULT_MEMBER_RUNTIME_POLICY.mode).parse(
+      row?.token_economy_mode ?? DEFAULT_MEMBER_RUNTIME_POLICY.mode,
+    );
+    return resolveMemberRuntimePolicy(mode);
+  }
+
+  private resolveDynamicGroupGuardrail(
+    projectId: string,
+    threadId: string,
+    memberId?: string | null,
+  ): PreTurnGuardrailDecision | null {
+    const row = this.db
+      .prepare(
+        `SELECT is_dynamic_group, group_status, group_max_messages, group_max_turns_per_member, mission_id
+         FROM org_threads
+         WHERE project_id = ? AND id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, threadId) as
+      | {
+          is_dynamic_group?: number;
+          group_status?: string;
+          group_max_messages?: number | null;
+          group_max_turns_per_member?: number | null;
+          mission_id?: string | null;
+        }
+      | undefined;
+    if (!row || row.is_dynamic_group !== 1) return null;
+
+    if (row.group_status !== "active") {
+      return {
+        allowed: false,
+        heldReason: "dynamic_group_concluded",
+        shouldEscalate: false,
+        detail: {
+          threadId,
+          groupStatus: row.group_status ?? "concluded",
+          missionId: row.mission_id ?? null,
+        },
+      };
+    }
+
+    const policy = this.getProjectTokenPolicy(projectId);
+    const maxMessages =
+      typeof row.group_max_messages === "number" && row.group_max_messages > 0
+        ? row.group_max_messages
+        : policy.maxGroupMessagesPerDynamicGroup;
+    const msgCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM org_messages
+           WHERE project_id = ? AND thread_id = ? AND msg_type <> 'system'`,
+        )
+        .get(projectId, threadId) as { cnt: number }
+    ).cnt;
+    if (msgCount >= maxMessages) {
+      return {
+        allowed: false,
+        heldReason: "dynamic_group_message_cap",
+        shouldEscalate: true,
+        detail: {
+          threadId,
+          messageCount: msgCount,
+          maxMessages,
+          requiresDirectorClosure: true,
+          missionId: row.mission_id ?? null,
+        },
+      };
+    }
+
+    if (memberId) {
+      const maxTurnsPerMember =
+        typeof row.group_max_turns_per_member === "number" && row.group_max_turns_per_member > 0
+          ? row.group_max_turns_per_member
+          : policy.maxGroupTurnsPerMember;
+      const turnCount = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM bot_turns
+             WHERE project_id = ? AND thread_id = ? AND member_id = ?
+               AND status IN ('queued', 'running', 'completed')
+               AND outcome <> 'no_reply'`,
+          )
+          .get(projectId, threadId, memberId) as { cnt: number }
+      ).cnt;
+      const memberMsgCount = (
+        this.db
+          .prepare(
+            `SELECT COUNT(*) AS cnt FROM org_messages
+             WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
+               AND msg_type <> 'system'`,
+          )
+          .get(projectId, threadId, memberId) as { cnt: number }
+      ).cnt;
+      const memberTurns = Math.max(turnCount, memberMsgCount);
+      if (memberTurns >= maxTurnsPerMember) {
+        return {
+          allowed: false,
+          heldReason: "dynamic_group_turn_cap",
+          shouldEscalate: false,
+          detail: {
+            threadId,
+            memberId,
+            memberTurns,
+            maxTurnsPerMember,
+            missionId: row.mission_id ?? null,
+          },
+        };
+      }
+    }
+
+    return null;
+  }
+
+  getDailyUsageBreakdown(
+    projectId: string,
+    memberId?: string | null,
+    now = Date.now(),
+  ): {
+    turns: number;
+    tokens: number;
+    cachedInputTokens: number;
+    totalCostUsd: number;
+    providerActualCostUsd: number;
+    estimatedOnlyCostUsd: number;
+  } {
+    const dayStart = startOfLocalDay(now);
+    const params: unknown[] = [projectId, dayStart];
+    let memberClause = "";
+    if (memberId) {
+      memberClause = "AND member_id = ?";
+      params.push(memberId);
+    }
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt,
+                COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END), 0) AS tokens,
+                COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens,
+                COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(CASE WHEN usage_source = 'provider_actual' THEN estimated_cost_usd ELSE 0 END), 0) AS actual_cost_usd,
+                COALESCE(SUM(CASE WHEN usage_source <> 'provider_actual' THEN estimated_cost_usd ELSE 0 END), 0) AS estimated_cost_usd
+         FROM bot_turns
+         WHERE project_id = ? AND created_at >= ?
+           ${memberClause}
+           AND status NOT IN ('held', 'canceled')`,
+      )
+      .get(...params) as {
+      cnt: number;
+      tokens: number;
+      cached_tokens: number;
+      cost_usd: number;
+      actual_cost_usd: number;
+      estimated_cost_usd: number;
+    };
+    return {
+      turns: row.cnt ?? 0,
+      tokens: row.tokens ?? 0,
+      cachedInputTokens: row.cached_tokens ?? 0,
+      totalCostUsd: Number((row.cost_usd ?? 0).toFixed(6)),
+      providerActualCostUsd: Number((row.actual_cost_usd ?? 0).toFixed(6)),
+      estimatedOnlyCostUsd: Number((row.estimated_cost_usd ?? 0).toFixed(6)),
     };
   }
 
@@ -242,6 +416,16 @@ export class OrgGuardrailService {
       return { action: "allow", heldReason: null };
     }
 
+    // Dynamic group hard guardrails (concluded / message cap)
+    const dynDecision = this.resolveDynamicGroupGuardrail(input.projectId, input.threadId, null);
+    if (dynDecision && !dynDecision.allowed) {
+      return {
+        action: "hold_and_escalate",
+        heldReason: dynDecision.heldReason,
+        detail: dynDecision.detail,
+      };
+    }
+
     if (input.hopCount > cfg.maxHopCount) {
       return {
         action: "hold_and_escalate",
@@ -350,7 +534,19 @@ export class OrgGuardrailService {
     }
     const profile = this.memberProfileService.getBotProfile(input.memberId);
 
-    // 3. Hop limit (default maxHopCount=4 -> 5th hop triggers held(hop_limit))
+    // 3. Dynamic group hard guardrails (concluded / message cap / per-member turn cap)
+    if (input.threadId) {
+      const dynDecision = this.resolveDynamicGroupGuardrail(
+        input.projectId,
+        input.threadId,
+        input.memberId,
+      );
+      if (dynDecision) {
+        return dynDecision;
+      }
+    }
+
+    // 4. Hop limit (default maxHopCount=4 -> 5th hop triggers held(hop_limit))
     if (input.hopCount > cfg.maxHopCount) {
       return {
         allowed: false,
@@ -360,10 +556,10 @@ export class OrgGuardrailService {
       };
     }
 
-    // 4. Thread consecutive bot messages roundtrip limit
+    // 5. Thread consecutive bot messages roundtrip limit (unified >= boundary with checkMessageGuardrails)
     if (input.threadId) {
       const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
-      if (consecutive > cfg.maxConsecutiveBotMessagesInThread) {
+      if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
         return {
           allowed: false,
           heldReason: "thread_bot_roundtrip_limit",
@@ -422,30 +618,17 @@ export class OrgGuardrailService {
       };
     }
 
-    const dayUsage = this.db
-      .prepare(
-        `SELECT COUNT(*) AS cnt,
-                COALESCE(SUM(total_tokens), 0) AS tokens,
-                COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
-         FROM bot_turns
-         WHERE project_id = ? AND member_id = ? AND created_at >= ?
-           AND status NOT IN ('held', 'canceled')`,
-      )
-      .get(input.projectId, input.memberId, dayStart) as {
-      cnt: number;
-      tokens: number;
-      cost_usd: number;
-    };
-    if (dayUsage.cnt >= dailyLimit) {
+    const dayUsage = this.getDailyUsageBreakdown(input.projectId, input.memberId, now);
+    if (dayUsage.turns >= dailyLimit) {
       return {
         allowed: false,
         heldReason: "rate_limit_day",
         shouldEscalate: false,
-        detail: { dayTurns: dayUsage.cnt, dailyLimit },
+        detail: { dayTurns: dayUsage.turns, dailyLimit },
       };
     }
 
-    // 6. Token & USD budgets (per-bot + project-wide)
+    // 6. Token & USD budgets (per-bot + project-wide, including provider_actual metered cost)
     const botTokenLimit =
       typeof budget.dailyTokens === "number" && budget.dailyTokens >= 0
         ? budget.dailyTokens
@@ -455,7 +638,12 @@ export class OrgGuardrailService {
         allowed: false,
         heldReason: "budget_exceeded",
         shouldEscalate: true,
-        detail: { kind: "bot_daily_tokens", used: dayUsage.tokens, limit: botTokenLimit },
+        detail: {
+          kind: "bot_daily_tokens",
+          used: dayUsage.tokens,
+          limit: botTokenLimit,
+          cachedInputTokens: dayUsage.cachedInputTokens,
+        },
       };
     }
 
@@ -463,25 +651,23 @@ export class OrgGuardrailService {
       typeof budget.dailyUsd === "number" && budget.dailyUsd >= 0
         ? budget.dailyUsd
         : cfg.defaultBotDailyUsd;
-    if (botUsdLimit > 0 && dayUsage.cost_usd >= botUsdLimit) {
+    if (botUsdLimit > 0 && dayUsage.totalCostUsd >= botUsdLimit) {
       return {
         allowed: false,
         heldReason: "budget_exceeded",
         shouldEscalate: true,
-        detail: { kind: "bot_daily_usd", used: dayUsage.cost_usd, limit: botUsdLimit },
+        detail: {
+          kind: "bot_daily_usd",
+          used: dayUsage.totalCostUsd,
+          limit: botUsdLimit,
+          providerActualCostUsd: dayUsage.providerActualCostUsd,
+          estimatedOnlyCostUsd: dayUsage.estimatedOnlyCostUsd,
+        },
       };
     }
 
     if (cfg.effectiveProjectDailyBudgetUsd && cfg.effectiveProjectDailyBudgetUsd > 0) {
-      const projBotUsd = (
-        this.db
-          .prepare(
-            `SELECT COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd
-             FROM bot_turns
-             WHERE project_id = ? AND created_at >= ?`,
-          )
-          .get(input.projectId, dayStart) as { cost_usd: number }
-      ).cost_usd;
+      const projBotUsage = this.getDailyUsageBreakdown(input.projectId, null, now);
       const projWorkerUsd = (
         this.db
           .prepare(
@@ -491,7 +677,7 @@ export class OrgGuardrailService {
           )
           .get(input.projectId, dayStart) as { cost_usd: number }
       ).cost_usd;
-      const combined = projBotUsd + projWorkerUsd;
+      const combined = projBotUsage.totalCostUsd + projWorkerUsd;
       if (combined >= cfg.effectiveProjectDailyBudgetUsd) {
         return {
           allowed: false,
@@ -501,6 +687,9 @@ export class OrgGuardrailService {
             kind: "project_daily_usd",
             used: Number(combined.toFixed(4)),
             limit: cfg.effectiveProjectDailyBudgetUsd,
+            providerActualCostUsd: projBotUsage.providerActualCostUsd,
+            estimatedOnlyCostUsd: projBotUsage.estimatedOnlyCostUsd,
+            workerCostUsd: Number(projWorkerUsd.toFixed(6)),
           },
         };
       }

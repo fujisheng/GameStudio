@@ -2,7 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { normalizeLegacyModelSelection } from "@gamestudio/protocol";
+import {
+  DEFAULT_MEMBER_RUNTIME_POLICY,
+  normalizeLegacyModelSelection,
+} from "@gamestudio/protocol";
 import {
   AcpClient,
   isAcpInitializeTimeoutError,
@@ -10,6 +13,7 @@ import {
   resolveAcpSessionTimeoutMs,
   type AcpInitializeResult,
   type AcpNewSessionResult,
+  type AcpPromptUsage,
 } from "./acp-client.js";
 import {
   AcpProviderRegistry,
@@ -25,6 +29,7 @@ import {
 } from "./acp-provider-registry.js";
 import { resolveModelSwitchMode } from "./model-failover.js";
 import {
+  BOT_SANDBOX_POLICY,
   COORDINATOR_SANDBOX_POLICY,
   GLOBAL_COORDINATOR_SANDBOX_POLICY,
   STUDIO_GLOBAL_COORD_KEY,
@@ -54,6 +59,77 @@ import {
 
 export const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60 * 60_000;
 
+export interface BotResidentMcpContext {
+  botTurnId?: string;
+  onBehalfOfMemberId?: string | null;
+  onBehalfOfUserId?: string | null;
+  readScopeTier?: "R0" | "R1" | "R2";
+  triggerThreadId?: string | null;
+  triggerMessageId?: string | null;
+  triggerIsPrivateDm?: boolean;
+  hopCount?: number;
+}
+
+export interface BotResidentHibernationInfo {
+  sessionKey: string;
+  projectId: string;
+  memberId: string;
+  providerId: string;
+  modelId: string | null;
+  driverSessionId: string;
+  turnCount: number;
+  lastActiveAt: number;
+  hibernatedAt: number;
+  reason: "lru_eviction" | "idle_eviction" | "manual" | "rotation" | "driver_close";
+}
+
+export interface BotResidentTurnSpec {
+  projectId: string;
+  memberId: string;
+  providerId: string;
+  modelId?: string | null;
+  modelEffort?: string | null;
+  prompt: string;
+  /** Full cold-start prompt sent when session cannot reuse warm process or loadSession fails. */
+  coldFallbackPrompt?: string;
+  images?: PromptImageInput[];
+  savedDriverSessionId?: string | null;
+  forceFreshSession?: boolean;
+  maxIdleMs?: number;
+  maxTurns?: number;
+  poolMaxEntries?: number;
+  mcpContext?: BotResidentMcpContext;
+  now?: number;
+  onBeforeEvict?: (info: BotResidentHibernationInfo) => void;
+  onModelResolved?: (modelId: string) => void;
+  onUpdate?: (event: DriverUpdateEvent) => void;
+}
+
+export interface BotResidentTurnResult extends DriverSessionHandle {
+  sessionKey: string;
+  warmSessionReused: boolean;
+  resumedViaLoadSession: boolean;
+  usage: AcpPromptUsage | null;
+}
+
+export interface WarmBotSessionInfo {
+  sessionKey: string;
+  projectId: string;
+  memberId: string;
+  providerId: string;
+  modelId: string | null;
+  modelEffort: string | null;
+  resolvedModelId: string | null;
+  sessionId: string;
+  turnCount: number;
+  activeTurns: number;
+  lastActiveAt: number;
+}
+
+export function buildBotResidentSessionKey(projectId: string, memberId: string): string {
+  return `bot:${projectId}:${memberId}`;
+}
+
 export interface AcpRuntimeDriverOptions {
   dataDir: string;
   registry?: AcpProviderRegistry;
@@ -73,6 +149,7 @@ export interface AcpRuntimeDriverOptions {
   initializeRetryBackoffMs?: number;
   /** Idle timeout (ms) for silent hung worker prompts; 0 disables. Defaults to 60 minutes. */
   workerIdleTimeoutMs?: number;
+  onBotSessionHibernated?: (info: BotResidentHibernationInfo) => void;
 }
 
 interface WarmCoordinatorEntry {
@@ -116,6 +193,28 @@ interface ActiveWorkerEntry {
   usesSetModelApi: boolean;
   turnChain: Promise<unknown>;
   cancelRequested?: boolean;
+}
+
+interface WarmBotSessionEntry {
+  sessionKey: string;
+  projectId: string;
+  memberId: string;
+  botDir: string;
+  providerId: string;
+  modelId: string | null;
+  modelEffort: string | null;
+  resolvedModelId: string | null;
+  modelConfigOptionId: string | null;
+  thoughtConfigOptionId: string | null;
+  latestConfigOptions: AcpNewSessionResult["configOptions"];
+  usesSetModelApi: boolean;
+  client: AcpClient;
+  sessionId: string;
+  mcpToken: string;
+  turnCount: number;
+  activeTurnCount: number;
+  lastActiveAt: number;
+  onUpdate?: (event: DriverUpdateEvent) => void;
 }
 
 async function applyAcpSessionModelSwitch(
@@ -337,6 +436,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
   private readonly inflightWarmClients = new Set<AcpClient>();
   private readonly coordEpoch = new Map<string, number>();
   private readonly coordOpChains = new Map<string, Promise<unknown>>();
+  private readonly warmBotSessions = new Map<string, WarmBotSessionEntry>();
+  private readonly botOpChains = new Map<string, Promise<unknown>>();
+  private readonly inflightBotClients = new Set<AcpClient>();
+  private readonly botHibernationHistory: BotResidentHibernationInfo[] = [];
+  private botIdleSweepTimer: ReturnType<typeof setInterval> | null = null;
   private readonly activeSessions = new Map<string, ActiveWorkerEntry>();
   private readonly coordExtraEnvCache = new Map<
     string,
@@ -533,6 +637,550 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       }
     });
     return run;
+  }
+
+  private resolveBotSessionDir(projectId: string, memberId: string): string {
+    const safeProject = projectId.replace(/[^a-zA-Z0-9._-]/g, "_") || "project";
+    const safeMember = memberId.replace(/[^a-zA-Z0-9._-]/g, "_") || "member";
+    return path.join(this.options.dataDir, "bot-sessions", safeProject, safeMember);
+  }
+
+  private ensureBotWorkspaceConfigured(
+    desc: AcpProviderDescriptor,
+    botDir: string,
+  ): Record<string, string> {
+    const cacheKey = `${desc.id}::${botDir}`;
+    if (!this.coordExtraEnvCache.has(cacheKey)) {
+      fs.mkdirSync(botDir, { recursive: true });
+      const setupRes = desc.configureCoordinatorWorkspace?.(
+        botDir,
+        resolveMcpServerName("bot"),
+      );
+      this.coordExtraEnvCache.set(
+        cacheKey,
+        setupRes && typeof setupRes === "object" && setupRes.extraEnv
+          ? setupRes.extraEnv
+          : {},
+      );
+    }
+    return this.coordExtraEnvCache.get(cacheKey) ?? {};
+  }
+
+  private enqueueBotOp<T>(sessionKey: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.botOpChains.get(sessionKey) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.botOpChains.set(sessionKey, tail);
+    void tail.finally(() => {
+      if (this.botOpChains.get(sessionKey) === tail) {
+        this.botOpChains.delete(sessionKey);
+      }
+    });
+    return run;
+  }
+
+  private recordBotHibernation(
+    entry: WarmBotSessionEntry,
+    reason: BotResidentHibernationInfo["reason"],
+    now = Date.now(),
+  ): BotResidentHibernationInfo {
+    const info: BotResidentHibernationInfo = {
+      sessionKey: entry.sessionKey,
+      projectId: entry.projectId,
+      memberId: entry.memberId,
+      providerId: entry.providerId,
+      modelId: entry.resolvedModelId ?? entry.modelId,
+      driverSessionId: entry.sessionId,
+      turnCount: entry.turnCount,
+      lastActiveAt: entry.lastActiveAt,
+      hibernatedAt: now,
+      reason,
+    };
+    this.botHibernationHistory.push(info);
+    if (this.botHibernationHistory.length > 200) {
+      this.botHibernationHistory.shift();
+    }
+    return info;
+  }
+
+  private async teardownWarmBotEntry(
+    entry: WarmBotSessionEntry,
+    reason: BotResidentHibernationInfo["reason"],
+    now = Date.now(),
+    onBeforeEvict?: (info: BotResidentHibernationInfo) => void,
+  ): Promise<BotResidentHibernationInfo> {
+    if (this.warmBotSessions.get(entry.sessionKey) === entry) {
+      this.warmBotSessions.delete(entry.sessionKey);
+    }
+    const info = this.recordBotHibernation(entry, reason, now);
+    onBeforeEvict?.(info);
+    this.options.onBotSessionHibernated?.(info);
+    this.options.mcpGateway.revokeToken(entry.mcpToken);
+    await entry.client.close().catch(() => undefined);
+    return info;
+  }
+
+  private async evictBotPoolIfNeeded(
+    poolMaxEntries: number,
+    excludeSessionKey: string,
+    now: number,
+    onBeforeEvict?: (info: BotResidentHibernationInfo) => void,
+  ): Promise<void> {
+    const limit = Math.max(1, Math.floor(poolMaxEntries));
+    while (this.warmBotSessions.size >= limit) {
+      let victim: WarmBotSessionEntry | null = null;
+      for (const candidate of this.warmBotSessions.values()) {
+        if (candidate.sessionKey === excludeSessionKey) continue;
+        if (candidate.activeTurnCount > 0) continue;
+        if (!victim || candidate.lastActiveAt < victim.lastActiveAt) {
+          victim = candidate;
+        }
+      }
+      if (!victim) break;
+      await this.teardownWarmBotEntry(victim, "lru_eviction", now, onBeforeEvict);
+    }
+  }
+
+  private applyBotMcpContextToToken(
+    mcpToken: string,
+    ctx?: BotResidentMcpContext,
+  ): void {
+    if (!ctx) return;
+    const rec = this.options.mcpGateway.tokens?.get(mcpToken);
+    if (!rec) return;
+    if (ctx.botTurnId !== undefined) rec.botTurnId = ctx.botTurnId;
+    if (ctx.onBehalfOfMemberId !== undefined) rec.onBehalfOfMemberId = ctx.onBehalfOfMemberId;
+    if (ctx.onBehalfOfUserId !== undefined) rec.onBehalfOfUserId = ctx.onBehalfOfUserId;
+    if (ctx.readScopeTier !== undefined) rec.readScopeTier = ctx.readScopeTier;
+    if (ctx.triggerThreadId !== undefined) rec.triggerThreadId = ctx.triggerThreadId;
+    if (ctx.triggerMessageId !== undefined) rec.triggerMessageId = ctx.triggerMessageId;
+    if (ctx.triggerIsPrivateDm !== undefined) rec.triggerIsPrivateDm = ctx.triggerIsPrivateDm;
+    if (ctx.hopCount !== undefined) rec.hopCount = ctx.hopCount;
+  }
+
+  hasWarmBotResidentSession(
+    projectId: string,
+    memberId: string,
+    opts?: { providerId?: string; maxIdleMs?: number; maxTurns?: number; now?: number },
+  ): boolean {
+    const key = buildBotResidentSessionKey(projectId, memberId);
+    const entry = this.warmBotSessions.get(key);
+    if (!entry || !entry.client.isAlive()) return false;
+    if (opts?.providerId && entry.providerId !== opts.providerId) return false;
+    const maxTurns = opts?.maxTurns ?? DEFAULT_MEMBER_RUNTIME_POLICY.warmSessionRotationTurns;
+    if (entry.turnCount >= maxTurns) return false;
+    if (opts?.maxIdleMs !== undefined && opts.maxIdleMs > 0) {
+      const now = opts.now ?? Date.now();
+      if (now - entry.lastActiveAt >= opts.maxIdleMs) return false;
+    }
+    return true;
+  }
+
+  getWarmBotResidentSessionInfo(
+    projectId: string,
+    memberId: string,
+  ): WarmBotSessionInfo | null {
+    const key = buildBotResidentSessionKey(projectId, memberId);
+    const entry = this.warmBotSessions.get(key);
+    if (!entry || !entry.client.isAlive()) return null;
+    return {
+      sessionKey: entry.sessionKey,
+      projectId: entry.projectId,
+      memberId: entry.memberId,
+      providerId: entry.providerId,
+      modelId: entry.modelId,
+      modelEffort: entry.modelEffort,
+      resolvedModelId: entry.resolvedModelId,
+      sessionId: entry.sessionId,
+      turnCount: entry.turnCount,
+      activeTurns: entry.activeTurnCount,
+      lastActiveAt: entry.lastActiveAt,
+    };
+  }
+
+  listWarmBotResidentSessionKeys(): string[] {
+    return Array.from(this.warmBotSessions.keys());
+  }
+
+  getBotHibernationHistory(): BotResidentHibernationInfo[] {
+    return [...this.botHibernationHistory];
+  }
+
+  async hibernateBotResidentSession(
+    projectId: string,
+    memberId: string,
+    reason: BotResidentHibernationInfo["reason"] = "manual",
+    now = Date.now(),
+  ): Promise<BotResidentHibernationInfo | null> {
+    const key = buildBotResidentSessionKey(projectId, memberId);
+    return this.enqueueBotOp(key, async () => {
+      const entry = this.warmBotSessions.get(key);
+      if (!entry) return null;
+      return this.teardownWarmBotEntry(entry, reason, now);
+    });
+  }
+
+  async evictIdleBotResidentSessions(
+    maxIdleMs: number,
+    now = Date.now(),
+  ): Promise<BotResidentHibernationInfo[]> {
+    const threshold = Math.max(0, maxIdleMs);
+    const victims: WarmBotSessionEntry[] = [];
+    for (const entry of this.warmBotSessions.values()) {
+      if (entry.activeTurnCount > 0) continue;
+      if (now - entry.lastActiveAt >= threshold) {
+        victims.push(entry);
+      }
+    }
+    const evicted: BotResidentHibernationInfo[] = [];
+    for (const victim of victims) {
+      const info = await this.enqueueBotOp(victim.sessionKey, async () => {
+        const current = this.warmBotSessions.get(victim.sessionKey);
+        if (!current || current !== victim || current.activeTurnCount > 0) {
+          return null;
+        }
+        if (now - current.lastActiveAt < threshold) {
+          return null;
+        }
+        return this.teardownWarmBotEntry(current, "idle_eviction", now);
+      });
+      if (info) evicted.push(info);
+    }
+    return evicted;
+  }
+
+  private async createOrResumeWarmBotEntry(
+    spec: BotResidentTurnSpec,
+    sessionKey: string,
+    now: number,
+  ): Promise<{ entry: WarmBotSessionEntry; resumedViaLoadSession: boolean }> {
+    const { desc, binPath } = this.resolveDescriptorAndBin(spec.providerId);
+    const botDir = this.resolveBotSessionDir(spec.projectId, spec.memberId);
+    const botExtraEnv = this.ensureBotWorkspaceConfigured(desc, botDir);
+    const poolMaxEntries =
+      spec.poolMaxEntries ?? DEFAULT_MEMBER_RUNTIME_POLICY.warmSessionPoolMaxEntries;
+    await this.evictBotPoolIfNeeded(poolMaxEntries, sessionKey, now, spec.onBeforeEvict);
+
+    const mcpToken = this.options.mcpGateway.issueToken({
+      role: "bot",
+      projectId: spec.projectId,
+      memberId: spec.memberId,
+      ...(spec.mcpContext ?? {}),
+    });
+    const normalizedModel = spec.modelId?.trim() || null;
+    const normalizedEffort = spec.modelEffort?.trim() || null;
+
+    let capturedEntry: WarmBotSessionEntry | null = null;
+    let client: AcpClient | null = null;
+    try {
+      const initialized = await this.spawnAndInitializeWithRetry({
+        desc,
+        binPath,
+        cwd: botDir,
+        sandboxPolicy: BOT_SANDBOX_POLICY,
+        extraEnv: {
+          ...desc.extraEnv,
+          ...botExtraEnv,
+          GS_BROWSER_ENDPOINT: undefined,
+          GS_BROWSER_TOKEN: undefined,
+          GS_BROWSER_SOCKET: undefined,
+          GS_BROWSER_SPACE: undefined,
+          GS_PREVIEW_ENDPOINT: undefined,
+          GS_PREVIEW_TOKEN: undefined,
+          GS_PREVIEW_SOCKET: undefined,
+          GS_PREVIEW_PROJECT_ID: undefined,
+        },
+        onClientCreated: (created) => {
+          this.inflightBotClients.add(created);
+          created.onUpdate((rawEvent) => {
+            const update = (rawEvent.update ?? {}) as Record<string, unknown>;
+            const content = update.content as { text?: string } | undefined;
+            capturedEntry?.onUpdate?.({
+              sessionId: String(rawEvent.sessionId ?? capturedEntry?.sessionId ?? ""),
+              type: String(update.sessionUpdate ?? "update"),
+              text: typeof content?.text === "string" ? content.text : undefined,
+              raw: rawEvent,
+            });
+          });
+          created.onClose(() => {
+            if (capturedEntry && this.warmBotSessions.get(sessionKey) === capturedEntry) {
+              this.warmBotSessions.delete(sessionKey);
+              this.options.mcpGateway.revokeToken(mcpToken);
+            }
+          });
+        },
+      });
+      client = initialized.client;
+      const init = initialized.init;
+      const sessionTimeoutMs = this.resolveSessionTimeoutMs();
+      const mcpServers = this.buildMcpServersForClient(
+        "bot",
+        init.supportsHttpMcp,
+        desc.preferredMcpTransport,
+        mcpToken,
+      );
+
+      let sess: AcpNewSessionResult | null = null;
+      let resumedViaLoadSession = false;
+      const candidateSavedId = spec.forceFreshSession ? "" : spec.savedDriverSessionId?.trim() || "";
+      if (candidateSavedId && init.supportsLoadSession) {
+        try {
+          sess = await client.loadSession(
+            { sessionId: candidateSavedId, cwd: botDir, mcpServers },
+            sessionTimeoutMs,
+          );
+          resumedViaLoadSession = true;
+        } catch {
+          sess = null;
+        }
+      }
+      if (!sess) {
+        sess = await client.newSession({ cwd: botDir, mcpServers }, sessionTimeoutMs);
+        resumedViaLoadSession = false;
+      }
+
+      let latestConfigOptions = sess.configOptions;
+      if (desc.coordinatorModeId) {
+        const modeOpt = sess.configOptions.find(
+          (c) => c.id === "mode" || c.category === "mode",
+        );
+        if (
+          modeOpt?.options?.some((o) => o.value === desc.coordinatorModeId) &&
+          modeOpt.currentValue !== desc.coordinatorModeId
+        ) {
+          const updatedModeOpts = await client.setConfigOption(
+            sess.sessionId,
+            modeOpt.id,
+            desc.coordinatorModeId,
+          );
+          if (updatedModeOpts.length > 0) {
+            latestConfigOptions = updatedModeOpts;
+          }
+        }
+      }
+
+      const extractedModels = extractSessionModels(sess);
+      const cachedModels =
+        this.registry
+          .getCachedProviders({ triggerBackgroundRefresh: false })
+          ?.find((p) => p.id === spec.providerId)?.models ?? extractedModels.models;
+      const legacyNormalized = normalizeLegacyModelSelection(
+        normalizedModel ?? "",
+        normalizedEffort ?? "",
+        cachedModels.length > 0 ? cachedModels : extractedModels.models,
+      );
+      const targetModelRaw = legacyNormalized.modelId || null;
+      const targetEffort = legacyNormalized.effort || null;
+      const usesSetModelApi =
+        !extractedModels.configOptionId &&
+        Array.isArray(sess.models?.availableModels) &&
+        sess.models.availableModels.length > 0;
+      const autoSelection = targetModelRaw
+        ? null
+        : selectPreferredDefaultModel(
+            extractedModels.currentModelId ?? undefined,
+            extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+            this.buildDefaultModelSelectionContext(spec.providerId),
+          );
+      const effectiveModel = targetModelRaw ?? autoSelection?.modelId ?? null;
+      if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
+        const updated = await applyAcpSessionModelSwitch(
+          client,
+          sess.sessionId,
+          extractedModels.configOptionId,
+          usesSetModelApi,
+          effectiveModel,
+        );
+        if (updated.length > 0) {
+          latestConfigOptions = updated;
+        }
+      }
+      const effortApplied = await applyAcpSessionEffortSwitch(
+        client,
+        sess.sessionId,
+        latestConfigOptions,
+        extractedModels.thoughtConfigOptionId,
+        targetEffort,
+      );
+      const resolvedModelId = effectiveModel ?? extractedModels.currentModelId ?? null;
+      if (init.supportsHttpMcp && desc.preferredMcpTransport !== "stdio") {
+        await this.options.mcpGateway.waitForToolsListed(mcpToken, 1500);
+      }
+
+      capturedEntry = {
+        sessionKey,
+        projectId: spec.projectId,
+        memberId: spec.memberId,
+        botDir,
+        providerId: spec.providerId,
+        modelId: normalizedModel,
+        modelEffort: targetEffort ?? effortApplied.appliedEffort,
+        resolvedModelId,
+        modelConfigOptionId: extractedModels.configOptionId,
+        thoughtConfigOptionId: effortApplied.thoughtConfigOptionId,
+        latestConfigOptions: effortApplied.configOptions,
+        usesSetModelApi,
+        client,
+        sessionId: sess.sessionId,
+        mcpToken,
+        turnCount: 0,
+        activeTurnCount: 0,
+        lastActiveAt: now,
+        onUpdate: spec.onUpdate,
+      };
+      this.warmBotSessions.set(sessionKey, capturedEntry);
+      return { entry: capturedEntry, resumedViaLoadSession };
+    } catch (err) {
+      this.options.mcpGateway.revokeToken(mcpToken);
+      if (client) {
+        await client.close().catch(() => undefined);
+      }
+      throw err;
+    } finally {
+      if (client) {
+        this.inflightBotClients.delete(client);
+      }
+    }
+  }
+
+  /**
+   * Executes a bot turn inside a per-(projectId, memberId) resident warm ACP session pool.
+   * Decoupled from the global single-concurrency coordinator queue so different members and
+   * projects execute concurrently while the same member remains strictly serialized.
+   */
+  async startBotResidentTurn(spec: BotResidentTurnSpec): Promise<BotResidentTurnResult> {
+    if (this.closed) {
+      throw new Error("ACP runtime driver closed");
+    }
+    const sessionKey = buildBotResidentSessionKey(spec.projectId, spec.memberId);
+    return this.enqueueBotOp(sessionKey, async () => {
+      const now = spec.now ?? Date.now();
+      const maxTurns = Math.max(
+        1,
+        spec.maxTurns ?? DEFAULT_MEMBER_RUNTIME_POLICY.warmSessionRotationTurns,
+      );
+      const maxIdleMs =
+        spec.maxIdleMs ?? DEFAULT_MEMBER_RUNTIME_POLICY.warmSessionMaxIdleMs;
+      const normalizedModel = spec.modelId?.trim() || null;
+      const normalizedEffort = spec.modelEffort?.trim() || null;
+
+      let entry = this.warmBotSessions.get(sessionKey);
+      let warmSessionReused = false;
+      let resumedViaLoadSession = false;
+
+      if (entry) {
+        const isAlive = entry.client.isAlive();
+        const idleExpired = maxIdleMs > 0 && now - entry.lastActiveAt >= maxIdleMs;
+        const turnExpired = entry.turnCount >= maxTurns;
+        const providerChanged = entry.providerId !== spec.providerId;
+        const reusable =
+          isAlive &&
+          !spec.forceFreshSession &&
+          !providerChanged &&
+          !idleExpired &&
+          !turnExpired;
+        if (reusable) {
+          if (
+            entry.modelId !== normalizedModel ||
+            entry.modelEffort !== normalizedEffort
+          ) {
+            try {
+              let nextOpts = entry.latestConfigOptions;
+              if (normalizedModel && normalizedModel !== entry.modelId) {
+                const updated = await applyAcpSessionModelSwitch(
+                  entry.client,
+                  entry.sessionId,
+                  entry.modelConfigOptionId,
+                  entry.usesSetModelApi,
+                  normalizedModel,
+                );
+                if (updated.length > 0) {
+                  nextOpts = updated;
+                }
+                entry.modelId = normalizedModel;
+                entry.resolvedModelId = normalizedModel;
+              }
+              const effortRes = await applyAcpSessionEffortSwitch(
+                entry.client,
+                entry.sessionId,
+                nextOpts,
+                entry.thoughtConfigOptionId,
+                normalizedEffort,
+              );
+              entry.latestConfigOptions = effortRes.configOptions;
+              entry.thoughtConfigOptionId = effortRes.thoughtConfigOptionId;
+              entry.modelEffort = effortRes.appliedEffort ?? normalizedEffort;
+              warmSessionReused = true;
+            } catch {
+              await this.teardownWarmBotEntry(entry, "rotation", now, spec.onBeforeEvict);
+              entry = undefined;
+            }
+          } else {
+            warmSessionReused = true;
+          }
+        } else {
+          const reason: BotResidentHibernationInfo["reason"] = spec.forceFreshSession || turnExpired
+            ? "rotation"
+            : "idle_eviction";
+          await this.teardownWarmBotEntry(entry, reason, now, spec.onBeforeEvict);
+          entry = undefined;
+        }
+      }
+
+      if (!entry) {
+        const created = await this.createOrResumeWarmBotEntry(spec, sessionKey, now);
+        entry = created.entry;
+        resumedViaLoadSession = created.resumedViaLoadSession;
+        warmSessionReused = created.resumedViaLoadSession;
+      }
+
+      entry.onUpdate = spec.onUpdate;
+      this.applyBotMcpContextToToken(entry.mcpToken, spec.mcpContext);
+      if (entry.resolvedModelId) {
+        spec.onModelResolved?.(entry.resolvedModelId);
+      }
+
+      const effectivePrompt = warmSessionReused
+        ? spec.prompt
+        : (spec.coldFallbackPrompt ?? spec.prompt);
+
+      entry.activeTurnCount += 1;
+      try {
+        const res = await entry.client.prompt(
+          entry.sessionId,
+          effectivePrompt,
+          { timeoutMs: 0, idleTimeoutMs: 180_000 },
+          spec.images,
+        );
+        const finishedAt = spec.now ?? Date.now();
+        entry.turnCount += 1;
+        entry.lastActiveAt = finishedAt;
+        // Refresh insertion order for deterministic LRU tracking
+        if (this.warmBotSessions.get(sessionKey) === entry) {
+          this.warmBotSessions.delete(sessionKey);
+          this.warmBotSessions.set(sessionKey, entry);
+        }
+        return {
+          sessionId: entry.sessionId,
+          sessionKey,
+          providerId: entry.providerId,
+          modelId: entry.resolvedModelId ?? entry.modelId,
+          text: res.text,
+          stopReason: res.stopReason,
+          warmSessionReused,
+          resumedViaLoadSession,
+          usage: res.usage ?? null,
+        };
+      } catch (err) {
+        await this.teardownWarmBotEntry(entry, "rotation", spec.now ?? Date.now(), spec.onBeforeEvict);
+        throw err;
+      } finally {
+        entry.activeTurnCount = Math.max(0, entry.activeTurnCount - 1);
+      }
+    });
   }
 
   private async teardownWarmEntry(
@@ -1402,7 +2050,9 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     }
   }
 
-  async startSession(spec: DriverStartSessionSpec): Promise<DriverSessionHandle> {
+  async startSession(
+    spec: DriverStartSessionSpec,
+  ): Promise<DriverSessionHandle & { usage?: AcpPromptUsage | null }> {
     const { desc, binPath } = this.resolveDescriptorAndBin(spec.providerId);
     const ownsToken = !spec.mcpToken;
     const mcpToken =
@@ -1425,8 +2075,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       },
     ) ?? { extraEnv: {}, prependPathDirs: [], promptHints: [] };
 
+    const botWorkspaceExtraEnv =
+      spec.role === "bot" ? this.ensureBotWorkspaceConfigured(desc, spec.cwd) : {};
+
     const sessionExtraEnv: Record<string, string | undefined> = {
       ...desc.extraEnv,
+      ...botWorkspaceExtraEnv,
     };
     const hasCliEnv =
       cliInjection.prependPathDirs.length > 0 ||
@@ -1613,7 +2267,18 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           if (readOnlyMode && readOnlyMode !== modeOpt.currentValue) {
             await client.setConfigOption(sess.sessionId, modeOpt.id, readOnlyMode);
           }
-        } else if (spec.role !== "coordinator") {
+        } else if (spec.role === "bot" && desc.coordinatorModeId) {
+          if (
+            modeOpt.options.some((o) => o.value === desc.coordinatorModeId) &&
+            modeOpt.currentValue !== desc.coordinatorModeId
+          ) {
+            await client.setConfigOption(sess.sessionId, modeOpt.id, desc.coordinatorModeId);
+          }
+        } else if (
+          spec.role !== "coordinator" &&
+          spec.role !== "global_coordinator" &&
+          spec.role !== "bot"
+        ) {
           const autoMode =
             modeOpt.options.find((o) => o.value === "auto")?.value ??
             modeOpt.options.find((o) => o.value === "build")?.value;
@@ -1685,6 +2350,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         modelId: resolvedModelId ?? spec.modelId ?? null,
         text: result.text,
         stopReason: result.stopReason,
+        usage: result.usage ?? null,
       };
     } catch (err) {
       if (activeSessionId) {
@@ -1775,6 +2441,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     for (const warm of this.warmCoordinators.values()) {
       if (warm.sessionId === sessionId) {
         await warm.client.cancel(sessionId);
+        return;
+      }
+    }
+    for (const bot of this.warmBotSessions.values()) {
+      if (bot.sessionId === sessionId) {
+        await bot.client.cancel(sessionId);
         return;
       }
     }
@@ -1905,6 +2577,15 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         return;
       }
     }
+    for (const [botKey, bot] of this.warmBotSessions.entries()) {
+      if (bot.sessionId === sessionId) {
+        this.warmBotSessions.delete(botKey);
+        this.recordBotHibernation(bot, "manual");
+        this.options.mcpGateway.revokeToken(bot.mcpToken);
+        await bot.client.close();
+        return;
+      }
+    }
   }
 
   async invalidateCoordinator(
@@ -1947,11 +2628,21 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
 
   async close(): Promise<void> {
     this.closed = true;
+    if (this.botIdleSweepTimer) {
+      clearInterval(this.botIdleSweepTimer);
+      this.botIdleSweepTimer = null;
+    }
     if (this.inflightWarmClients.size > 0) {
       await Promise.allSettled(
         [...this.inflightWarmClients].map((c) => c.close().catch(() => undefined)),
       );
       this.inflightWarmClients.clear();
+    }
+    if (this.inflightBotClients.size > 0) {
+      await Promise.allSettled(
+        [...this.inflightBotClients].map((c) => c.close().catch(() => undefined)),
+      );
+      this.inflightBotClients.clear();
     }
     if (this.pendingWarmups.size > 0) {
       await Promise.allSettled([...this.pendingWarmups.values()]);
@@ -1962,6 +2653,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       closers.push(warm.client.close());
     }
     this.warmCoordinators.clear();
+    for (const bot of this.warmBotSessions.values()) {
+      const info = this.recordBotHibernation(bot, "driver_close");
+      this.options.onBotSessionHibernated?.(info);
+      this.options.mcpGateway.revokeToken(bot.mcpToken);
+      closers.push(bot.client.close());
+    }
+    this.warmBotSessions.clear();
+    this.botOpChains.clear();
     for (const sess of this.activeSessions.values()) {
       this.options.mcpGateway.revokeToken(sess.mcpToken);
       closers.push(sess.client.close());
