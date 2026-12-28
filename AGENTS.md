@@ -5,7 +5,7 @@ version: 2.0
 
 # GameStudio 项目开发指南（AGENTS）
 
-GameStudio 是面向个人开发者与游戏研发团队的 AI Agent 原生游戏开发协同工作台（Node.js 控制面服务端 + React 三栏 Web 工作台 + Tauri 桌面端 + Orca 多 CLI 调度）。当前仓库本身作为 `GameStudio` 项目接入控制面，支持“用 GameStudio 开发 GameStudio”的自举迭代。
+GameStudio 是面向个人开发者与游戏研发团队的 AI Agent 原生游戏开发协同工作台（Node.js 控制面服务端 + React 7 域 `3+1` Web 工作台 + Electron 桌面端 + Orca / ACP 多 CLI 调度）。当前仓库本身作为 `GameStudio` 项目接入控制面，支持“用 GameStudio 开发 GameStudio”的自举迭代。
 
 ## 1. 必读权威文档与三账本
 
@@ -25,14 +25,19 @@ GameStudio 是面向个人开发者与游戏研发团队的 AI Agent 原生游�
 
 ## 2. 仓库工作区与常用命令
 
-- **Workspaces**：`packages/*`、`apps/*`（重点包括 `apps/server`、`apps/web`、`apps/desktop`、`apps/mobile`）。
-- **核心技术栈**：Fastify 5.2.2 + `better-sqlite3` 11.9.1、React 19 + Vite 7.3.8 + Tailwind 4、Tauri 2.4.0、Capacitor 7.2.0、Vitest。
+- **Workspaces**：`packages/*`（`protocol`、`studio-mcp`、`browser-cli`）、`apps/*`（`server`、`web`、`desktop-electron`、`mobile`、`runner`、`relay`；旧 Tauri 2.4 遗壳 `apps/desktop` 计划于 Wave 2 正式退役）。
+- **核心技术栈**：Fastify 5.2.2 + `better-sqlite3` 11.9.1、React 19 + Vite 7.3.8 + Tailwind 4、**Electron 45.8.2**、Capacitor 7.2.0、Vitest（基线 `386` 个测试文件 / `2,257` 个用例，架构治理波次推进中可能动态变化）。
 - **常用构建与验证命令**（必须指定外置盘 `TMPDIR`）：
 
 ```bash
+node scripts/check-migrations.mjs
+node scripts/sync-versions.mjs --check
 TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run build
 TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck
 TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
+npm run verify:ui-static
+npm run verify:ui-selftest
+npm run verify:ui-real
 ```
 
 ## 3. 本机环境与外置盘硬约束
@@ -47,7 +52,7 @@ TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
 
 - **策划（design）**：输出完整规格、状态流转与优先级拆解，写至 `docs/design/` 并使用 `status: canonical / draft` Frontmatter 标注生命周期。
 - **程序（tech）**：先对照 `CONSTRAINTS.md` 与 `REPO_MAP.md` 再编码；改动需保持 `npm run build && npm run typecheck && npm test` 全绿，并将技术方案或变更说明落盘到 `docs/tech/`。
-- **美术 / UI（art）**：严格遵循 Multica UI v2 规范（`docs/art/ui-design-system.md` v5.0）：外层安静底框 + 单一可折叠 `V1Sidebar 246px`（拖拽 `200..320px` / 折叠 `52px`，含顶部 Project Switcher Popover 与 `44px` 底脚）+ `AppShellCard` 主画布（`≥1120px` / `≥78%` @ `1440×900`，统一 `48px` `PageHeader`）+ 按需 `RightDockHost`（冷启动默认关闭，`340..680px` 并排不遮挡）+ 单层 `V1SettingsSidebar`（4 组 12 分类，含 v3.1 能力矩阵）；移动 `390×844` 采用 `44px` 项目切换胶囊 + Bottom-Sheet 切换器 + 4-Tab（收件箱/看板/会话/预览）+ `更多` 锚定浮层；默认 Multica Light/Dark OKLCH（共 34 套主题）+ 24 款几何头像 + `.gs-ring-hairline` 细线；禁止硬编码 hex 及旧文案（`团队与机器人`、`143/144`、标题行 `项目总管`/`添加` 芯片）；修改后保留 Light/Dark 截图并运行 `scripts/verify-ui-v3-visual.mjs` 与 `npm run verify:ui-real` 验收。
-- **QA（qa）**：除自动化单测外，针对服务端 API 与 Web 界面执行真实请求与 Playwright 浏览器断言（确认控制台 `0` error），验收报告写入 `docs/qa/`。
+- **美术 / UI（art）**：严格遵循 **v8.0 / R7 7 域 `3+1` 空间架构 + Style v4**（`docs/art/ui-design-system.md` v8.0）：Col 1 `col1-rail`（默认 `52px`，右缘 `col1-resize-handle` 拖拽 `52↔180px`、无折叠钮、默认值由 `settings-rail-default-mode` 控制；左上「全部项目」`WorkspaceScope` 切换 + 7 核心域 + 底部单头像触发器 `account-menu-trigger`）+ Col 2 `col2-list`（`260px`，`220..320px`，R5 禁折叠仅可拖；全宽看板与创意工作室声明式无 Col 2）+ Col 3 `col3-canvas` 主画布（`1440×900` 默认 `1128px / 78.3%`，显式 `h-[48px]` `PageHeader`，收起态右上仅单 `[◫]` 切换钮）+ Col 4 `col4-dock` / `RightDockHost` 方案 A 按需辅助面板（冷启动关闭，`320..680px`，Win 无框下限 `340px`，最右附 `36px` 纯 A 类独立工具轨 `right-dock-tool-rail`，20 类内置 Pane，禁用方向性文案）；设置中心采用 **R7 3 组 12 分类**（偏好 / AI 与团队 / 扩展与系统）与 **统一 9 插件服务端持久化**（SQLite `studio_plugins`）；移动 `390×844` 采用 `44px` 项目切换胶囊 + Bottom-Sheet 切换器 + **5-Tab 底栏**（收件箱 / 会话 / 任务 / 预览 / 更多）+ `MobileMorePopover` + 单一 LIFO `MobileHyperlinkSheet`；默认 Multica Light/Dark OKLCH（34 套主题）+ **36 款风格 A 统一职业正圆头像**（`apps/web/public/avatars/studio-a/`，人机通用）+ 38 款开源自宿主字体 + `.gs-ring-hairline` 细线；禁止硬编码 hex 及旧文案（`团队与机器人`、`143/144`、标题行 `项目总管`/`添加` 芯片、旧称 `创作工作室`）；修改后保留 Light/Dark 截图并运行 `npm run verify:ui-static`（8 项静态门禁 0 hits）、`npm run verify:ui-selftest` 与 `npm run verify:ui-real` 验收。
+- **QA（qa）**：除全量自动化单测（基线 `386` 个测试文件 / `2,257` 个用例，随治理波次动态变化）外，针对服务端 API 与 Web 界面执行真实请求与无头 Chromium 断言（`1440×900` / `1280×800` / `390×844`、`verify:ui-static` 0 hits、`0 console errors`），验收报告写入 `docs/qa/`。
 - **TDD 开发闭环**：新增功能与 Bug 修复严格遵循 Red -> Green -> Refactor 流程：先编写复现失败的单元测试/集成测试并确认红灯（RED），再编写最小实现使测试转绿（GREEN），最后运行全仓回归门禁。
 - **确定性门禁**：项目根 `.gamestudio/gate.json` 定义每次代码任务收尾时的零 Token 快速门禁命令，任何改动均不得破坏门禁。

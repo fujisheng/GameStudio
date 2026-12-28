@@ -13,7 +13,7 @@ supersedes:
 
 ## 1. 已拍板产品与架构决策
 
-1. **命名与插件 ID 彻底统一**：对外名称统一为 **`内置浏览器`**，插件 ID 由旧版 `gs.ego-browser` 迁为 **`gs.browser`**，REST 前缀 `/api/plugins/gs.browser`，WS 路径 `/ws/plugins/gs.browser/stream`，Electron IPC 命令为 `browser_*` 与事件 `browser-event`，CLI 命令规划为 `gs-browser`。
+1. **命名与插件 ID 彻底统一**：对外名称统一为 **`内置浏览器`**，插件 ID 已由旧历史 ID `gs.ego-browser`（**【历史迁移来源，仅用于无损兼容迁移，严禁用于新代码】**）迁为 **`gs.browser`**，REST 前缀 `/api/plugins/gs.browser`，WS 路径 `/ws/plugins/gs.browser/stream`，Electron IPC 命令为 `browser_*` 与事件 `browser-event`，CLI 命令为 `gs-browser`。在 R7 架构中，`gs.browser` 归口统一 **9 项内置插件**（SQLite `studio_plugins` 服务端持久化），并作为 Col 4 `36px` 纯 A 类独立工具轨的 3 项工具之一暴露。
 2. **极简 UI（Phase A 已完成）**：
    - 删除冗余品牌顶栏、稳态状态胶囊、重复加宽/关闭按钮、内嵌「前往」按钮以及误用窗口断点的 `hidden sm:/md:/xl:` 响应式类。
    - 常驻唯一 `h-9`（36px）紧凑工具栏（后退 / 前进 / 刷新 + Omnibox + 新建标签 `+` + 溢出菜单 `⋯`），适配 `340px` 窄停靠栏零溢出。
@@ -39,16 +39,16 @@ supersedes:
 ## 2. 平滑无损迁移机制（Phase A）
 
 1. **SQLite Migration `037_rename_builtin_browser_plugin.sql`**：
-   - 严格按外键顺序：`INSERT OR IGNORE` 新主行 `gs.browser`（复制 `installed`/`enabled`/`config_json`/时间戳）→ `UPDATE OR IGNORE project_plugin_configs` 迁移外键 → `DELETE` 旧子表重复项 → `DELETE` 旧主行 `gs.ego-browser`，防止 `ON DELETE CASCADE` 丢失项目级配置。
+   - 严格按外键顺序：`INSERT OR IGNORE` 新主行 `gs.browser`（复制 `installed`/`enabled`/`config_json`/时间戳）→ `UPDATE OR IGNORE project_plugin_configs` 迁移外键 → `DELETE` 旧子表重复项 → `DELETE` 旧历史主行 `gs.ego-browser`（【历史迁移来源】），防止 `ON DELETE CASCADE` 丢失项目级配置。
 2. **服务端数据目录自动迁移**（`apps/server/src/plugins/browser/data-migration.ts`）：
-   - 插件初始化前自动将 `${STUDIO_DATA_DIR}/plugins/gs.ego-browser` 迁至 `gs.browser`（`renameSync` + `EXDEV` 跨盘 `cpSync` 回退 + 空目标替换 + 非空目标跳过 + 幂等）。
+   - 插件初始化前自动将 `${STUDIO_DATA_DIR}/plugins/gs.ego-browser`（【历史迁移目录来源】）迁至 `gs.browser`（`renameSync` + `EXDEV` 跨盘 `cpSync` 回退 + 空目标替换 + 非空目标跳过 + 幂等）。
 3. **Electron `userData` 目录自动迁移**（`apps/desktop-electron/src/browser-data-migration.ts`）：
-   - 在 `app.whenReady()` 与 `session.fromPath()` 之前自动将 `${USER_DATA_DIR}/plugins/gs.ego-browser` 迁至 `gs.browser`，完整保留 Cookie 与下载目录。
+   - 在 `app.whenReady()` 与 `session.fromPath()` 之前自动将 `${USER_DATA_DIR}/plugins/gs.ego-browser`（【历史迁移目录来源】）迁至 `gs.browser`，完整保留 Cookie 与下载目录。
 
 ## 3. 分阶段交付状态
 
 | 阶段 | 核心内容 | 状态 |
 | :--- | :--- | :--- |
-| **Phase A** | 极简 UI + `gs.browser` 全仓去旧命名 + Migration 037 & 双端目录无损迁移 + 全量单测与视觉 QA | **已完成（当前分支）** |
-| **Phase B** | `gs-browser` CLI + `/agent/browser/rpc`（HTTP + `0600` Unix Socket）+ `AcpRuntimeDriver` 注入 `GS_BROWSER_*` + 完全移除浏览器 MCP（`explorer` 默认无浏览器访问） | **已完成（当前分支）** |
-| **Phase C** | 用户空间延迟挂载 CDP / 智能标签与递归 OAuth 弹窗 / HTTP Auth + 共享 Chromium 内核导入器（Chrome / Edge / Arc + CSV/HTML 兜底）+ Keychain/Touch ID 加密密码库 + 隔离 Preload 自动填充 + AI 会话共享开关 | **已完成（当前分支）** |
+| **Phase A** | 极简 UI + `gs.browser` 全仓去旧命名 + Migration 037 & 双端目录无损迁移 + 全量单测与视觉 QA | **已合入主干（生产运行）** |
+| **Phase B** | `gs-browser` CLI + `/agent/browser/rpc`（HTTP + `0600` Unix Socket）+ `AcpRuntimeDriver` 注入 `GS_BROWSER_*` + 完全移除浏览器 MCP（`explorer` 默认无浏览器访问） | **已合入主干（生产运行）** |
+| **Phase C** | 用户空间延迟挂载 CDP / 智能标签与递归 OAuth 弹窗 / HTTP Auth + 共享 Chromium 内核导入器（Chrome / Edge / Arc + CSV/HTML 兜底）+ Keychain/Touch ID 加密密码库 + 隔离 Preload 自动填充 + AI 会话共享开关 | **已合入主干（生产运行）** |
