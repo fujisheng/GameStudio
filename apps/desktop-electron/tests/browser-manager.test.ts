@@ -1060,4 +1060,33 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     expect(h.views[1]!.webContents.reload).not.toHaveBeenCalled();
     expect(h.views[2]!.webContents.reload).not.toHaveBeenCalled();
   });
+
+  it("returns idempotent unsubscribe from bindPreloadIpc, replaces prior bindings, and unbinds on stopAll", async () => {
+    const h = createHarness();
+    const ipc = new EventEmitter();
+
+    const unsub1 = h.manager.bindPreloadIpc(ipc);
+    expect(typeof unsub1).toBe("function");
+    expect(ipc.listenerCount("gs:browser-vault:form-submitted")).toBe(1);
+    expect(ipc.listenerCount("gs:browser-vault:field-focus")).toBe(1);
+
+    // Calling unsubscribe removes both listeners and is idempotent
+    unsub1();
+    expect(ipc.listenerCount("gs:browser-vault:form-submitted")).toBe(0);
+    expect(ipc.listenerCount("gs:browser-vault:field-focus")).toBe(0);
+    unsub1();
+    expect(ipc.listenerCount("gs:browser-vault:form-submitted")).toBe(0);
+    expect(ipc.listenerCount("gs:browser-vault:field-focus")).toBe(0);
+
+    // Rebinding replaces previous binding cleanly without leaking duplicate listeners
+    h.manager.bindPreloadIpc(ipc);
+    h.manager.bindPreloadIpc(ipc);
+    expect(ipc.listenerCount("gs:browser-vault:form-submitted")).toBe(1);
+    expect(ipc.listenerCount("gs:browser-vault:field-focus")).toBe(1);
+
+    // stopAll automatically unbinds preload IPC listeners
+    await h.manager.stopAll();
+    expect(ipc.listenerCount("gs:browser-vault:form-submitted")).toBe(0);
+    expect(ipc.listenerCount("gs:browser-vault:field-focus")).toBe(0);
+  });
 });

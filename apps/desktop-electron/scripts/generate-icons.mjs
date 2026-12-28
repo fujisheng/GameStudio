@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generate Windows & desktop brand icon assets from the official GameStudio
- * source icon (`apps/desktop/icon-1024.png`, read-only).
+ * source icon (`apps/desktop-electron/assets/icon-1024.png`, read-only).
  *
  * Outputs under `apps/desktop-electron/assets/`:
  *   - `icon.ico` : 7-entry multi-size ICO (16, 24, 32, 48, 64, 128 DIB BGRA32 + 256 PNG)
@@ -157,7 +157,7 @@ export async function buildMultiSizeIcoBuffer(sourcePngPath) {
 }
 
 export async function generateDesktopIcons(opts = {}) {
-  const sourcePng = opts.sourcePng ?? path.join(REPO_ROOT, "apps", "desktop", "icon-1024.png");
+  const sourcePng = opts.sourcePng ?? path.join(APP_DIR, "assets", "icon-1024.png");
   const outputDir = opts.outputDir ?? path.join(APP_DIR, "assets");
   if (!fs.existsSync(sourcePng)) {
     throw new Error(`Source icon not found: ${sourcePng}`);

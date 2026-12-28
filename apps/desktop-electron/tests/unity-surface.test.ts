@@ -1,4 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { Worker } from "node:worker_threads";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NativeSurfaceState,
   UnityNativeSurfaceController,
@@ -41,6 +47,29 @@ function sampleRect(overrides: Partial<NativeSurfaceRect> = {}): NativeSurfaceRe
     ...overrides,
   };
 }
+
+const require = createRequire(import.meta.url);
+const APP_DIR = path.resolve(import.meta.dirname, "..");
+const BUILD_ADDON_SCRIPT = path.join(APP_DIR, "native", "build-addon.mjs");
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : os.tmpdir());
+const tempDirs: string[] = [];
+
+function createTempDir(prefix: string): string {
+  fs.mkdirSync(TEMP_BASE, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(TEMP_BASE, prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+  }
+});
 
 describe("Unity native surface state machine, math & addon", () => {
   it("computes flipped macOS frame and clamped Windows physical rect", () => {
@@ -125,7 +154,17 @@ describe("Unity native surface state machine, math & addon", () => {
 
   it("loads compiled macOS N-API addon and passes all 3 native self-tests", () => {
     if (process.platform !== "darwin") return;
-    const addon = loadUnityNativeSurfaceAddon();
+    let addon = loadUnityNativeSurfaceAddon();
+    if (!addon || typeof addon.runSelfTests !== "function") {
+      const tmp = createTempDir("gs-napi-selftest-");
+      const outPath = path.join(tmp, "gs_unity_surface_test.node");
+      execFileSync(
+        process.execPath,
+        [BUILD_ADDON_SCRIPT, "--enable-test-exports", "--output", outPath],
+        { stdio: "pipe" },
+      );
+      addon = require(outPath) as UnityNativeSurfaceAddon;
+    }
     expect(addon).not.toBeNull();
     expect(typeof addon!.attachSurface).toBe("function");
     expect(typeof addon!.updateSurface).toBe("function");
@@ -148,5 +187,116 @@ describe("Unity native surface state machine, math & addon", () => {
     expect(typeof addon!.updateSurface).toBe("function");
     expect(typeof addon!.updateRect).toBe("function");
     expect(typeof addon!.detachSurface).toBe("function");
+  });
+
+  it("omits test/probe exports in --release builds while keeping production exports", () => {
+    if (process.platform !== "darwin") return;
+    const tmp = createTempDir("gs-napi-release-");
+    const outPath = path.join(tmp, "gs_unity_surface_release.node");
+    execFileSync(
+      process.execPath,
+      [BUILD_ADDON_SCRIPT, "--release", "--output", outPath],
+      { stdio: "pipe" },
+    );
+    const releaseAddon = require(outPath) as Record<string, unknown>;
+    for (const prodExport of [
+      "attachSurface",
+      "updateSurface",
+      "updateRect",
+      "setOverlay",
+      "detachSurface",
+      "bringUnityViewToFront",
+      "createOverlayChildWindow",
+      "syncOverlayChildWindow",
+      "destroyOverlayChildWindow",
+    ]) {
+      expect(typeof releaseAddon[prodExport], `missing prod export ${prodExport}`).toBe("function");
+    }
+    for (const testExport of [
+      "runSelfTests",
+      "createTestProducer",
+      "getProducerStats",
+      "destroyTestProducer",
+      "inspectWindow",
+      "testNativeHitTest",
+      "getActiveResourceCounts",
+    ]) {
+      expect(releaseAddon[testExport], `unexpected test export ${testExport}`).toBeUndefined();
+    }
+  }, 30_000);
+
+  it("cleans up leaked macOS test producers via napi_add_env_cleanup_hook on Worker exit", async () => {
+    if (process.platform !== "darwin") return;
+    const tmp = createTempDir("gs-napi-cleanup-");
+    const outPath = path.join(tmp, "gs_unity_surface_test.node");
+    execFileSync(
+      process.execPath,
+      [BUILD_ADDON_SCRIPT, "--enable-test-exports", "--output", outPath],
+      { stdio: "pipe" },
+    );
+    const testAddon = require(outPath) as UnityNativeSurfaceAddon & {
+      getActiveResourceCounts: () => { hosts: number; producers: number; overlays: number };
+    };
+    expect(typeof testAddon.getActiveResourceCounts).toBe("function");
+    expect(testAddon.getActiveResourceCounts()).toEqual({
+      hosts: 0,
+      producers: 0,
+      overlays: 0,
+    });
+
+    const handle = await new Promise<number>((resolve, reject) => {
+      let capturedHandle: number | null = null;
+      const worker = new Worker(
+        `
+          const { parentPort, workerData } = require("node:worker_threads");
+          const addon = require(workerData.addonPath);
+          const prod = addon.createTestProducer(128, 128);
+          parentPort.postMessage({ handle: prod.handle });
+        `,
+        {
+          eval: true,
+          workerData: { addonPath: outPath },
+        },
+      );
+      worker.on("message", (msg: { handle?: number }) => {
+        if (typeof msg.handle === "number") {
+          capturedHandle = msg.handle;
+        }
+      });
+      worker.on("error", reject);
+      worker.on("exit", (code) => {
+        if (code !== 0) {
+          reject(new Error(`Worker exited with code ${code}`));
+          return;
+        }
+        if (capturedHandle === null) {
+          reject(new Error("Worker exited without posting producer handle"));
+          return;
+        }
+        resolve(capturedHandle);
+      });
+    });
+
+    expect(testAddon.getProducerStats!(handle)).toBeNull();
+    expect(testAddon.getActiveResourceCounts().producers).toBe(0);
+  }, 30_000);
+
+  it("enforces napi_add_env_cleanup_hook and shared_ptr locking in Windows N-API wrapper", () => {
+    const winSrc = fs.readFileSync(
+      path.join(APP_DIR, "native", "gs_unity_surface_win_napi.cpp"),
+      "utf8",
+    );
+    const codeOnly = winSrc
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    expect(winSrc).toContain("native/surface-host/windows_surface_host.cpp");
+    expect(codeOnly).toContain("napi_add_env_cleanup_hook");
+    expect(codeOnly).toContain("CleanupEnvResources");
+    expect(codeOnly).toContain("std::shared_ptr<HostEntry>");
+    expect(codeOnly).toContain("op_mutex");
+    expect(codeOnly).toContain("SpawnHiddenDetachedProcess");
+    expect(codeOnly).toContain("CREATE_NO_WINDOW");
+    expect(codeOnly).toContain("CREATE_NEW_PROCESS_GROUP");
+    expect(codeOnly).not.toContain("DETACHED_PROCESS");
   });
 });

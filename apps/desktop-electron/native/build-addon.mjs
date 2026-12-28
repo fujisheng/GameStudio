@@ -7,12 +7,18 @@ import { fileURLToPath } from "node:url";
 
 const NATIVE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(NATIVE_DIR, "..");
-const TAURI_NATIVE_DIR = path.resolve(APP_DIR, "../desktop/src-tauri/native");
+const REPO_ROOT = path.resolve(APP_DIR, "../..");
+const SURFACE_HOST_DIR = path.join(REPO_ROOT, "native", "surface-host");
 const OUT_FILE = path.join(NATIVE_DIR, "gs_unity_surface.node");
 
 function parseArgs(argv) {
+  const envEnable =
+    process.env.GS_ENABLE_TEST_EXPORTS === "1" ||
+    process.env.GS_ENABLE_TEST_EXPORTS === "true";
   const opts = {
     arch: process.arch === "arm64" ? "arm64" : "x64",
+    enableTestExports: envEnable,
+    outFile: OUT_FILE,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -21,6 +27,12 @@ function parseArgs(argv) {
       if (raw === "aarch64" || raw === "arm64") opts.arch = "arm64";
       else if (raw === "x86_64" || raw === "amd64" || raw === "x64") opts.arch = "x64";
       else throw new Error(`Unsupported --arch value: ${raw}`);
+    } else if (arg === "--enable-test-exports" || arg === "--with-test-exports") {
+      opts.enableTestExports = true;
+    } else if (arg === "--release" || arg === "--no-test-exports") {
+      opts.enableTestExports = false;
+    } else if ((arg === "--output" || arg === "--out") && argv[i + 1]) {
+      opts.outFile = path.resolve(argv[++i]);
     }
   }
   return opts;
@@ -101,7 +113,7 @@ async function ensureWindowsNodeDevFiles(arch) {
 }
 
 function buildMacos(opts) {
-  const sharedSrc = path.join(TAURI_NATIVE_DIR, "macos_surface_host.mm");
+  const sharedSrc = path.join(SURFACE_HOST_DIR, "macos_surface_host.mm");
   const napiSrc = path.join(NATIVE_DIR, "gs_unity_surface_napi.mm");
   if (!fs.existsSync(sharedSrc)) {
     throw new Error(`Shared macOS surface host source missing: ${sharedSrc}`);
@@ -110,48 +122,48 @@ function buildMacos(opts) {
   if (!nodeInclude) {
     throw new Error(`Could not locate node_api.h near ${process.execPath}`);
   }
+  fs.mkdirSync(path.dirname(opts.outFile), { recursive: true });
   const archFlag = opts.arch === "arm64" ? "arm64" : "x86_64";
   const startedAt = Date.now();
-  execFileSync(
-    "clang++",
-    [
-      "-std=c++17",
-      "-ObjC++",
-      "-fobjc-arc",
-      "-O2",
-      "-shared",
-      "-undefined",
-      "dynamic_lookup",
-      "-arch",
-      archFlag,
-      "-DNAPI_VERSION=8",
-      `-I${nodeInclude}`,
-      sharedSrc,
-      napiSrc,
-      "-framework",
-      "Cocoa",
-      "-framework",
-      "CoreVideo",
-      "-framework",
-      "IOSurface",
-      "-framework",
-      "QuartzCore",
-      "-framework",
-      "CoreGraphics",
-      "-o",
-      OUT_FILE,
-    ],
-    { stdio: "inherit" },
-  );
+  const compileArgs = [
+    "-std=c++17",
+    "-ObjC++",
+    "-fobjc-arc",
+    "-O2",
+    "-shared",
+    "-undefined",
+    "dynamic_lookup",
+    "-arch",
+    archFlag,
+    "-DNAPI_VERSION=8",
+    ...(opts.enableTestExports ? ["-DGS_ENABLE_TEST_EXPORTS=1"] : []),
+    `-I${nodeInclude}`,
+    sharedSrc,
+    napiSrc,
+    "-framework",
+    "Cocoa",
+    "-framework",
+    "CoreVideo",
+    "-framework",
+    "IOSurface",
+    "-framework",
+    "QuartzCore",
+    "-framework",
+    "CoreGraphics",
+    "-o",
+    opts.outFile,
+  ];
+  execFileSync("clang++", compileArgs, { stdio: "inherit" });
   const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(3);
-  const sizeBytes = fs.statSync(OUT_FILE).size;
+  const sizeBytes = fs.statSync(opts.outFile).size;
   console.log(
     JSON.stringify({
       platform: "darwin",
       arch: opts.arch,
-      sourceUnmodified: sharedSrc,
+      testExportsEnabled: opts.enableTestExports,
+      sourceShared: sharedSrc,
       napiWrapper: napiSrc,
-      output: OUT_FILE,
+      output: opts.outFile,
       compileSeconds: Number(elapsedSec),
       sizeBytes,
     }),
@@ -159,7 +171,7 @@ function buildMacos(opts) {
 }
 
 async function buildWindows(opts) {
-  const sharedSrc = path.join(TAURI_NATIVE_DIR, "windows_surface_host.cpp");
+  const sharedSrc = path.join(SURFACE_HOST_DIR, "windows_surface_host.cpp");
   const napiSrc = path.join(NATIVE_DIR, "gs_unity_surface_win_napi.cpp");
   if (!fs.existsSync(sharedSrc)) {
     throw new Error(`Shared Windows surface host source missing: ${sharedSrc}`);
@@ -167,6 +179,7 @@ async function buildWindows(opts) {
   const { includeDir, nodeLib } = await ensureWindowsNodeDevFiles(opts.arch);
   const buildDir = path.join(NATIVE_DIR, "build");
   fs.mkdirSync(buildDir, { recursive: true });
+  fs.mkdirSync(path.dirname(opts.outFile), { recursive: true });
   try {
     execFileSync(
       "cl.exe",
@@ -180,11 +193,12 @@ async function buildWindows(opts) {
         "/DUNICODE",
         "/D_UNICODE",
         "/DNAPI_VERSION=8",
+        ...(opts.enableTestExports ? ["/DGS_ENABLE_TEST_EXPORTS=1"] : []),
         `/I${includeDir}`,
         sharedSrc,
         napiSrc,
         `/Fo${buildDir}\\`,
-        `/Fe${OUT_FILE}`,
+        `/Fe${opts.outFile}`,
         "/link",
         nodeLib,
         "delayimp.lib",
@@ -200,17 +214,18 @@ async function buildWindows(opts) {
     );
     // Clean intermediate MSVC artifacts next to the addon
     for (const ext of [".lib", ".exp"]) {
-      fs.rmSync(OUT_FILE.replace(/\.node$/i, ext), { force: true });
+      fs.rmSync(opts.outFile.replace(/\.node$/i, ext), { force: true });
     }
     fs.rmSync(buildDir, { recursive: true, force: true });
     console.log(
       JSON.stringify({
         platform: "win32",
         arch: opts.arch,
-        sourceUnmodified: sharedSrc,
+        testExportsEnabled: opts.enableTestExports,
+        sourceShared: sharedSrc,
         napiWrapper: napiSrc,
-        output: OUT_FILE,
-        sizeBytes: fs.statSync(OUT_FILE).size,
+        output: opts.outFile,
+        sizeBytes: fs.statSync(opts.outFile).size,
       }),
     );
   } catch (err) {
