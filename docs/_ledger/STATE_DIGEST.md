@@ -1,8 +1,15 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
-- **引擎类型**: web | **会话状态**: arch-wave1 | **任务进度**: 97/97 | **基线提交**: `a47e4e1`（R7 收官 · v0.8.1 b38 之上）
-- **当前主线目标**: 基线已推进至 **`a47e4e1`（UI v8.0 / R7 收官）** —— 在正式版 v0.8.1 (b38) 之上依次合入 Multica UI v2、Style Unification v4、`3+1` 全出血空间架构、v8.0 7 域拆分及 **R1–R7 试用精修**；总计 **48 个唯一迁移（`001..048`）**（新增 `046_model_pool_tag_dispatch.sql`、`047_work_item_lifecycle_stage.sql`、`048_user_role_title.sql`）；Vitest 基线 **`386` 个测试文件 / `2,257` 个用例**（架构治理波次推进中可能动态变化）；桌面主壳为 **`apps/desktop-electron/`（Electron `45.8.2`）**（旧 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役）。
-- **最新进展（R1–R7 里程碑）**:
+- **引擎类型**: web | **会话状态**: arch-wave1 | **任务进度**: 97/97 | **基线提交**: `453a1fa`（架构治理 Wave 1 6 路合入 · 基于 `a47e4e1` R7 收官 / v0.8.1 b38）
+- **当前主线目标**: 架构治理 **Wave 1（6 路并行）已全量 `--no-ff` 合入本地 `main`**（基线 `a47e4e1` → 合入提交 `453a1fa`，未推送、`origin/main` 维持 `b21aa04`、版本维持 `0.8.1` / b38 / `minNativeVersion=0.5.0`）：总计 **49 个唯一迁移（`001..049`）**（新增 `049_perf_indexes_and_scope_prep.sql`）；Vitest 基线 **`391` 个测试文件 / `2,252` 个用例**（全量 100% 通过）；Web 主入口 **`index-Dtwkkeq8.js` `728,265 B`**（较 `1,423,206 B` 下降 **`-694,941 B` / `-48.8%`**，`GALLERY_CHUNKS=0`、`DIST_WEBP_COUNT=36`）；桌面主壳为 **`apps/desktop-electron/`（Electron `45.8.2`）**（旧 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役）。
+- **最新进展（架构治理 Wave 1 · 6 路全量合入）**:
+  - **W1-1（`e5f1529` → `b9bd254`）**：修复移动端 `MobileSettingsHome` 36 款风格 A 头像保存丢失与 R6 入口违规；6 处主包静态泄漏懒拆分（主包 `1,423,206 B` → 合入后 `728,265 B` / `-48.8%`）；切断 3 条运行时 `VAL-SCC` 循环依赖；`apps/web/tests/setup.ts` 增加 `beforeAll` 动态预加载。
+  - **W1-2（`d593bbb` → `a06d3e6`）**：清理 33 个不可达前端孤儿文件与死导出（净减 `12,517` LOC）。
+  - **W1-3（`9672d31` → `977875c`）**：`@gamestudio/protocol` 叶子模块解环（0 循环依赖）；增量迁移 `049_perf_indexes_and_scope_prep.sql`（15 条性能索引 + `member_project_runtime_state` + `member_memory_topics` 工作室级部分唯一索引）；P0 `/dispatch/recover` 按项目隔离；清理 `durable-execution-service.ts` 死同步代码；14 条写路由补齐 Zod 与 Format A 错误统一。
+  - **W1-4（`0a11497` → `453a1fa`）**：Org 11 处 IDOR 与权限漏口修复、共享 Bot `ensureHomeThread` 崩溃修复、Browser/Unity Live/Plugin WS/`/sandbox` 安全加固、Unity 64KB 管道死锁与进程泄漏治理、反转关停顺序并增加硬超时兜底。
+  - **W1-5（`cd1e586` → `7636889`）**：macOS GUI 存储默认迁回内盘、移除顶层同步外置盘探测、修复 `trayController` TDZ、`package-mac.mjs` 升级由内而外逐件签名（保留内置 Node 原厂签名）、新增 `scripts/sign-local-dev.mjs` 与净化 `scripts/server-daemon.mjs`。
+  - **W1-6（`26ffe91` → `f94c51f`）**：对齐 13 份权威文档/三账本/Skills、移除 `apps/relay` 未用 `zod`、根 `package.json` 增 `verify:ui-static` / `verify:ui-selftest`。
+- **前序里程碑（R1–R7）**:
   - **R1**：Inbox Zero（移除 working 分组与空分类头，Col 3 原地完整报告/决策）、Orca 会话树（`40×40px` 大头像 + 右侧展开箭头）、看板移除 `needs_you` 列与已完成折叠条、纯化文档（单筛选 + 全组默认折叠）、极简预览 Col 2。
   - **R2**：左上「全部项目」统一 `WorkspaceScope` 全 7 域原地保持全局态、全站正圆头像、账户菜单 `top-start` 紧贴触发器正上方弹出。
   - **R3**：全局↔单项目 7 域数据强同步、看板/团队 IA 去重（工作流编排唯一归属团队与治理）、创意工作室唯一入口置项目切换器底部。
@@ -12,6 +19,7 @@
   - **R7（`a47e4e1`）**：设置中心重整为 **3 组 12 分类**（偏好 / AI 与团队 / 扩展与系统）、**统一 9 插件服务端持久化**（SQLite `studio_plugins`，移除旧 `#settings-markdown-plugins-section`）、清除 `proMode` 与 6 个死开关，同步 8 项静态与全量 R1–R7 DOM 门禁；Mobile OTA 维持 `minNativeVersion=0.5.0`。
 
 ## 近期任务记录
+- [Arch Wave 1 Integration · `453a1fa`] 全量 `--no-ff` 合入 6 路 Wave 1 治理提交（`26ffe91` / `cd1e586` / `d593bbb` / `e5f1529` / `9672d31` / `0a11497`，零冲突，176 文件净减 `6,862` LOC）：迁移升至 `49`（`001..049`，含 `049_perf_indexes_and_scope_prep.sql`，线上库只读预检 0 重复行），主包 `1,423,206 B` → `728,265 B`（`-48.8%`），Vitest `391/391` 文件（`2,252/2,252` 用例）与 8 项 UI 静态门禁全绿；未推送、未改版本、未重启 `:3900` (done, T1)
 - [R1–R7 UI Consolidation · `a47e4e1`] 完成 Multica UI v2、Style v4、7 域 `3+1`、v8.0 及 R1–R7 试用精修（含 R7 3 组 12 分类设置中心与统一 9 插件 SQLite 持久化）；新增迁移 `046`–`048`（共 48 个唯一迁移 `001..048`），Vitest 基线 `386` 文件 / `2,257` 用例，8 项 UI 静态门禁 `0 hits` (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.8.1 (b38)：`--no-ff` 合入 `feat/v081-integration`（`392dc0b` → `e03e000`，零冲突），涵盖 G-13 跨项目全文搜索、G-15 纯 Web 二维码配对、G-14 原生本地通知、G-23 设置项目选择器、盲审尾项（`P1-03`/`P1-05`/`P2`）与真机修复（`0477bfc`）；同步全仓版本至 `0.8.1`（b38，Android `versionCode=38`），保持 45 个唯一迁移与 OTA 门禁 `0.5.0` (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.8.0 (b37)：`--no-ff` 合入 `feat/ui-v3`（`ff0c4f5` → `ba7a08d`，零冲突），含 UI v3 全界面重构、盲审复审修复（0 Hard Fail）、P7-B 224 屏视觉验收（PASS `2278` / FAIL `0`）与 2 个新迁移（`044_user_avatar_tone.sql`、`045_org_thread_group_settings.sql`，共 45 个唯一迁移 `001..045`）；修复 `updater.test.ts` 动态解析 `latest.json` 产物路径校验 Minisign 签名（`934c976`）；同步全仓版本至 `0.8.0`（b37，Android `versionCode=37`），保持 OTA 门禁 `0.5.0` (done, T1)
