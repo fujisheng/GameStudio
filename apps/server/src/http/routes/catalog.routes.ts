@@ -3,8 +3,25 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   AgentOverrideSchema,
+  CapabilityCategorySchema,
+  CapabilityCliSpecSchema,
+  CapabilityCuiSpecSchema,
+  CapabilityEngineRoleSchema,
+  CapabilityOwnerRoleSchema,
+  CapabilityPromptLayersSchema,
   CapabilityRunRequestSchema,
+  CapabilitySourceKindSchema,
+  CapabilityUiSpecSchema,
   MemberKindSchema,
+  MemberSchema,
+  ProjectEngineTypeSchema,
+  RolePermissionsSchema,
+  RoleProfileSchema,
+  SchedulingTaskTypeSchema,
+  SkillExternalToolSpecSchema,
+  SkillSchema,
+  SkillStatusSchema,
+  SkillToolScriptSchema,
   type Member,
 } from "@gamestudio/protocol";
 import { assertFound, parseJson } from "../../services/json-helpers.js";
@@ -30,6 +47,53 @@ const InspectRunnerPathBodySchema = z.object({
   localPath: z.string().trim().min(1),
   scanSkills: z.boolean().default(true),
 });
+
+const CreateSkillBodySchema = SkillSchema.omit({
+  id: true,
+  version: true,
+  contentHash: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  category: CapabilityCategorySchema.default("general"),
+  preferredAgentId: z.string().nullable().default(null),
+  checklist: z.array(z.string()).default([]),
+  expectedOutputs: z.array(z.string()).default([]),
+  sourceKind: CapabilitySourceKindSchema.default("manual"),
+  sourcePath: z.string().nullable().default(null),
+  tags: z.array(z.string()).default([]),
+  engines: z.array(ProjectEngineTypeSchema).default([]),
+  taskTypes: z.array(SchedulingTaskTypeSchema).default([]),
+  genres: z.array(z.string()).default([]),
+  license: z.string().nullable().default(null),
+  upstream: z.string().nullable().default(null),
+  externalTools: z.array(SkillExternalToolSpecSchema).default([]),
+  status: SkillStatusSchema.default("active"),
+  toolScripts: z.array(SkillToolScriptSchema).default([]),
+  engineRole: CapabilityEngineRoleSchema.nullable().default(null),
+  ownerRole: CapabilityOwnerRoleSchema.nullable().default(null),
+  cliSpec: CapabilityCliSpecSchema.nullable().default(null),
+  cuiSpec: CapabilityCuiSpecSchema.nullable().default(null),
+  uiSpec: CapabilityUiSpecSchema.nullable().default(null),
+  promptLayers: CapabilityPromptLayersSchema.nullable().default(null),
+});
+
+const UpdateSkillBodySchema = CreateSkillBodySchema.omit({
+  scope: true,
+  projectId: true,
+}).partial();
+
+const CreateRoleProfileBodySchema = RoleProfileSchema.omit({ id: true }).extend({
+  permissions: RolePermissionsSchema.partial().optional(),
+});
+
+const UpdateRoleProfileBodySchema = RoleProfileSchema.omit({ id: true })
+  .partial()
+  .extend({
+    permissions: RolePermissionsSchema.partial().optional(),
+  });
+
+const CreateMemberBodySchema = MemberSchema.omit({ id: true });
 
 interface MemberListRow {
   id: string;
@@ -72,7 +136,11 @@ export async function registerCatalogRoutes(
   });
 
   app.post("/api/skills", { preHandler: userGuard }, async (req, reply) => {
-    const body = (req.body ?? {}) as CreateSkillInput;
+    const body = validateInput(
+      CreateSkillBodySchema,
+      req.body ?? {},
+      "INVALID_SKILL_INPUT",
+    ) as CreateSkillInput;
     assertUserPermission(
       ctx,
       req.authUser!,
@@ -124,10 +192,12 @@ export async function registerCatalogRoutes(
       "capability_manage",
       existing.projectId ?? undefined,
     );
-    const skill = ctx.skillService.updateSkill(
-      id,
-      (req.body ?? {}) as UpdateSkillInput,
-    );
+    const body = validateInput(
+      UpdateSkillBodySchema,
+      req.body ?? {},
+      "INVALID_SKILL_PATCH",
+    ) as UpdateSkillInput;
+    const skill = ctx.skillService.updateSkill(id, body);
     ctx.wsHub.broadcastSkillsSync();
     return { skill };
   });
@@ -233,19 +303,24 @@ export async function registerCatalogRoutes(
 
   app.post("/api/roles", { preHandler: userGuard }, async (req, reply) => {
     assertUserPermission(ctx, req.authUser!, "governance_manage");
-    const role = ctx.memberService.createRoleProfile(
-      (req.body ?? {}) as CreateRoleProfileInput,
-    );
+    const body = validateInput(
+      CreateRoleProfileBodySchema,
+      req.body ?? {},
+      "INVALID_ROLE_PROFILE_INPUT",
+    ) as CreateRoleProfileInput;
+    const role = ctx.memberService.createRoleProfile(body);
     return reply.status(201).send({ role });
   });
 
   app.patch("/api/roles/:id", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
     assertUserPermission(ctx, req.authUser!, "governance_manage");
-    const role = ctx.memberService.updateRoleProfile(
-      id,
-      (req.body ?? {}) as UpdateRoleProfileInput,
-    );
+    const body = validateInput(
+      UpdateRoleProfileBodySchema,
+      req.body ?? {},
+      "INVALID_ROLE_PROFILE_PATCH",
+    ) as UpdateRoleProfileInput;
+    const role = ctx.memberService.updateRoleProfile(id, body);
     return { role };
   });
 
@@ -272,9 +347,12 @@ export async function registerCatalogRoutes(
 
   app.post("/api/members", { preHandler: userGuard }, async (req, reply) => {
     assertUserPermission(ctx, req.authUser!, "governance_manage");
-    const member = ctx.memberService.createMember(
-      (req.body ?? {}) as CreateMemberInput,
-    );
+    const body = validateInput(
+      CreateMemberBodySchema,
+      req.body ?? {},
+      "INVALID_MEMBER_INPUT",
+    ) as CreateMemberInput;
+    const member = ctx.memberService.createMember(body);
     return reply.status(201).send({ member });
   });
 

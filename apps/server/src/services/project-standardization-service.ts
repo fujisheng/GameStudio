@@ -1734,9 +1734,32 @@ export function rollbackProjectStandardization(
     );
   }
 
-  const backupManifest = JSON.parse(
-    fs.readFileSync(backupManifestPath, "utf8"),
-  ) as BackupManifestFile;
+  let parsedManifest: unknown;
+  try {
+    parsedManifest = JSON.parse(fs.readFileSync(backupManifestPath, "utf8"));
+  } catch (err) {
+    throw new ServiceError(
+      `备份清单 JSON 已损坏 (${runId}): ${err instanceof Error ? err.message : String(err)}`,
+      400,
+      "BACKUP_MANIFEST_CORRUPT",
+    );
+  }
+  if (
+    !parsedManifest ||
+    typeof parsedManifest !== "object" ||
+    Array.isArray(parsedManifest) ||
+    !Array.isArray((parsedManifest as Record<string, unknown>).movedFiles) ||
+    !Array.isArray((parsedManifest as Record<string, unknown>).modifiedFiles) ||
+    !Array.isArray((parsedManifest as Record<string, unknown>).createdFiles) ||
+    !Array.isArray((parsedManifest as Record<string, unknown>).createdDirs)
+  ) {
+    throw new ServiceError(
+      `备份清单结构无效 (${runId})`,
+      400,
+      "BACKUP_MANIFEST_CORRUPT",
+    );
+  }
+  const backupManifest = parsedManifest as BackupManifestFile;
 
   const restoredFiles: string[] = [];
   const movedBackFiles: Array<{ from: string; to: string }> = [];

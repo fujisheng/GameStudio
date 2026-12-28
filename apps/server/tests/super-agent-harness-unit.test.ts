@@ -10,7 +10,7 @@ import {
   requiresUnityEditorExclusiveSerial,
 } from "../src/scheduling/concurrency-policy.js";
 import { WorkerActivityTracker } from "../src/scheduling/worker-activity-tracker.js";
-import { runDeterministicPostGate } from "../src/services/durable-execution-service.js";
+import { runDeterministicPostGateAsync } from "../src/services/durable-execution-service.js";
 import { EvolutionService } from "../src/services/evolution-service.js";
 import { detectEngineType } from "../src/services/local-skill-scanner.js";
 import { evaluateWikiAdmission } from "../src/services/project-knowledge-service.js";
@@ -118,7 +118,7 @@ describe("Super Agent Harness Step 2: DB, Engine Detection, Ledgers, Protected P
     expect(digest).toContain("6000.0.21f1");
   });
 
-  it("blocks modifications to gate.json protected_paths and ticket sprintContract protectedPaths", () => {
+  it("blocks modifications to gate.json protected_paths and ticket sprintContract protectedPaths", async () => {
     const repoDir = makeTempDir("gate-prot-");
     fs.mkdirSync(path.join(repoDir, "src", "core"), { recursive: true });
     fs.mkdirSync(path.join(repoDir, "src", "ui"), { recursive: true });
@@ -141,7 +141,7 @@ describe("Super Agent Harness Step 2: DB, Engine Detection, Ledgers, Protected P
 
     // Modify only non-protected file -> pass
     fs.writeFileSync(path.join(repoDir, "src", "ui", "Home.tsx"), "export const Home = () => 'ok';\n");
-    const passReport = runDeterministicPostGate({
+    const passReport = await runDeterministicPostGateAsync({
       workspaceRoot: repoDir,
       engineType: "web",
       jobStartedAt: Date.now() - 1000,
@@ -155,7 +155,7 @@ describe("Super Agent Harness Step 2: DB, Engine Detection, Ledgers, Protected P
 
     // Modify protected file -> hard fail
     fs.writeFileSync(path.join(repoDir, "src", "core", "ball.ts"), "export const ball = 999;\n");
-    const failReport = runDeterministicPostGate({
+    const failReport = await runDeterministicPostGateAsync({
       workspaceRoot: repoDir,
       engineType: "web",
       jobStartedAt: Date.now() - 1000,

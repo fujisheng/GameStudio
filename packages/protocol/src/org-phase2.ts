@@ -1,45 +1,23 @@
 import { z } from "zod";
 import {
   ALL_ORG_PROJECT_PERMISSIONS,
+  BotTurnReadScopeTierSchema,
+  BotTurnStatusSchema,
   makeOrgPermissionsMap,
   type OrgProjectPermission,
   type OrgProjectPermissionsMap,
-} from "./org.js";
+} from "./org-primitives.js";
 
-const BotTurnReadScopeTierSchema = z.enum(["R0", "R1", "R2"]);
-
-// ==================== Guardrail Configuration ====================
-
-export const OrgGuardrailConfigSchema = z.object({
-  maxHopCount: z.number().int().min(1).max(20).default(4),
-  maxConsecutiveBotMessagesInThread: z.number().int().min(1).max(50).default(6),
-  maxTurnsPerBotPerHour: z.number().int().min(1).max(500).default(30),
-  maxTurnsPerBotPerDay: z.number().int().min(1).max(5000).default(300),
-  defaultBotDailyTokens: z.number().int().min(0).max(50_000_000).default(200_000),
-  defaultBotDailyUsd: z.number().min(0).max(10_000).default(5),
-  projectDailyBudgetUsd: z.number().min(0).max(100_000).default(0),
-  maxConsecutiveEmptyTurns: z.number().int().min(1).max(10).default(3),
-  ticketFailureCircuitBreakerThreshold: z.number().int().min(1).max(10).default(3),
-  suppressBotAckOnlyMessages: z.boolean().default(true),
-  botPoolProjectConcurrency: z.number().int().min(1).max(8).default(2),
-  botPoolStudioConcurrency: z.number().int().min(1).max(16).default(4),
-  defaultAllowR2CodeSummary: z.boolean().default(false),
-});
-export type OrgGuardrailConfig = z.infer<typeof OrgGuardrailConfigSchema>;
-
-export const DEFAULT_ORG_GUARDRAIL_CONFIG: OrgGuardrailConfig =
-  OrgGuardrailConfigSchema.parse({});
-
-export function normalizeOrgGuardrailConfig(raw: unknown): OrgGuardrailConfig {
-  if (!raw || typeof raw !== "object") {
-    return { ...DEFAULT_ORG_GUARDRAIL_CONFIG };
-  }
-  const parsed = OrgGuardrailConfigSchema.safeParse({
-    ...DEFAULT_ORG_GUARDRAIL_CONFIG,
-    ...(raw as Record<string, unknown>),
-  });
-  return parsed.success ? parsed.data : { ...DEFAULT_ORG_GUARDRAIL_CONFIG };
-}
+export {
+  BotTurnReadScopeTierSchema,
+  BotTurnStatusSchema,
+  DEFAULT_ORG_GUARDRAIL_CONFIG,
+  OrgGuardrailConfigSchema,
+  normalizeOrgGuardrailConfig,
+  type BotTurnReadScopeTier,
+  type BotTurnStatus,
+  type OrgGuardrailConfig,
+} from "./org-primitives.js";
 
 // ==================== Pure Anti-Loop / Courtesy Filters ====================
 
@@ -246,17 +224,6 @@ export const BotTurnTriggerKindSchema = z.enum([
   "system",
 ]);
 export type BotTurnTriggerKind = z.infer<typeof BotTurnTriggerKindSchema>;
-
-export const BotTurnStatusSchema = z.enum([
-  "queued",
-  "running",
-  "completed",
-  "held",
-  "failed",
-  "canceled",
-  "noop",
-]);
-export type BotTurnStatus = z.infer<typeof BotTurnStatusSchema>;
 
 export const BotTurnOutcomeSchema = z.enum([
   "pending",

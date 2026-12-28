@@ -719,5 +719,22 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     expect(() =>
       rollbackProjectStandardization(workspace, "../escape"),
     ).toThrow();
+
+    // Corrupt backup manifest.json must throw BACKUP_MANIFEST_CORRUPT (400) rather than raw SyntaxError
+    const corruptRunId = "run-corrupt-json";
+    const corruptDir = path.join(
+      workspace,
+      ".gamestudio",
+      "standardization-backups",
+      corruptRunId,
+    );
+    fs.mkdirSync(corruptDir, { recursive: true });
+    fs.writeFileSync(path.join(corruptDir, "manifest.json"), "{not-valid-json", "utf8");
+    expect(() => rollbackProjectStandardization(workspace, corruptRunId)).toThrowError(
+      expect.objectContaining({
+        statusCode: 400,
+        code: "BACKUP_MANIFEST_CORRUPT",
+      }),
+    );
   });
 });

@@ -477,6 +477,36 @@ describe("Capability packs, Workflow pipelines, and Discussion workspace", () =>
     );
     expect(saveCapRes.status).toBe(201);
 
+    // Zod validation rejects malformed payloads across catalog, projects, and workflows routes with Format A errors
+    const invalidCases: Array<{ method: string; url: string; body: unknown }> = [
+      { method: "POST", url: "/api/skills", body: { name: "" } },
+      { method: "PATCH", url: "/api/skills/nonexistent", body: { status: "bogus" } },
+      { method: "POST", url: "/api/roles", body: { slug: "" } },
+      { method: "PATCH", url: "/api/roles/nonexistent", body: { tier: "bogus" } },
+      { method: "POST", url: "/api/members", body: { kind: "alien" } },
+      { method: "POST", url: "/api/projects", body: { name: "" } },
+      { method: "PATCH", url: `/api/projects/${proj.id}`, body: { priority: 999 } },
+      { method: "PUT", url: `/api/projects/${proj.id}/bindings`, body: { runnerId: "" } },
+      { method: "PUT", url: `/api/projects/${proj.id}/members`, body: { memberId: "" } },
+      { method: "POST", url: "/api/workflows/templates", body: { slug: "bad", name: "bad", stages: [] } },
+      { method: "PATCH", url: `/api/workflows/templates/${customTpl.id}`, body: { stages: [] } },
+    ];
+    for (const tc of invalidCases) {
+      const res = await fetch(`${httpBase}${tc.url}`, {
+        method: tc.method,
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify(tc.body),
+      });
+      if (tc.url.includes("nonexistent")) {
+        expect([400, 404]).toContain(res.status);
+      } else {
+        expect(res.status, `${tc.method} ${tc.url}`).toBe(400);
+      }
+      const errJson = (await res.json()) as { error?: unknown; message?: unknown };
+      expect(typeof errJson.error).toBe("string");
+      expect(typeof errJson.message).toBe("string");
+    }
+
     fakeRunner.ws.close();
   });
 });

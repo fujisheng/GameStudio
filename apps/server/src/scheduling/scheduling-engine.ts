@@ -3376,8 +3376,8 @@ export class SchedulingEngine {
       .run(now, ticketId);
   }
 
-  /** Reconciles split-brain terminal states and interrupted running/queued/merging/human-reply assignments on server startup. */
-  reconcileInterrupted(): {
+  /** Reconciles split-brain terminal states and interrupted running/queued/merging/human-reply assignments (optionally scoped to a single project for runtime recovery). */
+  reconcileInterrupted(options?: { projectId?: string }): {
     recoveredTickets: number;
     recoveredQueuedTickets: number;
     recoveredMergingTickets: number;
@@ -3387,6 +3387,7 @@ export class SchedulingEngine {
     reconciledTerminalTicketIds: string[];
     dependencyActions: DependencyEvalAction[];
   } {
+    const scopedProjectId = options?.projectId?.trim() || undefined;
     return this.db.transaction(() => {
       const now = Date.now();
       const recoveredTicketIds: string[] = [];
@@ -3402,13 +3403,14 @@ export class SchedulingEngine {
            FROM scheduling_tickets t
            LEFT JOIN scheduling_merge_queue mq ON mq.ticket_id = t.id
            WHERE t.archived_at IS NULL
+             ${scopedProjectId ? "AND t.project_id = ?" : ""}
              AND t.status != 'merged'
              AND (
                mq.status = 'merged'
                OR (t.ended_at IS NOT NULL AND t.merge_commit_sha IS NOT NULL AND TRIM(t.merge_commit_sha) != '')
              )`,
         )
-        .all() as Array<{
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{
           id: string;
           project_id: string;
           merge_commit_sha: string | null;
@@ -3451,10 +3453,11 @@ export class SchedulingEngine {
           `SELECT id, retained_reason, ended_at
            FROM scheduling_tickets
            WHERE archived_at IS NULL
+             ${scopedProjectId ? "AND project_id = ?" : ""}
              AND status IN ('waiting_deps', 'running', 'queued', 'ready_to_merge', 'merging', 'waiting_human')
              AND ended_at IS NOT NULL`,
         )
-        .all() as Array<{ id: string; retained_reason: string | null; ended_at: number }>;
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{ id: string; retained_reason: string | null; ended_at: number }>;
       for (const st of splitTerminalRows) {
         const nextStatus: TicketStatus = (st.retained_reason ?? "").startsWith("failed:")
           ? "failed"
@@ -3488,9 +3491,10 @@ export class SchedulingEngine {
         .prepare(
           `SELECT * FROM scheduling_tickets
            WHERE status = 'running' AND ended_at IS NULL AND archived_at IS NULL
+             ${scopedProjectId ? "AND project_id = ?" : ""}
            ORDER BY created_at ASC`,
         )
-        .all() as TicketRow[];
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as TicketRow[];
 
       let recoveredTickets = 0;
 
@@ -3569,9 +3573,10 @@ export class SchedulingEngine {
           `SELECT id, project_id, active_assignment_id, provider_id, model_id
            FROM scheduling_tickets
            WHERE status = 'queued' AND ended_at IS NULL AND archived_at IS NULL
+             ${scopedProjectId ? "AND project_id = ?" : ""}
            ORDER BY created_at ASC`,
         )
-        .all() as Array<{
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{
           id: string;
           project_id: string;
           active_assignment_id: string | null;
@@ -3653,9 +3658,10 @@ export class SchedulingEngine {
            WHERE status IN ('ready_to_merge', 'merging')
              AND ended_at IS NULL
              AND archived_at IS NULL
+             ${scopedProjectId ? "AND project_id = ?" : ""}
            ORDER BY updated_at ASC`,
         )
-        .all() as Array<{ id: string; project_id: string; status: TicketStatus }>;
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{ id: string; project_id: string; status: TicketStatus }>;
       for (const mr of mergeRows) {
         const mqRow = this.db
           .prepare(
@@ -3710,9 +3716,10 @@ export class SchedulingEngine {
         .prepare(
           `SELECT id, project_id, active_assignment_id, provider_id, model_id
            FROM scheduling_tickets
-           WHERE status = 'waiting_human' AND archived_at IS NULL`,
+           WHERE status = 'waiting_human' AND archived_at IS NULL
+             ${scopedProjectId ? "AND project_id = ?" : ""}`,
         )
-        .all() as Array<{
+        .all(...(scopedProjectId ? [scopedProjectId] : [])) as Array<{
           id: string;
           project_id: string;
           active_assignment_id: string | null;
@@ -3789,7 +3796,12 @@ export class SchedulingEngine {
       }
 
       // Step G: Event-driven re-evaluation of waiting_deps tickets (never stampedes launch_assignment for unmet waiters)
-      const dependencyActions = evaluateAllWaitingDeps(this.db, this.effects, undefined, now);
+      const dependencyActions = evaluateAllWaitingDeps(
+        this.db,
+        this.effects,
+        scopedProjectId,
+        now,
+      );
 
       return {
         recoveredTickets,

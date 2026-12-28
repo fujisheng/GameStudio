@@ -41,13 +41,7 @@ describe("Async post-gate and worktree prepare hooks (non-blocking event loop)",
       "utf8",
     );
 
-    const runAsync = (
-      durableExec as unknown as {
-        runDeterministicPostGateAsync?: (
-          input: Parameters<typeof durableExec.runDeterministicPostGate>[0],
-        ) => Promise<durableExec.GateReport>;
-      }
-    ).runDeterministicPostGateAsync;
+    const runAsync = durableExec.runDeterministicPostGateAsync;
     expect(typeof runAsync).toBe("function");
 
     let ticks = 0;
@@ -56,7 +50,7 @@ describe("Async post-gate and worktree prepare hooks (non-blocking event loop)",
     }, 25);
     let report: durableExec.GateReport;
     try {
-      report = await runAsync!({
+      report = await runAsync({
         workspaceRoot: repo,
         engineType: "web",
         jobStartedAt: Date.now(),
@@ -74,7 +68,7 @@ describe("Async post-gate and worktree prepare hooks (non-blocking event loop)",
 
     // Modifying a protected file must fail gate:protected_paths
     fs.writeFileSync(path.join(repo, "locked.txt"), "tampered\n", "utf8");
-    const violationReport = await runAsync!({
+    const violationReport = await runAsync({
       workspaceRoot: repo,
       engineType: "web",
       jobStartedAt: Date.now(),
@@ -102,7 +96,7 @@ describe("Async post-gate and worktree prepare hooks (non-blocking event loop)",
       }),
       "utf8",
     );
-    const failReport = await runAsync!({
+    const failReport = await runAsync({
       workspaceRoot: repo,
       engineType: "web",
       jobStartedAt: Date.now(),

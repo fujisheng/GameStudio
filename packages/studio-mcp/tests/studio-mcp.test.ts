@@ -685,6 +685,29 @@ describe("@gamestudio/studio-mcp", () => {
     );
     expect(codeBridgeErr).toBe(1);
     expect(stderr).toContain("CLI_FORBIDDEN");
+
+    // 6. malformed JSON array/object flags -> exit 1 with clear message (no uncaught SyntaxError)
+    const codeBadArray = await runStudioCli(
+      ["studio_create_subtask", "--title", "t", "--dependsOnTaskIds", "[invalid"],
+      makeIo(),
+    );
+    expect(codeBadArray).toBe(1);
+    expect(stderr).toContain("Invalid JSON array");
+
+    const codeBadObject = await runStudioCli(
+      [
+        "studio_upload_artifact",
+        "--kind",
+        "report",
+        "--name",
+        "n",
+        "--metadata",
+        "{bad}",
+      ],
+      makeIo(),
+    );
+    expect(codeBadObject).toBe(1);
+    expect(stderr).toContain("Invalid JSON object");
   });
 
   it("executes compiled dist/cli.js and dist/mcp-server.js as real Node subprocesses against loopback stub", async () => {

@@ -9,10 +9,13 @@ import {
   CreateWorkspaceDirBodySchema,
   PreviewProjectStandardizationBodySchema,
   ProjectEngineTypeSchema,
+  ProjectMemberSchema,
+  ProjectSchema,
   ProjectStatusSchema,
   ProjectWorkspaceModeSchema,
   RepoKindSchema,
   RollbackProjectStandardizationBodySchema,
+  RunnerProjectBindingSchema,
   StandardizationModeSchema,
   type RunnerProjectBinding,
   type Skill,
@@ -53,6 +56,30 @@ import {
 
 const SetProjectStatusBodySchema = z.object({
   status: ProjectStatusSchema,
+});
+
+const CreateProjectBodySchema = ProjectSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  orgTemplateSlug: z.string().trim().min(1).max(80).nullable().optional(),
+});
+
+const UpdateProjectBodySchema = ProjectSchema.omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+}).partial();
+
+const UpsertProjectBindingBodySchema = RunnerProjectBindingSchema.omit({
+  id: true,
+  projectId: true,
+});
+
+const AssignProjectMemberBodySchema = ProjectMemberSchema.omit({
+  id: true,
+  projectId: true,
 });
 
 const QuickSetupProjectBodySchema = z.object({
@@ -156,11 +183,13 @@ export async function registerProjectRoutes(
 
   app.post("/api/projects", { preHandler: userGuard }, async (req, reply) => {
     assertUserPermission(ctx, req.authUser!, "project_manage");
-    const rawBody = (req.body ?? {}) as CreateProjectInput & {
-      orgTemplateSlug?: string | null;
-    };
-    const explicitSlug = rawBody.orgTemplateSlug;
-    const project = ctx.projectService.createProject(rawBody);
+    const body = validateInput(
+      CreateProjectBodySchema,
+      req.body ?? {},
+      "INVALID_PROJECT_INPUT",
+    );
+    const { orgTemplateSlug: explicitSlug, ...createPayload } = body;
+    const project = ctx.projectService.createProject(createPayload as CreateProjectInput);
     ctx.authService.grantProjectAccessIfScoped(req.authUser!.id, project.id);
     const targetSlug =
       explicitSlug === null
@@ -792,10 +821,12 @@ export async function registerProjectRoutes(
   app.patch("/api/projects/:id", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
     assertUserPermission(ctx, req.authUser!, "project_manage", id);
-    const project = ctx.projectService.updateProject(
-      id,
-      (req.body ?? {}) as UpdateProjectInput,
-    );
+    const body = validateInput(
+      UpdateProjectBodySchema,
+      req.body ?? {},
+      "INVALID_PROJECT_PATCH",
+    ) as UpdateProjectInput;
+    const project = ctx.projectService.updateProject(id, body);
     if (project.status === "active") {
       ctx.wsHub.dispatchReadyRuns();
     }
@@ -884,7 +915,11 @@ export async function registerProjectRoutes(
     async (req) => {
       const { id } = req.params as { id: string };
       assertUserPermission(ctx, req.authUser!, "project_manage", id);
-      const raw = (req.body ?? {}) as Omit<UpsertRunnerBindingInput, "projectId">;
+      const raw = validateInput(
+        UpsertProjectBindingBodySchema,
+        req.body ?? {},
+        "INVALID_BINDING_INPUT",
+      ) as Omit<UpsertRunnerBindingInput, "projectId">;
       const binding = ctx.projectService.upsertRunnerBinding({
         ...raw,
         projectId: id,
@@ -917,10 +952,11 @@ export async function registerProjectRoutes(
     async (req) => {
       const { id } = req.params as { id: string };
       assertUserPermission(ctx, req.authUser!, "project_manage", id);
-      const raw = (req.body ?? {}) as Omit<
-        AssignMemberToProjectInput,
-        "projectId"
-      >;
+      const raw = validateInput(
+        AssignProjectMemberBodySchema,
+        req.body ?? {},
+        "INVALID_PROJECT_MEMBER_INPUT",
+      ) as Omit<AssignMemberToProjectInput, "projectId">;
       const projectMember = ctx.memberService.assignMemberToProject({
         ...raw,
         projectId: id,

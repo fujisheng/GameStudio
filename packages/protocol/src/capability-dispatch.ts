@@ -16,93 +16,40 @@ import {
   type TaskTypeRoutingRule,
 } from "./scheduling-routing.js";
 
-/** 矩阵核心展示列（默认 6 列，保持清爽不拥挤） */
-export const MATRIX_CORE_CAPABILITIES = [
-  "text",
-  "reasoning",
-  "coding",
-  "vision",
-  "image_generation",
-  "video_generation",
-] as const;
-export const MatrixCoreCapabilitySchema = z.enum(MATRIX_CORE_CAPABILITIES);
-export type MatrixCoreCapability = z.infer<typeof MatrixCoreCapabilitySchema>;
+import {
+  CUSTOM_CAPABILITY_RE,
+  EXT_CAPABILITY_RE,
+  HIDDEN_META_CAPABILITIES,
+  MATRIX_CORE_CAPABILITIES,
+  ModelCapabilityIdSchema,
+  ProviderCapabilityIdSchema,
+  type CapabilityTagId,
+  type HiddenMetaCapability,
+  type ModelCapabilityId,
+  type ProviderCapabilityId,
+} from "./capability-ids.js";
 
-/** 隐藏技术元数据能力（不占默认矩阵列，自动推断并支持行 ⋯ 菜单微调） */
-export const HIDDEN_META_CAPABILITIES = [
-  "tool_calling",
-  "long_context",
-  "fast_low_cost",
-] as const;
-export const HiddenMetaCapabilitySchema = z.enum(HIDDEN_META_CAPABILITIES);
-export type HiddenMetaCapability = z.infer<typeof HiddenMetaCapabilitySchema>;
-
-/** 内置受控模型能力词表 */
-export const BuiltinModelCapabilitySchema = z.enum([
-  "text",
-  "reasoning",
-  "coding",
-  "vision",
-  "image_generation",
-  "video_generation",
-  "tool_calling",
-  "long_context",
-  "fast_low_cost",
-]);
-export type BuiltinModelCapability = z.infer<typeof BuiltinModelCapabilitySchema>;
-
-export const BUILTIN_MODEL_CAPABILITIES: ReadonlyArray<BuiltinModelCapability> = [
-  "text",
-  "reasoning",
-  "coding",
-  "vision",
-  "image_generation",
-  "video_generation",
-  "tool_calling",
-  "long_context",
-  "fast_low_cost",
-];
-
-/** 模型自定义矩阵列前缀正则（支持 Unicode 字母/数字/下划线/连字符） */
-export const CUSTOM_CAPABILITY_RE = /^custom:[\p{L}\p{N}_-]{1,40}$/u;
-/** 模型能力 ID（支持 custom:<name> 与 ext:<pluginId>:<cap> 扩展前缀） */
-export const EXT_CAPABILITY_RE = /^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i;
-export const ModelCapabilityIdSchema = z.union([
+export {
+  BUILTIN_MODEL_CAPABILITIES,
   BuiltinModelCapabilitySchema,
-  z.string().trim().regex(CUSTOM_CAPABILITY_RE).max(80),
-  z.string().trim().regex(EXT_CAPABILITY_RE).max(80),
-]) as z.ZodType<ModelCapabilityId>;
-export type ModelCapabilityId =
-  | BuiltinModelCapability
-  | `custom:${string}`
-  | `ext:${string}`;
-
-export const CapabilityTagIdSchema = ModelCapabilityIdSchema;
-export type CapabilityTagId = ModelCapabilityId;
-
-/** CLI / 执行器级受控能力词表 */
-export const ProviderCapabilityIdSchema = z.enum([
-  "acp_image_input",
-  "workspace_edit",
-  "mcp_tools",
-  "effort_control",
-  "in_session_switch",
-  "native_image_gen",
-  "native_video_gen",
-  "multi_pool_quota",
-]);
-export type ProviderCapabilityId = z.infer<typeof ProviderCapabilityIdSchema>;
-
-export const PROVIDER_CAPABILITY_IDS: ReadonlyArray<ProviderCapabilityId> = [
-  "acp_image_input",
-  "workspace_edit",
-  "mcp_tools",
-  "effort_control",
-  "in_session_switch",
-  "native_image_gen",
-  "native_video_gen",
-  "multi_pool_quota",
-];
+  CUSTOM_CAPABILITY_RE,
+  CapabilityTagIdSchema,
+  EXT_CAPABILITY_RE,
+  HIDDEN_META_CAPABILITIES,
+  HiddenMetaCapabilitySchema,
+  MATRIX_CORE_CAPABILITIES,
+  MatrixCoreCapabilitySchema,
+  ModelCapabilityIdSchema,
+  PROVIDER_CAPABILITY_IDS,
+  ProbedModelCapabilitySchema,
+  ProviderCapabilityIdSchema,
+  type BuiltinModelCapability,
+  type CapabilityTagId,
+  type HiddenMetaCapability,
+  type MatrixCoreCapability,
+  type ModelCapabilityId,
+  type ProviderCapabilityId,
+} from "./capability-ids.js";
 
 /** 统一模型档位（取代旧 T3/T2/T1 模糊命名） */
 export const ModelTierSchema = z.enum(["high", "medium", "low", "free"]);

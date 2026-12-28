@@ -46,6 +46,20 @@ if (invalidNames.length > 0 || duplicates.length > 0) {
   process.exit(1);
 }
 
+const sortedPrefixes = Array.from(byPrefix.keys()).sort();
+const gaps = [];
+for (let i = 0; i < sortedPrefixes.length; i += 1) {
+  const expected = String(i + 1).padStart(3, "0");
+  if (sortedPrefixes[i] !== expected) {
+    gaps.push(`expected ${expected}, found ${sortedPrefixes[i]}`);
+    break;
+  }
+}
+if (gaps.length > 0) {
+  console.error("Non-contiguous migration prefix sequence:", gaps.join(", "));
+  process.exit(1);
+}
+
 console.log(
   `Migration check passed (${files.length} files, prefixes ${files[0].slice(0, 3)}..${files[files.length - 1].slice(0, 3)} all unique).`,
 );
