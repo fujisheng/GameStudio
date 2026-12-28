@@ -205,6 +205,20 @@ export interface PostStructuredCardResult {
   skipped: boolean;
 }
 
+export interface StructuredCardPersistedEvent {
+  projectId: string;
+  threadId: string;
+  messageId: string;
+  msgType: OrgMessage["msgType"];
+  ts: number;
+  created: boolean;
+  updated: boolean;
+}
+
+export interface UpsertStructuredCardOptions {
+  onCardPersisted?: (event: StructuredCardPersistedEvent) => void;
+}
+
 export interface LegacyDispatchBackfillResult {
   migrated: number;
   skipped: number;
@@ -335,6 +349,7 @@ function resolveCardThreadIdInDb(
 export function upsertStructuredCardMessageInDb(
   db: Database.Database,
   input: PostStructuredCardInput,
+  options?: UpsertStructuredCardOptions,
 ): PostStructuredCardResult {
   const targetThreadId = resolveCardThreadIdInDb(db, input);
   if (!targetThreadId) {
@@ -354,7 +369,7 @@ export function upsertStructuredCardMessageInDb(
   const subject = (input.subject ?? "").slice(0, 160);
   const bodyMd = input.bodyMd ?? "";
 
-  return db.transaction((): PostStructuredCardResult => {
+  const result = db.transaction((): PostStructuredCardResult => {
     let existing: MessageRow | undefined;
     if (idempotencyKey) {
       existing = db
@@ -490,6 +505,23 @@ export function upsertStructuredCardMessageInDb(
       skipped: false,
     };
   })();
+
+  if (result.message && result.threadId && (result.created || result.updated)) {
+    try {
+      options?.onCardPersisted?.({
+        projectId: input.projectId,
+        threadId: result.threadId,
+        messageId: result.message.id,
+        msgType: result.message.msgType,
+        ts: result.updated ? now : result.message.createdAt,
+        created: result.created,
+        updated: result.updated,
+      });
+    } catch {
+      // Non-fatal: never fail card persistence because of a listener error
+    }
+  }
+  return result;
 }
 
 interface DeliveryRow {

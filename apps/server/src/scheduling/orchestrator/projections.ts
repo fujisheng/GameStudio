@@ -327,26 +327,38 @@ function mirrorProgressCapsuleToOrgThread(
           ? `card:progress_capsule:batch:${batchId}`
           : `card:progress_capsule:ticket:${tickets[0]!.id}`;
     const summaryText = `执行进度：${doneCount}/${totalCount} 已完成`;
-    upsertStructuredCardMessageInDb(host.deps.db, {
-      projectId,
-      missionId: primaryMissionId,
-      ownerMemberId: primaryOwnerMemberId,
-      workItemId: tickets.find((t) => t.itemId)?.itemId ?? null,
-      cardKind: "progress_capsule",
-      subject: summaryText,
-      bodyMd: summaryText,
-      payload: {
-        cardStatus,
-        doneCount,
-        totalCount,
-        ...(batchId ? { batchId } : {}),
-        ...(capsuleId ? { capsuleMessageId: capsuleId } : {}),
-        jobs,
+    upsertStructuredCardMessageInDb(
+      host.deps.db,
+      {
+        projectId,
+        missionId: primaryMissionId,
+        ownerMemberId: primaryOwnerMemberId,
+        workItemId: tickets.find((t) => t.itemId)?.itemId ?? null,
+        cardKind: "progress_capsule",
+        subject: summaryText,
+        bodyMd: summaryText,
+        payload: {
+          cardStatus,
+          doneCount,
+          totalCount,
+          ...(batchId ? { batchId } : {}),
+          ...(capsuleId ? { capsuleMessageId: capsuleId } : {}),
+          jobs,
+        },
+        idempotencyKey,
+        sourceDispatchMessageId: opts?.sourceDispatchMessageId ?? capsuleId ?? null,
+        onDuplicate: "update",
       },
-      idempotencyKey,
-      sourceDispatchMessageId: opts?.sourceDispatchMessageId ?? capsuleId ?? null,
-      onDuplicate: "update",
-    });
+      {
+        onCardPersisted: (ev) =>
+          host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+            threadId: ev.threadId,
+            messageId: ev.messageId,
+            msgType: ev.msgType,
+            ts: ev.ts,
+          }),
+      },
+    );
   } catch {
     // Non-fatal: never block scheduling projections
   }
@@ -746,26 +758,38 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
   });
   if (ticket.missionId || ticket.ownerMemberId) {
     try {
-      upsertStructuredCardMessageInDb(host.deps.db, {
-        projectId,
-        missionId: ticket.missionId ?? null,
-        ownerMemberId: ticket.ownerMemberId ?? null,
-        workItemId: ticket.itemId ?? null,
-        cardKind: "outcome_card",
-        subject: opts.title,
-        bodyMd: opts.outcomeCardMd,
-        payload: {
-          ticketId: ticket.id,
-          title: opts.title,
-          detailMd: opts.detailMd,
-          cardStatus: ticket.status,
-          ...(capId ? { capsuleMessageId: capId } : {}),
-          ...(opts.payloadExtra ?? {}),
+      upsertStructuredCardMessageInDb(
+        host.deps.db,
+        {
+          projectId,
+          missionId: ticket.missionId ?? null,
+          ownerMemberId: ticket.ownerMemberId ?? null,
+          workItemId: ticket.itemId ?? null,
+          cardKind: "outcome_card",
+          subject: opts.title,
+          bodyMd: opts.outcomeCardMd,
+          payload: {
+            ticketId: ticket.id,
+            title: opts.title,
+            detailMd: opts.detailMd,
+            cardStatus: ticket.status,
+            ...(capId ? { capsuleMessageId: capId } : {}),
+            ...(opts.payloadExtra ?? {}),
+          },
+          idempotencyKey: `card:outcome_card:${ticket.id}`,
+          sourceDispatchMessageId: outcomeMsgId,
+          onDuplicate: "update",
         },
-        idempotencyKey: `card:outcome_card:${ticket.id}`,
-        sourceDispatchMessageId: outcomeMsgId,
-        onDuplicate: "update",
-      });
+        {
+          onCardPersisted: (ev) =>
+            host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+              threadId: ev.threadId,
+              messageId: ev.messageId,
+              msgType: ev.msgType,
+              ts: ev.ts,
+            }),
+        },
+      );
     } catch {
       // Non-fatal: never block ticket completion
     }
@@ -1061,29 +1085,41 @@ export function ensureDependencyBlockedDecisionCard(
   });
   if (ticket.missionId || ticket.ownerMemberId) {
     try {
-      upsertStructuredCardMessageInDb(host.deps.db, {
-        projectId,
-        missionId: ticket.missionId ?? null,
-        ownerMemberId: ticket.ownerMemberId ?? null,
-        workItemId: ticket.itemId ?? null,
-        cardKind: "decision_card",
-        subject: `前置依赖异常决策：${ticket.title}`,
-        bodyMd: question,
-        payload: {
-          ticketId: ticket.id,
-          workerJobId: ticket.id,
-          dependencyDecision: true,
-          abnormalSignature: signature,
-          abnormalUpstreams,
-          title: `前置依赖异常决策：${ticket.title}`,
-          question,
-          options,
-          cardStatus: "pending_decision",
+      upsertStructuredCardMessageInDb(
+        host.deps.db,
+        {
+          projectId,
+          missionId: ticket.missionId ?? null,
+          ownerMemberId: ticket.ownerMemberId ?? null,
+          workItemId: ticket.itemId ?? null,
+          cardKind: "decision_card",
+          subject: `前置依赖异常决策：${ticket.title}`,
+          bodyMd: question,
+          payload: {
+            ticketId: ticket.id,
+            workerJobId: ticket.id,
+            dependencyDecision: true,
+            abnormalSignature: signature,
+            abnormalUpstreams,
+            title: `前置依赖异常决策：${ticket.title}`,
+            question,
+            options,
+            cardStatus: "pending_decision",
+          },
+          idempotencyKey: `card:decision_card:${msgId}`,
+          sourceDispatchMessageId: msgId,
+          onDuplicate: "update",
         },
-        idempotencyKey: `card:decision_card:${msgId}`,
-        sourceDispatchMessageId: msgId,
-        onDuplicate: "update",
-      });
+        {
+          onCardPersisted: (ev) =>
+            host.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+              threadId: ev.threadId,
+              messageId: ev.messageId,
+              msgType: ev.msgType,
+              ts: ev.ts,
+            }),
+        },
+      );
     } catch {
       // Non-fatal: never block dependency decision card emission
     }

@@ -8,6 +8,7 @@ import {
 import { StudioIcon } from "../../icons";
 import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { StudioSelect } from "../../ui/StudioSelect";
 
 export type SpawnAgentExecutionMode = "coding" | "explore";
 
@@ -330,25 +331,21 @@ export function SpawnMemberAgentModal({
                 </div>
               </div>
 
-              <label className="block space-y-1.5">
+              <div className="block space-y-1.5">
                 <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   任务类型
                 </span>
-                <select
-                  data-testid="spawn-agent-tasktype-select"
+                <StudioSelect
+                  testId="spawn-agent-tasktype-select"
+                  ariaLabel="任务类型"
                   value={primaryDraft.taskType}
-                  onChange={(ev) =>
-                    updateDraft(0, { taskType: ev.target.value as SchedulingTaskType | "" })
+                  onChange={(nextValue) =>
+                    updateDraft(0, { taskType: nextValue as SchedulingTaskType | "" })
                   }
-                  className="gs-input h-9 w-full rounded-[7px] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none"
-                >
-                  {TASK_TYPE_OPTIONS.map((opt) => (
-                    <option key={opt.value || "auto"} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  options={TASK_TYPE_OPTIONS}
+                  className="w-full"
+                />
+              </div>
             </div>
 
             <label className="block space-y-1.5">
@@ -430,20 +427,17 @@ export function SpawnMemberAgentModal({
                     </button>
                   </div>
 
-                  <select
-                    data-testid={`spawn-agent-batch-tasktype-${idx}`}
+                  <StudioSelect
+                    testId={`spawn-agent-batch-tasktype-${idx}`}
+                    ariaLabel={`任务 ${idx + 1} 类型`}
+                    size="sm"
                     value={draft.taskType}
-                    onChange={(ev) =>
-                      updateDraft(idx, { taskType: ev.target.value as SchedulingTaskType | "" })
+                    onChange={(nextValue) =>
+                      updateDraft(idx, { taskType: nextValue as SchedulingTaskType | "" })
                     }
-                    className="gs-input h-8 w-full rounded-[6px] px-2 text-[11px] text-[var(--foreground,var(--gs-text))] outline-none"
-                  >
-                    {TASK_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.value || "auto"} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={TASK_TYPE_OPTIONS}
+                    className="w-full"
+                  />
                 </div>
 
                 <textarea

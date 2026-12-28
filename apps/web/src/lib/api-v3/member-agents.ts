@@ -3,7 +3,7 @@ import type {
   MemberAgentSpawnInput,
   TicketDependencyProgress,
 } from "@gamestudio/protocol";
-import { requestJson, type WorkerLiveActivity } from "../api";
+import { api, type WorkerLiveActivity } from "../api";
 import type { WorkerJobLike } from "../v3/chat-bot-tree";
 
 export interface MemberAgentReportSummary {
@@ -91,20 +91,17 @@ export async function listMemberAgents(
   if (!pid || !mid) {
     return { projectId: pid, memberId: mid, agents: [] };
   }
-  const qs = new URLSearchParams();
+  const apiQuery: Partial<MemberAgentListQuery> = {};
   if (query?.status?.trim()) {
-    qs.set("status", query.status.trim());
+    apiQuery.status = query.status.trim();
   }
   if (query?.missionId?.trim()) {
-    qs.set("missionId", query.missionId.trim());
+    apiQuery.missionId = query.missionId.trim();
   }
   if (query?.includeArchived === true) {
-    qs.set("includeArchived", "true");
+    apiQuery.includeArchived = true;
   }
-  const suffix = qs.toString() ? `?${qs.toString()}` : "";
-  const res = await requestJson<Partial<MemberAgentListResponse>>(
-    `${resolveMemberAgentsUrl(pid, mid)}${suffix}`,
-  );
+  const res = await api.listMemberAgents(pid, mid, apiQuery);
   return {
     projectId: res?.projectId ?? pid,
     memberId: res?.memberId ?? mid,
@@ -155,13 +152,7 @@ export async function spawnMemberAgents(
   } else {
     assertSpawnItemValid(input);
   }
-  return requestJson<SpawnMemberAgentsResponse>(
-    resolveMemberAgentsUrl(pid, mid),
-    {
-      method: "POST",
-      body: JSON.stringify(input),
-    },
-  );
+  return api.spawnMemberAgents(pid, mid, input);
 }
 
 export function memberAgentRecordToWorkerJobLike(

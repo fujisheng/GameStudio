@@ -1963,6 +1963,7 @@ export class BotTurnRunner {
                   subject: `根任务收口汇报 · ${closureMeta.missionId}`.slice(0, 160),
                   bodyMd: outputText.slice(0, 4000),
                   payload: {
+                    cardKind: "mission_summary",
                     missionId: closureMeta.missionId,
                     botTurnId: turnId,
                     skippedLlm: false,
@@ -2159,6 +2160,7 @@ export class BotTurnRunner {
             subject: `任务交付汇总 · ${res.mission.title}`.slice(0, 160),
             bodyMd,
             payload: {
+              cardKind: "mission_summary",
               missionId,
               skippedLlm: res.skippedLlm,
               hasAnomalies: res.hasAnomalies,

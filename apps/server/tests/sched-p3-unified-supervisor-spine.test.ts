@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatQuote } from "@gamestudio/protocol";
+import { ServerToWebEventSchema, type ChatQuote } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
 import { openDatabase, runMigrations } from "../src/db/database.js";
@@ -1202,5 +1202,226 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
       }
     ).cnt;
     expect(botTurnsCount).toBe(0);
+  });
+
+  it("7. broadcasts schema-valid org.message.created over WS on orchestrator card create/update and skips duplicates", async () => {
+    const { server, createProject, adminUserId, adminMemberId } = await bootServer({
+      withGitRepo: true,
+      deferBackgroundStart: true,
+    });
+    const projectId = await createProject("p3-ws-mirror", "WS 卡片广播测试", "starter-solo");
+    const director = server.ctx.memberProfileService.getProjectDirectorMember(projectId)!;
+    const homeThread = server.ctx.orgMessageBus.ensureHomeThread(
+      projectId,
+      director.memberId,
+      director.displayName,
+    );
+    const mission = server.ctx.botTurnRunner.getMissionService().createMission({
+      projectId,
+      originThreadId: homeThread.id,
+      ownerMemberId: director.memberId,
+      title: "WS 广播任务",
+    });
+
+    const webBroadcasts: Array<{ projectId: string | null; ev: Record<string, unknown> }> = [];
+    const userBroadcasts: Array<{ userId: string; ev: Record<string, unknown> }> = [];
+    const webSpy = vi.spyOn(server.wsHub, "broadcastToWeb").mockImplementation((pid, ev) => {
+      webBroadcasts.push({ projectId: pid, ev: ev as unknown as Record<string, unknown> });
+    });
+    const userSpy = vi.spyOn(server.wsHub, "broadcastToUser").mockImplementation((uid, ev) => {
+      userBroadcasts.push({ userId: uid, ev: ev as unknown as Record<string, unknown> });
+    });
+
+    const { ticketId } = server.schedulingOrchestrator.engine.createDirectTicketForItem({
+      projectId,
+      title: "广播血条组件",
+      mandate: "测试卡片 WS 广播",
+      ownerMemberId: director.memberId,
+      missionId: mission.id,
+    });
+
+    // (a) Create & in-place update of progress_capsule on public home thread both broadcast
+    server.schedulingOrchestrator.syncTicketProjection(ticketId);
+    server.schedulingOrchestrator.syncTicketProjection(ticketId);
+
+    // (b) outcome_card create broadcasts
+    const ticket = server.schedulingOrchestrator.engine.getTicket(ticketId)!;
+    server.schedulingOrchestrator.recordTicketCompletionAndMaybeSynthesizeOutcome(
+      projectId,
+      ticket,
+      {
+        title: "广播血条完成",
+        detailMd: "详情",
+        outcomeCardMd: "已完成",
+      },
+    );
+
+    // (c) decision_card via worker_report broadcasts
+    const mcpCallbacks = (
+      server.schedulingOrchestrator.mcpGateway as unknown as {
+        callbacks: {
+          onWorkerReport: (input: {
+            projectId: string;
+            ticketId: string;
+            state: "progress" | "ready" | "blocked" | "failed" | "dropped";
+            summary: string;
+            humanAction?: string;
+          }) => Promise<void>;
+        };
+      }
+    ).callbacks;
+    await mcpCallbacks.onWorkerReport({
+      projectId,
+      ticketId,
+      state: "progress",
+      summary: "等待确认",
+      humanAction: "请选择配色",
+    });
+
+    // (d) explore_plan_card via onExplorerUpdatePlan broadcasts
+    const plan = server.schedulingOrchestrator.harness.createOrUpdatePlan({
+      projectId,
+      lane: "L3_tech_explore",
+      status: "exploring",
+      title: "探索卡片广播",
+      summary: "摘要",
+      proposalMd: "",
+      revising: true,
+    });
+    const exploreCallbacks = (
+      server.schedulingOrchestrator.mcpGateway as unknown as {
+        callbacks: {
+          onExplorerUpdatePlan: (input: {
+            projectId: string;
+            planId?: string;
+            title: string;
+            summary: string;
+            proposalMd: string;
+            questions?: string[];
+            openQuestions?: string[];
+            tasks?: Array<{
+              key: string;
+              title: string;
+              goal: string;
+              mandate: string;
+              roleLabel: string;
+              taskType: "coding";
+            }>;
+          }) => { plan: { id: string } };
+        };
+      }
+    ).callbacks;
+    exploreCallbacks.onExplorerUpdatePlan({
+      projectId,
+      planId: plan.id,
+      title: "探索卡片广播",
+      summary: "已补充草案",
+      proposalMd: "# 草案\n内容",
+      tasks: [
+        {
+          key: "task-draft-1",
+          title: "实现草案",
+          goal: "完成草案落地",
+          mandate: "按草案落地",
+          roleLabel: "程序",
+          taskType: "coding",
+        },
+      ],
+    });
+
+    const orgEvents = webBroadcasts.filter((b) => b.ev.type === "org.message.created");
+    expect(orgEvents.length).toBeGreaterThanOrEqual(5);
+    for (const item of orgEvents) {
+      expect(item.projectId).toBe(projectId);
+      const parsed = ServerToWebEventSchema.parse(item.ev);
+      expect(parsed.type).toBe("org.message.created");
+      expect(Object.keys(item.ev).sort()).toEqual([
+        "messageId",
+        "msgType",
+        "projectId",
+        "threadId",
+        "ts",
+        "type",
+      ]);
+    }
+    const msgTypes = new Set(orgEvents.map((e) => e.ev.msgType));
+    expect(msgTypes.has("status")).toBe(true);
+    expect(msgTypes.has("decision")).toBe(true);
+    expect(msgTypes.has("report")).toBe(true);
+
+    // (e) Skip on duplicate when onDuplicate: "skip"
+    const countBeforeSkip = webBroadcasts.filter((b) => b.ev.type === "org.message.created").length;
+    const { upsertStructuredCardMessageInDb } = await import("../src/org/org-message-bus.js");
+    const onCardPersisted = vi.fn();
+    upsertStructuredCardMessageInDb(
+      server.db,
+      {
+        projectId,
+        threadId: homeThread.id,
+        cardKind: "mission_summary",
+        subject: "幂等汇总",
+        bodyMd: "正文",
+        idempotencyKey: "ws-skip-test-key",
+        onDuplicate: "skip",
+      },
+      { onCardPersisted },
+    );
+    upsertStructuredCardMessageInDb(
+      server.db,
+      {
+        projectId,
+        threadId: homeThread.id,
+        cardKind: "mission_summary",
+        subject: "幂等汇总",
+        bodyMd: "正文重复",
+        idempotencyKey: "ws-skip-test-key",
+        onDuplicate: "skip",
+      },
+      { onCardPersisted },
+    );
+    expect(onCardPersisted).toHaveBeenCalledTimes(1);
+    expect(webBroadcasts.filter((b) => b.ev.type === "org.message.created").length).toBe(
+      countBeforeSkip,
+    );
+
+    // (f) Private DM thread emits to broadcastToUser instead of broadcastToWeb
+    const dmThread = server.ctx.orgMessageBus.createThread(
+      projectId,
+      {
+        kind: "dm",
+        title: "私聊测试",
+        participants: [adminMemberId, director.memberId],
+        isPrivate: true,
+      },
+      { userId: adminUserId, memberId: adminMemberId, username: "admin", role: "admin" },
+    );
+    webBroadcasts.length = 0;
+    userBroadcasts.length = 0;
+    const dmTicket = server.schedulingOrchestrator.engine.createDirectTicketForItem({
+      projectId,
+      title: "私聊工单",
+      mandate: "验证私聊卡片广播隔离",
+      ownerMemberId: director.memberId,
+      missionId: server.ctx.botTurnRunner.getMissionService().createMission({
+        projectId,
+        originThreadId: dmThread.id,
+        ownerMemberId: director.memberId,
+        title: "私聊根任务",
+      }).id,
+    });
+    // onTicketChanged already mirrors on create; calling syncTicketProjection triggers in-place update
+    server.schedulingOrchestrator.syncTicketProjection(dmTicket.ticketId);
+    expect(webBroadcasts.filter((b) => b.ev.type === "org.message.created")).toHaveLength(0);
+    const dmUserEvents = userBroadcasts.filter((b) => b.ev.type === "org.message.created");
+    expect(dmUserEvents.length).toBeGreaterThanOrEqual(1);
+    for (const ev of dmUserEvents) {
+      expect(ev.userId).toBe(adminUserId);
+      expect(ServerToWebEventSchema.parse(ev.ev).type).toBe("org.message.created");
+    }
+    // Same messageId across create + in-place update
+    expect(new Set(dmUserEvents.map((e) => e.ev.messageId)).size).toBe(1);
+
+    webSpy.mockRestore();
+    userSpy.mockRestore();
   });
 });

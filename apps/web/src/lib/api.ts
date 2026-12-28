@@ -6429,7 +6429,7 @@ export const api = {
   listMemberAgents(
     projectId: string,
     memberId: string,
-    query?: MemberAgentListQuery,
+    query?: Partial<MemberAgentListQuery>,
   ) {
     const qs = new URLSearchParams();
     if (query?.status?.trim()) qs.set("status", query.status.trim());
@@ -6555,7 +6555,7 @@ export interface MemberAgentRecord {
   batchId: string | null;
   dependsOnTicketIds: string[];
   dependencyProgress: TicketDependencyProgress | null;
-  liveActivity: WorkerLiveActivity | null;
+  liveActivity: Partial<WorkerLiveActivity> | null;
   reportSummary: {
     reportType: string | null;
     executiveSummary: string;
@@ -6591,7 +6591,10 @@ export interface SpawnMemberAgentsResponse {
     title: string;
     status: StudioGlobalTicketStatus;
     itemId: string | null;
-    dependsOnTicketIds: string[];
+    dependsOnTicketIds?: string[];
+    roleLabel?: string;
+    taskType?: string | null;
+    ownerMemberId?: string | null;
   }>;
 }
 

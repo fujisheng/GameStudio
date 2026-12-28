@@ -288,6 +288,18 @@ function resolveLatestActiveMissionId(
   }
 }
 
+function notifyStructuredCardPersisted(
+  host: OrchestratorHost,
+  event: { projectId: string; threadId: string; messageId: string; msgType: string; ts: number },
+): void {
+  host.deps.onBroadcastOrgMessageCreated?.(event.projectId, {
+    threadId: event.threadId,
+    messageId: event.messageId,
+    msgType: event.msgType,
+    ts: event.ts,
+  });
+}
+
 function mirrorExplorePlanCardToOrg(
   host: OrchestratorHost,
   projectId: string,
@@ -301,22 +313,26 @@ function mirrorExplorePlanCardToOrg(
       : card.revising
         ? `正在整理创意报告 v${plan.revision}：《${plan.title}》`
         : `创意报告 v${plan.revision} 已就绪：《${plan.title}》`;
-    upsertStructuredCardMessageInDb(host.deps.db, {
-      projectId,
-      missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
-      cardKind: "explore_plan_card",
-      subject: plan.title,
-      bodyMd,
-      payload: {
-        planId: plan.id,
-        cardStatus: card.status,
-        exploreTurn: true,
-        creativeReportCard: card,
+    upsertStructuredCardMessageInDb(
+      host.deps.db,
+      {
+        projectId,
+        missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
+        cardKind: "explore_plan_card",
+        subject: plan.title,
+        bodyMd,
+        payload: {
+          planId: plan.id,
+          cardStatus: card.status,
+          exploreTurn: true,
+          creativeReportCard: card,
+        },
+        idempotencyKey: `card:explore_plan_card:${plan.id}`,
+        sourceDispatchMessageId: anchorMessageId ?? null,
+        onDuplicate: "update",
       },
-      idempotencyKey: `card:explore_plan_card:${plan.id}`,
-      sourceDispatchMessageId: anchorMessageId ?? null,
-      onDuplicate: "update",
-    });
+      { onCardPersisted: (ev) => notifyStructuredCardPersisted(host, ev) },
+    );
   } catch {
     // Non-fatal: never block scheduling/explorer flow
   }
@@ -446,25 +462,29 @@ return {
             },
           });
           try {
-            upsertStructuredCardMessageInDb(host.deps.db, {
-              projectId,
-              missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
-              cardKind: "decision_card",
-              subject: "总控需要你的确认",
-              bodyMd: normalized.question,
-              payload: {
-                title: "总控需要你的确认",
-                question: normalized.question,
-                cardStatus: "pending_decision",
-                ...(normalized.truncatedCount > 0
-                  ? { truncatedCount: normalized.truncatedCount }
-                  : {}),
-                options: optionsPayload,
+            upsertStructuredCardMessageInDb(
+              host.deps.db,
+              {
+                projectId,
+                missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
+                cardKind: "decision_card",
+                subject: "总控需要你的确认",
+                bodyMd: normalized.question,
+                payload: {
+                  title: "总控需要你的确认",
+                  question: normalized.question,
+                  cardStatus: "pending_decision",
+                  ...(normalized.truncatedCount > 0
+                    ? { truncatedCount: normalized.truncatedCount }
+                    : {}),
+                  options: optionsPayload,
+                },
+                idempotencyKey: `card:decision_card:${messageId}`,
+                sourceDispatchMessageId: messageId,
+                onDuplicate: "update",
               },
-              idempotencyKey: `card:decision_card:${messageId}`,
-              sourceDispatchMessageId: messageId,
-              onDuplicate: "update",
-            });
+              { onCardPersisted: (ev) => notifyStructuredCardPersisted(host, ev) },
+            );
           } catch {
             // Non-fatal: never block coordinator decision flow
           }
@@ -1288,29 +1308,33 @@ return {
             });
             if (t && (t.missionId || t.ownerMemberId)) {
               try {
-                upsertStructuredCardMessageInDb(host.deps.db, {
-                  projectId,
-                  missionId: t.missionId ?? null,
-                  ownerMemberId: t.ownerMemberId ?? null,
-                  workItemId: t.itemId ?? null,
-                  cardKind: "decision_card",
-                  subject: `工单 ${ticketId} 需要你的决策`,
-                  bodyMd: normalizedCard.question,
-                  payload: {
-                    ticketId,
-                    workerJobId: ticketId,
-                    title: `工单 ${ticketId} 需要你的决策`,
-                    question: normalizedCard.question,
-                    cardStatus: "pending_decision",
-                    ...(normalizedCard.truncatedCount > 0
-                      ? { truncatedCount: normalizedCard.truncatedCount }
-                      : {}),
-                    options: decisionOptions,
+                upsertStructuredCardMessageInDb(
+                  host.deps.db,
+                  {
+                    projectId,
+                    missionId: t.missionId ?? null,
+                    ownerMemberId: t.ownerMemberId ?? null,
+                    workItemId: t.itemId ?? null,
+                    cardKind: "decision_card",
+                    subject: `工单 ${ticketId} 需要你的决策`,
+                    bodyMd: normalizedCard.question,
+                    payload: {
+                      ticketId,
+                      workerJobId: ticketId,
+                      title: `工单 ${ticketId} 需要你的决策`,
+                      question: normalizedCard.question,
+                      cardStatus: "pending_decision",
+                      ...(normalizedCard.truncatedCount > 0
+                        ? { truncatedCount: normalizedCard.truncatedCount }
+                        : {}),
+                      options: decisionOptions,
+                    },
+                    idempotencyKey: `card:decision_card:${projectDecisionMsgId}`,
+                    sourceDispatchMessageId: projectDecisionMsgId,
+                    onDuplicate: "update",
                   },
-                  idempotencyKey: `card:decision_card:${projectDecisionMsgId}`,
-                  sourceDispatchMessageId: projectDecisionMsgId,
-                  onDuplicate: "update",
-                });
+                  { onCardPersisted: (ev) => notifyStructuredCardPersisted(host, ev) },
+                );
               } catch {
                 // Non-fatal: never block worker_report flow
               }

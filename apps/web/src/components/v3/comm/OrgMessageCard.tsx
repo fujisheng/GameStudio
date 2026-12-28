@@ -110,14 +110,14 @@ function parseReportLinks(payload: Record<string, unknown>): ParsedReportLink[] 
     for (const entry of payload.reports.slice(0, 6)) {
       if (!entry || typeof entry !== "object") continue;
       const rec = entry as Record<string, unknown>;
-      const taskId = readString(rec, ["taskId", "reportTaskId", "jobId", "id"]);
+      const taskId = readString(rec, ["taskId", "reportTaskId", "ticketId", "jobId", "id"]);
       if (!taskId) continue;
       const label = readString(rec, ["title", "label", "name"]) || "查看报告";
       out.push({ taskId, label });
     }
   }
   if (out.length === 0) {
-    const singleTaskId = readString(payload, ["reportTaskId", "taskId"]);
+    const singleTaskId = readString(payload, ["reportTaskId", "taskId", "ticketId"]);
     if (singleTaskId) {
       out.push({
         taskId: singleTaskId,
@@ -147,9 +147,9 @@ function parseProgressItems(payload: Record<string, unknown>): ParsedProgressIte
     if (!jobId) continue;
     out.push({
       jobId,
-      title: readString(rec, ["title", "label", "name"]) || jobId,
+      title: readString(rec, ["title", "taskTitle", "label", "name"]) || jobId,
       roleLabel: readString(rec, ["roleLabel", "role"]),
-      status: readString(rec, ["status"]) || "in_progress",
+      status: readString(rec, ["status", "ticketStatus"]) || "in_progress",
     });
   }
   return out;
@@ -256,16 +256,28 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   planned: "已规划",
   ready: "就绪",
   queued: "排队中",
+  active: "进行中",
   in_progress: "进行中",
   running: "运行中",
   needs_you: "待拍板",
+  waiting_human: "待拍板",
+  pending_decision: "待拍板",
   in_review: "待验收",
   waiting: "等待中",
+  waiting_deps: "等待依赖",
   blocked: "阻塞中",
+  merge_blocked: "合入阻塞",
   changes_requested: "待修改",
   done: "已完成",
   completed: "已完成",
   succeeded: "已成功",
+  merged: "已合入",
+  resolved: "已决策",
+  superseded: "已作废",
+  drafting: "整理中",
+  exploring: "探索中",
+  converted: "已转工单",
+  stopped: "已停止",
   failed: "失败",
   cancelled: "已取消",
 };
@@ -280,17 +292,30 @@ function statusToTone(status: string | null): StatusDotTone {
     case "done":
     case "completed":
     case "succeeded":
+    case "merged":
+    case "resolved":
+    case "converted":
       return "success";
     case "needs_you":
+    case "waiting_human":
+    case "pending_decision":
     case "in_review":
     case "waiting":
+    case "waiting_deps":
       return "warning";
     case "blocked":
+    case "merge_blocked":
     case "failed":
       return "danger";
+    case "active":
     case "in_progress":
     case "running":
+    case "drafting":
+    case "exploring":
       return "accent";
+    case "stopped":
+    case "superseded":
+    case "cancelled":
     default:
       return "neutral";
   }
@@ -334,8 +359,17 @@ export function OrgMessageCard({
   const additions = readNumber(payload, "additions");
   const deletions = readNumber(payload, "deletions");
 
+  const inferredMissionSummary =
+    !normalizedCardKind &&
+    message.msgType === "report" &&
+    Boolean(readString(payload, ["missionId"])) &&
+    (typeof payload.skippedLlm === "boolean" ||
+      typeof payload.hasAnomalies === "boolean" ||
+      Boolean(readString(payload, ["botTurnId"])));
   const hasMissionOutcomeCard =
-    normalizedCardKind === "mission_summary" || normalizedCardKind === "outcome_card";
+    normalizedCardKind === "mission_summary" ||
+    normalizedCardKind === "outcome_card" ||
+    inferredMissionSummary;
   const hasProgressCapsuleCard = normalizedCardKind === "progress_capsule";
   const hasDecisionCard = normalizedCardKind === "decision_card";
   const hasExplorePlanCard =
@@ -447,7 +481,12 @@ export function OrgMessageCard({
     if (busyDecisionChoice) return;
     setBusyDecisionChoice(opt.value);
     setActionError(null);
-    const decisionId = readString(payload, ["decisionId", "targetId"]);
+    const decisionId = readString(payload, [
+      "decisionId",
+      "sourceDispatchMessageId",
+      "dispatchMessageId",
+      "targetId",
+    ]);
     try {
       if (onResolveDecision) {
         await onResolveDecision({
@@ -474,8 +513,33 @@ export function OrgMessageCard({
 
   const usageSummary = hasMissionOutcomeCard ? parseUsageSummary(payload) : null;
   const missionReportLinks = hasMissionOutcomeCard ? parseReportLinks(payload) : [];
-  const missionStatus = hasMissionOutcomeCard ? readString(payload, ["status"]) : null;
+  const missionStatus = hasMissionOutcomeCard
+    ? readString(payload, ["cardStatus", "status"])
+    : null;
+  const missionId = hasMissionOutcomeCard ? readString(payload, ["missionId"]) : null;
+  const missionCapsuleMessageId = hasMissionOutcomeCard
+    ? readString(payload, ["capsuleMessageId"])
+    : null;
+  const missionSkippedLlm = hasMissionOutcomeCard && payload.skippedLlm === true;
+  const missionHasAnomalies = hasMissionOutcomeCard && payload.hasAnomalies === true;
+  const missionRawSummary = hasMissionOutcomeCard
+    ? readString(payload, ["summary", "summaryMd", "executiveSummary", "detailMd"])
+    : null;
+  const missionSummaryText =
+    missionRawSummary && missionRawSummary.length > 320
+      ? `${missionRawSummary.slice(0, 320).trimEnd()}…`
+      : missionRawSummary;
+  const missionMetaParts = hasMissionOutcomeCard
+    ? [
+        missionStatus ? formatStatusZh(missionStatus) : null,
+        missionHasAnomalies ? "含异常" : null,
+        missionSkippedLlm ? "零 LLM 快收口" : null,
+      ].filter((part): part is string => Boolean(part))
+    : [];
   const progressItems = hasProgressCapsuleCard ? parseProgressItems(payload) : [];
+  const progressCardStatus = hasProgressCapsuleCard
+    ? readString(payload, ["cardStatus", "status"])
+    : null;
   const progressBatchCount = hasProgressCapsuleCard
     ? readFirstNumber(payload, ["batchCount", "batches"])
     : null;
@@ -499,11 +563,16 @@ export function OrgMessageCard({
     progressTotalCount ?? (progressItems.length > 0 ? progressItems.length : null);
   const decisionOptions = hasDecisionCard ? parseDecisionOptions(payload.options) : [];
   const decisionStatusRaw = hasDecisionCard
-    ? (readString(payload, ["status"]) ?? "").toLowerCase()
+    ? (readString(payload, ["cardStatus", "status"]) ?? "").toLowerCase()
     : "";
+  const decisionResolvedAt = hasDecisionCard ? readFirstNumber(payload, ["resolvedAt"]) : null;
   const preResolvedChoice = hasDecisionCard
     ? readString(payload, ["selectedChoice", "resolvedChoice", "decisionChoice"])
     : null;
+  const matchedResolvedOption =
+    preResolvedChoice && decisionOptions.length > 0
+      ? decisionOptions.find((opt) => opt.value === preResolvedChoice)
+      : undefined;
   const isDecisionSuperseded =
     hasDecisionCard &&
     ["superseded", "canceled", "cancelled", "expired", "dismissed"].includes(
@@ -513,16 +582,80 @@ export function OrgMessageCard({
     hasDecisionCard &&
     !isDecisionSuperseded &&
     (decisionStatusRaw === "resolved" ||
+      decisionResolvedAt !== null ||
       Boolean(preResolvedChoice) ||
       Boolean(localDecisionChoice));
-  const decisionResolvedText = localDecisionChoice || preResolvedChoice || "已确认";
+  const decisionResolvedText =
+    localDecisionChoice || matchedResolvedOption?.label || preResolvedChoice || "已确认";
   const decisionSupersededReason = hasDecisionCard
     ? readString(payload, ["supersededReason", "reason"])
     : null;
+  const creativeReportCard =
+    hasExplorePlanCard &&
+    payload.creativeReportCard &&
+    typeof payload.creativeReportCard === "object"
+      ? (payload.creativeReportCard as Record<string, unknown>)
+      : null;
   const exploreKeyPoints = hasExplorePlanCard ? parseKeyPoints(payload) : [];
   const explorePlanId = hasExplorePlanCard
-    ? readString(payload, ["planId", "explorePlanId", "id"])
+    ? readString(payload, ["planId", "explorePlanId", "id"]) ||
+      (creativeReportCard ? readString(creativeReportCard, ["planId", "id"]) : null)
     : null;
+  const exploreTitle = hasExplorePlanCard
+    ? readString(payload, ["title", "planTitle", "goal"]) ||
+      (creativeReportCard ? readString(creativeReportCard, ["title"]) : null) ||
+      message.subject ||
+      "探索方案结论"
+    : null;
+  const exploreSummary = hasExplorePlanCard
+    ? readString(payload, ["summary", "summaryExcerpt"]) ||
+      (creativeReportCard
+        ? readString(creativeReportCard, ["summaryExcerpt", "summary"])
+        : null)
+    : null;
+  const exploreLatestChange = hasExplorePlanCard
+    ? readString(payload, ["latestChangeSummary"]) ||
+      (creativeReportCard ? readString(creativeReportCard, ["latestChangeSummary"]) : null)
+    : null;
+  const exploreRevision = hasExplorePlanCard
+    ? ((creativeReportCard ? readNumber(creativeReportCard, "revision") : null) ??
+      readNumber(payload, "revision"))
+    : null;
+  const exploreRevising =
+    hasExplorePlanCard && (creativeReportCard?.revising === true || payload.revising === true);
+  const exploreStatus = hasExplorePlanCard
+    ? readString(payload, ["cardStatus", "status"]) ||
+      (creativeReportCard ? readString(creativeReportCard, ["status"]) : null)
+    : null;
+  const exploreTaskCount = hasExplorePlanCard
+    ? ((creativeReportCard ? readNumber(creativeReportCard, "taskCount") : null) ??
+      readNumber(payload, "taskCount"))
+    : null;
+  const exploreOpenQuestionCount = hasExplorePlanCard
+    ? ((creativeReportCard ? readNumber(creativeReportCard, "openQuestionCount") : null) ??
+      readNumber(payload, "openQuestionCount"))
+    : null;
+  const exploreExpandedCount =
+    hasExplorePlanCard &&
+    creativeReportCard &&
+    Array.isArray(creativeReportCard.expandedTicketIds)
+      ? creativeReportCard.expandedTicketIds.length
+      : 0;
+  const exploreMetaParts = hasExplorePlanCard
+    ? [
+        exploreRevision !== null && exploreRevision > 0 ? `v${exploreRevision}` : null,
+        exploreRevising
+          ? "整理中"
+          : exploreStatus
+            ? formatStatusZh(exploreStatus)
+            : null,
+        exploreTaskCount !== null && exploreTaskCount > 0 ? `${exploreTaskCount} 项任务` : null,
+        exploreOpenQuestionCount !== null && exploreOpenQuestionCount > 0
+          ? `${exploreOpenQuestionCount} 个待确认`
+          : null,
+        exploreExpandedCount > 0 ? `已转 ${exploreExpandedCount} 个工单` : null,
+      ].filter((part): part is string => Boolean(part))
+    : [];
   const exploreDocPath = hasExplorePlanCard
     ? readString(payload, ["docPath", "path"])
     : null;
@@ -555,13 +688,15 @@ export function OrgMessageCard({
       {hasMissionOutcomeCard ? (
         <div
           data-testid={`org-msg-mission-summary-${message.id}`}
+          data-mission-id={missionId ?? undefined}
+          data-capsule-message-id={missionCapsuleMessageId ?? undefined}
           className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-2.5 space-y-2"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StatusDot
                 tone={
-                  payload.anyFailed
+                  payload.anyFailed || missionHasAnomalies
                     ? "warning"
                     : missionStatus
                       ? statusToTone(missionStatus)
@@ -575,17 +710,17 @@ export function OrgMessageCard({
                   (normalizedCardKind === "outcome_card" ? "成果验收卡" : "任务交付汇总")}
               </span>
             </div>
-            {missionStatus ? (
+            {missionMetaParts.length > 0 ? (
               <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {formatStatusZh(missionStatus)}
+                {missionMetaParts.join(" · ")}
               </span>
             ) : null}
           </div>
 
-          {readString(payload, ["summary", "summaryMd", "executiveSummary"]) ? (
+          {missionSummaryText ? (
             <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
               <ChatAutolinkText
-                text={readString(payload, ["summary", "summaryMd", "executiveSummary"])!}
+                text={missionSummaryText}
                 mentions={msgMentions}
                 members={members}
                 onMentionClick={onMentionClick}
@@ -626,18 +761,23 @@ export function OrgMessageCard({
       {hasProgressCapsuleCard ? (
         <div
           data-testid={`org-msg-progress-capsule-${message.id}`}
+          data-card-status={progressCardStatus ?? undefined}
           className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3 py-2 space-y-1.5"
         >
           <div className="flex items-center justify-between gap-2 text-[12px]">
             <div className="flex min-w-0 items-center gap-2 font-medium text-[var(--foreground,var(--gs-text-strong))]">
               <StatusDot
                 tone={
-                  derivedDoneCount !== null &&
-                  derivedTotalCount !== null &&
-                  derivedTotalCount > 0 &&
-                  derivedDoneCount >= derivedTotalCount
-                    ? "success"
-                    : "accent"
+                  progressCardStatus?.toLowerCase() === "blocked" ||
+                  progressCardStatus?.toLowerCase() === "failed"
+                    ? "danger"
+                    : progressCardStatus?.toLowerCase() === "completed" ||
+                        (derivedDoneCount !== null &&
+                          derivedTotalCount !== null &&
+                          derivedTotalCount > 0 &&
+                          derivedDoneCount >= derivedTotalCount)
+                      ? "success"
+                      : "accent"
                 }
                 size={6}
               />
@@ -646,6 +786,11 @@ export function OrgMessageCard({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {progressCardStatus?.toLowerCase() === "blocked" ? (
+                <span className="font-sans text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                  阻塞中
+                </span>
+              ) : null}
               {progressBatchCount !== null ? <span>{progressBatchCount} 批次</span> : null}
               {derivedDoneCount !== null && derivedTotalCount !== null ? (
                 <span>
@@ -785,12 +930,17 @@ export function OrgMessageCard({
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-              <StatusDot tone="info" size={6} />
-              <span className="truncate">
-                {readString(payload, ["title", "planTitle", "goal"]) ||
-                  message.subject ||
-                  "探索方案结论"}
-              </span>
+              <StatusDot
+                tone={
+                  exploreRevising
+                    ? "accent"
+                    : exploreStatus?.toLowerCase() === "converted"
+                      ? "success"
+                      : "info"
+                }
+                size={6}
+              />
+              <span className="truncate">{exploreTitle}</span>
             </div>
             {(explorePlanId || exploreDocPath || exploreTaskId) ? (
               <button
@@ -804,14 +954,26 @@ export function OrgMessageCard({
             ) : null}
           </div>
 
-          {readString(payload, ["summary"]) ? (
+          {exploreMetaParts.length > 0 ? (
+            <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {exploreMetaParts.join(" · ")}
+            </div>
+          ) : null}
+
+          {exploreSummary ? (
             <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
               <ChatAutolinkText
-                text={readString(payload, ["summary"])!}
+                text={exploreSummary}
                 mentions={msgMentions}
                 members={members}
                 onMentionClick={onMentionClick}
               />
+            </div>
+          ) : null}
+
+          {exploreLatestChange && exploreLatestChange !== exploreSummary ? (
+            <div className="text-[11px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              最近更新：{exploreLatestChange}
             </div>
           ) : null}
 

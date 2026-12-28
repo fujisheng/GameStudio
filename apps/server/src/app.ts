@@ -858,6 +858,66 @@ export async function buildServer(
       });
     };
 
+    const broadcastOrgMessageCreated = (
+      projectId: string,
+      payload: {
+        threadId: string;
+        messageId: string;
+        msgType: string;
+        ts: number;
+      },
+    ) => {
+      const hub = wsHubRef.current;
+      if (!hub) return;
+      const ev = {
+        type: "org.message.created" as const,
+        projectId,
+        threadId: payload.threadId,
+        messageId: payload.messageId,
+        msgType: payload.msgType,
+        ts: Math.floor(payload.ts),
+      };
+      let isPrivate = false;
+      let participantIds: string[] = [];
+      if (db.open) {
+        try {
+          const threadRow = db
+            .prepare(
+              "SELECT kind, is_private, participants_json FROM org_threads WHERE id = ? LIMIT 1",
+            )
+            .get(payload.threadId) as
+            | { kind: string; is_private: number; participants_json: string }
+            | undefined;
+          if (threadRow && (threadRow.is_private === 1 || threadRow.kind === "dm")) {
+            isPrivate = true;
+            const parsed = JSON.parse(threadRow.participants_json);
+            if (Array.isArray(parsed)) {
+              participantIds = parsed.filter(
+                (id): id is string => typeof id === "string" && id.trim().length > 0,
+              );
+            }
+          }
+        } catch {
+          // Fall through to project broadcast on lookup error
+        }
+      }
+      if (isPrivate) {
+        if (participantIds.length === 0 || !db.open) return;
+        const ph = participantIds.map(() => "?").join(", ");
+        const userRows = db
+          .prepare(
+            `SELECT DISTINCT user_id FROM members
+             WHERE id IN (${ph}) AND kind = 'human' AND user_id IS NOT NULL`,
+          )
+          .all(...participantIds) as Array<{ user_id: string }>;
+        for (const u of userRows) {
+          hub.broadcastToUser(u.user_id, ev);
+        }
+        return;
+      }
+      hub.broadcastToWeb(projectId, ev);
+    };
+
     const enableStartupWarmup = shouldEnableStartupWarmup({
       explicit: options?.enableStartupWarmup,
       hasCustomDriver: Boolean(options?.runtimeDriver),
@@ -871,6 +931,7 @@ export async function buildServer(
       driver: options?.runtimeDriver,
       onBroadcastDispatchUpdated: broadcastDispatchUpdate,
       onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
+      onBroadcastOrgMessageCreated: broadcastOrgMessageCreated,
       onBroadcastWorkerStream: broadcastWorkerStream,
       enableStartupWarmup,
       ...options?.schedulingOptions,

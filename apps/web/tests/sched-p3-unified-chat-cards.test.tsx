@@ -665,6 +665,242 @@ describe("Phase 3 (2/3) unified chat cards, dynamic groups, brief progress & run
         payload: { projectId: "p-1", planId: "plan-88" },
       });
     });
+
+    it("renders and interacts accurately with exact P3-1 persisted payload_json shapes for all 5 cards", async () => {
+      const onOpenAgentSession = vi.fn();
+      const onOpenExplorePlan = vi.fn();
+      const onOpenReport = vi.fn();
+      const resolveSpy = vi
+        .spyOn(api, "resolveDispatchDecision")
+        .mockResolvedValue({ ok: true } as never);
+
+      // 1. progress_capsule (P3-1 projections.ts)
+      const p3Capsule = makeMessage({
+        id: "p3-cap-1",
+        msgType: "status",
+        subject: "执行进度：1/2 已完成",
+        bodyMd: "执行进度：1/2 已完成",
+        payload: {
+          cardKind: "progress_capsule",
+          cardStatus: "blocked",
+          doneCount: 1,
+          totalCount: 2,
+          batchId: "batch-p3-1",
+          capsuleMessageId: "dmsg-cap-1",
+          jobs: [
+            {
+              id: "tkt-job-1",
+              taskTitle: "主城光照烘焙",
+              roleLabel: "TA",
+              status: "done",
+              ticketStatus: "merged",
+            },
+            {
+              id: "tkt-job-2",
+              taskTitle: "技能图标合图",
+              roleLabel: "美术",
+              status: "blocked",
+              ticketStatus: "waiting_human",
+            },
+          ],
+        },
+      });
+
+      // 2. decision_card (pending -> default API uses sourceDispatchMessageId; superseded; resolved w/ opt_1 label)
+      const p3DecisionPending = makeMessage({
+        id: "p3-dec-pending",
+        msgType: "decision",
+        subject: "总控需要你的确认",
+        bodyMd: "请选择战斗镜头震动幅度",
+        payload: {
+          cardKind: "decision_card",
+          cardStatus: "pending_decision",
+          sourceDispatchMessageId: "dmsg-real-77",
+          title: "总控需要你的确认",
+          question: "请选择战斗镜头震动幅度",
+          options: [
+            { id: "opt_1", label: "轻微震动" },
+            { id: "opt_2", label: "强烈震动" },
+          ],
+        },
+      });
+      const p3DecisionSuperseded = makeMessage({
+        id: "p3-dec-sup",
+        msgType: "decision",
+        payload: {
+          cardKind: "decision_card",
+          cardStatus: "superseded",
+          title: "旧版镜头确认",
+          question: "已作废问题",
+          options: [{ id: "opt_1", label: "确认" }],
+        },
+      });
+      const p3DecisionResolved = makeMessage({
+        id: "p3-dec-res",
+        msgType: "decision",
+        payload: {
+          cardKind: "decision_card",
+          cardStatus: "resolved",
+          title: "血条配色确认",
+          question: "请选择血条配色",
+          decisionChoice: "opt_1",
+          resolvedAt: NOW - 2_000,
+          options: [
+            { id: "opt_1", label: "高对比红绿" },
+            { id: "opt_2", label: "低饱和暗金" },
+          ],
+        },
+      });
+
+      // 3. explore_plan_card (planId/title/excerpt/change inside creativeReportCard only)
+      const p3Explore = makeMessage({
+        id: "p3-exp-1",
+        msgType: "report",
+        subject: "",
+        bodyMd: "正在整理创意报告",
+        payload: {
+          cardKind: "explore_plan_card",
+          cardStatus: "drafting",
+          exploreTurn: true,
+          creativeReportCard: {
+            planId: "plan-cr-9",
+            title: "肉鸽词条构筑方案",
+            status: "drafting",
+            revision: 3,
+            revising: true,
+            summaryExcerpt: "三系词条互斥叠加，保证单局成型节奏。",
+            latestChangeSummary: "补充第 2 章保底刷新权重",
+            taskCount: 4,
+            openQuestionCount: 2,
+            expandedTicketIds: ["t-1", "t-2"],
+          },
+        },
+      });
+
+      // 4. outcome_card (P3-1 projections.ts)
+      const p3Outcome = makeMessage({
+        id: "p3-out-1",
+        msgType: "report",
+        subject: "战斗 HUD 已完成",
+        bodyMd: "战斗 HUD 已合入主干。",
+        payload: {
+          cardKind: "outcome_card",
+          ticketId: "tkt-hud-1",
+          title: "战斗 HUD 已完成",
+          detailMd: "已完成血条渲染与受击闪白验证。",
+          cardStatus: "merged",
+          capsuleMessageId: "dmsg-cap-hud",
+        },
+      });
+
+      // 5. mission_summary (both explicit cardKind and legacy Phase 2 row without cardKind)
+      const p3SummaryExplicit = makeMessage({
+        id: "p3-sum-exp",
+        msgType: "report",
+        subject: "任务交付汇总 · 战斗重构",
+        bodyMd: "全部子工单已结项。",
+        payload: {
+          cardKind: "mission_summary",
+          missionId: "mis-p3-1",
+          skippedLlm: true,
+          hasAnomalies: true,
+        },
+      });
+      const p3SummaryLegacy = makeMessage({
+        id: "p3-sum-leg",
+        msgType: "report",
+        subject: "根任务收口汇报 · mis-p2-9",
+        bodyMd: "Phase 2 兼容汇总正文。",
+        payload: {
+          missionId: "mis-p2-9",
+          botTurnId: "turn-99",
+          skippedLlm: false,
+        },
+      });
+
+      render(
+        <RightDockActionsContext.Provider value={makeDockActions()}>
+          <OrgMessageCard
+            projectId="p-1"
+            message={p3Capsule}
+            onOpenAgentSession={onOpenAgentSession}
+          />
+          <OrgMessageCard projectId="p-1" message={p3DecisionPending} />
+          <OrgMessageCard projectId="p-1" message={p3DecisionSuperseded} />
+          <OrgMessageCard projectId="p-1" message={p3DecisionResolved} />
+          <OrgMessageCard
+            projectId="p-1"
+            message={p3Explore}
+            onOpenExplorePlan={onOpenExplorePlan}
+          />
+          <OrgMessageCard
+            projectId="p-1"
+            message={p3Outcome}
+            onOpenReport={onOpenReport}
+          />
+          <OrgMessageCard projectId="p-1" message={p3SummaryExplicit} />
+          <OrgMessageCard projectId="p-1" message={p3SummaryLegacy} />
+        </RightDockActionsContext.Provider>,
+      );
+
+      // Assert progress_capsule
+      const capEl = screen.getByTestId("org-msg-progress-capsule-p3-cap-1");
+      expect(capEl).toHaveAttribute("data-card-status", "blocked");
+      expect(capEl).toHaveTextContent("1/2");
+      expect(capEl).toHaveTextContent("阻塞中");
+      expect(capEl).toHaveTextContent("主城光照烘焙");
+      expect(capEl).toHaveTextContent("技能图标合图");
+      fireEvent.click(screen.getByTestId("org-msg-progress-item-p3-cap-1-tkt-job-2"));
+      expect(onOpenAgentSession).toHaveBeenCalledWith("tkt-job-2");
+
+      // Assert decision_card pending uses sourceDispatchMessageId
+      fireEvent.click(screen.getByTestId("org-msg-decision-opt-p3-dec-pending-opt_1"));
+      await waitFor(() =>
+        expect(resolveSpy).toHaveBeenCalledWith("p-1", "dmsg-real-77", "opt_1"),
+      );
+
+      // Assert decision_card superseded & resolved via cardStatus / resolvedAt / matched option label
+      const supEl = screen.getByTestId("org-msg-decision-card-p3-dec-sup");
+      expect(supEl).toHaveAttribute("data-decision-status", "superseded");
+      expect(supEl).toHaveTextContent("已作废");
+      expect(screen.queryByTestId("org-msg-decision-opt-p3-dec-sup-opt_1")).toBeNull();
+
+      const resEl = screen.getByTestId("org-msg-decision-card-p3-dec-res");
+      expect(resEl).toHaveAttribute("data-decision-status", "resolved");
+      expect(resEl).toHaveTextContent("已决策：高对比红绿");
+      expect(screen.queryByTestId("org-msg-decision-opt-p3-dec-res-opt_1")).toBeNull();
+
+      // Assert explore_plan_card reads nested creativeReportCard
+      const expEl = screen.getByTestId("org-msg-explore-plan-p3-exp-1");
+      expect(expEl).toHaveTextContent("肉鸽词条构筑方案");
+      expect(expEl).toHaveTextContent("v3");
+      expect(expEl).toHaveTextContent("整理中");
+      expect(expEl).toHaveTextContent("4 项任务");
+      expect(expEl).toHaveTextContent("2 个待确认");
+      expect(expEl).toHaveTextContent("已转 2 个工单");
+      expect(expEl).toHaveTextContent("三系词条互斥叠加，保证单局成型节奏。");
+      expect(expEl).toHaveTextContent("最近更新：补充第 2 章保底刷新权重");
+      fireEvent.click(screen.getByTestId("org-msg-explore-open-p3-exp-1"));
+      expect(onOpenExplorePlan).toHaveBeenCalledWith("plan-cr-9");
+
+      // Assert outcome_card reads detailMd, cardStatus merged, capsuleMessageId, and links ticketId
+      const outEl = screen.getByTestId("org-msg-mission-summary-p3-out-1");
+      expect(outEl).toHaveAttribute("data-capsule-message-id", "dmsg-cap-hud");
+      expect(outEl).toHaveTextContent("战斗 HUD 已完成");
+      expect(outEl).toHaveTextContent("已合入");
+      expect(outEl).toHaveTextContent("已完成血条渲染与受击闪白验证。");
+      fireEvent.click(screen.getByTestId("org-msg-mission-report-link-p3-out-1-0"));
+      expect(onOpenReport).toHaveBeenCalledWith("tkt-hud-1");
+
+      // Assert mission_summary explicit and legacy Phase 2 fallback
+      const sumExpEl = screen.getByTestId("org-msg-mission-summary-p3-sum-exp");
+      expect(sumExpEl).toHaveAttribute("data-mission-id", "mis-p3-1");
+      expect(sumExpEl).toHaveTextContent("含异常");
+      expect(sumExpEl).toHaveTextContent("零 LLM 快收口");
+      const sumLegEl = screen.getByTestId("org-msg-mission-summary-p3-sum-leg");
+      expect(sumLegEl).toHaveAttribute("data-mission-id", "mis-p2-9");
+      expect(sumLegEl).toHaveTextContent("根任务收口汇报 · mis-p2-9");
+    });
   });
 
   describe("3. GroupChatView dynamic group lifecycle", () => {

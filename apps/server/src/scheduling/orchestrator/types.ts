@@ -46,6 +46,15 @@ export interface SchedulingOrchestratorDeps extends SchedulingResilienceOptions 
   driver?: AgentRuntimeDriver;
   onBroadcastDispatchUpdated?: (projectId: string) => void;
   onBroadcastStudioDispatchUpdated?: (affectedProjectIds?: string[]) => void;
+  onBroadcastOrgMessageCreated?: (
+    projectId: string,
+    payload: {
+      threadId: string;
+      messageId: string;
+      msgType: string;
+      ts: number;
+    },
+  ) => void;
   onBroadcastWorkerStream?: (
     projectId: string,
     payload: {
