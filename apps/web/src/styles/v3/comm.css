@@ -620,3 +620,40 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   padding: 8px 0 2px;
   background: transparent;
 }
+
+/* Sched P3-3 · Sub-group micro labels for 会话 vs AI Agents & human spawn trigger */
+.gs-comm-sublist-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--faint-foreground, var(--gs-text-muted));
+}
+
+.gs-comm-sublist-section + .gs-comm-sublist-section {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border-subtle));
+}
+
+.gs-comm-my-agents-spawn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-comm-my-agents-spawn-btn:hover {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 10%, transparent);
+  color: var(--foreground, var(--gs-text-strong));
+}

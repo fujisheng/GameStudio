@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import type { WorkerJob } from "../../../lib/api";
 import { GROUPS_EMPTY_THREAD_ID } from "../../../lib/api-v3/threads";
 import { useOptionalStudio } from "../../../lib/store";
 import { getMemberDmSessions } from "../../../lib/v3/chat-bot-tree";
@@ -37,6 +38,11 @@ const LazySupervisorReportView = lazy(() =>
     default: mod.SupervisorReportView,
   })),
 );
+const LazyProjectWorkerLiveSessionView = lazy(() =>
+  import("../../ProjectWorkerLiveSessionView").then((mod) => ({
+    default: mod.ProjectWorkerLiveSessionView,
+  })),
+);
 
 /**
  * UI v3 沟通模式主工作区（消费共享 `useScopedCommData`，与 Col 2 零重复拉取）。
@@ -53,6 +59,18 @@ export function CommunicationHome() {
     return studio.projects[0]?.id ?? "";
   }, [studio]);
 
+  const activeProject = useMemo(
+    () => studio?.projects.find((p) => p.id === activeProjectId) ?? null,
+    [activeProjectId, studio?.projects],
+  );
+
+  const focusedWorkerJobId = studio?.focusedWorkerSessionJobId ?? null;
+  const focusedWorkerProjectId = studio?.focusedWorkerSessionProjectId ?? null;
+  const isFocusedWorkerInActiveProject = Boolean(
+    focusedWorkerJobId &&
+      (!focusedWorkerProjectId || focusedWorkerProjectId === activeProjectId),
+  );
+
   const scope = useMemo(
     () => ({ kind: "project" as const, projectId: activeProjectId }),
     [activeProjectId],
@@ -60,7 +78,7 @@ export function CommunicationHome() {
   const scopedData = useScopedCommData(scope, {
     enabled: Boolean(activeProjectId),
     includeMembersThreads: true,
-    includeJobs: false,
+    includeJobs: isFocusedWorkerInActiveProject,
   });
 
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
@@ -69,7 +87,39 @@ export function CommunicationHome() {
   const commSelection = v3?.commSelection ?? { kind: "supervisor" as const };
   const setCommSelection = v3?.setCommSelection;
 
-  const { enabledMembers, directorMember, threads } = scopedData;
+  const { enabledMembers, directorMember, threads, jobs, memberAgentsByMemberId } = scopedData;
+
+  const mergedWorkerJobs = useMemo<WorkerJob[]>(() => {
+    const out: WorkerJob[] = [...jobs];
+    const seen = new Set(jobs.map((j) => j.id));
+    for (const agentList of Object.values(memberAgentsByMemberId)) {
+      for (const agent of agentList) {
+        if (!agent.ticketId || seen.has(agent.ticketId)) continue;
+        seen.add(agent.ticketId);
+        out.push({
+          id: agent.ticketId,
+          projectId: activeProjectId,
+          dispatchMessageId: null,
+          orcaDispatchId: null,
+          taskTitle: agent.title,
+          roleLabel: agent.roleLabel,
+          agentId: agent.providerId,
+          modelId: agent.modelId,
+          worktreeMode: "git_worktree",
+          skillIds: [],
+          specMd: "",
+          status: agent.status,
+          ownerMemberId: agent.ownerMemberId,
+          liveActivity: agent.liveActivity,
+          createdAt: agent.createdAt,
+          updatedAt: agent.updatedAt,
+          finishedAt: agent.endedAt,
+          archivedAt: agent.archivedAt,
+        } as unknown as WorkerJob);
+      }
+    }
+    return out;
+  }, [activeProjectId, jobs, memberAgentsByMemberId]);
   const isLoaded =
     Boolean(activeProjectId) &&
     scopedData.loadedMembersThreads &&
@@ -147,7 +197,18 @@ export function CommunicationHome() {
 
   let body: React.ReactNode;
 
-  if (commSelection.kind === "group") {
+  if (isFocusedWorkerInActiveProject && focusedWorkerJobId) {
+    body = (
+      <LazyProjectWorkerLiveSessionView
+        key={`wrk:${activeProjectId}:${focusedWorkerJobId}`}
+        projectId={activeProjectId}
+        projectName={activeProject?.name}
+        jobId={focusedWorkerJobId}
+        jobs={mergedWorkerJobs}
+        onRefreshDispatch={() => void scopedData.refresh(activeProjectId)}
+      />
+    );
+  } else if (commSelection.kind === "group") {
     if (commSelection.threadId === GROUPS_EMPTY_THREAD_ID) {
       body = <LazyGroupEmptyState onCreateGroup={() => setCreateGroupOpen(true)} />;
     } else {
@@ -188,7 +249,20 @@ export function CommunicationHome() {
     const member = enabledMembers.find(
       (m) => m.memberId === commSelection.memberId,
     );
-    if (member) {
+    if (
+      member &&
+      !commSelection.threadId &&
+      directorMember &&
+      member.memberId === directorMember.memberId
+    ) {
+      body = (
+        <LazySupervisorReportView
+          scope={scope}
+          projectId={activeProjectId}
+          directorMember={directorMember}
+        />
+      );
+    } else if (member) {
       const memberSessions = getMemberDmSessions(threads, member.memberId);
       body = (
         <LazyMemberChatView
