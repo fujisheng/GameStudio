@@ -10,7 +10,11 @@ import {
 } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
-import { ensureUnityLiveBridgeInstalled } from "../src/plugins/unity-preview/bridge-generator.js";
+import {
+  UNITY_UPM_PACKAGE_NAME,
+  ensureUnityLiveBridgeInstalled,
+  rollbackUnityLivePreviewUpmPackage,
+} from "../src/plugins/unity-preview/bridge-generator.js";
 import {
   UnityLiveStreamService,
   buildUnityBridgeJsonPacket,
@@ -66,29 +70,40 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     return { unityDir };
   }
 
-  it("1. installs isolated C# bridge scripts (ScreenCapture + AsyncGPUReadback + Input injection) and keeps git status 100% clean via .git/info/exclude", () => {
+  it("1. mounts standalone UPM package via Packages/manifest.json without polluting Assets/ and rolls back to clean git status", () => {
     const repoRoot = makeTmp("gs-unity-bridge-");
     const { unityDir } = createUnityGitRepo(repoRoot);
 
     const installed = ensureUnityLiveBridgeInstalled(unityDir, repoRoot);
-    expect(fs.existsSync(installed.runtimeBridgePath)).toBe(true);
-    expect(fs.existsSync(installed.editorBridgePath)).toBe(true);
-    expect(fs.existsSync(installed.standaloneBuilderPath)).toBe(true);
+    expect(installed.packageName).toBe(UNITY_UPM_PACKAGE_NAME);
+    expect(fs.existsSync(installed.manifestPath)).toBe(true);
+    expect(fs.existsSync(path.join(unityDir, "Assets", "GameStudioPreviewBridge"))).toBe(false);
 
-    const bridgeCs = fs.readFileSync(installed.runtimeBridgePath, "utf8");
+    const bridgeCs = fs.readFileSync(path.join(installed.packageDir, "Runtime", "GameStudioLiveBridge.cs"), "utf8");
     expect(bridgeCs).toContain("CaptureScreenshotIntoRenderTexture");
     expect(bridgeCs).toContain("AsyncGPUReadback");
-    expect(bridgeCs).toContain("InputSystem.QueueStateEvent");
     expect(bridgeCs).toContain("GSUF");
 
-    const editorBridgeCs = fs.readFileSync(installed.editorBridgePath, "utf8");
+    const inputSysCs = fs.readFileSync(
+      path.join(installed.packageDir, "Runtime", "Adapters", "InputSystem", "InputSystemInputAdapter.cs"),
+      "utf8",
+    );
+    expect(inputSysCs).toContain("InputSystem.QueueStateEvent");
+
+    const editorBridgeCs = fs.readFileSync(
+      path.join(installed.packageDir, "Editor", "GameStudioEditorLiveBridge.cs"),
+      "utf8",
+    );
     expect(editorBridgeCs).toContain("[InitializeOnLoad]");
     expect(editorBridgeCs).toContain("EditorApplication.update");
 
-    const builderCs = fs.readFileSync(installed.standaloneBuilderPath, "utf8");
+    const builderCs = fs.readFileSync(
+      path.join(installed.packageDir, "Editor", "GameStudioStandaloneBuilder.cs"),
+      "utf8",
+    );
     expect(builderCs).toContain("BuildStandaloneForPreview");
 
-    // Must NOT pollute git status!
+    rollbackUnityLivePreviewUpmPackage(unityDir);
     const gitStatus = execFileSync("git", ["status", "--porcelain"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -544,11 +559,12 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     // Stale lockfile did NOT prevent Editor auto-launch!
     expect(editorLaunchCount).toBe(1);
 
-    // Generated Editor bridge includes direct attach discovery, App Nap disable (mode 2), and non-destructive InputSystem modal suppression
+    // UPM Editor bridge includes direct attach discovery, App Nap disable (mode 2), and non-destructive InputSystem modal suppression
     const editorBridgeCs = fs.readFileSync(
-      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "Editor", "GameStudioEditorLiveBridge.cs"),
+      path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME, "Editor", "GameStudioEditorLiveBridge.cs"),
       "utf8",
     );
+    expect(fs.existsSync(path.join(unityDir, "Assets", "GameStudioPreviewBridge"))).toBe(false);
     expect(editorBridgeCs).toContain("GAMESTUDIO_LIVE_ATTACH_FILE");
     expect(editorBridgeCs).toContain("gs_bridge_configure_background_window(2)");
     expect(editorBridgeCs).toContain("gs_bridge_configure_background_window(3)");
@@ -1086,13 +1102,13 @@ exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const ar
     expect(attachData.height).toBe(2622);
     expect(attachData.bridgeVersion).toBe(5);
 
-    // Ensure generated C# bridges use MAX_CAPTURE_DIM=5120 and FitStreamResolution (no landscape min-clamp)
+    // Ensure mounted UPM C# bridges use MAX_CAPTURE_DIM=5120 and FitStreamResolution (no landscape min-clamp)
     const runtimeCs = fs.readFileSync(
-      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "GameStudioLiveBridge.cs"),
+      path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME, "Runtime", "GameStudioLiveBridge.cs"),
       "utf8",
     );
     const editorCs = fs.readFileSync(
-      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "Editor", "GameStudioEditorLiveBridge.cs"),
+      path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME, "Editor", "GameStudioEditorLiveBridge.cs"),
       "utf8",
     );
     expect(runtimeCs).toContain("MAX_CAPTURE_DIM = 5120");

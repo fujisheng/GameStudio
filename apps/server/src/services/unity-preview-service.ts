@@ -1,7 +1,8 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type Database from "better-sqlite3";
 import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
@@ -17,7 +18,14 @@ import {
   type UnityProjectInspection,
 } from "@gamestudio/protocol";
 import type { ServerConfig } from "../config.js";
+import {
+  UNITY_UPM_PACKAGE_NAME,
+  ensureUnityLiveBridgeInstalled,
+  inspectUnityLivePreviewUpmStatus,
+} from "../plugins/unity-preview/bridge-generator.js";
 import { ServiceError } from "./json-helpers.js";
+
+const execFileAsync = promisify(execFile);
 import {
   ensureProjectGitExcludeEntries,
   resolveProjectGamestudioSubdir,
@@ -123,69 +131,100 @@ function parseUnityProjectScreenSettings(unityProjectPath: string): {
   }
 }
 
+const editorLockCache = new Map<string, { active: boolean; updatedAt: number }>();
+const editorLockInFlight = new Map<string, Promise<boolean>>();
+const EDITOR_LOCK_CACHE_TTL_MS = 2_000;
+
 /**
- * Checks whether a live Unity Editor process actually holds the project lockfile.
+ * Checks whether a live Unity Editor process actually holds the project lockfile asynchronously.
  * Never treats an orphaned/stale Temp/UnityLockfile left behind by a crash as active.
  */
-export function isUnityEditorProcessLockActive(unityProjectPath: string): boolean {
+export async function isUnityEditorProcessLockActive(
+  unityProjectPath: string,
+): Promise<boolean> {
   const lockfilePath = path.join(unityProjectPath, "Temp", "UnityLockfile");
   if (!fs.existsSync(lockfilePath)) {
+    editorLockCache.set(unityProjectPath, { active: false, updatedAt: Date.now() });
     return false;
   }
+  let active = false;
   if (process.platform === "win32") {
     try {
       const fd = fs.openSync(lockfilePath, "r+");
       fs.closeSync(fd);
-      return false;
+      active = false;
     } catch {
-      return true;
+      active = true;
     }
+    editorLockCache.set(unityProjectPath, { active, updatedAt: Date.now() });
+    return active;
   }
   try {
-    const res = spawnSync("lsof", ["-t", lockfilePath], {
+    const res = await execFileAsync("lsof", ["-t", lockfilePath], {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000,
+      timeout: 2_000,
       windowsHide: true,
     });
-    if (!res.error && (res.status === 0 || res.status === 1)) {
-      const pids = (res.stdout ?? "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter((line) => /^\d+$/.test(line));
-      return pids.length > 0;
+    const pids = (res.stdout ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^\d+$/.test(line));
+    active = pids.length > 0;
+    editorLockCache.set(unityProjectPath, { active, updatedAt: Date.now() });
+    return active;
+  } catch (err) {
+    const code = (err as { code?: number | string } | null)?.code;
+    if (code === 1) {
+      editorLockCache.set(unityProjectPath, { active: false, updatedAt: Date.now() });
+      return false;
     }
-  } catch {
     // fall through to ps check
   }
   try {
     const realUnityDir = fs.realpathSync(unityProjectPath);
-    const ps = spawnSync("ps", ["-eo", "command="], {
+    const ps = await execFileAsync("ps", ["-eo", "command="], {
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000,
+      timeout: 2_000,
       windowsHide: true,
     });
-    if (!ps.error && ps.status === 0 && ps.stdout) {
-      const lines = ps.stdout.split(/\r?\n/);
-      for (const line of lines) {
-        const isUnityBin =
-          line.includes("Unity.app/Contents/MacOS/Unity") ||
-          line.includes("/Editor/Unity");
-        if (
-          isUnityBin &&
-          line.includes("-projectPath") &&
-          line.includes(realUnityDir)
-        ) {
-          return true;
-        }
+    const lines = (ps.stdout ?? "").split(/\r?\n/);
+    for (const line of lines) {
+      const isUnityBin =
+        line.includes("Unity.app/Contents/MacOS/Unity") ||
+        line.includes("/Editor/Unity");
+      if (isUnityBin && line.includes("-projectPath") && line.includes(realUnityDir)) {
+        active = true;
+        break;
       }
-      return false;
     }
   } catch {
-    // ignore fallback error
+    active = false;
   }
-  return false;
+  editorLockCache.set(unityProjectPath, { active, updatedAt: Date.now() });
+  return active;
+}
+
+export function refreshUnityEditorLockActive(unityProjectPath: string): Promise<boolean> {
+  const existing = editorLockInFlight.get(unityProjectPath);
+  if (existing) return existing;
+  const promise = isUnityEditorProcessLockActive(unityProjectPath).finally(() => {
+    editorLockInFlight.delete(unityProjectPath);
+  });
+  editorLockInFlight.set(unityProjectPath, promise);
+  return promise;
+}
+
+export function getCachedUnityEditorLockActive(unityProjectPath: string): boolean {
+  const lockfilePath = path.join(unityProjectPath, "Temp", "UnityLockfile");
+  if (!fs.existsSync(lockfilePath)) {
+    editorLockCache.set(unityProjectPath, { active: false, updatedAt: Date.now() });
+    return false;
+  }
+  const cached = editorLockCache.get(unityProjectPath);
+  if (!cached || Date.now() - cached.updatedAt >= EDITOR_LOCK_CACHE_TTL_MS) {
+    void refreshUnityEditorLockActive(unityProjectPath);
+  }
+  return cached?.active ?? false;
 }
 
 /**
@@ -601,65 +640,6 @@ function sanitizeStorageSegment(raw: string): string {
   return clean;
 }
 
-const UNITY_WEBGL_BUILDER_CS = `using System;
-using System.IO;
-using System.Linq;
-using UnityEditor;
-using UnityEditor.Build.Reporting;
-
-namespace GameStudio.Preview
-{
-    public static class WebGLBuilder
-    {
-        public static void BuildForPreview()
-        {
-            var args = Environment.GetCommandLineArgs();
-            string outputDir = "Builds/WebGL";
-            bool devBuild = false;
-            for (int i = 0; i < args.Length; i++)
-            {
-                if (args[i] == "-gsOutputPath" && i + 1 < args.Length)
-                {
-                    outputDir = args[i + 1];
-                }
-                else if (args[i] == "-gsDevelopmentBuild")
-                {
-                    devBuild = true;
-                }
-            }
-
-            Directory.CreateDirectory(outputDir);
-            var scenes = EditorBuildSettings.scenes
-                .Where(s => s.enabled && !string.IsNullOrEmpty(s.path))
-                .Select(s => s.path)
-                .ToArray();
-
-            if (scenes.Length == 0)
-            {
-                scenes = AssetDatabase.FindAssets("t:Scene")
-                    .Select(AssetDatabase.GUIDToAssetPath)
-                    .Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
-                    .ToArray();
-            }
-
-            var options = new BuildPlayerOptions
-            {
-                scenes = scenes,
-                locationPathName = outputDir,
-                target = BuildTarget.WebGL,
-                options = devBuild ? BuildOptions.Development : BuildOptions.None
-            };
-
-            BuildReport report = BuildPipeline.BuildPlayer(options);
-            if (report.summary.result != BuildResult.Succeeded)
-            {
-                throw new Exception("GameStudio WebGL preview build failed: " + report.summary.result);
-            }
-        }
-    }
-}
-`;
-
 /** Unity 游戏预览插件服务端引擎：工程扫描、WebGL 产物定位、无头打包与 WASM 示例生成 */
 export class UnityPreviewService {
   private readonly buildJobs = new Map<string, UnityPreviewBuildJob>();
@@ -888,14 +868,7 @@ export class UnityPreviewService {
       editorRunning = fs.existsSync(
         path.join(unityProjectPath, "Temp", "UnityLockfile"),
       );
-      bridgeInstalled = fs.existsSync(
-        path.join(
-          unityProjectPath,
-          "Assets",
-          "GameStudioPreviewBridge",
-          "GameStudioLiveBridge.cs",
-        ),
-      );
+      bridgeInstalled = inspectUnityLivePreviewUpmStatus(unityProjectPath).installed;
 
       const screenSettings = parseUnityProjectScreenSettings(unityProjectPath);
       defaultScreenWidth = screenSettings.defaultScreenWidth;
@@ -1645,17 +1618,10 @@ window.createUnityInstance = createUnityInstance;
       );
     }
 
-    const editorScriptDir = path.join(targetUnityDir, "Assets", "Editor");
-    const editorScriptPath = path.join(
-      editorScriptDir,
-      "GameStudioWebGLBuilder.cs",
-    );
-    if (!fs.existsSync(editorScriptPath)) {
-      fs.mkdirSync(editorScriptDir, { recursive: true });
-      fs.writeFileSync(editorScriptPath, UNITY_WEBGL_BUILDER_CS, "utf8");
-    }
-
     const storageRoot = this.resolveProjectPreviewStorageRoot(projectId);
+    ensureUnityLiveBridgeInstalled(targetUnityDir, inspection.workspacePath, {
+      stageDir: path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME),
+    });
     const outputDir = path.join(storageRoot, "managed-webgl");
     fs.mkdirSync(outputDir, { recursive: true });
 

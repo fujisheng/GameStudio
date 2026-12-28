@@ -1,8 +1,9 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
   UNITY_LIVE_CODEC_ID_H264,
@@ -35,15 +36,20 @@ import { ServiceError } from "../../services/json-helpers.js";
 import type { ProjectService } from "../../services/project-service.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import {
+  getCachedUnityEditorLockActive,
   isUnityEditorProcessLockActive,
+  refreshUnityEditorLockActive,
   type UnityPreviewService,
 } from "../../services/unity-preview-service.js";
 import {
+  UNITY_UPM_PACKAGE_NAME,
   computeNativePluginSha256,
   computeUnityBridgeRuntimeSha256,
   ensureUnityLiveBridgeInstalled,
 } from "./bridge-generator.js";
 import type { StudioPluginAgentCallerContext } from "../types.js";
+
+const execFileAsync = promisify(execFile);
 
 const BRIDGE_CHANNEL_JSON = 1;
 const BRIDGE_CHANNEL_VIDEO = 2;
@@ -462,7 +468,7 @@ function writeStandaloneBridgeFingerprint(
       ? computeUnityProjectContentFingerprint(unityProjectPath)
       : null;
     const payload: StandaloneFingerprintPayload = {
-      runtimeCsSha256: computeUnityBridgeRuntimeSha256(unityProjectPath),
+      runtimeCsSha256: computeUnityBridgeRuntimeSha256(),
       ...(projFp
         ? {
             projectFingerprint: projFp.fingerprint,
@@ -495,7 +501,7 @@ function evaluateStandaloneBuildStaleness(
   })();
 
   const fpPath = resolveBridgeFingerprintPath(storageRoot);
-  const expectedRuntimeSha = computeUnityBridgeRuntimeSha256(unityProjectPath);
+  const expectedRuntimeSha = computeUnityBridgeRuntimeSha256();
   let parsed: StandaloneFingerprintPayload | null = null;
   let bridgeStale = false;
 
@@ -682,11 +688,11 @@ export function buildStandaloneLaunchEnv(params: {
   return env;
 }
 
-export function syncCachedStandaloneNativePlugin(
+export async function syncCachedStandaloneNativePlugin(
   outputPath: string,
   sourceNativePluginPath: string | null,
   platform: NodeJS.Platform = process.platform,
-): boolean {
+): Promise<boolean> {
   if (!sourceNativePluginPath || !fs.existsSync(sourceNativePluginPath)) {
     return false;
   }
@@ -716,8 +722,7 @@ export function syncCachedStandaloneNativePlugin(
     fs.cpSync(sourceNativePluginPath, destPath, { recursive: true, dereference: true });
     if (platform === "darwin" && process.platform === "darwin" && destPath.endsWith(".bundle")) {
       try {
-        execFileSync("codesign", ["--force", "--sign", "-", destPath], {
-          stdio: "ignore",
+        await execFileAsync("codesign", ["--force", "--sign", "-", destPath], {
           windowsHide: true,
         });
       } catch {
@@ -867,6 +872,18 @@ export class UnityLiveStreamService {
     return sess;
   }
 
+  async getLiveStatusAsync(
+    projectId: string,
+    options?: { allowCachedInspection?: boolean },
+  ): Promise<UnityLiveStatus> {
+    this.opts.projectService.requireProjectById(projectId);
+    const inspection = this.opts.unityPreviewService.inspectUnityProject(projectId);
+    if (inspection.unityProjectPath) {
+      await refreshUnityEditorLockActive(inspection.unityProjectPath);
+    }
+    return this.getLiveStatus(projectId, options);
+  }
+
   getLiveStatus(
     projectId: string,
     options?: { allowCachedInspection?: boolean },
@@ -906,7 +923,7 @@ export class UnityLiveStreamService {
           : target.executablePath;
       editorRunning = Boolean(inspection.editorRunning);
       editorLockActive = inspection.unityProjectPath
-        ? isUnityEditorProcessLockActive(inspection.unityProjectPath)
+        ? getCachedUnityEditorLockActive(inspection.unityProjectPath)
         : false;
       bridgeInstalled = Boolean(inspection.bridgeInstalled);
       standalonePlayerReady = fs.existsSync(actualExec);
@@ -1906,12 +1923,12 @@ export class UnityLiveStreamService {
   ): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (!isUnityEditorProcessLockActive(unityDir)) {
+      if (!(await isUnityEditorProcessLockActive(unityDir))) {
         return true;
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 100));
     }
-    return !isUnityEditorProcessLockActive(unityDir);
+    return !(await isUnityEditorProcessLockActive(unityDir));
   }
 
   private spawnManagedUnityEditor(params: {
@@ -2075,7 +2092,7 @@ export class UnityLiveStreamService {
 
     // Owner policy: default to Unity Editor Play mode ("editor_attach").
     const carrier: UnityLiveCarrier = input.carrier ?? "editor_attach";
-    const editorLockActivePrecheck = isUnityEditorProcessLockActive(unityDir);
+    const editorLockActivePrecheck = await isUnityEditorProcessLockActive(unityDir);
 
     // Guard packaged rebuild / missing-player build BEFORE tearing down any already-streaming session.
     // If our own managed background Editor holds the lock, release it automatically before building.
@@ -2091,7 +2108,7 @@ export class UnityLiveStreamService {
         if (existingSess?.managedEditorHandle) {
           await this.stopManagedEditor(existingSess, { sendExitPlay: true });
           const released = await this.waitForEditorLockRelease(unityDir, 3_000);
-          if (!released && isUnityEditorProcessLockActive(unityDir)) {
+          if (!released && (await isUnityEditorProcessLockActive(unityDir))) {
             throw new ServiceError(
               "Unity Editor 正在占用当前工程，无法同时执行无头打包构建；请先关闭 Unity Editor 后重试，或切换至「Unity Play 模式」实时预览。",
               409,
@@ -2185,15 +2202,17 @@ export class UnityLiveStreamService {
     sess.state = "preparing";
     this.broadcastState(sess);
 
-    // Install isolated git-excluded C# Bridge
-    const installedBridge = ensureUnityLiveBridgeInstalled(unityDir, inspection.workspacePath);
+    // Mount standalone UPM package via Packages/manifest.json (zero Assets/ pollution)
+    const installedBridge = ensureUnityLiveBridgeInstalled(unityDir, inspection.workspacePath, {
+      stageDir: path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME),
+    });
 
     const bridgePort = await this.ensureBridgeTcpServer(sess);
 
     if (carrier === "editor_attach") {
       const attachPath = path.join(storageRoot, "live-attach.json");
       sess.attachFilePath = attachPath;
-      const liveEditorRunning = isUnityEditorProcessLockActive(unityDir);
+      const liveEditorRunning = await isUnityEditorProcessLockActive(unityDir);
       sess.backgroundEditor = keepManagedEditor
         ? true
         : liveEditorRunning
@@ -2316,7 +2335,7 @@ export class UnityLiveStreamService {
 
     const playerExists = fs.existsSync(executablePath);
     if (playerExists && !input.rebuildPlayer) {
-      syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
+      await syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
     }
 
     const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
@@ -2328,7 +2347,7 @@ export class UnityLiveStreamService {
     const discoveredEditor =
       this.opts.unityPreviewService.discoverUnityEditors(configuredEditor)[0] ?? null;
 
-    const editorLockActive = isUnityEditorProcessLockActive(unityDir);
+    const editorLockActive = await isUnityEditorProcessLockActive(unityDir);
 
     // Owner policy: ALWAYS launch the cached hidden standalone player immediately for instant preview,
     // even when project files or bridge code changed (UI shows a non-blocking rebuild pill).
@@ -2366,7 +2385,7 @@ export class UnityLiveStreamService {
             process.platform === "darwin"
               ? resolveActualMacExecutable(target.outputPath, target.executablePath)
               : target.executablePath;
-          syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
+          await syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
           await this.launchStandaloneAfterReady(sess, builtExec, bridgePort);
         })
         .catch((err) => {

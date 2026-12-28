@@ -1,0 +1,25 @@
+{
+  "name": "GameStudio.LivePreview.Adapters.UGUI",
+  "rootNamespace": "GameStudio.Preview.Live",
+  "references": [
+    "GameStudio.LivePreview.Runtime",
+    "UnityEngine.UI"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [
+    "GAMESTUDIO_HAS_UGUI"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "1.0.0",
+      "define": "GAMESTUDIO_HAS_UGUI"
+    }
+  ],
+  "noEngineReferences": false
+}
