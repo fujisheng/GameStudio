@@ -86,8 +86,24 @@ export function registerOrgGovernanceRoutes(
         z.object({ paused: z.boolean(), reason: z.string().max(240).nullable().optional() }),
         req.body ?? {},
       );
-      ctx.botTurnRunner.setBotPaused(projectId, memberId, body.paused, body.reason ?? null);
-      return { ok: true, profile: ctx.memberProfileService.getBotProfile(memberId) };
+      const runtimeState = ctx.botTurnRunner.setBotPaused(
+        projectId,
+        memberId,
+        body.paused,
+        body.reason ?? null,
+      );
+      const baseProfile = ctx.memberProfileService.getBotProfile(memberId);
+      return {
+        ok: true,
+        profile: baseProfile
+          ? {
+              ...baseProfile,
+              isPaused: runtimeState.isPaused,
+              pausedReason: runtimeState.pausedReason,
+            }
+          : null,
+        runtimeState,
+      };
     },
   );
 
