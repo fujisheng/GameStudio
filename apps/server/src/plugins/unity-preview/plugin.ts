@@ -35,6 +35,7 @@ import {
   type UnityLiveSubscriberHandle,
   type UnityLiveSubscriberPreferencesPatch,
 } from "./live-stream-service.js";
+import { UnityGamePreviewProvider } from "./preview-provider.js";
 
 const UNITY_MCP_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
@@ -92,6 +93,7 @@ function assertUnityLiveControlPermission(
 
 export interface UnityPreviewServerPlugin extends StudioServerPlugin {
   liveService: UnityLiveStreamService;
+  previewProvider: UnityGamePreviewProvider;
 }
 
 /**
@@ -125,6 +127,11 @@ export function createUnityPreviewServerPlugin(deps: {
     idleTimeoutMs: deps.idleTimeoutMs,
   });
 
+  const previewProvider = new UnityGamePreviewProvider({
+    unityPreviewService: deps.unityPreviewService,
+    liveService,
+  });
+
   const activeSockets = new Set<WebSocket>();
 
   const closeActiveSockets = () => {
@@ -146,6 +153,7 @@ export function createUnityPreviewServerPlugin(deps: {
     id: UNITY_GAME_PREVIEW_PLUGIN_ID,
     manifest,
     liveService,
+    previewProvider,
 
     registerRoutes(app, host) {
       const userGuard = requireUserSession(host.appCtx);
@@ -155,7 +163,7 @@ export function createUnityPreviewServerPlugin(deps: {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
         assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
-        return liveService.getLiveStatus(projectId);
+        return await liveService.getLiveStatusAsync(projectId);
       });
 
       app.post(`${base}/start`, { preHandler: userGuard }, async (req) => {

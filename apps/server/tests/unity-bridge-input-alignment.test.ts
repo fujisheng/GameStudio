@@ -1,6 +1,27 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { UnityLiveInputEventSchema } from "@gamestudio/protocol";
-import { UNITY_LIVE_BRIDGE_RUNTIME_CS } from "../src/plugins/unity-preview/bridge-generator.js";
+
+const UPM_RUNTIME_DIR = path.resolve(
+  import.meta.dirname,
+  "../../../packages/unity-live-preview-upm/Runtime",
+);
+
+function readAllRuntimeCSharp(): string {
+  const parts: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".cs")) parts.push(fs.readFileSync(full, "utf8"));
+    }
+  };
+  walk(UPM_RUNTIME_DIR);
+  return parts.join("\n");
+}
+
+const UNITY_LIVE_BRIDGE_RUNTIME_CS = readAllRuntimeCSharp();
 
 describe("Unity Input Alignment Protocol & UPM-Ready Pluggable Input Adapters", () => {
   it("validates expanded UnityLiveInputEventSchema payloads and rejects malformed input", () => {
@@ -135,7 +156,11 @@ describe("Unity Input Alignment Protocol & UPM-Ready Pluggable Input Adapters", 
     expect(cs).toContain("class InputSystemInputAdapter");
     expect(cs).toContain("class UruiReflectionInputAdapter");
     expect(cs).toContain("class UguiEventSystemInputAdapter");
-    expect(cs).toContain("#if !GAMESTUDIO_DISABLE_UGUI");
+    expect(cs).toContain("#if GAMESTUDIO_HAS_UGUI");
+    expect(cs).toContain("public interface IPreviewUiAdapter");
+    expect(cs).toContain("public interface IPreviewRenderPipelineAdapter");
+    expect(cs).toContain("RenderPipelineManager.endCameraRendering +=");
+    expect(cs).toContain("_previousBackgroundBehavior");
 
     // Native keyboard injection guarded by EntryPointNotFoundException
     expect(cs).toContain("gs_bridge_inject_key");

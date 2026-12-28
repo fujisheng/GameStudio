@@ -4,10 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  UNITY_EDITOR_LIVE_BRIDGE_CS,
-  UNITY_LIVE_BRIDGE_RUNTIME_CS,
-  UNITY_STANDALONE_BUILDER_CS,
+  UNITY_UPM_PACKAGE_NAME,
   ensureUnityLiveBridgeInstalled,
+  rollbackUnityLivePreviewUpmPackage,
 } from "../src/plugins/unity-preview/bridge-generator.js";
 import {
   buildStandaloneLaunchEnv,
@@ -17,6 +16,30 @@ import {
 } from "../src/plugins/unity-preview/live-stream-service.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
+const UPM_ROOT = path.join(REPO_ROOT, "packages", "unity-live-preview-upm");
+
+function readCSharpRecursive(dir: string): string {
+  const parts: string[] = [];
+  const walk = (cur: string) => {
+    for (const entry of fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith(".cs")) parts.push(fs.readFileSync(full, "utf8"));
+    }
+  };
+  walk(dir);
+  return parts.join("\n");
+}
+
+const UNITY_LIVE_BRIDGE_RUNTIME_CS = readCSharpRecursive(path.join(UPM_ROOT, "Runtime"));
+const UNITY_EDITOR_LIVE_BRIDGE_CS = fs.readFileSync(
+  path.join(UPM_ROOT, "Editor", "GameStudioEditorLiveBridge.cs"),
+  "utf8",
+);
+const UNITY_STANDALONE_BUILDER_CS = fs.readFileSync(
+  path.join(UPM_ROOT, "Editor", "GameStudioStandaloneBuilder.cs"),
+  "utf8",
+);
 const BUILD_SCRIPT_PATH = path.join(REPO_ROOT, "scripts/build-unity-native-bridge.mjs");
 const TEMP_BASE =
   process.env.TMPDIR?.trim() ||
@@ -115,7 +138,10 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     const macMetaText = fs.readFileSync(destMacMeta, "utf8");
     expect(macMetaText).toContain("PluginImporter:");
     expect(macMetaText).toContain("OSX");
+    expect(macMetaText).toMatch(/Editor:\s*Editor[\s\S]*?enabled:\s*1/);
+    expect(macMetaText).toMatch(/Standalone:\s*OSXUniversal[\s\S]*?enabled:\s*0/);
     expect(macInstall1.nativePluginPath).toBe(destMacBundle);
+    expect(fs.existsSync(path.join(unityDir, "Assets", "GameStudioPreviewBridge"))).toBe(false);
 
     // Backdate mtime and verify identical SHA-256 skips copy
     const past = new Date(Date.now() - 120_000);
@@ -155,6 +181,8 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     const winMetaText = fs.readFileSync(destWinMeta, "utf8");
     expect(winMetaText).toContain("PluginImporter:");
     expect(winMetaText).toContain("Win64");
+    expect(winMetaText).toMatch(/Editor:\s*Editor[\s\S]*?enabled:\s*1/);
+    expect(winMetaText).toMatch(/Standalone:\s*Win64[\s\S]*?enabled:\s*0/);
 
     // Backdate and verify skip
     fs.utimesSync(destWinDll, past, past);
@@ -166,10 +194,15 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(fs.statSync(destWinDll).mtimeMs).toBe(winMtimeBefore);
     expect(winInstall2.nativePluginUpdated).toBe(false);
 
-    // .git/info/exclude must keep git status 100% clean
+    // .git/info/exclude protects managed .gamestudio/ stage dir; rollback restores manifest for clean git status
     const excludePath = path.join(repoRoot, ".git", "info", "exclude");
     const excludeContent = fs.readFileSync(excludePath, "utf8");
-    expect(excludeContent).toContain("UnityClient/Assets/GameStudioPreviewBridge/");
+    expect(excludeContent).toContain("UnityClient/.gamestudio/");
+    const manifestObj = JSON.parse(
+      fs.readFileSync(path.join(unityDir, "Packages", "manifest.json"), "utf8"),
+    ) as { dependencies: Record<string, string> };
+    expect(manifestObj.dependencies[UNITY_UPM_PACKAGE_NAME]).toMatch(/^file:/);
+    rollbackUnityLivePreviewUpmPackage(unityDir);
     const gitStatus = execFileSync("git", ["status", "--short"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -557,7 +590,7 @@ int main(int argc, char** argv) {
     }
   });
 
-  it("5. detects Mach-O MH_DYLIB vs MH_BUNDLE, patches LSUIElement, syncs cached native plugin, and builds silent launch env safely", () => {
+  it("5. detects Mach-O MH_DYLIB vs MH_BUNDLE, patches LSUIElement, syncs cached native plugin, and builds silent launch env safely", async () => {
     const tmp = makeTmp("gs-silent-launch-");
 
     // 5a. Synthetic Mach-O 64-bit LE MH_DYLIB (0xfeedfacf, filetype=6) vs MH_BUNDLE (filetype=8)
@@ -635,9 +668,9 @@ int main(int argc, char** argv) {
     fs.mkdirSync(path.dirname(cachedBin), { recursive: true });
     fs.writeFileSync(cachedBin, bundleHdr);
 
-    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(true);
+    expect(await syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(true);
     expect(isMachODylib(cachedBin)).toBe(true);
-    expect(syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(false);
+    expect(await syncCachedStandaloneNativePlugin(appPath, builtBundle, "darwin")).toBe(false);
 
     // 5d. buildStandaloneLaunchEnv guards DYLD_INSERT_LIBRARIES on isMachODylib
     const envDylib = buildStandaloneLaunchEnv({

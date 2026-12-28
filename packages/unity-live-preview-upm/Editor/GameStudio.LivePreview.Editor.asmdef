@@ -1,0 +1,39 @@
+{
+  "name": "GameStudio.LivePreview.Editor",
+  "rootNamespace": "GameStudio.Preview.Live",
+  "references": [
+    "GameStudio.LivePreview.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor"
+  ],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "1.0.0",
+      "define": "GAMESTUDIO_HAS_UGUI"
+    },
+    {
+      "name": "com.unity.inputsystem",
+      "expression": "1.0.0",
+      "define": "GAMESTUDIO_HAS_INPUT_SYSTEM"
+    },
+    {
+      "name": "com.unity.render-pipelines.universal",
+      "expression": "12.0.0",
+      "define": "GAMESTUDIO_HAS_URP"
+    },
+    {
+      "name": "com.unity.render-pipelines.high-definition",
+      "expression": "12.0.0",
+      "define": "GAMESTUDIO_HAS_HDRP"
+    }
+  ],
+  "noEngineReferences": false
+}
