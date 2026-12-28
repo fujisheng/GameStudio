@@ -9,7 +9,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
-import { PluginErrorBoundary } from "../../../lib/markdown-plugins";
 import { resolveMobileSheetStack } from "../../../lib/mobile-navigation";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../../lib/motion";
 import {
@@ -17,15 +16,16 @@ import {
   resolveRightDockTabIcon,
   resolveRightDockTabShortTitle,
   resolveRightDockTabTitle,
-  useRightDockPanes,
   type OpenRightDockPaneInput,
-  type RightDockOpenInMainAction,
-  type RightDockOverflowMenuItem,
-  type RightDockPaneDefinition,
   type RightDockPaneRegistry,
-  type RightDockPaneRenderContext,
   type RightDockTab,
 } from "../../../lib/right-dock";
+import {
+  RightDockPaneSlot,
+  useRightDockHostController,
+  useRightDockOpenMainListener,
+  type RightDockOpenMainRouterDeps,
+} from "../../../lib/right-dock/use-right-dock-host";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { useOptionalStudio } from "../../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
@@ -115,98 +115,6 @@ export interface MobileHyperlinkSheetProps {
   ) => void;
 }
 
-function readPayloadString(
-  payload: Record<string, unknown> | null | undefined,
-  key: string,
-): string | null {
-  const val = payload?.[key];
-  return typeof val === "string" && val.trim() ? val.trim() : null;
-}
-
-function isSafeExternalUrl(url: string | null): url is string {
-  return Boolean(url && /^https?:\/\//i.test(url));
-}
-
-function MobileHyperlinkPaneSlot({
-  tab,
-  def,
-  isActive,
-  refreshNonce,
-  openPane,
-  onUpdateTab,
-  onCloseTab,
-  closeDock,
-}: {
-  tab: RightDockTab;
-  def: RightDockPaneDefinition;
-  isActive: boolean;
-  refreshNonce: number;
-  openPane: <TNext = Record<string, unknown>>(
-    input: OpenRightDockPaneInput<TNext>,
-  ) => string;
-  onUpdateTab: (
-    tabId: string,
-    patch: {
-      title?: string;
-      payloadPatch?: Record<string, unknown>;
-    },
-  ) => void;
-  onCloseTab: (tabId: string) => void;
-  closeDock: () => void;
-}) {
-  const updateTab = useCallback(
-    (patch: {
-      title?: string;
-      payloadPatch?: Record<string, unknown>;
-    }) => onUpdateTab(tab.id, patch),
-    [onUpdateTab, tab.id],
-  );
-  const closeTab = useCallback(() => onCloseTab(tab.id), [onCloseTab, tab.id]);
-  const slotOpenPane = useCallback(
-    <TNext = Record<string, unknown>>(next: OpenRightDockPaneInput<TNext>) =>
-      openPane({
-        ...next,
-        fromRightDock: true,
-        parentTabId: next.parentTabId ?? tab.id,
-      }),
-    [openPane, tab.id],
-  );
-
-  const ctx: RightDockPaneRenderContext = useMemo(
-    () => ({
-      tab,
-      payload: (tab.payload ?? {}) as Record<string, unknown>,
-      active: isActive,
-      wide: false,
-      isMobileViewport: true,
-      openPane: slotOpenPane,
-      updateTab,
-      closeTab,
-      closeDock,
-      toggleWide: () => {},
-    }),
-    [closeDock, closeTab, isActive, slotOpenPane, tab, updateTab],
-  );
-
-  return (
-    <PluginErrorBoundary
-      key={`${tab.id}:${refreshNonce}`}
-      pluginId={`mobile-hyperlink:${tab.kind}`}
-      pluginName={resolveRightDockTabTitle(tab, def)}
-    >
-      <Suspense
-        fallback={
-          <div className="flex flex-1 items-center justify-center p-6 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-            正在加载内容…
-          </div>
-        }
-      >
-        {def.render(ctx)}
-      </Suspense>
-    </PluginErrorBoundary>
-  );
-}
-
 /**
  * Unified UI v3 移动端全屏 LIFO 超链接栈抽屉：
  * 彻底废除 work_item 双轨特判与桌面横向 Tab 条，所有 19+ Pane 统一在 100dvh 堆叠 Sheet 内渲染。
@@ -231,12 +139,6 @@ export function MobileHyperlinkSheet({
   if (!registryProp) {
     ensureBuiltinRightDockPanesRegistered();
   }
-
-  const paneDefs = useRightDockPanes(resolvedRegistry);
-  const defsByKind = useMemo(
-    () => new Map(paneDefs.map((def) => [def.kind, def])),
-    [paneDefs],
-  );
 
   const hosts = useSyncExternalStore(
     subscribeHostSnapshot,
@@ -267,8 +169,6 @@ export function MobileHyperlinkSheet({
 
   const activeTab = stack.activeTab;
   const parentTab = stack.parentTab;
-  const activeDef = activeTab ? defsByKind.get(activeTab.kind) : undefined;
-  const parentDef = parentTab ? defsByKind.get(parentTab.kind) : undefined;
 
   const presence = useAnimatedPresence(isOpen, MOTION_DURATIONS.panel);
 
@@ -416,267 +316,66 @@ export function MobileHyperlinkSheet({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [handleBack, isOpen]);
 
-  const activeRenderCtx = useMemo<RightDockPaneRenderContext | null>(() => {
-    if (!activeTab) return null;
+  const noopToggleWide = useCallback(() => {}, []);
+  const handleCloseTabIntercept = useCallback(
+    (tabId: string) => {
+      closedByOpenMainRef.current = true;
+      handleCloseTab(tabId);
+    },
+    [handleCloseTab],
+  );
+
+  const routerDeps = useMemo<RightDockOpenMainRouterDeps | null>(() => {
+    if (!studio) return null;
     return {
-      tab: activeTab,
-      payload: (activeTab.payload ?? {}) as Record<string, unknown>,
-      active: true,
-      wide: false,
-      isMobileViewport: true,
-      openPane: (next) =>
-        handleOpenPane({
-          ...next,
-          fromRightDock: true,
-          parentTabId: next.parentTabId ?? activeTab.id,
-        }),
-      updateTab: (patch) => handleUpdateTab(activeTab.id, patch),
-      closeTab: () => {
-        closedByOpenMainRef.current = true;
-        handleCloseTab(activeTab.id);
-      },
-      closeDock: handleCollapse,
-      toggleWide: () => {},
+      projects: studio.projects,
+      selectedProjectId: studio.selectedProjectId,
+      openProjectView: studio.openProjectView,
+      openTaskReport: studio.openTaskReport,
+      openCreativeReport: studio.openCreativeReport,
+      openKnowledgeDoc: studio.openKnowledgeDoc,
+      openWorkerLiveSession: studio.openWorkerLiveSession,
+      openSettings: studio.openSettings,
+      setActiveTab: studio.setActiveTab,
+      v3,
     };
-  }, [activeTab, handleCloseTab, handleCollapse, handleOpenPane, handleUpdateTab]);
+  }, [studio, v3]);
 
-  const fallbackOpenInMain = useMemo<RightDockOpenInMainAction | null>(() => {
-    if (!activeTab || !studio) return null;
-    const payload = (activeTab.payload ?? {}) as Record<string, unknown>;
-    const projectId =
-      readPayloadString(payload, "projectId") ??
-      (studio.selectedProjectId !== "all" ? studio.selectedProjectId : null) ??
-      studio.projects[0]?.id ??
-      null;
+  useRightDockOpenMainListener(
+    routerDeps ?? { projects: [], selectedProjectId: null },
+    {
+      enabled: !shouldYield && Boolean(routerDeps),
+      defaultNavigationMode: "peer",
+    },
+  );
 
-    switch (activeTab.kind) {
-      case "work_item": {
-        const itemId = readPayloadString(payload, "itemId");
-        if (!projectId) return null;
-        return {
-          label: "在主区打开工作项",
-          onClick: () => {
-            if (v3) {
-              v3.enterProjectBoard(projectId, {
-                navigationMode: "peer",
-                view: "kanban",
-                itemId: itemId ?? null,
-              });
-            } else {
-              studio.openProjectView(projectId, "board", { navigationMode: "peer" });
-            }
-          },
-        };
-      }
-      case "task_report": {
-        const taskId = readPayloadString(payload, "taskId");
-        if (!projectId) return null;
-        return {
-          label: "在任务报告打开",
-          onClick: () =>
-            studio.openTaskReport(taskId, projectId, {
-              navigationMode: "peer",
-              target: "center",
-            }),
-        };
-      }
-      case "knowledge_doc": {
-        const docPath = readPayloadString(payload, "path");
-        if (!projectId || !docPath) return null;
-        return {
-          label: "在 Wiki 中打开",
-          onClick: () =>
-            studio.openKnowledgeDoc(docPath, projectId, {
-              navigationMode: "peer",
-              target: "center",
-            }),
-        };
-      }
-      case "worker_session": {
-        const jobId = readPayloadString(payload, "jobId");
-        if (!projectId || !jobId) return null;
-        return {
-          label: "在主区全宽打开",
-          onClick: () =>
-            studio.openWorkerLiveSession(jobId, {
-              projectId,
-              target: "center",
-              navigationMode: "peer",
-            }),
-        };
-      }
-      case "file_diff": {
-        const taskId = readPayloadString(payload, "taskId");
-        if (!projectId || !taskId) return null;
-        return {
-          label: "在报告中查看 Diff",
-          onClick: () =>
-            studio.openTaskReport(taskId, projectId, {
-              navigationMode: "peer",
-              target: "center",
-            }),
-        };
-      }
-      case "dag_task": {
-        if (!projectId) return null;
-        return {
-          label: "在依赖视图打开",
-          onClick: () => {
-            if (v3) {
-              v3.enterProjectBoard(projectId, {
-                navigationMode: "peer",
-                view: "dependency",
-              });
-            } else {
-              studio.openProjectView(projectId, "board", { navigationMode: "peer" });
-            }
-          },
-        };
-      }
-      case "member_profile": {
-        const memberId = readPayloadString(payload, "memberId");
-        if (!projectId || !memberId) return null;
-        return {
-          label: "发起 1v1 私聊",
-          onClick: () => {
-            if (v3) {
-              v3.enterProjectComm(projectId, {
-                navigationMode: "peer",
-                selection: { kind: "member", memberId },
-              });
-            } else {
-              studio.openProjectView(projectId, "comm", { navigationMode: "peer" });
-            }
-          },
-        };
-      }
-      case "bot_turn_replay": {
-        if (!projectId) return null;
-        return {
-          label: "在团队成本查看",
-          onClick: () => {
-            v3?.setProjectTeamSection(projectId, "costs");
-            studio.openProjectView(projectId, "team", { navigationMode: "peer" });
-          },
-        };
-      }
-      case "org_thread": {
-        const threadId = readPayloadString(payload, "threadId");
-        if (!projectId || !threadId) return null;
-        return {
-          label: "在会话中定位线程",
-          onClick: () => {
-            if (v3) {
-              v3.enterProjectComm(projectId, {
-                navigationMode: "peer",
-                selection: { kind: "group", threadId },
-              });
-            } else {
-              studio.openProjectView(projectId, "comm", { navigationMode: "peer" });
-            }
-          },
-        };
-      }
-      case "creative_plan": {
-        const planId = readPayloadString(payload, "planId");
-        if (!projectId || !planId) return null;
-        return {
-          label: "在报告中打开方案",
-          onClick: () =>
-            studio.openCreativeReport(planId, projectId, {
-              mode: "fullpage",
-              navigationMode: "peer",
-            }),
-        };
-      }
-      case "project_overview": {
-        if (!projectId) return null;
-        return {
-          label: "进入任务看板",
-          onClick: () => {
-            if (v3) {
-              v3.enterProjectBoard(projectId, {
-                navigationMode: "peer",
-                view: "kanban",
-              });
-            } else {
-              studio.openProjectView(projectId, "overview", { navigationMode: "peer" });
-            }
-          },
-        };
-      }
-      case "game_preview": {
-        if (!projectId) return null;
-        return {
-          label: "在主区全画幅试玩",
-          onClick: () =>
-            studio.openProjectView(projectId, "preview", { navigationMode: "peer" }),
-        };
-      }
-      case "needs_you_queue":
-        return {
-          label: "打开收件箱",
-          onClick: () => studio.setActiveTab("triage", { navigationMode: "peer" }),
-        };
-      case "global_queue":
-        return {
-          label: "打开全局总览",
-          onClick: () => studio.setActiveTab("global_board", { navigationMode: "peer" }),
-        };
-      case "browser": {
-        const url = readPayloadString(payload, "url");
-        if (!isSafeExternalUrl(url)) return null;
-        return {
-          label: "在外部浏览器打开",
-          onClick: () => {
-            if (typeof window !== "undefined") {
-              window.open(url, "_blank", "noopener,noreferrer");
-            }
-          },
-        };
-      }
-      case "connectors":
-        return {
-          label: "打开连接器设置",
-          onClick: () => studio.openSettings("channels"),
-        };
-      case "capability_run":
-        return {
-          label: "打开能力库",
-          onClick: () => {
-            if (projectId) {
-              studio.openProjectView(projectId, "skills", { navigationMode: "peer" });
-            } else {
-              studio.setActiveTab("capabilities", { navigationMode: "peer" });
-            }
-          },
-        };
-      case "plugin":
-        return {
-          label: "打开插件设置",
-          onClick: () => studio.openSettings("plugins"),
-        };
-      case "trace":
-      case "image_viewer":
-      default:
-        return null;
-    }
-  }, [activeTab, studio, v3]);
+  const {
+    defsByKind,
+    activeDef,
+    resolvedOpenInMain: openInMainAction,
+    resolvedRefresh: defRefresh,
+    paneOverflowItems,
+    keepAliveTabs,
+    activeIsKeepAlive,
+    handleCloseOtherTabs,
+  } = useRightDockHostController({
+    registry: resolvedRegistry,
+    tabs: resolvedTabs,
+    activeTab,
+    wide: false,
+    isMobileViewport: true,
+    routerDeps,
+    preferFallbackOpenInMain: !registryProp && hostSource === "mobile-shell",
+    fallbackOpenInMainMode: "peer",
+    openPane: handleOpenPane,
+    updateTab: handleUpdateTab,
+    closeTab: handleCloseTab,
+    closeDock: handleCollapse,
+    toggleWide: noopToggleWide,
+    onCloseTabIntercept: handleCloseTabIntercept,
+  });
 
-  const openInMainAction =
-    !registryProp && hostSource === "mobile-shell"
-      ? (fallbackOpenInMain ??
-        (activeDef?.resolveOpenInMain && activeRenderCtx
-          ? activeDef.resolveOpenInMain(activeRenderCtx)
-          : null))
-      : activeDef?.resolveOpenInMain && activeRenderCtx
-        ? activeDef.resolveOpenInMain(activeRenderCtx)
-        : fallbackOpenInMain;
-
-  const paneOverflowItems: RightDockOverflowMenuItem[] =
-    activeDef?.resolveOverflowMenu && activeRenderCtx
-      ? activeDef.resolveOverflowMenu(activeRenderCtx)
-      : [];
+  const parentDef = parentTab ? defsByKind.get(parentTab.kind) : undefined;
 
   const handleOpenInMain = () => {
     if (!openInMainAction || !activeTab || openInMainAction.disabled) return;
@@ -694,10 +393,6 @@ export function MobileHyperlinkSheet({
   const handleRefresh = () => {
     if (!activeTab) return;
     void triggerHapticFeedback("light");
-    const defRefresh =
-      activeDef?.resolveRefresh && activeRenderCtx
-        ? activeDef.resolveRefresh(activeRenderCtx)
-        : null;
     setRefreshing(true);
     if (refreshTimerRef.current !== null) {
       window.clearTimeout(refreshTimerRef.current);
@@ -719,11 +414,7 @@ export function MobileHyperlinkSheet({
     if (!activeTab) return;
     setMoreMenuOpen(false);
     setStackMenuOpen(false);
-    for (const tab of resolvedTabs) {
-      if (tab.id !== activeTab.id) {
-        handleCloseTab(tab.id);
-      }
-    }
+    handleCloseOtherTabs();
   };
 
   const scopeInfo = resolveActiveScopeProject({
@@ -748,13 +439,6 @@ export function MobileHyperlinkSheet({
   const parentShortTitle = parentTab
     ? resolveRightDockTabShortTitle(parentTab, parentDef)
     : null;
-
-  const keepAliveTabs = resolvedTabs.filter(
-    (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
-  );
-  const activeIsKeepAlive = Boolean(
-    activeTab && defsByKind.get(activeTab.kind)?.keepAlive === true,
-  );
 
   const knowledgePayload =
     activeTab?.kind === "knowledge_doc"
@@ -1107,15 +791,20 @@ export function MobileHyperlinkSheet({
                   : "hidden"
               }
             >
-              <MobileHyperlinkPaneSlot
+              <RightDockPaneSlot
                 tab={tab}
                 def={def}
                 isActive={isCurrent && isOpen}
+                wide={false}
+                isMobileViewport={true}
                 refreshNonce={refreshNonces[tab.id] ?? 0}
+                pluginIdPrefix="mobile-hyperlink"
+                fallbackText="正在加载内容…"
                 openPane={handleOpenPane}
-                onUpdateTab={handleUpdateTab}
-                onCloseTab={handleCloseTab}
+                updateTab={handleUpdateTab}
+                closeTab={handleCloseTab}
                 closeDock={handleCollapse}
+                toggleWide={noopToggleWide}
               />
             </div>
           );
@@ -1132,15 +821,20 @@ export function MobileHyperlinkSheet({
             }
           >
             {activeDef ? (
-              <MobileHyperlinkPaneSlot
+              <RightDockPaneSlot
                 tab={activeTab}
                 def={activeDef}
                 isActive={true}
+                wide={false}
+                isMobileViewport={true}
                 refreshNonce={refreshNonces[activeTab.id] ?? 0}
+                pluginIdPrefix="mobile-hyperlink"
+                fallbackText="正在加载内容…"
                 openPane={handleOpenPane}
-                onUpdateTab={handleUpdateTab}
-                onCloseTab={handleCloseTab}
+                updateTab={handleUpdateTab}
+                closeTab={handleCloseTab}
                 closeDock={handleCollapse}
+                toggleWide={noopToggleWide}
               />
             ) : knowledgePayload?.path ? (
               <div

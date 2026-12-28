@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { User } from "@gamestudio/protocol";
-import { ApiError, api } from "../../lib/api";
+import { useCurrentUserAvatarActions } from "../../lib/v3/use-current-user-avatar-actions";
 import { Button } from "../ui/Button";
 
 export interface AccountProfileFormProps {
@@ -45,17 +45,20 @@ export function AccountProfileForm({
   const [username, setUsername] = useState(() => user.username);
   const [displayName, setDisplayName] = useState(() => user.displayName);
   const [roleTitle, setRoleTitle] = useState(() => user.roleTitle ?? "");
-  const [saving, setSaving] = useState(false);
-  const [inlineMsg, setInlineMsg] = useState<string | null>(null);
-  const [inlineErr, setInlineErr] = useState<string | null>(null);
+  const {
+    savingProfile: saving,
+    notice: inlineMsg,
+    error: inlineErr,
+    clearFeedback,
+    updateProfile,
+  } = useCurrentUserAvatarActions({ onUserUpdated, onNotice, onError });
 
   useEffect(() => {
     setUsername(user.username);
     setDisplayName(user.displayName);
     setRoleTitle(user.roleTitle ?? "");
-    setInlineMsg(null);
-    setInlineErr(null);
-  }, [user.id, user.username, user.displayName, user.roleTitle]);
+    clearFeedback();
+  }, [clearFeedback, user.id, user.username, user.displayName, user.roleTitle]);
 
   const inputCls = compact
     ? "h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
@@ -63,43 +66,12 @@ export function AccountProfileForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const nextName = displayName.trim();
-    if (!nextName) {
-      const msg = "显示名称不能为空";
-      setInlineMsg(null);
-      setInlineErr(msg);
-      onError?.(msg);
-      return;
-    }
-    const nextUsername = username.trim();
-    if (showUsername && !nextUsername) {
-      const msg = "登录用户名不能为空";
-      setInlineMsg(null);
-      setInlineErr(msg);
-      onError?.(msg);
-      return;
-    }
-
-    setSaving(true);
-    setInlineErr(null);
-    setInlineMsg(null);
-    try {
-      const res = await api.updateMe({
-        ...(showUsername ? { username: nextUsername } : {}),
-        displayName: nextName,
-        roleTitle: roleTitle.trim() || null,
-      });
-      onUserUpdated(res.user);
-      const okMsg = "个人资料已更新";
-      setInlineMsg(okMsg);
-      onNotice?.(okMsg);
-    } catch (err) {
-      const errMsg = err instanceof ApiError ? err.message : "保存个人资料失败";
-      setInlineErr(errMsg);
-      onError?.(errMsg);
-    } finally {
-      setSaving(false);
-    }
+    await updateProfile({
+      username,
+      displayName,
+      roleTitle,
+      showUsername,
+    });
   };
 
   return (

@@ -1,4 +1,6 @@
+import { createElement, lazy, type ComponentType, type ReactNode } from "react";
 import type { StudioIconName } from "../components/icons";
+import type { AutoSaveState } from "./settings-autosave";
 
 /**
  * 设置中心信息架构（R7）：3 组 12 分类（偏好 / AI 与团队 / 扩展与系统）。
@@ -39,12 +41,37 @@ export const LEGACY_SETTINGS_SECTION_ALIASES: Readonly<
   external_channels: "channels",
 });
 
+export interface SettingsSectionAutoSaveBridge {
+  status: AutoSaveState["status"];
+  error: string | null;
+  retry?: () => void;
+}
+
+export interface SettingsSectionHeaderActions {
+  desktop: ReactNode;
+  mobile?: ReactNode;
+}
+
+export interface SettingsSectionComponentProps {
+  highlightedAnchor: string | null;
+  onNotice: (msg: string | null) => void;
+  onError: (msg: string | null) => void;
+  onNavigateSection: (section: SettingsSection, anchorId?: string | null) => void;
+  onAutoSaveChange?: (state: SettingsSectionAutoSaveBridge) => void;
+  onHeaderActionsChange?: (actions: SettingsSectionHeaderActions | null) => void;
+}
+
+export type SettingsSectionLoader = () => Promise<{
+  default: ComponentType<SettingsSectionComponentProps>;
+}>;
+
 export interface SettingsSectionMeta {
   id: SettingsSection;
   groupId: SettingsGroupId;
   label: string;
   icon: StudioIconName;
   description: string;
+  loadComponent: SettingsSectionLoader;
 }
 
 export interface SettingsGroupMeta {
@@ -69,6 +96,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "通用",
     icon: "sliders",
     description: "语言、交互、通知与启动行为",
+    loadComponent: () =>
+      import("../components/settings/sections/GeneralSettingsSection").then(
+        (m) => ({ default: m.GeneralSettingsSection }),
+      ),
   },
   {
     id: "appearance",
@@ -76,6 +107,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "外观与字体",
     icon: "palette",
     description: "主题、调色板、字体与排版",
+    loadComponent: () =>
+      import("../components/settings/sections/AppearanceSettingsSection").then(
+        (m) => ({ default: m.AppearanceSettingsSection }),
+      ),
   },
   {
     id: "account",
@@ -83,6 +118,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "账户与安全",
     icon: "user-cog",
     description: "个人资料、头像、登录口令与会话控制",
+    loadComponent: () =>
+      import("../components/settings/sections/AccountSettingsSection").then(
+        (m) => ({ default: m.AccountSettingsSection }),
+      ),
   },
   {
     id: "models",
@@ -90,6 +129,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "CLI 与模型",
     icon: "bot",
     description: "先选你要使用的模型，再在能力矩阵中配置各能力承担难度与偏好顺位（未选模型全站隐藏）",
+    loadComponent: () =>
+      import("../components/settings/sections/ModelsSettingsSection").then(
+        (m) => ({ default: m.ModelsSettingsSection }),
+      ),
   },
   {
     id: "dispatch",
@@ -97,6 +140,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "调度与执行",
     icon: "git-branch",
     description: "总控如何拆解、并发、合入与自进化",
+    loadComponent: () =>
+      import("../components/settings/sections/DispatchSettingsSection").then(
+        (m) => ({ default: m.DispatchSettingsSection }),
+      ),
   },
   {
     id: "quotas",
@@ -104,6 +151,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "额度与预算",
     icon: "activity",
     description: "订阅额度、冷却池、每日预算与回退容灾",
+    loadComponent: () =>
+      import("../components/settings/sections/QuotasSettingsSection").then(
+        (m) => ({ default: m.QuotasSettingsSection }),
+      ),
   },
   {
     id: "templates",
@@ -111,6 +162,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "角色模板与协作",
     icon: "users",
     description: "角色模板库、新建项目默认团队、人设记忆与协作护栏",
+    loadComponent: () =>
+      import("../components/settings/sections/TemplatesSettingsSection").then(
+        (m) => ({ default: m.TemplatesSettingsSection }),
+      ),
   },
   {
     id: "studio_members",
@@ -118,6 +173,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "工作室成员",
     icon: "network",
     description: "跨项目成员、角色与权限",
+    loadComponent: () =>
+      import("../components/settings/sections/StudioMembersSettingsSection").then(
+        (m) => ({ default: m.StudioMembersSettingsSection }),
+      ),
   },
   {
     id: "plugins",
@@ -125,6 +184,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "插件与扩展",
     icon: "blocks",
     description: "工具、游戏预览与内容渲染插件统一管理",
+    loadComponent: () =>
+      import("../components/settings/sections/PluginsSettingsSection").then(
+        (m) => ({ default: m.PluginsSettingsSection }),
+      ),
   },
   {
     id: "channels",
@@ -132,6 +195,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "外部渠道与桥接",
     icon: "link",
     description: "把日报与拍板推送到外部 / 调度 Orca Worker",
+    loadComponent: () =>
+      import("../components/settings/sections/ChannelsSettingsSection").then(
+        (m) => ({ default: m.ChannelsSettingsSection }),
+      ),
   },
   {
     id: "network",
@@ -139,6 +206,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "网络与中转",
     icon: "smartphone",
     description: "局域网直连、外网中转与设备配对",
+    loadComponent: () =>
+      import("../components/settings/sections/NetworkSettingsSection").then(
+        (m) => ({ default: m.NetworkSettingsSection }),
+      ),
   },
   {
     id: "updates",
@@ -146,6 +217,10 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionMeta> = [
     label: "更新与维护",
     icon: "download",
     description: "版本、更新通道、镜像源与回滚维护",
+    loadComponent: () =>
+      import("../components/settings/sections/UpdatesSettingsSection").then(
+        (m) => ({ default: m.UpdatesSettingsSection }),
+      ),
   },
 ];
 
@@ -655,4 +730,64 @@ export function resolveSettingsSectionForAnchor(
   if (legacySection) return legacySection;
   const entry = SETTINGS_SEARCH_INDEX.find((item) => item.anchorId === anchorId);
   return entry ? entry.sectionId : null;
+}
+
+interface PreloadableSettingsSectionEntry {
+  Component: ComponentType<SettingsSectionComponentProps>;
+  preload: () => Promise<void>;
+}
+
+function createPreloadableSettingsSection(
+  loader: SettingsSectionLoader,
+): PreloadableSettingsSectionEntry {
+  let Resolved: ComponentType<SettingsSectionComponentProps> | null = null;
+  let pending: Promise<{ default: ComponentType<SettingsSectionComponentProps> }> | null = null;
+  const load = () => {
+    if (!pending) {
+      pending = loader()
+        .then((mod) => {
+          Resolved = mod.default;
+          return mod;
+        })
+        .catch((err) => {
+          pending = null;
+          throw err;
+        });
+    }
+    return pending;
+  };
+  const LazyInner = lazy(load);
+  const Component: ComponentType<SettingsSectionComponentProps> = (props) =>
+    Resolved ? createElement(Resolved, props) : createElement(LazyInner, props);
+  return {
+    Component,
+    preload: () => load().then(() => undefined),
+  };
+}
+
+const SETTINGS_SECTION_COMPONENT_ENTRIES = Object.fromEntries(
+  SETTINGS_SECTIONS.map((meta) => [
+    meta.id,
+    createPreloadableSettingsSection(meta.loadComponent),
+  ]),
+) as Record<SettingsSection, PreloadableSettingsSectionEntry>;
+
+export function getSettingsSectionComponent(
+  sectionId: SettingsSection,
+): ComponentType<SettingsSectionComponentProps> {
+  return SETTINGS_SECTION_COMPONENT_ENTRIES[sectionId].Component;
+}
+
+export function preloadSettingsSection(sectionId: SettingsSection): Promise<void> {
+  return SETTINGS_SECTION_COMPONENT_ENTRIES[sectionId].preload();
+}
+
+export async function preloadAllSettingsSections(): Promise<void> {
+  await Promise.allSettled(
+    SETTINGS_SECTIONS.map((meta) => preloadSettingsSection(meta.id)),
+  );
+}
+
+if (typeof import.meta !== "undefined" && import.meta.env?.MODE === "test") {
+  void preloadAllSettingsSections();
 }

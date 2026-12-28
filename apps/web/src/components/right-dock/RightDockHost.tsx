@@ -1,7 +1,6 @@
 import {
   Suspense,
   lazy,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,7 +8,6 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { PluginErrorBoundary } from "../../lib/markdown-plugins";
 import { formatRightDockShortcut } from "../../lib/platform-shortcuts";
 import { triggerHapticFeedback, isWindowsElectronRuntime } from "../../lib/runtime";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
@@ -18,12 +16,14 @@ import {
   resolveRightDockTabIcon,
   resolveRightDockTabShortTitle,
   resolveRightDockTabTitle,
-  useRightDockPanes,
-  type OpenRightDockPaneInput,
-  type RightDockPaneDefinition,
-  type RightDockPaneRenderContext,
   type RightDockTab,
 } from "../../lib/right-dock";
+import {
+  RightDockPaneSlot,
+  useRightDockHostController,
+  useRightDockOpenMainListener,
+  type RightDockOpenMainRouterDeps,
+} from "../../lib/right-dock/use-right-dock-host";
 import {
   clampRightPanelWidth,
   DEFAULT_RIGHT_PANEL_WIDTH,
@@ -36,17 +36,15 @@ import {
   useStudioToolPlugins,
 } from "../../lib/plugins";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
-import { StudioIcon } from "../icons";
 import { IconActionButton } from "../ui/IconActionButton";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
+import { StudioIcon } from "../icons";
 import { resolveActiveScopeProject } from "./GamePreviewRightDockPane";
 import { MobileHyperlinkSheet } from "../v3/mobile/MobileHyperlinkSheet";
 import {
-  RIGHT_DOCK_OPEN_MAIN_EVENT,
   RightDockShellBridgeProvider,
   useRightDockShellRegistry,
-  type RightDockOpenMainEventDetail,
 } from "./RightDockShellBridge";
 import { RightDockToolRail } from "./RightDockToolRail";
 
@@ -55,101 +53,6 @@ const LazyRightDockEmptyState = lazy(() =>
     default: m.RightDockEmptyState,
   })),
 );
-
-function RightDockPaneSlot({
-  tab,
-  def,
-  isActive,
-  wide,
-  isMobileViewport,
-  openRightDockPane,
-  updateRightDockTab,
-  closeRightDockTab,
-  closeRightDock,
-  toggleRightDockWide,
-}: {
-  tab: RightDockTab;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  def: RightDockPaneDefinition<any>;
-  isActive: boolean;
-  wide: boolean;
-  isMobileViewport: boolean;
-  openRightDockPane: <TNext = Record<string, unknown>>(
-    input: OpenRightDockPaneInput<TNext>,
-  ) => string;
-  updateRightDockTab: (
-    tabId: string,
-    patch: { title?: string; payloadPatch?: Record<string, unknown> },
-  ) => void;
-  closeRightDockTab: (tabId: string) => void;
-  closeRightDock: () => void;
-  toggleRightDockWide: () => void;
-}) {
-  const updateTab = useCallback(
-    (patch: { title?: string; payloadPatch?: Record<string, unknown> }) => {
-      updateRightDockTab(tab.id, patch);
-    },
-    [tab.id, updateRightDockTab],
-  );
-  const closeTab = useCallback(() => {
-    closeRightDockTab(tab.id);
-  }, [tab.id, closeRightDockTab]);
-
-  const wrappedOpenPane = useCallback(
-    <TNext = Record<string, unknown>>(
-      input: OpenRightDockPaneInput<TNext>,
-    ) =>
-      openRightDockPane({
-        ...input,
-        fromRightDock: input.fromRightDock ?? true,
-        parentTabId: input.parentTabId ?? tab.id,
-      }),
-    [openRightDockPane, tab.id],
-  );
-
-  const ctx = useMemo<RightDockPaneRenderContext<Record<string, unknown>>>(
-    () => ({
-      tab,
-      payload: tab.payload,
-      active: isActive,
-      wide,
-      isMobileViewport,
-      openPane: wrappedOpenPane,
-      updateTab,
-      closeTab,
-      closeDock: closeRightDock,
-      toggleWide: toggleRightDockWide,
-    }),
-    [
-      tab,
-      isActive,
-      wide,
-      isMobileViewport,
-      wrappedOpenPane,
-      updateTab,
-      closeTab,
-      closeRightDock,
-      toggleRightDockWide,
-    ],
-  );
-
-  return (
-    <PluginErrorBoundary
-      pluginId={`right-dock:${def.kind}`}
-      pluginName={def.defaultTitle}
-    >
-      <Suspense
-        fallback={
-          <div className="flex-1 min-h-0 p-4 text-xs gs-text-muted" aria-busy="true">
-            正在加载 {def.defaultTitle}…
-          </div>
-        }
-      >
-        {def.render(ctx)}
-      </Suspense>
-    </PluginErrorBoundary>
-  );
-}
 
 /**
  * Browser-like multi-tab adaptive right dock host.
@@ -207,7 +110,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     openSettings,
     setActiveTab,
   } = useStudio();
-  const registeredPanes = useRightDockPanes(defaultRightDockPaneRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
   const resolvedOpen = rightDockOpen ?? executionDrawerOpen ?? false;
@@ -270,147 +172,37 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
   );
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handleOpenMain = (ev: Event) => {
-      const detail = (ev as CustomEvent<RightDockOpenMainEventDetail>).detail;
-      if (!detail) return;
-      const pid =
-        detail.projectId?.trim() ||
-        (selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : projects[0]?.id) ||
-        null;
-      switch (detail.target) {
-        case "board":
-          if (detail.planId && openCreativeReport) {
-            openCreativeReport(detail.planId, pid ?? undefined, {
-              mode: "fullpage",
-              navigationMode: "drill",
-            });
-            break;
-          }
-          if (pid && v3?.enterProjectBoard) {
-            v3.enterProjectBoard(pid, {
-              view: detail.boardView ?? "kanban",
-              itemId: detail.itemId ?? null,
-              navigationMode: "drill",
-            });
-          } else if (pid) {
-            openProjectView?.(pid, "board", { navigationMode: "drill" });
-          }
-          if (pid && (detail.itemId || detail.taskId) && typeof window !== "undefined") {
-            window.dispatchEvent(
-              new CustomEvent("gs:board-highlight-work-item", {
-                detail: { projectId: pid, itemId: detail.itemId || detail.taskId },
-              }),
-            );
-          }
-          break;
-        case "reports":
-          openTaskReport?.(detail.taskId ?? null, pid ?? undefined, {
-            navigationMode: "drill",
-            target: "center",
-          });
-          break;
-        case "knowledge":
-          if (detail.path) {
-            openKnowledgeDoc?.(detail.path, pid ?? undefined, {
-              navigationMode: "drill",
-              target: "center",
-            });
-          }
-          break;
-        case "worker_session":
-          if (detail.jobId) {
-            openWorkerLiveSession?.(detail.jobId, {
-              projectId: pid ?? undefined,
-              target: "center",
-            });
-          }
-          break;
-        case "comm_member":
-          if (pid && v3?.enterProjectComm) {
-            v3.enterProjectComm(pid, {
-              navigationMode: "drill",
-              selection: detail.memberId
-                ? { kind: "member", memberId: detail.memberId }
-                : { kind: "supervisor" },
-            });
-          } else if (pid) {
-            openProjectView?.(pid, "comm", { navigationMode: "drill" });
-          }
-          break;
-        case "comm_thread":
-          if (pid && v3?.enterProjectComm) {
-            v3.enterProjectComm(pid, {
-              navigationMode: "drill",
-              selection: detail.threadId
-                ? { kind: "group", threadId: detail.threadId }
-                : { kind: "supervisor" },
-            });
-          } else if (pid) {
-            openProjectView?.(pid, "comm", { navigationMode: "drill" });
-          }
-          break;
-        case "team":
-          if (pid) {
-            if (detail.teamSection && v3?.setProjectTeamSection) {
-              v3.setProjectTeamSection(pid, detail.teamSection as never);
-            }
-            openProjectView?.(pid, "team", { navigationMode: "drill" });
-          }
-          break;
-        case "preview":
-          if (pid) {
-            openProjectView?.(pid, "preview", { navigationMode: "peer" });
-          }
-          break;
-        case "skills":
-          if (pid) {
-            openProjectView?.(pid, "skills", { navigationMode: "peer" });
-          } else {
-            setActiveTab?.("capabilities", { navigationMode: "drill" });
-          }
-          break;
-        case "settings":
-          openSettings?.((detail.settingsSection as never) ?? "general", detail.settingsAnchor ?? null);
-          break;
-        case "triage":
-          setActiveTab?.("triage", { navigationMode: "peer" });
-          break;
-        case "global_board":
-          setActiveTab?.("global_board", { navigationMode: "peer" });
-          break;
-        case "studio":
-          if (detail.planId && openCreativeReport) {
-            openCreativeReport(detail.planId, pid ?? undefined, {
-              mode: "fullpage",
-              navigationMode: "drill",
-            });
-          } else {
-            setActiveTab?.("studio", { navigationMode: "drill" });
-          }
-          break;
-        case "external_url":
-          if (detail.url) {
-            window.open(detail.url, "_blank", "noopener,noreferrer");
-          }
-          break;
-      }
-    };
-    window.addEventListener(RIGHT_DOCK_OPEN_MAIN_EVENT, handleOpenMain);
-    return () => window.removeEventListener(RIGHT_DOCK_OPEN_MAIN_EVENT, handleOpenMain);
-  }, [
-    openKnowledgeDoc,
-    openCreativeReport,
-    openProjectView,
-    openSettings,
-    openTaskReport,
-    openWorkerLiveSession,
-    projects,
-    selectedProjectId,
-    setActiveTab,
-    v3,
-  ]);
+  const routerDeps = useMemo<RightDockOpenMainRouterDeps>(
+    () => ({
+      projects,
+      selectedProjectId,
+      openProjectView,
+      openTaskReport,
+      openCreativeReport,
+      openKnowledgeDoc,
+      openWorkerLiveSession,
+      openSettings,
+      setActiveTab,
+      v3,
+    }),
+    [
+      openCreativeReport,
+      openKnowledgeDoc,
+      openProjectView,
+      openSettings,
+      openTaskReport,
+      openWorkerLiveSession,
+      projects,
+      selectedProjectId,
+      setActiveTab,
+      v3,
+    ],
+  );
+
+  useRightDockOpenMainListener(routerDeps, {
+    enabled: !isMobileViewport,
+    defaultNavigationMode: "drill",
+  });
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -458,17 +250,33 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     MOTION_DURATIONS.panel,
   );
 
-  const defsByKind = useMemo(() => {
-    const map = new Map<string, (typeof registeredPanes)[number]>();
-    for (const def of registeredPanes) {
-      map.set(def.kind, def);
-    }
-    return map;
-  }, [registeredPanes]);
-
   const effectiveTab: RightDockTab | null =
     activeRightDockTab ?? resolvedTabs[resolvedTabs.length - 1] ?? null;
-  const activeDef = effectiveTab ? defsByKind.get(effectiveTab.kind) : undefined;
+  const {
+    defsByKind,
+    activeDef,
+    resolvedOpenInMain,
+    resolvedRefresh,
+    isRefreshing,
+    paneOverflowItems,
+    keepAliveTabs,
+    activeIsKeepAlive,
+    handleCloseOtherTabs: closeOtherTabsFromController,
+  } = useRightDockHostController({
+    registry: defaultRightDockPaneRegistry,
+    tabs: resolvedTabs,
+    activeTab: effectiveTab,
+    wide: rightDockWide,
+    isMobileViewport,
+    shellRegistry,
+    routerDeps,
+    fallbackOpenInMainMode: "drill",
+    openPane: handleOpenPane,
+    updateTab: handleUpdateTab,
+    closeTab: handleCloseTab,
+    closeDock: handleCloseDock,
+    toggleWide: handleToggleWide,
+  });
 
   const minRightWidth = isWindowsElectron
     ? MIN_COL4_WIN_FRAMELESS_WIDTH
@@ -511,29 +319,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     rightDockWide,
     inShellCard,
   ]);
-
-  const buildRenderContext = (
-    tab: RightDockTab,
-    isActive: boolean,
-  ): RightDockPaneRenderContext<Record<string, unknown>> => ({
-    tab,
-    payload: tab.payload,
-    active: isActive,
-    wide: rightDockWide,
-    isMobileViewport,
-    openPane: <TNext = Record<string, unknown>>(
-      input: OpenRightDockPaneInput<TNext>,
-    ) =>
-      handleOpenPane({
-        ...input,
-        fromRightDock: input.fromRightDock ?? true,
-        parentTabId: input.parentTabId ?? tab.id,
-      }),
-    updateTab: (patch) => handleUpdateTab(tab.id, patch),
-    closeTab: () => handleCloseTab(tab.id),
-    closeDock: handleCloseDock,
-    toggleWide: () => handleToggleWide(),
-  });
 
   const hasWinCaptionInset =
     isWindowsElectron ||
@@ -591,13 +376,7 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
   }, [activeRightDockTabId, effectiveTab?.id, maxVisibleTabs, resolvedTabs]);
 
   const handleCloseOtherTabs = () => {
-    const keepId = effectiveTab?.id;
-    if (!keepId) return;
-    for (const tab of resolvedTabs) {
-      if (tab.id !== keepId) {
-        handleCloseTab(tab.id);
-      }
-    }
+    closeOtherTabsFromController();
     setOverflowMenuOpen(false);
   };
 
@@ -648,29 +427,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
     return "project";
   })();
 
-  const activeCtx = effectiveTab
-    ? buildRenderContext(effectiveTab, true)
-    : null;
-  const activeShellReg = effectiveTab ? shellRegistry[effectiveTab.id] : undefined;
-  const resolvedOpenInMain =
-    activeShellReg?.openInMain !== undefined
-      ? activeShellReg.openInMain
-      : activeDef?.resolveOpenInMain && activeCtx
-        ? activeDef.resolveOpenInMain(activeCtx)
-        : null;
-  const resolvedRefresh =
-    activeShellReg?.onRefresh !== undefined
-      ? activeShellReg.onRefresh
-      : activeDef?.resolveRefresh && activeCtx
-        ? activeDef.resolveRefresh(activeCtx)
-        : null;
-  const isRefreshing = Boolean(activeShellReg?.refreshing);
-  const paneOverflowItems =
-    activeShellReg?.overflowItems && activeShellReg.overflowItems.length > 0
-      ? activeShellReg.overflowItems
-      : activeDef?.resolveOverflowMenu && activeCtx
-        ? activeDef.resolveOverflowMenu(activeCtx)
-        : [];
   const moreMenuItems: MenuItem[] = [
     ...paneOverflowItems.map((item) => ({
       id: `pane-${item.id}`,
@@ -752,13 +508,6 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
         ),
       ]
     : moreMenuItems;
-
-  const keepAliveTabs = resolvedTabs.filter(
-    (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
-  );
-  const activeIsKeepAlive =
-    Boolean(effectiveTab) &&
-    defsByKind.get(effectiveTab!.kind)?.keepAlive === true;
 
   return (
     <>
@@ -1183,11 +932,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     isActive={isActive && resolvedOpen}
                     wide={rightDockWide}
                     isMobileViewport={isMobileViewport}
-                    openRightDockPane={handleOpenPane}
-                    updateRightDockTab={handleUpdateTab}
-                    closeRightDockTab={handleCloseTab}
-                    closeRightDock={handleCloseDock}
-                    toggleRightDockWide={handleToggleWide}
+                    openPane={handleOpenPane}
+                    updateTab={handleUpdateTab}
+                    closeTab={handleCloseTab}
+                    closeDock={handleCloseDock}
+                    toggleWide={handleToggleWide}
                   />
                 </div>
               );
@@ -1207,11 +956,11 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
                     isActive={resolvedOpen}
                     wide={rightDockWide}
                     isMobileViewport={isMobileViewport}
-                    openRightDockPane={handleOpenPane}
-                    updateRightDockTab={handleUpdateTab}
-                    closeRightDockTab={handleCloseTab}
-                    closeRightDock={handleCloseDock}
-                    toggleRightDockWide={handleToggleWide}
+                    openPane={handleOpenPane}
+                    updateTab={handleUpdateTab}
+                    closeTab={handleCloseTab}
+                    closeDock={handleCloseDock}
+                    toggleWide={handleToggleWide}
                   />
                 ) : (
                   <div className="flex flex-1 items-center justify-center p-6 text-center text-xs gs-text-muted">

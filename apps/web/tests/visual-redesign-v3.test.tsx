@@ -163,10 +163,13 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
     expect(appShellSrc).toContain("--gs-v5-col2-w");
     expect(appShellSrc).toContain('data-testid="account-menu-trigger"');
 
-    const settingsSrc = fs.readFileSync(
-      path.join(COMPONENTS_DIR, "StudioSettingsView.tsx"),
-      "utf8",
-    );
+    const settingsSrc = [
+      fs.readFileSync(path.join(COMPONENTS_DIR, "StudioSettingsView.tsx"), "utf8"),
+      fs.readFileSync(
+        path.join(COMPONENTS_DIR, "settings/sections/GeneralSettingsSection.tsx"),
+        "utf8",
+      ),
+    ].join("\n");
     expect(settingsSrc).toContain("gs-switch-track");
     expect(settingsSrc).toContain("gs-switch-thumb");
   });

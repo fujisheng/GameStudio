@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { Project } from "@gamestudio/protocol";
 import type { DispatchProjectOverviewItem } from "../../../lib/api";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
@@ -6,41 +6,21 @@ import { MOTION_DURATIONS, useAnimatedPresence } from "../../../lib/motion";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { shouldAutoFocusSearchInput } from "../../../lib/select-controls";
 import type { ProjectDagState } from "../../../lib/store";
-import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  formatProjectStatusLabel,
+  getMobileProjectBadgeTone,
+  getProjectEngineLabel,
+  getProjectInitial,
+} from "../../../lib/v3/project-presentation";
+import { useProjectSwitcher } from "../../../lib/v3/use-project-switcher";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
-import {
-  setCreatorStudioOpen,
-  useCreatorStudioOpen,
-} from "../shell/ProjectSwitcherPopover";
 import "../../../styles/mobile-v2.css";
 
-const ENGINE_LABELS: Record<string, string> = {
-  unity: "Unity",
-  godot: "Godot",
-  unreal: "Unreal",
-  web: "Web",
-  custom: "工具",
+export {
+  getMobileProjectBadgeTone,
+  getProjectInitial as getMobileProjectInitial,
 };
-
-const BADGE_TONE_CLASSES = [
-  "gs-mob-badge-brand",
-  "gs-mob-badge-cat",
-  "gs-mob-badge-ok",
-  "gs-mob-badge-warn",
-] as const;
-
-export function getMobileProjectBadgeTone(projectId: string): string {
-  let hash = 0;
-  for (let i = 0; i < projectId.length; i += 1) {
-    hash = (hash * 31 + projectId.charCodeAt(i)) | 0;
-  }
-  return BADGE_TONE_CLASSES[Math.abs(hash) % BADGE_TONE_CLASSES.length]!;
-}
-
-export function getMobileProjectInitial(project: Pick<Project, "name" | "slug">): string {
-  return (project.name.trim()[0] || project.slug[0] || "P").toUpperCase();
-}
 
 export interface MobileProjectSwitcherSheetProps {
   open: boolean;
@@ -82,11 +62,38 @@ export function MobileProjectSwitcherSheet({
   onOpenCreatorStudio,
   onCreateProject,
 }: MobileProjectSwitcherSheetProps) {
-  const v3 = useOptionalWorkspaceV3();
-  const creatorStudioOpen = useCreatorStudioOpen();
-  const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
+  const {
+    v3,
+    creatorStudioOpen,
+    query: searchQuery,
+    setQuery: setSearchQuery,
+    effectiveAllScope,
+    filteredProjects,
+    showAllProjectsRow,
+    handleSelectAllProjects,
+    handleSelectProject,
+    handleOpenCreatorStudio,
+    handleCreateProject,
+    handleSearchEnter,
+  } = useProjectSwitcher({
+    open,
+    projects,
+    pinnedProjectIds,
+    isAllProjectsScope,
+    preferV3SingleProjectSelect: true,
+    closeBeforeOpenCreatorStudio: true,
+    closeBeforeCreateProject: true,
+    onSelectAllProjectsScope,
+    onSelectProject,
+    onOpenAllProjects,
+    onOpenCreatorStudio,
+    onCreateProject,
+    onClose,
+    onAfterSelectFeedback: (kind) => {
+      void triggerHapticFeedback(kind);
+    },
+  });
   const presence = useAnimatedPresence(open, MOTION_DURATIONS.panel);
-  const [searchQuery, setSearchQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -94,7 +101,6 @@ export function MobileProjectSwitcherSheet({
 
   useEffect(() => {
     if (!open) {
-      setSearchQuery("");
       return;
     }
     let focusTimer: number | null = null;
@@ -116,43 +122,6 @@ export function MobileProjectSwitcherSheet({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, [onClose, open]);
-
-  const effectivePinnedIds = pinnedProjectIds ?? v3?.pinnedProjectIds ?? [];
-
-  const filteredProjects = useMemo(() => {
-    const pinnedSet = new Set(effectivePinnedIds);
-    const sorted = [...projects].sort((a, b) => {
-      const pa = pinnedSet.has(a.id) ? 0 : 1;
-      const pb = pinnedSet.has(b.id) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return b.priority - a.priority;
-    });
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return sorted;
-    return sorted.filter((proj) => {
-      const haystack = `${proj.name} ${proj.slug} ${proj.description ?? ""} ${proj.engineType}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [effectivePinnedIds, projects, searchQuery]);
-
-  const showAllProjectsRow = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return "全部项目 all projects".includes(q);
-  }, [searchQuery]);
-
-  const handleSelectAllProjects = () => {
-    void triggerHapticFeedback("selection");
-    setCreatorStudioOpen(false);
-    if (onSelectAllProjectsScope) {
-      onSelectAllProjectsScope();
-    } else if (v3?.selectAllProjectsScope) {
-      v3.selectAllProjectsScope();
-    } else {
-      onOpenAllProjects();
-    }
-    onClose();
-  };
 
   if (!presence.mounted) {
     return null;
@@ -227,21 +196,8 @@ export function MobileProjectSwitcherSheet({
             value={searchQuery}
             onChange={(ev) => setSearchQuery(ev.target.value)}
             onKeyDown={(ev) => {
-              if (ev.key === "Enter") {
-                if (filteredProjects.length > 0) {
-                  ev.preventDefault();
-                  void triggerHapticFeedback("selection");
-                  setCreatorStudioOpen(false);
-                  if (v3?.selectSingleProjectScope) {
-                    v3.selectSingleProjectScope(filteredProjects[0]!.id);
-                  } else {
-                    onSelectProject(filteredProjects[0]!.id);
-                  }
-                  onClose();
-                } else if (showAllProjectsRow) {
-                  ev.preventDefault();
-                  handleSelectAllProjects();
-                }
+              if (ev.key === "Enter" && handleSearchEnter()) {
+                ev.preventDefault();
               }
             }}
           />
@@ -324,12 +280,8 @@ export function MobileProjectSwitcherSheet({
                 attn?.needsYouCount ?? 0,
               );
               const isRunning = runningCount > 0;
-              const engineLabel = ENGINE_LABELS[proj.engineType] ?? proj.engineType;
-              const statusText = isRunning
-                ? `${runningCount} 运行中`
-                : proj.status === "paused"
-                  ? "已暂停"
-                  : "空闲";
+              const engineLabel = getProjectEngineLabel(proj.engineType);
+              const statusText = formatProjectStatusLabel(runningCount, proj.status);
 
               return (
                 <button
@@ -339,16 +291,7 @@ export function MobileProjectSwitcherSheet({
                   data-project-slug={proj.slug}
                   data-active={isSelected ? "true" : "false"}
                   data-status-signal={needsCount > 0 ? "waiting_for_user" : isRunning ? "running" : "idle"}
-                  onClick={() => {
-                    void triggerHapticFeedback("selection");
-                    setCreatorStudioOpen(false);
-                    if (v3?.selectSingleProjectScope) {
-                      v3.selectSingleProjectScope(proj.id);
-                    } else {
-                      onSelectProject(proj.id);
-                    }
-                    onClose();
-                  }}
+                  onClick={() => handleSelectProject(proj.id)}
                   className="gs-mob-bsheet-row"
                 >
                   <span
@@ -357,7 +300,7 @@ export function MobileProjectSwitcherSheet({
                     style={{ borderRadius: "9999px" }}
                     className={`gs-mob-proj-badge gs-mob-proj-badge-lg rounded-full ${getMobileProjectBadgeTone(proj.id)}`}
                   >
-                    {getMobileProjectInitial(proj)}
+                    {getProjectInitial(proj)}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
@@ -402,15 +345,7 @@ export function MobileProjectSwitcherSheet({
             type="button"
             data-testid="mobile-project-sheet-creator-studio"
             data-active={creatorStudioOpen ? "true" : "false"}
-            onClick={() => {
-              void triggerHapticFeedback("light");
-              onClose();
-              if (onOpenCreatorStudio) {
-                onOpenCreatorStudio();
-              } else {
-                setCreatorStudioOpen(true);
-              }
-            }}
+            onClick={handleOpenCreatorStudio}
             className="gs-mob-bsheet-action"
           >
             <StudioIcon
@@ -424,12 +359,7 @@ export function MobileProjectSwitcherSheet({
             <button
               type="button"
               data-testid="mobile-project-sheet-create-project"
-              onClick={() => {
-                void triggerHapticFeedback("light");
-                setCreatorStudioOpen(false);
-                onClose();
-                onCreateProject();
-              }}
+              onClick={handleCreateProject}
               className="gs-mob-bsheet-action"
             >
               <StudioIcon

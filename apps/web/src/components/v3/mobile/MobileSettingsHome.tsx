@@ -1,12 +1,9 @@
 import { Suspense, lazy, useState } from "react";
-import {
-  isValidUserAvatarPresetId,
-  type AvatarToneId,
-  type SubscriptionUsageSummary,
-  type UserAvatarPresetId,
-  type V3AvatarPresetId,
+import type {
+  AvatarToneId,
+  SubscriptionUsageSummary,
+  V3AvatarPresetId,
 } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTION_BY_ID,
@@ -14,6 +11,7 @@ import {
 import type { SettingsSection } from "../../../lib/store";
 import { useOptionalStudio } from "../../../lib/store";
 import { getIndicatorSummaryText } from "../../../lib/subscription-usage-ui";
+import { useCurrentUserAvatarActions } from "../../../lib/v3/use-current-user-avatar-actions";
 import { StudioIcon } from "../../icons";
 import { UserAvatar } from "../../UserAvatar";
 import { StatusDot } from "../../ui/StatusDot";
@@ -80,8 +78,14 @@ export function MobileSettingsHome({
 }: MobileSettingsHomeProps) {
   const studio = useOptionalStudio();
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(initialAvatarPickerOpen);
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const {
+    savingAvatar: avatarBusy,
+    error: avatarError,
+    clearFeedback,
+    applyAvatarPreset,
+    uploadAvatar,
+    resetAvatar,
+  } = useCurrentUserAvatarActions({ onRefreshAll: studio?.refreshAll });
 
   const quotaSummary = getIndicatorSummaryText(usage, usageLoading, usageError);
   const remainingPct =
@@ -95,57 +99,23 @@ export function MobileSettingsHome({
     presetId: V3AvatarPresetId;
     tone: AvatarToneId;
   }) => {
-    if (!isValidUserAvatarPresetId(next.presetId)) {
-      setAvatarError("无效的头像预设");
-      return;
-    }
-    setAvatarBusy(true);
-    setAvatarError(null);
-    try {
-      if (typeof api.updateMe === "function") {
-        await api.updateMe({
-          avatarId: next.presetId as UserAvatarPresetId,
-          avatarTone: next.tone,
-        });
-      }
-      await studio?.refreshAll?.();
+    const ok = await applyAvatarPreset(next);
+    if (ok) {
       setAvatarPickerOpen(false);
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "保存头像失败");
-    } finally {
-      setAvatarBusy(false);
     }
   };
 
   const handleUploadAvatar = async (file: File) => {
-    setAvatarBusy(true);
-    setAvatarError(null);
-    try {
-      if (typeof api.uploadMyAvatar === "function") {
-        await api.uploadMyAvatar(file);
-      }
-      await studio?.refreshAll?.();
+    const ok = await uploadAvatar(file);
+    if (ok) {
       setAvatarPickerOpen(false);
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "上传头像失败");
-    } finally {
-      setAvatarBusy(false);
     }
   };
 
   const handleResetAvatar = async () => {
-    setAvatarBusy(true);
-    setAvatarError(null);
-    try {
-      if (typeof api.resetMyAvatar === "function") {
-        await api.resetMyAvatar();
-      }
-      await studio?.refreshAll?.();
+    const ok = await resetAvatar();
+    if (ok) {
       setAvatarPickerOpen(false);
-    } catch (err) {
-      setAvatarError(err instanceof Error ? err.message : "重置头像失败");
-    } finally {
-      setAvatarBusy(false);
     }
   };
 
@@ -211,7 +181,7 @@ export function MobileSettingsHome({
             data-avatar-settings-entry="explicit"
             aria-label="头像设置"
             onClick={() => {
-              setAvatarError(null);
+              clearFeedback();
               setAvatarPickerOpen(true);
             }}
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
