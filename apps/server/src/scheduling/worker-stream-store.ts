@@ -19,6 +19,7 @@ const MAX_THINKING_BODY_CHARS = 12_000;
 const MAX_TOOL_OUTPUT_PREVIEW_CHARS = 2_400;
 const CHUNK_EMIT_THROTTLE_MS = 80;
 const TRAILING_FLUSH_MS = 120;
+const PERSIST_FLUSH_INTERVAL_MS = 500;
 
 interface StreamRow {
   id: string;
@@ -51,12 +52,14 @@ interface ActiveStreamBuffer {
   lastEmittedAt: number;
   lastLiveActivity: WorkerLiveActivity | null;
   dirty: boolean;
+  needsPersist: boolean;
   pendingChunks: string[];
   totalChars: number;
   maxChars: number;
 }
 
 export interface WorkerStreamStoreOptions {
+  persistFlushIntervalMs?: number;
   onEntryUpdated?: (
     projectId: string,
     entry: WorkerStreamEntry,
@@ -304,6 +307,12 @@ export class WorkerStreamStore {
   private readonly activeAssistantBuf = new Map<string, ActiveStreamBuffer>();
   private readonly activeThinkingBuf = new Map<string, ActiveStreamBuffer>();
   private readonly trailingFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly pendingPersistEntries = new Map<
+    string,
+    { projectId: string; entry: WorkerStreamEntry }
+  >();
+  private persistFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly persistFlushIntervalMs: number;
   private readonly seqCounters = new Map<string, number>();
   private readonly emittedAssistantInTurn = new Set<string>();
   private stmtMaxSeq: Database.Statement | null = null;
@@ -314,7 +323,12 @@ export class WorkerStreamStore {
   constructor(
     private readonly db: Database.Database,
     private readonly options: WorkerStreamStoreOptions = {},
-  ) {}
+  ) {
+    this.persistFlushIntervalMs = Math.max(
+      10,
+      Math.trunc(options.persistFlushIntervalMs ?? PERSIST_FLUSH_INTERVAL_MS),
+    );
+  }
 
   private appendChunkToBuffer(buf: ActiveStreamBuffer, text: string, now: number): void {
     const remaining = buf.maxChars - buf.totalChars;
@@ -324,6 +338,7 @@ export class WorkerStreamStore {
     buf.totalChars += piece.length;
     buf.entry.updatedAt = now;
     buf.dirty = true;
+    buf.needsPersist = true;
   }
 
   private materializeBufferBody(buf: ActiveStreamBuffer): void {
@@ -342,6 +357,94 @@ export class WorkerStreamStore {
     }
   }
 
+  private enqueuePendingPersist(projectId: string, entry: WorkerStreamEntry): void {
+    this.pendingPersistEntries.set(entry.id, { projectId, entry: { ...entry } });
+    this.schedulePersistFlush();
+  }
+
+  private schedulePersistFlush(): void {
+    if (this.persistFlushTimer) return;
+    const timer = setTimeout(() => {
+      this.persistFlushTimer = null;
+      try {
+        this.flushPendingPersists();
+      } catch {
+        // 后台批量落盘异常不得拖垮主进程
+      }
+    }, this.persistFlushIntervalMs);
+    timer.unref?.();
+    this.persistFlushTimer = timer;
+  }
+
+  private clearPersistFlushTimerIfIdle(): void {
+    if (this.pendingPersistEntries.size > 0 || !this.persistFlushTimer) {
+      return;
+    }
+    clearTimeout(this.persistFlushTimer);
+    this.persistFlushTimer = null;
+  }
+
+  private drainPendingPersistsForTicket(
+    ticketId: string,
+  ): Array<{ projectId: string; entry: WorkerStreamEntry }> {
+    const drained: Array<{ projectId: string; entry: WorkerStreamEntry }> = [];
+    for (const [id, item] of this.pendingPersistEntries.entries()) {
+      if (item.entry.ticketId === ticketId) {
+        drained.push(item);
+        this.pendingPersistEntries.delete(id);
+      }
+    }
+    this.clearPersistFlushTimerIfIdle();
+    return drained;
+  }
+
+  private flushPendingPersists(ticketId?: string): number {
+    const buffers: ActiveStreamBuffer[] = [];
+    if (ticketId) {
+      const think = this.activeThinkingBuf.get(ticketId);
+      const ans = this.activeAssistantBuf.get(ticketId);
+      if (think) buffers.push(think);
+      if (ans) buffers.push(ans);
+    } else {
+      buffers.push(...this.activeThinkingBuf.values(), ...this.activeAssistantBuf.values());
+    }
+    for (const buf of buffers) {
+      if (!buf.needsPersist && buf.pendingChunks.length === 0) continue;
+      this.materializeBufferBody(buf);
+      if (buf.entry.body.trim()) {
+        this.pendingPersistEntries.set(buf.entry.id, {
+          projectId: buf.projectId,
+          entry: { ...buf.entry },
+        });
+      }
+      buf.needsPersist = false;
+    }
+
+    const batch: Array<{ projectId: string; entry: WorkerStreamEntry }> = [];
+    if (ticketId) {
+      for (const [id, item] of this.pendingPersistEntries.entries()) {
+        if (item.entry.ticketId === ticketId) {
+          batch.push(item);
+          this.pendingPersistEntries.delete(id);
+        }
+      }
+    } else if (this.pendingPersistEntries.size > 0) {
+      batch.push(...this.pendingPersistEntries.values());
+      this.pendingPersistEntries.clear();
+    }
+    this.clearPersistFlushTimerIfIdle();
+
+    if (batch.length === 0 || !this.db.open) {
+      return 0;
+    }
+    this.db.transaction(() => {
+      for (const item of batch) {
+        this.persistEntry(item.projectId, item.entry);
+      }
+    })();
+    return batch.length;
+  }
+
   private scheduleTrailingFlush(ticketId: string): void {
     if (this.trailingFlushTimers.has(ticketId)) return;
     const timer = setTimeout(() => {
@@ -356,7 +459,10 @@ export class WorkerStreamStore {
         if (!buf.entry.body.trim()) continue;
         buf.dirty = false;
         buf.lastEmittedAt = now;
-        this.persistEntry(buf.projectId, buf.entry);
+        if (buf.needsPersist) {
+          this.enqueuePendingPersist(buf.projectId, buf.entry);
+          buf.needsPersist = false;
+        }
         this.emit(buf.projectId, buf.entry, buf.lastLiveActivity);
       }
     }, TRAILING_FLUSH_MS);
@@ -458,13 +564,31 @@ export class WorkerStreamStore {
     ) {
       this.clearTrailingTimer(ticketId);
     }
+    this.pendingPersistEntries.delete(buf.entry.id);
     this.materializeBufferBody(buf);
     const trimmed = buf.entry.body.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      buf.needsPersist = false;
+      this.clearPersistFlushTimerIfIdle();
+      return;
+    }
     buf.entry.body = trimmed;
     buf.entry.streaming = false;
     buf.entry.updatedAt = Date.now();
-    this.persistEntry(buf.projectId, buf.entry);
+    buf.needsPersist = false;
+    const others = this.drainPendingPersistsForTicket(ticketId);
+    if (this.db.open) {
+      if (others.length > 0) {
+        this.db.transaction(() => {
+          for (const item of others) {
+            this.persistEntry(item.projectId, item.entry);
+          }
+          this.persistEntry(buf.projectId, buf.entry);
+        })();
+      } else {
+        this.persistEntry(buf.projectId, buf.entry);
+      }
+    }
     this.emit(buf.projectId, buf.entry, liveActivity);
   }
 
@@ -652,6 +776,7 @@ export class WorkerStreamStore {
           lastEmittedAt: 0,
           lastLiveActivity: liveActivity,
           dirty: true,
+          needsPersist: true,
           pendingChunks: [],
           totalChars: 0,
           maxChars: MAX_THINKING_BODY_CHARS,
@@ -664,10 +789,14 @@ export class WorkerStreamStore {
         this.materializeBufferBody(buf);
         buf.lastEmittedAt = now;
         buf.dirty = false;
-        this.persistEntry(projectId, buf.entry);
+        if (buf.entry.body.trim()) {
+          this.enqueuePendingPersist(projectId, buf.entry);
+          buf.needsPersist = false;
+        }
         this.emit(projectId, buf.entry, liveActivity);
       } else {
         this.scheduleTrailingFlush(ticketId);
+        this.schedulePersistFlush();
       }
       return;
     }
@@ -697,6 +826,7 @@ export class WorkerStreamStore {
           lastEmittedAt: 0,
           lastLiveActivity: liveActivity,
           dirty: true,
+          needsPersist: true,
           pendingChunks: [],
           totalChars: 0,
           maxChars: MAX_ASSISTANT_BODY_CHARS,
@@ -709,10 +839,14 @@ export class WorkerStreamStore {
         this.materializeBufferBody(buf);
         buf.lastEmittedAt = now;
         buf.dirty = false;
-        this.persistEntry(projectId, buf.entry);
+        if (buf.entry.body.trim()) {
+          this.enqueuePendingPersist(projectId, buf.entry);
+          buf.needsPersist = false;
+        }
         this.emit(projectId, buf.entry, liveActivity);
       } else {
         this.scheduleTrailingFlush(ticketId);
+        this.schedulePersistFlush();
       }
       return;
     }
@@ -742,6 +876,7 @@ export class WorkerStreamStore {
 
       this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
       this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+      this.flushPendingPersists(ticketId);
       const body = lines.join("\n").slice(0, MAX_ASSISTANT_BODY_CHARS);
       const existingPlan = this.db
         .prepare(
@@ -783,6 +918,7 @@ export class WorkerStreamStore {
     if (ev.type === "tool_call" || ev.type === "tool_call_update") {
       this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
       this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+      this.flushPendingPersists(ticketId);
       const rawUpdate = extractRawUpdate(ev.raw);
       const toolCallId =
         typeof rawUpdate.toolCallId === "string" && rawUpdate.toolCallId.trim()
@@ -893,6 +1029,7 @@ export class WorkerStreamStore {
     onlyLatestMatching?: boolean;
     liveActivity?: WorkerLiveActivity | null;
   }): WorkerStreamEntry[] {
+    this.flushPendingPersists(params.ticketId);
     const order = params.onlyLatestMatching ? "DESC" : "ASC";
     const rows = (
       params.assignmentId
@@ -964,6 +1101,7 @@ export class WorkerStreamStore {
   ): void {
     this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
     this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+    this.flushPendingPersists(ticketId);
 
     if (options?.settleRunningToolsAs) {
       this.settleRunningToolCalls({
@@ -1053,7 +1191,22 @@ export class WorkerStreamStore {
       byId.set(row.id, mapStreamRow(row));
     }
 
-    // Overlay in-memory active streaming buffers so zero un-flushed tokens are missed
+    // Overlay pending batched persists & active streaming buffers so zero un-flushed tokens are missed
+    for (const item of this.pendingPersistEntries.values()) {
+      if (item.entry.ticketId !== ticketId) continue;
+      if (!item.entry.body.trim()) continue;
+      if (
+        options?.assignmentId &&
+        item.entry.assignmentId &&
+        item.entry.assignmentId !== options.assignmentId
+      ) {
+        continue;
+      }
+      byId.set(item.entry.id, {
+        ...item.entry,
+        streaming: !isTerminalRead && item.entry.streaming,
+      });
+    }
     for (const buf of [
       this.activeThinkingBuf.get(ticketId),
       this.activeAssistantBuf.get(ticketId),
@@ -1185,6 +1338,7 @@ export class WorkerStreamStore {
     nextAfterSeq: number;
     totalCount: number;
   } {
+    this.flushPendingPersists(ticketId);
     const afterSeq = Math.max(0, options?.afterSeq ?? 0);
     const limit = Math.min(Math.max(options?.limit ?? 20, 1), 60);
     const scope = options?.scope ?? "conversation";
@@ -1263,6 +1417,7 @@ export class WorkerStreamStore {
   }> {
     const query = options.query.trim();
     if (!query) return [];
+    this.flushPendingPersists(ticketId);
     const scope = options.scope ?? "all";
     const limit = Math.min(Math.max(options.limit ?? 15, 1), 40);
     const escaped = query.replace(/[\\%_]/g, "\\$&");
@@ -1367,8 +1522,36 @@ export class WorkerStreamStore {
     })();
   }
 
+  /** Flushes all buffered streaming entries to SQLite synchronously in a single transaction. */
+  flushAll(): void {
+    this.flushPendingPersists();
+  }
+
+  /** Flushes all pending buffered entries and stops internal flush timers. */
+  close(): void {
+    this.flushAll();
+    if (this.persistFlushTimer) {
+      clearTimeout(this.persistFlushTimer);
+      this.persistFlushTimer = null;
+    }
+    for (const timer of this.trailingFlushTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.trailingFlushTimers.clear();
+    this.pendingPersistEntries.clear();
+    this.activeAssistantBuf.clear();
+    this.activeThinkingBuf.clear();
+    this.emittedAssistantInTurn.clear();
+    this.seqCounters.clear();
+  }
+
+  getPendingPersistCount(): number {
+    return this.pendingPersistEntries.size;
+  }
+
   /** Releases the cached sequence counter for a finished/stopped/archived ticket (re-hydrated from SQLite if reopened). */
   releaseTicketSeqCounter(ticketId: string): void {
+    this.flushPendingPersists(ticketId);
     this.seqCounters.delete(ticketId);
   }
 
@@ -1382,16 +1565,10 @@ export class WorkerStreamStore {
 
   clearInMemory(ticketId?: string): void {
     if (!ticketId) {
-      for (const timer of this.trailingFlushTimers.values()) {
-        clearTimeout(timer);
-      }
-      this.trailingFlushTimers.clear();
-      this.activeAssistantBuf.clear();
-      this.activeThinkingBuf.clear();
-      this.emittedAssistantInTurn.clear();
-      this.seqCounters.clear();
+      this.close();
       return;
     }
+    this.flushPendingPersists(ticketId);
     this.clearTrailingTimer(ticketId);
     this.activeAssistantBuf.delete(ticketId);
     this.activeThinkingBuf.delete(ticketId);

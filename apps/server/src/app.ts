@@ -9,7 +9,12 @@ import fastify, {
   type FastifyReply,
   type FastifyRequest,
 } from "fastify";
-import { isBotMemberKind } from "@gamestudio/protocol";
+import {
+  DEFAULT_MEMBER_RUNTIME_POLICY,
+  TokenEconomyModeSchema,
+  isBotMemberKind,
+  resolveMemberRuntimePolicy,
+} from "@gamestudio/protocol";
 import { AuthService } from "./auth/auth-service.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
@@ -120,6 +125,14 @@ import { OnboardingService } from "./services/onboarding-service.js";
 import { WorkflowService } from "./services/workflow-service.js";
 
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
+const RESIDENT_HIBERNATE_SWEEP_INTERVAL_MS = 5 * 60_000;
+
+interface IdleBotResidentEvictableDriver {
+  evictIdleBotResidentSessions?: (
+    maxIdleMs: number,
+    now?: number,
+  ) => Promise<unknown> | unknown;
+}
 
 const STATIC_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
@@ -542,6 +555,8 @@ export interface BuildServerOptions {
   pluginOptions?: Record<string, unknown>;
   /** 延迟启动调度编排与后台恢复，供 CLI 入口在 `app.listen()` 成功绑端口后再启动（避免 EADDRINUSE 写脏活库） */
   deferBackgroundStart?: boolean;
+  /** 可选覆盖常驻会话空闲休眠扫描周期（毫秒，默认 5 分钟），便于测试验证 */
+  residentHibernateSweepIntervalMs?: number;
 }
 
 export interface BuiltServer {
@@ -577,6 +592,8 @@ export async function buildServer(
   let cleanupSubscriptionUsage: SubscriptionUsageService | null = null;
   let cleanupMemorySweepTimer: ReturnType<typeof setInterval> | null = null;
   let cleanupAutomationSweepTimer: ReturnType<typeof setInterval> | null = null;
+  let cleanupResidentHibernateTimer: ReturnType<typeof setInterval> | null = null;
+  let serverClosing = false;
   try {
     runMigrations(db);
 
@@ -865,12 +882,86 @@ export async function buildServer(
     let orgExternalChannelServiceRef: OrgExternalChannelService | null = null;
     let memorySweepTimer: ReturnType<typeof setInterval> | null = null;
     let automationSweepTimer: ReturnType<typeof setInterval> | null = null;
+    let residentHibernateTimer: ReturnType<typeof setInterval> | null = null;
+    let residentHibernateSweepInFlight = false;
     let backgroundServicesStarted = false;
+
+    const resolveResidentEvictIdleMs = (): number => {
+      let minIdleMs = DEFAULT_MEMBER_RUNTIME_POLICY.residentIdleHibernateMs;
+      if (!db.open) {
+        return minIdleMs;
+      }
+      try {
+        const rows = db
+          .prepare(
+            `SELECT DISTINCT token_economy_mode
+             FROM project_org_configs
+             WHERE token_economy_mode IS NOT NULL`,
+          )
+          .all() as Array<{ token_economy_mode: string | null }>;
+        for (const row of rows) {
+          const parsed = TokenEconomyModeSchema.safeParse(row.token_economy_mode);
+          if (!parsed.success) continue;
+          const idleMs = resolveMemberRuntimePolicy(parsed.data).residentIdleHibernateMs;
+          if (idleMs < minIdleMs) {
+            minIdleMs = idleMs;
+          }
+        }
+      } catch {
+        // Fallback safely to default balanced policy when config table is unavailable
+      }
+      return minIdleMs;
+    };
+
+    const runResidentHibernateSweep = async () => {
+      if (serverClosing || !db.open || residentHibernateSweepInFlight) {
+        return;
+      }
+      residentHibernateSweepInFlight = true;
+      try {
+        try {
+          botTurnRunnerRef?.getResidentSessionService().hibernateIdleSessions();
+        } catch (err) {
+          console.warn(
+            "[app] Resident session DB hibernation sweep failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+        const evictableDriver =
+          schedulingOrchestrator.driver as IdleBotResidentEvictableDriver;
+        if (typeof evictableDriver.evictIdleBotResidentSessions === "function") {
+          try {
+            const idleThresholdMs = resolveResidentEvictIdleMs();
+            await evictableDriver.evictIdleBotResidentSessions(idleThresholdMs);
+          } catch (err) {
+            console.warn(
+              "[app] Resident ACP idle eviction sweep failed:",
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+      } finally {
+        residentHibernateSweepInFlight = false;
+      }
+    };
+
     const startBackgroundServices = async () => {
       if (backgroundServicesStarted) return;
       backgroundServicesStarted = true;
       botTurnRunnerRef?.recoverInterruptedBotTurns();
       await schedulingOrchestrator.start();
+      const hibernateIntervalMs = Math.max(
+        10,
+        Math.trunc(
+          options?.residentHibernateSweepIntervalMs ??
+            RESIDENT_HIBERNATE_SWEEP_INTERVAL_MS,
+        ),
+      );
+      residentHibernateTimer = setInterval(() => {
+        void runResidentHibernateSweep();
+      }, hibernateIntervalMs);
+      residentHibernateTimer.unref?.();
+      cleanupResidentHibernateTimer = residentHibernateTimer;
       if (enableStartupWarmup) {
         subscriptionUsageServiceRef?.warmupInBackground();
         const sweepIntervalMs = Math.max(
@@ -2022,6 +2113,7 @@ export async function buildServer(
     const close = (): Promise<void> => {
       if (!closePromise) {
         closePromise = (async () => {
+          serverClosing = true;
           if (memorySweepTimer) {
             clearInterval(memorySweepTimer);
             memorySweepTimer = null;
@@ -2031,6 +2123,11 @@ export async function buildServer(
             clearInterval(automationSweepTimer);
             automationSweepTimer = null;
             cleanupAutomationSweepTimer = null;
+          }
+          if (residentHibernateTimer) {
+            clearInterval(residentHibernateTimer);
+            residentHibernateTimer = null;
+            cleanupResidentHibernateTimer = null;
           }
           subscriptionUsageService.markClosed();
           // Reversed shutdown order: stop accepting HTTP & WS connections first,
@@ -2073,6 +2170,7 @@ export async function buildServer(
       close,
     };
   } catch (err) {
+    serverClosing = true;
     if (cleanupMemorySweepTimer) {
       clearInterval(cleanupMemorySweepTimer);
       cleanupMemorySweepTimer = null;
@@ -2080,6 +2178,10 @@ export async function buildServer(
     if (cleanupAutomationSweepTimer) {
       clearInterval(cleanupAutomationSweepTimer);
       cleanupAutomationSweepTimer = null;
+    }
+    if (cleanupResidentHibernateTimer) {
+      clearInterval(cleanupResidentHibernateTimer);
+      cleanupResidentHibernateTimer = null;
     }
     cleanupSubscriptionUsage?.markClosed();
     const cleanupAppClosePromise = cleanupApp?.close().catch(() => undefined);

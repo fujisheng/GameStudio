@@ -24,10 +24,20 @@ export interface TranscriptFlushStats {
   messageWritesByRun: Record<string, number>;
 }
 
+export const DEFAULT_MAX_OPEN_SEGMENT_BYTES = 256 * 1024;
+export const DEFAULT_MAX_PENDING_BY_SEQ = 2000;
+export const DEFAULT_MAX_COMMITTED_SEQS_IN_EPOCH = 2000;
+
 export interface TranscriptCoalescerOptions {
   onFlush?: (stats: TranscriptFlushStats) => void;
   /** Maximum number of entries retained in writesByRun diagnostic map (FIFO, default 500). */
   maxWritesByRunEntries?: number;
+  /** Maximum UTF-8 byte size for openAssistant/openThinking buffers per turn (default 256 KB). */
+  maxOpenSegmentBytes?: number;
+  /** Maximum FIFO entries retained in pendingBySeq per run (default 2000). */
+  maxPendingBySeqEntries?: number;
+  /** Maximum FIFO entries retained in committedSeqsInEpoch per run (default 2000). */
+  maxCommittedSeqsEntries?: number;
 }
 
 interface OpenTextSegment {
@@ -36,6 +46,48 @@ interface OpenTextSegment {
   firstSeq: number;
   lastSeq: number;
   sourceExternalId: string;
+  truncated?: boolean;
+}
+
+function truncateUtf8Bytes(
+  text: string,
+  maxBytes: number,
+): { text: string; truncated: boolean } {
+  if (maxBytes <= 0 || !text) {
+    return { text: "", truncated: Boolean(text) };
+  }
+  if (text.length * 3 <= maxBytes) {
+    return { text, truncated: false };
+  }
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
+    return { text, truncated: false };
+  }
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    let sliceEnd = mid;
+    if (sliceEnd > 0) {
+      const lastUnit = text.charCodeAt(sliceEnd - 1);
+      if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) {
+        sliceEnd -= 1;
+      }
+    }
+    const bytes = Buffer.byteLength(text.slice(0, sliceEnd), "utf8");
+    if (bytes <= maxBytes) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  let end = lo;
+  if (end > 0) {
+    const lastUnit = text.charCodeAt(end - 1);
+    if (lastUnit >= 0xd800 && lastUnit <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  return { text: text.slice(0, end), truncated: true };
 }
 
 interface RunMeta {
@@ -71,6 +123,9 @@ const IMMEDIATE_FLUSH_KINDS = new Set<TranscriptEventKind>([
 export class TranscriptCoalescer {
   private readonly flushIntervalMs: number;
   private readonly maxWritesByRunEntries: number;
+  private readonly maxOpenSegmentBytes: number;
+  private readonly maxPendingBySeqEntries: number;
+  private readonly maxCommittedSeqsEntries: number;
   private readonly options: TranscriptCoalescerOptions;
   private readonly states = new Map<string, RunTranscriptState>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -88,6 +143,20 @@ export class TranscriptCoalescer {
     this.maxWritesByRunEntries = Math.max(
       1,
       Math.trunc(options.maxWritesByRunEntries ?? 500),
+    );
+    this.maxOpenSegmentBytes = Math.max(
+      1,
+      Math.trunc(options.maxOpenSegmentBytes ?? DEFAULT_MAX_OPEN_SEGMENT_BYTES),
+    );
+    this.maxPendingBySeqEntries = Math.max(
+      1,
+      Math.trunc(options.maxPendingBySeqEntries ?? DEFAULT_MAX_PENDING_BY_SEQ),
+    );
+    this.maxCommittedSeqsEntries = Math.max(
+      1,
+      Math.trunc(
+        options.maxCommittedSeqsEntries ?? DEFAULT_MAX_COMMITTED_SEQS_IN_EPOCH,
+      ),
     );
     this.options = options;
   }
@@ -111,10 +180,25 @@ export class TranscriptCoalescer {
       return;
     }
 
-    state.pendingBySeq.set(ev.seq, ev);
+    const boundedEv =
+      (ev.eventKind === "assistant_delta" || ev.eventKind === "thinking_summary") &&
+      ev.text &&
+      ev.text.length * 3 > this.maxOpenSegmentBytes
+        ? { ...ev, text: truncateUtf8Bytes(ev.text, this.maxOpenSegmentBytes).text }
+        : ev;
 
-    if (IMMEDIATE_FLUSH_KINDS.has(ev.eventKind)) {
-      this.flushRunsSync([ev.runId]);
+    if (state.pendingBySeq.has(boundedEv.seq)) {
+      state.pendingBySeq.delete(boundedEv.seq);
+    }
+    state.pendingBySeq.set(boundedEv.seq, boundedEv);
+    while (state.pendingBySeq.size > this.maxPendingBySeqEntries) {
+      const oldestSeq = state.pendingBySeq.keys().next().value;
+      if (oldestSeq === undefined) break;
+      state.pendingBySeq.delete(oldestSeq);
+    }
+
+    if (IMMEDIATE_FLUSH_KINDS.has(boundedEv.eventKind)) {
+      this.flushRunsSync([boundedEv.runId]);
       return;
     }
 
@@ -261,7 +345,15 @@ export class TranscriptCoalescer {
       );
       state.pendingBySeq.clear();
       for (const ev of events) {
+        if (state.committedSeqsInEpoch.has(ev.seq)) {
+          state.committedSeqsInEpoch.delete(ev.seq);
+        }
         state.committedSeqsInEpoch.add(ev.seq);
+        while (state.committedSeqsInEpoch.size > this.maxCommittedSeqsEntries) {
+          const oldestCommitted = state.committedSeqsInEpoch.values().next().value;
+          if (oldestCommitted === undefined) break;
+          state.committedSeqsInEpoch.delete(oldestCommitted);
+        }
       }
       batches.push({ state, events });
     }
@@ -338,18 +430,26 @@ export class TranscriptCoalescer {
           const openSeg = isAssistant ? state.openAssistant : state.openThinking;
 
           if (openSeg) {
-            openSeg.text += accText;
             openSeg.lastSeq = lastSeq;
-            const payloadJson = JSON.stringify({
-              runId: state.runId,
-              eventKind: isAssistant ? "assistant_delta" : "thinking_summary",
-              turnIndex: state.turnIndex,
-              segmentIndex: state.segmentIndex,
-              firstSeq: openSeg.firstSeq,
-              lastSeq: openSeg.lastSeq,
-            });
-            updateMessageStmt.run(openSeg.text, payloadJson, openSeg.messageId);
-            recordWrite();
+            if (!openSeg.truncated) {
+              const clamped = truncateUtf8Bytes(
+                openSeg.text + accText,
+                this.maxOpenSegmentBytes,
+              );
+              openSeg.text = clamped.text;
+              openSeg.truncated = clamped.truncated;
+              const payloadJson = JSON.stringify({
+                runId: state.runId,
+                eventKind: isAssistant ? "assistant_delta" : "thinking_summary",
+                turnIndex: state.turnIndex,
+                segmentIndex: state.segmentIndex,
+                firstSeq: openSeg.firstSeq,
+                lastSeq: openSeg.lastSeq,
+                ...(clamped.truncated ? { truncated: true } : {}),
+              });
+              updateMessageStmt.run(openSeg.text, payloadJson, openSeg.messageId);
+              recordWrite();
+            }
           } else {
             const sourceExternalId = `transcript:${state.runId}:turn:${state.turnIndex}:seg:${state.segmentIndex}:${channel}`;
             const existing = findByExternalStmt.get(
@@ -358,7 +458,10 @@ export class TranscriptCoalescer {
             ) as { id: string; body_md: string } | undefined;
 
             if (existing) {
-              const mergedText = existing.body_md + accText;
+              const clamped = truncateUtf8Bytes(
+                existing.body_md + accText,
+                this.maxOpenSegmentBytes,
+              );
               const payloadJson = JSON.stringify({
                 runId: state.runId,
                 eventKind: isAssistant ? "assistant_delta" : "thinking_summary",
@@ -366,15 +469,17 @@ export class TranscriptCoalescer {
                 segmentIndex: state.segmentIndex,
                 firstSeq,
                 lastSeq,
+                ...(clamped.truncated ? { truncated: true } : {}),
               });
-              updateMessageStmt.run(mergedText, payloadJson, existing.id);
+              updateMessageStmt.run(clamped.text, payloadJson, existing.id);
               recordWrite();
               const nextSeg: OpenTextSegment = {
                 messageId: existing.id,
-                text: mergedText,
+                text: clamped.text,
                 firstSeq,
                 lastSeq,
                 sourceExternalId,
+                truncated: clamped.truncated,
               };
               if (isAssistant) {
                 state.openAssistant = nextSeg;
@@ -382,6 +487,7 @@ export class TranscriptCoalescer {
                 state.openThinking = nextSeg;
               }
             } else {
+              const clamped = truncateUtf8Bytes(accText, this.maxOpenSegmentBytes);
               const msgId = crypto.randomUUID();
               const payloadJson = JSON.stringify({
                 runId: state.runId,
@@ -390,13 +496,14 @@ export class TranscriptCoalescer {
                 segmentIndex: state.segmentIndex,
                 firstSeq,
                 lastSeq,
+                ...(clamped.truncated ? { truncated: true } : {}),
               });
               insertMessageStmt.run(
                 msgId,
                 conversationId,
                 meta.memberId,
                 "chat",
-                accText,
+                clamped.text,
                 payloadJson,
                 sourceExternalId,
                 ts || Date.now(),
@@ -404,10 +511,11 @@ export class TranscriptCoalescer {
               recordWrite();
               const nextSeg: OpenTextSegment = {
                 messageId: msgId,
-                text: accText,
+                text: clamped.text,
                 firstSeq,
                 lastSeq,
                 sourceExternalId,
+                truncated: clamped.truncated,
               };
               if (isAssistant) {
                 state.openAssistant = nextSeg;
@@ -447,7 +555,12 @@ export class TranscriptCoalescer {
                 assistantFirstSeq = ev.seq;
                 assistantTs = ev.ts;
               }
-              assistantAcc += ev.text;
+              if (
+                !state.openAssistant?.truncated &&
+                Buffer.byteLength(assistantAcc, "utf8") < this.maxOpenSegmentBytes
+              ) {
+                assistantAcc += ev.text;
+              }
               assistantLastSeq = ev.seq;
             }
           } else if (ev.eventKind === "thinking_summary") {
@@ -456,7 +569,12 @@ export class TranscriptCoalescer {
                 thinkingFirstSeq = ev.seq;
                 thinkingTs = ev.ts;
               }
-              thinkingAcc += ev.text;
+              if (
+                !state.openThinking?.truncated &&
+                Buffer.byteLength(thinkingAcc, "utf8") < this.maxOpenSegmentBytes
+              ) {
+                thinkingAcc += ev.text;
+              }
               thinkingLastSeq = ev.seq;
             }
           } else if (
