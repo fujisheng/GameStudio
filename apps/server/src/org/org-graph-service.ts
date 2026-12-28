@@ -20,6 +20,7 @@ import type { AuthUser } from "../auth/auth-service.js";
 import { ServiceError, assertFound, parseJson, stringifyJson } from "../services/json-helpers.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import type { MemberTemplateService } from "./member-template-service.js";
+import { getOrgScopedTables } from "./org-scope.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
 
 function newId(prefix: string): string {
@@ -171,11 +172,12 @@ export class OrgGraphService {
       throw new ServiceError("汇报线不能指向自己", 409, "ORG_CYCLE");
     }
 
+    const t = getOrgScopedTables(projectId);
     const limits = this.getEffectiveProjectLimits(projectId);
     const rows = this.db
       .prepare(
         `SELECT member_id, org_role, reports_to_member_id
-         FROM project_members
+         FROM ${t.projectMembers}
          WHERE project_id = ? AND enabled = 1`,
       )
       .all(projectId) as Array<{
@@ -338,6 +340,7 @@ export class OrgGraphService {
     const projConfig = this.orgSettingsService.getProjectOrgConfig(projectId);
     const multiBotEnabled = this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1");
 
+    const t = getOrgScopedTables(projectId);
     const dayStart = startOfLocalDay(Date.now());
     const turnStatsRows = this.db
       .prepare(
@@ -346,7 +349,7 @@ export class OrgGraphService {
                 COALESCE(SUM(total_tokens), 0) AS tokens,
                 COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
                 SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running_cnt
-         FROM bot_turns
+         FROM ${t.botTurns}
          WHERE project_id = ? AND created_at >= ?
          GROUP BY member_id`,
       )
@@ -361,7 +364,7 @@ export class OrgGraphService {
     const runtimeStateRows = this.db
       .prepare(
         `SELECT member_id, is_paused, paused_reason
-         FROM member_project_runtime_state
+         FROM ${t.memberRuntimeState}
          WHERE project_id = ?`,
       )
       .all(projectId) as Array<{

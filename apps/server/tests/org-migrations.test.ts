@@ -171,7 +171,33 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBe(51);
+    expect(migCount).toBe(52);
+
+    // Verify migration 052 global org scope mirror tables & CHECK constraint
+    const globalTables = [
+      "studio_global_members",
+      "studio_global_org_threads",
+      "studio_global_org_messages",
+      "studio_global_org_deliveries",
+      "studio_global_org_mentions",
+      "studio_global_bot_turns",
+      "studio_global_guardrail_events",
+      "studio_global_member_runtime_state",
+      "studio_global_resident_sessions",
+      "studio_global_mind_checkpoints",
+    ];
+    for (const tbl of globalTables) {
+      const exists = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(tbl);
+      expect(exists).toBeTruthy();
+    }
+    expect(() => {
+      db.prepare(
+        `INSERT INTO studio_global_org_threads (id, project_id, kind, title, created_at, updated_at)
+         VALUES ('bad-scope-1', 'proj-not-global', 'channel', 'bad', 1, 1)`,
+      ).run();
+    }).toThrow();
 
     // Verify migration 051 additive source_dispatch_message_id column & unique partial index
     const orgMsgCols = (

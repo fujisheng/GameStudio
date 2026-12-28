@@ -266,19 +266,33 @@ function fetchMembersAndThreads(
           ? api
               .listProjectOrgMembers(scope.projectId)
               .catch(() => ({ members: [] as ProjectOrgMember[] }))
-          : Promise.resolve({ members: [] as ProjectOrgMember[] }),
+          : scope.kind === "global"
+            ? (typeof api.listGlobalOrgMembers === "function"
+                ? api
+                    .listGlobalOrgMembers()
+                    .catch(() =>
+                      typeof api.listProjectOrgMembers === "function"
+                        ? api
+                            .listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
+                            .catch(() => ({ members: [] as ProjectOrgMember[] }))
+                        : Promise.resolve({ members: [] as ProjectOrgMember[] }),
+                    )
+                : typeof api.listProjectOrgMembers === "function"
+                  ? api
+                      .listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID)
+                      .catch(() => ({ members: [] as ProjectOrgMember[] }))
+                  : Promise.resolve({ members: [] as ProjectOrgMember[] }))
+            : Promise.resolve({ members: [] as ProjectOrgMember[] }),
         listThreads(scope.kind === "project" ? targetId : GLOBAL_COMM_SCOPE).catch(
           () => [] as OrgThreadV3[],
         ),
       ]);
       const current = getOrCreateEntry(scope);
       if (current.membersThreadsSeq !== reqSeq) return;
-      if (scope.kind === "project") {
-        syncDerivedMembers(
-          current,
-          Array.isArray(memRes?.members) ? memRes.members : [],
-        );
-      }
+      syncDerivedMembers(
+        current,
+        Array.isArray(memRes?.members) ? memRes.members : [],
+      );
       current.threads = Array.isArray(threadList) ? threadList : [];
       current.membersThreadsVersionKey = versionKey;
       current.loadedMembersThreads = true;
@@ -869,6 +883,14 @@ export function useScopedCommData(
   const globalDispatchVer = String(
     Math.max(studio?.globalDispatchVersion ?? 0, busSnapshot.globalDispatchVersion),
   );
+  const globalOrgMtVer = buildProjectMtVersionKey(
+    STUDIO_GLOBAL_SCOPE_ID,
+    studioMembersVersions,
+    studioMessagesVersions,
+    studioTurnsVersions,
+    busSnapshot,
+  );
+  const globalOrgVersionKey = `${globalDispatchVer}:${globalOrgMtVer}`;
 
   const projectVersionSignature = useMemo(() => {
     if (scope.kind === "project") {
@@ -942,9 +964,9 @@ export function useScopedCommData(
       return;
     }
 
-    // Global scope: optionally load global org threads (gated) + global dispatch + active project slices
+    // Global scope: load global org members/threads (when enabled) + global dispatch + active project slices
     if (includeMembersThreads && isGlobalOrgThreadsEnabled()) {
-      void fetchMembersAndThreads(GLOBAL_COMM_SCOPE, globalDispatchVer);
+      void fetchMembersAndThreads(GLOBAL_COMM_SCOPE, globalOrgVersionKey);
     }
     if (includeGlobalDispatch) {
       void fetchGlobalDispatchSnapshot(globalDispatchVer);
@@ -974,6 +996,7 @@ export function useScopedCommData(
   }, [
     enabled,
     globalDispatchVer,
+    globalOrgVersionKey,
     includeGlobalDispatch,
     includeJobs,
     includeMembersThreads,
@@ -1139,7 +1162,7 @@ export function useScopedCommData(
       const tasks: Array<Promise<void>> = [];
       if (includeMembersThreads && isGlobalOrgThreadsEnabled()) {
         tasks.push(
-          fetchMembersAndThreads(GLOBAL_COMM_SCOPE, globalDispatchVer, {
+          fetchMembersAndThreads(GLOBAL_COMM_SCOPE, globalOrgVersionKey, {
             force: true,
           }),
         );
@@ -1159,6 +1182,7 @@ export function useScopedCommData(
       activeGlobalProjectIdsKey,
       ensureProjectLoaded,
       globalDispatchVer,
+      globalOrgVersionKey,
       includeGlobalDispatch,
       includeMembersThreads,
       projectId,
@@ -1169,7 +1193,7 @@ export function useScopedCommData(
   const resolveMutationScope = useCallback(
     (targetProjectId?: string): CommScope =>
       targetProjectId
-        ? { kind: "project", projectId: targetProjectId }
+        ? toCommScope(targetProjectId)
         : scope,
     [scope],
   );

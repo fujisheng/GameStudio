@@ -2,8 +2,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   LAUNCH_AGENT_LABEL,
+  buildEnrichedPath,
   buildLaunchAgentPlist,
   resolveDaemonConfig,
+  sanitizePathEntry,
 } from "../../../scripts/server-daemon.mjs";
 
 describe("scripts/server-daemon.mjs LaunchAgent generator (TDD)", () => {
@@ -100,5 +102,21 @@ describe("scripts/server-daemon.mjs LaunchAgent generator (TDD)", () => {
     );
 
     expect(config.tmpDir).toBe(path.resolve("/custom/studio-data/tmp"));
+  });
+
+  it("strips both root-level and nested /Volumes/*/node_modules/.bin PATH entries", () => {
+    expect(sanitizePathEntry("/Volumes/node_modules/.bin")).toBeNull();
+    expect(sanitizePathEntry("/Volumes/FData/GameStudio/node_modules/.bin")).toBeNull();
+    expect(sanitizePathEntry("/Volumes/node_modules/.bin/extra")).toBeNull();
+
+    const enriched = buildEnrichedPath(
+      "/Users/tester/.nvm/versions/node/v24.22.2/bin/node",
+      "/Users/tester",
+      "/Volumes/node_modules/.bin:/Volumes/FData/GameStudio/node_modules/.bin:/opt/homebrew/bin",
+    );
+    const parts = enriched.split(":");
+    expect(parts).not.toContain("/Volumes/node_modules/.bin");
+    expect(parts).not.toContain("/Volumes/FData/GameStudio/node_modules/.bin");
+    expect(parts).toContain("/opt/homebrew/bin");
   });
 });

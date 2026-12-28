@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import { type Project } from "@gamestudio/protocol";
+import { STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import {
   formatRelativeCommTime,
 } from "../../../lib/v3/chat-bot-tree";
@@ -27,6 +28,16 @@ import "../../../styles/v3/comm.css";
 const LazySpawnMemberAgentModal = lazy(() =>
   import("../comm/SpawnMemberAgentModal").then((mod) => ({
     default: mod.SpawnMemberAgentModal,
+  })),
+);
+const LazyCreateGroupModal = lazy(() =>
+  import("../comm/CreateGroupModal").then((mod) => ({
+    default: mod.CreateGroupModal,
+  })),
+);
+const LazyAddGlobalBotModal = lazy(() =>
+  import("./AddGlobalBotModal").then((mod) => ({
+    default: mod.AddGlobalBotModal,
   })),
 );
 
@@ -479,6 +490,22 @@ export function GlobalCommCol2Panel({
     <ContextualMasterListShell
       testId="col2-global-comm-panel"
       title="跨项目会话"
+      headerActions={[
+        {
+          id: "add-global-bot",
+          icon: "user-plus",
+          label: "添加全局机器人",
+          testId: "col2-global-add-bot-btn",
+          onClick: () => vm.setAddGlobalBotOpen(true),
+        },
+        {
+          id: "create-global-group",
+          icon: "message-square-plus",
+          label: "新建全局群聊",
+          testId: "col2-global-create-group-btn",
+          onClick: () => vm.setCreateGlobalGroupOpen(true),
+        },
+      ]}
       onCollapse={onCollapse}
       searchPlaceholder="搜索会话、项目、成员或群聊..."
       searchValue={vm.query}
@@ -487,12 +514,97 @@ export function GlobalCommCol2Panel({
       <MasterListGroup label="全局会话" testId="col2-global-comm-group">
         <MasterListRow
           testId="col2-studio-tool-global_chat"
-          active={vm.selection.scope.kind === "global"}
+          active={
+            vm.selection.scope.kind === "global" &&
+            vm.selection.kind === "supervisor"
+          }
           leading={<StudioIcon name="sparkles" size="sm" className="text-[var(--muted-foreground)]" />}
           title="全局调度"
           meta="跨项目总管对话"
           onClick={vm.openGlobalChat}
         />
+
+        {vm.globalBotItems.map((item) => (
+          <button
+            key={item.member.memberId}
+            type="button"
+            data-testid={`col2-global-comm-global-member-${item.member.memberId}`}
+            data-active={item.isActive ? "true" : "false"}
+            aria-current={item.isActive ? "page" : undefined}
+            onClick={item.onSelect}
+            className={`flex h-[52px] w-full items-center gap-2.5 rounded-[8px] border-0 px-2 text-left transition-colors ${
+              item.isActive
+                ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+                : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            }`}
+          >
+            <ChatMemberAvatar
+              kind={item.member.kind}
+              avatar={item.member.avatar}
+              displayName={item.member.displayName}
+              isBot={true}
+              size="lg"
+              botBadgeTestId={`global-scope-bot-badge-${item.member.memberId}`}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center justify-between gap-1.5">
+                <span
+                  className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                    item.isActive ? "font-semibold" : "font-medium"
+                  }`}
+                >
+                  {item.member.displayName}
+                </span>
+                {item.timeText ? (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {item.timeText}
+                  </span>
+                ) : null}
+              </div>
+              <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+                {item.summary}
+              </div>
+            </div>
+            {item.hasUnread ? <StatusDot tone="accent" size={6} /> : null}
+          </button>
+        ))}
+
+        {vm.globalGroupItems.map((item) => (
+          <button
+            key={item.group.id}
+            type="button"
+            data-testid={`col2-global-comm-global-group-${item.group.id}`}
+            data-active={item.isActive ? "true" : "false"}
+            aria-current={item.isActive ? "page" : undefined}
+            onClick={item.onSelect}
+            className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2 text-left transition-colors ${
+              item.isActive
+                ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+                : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              data-avatar-shape="circle"
+              className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground)]"
+            >
+              #
+            </span>
+            <span
+              className={`min-w-0 flex-1 truncate text-[12px] leading-[17px] text-[var(--foreground)] ${
+                item.isActive ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {item.group.title || "全局群聊"}
+            </span>
+            {item.timeText ? (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                {item.timeText}
+              </span>
+            ) : null}
+            {item.hasUnread ? <StatusDot tone="accent" size={6} /> : null}
+          </button>
+        ))}
       </MasterListGroup>
 
       <MasterListGroup
@@ -669,6 +781,28 @@ export function GlobalCommCol2Panel({
             memberRoleTitle={vm.spawnAgentTarget.memberRoleTitle}
             onClose={vm.closeSpawnAgentModal}
             onSpawned={vm.handleMemberAgentsSpawned}
+          />
+        </Suspense>
+      ) : null}
+
+      {vm.createGlobalGroupOpen ? (
+        <Suspense fallback={null}>
+          <LazyCreateGroupModal
+            open={vm.createGlobalGroupOpen}
+            projectId={STUDIO_GLOBAL_SCOPE_ID}
+            members={vm.globalMembers}
+            onClose={() => vm.setCreateGlobalGroupOpen(false)}
+            onCreated={vm.handleGlobalGroupCreated}
+          />
+        </Suspense>
+      ) : null}
+
+      {vm.addGlobalBotOpen ? (
+        <Suspense fallback={null}>
+          <LazyAddGlobalBotModal
+            open={vm.addGlobalBotOpen}
+            onClose={() => vm.setAddGlobalBotOpen(false)}
+            onCreated={vm.handleGlobalBotCreated}
           />
         </Suspense>
       ) : null}

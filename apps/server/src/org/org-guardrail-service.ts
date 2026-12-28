@@ -17,6 +17,7 @@ import { parseJson, stringifyJson } from "../services/json-helpers.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import { getOrgScopedTables } from "./org-scope.js";
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
@@ -113,6 +114,9 @@ export class OrgGuardrailService {
   }
 
   private getProjectTokenPolicy(projectId: string): MemberRuntimeTokenPolicy {
+    if (getOrgScopedTables(projectId).isGlobal) {
+      return resolveMemberRuntimePolicy(DEFAULT_MEMBER_RUNTIME_POLICY.mode);
+    }
     const row = this.db
       .prepare(
         `SELECT token_economy_mode FROM project_org_configs WHERE project_id = ? LIMIT 1`,
@@ -129,10 +133,11 @@ export class OrgGuardrailService {
     threadId: string,
     memberId?: string | null,
   ): PreTurnGuardrailDecision | null {
+    const t = getOrgScopedTables(projectId);
     const row = this.db
       .prepare(
         `SELECT is_dynamic_group, group_status, group_max_messages, group_max_turns_per_member, mission_id
-         FROM org_threads
+         FROM ${t.orgThreads}
          WHERE project_id = ? AND id = ?
          LIMIT 1`,
       )
@@ -168,7 +173,7 @@ export class OrgGuardrailService {
     const msgCount = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS cnt FROM org_messages
+          `SELECT COUNT(*) AS cnt FROM ${t.orgMessages}
            WHERE project_id = ? AND thread_id = ? AND msg_type <> 'system'`,
         )
         .get(projectId, threadId) as { cnt: number }
@@ -196,7 +201,7 @@ export class OrgGuardrailService {
       const turnCount = (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS cnt FROM bot_turns
+            `SELECT COUNT(*) AS cnt FROM ${t.botTurns}
              WHERE project_id = ? AND thread_id = ? AND member_id = ?
                AND status IN ('queued', 'running', 'completed')
                AND outcome <> 'no_reply'`,
@@ -206,7 +211,7 @@ export class OrgGuardrailService {
       const memberMsgCount = (
         this.db
           .prepare(
-            `SELECT COUNT(*) AS cnt FROM org_messages
+            `SELECT COUNT(*) AS cnt FROM ${t.orgMessages}
              WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
                AND msg_type <> 'system'`,
           )
@@ -244,6 +249,7 @@ export class OrgGuardrailService {
     providerActualCostUsd: number;
     estimatedOnlyCostUsd: number;
   } {
+    const t = getOrgScopedTables(projectId);
     const dayStart = startOfLocalDay(now);
     const params: unknown[] = [projectId, dayStart];
     let memberClause = "";
@@ -259,7 +265,7 @@ export class OrgGuardrailService {
                 COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(CASE WHEN usage_source = 'provider_actual' THEN estimated_cost_usd ELSE 0 END), 0) AS actual_cost_usd,
                 COALESCE(SUM(CASE WHEN usage_source <> 'provider_actual' THEN estimated_cost_usd ELSE 0 END), 0) AS estimated_cost_usd
-         FROM bot_turns
+         FROM ${t.botTurns}
          WHERE project_id = ? AND created_at >= ?
            ${memberClause}
            AND status NOT IN ('held', 'canceled')`,
@@ -294,11 +300,12 @@ export class OrgGuardrailService {
     summary: string;
     detail?: Record<string, unknown>;
   }): OrgGuardrailEvent {
+    const t = getOrgScopedTables(input.projectId);
     const id = newId("grde");
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO org_guardrail_events (
+        `INSERT INTO ${t.guardrailEvents} (
            id, project_id, member_id, turn_id, thread_id, message_id, work_item_id,
            guardrail_code, severity, summary, detail_json, created_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -318,16 +325,17 @@ export class OrgGuardrailService {
         now,
       );
     const row = this.db
-      .prepare("SELECT * FROM org_guardrail_events WHERE id = ? LIMIT 1")
+      .prepare(`SELECT * FROM ${t.guardrailEvents} WHERE id = ? LIMIT 1`)
       .get(id) as GuardrailEventRow;
     return mapEventRow(row);
   }
 
   listEvents(projectId: string, limit = 50): OrgGuardrailEvent[] {
+    const t = getOrgScopedTables(projectId);
     const clamped = Math.min(200, Math.max(1, Math.floor(limit)));
     const rows = this.db
       .prepare(
-        `SELECT * FROM org_guardrail_events
+        `SELECT * FROM ${t.guardrailEvents}
          WHERE project_id = ?
          ORDER BY created_at DESC
          LIMIT ?`,
@@ -337,10 +345,11 @@ export class OrgGuardrailService {
   }
 
   countConsecutiveBotMessagesInThread(projectId: string, threadId: string): number {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT om.msg_type, m.kind AS author_kind
-         FROM org_messages om
+         FROM ${t.orgMessages} om
          LEFT JOIN members m ON m.id = om.author_member_id
          WHERE om.project_id = ? AND om.thread_id = ?
          ORDER BY om.created_at DESC, om.rowid DESC
@@ -360,10 +369,11 @@ export class OrgGuardrailService {
   }
 
   getLatestBotHopInThread(projectId: string, threadId: string): number {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT om.hop_count, om.msg_type, m.kind AS author_kind
-         FROM org_messages om
+         FROM ${t.orgMessages} om
          LEFT JOIN members m ON m.id = om.author_member_id
          WHERE om.project_id = ? AND om.thread_id = ?
          ORDER BY om.created_at DESC, om.rowid DESC
@@ -457,10 +467,11 @@ export class OrgGuardrailService {
     pausedReason: string | null;
     source: "project_runtime_state" | "legacy_bot_profile" | "default";
   } {
+    const t = getOrgScopedTables(projectId);
     const scoped = this.db
       .prepare(
         `SELECT is_paused, paused_reason
-         FROM member_project_runtime_state
+         FROM ${t.memberRuntimeState}
          WHERE project_id = ? AND member_id = ?
          LIMIT 1`,
       )
@@ -572,10 +583,11 @@ export class OrgGuardrailService {
       }
     }
 
+    const t = getOrgScopedTables(input.projectId);
     // 5. Hourly & daily per-bot turn rate limits (per-project budget_override_json wins over persona budget)
     const pmBudgetRow = this.db
       .prepare(
-        `SELECT budget_override_json FROM project_members
+        `SELECT budget_override_json FROM ${t.projectMembers}
          WHERE project_id = ? AND member_id = ?
          LIMIT 1`,
       )
@@ -603,7 +615,7 @@ export class OrgGuardrailService {
     const hourCnt = (
       this.db
         .prepare(
-          `SELECT COUNT(*) AS cnt FROM bot_turns
+          `SELECT COUNT(*) AS cnt FROM ${t.botTurns}
            WHERE project_id = ? AND member_id = ? AND created_at >= ?
              AND status NOT IN ('held', 'canceled')`,
         )
@@ -668,15 +680,17 @@ export class OrgGuardrailService {
 
     if (cfg.effectiveProjectDailyBudgetUsd && cfg.effectiveProjectDailyBudgetUsd > 0) {
       const projBotUsage = this.getDailyUsageBreakdown(input.projectId, null, now);
-      const projWorkerUsd = (
-        this.db
-          .prepare(
-            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd
-             FROM orca_worker_jobs
-             WHERE project_id = ? AND updated_at >= ?`,
-          )
-          .get(input.projectId, dayStart) as { cost_usd: number }
-      ).cost_usd;
+      const projWorkerUsd = t.isGlobal
+        ? 0
+        : (
+            this.db
+              .prepare(
+                `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd
+                 FROM orca_worker_jobs
+                 WHERE project_id = ? AND updated_at >= ?`,
+              )
+              .get(input.projectId, dayStart) as { cost_usd: number }
+          ).cost_usd;
       const combined = projBotUsage.totalCostUsd + projWorkerUsd;
       if (combined >= cfg.effectiveProjectDailyBudgetUsd) {
         return {
@@ -758,12 +772,13 @@ export class OrgGuardrailService {
     memberId: string,
     outcome: BotTurnOutcome,
   ): { autoPaused: boolean; streak: number } {
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     const cfg = this.getEffectiveConfig(projectId);
     if (outcome === "acted" || outcome === "no_reply") {
       this.db
         .prepare(
-          `INSERT INTO member_project_runtime_state (
+          `INSERT INTO ${t.memberRuntimeState} (
              project_id, member_id, is_paused, paused_reason,
              consecutive_empty_turns, last_turn_at, updated_at
            ) VALUES (?, ?, 0, NULL, 0, ?, ?)
@@ -780,12 +795,12 @@ export class OrgGuardrailService {
       return this.db.transaction(() => {
         this.db
           .prepare(
-            `INSERT INTO member_project_runtime_state (
+            `INSERT INTO ${t.memberRuntimeState} (
                project_id, member_id, is_paused, paused_reason,
                consecutive_empty_turns, last_turn_at, updated_at
              ) VALUES (?, ?, 0, NULL, 1, ?, ?)
              ON CONFLICT(project_id, member_id) DO UPDATE SET
-               consecutive_empty_turns = member_project_runtime_state.consecutive_empty_turns + 1,
+               consecutive_empty_turns = ${t.memberRuntimeState}.consecutive_empty_turns + 1,
                last_turn_at = excluded.last_turn_at,
                updated_at = excluded.updated_at`,
           )
@@ -793,7 +808,7 @@ export class OrgGuardrailService {
         const row = this.db
           .prepare(
             `SELECT consecutive_empty_turns
-             FROM member_project_runtime_state
+             FROM ${t.memberRuntimeState}
              WHERE project_id = ? AND member_id = ?
              LIMIT 1`,
           )
@@ -802,7 +817,7 @@ export class OrgGuardrailService {
         if (streak >= cfg.maxConsecutiveEmptyTurns) {
           this.db
             .prepare(
-              `UPDATE member_project_runtime_state
+              `UPDATE ${t.memberRuntimeState}
                SET is_paused = 1,
                    paused_reason = 'consecutive_empty_turns',
                    updated_at = ?
@@ -829,7 +844,7 @@ export class OrgGuardrailService {
 
     this.db
       .prepare(
-        `INSERT INTO member_project_runtime_state (
+        `INSERT INTO ${t.memberRuntimeState} (
            project_id, member_id, is_paused, paused_reason,
            consecutive_empty_turns, last_turn_at, updated_at
          ) VALUES (?, ?, 0, NULL, 0, ?, ?)

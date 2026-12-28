@@ -21,6 +21,7 @@ import {
   type TokenEconomyMode,
 } from "@gamestudio/protocol";
 import { parseJson } from "../services/json-helpers.js";
+import { getOrgScopedTables } from "./org-scope.js";
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
@@ -265,21 +266,24 @@ export class MemberResidentSessionService {
   }
 
   getEffectiveRuntimePolicy(projectId: string): EffectiveMemberRuntimePolicy {
-    const row = this.db
-      .prepare(
-        `SELECT token_economy_mode, delegation_mode, auto_group_mode, summary_cadence
-         FROM project_org_configs
-         WHERE project_id = ?
-         LIMIT 1`,
-      )
-      .get(projectId) as
-      | {
-          token_economy_mode: string | null;
-          delegation_mode: string | null;
-          auto_group_mode: string | null;
-          summary_cadence: string | null;
-        }
-      | undefined;
+    const t = getOrgScopedTables(projectId);
+    const row = t.isGlobal
+      ? undefined
+      : (this.db
+          .prepare(
+            `SELECT token_economy_mode, delegation_mode, auto_group_mode, summary_cadence
+             FROM project_org_configs
+             WHERE project_id = ?
+             LIMIT 1`,
+          )
+          .get(projectId) as
+          | {
+              token_economy_mode: string | null;
+              delegation_mode: string | null;
+              auto_group_mode: string | null;
+              summary_cadence: string | null;
+            }
+          | undefined);
 
     const tokenEconomyMode = TokenEconomyModeSchema.catch(
       DEFAULT_RUNTIME_POLICY_MODES.tokenEconomyMode,
@@ -307,9 +311,10 @@ export class MemberResidentSessionService {
   }
 
   getResidentSession(projectId: string, memberId: string): MemberResidentSession | null {
+    const t = getOrgScopedTables(projectId);
     const row = this.db
       .prepare(
-        `SELECT * FROM member_resident_sessions
+        `SELECT * FROM ${t.residentSessions}
          WHERE project_id = ? AND member_id = ?
          LIMIT 1`,
       )
@@ -322,11 +327,12 @@ export class MemberResidentSessionService {
     memberId: string,
     now = Date.now(),
   ): MemberResidentSession {
+    const t = getOrgScopedTables(projectId);
     const ts = Math.max(0, Math.floor(now));
     return this.db.transaction(() => {
       const existing = this.db
         .prepare(
-          `SELECT * FROM member_resident_sessions
+          `SELECT * FROM ${t.residentSessions}
            WHERE project_id = ? AND member_id = ?
            LIMIT 1`,
         )
@@ -336,7 +342,7 @@ export class MemberResidentSessionService {
       const id = newId("mrbs");
       this.db
         .prepare(
-          `INSERT OR IGNORE INTO member_resident_sessions (
+          `INSERT OR IGNORE INTO ${t.residentSessions} (
              id, project_id, member_id, status, turn_count, approx_context_tokens,
              last_active_at, created_at, updated_at
            ) VALUES (?, ?, ?, 'active', 0, 0, ?, ?, ?)`,
@@ -345,7 +351,7 @@ export class MemberResidentSessionService {
 
       const row = this.db
         .prepare(
-          `SELECT * FROM member_resident_sessions
+          `SELECT * FROM ${t.residentSessions}
            WHERE project_id = ? AND member_id = ?
            LIMIT 1`,
         )
@@ -355,6 +361,7 @@ export class MemberResidentSessionService {
   }
 
   recordTurnCompletion(input: RecordResidentTurnCompletionInput): MemberResidentSession {
+    const t = getOrgScopedTables(input.projectId);
     const now = Math.max(0, Math.floor(input.now ?? Date.now()));
     return this.db.transaction(() => {
       const current = this.getOrCreateResidentSession(input.projectId, input.memberId, now);
@@ -392,7 +399,7 @@ export class MemberResidentSessionService {
 
       this.db
         .prepare(
-          `UPDATE member_resident_sessions
+          `UPDATE ${t.residentSessions}
            SET driver_session_id = ?,
                provider_id = ?,
                model_id = ?,
@@ -424,16 +431,17 @@ export class MemberResidentSessionService {
         );
 
       const updated = this.db
-        .prepare(`SELECT * FROM member_resident_sessions WHERE id = ? LIMIT 1`)
+        .prepare(`SELECT * FROM ${t.residentSessions} WHERE id = ? LIMIT 1`)
         .get(current.id) as ResidentSessionRow;
       return mapSessionRow(updated);
     })();
   }
 
   private getDirectorMemberIds(projectId: string): Set<string> {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
-        `SELECT member_id FROM project_members
+        `SELECT member_id FROM ${t.projectMembers}
          WHERE project_id = ? AND enabled = 1 AND org_role = 'director'`,
       )
       .all(projectId) as Array<{ member_id: string }>;
@@ -447,6 +455,7 @@ export class MemberResidentSessionService {
     excludeThreadId?: string | null,
     opts?: { maxSummaryChars?: number; limit?: number },
   ): CrossThreadDeltaResult {
+    const t = getOrgScopedTables(projectId);
     const policy = this.getEffectiveRuntimePolicy(projectId);
     const maxSummaryChars =
       opts?.maxSummaryChars ??
@@ -477,11 +486,11 @@ export class MemberResidentSessionService {
                 ot.is_private, ot.participants_json,
                 m.display_name AS author_display_name,
                 EXISTS (
-                  SELECT 1 FROM org_deliveries od
+                  SELECT 1 FROM ${t.orgDeliveries} od
                   WHERE od.message_id = om.id AND od.recipient_member_id = ?
                 ) AS has_delivery
-         FROM org_messages om
-         INNER JOIN org_threads ot ON ot.id = om.thread_id
+         FROM ${t.orgMessages} om
+         INNER JOIN ${t.orgThreads} ot ON ot.id = om.thread_id
          LEFT JOIN members m ON m.id = om.author_member_id
          WHERE om.project_id = ?
            ${msgCursorClause}
@@ -580,72 +589,74 @@ export class MemberResidentSessionService {
       });
     }
 
-    const wiParams: unknown[] = [projectId, memberId, memberId, memberId, memberId];
-    let wiCursorClause = "";
-    if (parsedSince) {
-      wiCursorClause =
-        "AND (wie.created_at > ? OR (wie.created_at = ? AND wie.rowid > ?))";
-      wiParams.push(parsedSince.ts, parsedSince.ts, parsedSince.wiRowId);
-    }
-    wiParams.push(limit * 2);
+    if (!t.isGlobal) {
+      const wiParams: unknown[] = [projectId, memberId, memberId, memberId, memberId];
+      let wiCursorClause = "";
+      if (parsedSince) {
+        wiCursorClause =
+          "AND (wie.created_at > ? OR (wie.created_at = ? AND wie.rowid > ?))";
+        wiParams.push(parsedSince.ts, parsedSince.ts, parsedSince.wiRowId);
+      }
+      wiParams.push(limit * 2);
 
-    const wiRows = this.db
-      .prepare(
-        `SELECT wie.rowid AS row_id, wie.id, wie.item_id, wie.actor_member_id, wie.kind, wie.body_md, wie.created_at,
-                wi.number AS item_number, wi.title AS item_title,
-                m.display_name AS actor_display_name
-         FROM work_item_events wie
-         INNER JOIN work_items wi ON wi.id = wie.item_id
-         LEFT JOIN members m ON m.id = wie.actor_member_id
-         WHERE wi.project_id = ?
-           AND (
-             wi.owner_member_id = ?
-             OR wi.assignee_member_id = ?
-             OR wi.needs_you_member_id = ?
-             OR EXISTS (
-               SELECT 1 FROM work_item_watchers wiw
-               WHERE wiw.item_id = wi.id AND wiw.member_id = ?
+      const wiRows = this.db
+        .prepare(
+          `SELECT wie.rowid AS row_id, wie.id, wie.item_id, wie.actor_member_id, wie.kind, wie.body_md, wie.created_at,
+                  wi.number AS item_number, wi.title AS item_title,
+                  m.display_name AS actor_display_name
+           FROM work_item_events wie
+           INNER JOIN work_items wi ON wi.id = wie.item_id
+           LEFT JOIN members m ON m.id = wie.actor_member_id
+           WHERE wi.project_id = ?
+             AND (
+               wi.owner_member_id = ?
+               OR wi.assignee_member_id = ?
+               OR wi.needs_you_member_id = ?
+               OR EXISTS (
+                 SELECT 1 FROM work_item_watchers wiw
+                 WHERE wiw.item_id = wi.id AND wiw.member_id = ?
+               )
              )
-           )
-           ${wiCursorClause}
-         ORDER BY wie.created_at ASC, wie.rowid ASC
-         LIMIT ?`,
-      )
-      .all(...wiParams) as Array<{
-      row_id: number;
-      id: string;
-      item_id: string;
-      actor_member_id: string | null;
-      kind: string;
-      body_md: string;
-      created_at: number;
-      item_number: number;
-      item_title: string;
-      actor_display_name: string | null;
-    }>;
+             ${wiCursorClause}
+           ORDER BY wie.created_at ASC, wie.rowid ASC
+           LIMIT ?`,
+        )
+        .all(...wiParams) as Array<{
+        row_id: number;
+        id: string;
+        item_id: string;
+        actor_member_id: string | null;
+        kind: string;
+        body_md: string;
+        created_at: number;
+        item_number: number;
+        item_title: string;
+        actor_display_name: string | null;
+      }>;
 
-    for (const row of wiRows) {
-      const label = `item:${row.item_number} ${clampSummaryChars(row.item_title ?? "", 40)}`;
-      const safeBody = clampSummaryChars(
-        redactDeltaSecrets(row.body_md?.trim() || `${row.kind}`),
-        maxSummaryChars,
-      );
-      collected.push({
-        kind: "wi",
-        rowId: row.row_id,
-        sourceKind: "work_item_event",
-        threadId: null,
-        threadTitle: label,
-        eventId: row.id,
-        workItemId: row.item_id,
-        authorMemberId: row.actor_member_id ?? null,
-        authorDisplayName: row.actor_display_name ?? null,
-        isPrivate: false,
-        summary: safeBody,
-        tag: `[来源: item/${label}]`,
-        createdAt: Math.max(0, Math.floor(row.created_at)),
-        cursor: formatCursor(row.created_at, 0, row.row_id),
-      });
+      for (const row of wiRows) {
+        const label = `item:${row.item_number} ${clampSummaryChars(row.item_title ?? "", 40)}`;
+        const safeBody = clampSummaryChars(
+          redactDeltaSecrets(row.body_md?.trim() || `${row.kind}`),
+          maxSummaryChars,
+        );
+        collected.push({
+          kind: "wi",
+          rowId: row.row_id,
+          sourceKind: "work_item_event",
+          threadId: null,
+          threadTitle: label,
+          eventId: row.id,
+          workItemId: row.item_id,
+          authorMemberId: row.actor_member_id ?? null,
+          authorDisplayName: row.actor_display_name ?? null,
+          isPrivate: false,
+          summary: safeBody,
+          tag: `[来源: item/${label}]`,
+          createdAt: Math.max(0, Math.floor(row.created_at)),
+          cursor: formatCursor(row.created_at, 0, row.row_id),
+        });
+      }
     }
 
     collected.sort((a, b) => {
@@ -688,6 +699,7 @@ export class MemberResidentSessionService {
   }
 
   getLatestProjectEventCursor(projectId: string, memberId: string): string | null {
+    const t = getOrgScopedTables(projectId);
     const directorIds = this.getDirectorMemberIds(projectId);
     const msgRows = this.db
       .prepare(
@@ -695,11 +707,11 @@ export class MemberResidentSessionService {
                 ot.kind AS thread_kind, ot.owner_member_id AS thread_owner_id,
                 ot.is_private, ot.participants_json,
                 EXISTS (
-                  SELECT 1 FROM org_deliveries od
+                  SELECT 1 FROM ${t.orgDeliveries} od
                   WHERE od.message_id = om.id AND od.recipient_member_id = ?
                 ) AS has_delivery
-         FROM org_messages om
-         INNER JOIN org_threads ot ON ot.id = om.thread_id
+         FROM ${t.orgMessages} om
+         INNER JOIN ${t.orgThreads} ot ON ot.id = om.thread_id
          WHERE om.project_id = ?
          ORDER BY om.created_at DESC, om.rowid DESC
          LIMIT 50`,
@@ -743,27 +755,29 @@ export class MemberResidentSessionService {
       break;
     }
 
-    const wiRow = this.db
-      .prepare(
-        `SELECT wie.rowid AS row_id, wie.created_at
-         FROM work_item_events wie
-         INNER JOIN work_items wi ON wi.id = wie.item_id
-         WHERE wi.project_id = ?
-           AND (
-             wi.owner_member_id = ?
-             OR wi.assignee_member_id = ?
-             OR wi.needs_you_member_id = ?
-             OR EXISTS (
-               SELECT 1 FROM work_item_watchers wiw
-               WHERE wiw.item_id = wi.id AND wiw.member_id = ?
-             )
-           )
-         ORDER BY wie.created_at DESC, wie.rowid DESC
-         LIMIT 1`,
-      )
-      .get(projectId, memberId, memberId, memberId, memberId) as
-      | { row_id: number; created_at: number }
-      | undefined;
+    const wiRow = t.isGlobal
+      ? undefined
+      : (this.db
+          .prepare(
+            `SELECT wie.rowid AS row_id, wie.created_at
+             FROM work_item_events wie
+             INNER JOIN work_items wi ON wi.id = wie.item_id
+             WHERE wi.project_id = ?
+               AND (
+                 wi.owner_member_id = ?
+                 OR wi.assignee_member_id = ?
+                 OR wi.needs_you_member_id = ?
+                 OR EXISTS (
+                   SELECT 1 FROM work_item_watchers wiw
+                   WHERE wiw.item_id = wi.id AND wiw.member_id = ?
+                 )
+               )
+             ORDER BY wie.created_at DESC, wie.rowid DESC
+             LIMIT 1`,
+          )
+          .get(projectId, memberId, memberId, memberId, memberId) as
+          | { row_id: number; created_at: number }
+          | undefined);
 
     if (wiRow) {
       if (wiRow.created_at > maxTs) {
@@ -823,6 +837,7 @@ export class MemberResidentSessionService {
   }
 
   writeMindCheckpoint(input: WriteMindCheckpointInput): MemberMindCheckpoint {
+    const t = getOrgScopedTables(input.projectId);
     const now = Math.max(0, Math.floor(input.now ?? Date.now()));
     const markRotating = input.markRotating !== false;
     return this.db.transaction(() => {
@@ -830,7 +845,7 @@ export class MemberResidentSessionService {
       const maxRow = this.db
         .prepare(
           `SELECT COALESCE(MAX(checkpoint_seq), 0) AS max_seq
-           FROM member_mind_checkpoints
+           FROM ${t.mindCheckpoints}
            WHERE project_id = ? AND member_id = ?`,
         )
         .get(input.projectId, input.memberId) as { max_seq: number };
@@ -849,7 +864,7 @@ export class MemberResidentSessionService {
 
       this.db
         .prepare(
-          `INSERT INTO member_mind_checkpoints (
+          `INSERT INTO ${t.mindCheckpoints} (
              id, project_id, member_id, resident_session_id, checkpoint_seq,
              summary_md, covered_until_cursor, ledger_hash, approx_tokens, created_at
            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -870,7 +885,7 @@ export class MemberResidentSessionService {
       if (markRotating) {
         this.db
           .prepare(
-            `UPDATE member_resident_sessions
+            `UPDATE ${t.residentSessions}
              SET latest_checkpoint_id = ?,
                  status = 'rotating',
                  turn_count = 0,
@@ -892,7 +907,7 @@ export class MemberResidentSessionService {
       } else {
         this.db
           .prepare(
-            `UPDATE member_resident_sessions
+            `UPDATE ${t.residentSessions}
              SET latest_checkpoint_id = ?,
                  updated_at = ?
              WHERE id = ?`,
@@ -901,7 +916,7 @@ export class MemberResidentSessionService {
       }
 
       const row = this.db
-        .prepare(`SELECT * FROM member_mind_checkpoints WHERE id = ? LIMIT 1`)
+        .prepare(`SELECT * FROM ${t.mindCheckpoints} WHERE id = ? LIMIT 1`)
         .get(id) as MindCheckpointRow;
       return mapCheckpointRow(row);
     })();
@@ -911,9 +926,10 @@ export class MemberResidentSessionService {
     projectId: string,
     memberId: string,
   ): MemberMindCheckpoint | null {
+    const t = getOrgScopedTables(projectId);
     const row = this.db
       .prepare(
-        `SELECT * FROM member_mind_checkpoints
+        `SELECT * FROM ${t.mindCheckpoints}
          WHERE project_id = ? AND member_id = ?
          ORDER BY checkpoint_seq DESC
          LIMIT 1`,
@@ -927,12 +943,13 @@ export class MemberResidentSessionService {
     memberId: string,
     now = Date.now(),
   ): MemberResidentSession | null {
+    const t = getOrgScopedTables(projectId);
     const ts = Math.max(0, Math.floor(now));
     const existing = this.getResidentSession(projectId, memberId);
     if (!existing) return null;
     this.db
       .prepare(
-        `UPDATE member_resident_sessions
+        `UPDATE ${t.residentSessions}
          SET status = 'hibernated',
              hibernated_at = ?,
              updated_at = ?
@@ -944,34 +961,36 @@ export class MemberResidentSessionService {
 
   hibernateIdleSessions(now = Date.now()): MemberResidentSession[] {
     const ts = Math.max(0, Math.floor(now));
-    const activeRows = this.db
-      .prepare(
-        `SELECT * FROM member_resident_sessions
-         WHERE status = 'active'
-         ORDER BY last_active_at ASC`,
-      )
-      .all() as ResidentSessionRow[];
-
     const hibernated: MemberResidentSession[] = [];
-    const updateStmt = this.db.prepare(
-      `UPDATE member_resident_sessions
-       SET status = 'hibernated',
-           hibernated_at = ?,
-           updated_at = ?
-       WHERE id = ? AND status = 'active'`,
-    );
+    const tableNames = ["member_resident_sessions", "studio_global_resident_sessions"] as const;
 
     this.db.transaction(() => {
-      for (const row of activeRows) {
-        const policy = this.getEffectiveRuntimePolicy(row.project_id);
-        if (ts - row.last_active_at >= policy.residentIdleHibernateMs) {
-          const info = updateStmt.run(ts, ts, row.id);
-          if (info.changes > 0) {
-            const updated = this.db
-              .prepare(`SELECT * FROM member_resident_sessions WHERE id = ? LIMIT 1`)
-              .get(row.id) as ResidentSessionRow | undefined;
-            if (updated) {
-              hibernated.push(mapSessionRow(updated));
+      for (const tbl of tableNames) {
+        const activeRows = this.db
+          .prepare(
+            `SELECT * FROM ${tbl}
+             WHERE status = 'active'
+             ORDER BY last_active_at ASC`,
+          )
+          .all() as ResidentSessionRow[];
+        const updateStmt = this.db.prepare(
+          `UPDATE ${tbl}
+           SET status = 'hibernated',
+               hibernated_at = ?,
+               updated_at = ?
+           WHERE id = ? AND status = 'active'`,
+        );
+        for (const row of activeRows) {
+          const policy = this.getEffectiveRuntimePolicy(row.project_id);
+          if (ts - row.last_active_at >= policy.residentIdleHibernateMs) {
+            const info = updateStmt.run(ts, ts, row.id);
+            if (info.changes > 0) {
+              const updated = this.db
+                .prepare(`SELECT * FROM ${tbl} WHERE id = ? LIMIT 1`)
+                .get(row.id) as ResidentSessionRow | undefined;
+              if (updated) {
+                hibernated.push(mapSessionRow(updated));
+              }
             }
           }
         }

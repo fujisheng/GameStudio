@@ -20,6 +20,8 @@ export function isAllWorkspaceScope(scope: WorkspaceScope | undefined): boolean 
 
 export type GlobalCommInlineTarget =
   | { kind: "global_chat" }
+  | { kind: "global_member"; memberId: string; threadId?: string }
+  | { kind: "global_group"; threadId: string }
   | { kind: "discussions" }
   | { kind: "project_supervisor"; projectId: string }
   | { kind: "project_member"; projectId: string; memberId: string; threadId?: string }
@@ -101,6 +103,13 @@ export function setGlobalCommTarget(commTarget: GlobalCommInlineTarget): void {
     prev.kind === normalized.kind &&
     (prev.kind === "global_chat" ||
       prev.kind === "discussions" ||
+      (prev.kind === "global_member" &&
+        normalized.kind === "global_member" &&
+        prev.memberId === normalized.memberId &&
+        prev.threadId === normalized.threadId) ||
+      (prev.kind === "global_group" &&
+        normalized.kind === "global_group" &&
+        prev.threadId === normalized.threadId) ||
       (prev.kind === "project_supervisor" &&
         normalized.kind === "project_supervisor" &&
         prev.projectId === normalized.projectId) ||

@@ -13,6 +13,7 @@ import {
 import type { AuthService, AuthUser } from "../auth/auth-service.js";
 import { ServiceError, parseJson } from "../services/json-helpers.js";
 import type { MemberIdentityService } from "./member-identity-service.js";
+import { getOrgScopedTables, isGlobalOrgScopeId } from "./org-scope.js";
 
 /**
  * Three-layer org ACL service:
@@ -33,8 +34,9 @@ export class MemberOrgAclService {
       return { ...ALL_TRUE_ORG_PERMISSIONS };
     }
 
+    const isGlobal = isGlobalOrgScopeId(projectId);
     const userPermissions = UserPermissionSchema.options.filter((perm) =>
-      this.authService.hasPermission(user, perm, projectId ?? undefined),
+      this.authService.hasPermission(user, perm, isGlobal ? undefined : (projectId ?? undefined)),
     );
 
     if (!projectId) {
@@ -52,10 +54,11 @@ export class MemberOrgAclService {
       });
     }
 
+    const t = getOrgScopedTables(projectId);
     const pmRow = this.db
       .prepare(
         `SELECT org_role, permissions_json
-         FROM project_members
+         FROM ${t.projectMembers}
          WHERE project_id = ? AND member_id = ? AND enabled = 1
          LIMIT 1`,
       )
@@ -92,7 +95,7 @@ export class MemberOrgAclService {
     if (user.role === "admin") {
       return true;
     }
-    if (projectId && !this.authService.canUserAccessProject(user, projectId)) {
+    if (projectId && !isGlobalOrgScopeId(projectId) && !this.authService.canUserAccessProject(user, projectId)) {
       return false;
     }
     const effective = this.getEffectivePermissionsForUser(user, projectId);
@@ -140,12 +143,13 @@ export class MemberOrgAclService {
       };
     }
 
+    const t = getOrgScopedTables(projectId);
     if (!isBotMemberKind(member.kind)) {
       const user = member.userId ? this.authService.getUserById(member.userId) : null;
       if (!user) {
         const pmRow = this.db
           .prepare(
-            "SELECT org_role, permissions_json FROM project_members WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1",
+            `SELECT org_role, permissions_json FROM ${t.projectMembers} WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1`,
           )
           .get(projectId, memberId) as { org_role?: string; permissions_json?: string } | undefined;
         if (!pmRow) {
@@ -170,7 +174,7 @@ export class MemberOrgAclService {
       .prepare(
         `SELECT pm.org_role, pm.permissions_json, pm.source_template_id,
                 bp.autonomy, mt.archetype_id, a.default_permissions_json AS arc_perms
-         FROM project_members pm
+         FROM ${t.projectMembers} pm
          LEFT JOIN bot_profiles bp ON bp.member_id = pm.member_id
          LEFT JOIN member_templates mt ON mt.id = pm.source_template_id
          LEFT JOIN archetypes a ON a.id = mt.archetype_id

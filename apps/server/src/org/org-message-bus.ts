@@ -51,6 +51,7 @@ import {
   type SummaryCadenceMode,
   type TokenEconomyMode,
 } from "@gamestudio/protocol";
+import { getOrgScopedTables } from "./org-scope.js";
 
 export const PostOrgMessageWithMentionsInputSchema = PostOrgMessageInputSchema.extend({
   mentions: z.array(StructuredMentionSchema).max(50).optional(),
@@ -719,9 +720,10 @@ export class OrgMessageBus {
     if (actor.isSystem) return true;
     if (actor.user?.role === "admin") return true;
     if (actor.memberId) {
+      const t = getOrgScopedTables(projectId);
       const pm = this.db
         .prepare(
-          `SELECT org_role FROM project_members
+          `SELECT org_role FROM ${t.projectMembers}
            WHERE project_id = ? AND member_id = ? AND enabled = 1
            LIMIT 1`,
         )
@@ -735,13 +737,17 @@ export class OrgMessageBus {
     if (!thread.isPrivate && thread.kind !== "dm") {
       return true;
     }
-    if (this.isProjectOwnerOrAdmin(thread.projectId, actor)) {
+    if (actor.isSystem) {
       return true;
     }
     if (actor.memberId && thread.participants.includes(actor.memberId)) {
       return true;
     }
     if (actor.memberId && thread.ownerMemberId === actor.memberId) {
+      return true;
+    }
+    // 1v1 DM threads are strictly isolated to participants (even against admins)
+    if (thread.kind !== "dm" && this.isProjectOwnerOrAdmin(thread.projectId, actor)) {
       return true;
     }
     return false;
@@ -769,6 +775,7 @@ export class OrgMessageBus {
   private getActiveTurnStatusMap(projectId: string, threadIds: string[]): Map<string, BotTurnStatus> {
     const result = new Map<string, BotTurnStatus>();
     if (threadIds.length === 0) return result;
+    const t = getOrgScopedTables(projectId);
     const chunkSize = 200;
     for (let i = 0; i < threadIds.length; i += chunkSize) {
       const chunk = threadIds.slice(i, i + chunkSize);
@@ -776,7 +783,7 @@ export class OrgMessageBus {
       const rows = this.db
         .prepare(
           `SELECT thread_id, status
-           FROM bot_turns
+           FROM ${t.botTurns}
            WHERE project_id = ? AND thread_id IN (${placeholders})
            ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END ASC,
                     updated_at DESC, created_at DESC, rowid DESC`,
@@ -802,9 +809,10 @@ export class OrgMessageBus {
   }
 
   private loadThreadRowOrThrow(projectId: string, threadId: string): ThreadRow {
+    const t = getOrgScopedTables(projectId);
     return assertFound(
       this.db
-        .prepare("SELECT * FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .prepare(`SELECT * FROM ${t.orgThreads} WHERE id = ? AND project_id = ? LIMIT 1`)
         .get(threadId, projectId) as ThreadRow | undefined,
       `Thread '${threadId}' not found`,
       "THREAD_NOT_FOUND",
@@ -814,27 +822,39 @@ export class OrgMessageBus {
   private hydrateMessages(messages: OrgMessage[]): HydratedOrgMessage[] {
     if (messages.length === 0) return [];
 
-    // 1. Batch query org_mentions with a single IN clause per chunk (no N+1)
-    const messageIds = Array.from(new Set(messages.map((m) => m.id)));
+    // 1. Batch query org_mentions / studio_global_org_mentions per scope (no N+1)
+    const projectMessageIds: string[] = [];
+    const globalMessageIds: string[] = [];
+    const seenIds = new Set<string>();
+    for (const m of messages) {
+      if (seenIds.has(m.id)) continue;
+      seenIds.add(m.id);
+      if (getOrgScopedTables(m.projectId).isGlobal) globalMessageIds.push(m.id);
+      else projectMessageIds.push(m.id);
+    }
     const mentionRowsByMsg = new Map<string, MentionRow[]>();
     const chunkSize = 500;
-    for (let i = 0; i < messageIds.length; i += chunkSize) {
-      const chunk = messageIds.slice(i, i + chunkSize);
-      const placeholders = chunk.map(() => "?").join(", ");
-      const rows = this.db
-        .prepare(
-          `SELECT id, project_id, message_id, mention_kind, mention_key, resolved_member_id, created_at
-           FROM org_mentions
-           WHERE message_id IN (${placeholders})
-           ORDER BY created_at ASC, rowid ASC`,
-        )
-        .all(...chunk) as MentionRow[];
-      for (const row of rows) {
-        const list = mentionRowsByMsg.get(row.message_id);
-        if (list) list.push(row);
-        else mentionRowsByMsg.set(row.message_id, [row]);
+    const loadMentions = (tableName: string, ids: string[]) => {
+      for (let i = 0; i < ids.length; i += chunkSize) {
+        const chunk = ids.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => "?").join(", ");
+        const rows = this.db
+          .prepare(
+            `SELECT id, project_id, message_id, mention_kind, mention_key, resolved_member_id, created_at
+             FROM ${tableName}
+             WHERE message_id IN (${placeholders})
+             ORDER BY created_at ASC, rowid ASC`,
+          )
+          .all(...chunk) as MentionRow[];
+        for (const row of rows) {
+          const list = mentionRowsByMsg.get(row.message_id);
+          if (list) list.push(row);
+          else mentionRowsByMsg.set(row.message_id, [row]);
+        }
       }
-    }
+    };
+    loadMentions("org_mentions", projectMessageIds);
+    loadMentions("studio_global_org_mentions", globalMessageIds);
 
     // 2. Collect author + mentioned member IDs in ONE summary lookup
     const memberIdSet = new Set<string>();
@@ -959,10 +979,11 @@ export class OrgMessageBus {
   }
 
   ensureHomeThread(projectId: string, memberId: string, title?: string): OrgThread {
+    const t = getOrgScopedTables(projectId);
     const findExisting = () =>
       this.db
         .prepare(
-          `SELECT * FROM org_threads
+          `SELECT * FROM ${t.orgThreads}
            WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
            LIMIT 1`,
         )
@@ -975,7 +996,7 @@ export class OrgMessageBus {
 
     const now = Date.now();
     const insertStmt = this.db.prepare(
-      `INSERT OR IGNORE INTO org_threads (
+      `INSERT OR IGNORE INTO ${t.orgThreads} (
          id, project_id, kind, title, owner_member_id, work_item_id,
          is_private, participants_json, version, created_by_member_id, created_at, updated_at
        ) VALUES (?, ?, 'home', ?, ?, NULL, 0, ?, 1, ?, ?, ?)`,
@@ -1078,6 +1099,7 @@ export class OrgMessageBus {
       );
     }
 
+    const t = getOrgScopedTables(projectId);
     const participants = new Set<string>(data.participants);
     if (actor.memberId) participants.add(actor.memberId);
     const isPrivate = data.kind === "dm" ? true : Boolean(data.isPrivate);
@@ -1088,7 +1110,7 @@ export class OrgMessageBus {
 
     this.db
       .prepare(
-        `INSERT INTO org_threads (
+        `INSERT INTO ${t.orgThreads} (
            id, project_id, kind, title, description, settings_json, owner_member_id, work_item_id,
            is_private, participants_json, version, created_by_member_id, archived_at, created_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NULL, ?, ?)`,
@@ -1111,7 +1133,7 @@ export class OrgMessageBus {
 
     return {
       ...mapThreadRow(
-        this.db.prepare("SELECT * FROM org_threads WHERE id = ? LIMIT 1").get(id) as ThreadRow,
+        this.db.prepare(`SELECT * FROM ${t.orgThreads} WHERE id = ? LIMIT 1`).get(id) as ThreadRow,
       ),
       activeTurnStatus: null,
     };
@@ -1122,19 +1144,20 @@ export class OrgMessageBus {
     actor: OrgMessageBusActor,
     rawQuery?: Partial<ListOrgThreadsQuery>,
   ): OrgThread[] {
+    const t = getOrgScopedTables(projectId);
     const query = parseWithSchema(ListOrgThreadsQuerySchema, rawQuery ?? {}, "INVALID_THREADS_QUERY");
     const rows = (
       query.includeArchived
         ? this.db
             .prepare(
-              `SELECT * FROM org_threads
+              `SELECT * FROM ${t.orgThreads}
                WHERE project_id = ?
                ORDER BY updated_at DESC`,
             )
             .all(projectId)
         : this.db
             .prepare(
-              `SELECT * FROM org_threads
+              `SELECT * FROM ${t.orgThreads}
                WHERE project_id = ? AND archived_at IS NULL
                ORDER BY updated_at DESC`,
             )
@@ -1151,7 +1174,7 @@ export class OrgMessageBus {
     const memberId = query.memberId;
     const memberWorkItemIds = new Set<string>();
     const memberActivityThreadIds = new Set<string>();
-    if (memberId && (!allowedKinds || allowedKinds.has("item"))) {
+    if (!t.isGlobal && memberId && (!allowedKinds || allowedKinds.has("item"))) {
       const wiRows = this.db
         .prepare(
           `SELECT id FROM work_items
@@ -1169,10 +1192,10 @@ export class OrgMessageBus {
 
       const actRows = this.db
         .prepare(
-          `SELECT DISTINCT thread_id FROM org_messages
+          `SELECT DISTINCT thread_id FROM ${t.orgMessages}
            WHERE project_id = ? AND author_member_id = ?
            UNION
-           SELECT DISTINCT thread_id FROM org_deliveries
+           SELECT DISTINCT thread_id FROM ${t.orgDeliveries}
            WHERE project_id = ? AND recipient_member_id = ?`,
         )
         .all(projectId, memberId, projectId, memberId) as Array<{ thread_id: string }>;
@@ -1184,7 +1207,7 @@ export class OrgMessageBus {
       const uRows = this.db
         .prepare(
           `SELECT thread_id, COUNT(*) AS cnt
-           FROM org_deliveries
+           FROM ${t.orgDeliveries}
            WHERE project_id = ? AND recipient_member_id = ? AND status = 'unread'
            GROUP BY thread_id`,
         )
@@ -1229,7 +1252,7 @@ export class OrgMessageBus {
     for (const thread of visibleThreads) {
       const lastMsg = this.db
         .prepare(
-          `SELECT body_md FROM org_messages
+          `SELECT body_md FROM ${t.orgMessages}
            WHERE thread_id = ?
            ORDER BY created_at DESC
            LIMIT 1`,
@@ -1261,14 +1284,16 @@ export class OrgMessageBus {
         }
       | undefined;
     try {
-      row = this.db
-        .prepare(
-          `SELECT token_economy_mode, delegation_mode, auto_group_mode, summary_cadence
-           FROM project_org_configs
-           WHERE project_id = ?
-           LIMIT 1`,
-        )
-        .get(projectId) as typeof row;
+      row = getOrgScopedTables(projectId).isGlobal
+        ? undefined
+        : (this.db
+            .prepare(
+              `SELECT token_economy_mode, delegation_mode, auto_group_mode, summary_cadence
+               FROM project_org_configs
+               WHERE project_id = ?
+               LIMIT 1`,
+            )
+            .get(projectId) as typeof row);
     } catch {
       row = undefined;
     }
@@ -1295,6 +1320,9 @@ export class OrgMessageBus {
 
   private assertMissionBelongsToProject(projectId: string, missionId?: string | null): void {
     if (!missionId?.trim()) return;
+    if (getOrgScopedTables(projectId).isGlobal) {
+      throw new ServiceError("全局作用域不支持绑定项目根任务", 400, "GLOBAL_MISSION_UNSUPPORTED");
+    }
     const row = this.db
       .prepare("SELECT id, project_id FROM supervisor_missions WHERE id = ? LIMIT 1")
       .get(missionId.trim()) as { id: string; project_id: string | null } | undefined;
@@ -1361,12 +1389,13 @@ export class OrgMessageBus {
     const settings = OrgThreadSettingsSchema.parse({
       mentionOnly: data.mentionOnly ?? false,
     });
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     const id = newId("othread");
 
     this.db
       .prepare(
-        `INSERT INTO org_threads (
+        `INSERT INTO ${t.orgThreads} (
            id, project_id, kind, title, description, settings_json, owner_member_id, work_item_id,
            is_private, participants_json, version, created_by_member_id, archived_at,
            is_dynamic_group, group_max_messages, group_max_turns_per_member,
@@ -1468,9 +1497,10 @@ export class OrgMessageBus {
 
     if (row.group_status === "concluded" || row.group_status === "archived") {
       if (shouldArchive && row.group_status !== "archived") {
+        const t = getOrgScopedTables(projectId);
         this.db
           .prepare(
-            `UPDATE org_threads SET
+            `UPDATE ${t.orgThreads} SET
                group_status = 'archived',
                archived_at = COALESCE(archived_at, ?),
                concluded_at = COALESCE(concluded_at, ?),
@@ -1492,10 +1522,11 @@ export class OrgMessageBus {
       };
     }
 
+    const t = getOrgScopedTables(projectId);
     const nextStatus: DynamicGroupStatus = shouldArchive ? "archived" : "concluded";
     this.db
       .prepare(
-        `UPDATE org_threads SET
+        `UPDATE ${t.orgThreads} SET
            group_status = ?,
            concluded_at = ?,
            archived_at = CASE WHEN ? = 1 THEN COALESCE(archived_at, ?) ELSE archived_at END,
@@ -1518,18 +1549,18 @@ export class OrgMessageBus {
     let targetParentThreadId: string | null = null;
     if (input.parentThreadId?.trim() && input.parentThreadId.trim() !== threadId) {
       const candidate = this.db
-        .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .prepare(`SELECT id FROM ${t.orgThreads} WHERE id = ? AND project_id = ? LIMIT 1`)
         .get(input.parentThreadId.trim(), projectId) as { id: string } | undefined;
       if (candidate) targetParentThreadId = candidate.id;
     }
-    if (!targetParentThreadId && effectiveMissionId) {
+    if (!targetParentThreadId && effectiveMissionId && !t.isGlobal) {
       const mRow = this.db
         .prepare("SELECT origin_thread_id FROM supervisor_missions WHERE id = ? LIMIT 1")
         .get(effectiveMissionId) as { origin_thread_id: string | null } | undefined;
       const originTid = mRow?.origin_thread_id?.trim() || null;
       if (originTid && originTid !== threadId) {
         const candidate = this.db
-          .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+          .prepare(`SELECT id FROM ${t.orgThreads} WHERE id = ? AND project_id = ? LIMIT 1`)
           .get(originTid, projectId) as { id: string } | undefined;
         if (candidate) targetParentThreadId = candidate.id;
       }
@@ -1622,9 +1653,10 @@ export class OrgMessageBus {
     });
     const now = Date.now();
 
+    const t = getOrgScopedTables(projectId);
     const res = this.db
       .prepare(
-        `UPDATE org_threads SET
+        `UPDATE ${t.orgThreads} SET
            title = ?,
            description = ?,
            participants_json = ?,
@@ -1666,10 +1698,11 @@ export class OrgMessageBus {
       return this.attachActiveTurnStatus(projectId, thread);
     }
 
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     this.db
       .prepare(
-        `UPDATE org_threads SET
+        `UPDATE ${t.orgThreads} SET
            archived_at = ?,
            version = version + 1,
            updated_at = ?
@@ -1693,10 +1726,11 @@ export class OrgMessageBus {
       return this.attachActiveTurnStatus(projectId, thread);
     }
 
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     this.db
       .prepare(
-        `UPDATE org_threads SET
+        `UPDATE ${t.orgThreads} SET
            archived_at = NULL,
            version = version + 1,
            updated_at = ?
@@ -1716,10 +1750,11 @@ export class OrgMessageBus {
     actor: OrgMessageBusActor,
     limit = 100,
   ): { thread: OrgThread; messages: HydratedOrgMessage[] } {
+    const t = getOrgScopedTables(projectId);
     const thread = this.getThread(projectId, threadId, actor);
     const rows = this.db
       .prepare(
-        `SELECT * FROM org_messages
+        `SELECT * FROM ${t.orgMessages}
          WHERE project_id = ? AND thread_id = ?
          ORDER BY created_at ASC
          LIMIT ?`,
@@ -1737,11 +1772,12 @@ export class OrgMessageBus {
     messageId: string,
     actor: OrgMessageBusActor,
   ): { thread: OrgThread; message: HydratedOrgMessage } {
+    const t = getOrgScopedTables(projectId);
     const thread = this.getThread(projectId, threadId, actor);
     const row = assertFound(
       this.db
         .prepare(
-          `SELECT * FROM org_messages
+          `SELECT * FROM ${t.orgMessages}
            WHERE id = ? AND project_id = ? AND thread_id = ?
            LIMIT 1`,
         )
@@ -1755,9 +1791,10 @@ export class OrgMessageBus {
     };
   }
 
-  private getMessageDeliveries(messageId: string): OrgDelivery[] {
+  private getMessageDeliveries(messageId: string, projectId?: string): OrgDelivery[] {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
-      .prepare("SELECT * FROM org_deliveries WHERE message_id = ? ORDER BY created_at ASC")
+      .prepare(`SELECT * FROM ${t.orgDeliveries} WHERE message_id = ? ORDER BY created_at ASC`)
       .all(messageId) as DeliveryRow[];
     return rows.map(mapDeliveryRow);
   }
@@ -1786,13 +1823,14 @@ export class OrgMessageBus {
           )
         : undefined;
     const explicitMentions: StructuredMention[] = data.mentions ?? rawPayloadMentions ?? [];
+    const t = getOrgScopedTables(projectId);
     const thread = this.getThread(projectId, threadId, actor);
 
     // Idempotency guard
     if (data.idempotencyKey) {
       const existingMsg = this.db
         .prepare(
-          `SELECT * FROM org_messages
+          `SELECT * FROM ${t.orgMessages}
            WHERE project_id = ? AND idempotency_key = ?
            LIMIT 1`,
         )
@@ -1800,7 +1838,7 @@ export class OrgMessageBus {
       if (existingMsg) {
         return {
           message: this.hydrateMessages([mapMessageRow(existingMsg)])[0]!,
-          deliveries: this.getMessageDeliveries(existingMsg.id),
+          deliveries: this.getMessageDeliveries(existingMsg.id, projectId),
           deduplicated: true,
         };
       }
@@ -1848,7 +1886,7 @@ export class OrgMessageBus {
     const replyParent = data.replyToMessageId
       ? (this.db
           .prepare(
-            "SELECT author_member_id, hop_count FROM org_messages WHERE id = ? AND project_id = ? LIMIT 1",
+            `SELECT author_member_id, hop_count FROM ${t.orgMessages} WHERE id = ? AND project_id = ? LIMIT 1`,
           )
           .get(data.replyToMessageId, projectId) as
           | { author_member_id: string | null; hop_count: number }
@@ -2232,7 +2270,7 @@ export class OrgMessageBus {
     this.db.transaction(() => {
       this.db
         .prepare(
-          `INSERT INTO org_messages (
+          `INSERT INTO ${t.orgMessages} (
              id, project_id, thread_id, msg_type, author_member_id, author_user_id,
              reply_to_message_id, work_item_id, subject, body_md, payload_json,
              hop_count, idempotency_key, version, created_at
@@ -2257,12 +2295,12 @@ export class OrgMessageBus {
 
       this.db
         .prepare(
-          `UPDATE org_threads SET version = version + 1, updated_at = ? WHERE id = ?`,
+          `UPDATE ${t.orgThreads} SET version = version + 1, updated_at = ? WHERE id = ?`,
         )
         .run(now, threadId);
 
       // Append status updates as silent comment events on the linked Work Item (never wakes)
-      if (data.msgType === "status" && workItemId) {
+      if (!t.isGlobal && data.msgType === "status" && workItemId) {
         this.db
           .prepare(
             `INSERT INTO work_item_events (
@@ -2281,7 +2319,7 @@ export class OrgMessageBus {
       }
 
       const mentionStmt = this.db.prepare(
-        `INSERT INTO org_mentions (
+        `INSERT INTO ${t.orgMentions} (
            id, project_id, message_id, mention_kind, mention_key, resolved_member_id, created_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
@@ -2298,7 +2336,7 @@ export class OrgMessageBus {
       }
 
       const deliveryStmt = this.db.prepare(
-        `INSERT OR IGNORE INTO org_deliveries (
+        `INSERT OR IGNORE INTO ${t.orgDeliveries} (
            id, project_id, thread_id, message_id, recipient_member_id, recipient_user_id,
            reason, wake_requested, status, held_reason, read_at, acted_at, version, created_at, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, 1, ?, ?)`,
@@ -2339,7 +2377,7 @@ export class OrgMessageBus {
         }
 
         // Security invariant: @ never grants project access to unauthorized human users
-        if (pm.kind === "human" && pm.userId) {
+        if (pm.kind === "human" && pm.userId && !t.isGlobal) {
           const canAccess = this.authService.canUserAccessProject(pm.userId, projectId);
           if (!canAccess) {
             continue;
@@ -2375,7 +2413,7 @@ export class OrgMessageBus {
               now,
             );
             const row = this.db
-              .prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1")
+              .prepare(`SELECT * FROM ${t.orgDeliveries} WHERE id = ? LIMIT 1`)
               .get(heldId) as DeliveryRow | undefined;
             if (row) createdDeliveries.push(mapDeliveryRow(row));
           }
@@ -2399,7 +2437,7 @@ export class OrgMessageBus {
           now,
         );
         const row = this.db
-          .prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1")
+          .prepare(`SELECT * FROM ${t.orgDeliveries} WHERE id = ? LIMIT 1`)
           .get(delId) as DeliveryRow | undefined;
         if (row) createdDeliveries.push(mapDeliveryRow(row));
 
@@ -2420,7 +2458,7 @@ export class OrgMessageBus {
       if (actor.userId) targetUserIds.add(actor.userId);
       for (const pid of thread.participants) {
         const pm = byId.get(pid);
-        if (pm?.kind === "human" && pm.userId && this.authService.canUserAccessProject(pm.userId, projectId)) {
+        if (pm?.kind === "human" && pm.userId && (t.isGlobal || this.authService.canUserAccessProject(pm.userId, projectId))) {
           targetUserIds.add(pm.userId);
         }
       }
@@ -2499,7 +2537,7 @@ export class OrgMessageBus {
     }
 
     const msgRow = this.db
-      .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+      .prepare(`SELECT * FROM ${t.orgMessages} WHERE id = ? LIMIT 1`)
       .get(messageId) as MessageRow;
     const hydratedMessage = this.hydrateMessages([mapMessageRow(msgRow)])[0]!;
     this.options.onMessageCommitted?.({
@@ -3043,26 +3081,30 @@ export class OrgMessageBus {
   }
 
   countUnreadMentionsForUser(userId: string, memberId: string | null): number {
-    const row = (
-      memberId
-        ? this.db
-            .prepare(
-              `SELECT COUNT(*) AS cnt FROM org_deliveries
-               WHERE (recipient_user_id = ? OR recipient_member_id = ?)
-                 AND status = 'unread'
-                 AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
-            )
-            .get(userId, memberId, ...INBOX_UNREAD_REASONS)
-        : this.db
-            .prepare(
-              `SELECT COUNT(*) AS cnt FROM org_deliveries
-               WHERE recipient_user_id = ?
-                 AND status = 'unread'
-                 AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
-            )
-            .get(userId, ...INBOX_UNREAD_REASONS)
-    ) as { cnt: number };
-    return row?.cnt ?? 0;
+    let total = 0;
+    for (const tbl of ["org_deliveries", "studio_global_org_deliveries"] as const) {
+      const row = (
+        memberId
+          ? this.db
+              .prepare(
+                `SELECT COUNT(*) AS cnt FROM ${tbl}
+                 WHERE (recipient_user_id = ? OR recipient_member_id = ?)
+                   AND status = 'unread'
+                   AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
+              )
+              .get(userId, memberId, ...INBOX_UNREAD_REASONS)
+          : this.db
+              .prepare(
+                `SELECT COUNT(*) AS cnt FROM ${tbl}
+                 WHERE recipient_user_id = ?
+                   AND status = 'unread'
+                   AND reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})`,
+              )
+              .get(userId, ...INBOX_UNREAD_REASONS)
+      ) as { cnt: number };
+      total += row?.cnt ?? 0;
+    }
+    return total;
   }
 
   listUserInboxDeliveries(
@@ -3078,7 +3120,7 @@ export class OrgMessageBus {
   } {
     const limit = Math.max(1, Math.min(200, opts?.limit ?? 80));
     const statusClause = opts?.includeRead ? "d.status IN ('unread', 'read', 'acted')" : "d.status = 'unread'";
-    const rows = (
+    const projRows = (
       memberId
         ? this.db
             .prepare(
@@ -3110,21 +3152,65 @@ export class OrgMessageBus {
       DeliveryRow & { thread_title: string; thread_kind: string; project_name: string }
     >;
 
-    const visibleRows = rows.filter(
-      (r) => !allowedProjectIds || allowedProjectIds.has(r.project_id),
-    );
+    const globalRows = (
+      memberId
+        ? this.db
+            .prepare(
+              `SELECT d.*, t.title AS thread_title, t.kind AS thread_kind, '全局协作' AS project_name
+               FROM studio_global_org_deliveries d
+               INNER JOIN studio_global_org_threads t ON t.id = d.thread_id
+               WHERE (d.recipient_user_id = ? OR d.recipient_member_id = ?)
+                 AND ${statusClause}
+                 AND d.reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})
+               ORDER BY d.created_at DESC
+               LIMIT ?`,
+            )
+            .all(_user.id, memberId, ...INBOX_UNREAD_REASONS, limit)
+        : this.db
+            .prepare(
+              `SELECT d.*, t.title AS thread_title, t.kind AS thread_kind, '全局协作' AS project_name
+               FROM studio_global_org_deliveries d
+               INNER JOIN studio_global_org_threads t ON t.id = d.thread_id
+               WHERE d.recipient_user_id = ?
+                 AND ${statusClause}
+                 AND d.reason IN (${INBOX_UNREAD_REASON_PLACEHOLDERS})
+               ORDER BY d.created_at DESC
+               LIMIT ?`,
+            )
+            .all(_user.id, ...INBOX_UNREAD_REASONS, limit)
+    ) as Array<
+      DeliveryRow & { thread_title: string; thread_kind: string; project_name: string }
+    >;
 
-    const messageIds = Array.from(new Set(visibleRows.map((r) => r.message_id)));
+    const visibleRows = [
+      ...projRows.filter((r) => !allowedProjectIds || allowedProjectIds.has(r.project_id)),
+      ...globalRows,
+    ]
+      .sort((a, b) => b.created_at - a.created_at)
+      .slice(0, limit);
+
+    const projectMessageIds: string[] = [];
+    const globalMessageIds: string[] = [];
+    const seenMsgIds = new Set<string>();
+    for (const r of visibleRows) {
+      if (seenMsgIds.has(r.message_id)) continue;
+      seenMsgIds.add(r.message_id);
+      if (getOrgScopedTables(r.project_id).isGlobal) globalMessageIds.push(r.message_id);
+      else projectMessageIds.push(r.message_id);
+    }
     const messagesById = new Map<string, OrgMessage>();
-    if (messageIds.length > 0) {
-      const ph = messageIds.map(() => "?").join(", ");
+    const loadMsgs = (tableName: string, ids: string[]) => {
+      if (ids.length === 0) return;
+      const ph = ids.map(() => "?").join(", ");
       const msgRows = this.db
-        .prepare(`SELECT * FROM org_messages WHERE id IN (${ph})`)
-        .all(...messageIds) as MessageRow[];
+        .prepare(`SELECT * FROM ${tableName} WHERE id IN (${ph})`)
+        .all(...ids) as MessageRow[];
       for (const m of this.hydrateMessages(msgRows.map(mapMessageRow))) {
         messagesById.set(m.id, m);
       }
-    }
+    };
+    loadMsgs("org_messages", projectMessageIds);
+    loadMsgs("studio_global_org_messages", globalMessageIds);
 
     const deliveries: OrgInboxMessageItem[] = [];
     const directorDigests: OrgInboxMessageItem[] = [];
@@ -3163,17 +3249,25 @@ export class OrgMessageBus {
     action: "read" | "act" | "dismiss",
     expectedVersion?: number,
   ): OrgDelivery {
-    const row = assertFound(
-      this.db
+    let targetTable: "org_deliveries" | "studio_global_org_deliveries" = "org_deliveries";
+    let found = this.db
+      .prepare(
+        `SELECT * FROM org_deliveries
+         WHERE message_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
+         LIMIT 1`,
+      )
+      .get(messageId, recipientMemberId, userId) as DeliveryRow | undefined;
+    if (!found) {
+      targetTable = "studio_global_org_deliveries";
+      found = this.db
         .prepare(
-          `SELECT * FROM org_deliveries
+          `SELECT * FROM studio_global_org_deliveries
            WHERE message_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
            LIMIT 1`,
         )
-        .get(messageId, recipientMemberId, userId) as DeliveryRow | undefined,
-      "Delivery not found",
-      "DELIVERY_NOT_FOUND",
-    );
+        .get(messageId, recipientMemberId, userId) as DeliveryRow | undefined;
+    }
+    const row = assertFound(found, "Delivery not found", "DELIVERY_NOT_FOUND");
     if (expectedVersion !== undefined && row.version !== expectedVersion) {
       throw new ServiceError("投递状态版本冲突，请刷新后重试", 409, "DELIVERY_VERSION_CONFLICT");
     }
@@ -3185,7 +3279,7 @@ export class OrgMessageBus {
 
     const res = this.db
       .prepare(
-        `UPDATE org_deliveries SET
+        `UPDATE ${targetTable} SET
            status = ?, read_at = ?, acted_at = ?, version = version + 1, updated_at = ?
          WHERE id = ? AND version = ?`,
       )
@@ -3196,34 +3290,40 @@ export class OrgMessageBus {
 
     this.options.onInboxUpdated?.(userId);
     return mapDeliveryRow(
-      this.db.prepare("SELECT * FROM org_deliveries WHERE id = ? LIMIT 1").get(row.id) as DeliveryRow,
+      this.db.prepare(`SELECT * FROM ${targetTable} WHERE id = ? LIMIT 1`).get(row.id) as DeliveryRow,
     );
   }
 
   markAllDeliveriesRead(recipientMemberId: string, userId: string, projectId?: string): number {
     const now = Date.now();
-    const res = projectId
-      ? this.db
+    let totalChanges = 0;
+    if (projectId) {
+      const tbl = getOrgScopedTables(projectId).orgDeliveries;
+      totalChanges = this.db
+        .prepare(
+          `UPDATE ${tbl} SET
+             status = 'read', read_at = COALESCE(read_at, ?),
+             version = version + 1, updated_at = ?
+           WHERE project_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
+             AND status = 'unread'`,
+        )
+        .run(now, now, projectId, recipientMemberId, userId).changes;
+    } else {
+      for (const tbl of ["org_deliveries", "studio_global_org_deliveries"] as const) {
+        totalChanges += this.db
           .prepare(
-            `UPDATE org_deliveries SET
-               status = 'read', read_at = COALESCE(read_at, ?),
-               version = version + 1, updated_at = ?
-             WHERE project_id = ? AND (recipient_member_id = ? OR recipient_user_id = ?)
-               AND status = 'unread'`,
-          )
-          .run(now, now, projectId, recipientMemberId, userId)
-      : this.db
-          .prepare(
-            `UPDATE org_deliveries SET
+            `UPDATE ${tbl} SET
                status = 'read', read_at = COALESCE(read_at, ?),
                version = version + 1, updated_at = ?
              WHERE (recipient_member_id = ? OR recipient_user_id = ?)
                AND status = 'unread'`,
           )
-          .run(now, now, recipientMemberId, userId);
-    if (res.changes > 0) {
+          .run(now, now, recipientMemberId, userId).changes;
+      }
+    }
+    if (totalChanges > 0) {
       this.options.onInboxUpdated?.(userId);
     }
-    return res.changes;
+    return totalChanges;
   }
 }

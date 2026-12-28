@@ -22,8 +22,12 @@ import {
   actorFromRequest,
   assertMemberBelongsToProject,
   assertOrgModelSelectionAllowed,
+  assertOrgScopePermission,
+  assertOrgScopeUserPermission,
+  assertOrgScopeVisible,
   type OrgRouteGuards,
 } from "./shared.js";
+import { isGlobalOrgScopeId } from "../../../org/org-scope.js";
 
 /**
  * Isolated legacy lazy-initialization side effect on GET /api/projects/:projectId/org/members.
@@ -71,8 +75,19 @@ export function registerOrgMemberRoutes(
 
   app.get("/api/projects/:projectId/org/members", { preHandler: bridgeReadGuard }, async (req) => {
     const { projectId } = req.params as { projectId: string };
-    assertProjectVisible(ctx, req.authUser!, projectId);
-    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    assertOrgScopeVisible(ctx, req.authUser!, projectId);
+    assertOrgScopeUserPermission(ctx, req.authUser!, "view", projectId);
+    if (isGlobalOrgScopeId(projectId)) {
+      const members = ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      return {
+        members,
+        orgSettings: ctx.orgSettingsService.getProjectOrgConfig(projectId),
+        effectivePermissions: ctx.memberOrgAclService.getEffectivePermissionsForUser(
+          req.authUser!,
+          projectId,
+        ),
+      };
+    }
     lazyBackfillDefaultDirectorForLegacyProject(ctx, projectId);
     return {
       members: ctx.memberTemplateService.listProjectOrgMembers(projectId),
@@ -86,8 +101,11 @@ export function registerOrgMemberRoutes(
 
   app.post("/api/projects/:projectId/org/members", { preHandler: userGuard }, async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
-    assertProjectVisible(ctx, req.authUser!, projectId);
-    ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+    assertOrgScopeVisible(ctx, req.authUser!, projectId);
+    assertOrgScopePermission(ctx, req.authUser!, "manage_org", projectId);
+    if (isGlobalOrgScopeId(projectId)) {
+      ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+    }
     const body = validateInput(
       z.object({
         kind: z.enum(["human", "bot"]),
@@ -204,8 +222,8 @@ export function registerOrgMemberRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "manage_org", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "manage_org", projectId);
       const q = (req.query ?? {}) as { replacementDirectorMemberId?: string };
       const body = (req.body ?? {}) as { replacementDirectorMemberId?: string | null };
       const replacementDirectorMemberId =
@@ -278,7 +296,7 @@ export function registerOrgMemberRoutes(
         memberId,
         Buffer.concat(chunks, totalBytes),
       );
-      ctx.wsHub.broadcastToWeb(projectId, {
+      ctx.wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
         type: "org.member.updated",
         projectId,
         memberId,
@@ -310,7 +328,7 @@ export function registerOrgMemberRoutes(
         throw new ServiceError(`Project member '${memberId}' not found`, 404, "PROJECT_MEMBER_NOT_FOUND");
       }
       const avatar = resetMemberCustomAvatar(ctx.db, ctx.config.dataDir, memberId);
-      ctx.wsHub.broadcastToWeb(projectId, {
+      ctx.wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
         type: "org.member.updated",
         projectId,
         memberId,

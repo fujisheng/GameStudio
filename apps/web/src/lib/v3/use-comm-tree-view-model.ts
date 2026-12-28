@@ -4,7 +4,7 @@ import {
   type Project,
   type ProjectOrgMember,
 } from "@gamestudio/protocol";
-import { api } from "../api";
+import { api, STUDIO_GLOBAL_SCOPE_ID } from "../api";
 import {
   createMemberSession,
   notifyCommThreadsChanged,
@@ -153,6 +153,23 @@ export interface CommTreeViewModelOptions {
   onReload?: () => void;
 }
 
+export interface GlobalBotItemVM {
+  member: ProjectOrgMember;
+  isActive: boolean;
+  hasUnread: boolean;
+  timeText: string;
+  summary: string;
+  onSelect: () => void;
+}
+
+export interface GlobalGroupItemVM {
+  group: OrgThreadV3;
+  isActive: boolean;
+  hasUnread: boolean;
+  timeText: string;
+  onSelect: () => void;
+}
+
 export interface CommTreeViewModel {
   scope: CommScope;
   selection: UnifiedCommSelection;
@@ -184,6 +201,17 @@ export interface CommTreeViewModel {
   botItems: CommBotTreeItemVM[];
   myAgentsItem: CommPersonalAgentsItemVM | null;
   groupItems: CommGroupItemVM[];
+  globalMembers: ProjectOrgMember[];
+  globalBotItems: GlobalBotItemVM[];
+  globalGroupItems: GlobalGroupItemVM[];
+  createGlobalGroupOpen: boolean;
+  setCreateGlobalGroupOpen: (open: boolean) => void;
+  addGlobalBotOpen: boolean;
+  setAddGlobalBotOpen: (open: boolean) => void;
+  openGlobalMember: (memberId: string, threadId?: string) => void;
+  openGlobalGroup: (threadId: string) => void;
+  handleGlobalGroupCreated: (created: OrgThreadV3) => void;
+  handleGlobalBotCreated: (member: ProjectOrgMember) => void;
   projectGroups: GlobalCommProjectTreeVM[];
   noSearchMatches: boolean;
   addMemberOpen: boolean;
@@ -249,6 +277,8 @@ export function useCommTreeViewModel(
     Record<string, Record<string, CommMemberPrefs>>
   >({});
   const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [addGlobalBotOpen, setAddGlobalBotOpen] = useState(false);
+  const [createGlobalGroupOpen, setCreateGlobalGroupOpen] = useState(false);
   const [spawnAgentTarget, setSpawnAgentTarget] = useState<SpawnMemberAgentModalTarget | null>(null);
   const [localCreateGroupOpen, setLocalCreateGroupOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
@@ -503,6 +533,56 @@ export function useCommTreeViewModel(
     studio?.setActiveTab("global_chat", { navigationMode: "peer" });
     options.onSelectInlineItem?.();
   }, [options.onSelectInlineItem, studio]);
+
+  const openGlobalMember = useCallback(
+    (memberId: string, threadId?: string) => {
+      setGlobalCommTarget({
+        kind: "global_member",
+        memberId,
+        ...(threadId ? { threadId } : {}),
+      });
+      ensureGlobalChatTab();
+      options.onSelectInlineItem?.();
+      options.onSelectionNavigate?.({
+        kind: "member",
+        scope: { kind: "global" },
+        memberId,
+        ...(threadId ? { threadId } : {}),
+      });
+    },
+    [ensureGlobalChatTab, options.onSelectInlineItem, options.onSelectionNavigate],
+  );
+
+  const openGlobalGroup = useCallback(
+    (threadId: string) => {
+      setGlobalCommTarget({ kind: "global_group", threadId });
+      ensureGlobalChatTab();
+      options.onSelectInlineItem?.();
+      options.onSelectionNavigate?.({
+        kind: "group",
+        scope: { kind: "global" },
+        threadId,
+      });
+    },
+    [ensureGlobalChatTab, options.onSelectInlineItem, options.onSelectionNavigate],
+  );
+
+  const handleGlobalGroupCreated = useCallback(
+    (created: OrgThreadV3) => {
+      upsertScopedCommThread({ kind: "global" }, created);
+      openGlobalGroup(created.id);
+    },
+    [openGlobalGroup],
+  );
+
+  const handleGlobalBotCreated = useCallback(
+    (member: ProjectOrgMember) => {
+      studio?.bumpOrgMembersVersion?.(STUDIO_GLOBAL_SCOPE_ID);
+      void scopedData.refresh();
+      openGlobalMember(member.memberId);
+    },
+    [openGlobalMember, scopedData, studio],
+  );
 
   const openSupervisor = useCallback(
     (targetProjectId?: string) => {
@@ -1382,8 +1462,59 @@ export function useCommTreeViewModel(
     v3?.projectAttentionById,
   ]);
 
+  const globalBotItems = useMemo<GlobalBotItemVM[]>(() => {
+    if (!isGlobal) return [];
+    const bots = enabledMembers.filter((m) => isBotMemberKind(m.kind));
+    const filtered = qTrimmed
+      ? bots.filter((m) =>
+          `${m.displayName} ${m.title ?? ""} ${m.slug ?? ""}`
+            .toLowerCase()
+            .includes(qTrimmed),
+        )
+      : bots;
+    return filtered.map((member) => {
+      const relatedThreads = threads.filter(
+        (t) =>
+          (t.kind === "home" || t.kind === "dm") &&
+          (t.ownerMemberId === member.memberId || t.participants.includes(member.memberId)),
+      );
+      const latestThread = relatedThreads
+        .slice()
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+      return {
+        member,
+        isActive:
+          commTarget.kind === "global_member" && commTarget.memberId === member.memberId,
+        hasUnread: relatedThreads.some((t) => (t.unreadCount ?? 0) > 0),
+        timeText: latestThread ? formatRelativeCommTime(latestThread.updatedAt) : "",
+        summary: latestThread?.lastMessagePreview?.trim() || member.title || "全局 AI 机器人",
+        onSelect: () => openGlobalMember(member.memberId),
+      };
+    });
+  }, [commTarget, enabledMembers, isGlobal, openGlobalMember, qTrimmed, threads]);
+
+  const globalGroupItems = useMemo<GlobalGroupItemVM[]>(() => {
+    if (!isGlobal) return [];
+    const groups = threads
+      .filter((t) => t.kind === "channel" && t.archivedAt == null)
+      .slice()
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    const filtered = qTrimmed
+      ? groups.filter((g) => (g.title || "全局群聊").toLowerCase().includes(qTrimmed))
+      : groups;
+    return filtered.map((group) => ({
+      group,
+      isActive: commTarget.kind === "global_group" && commTarget.threadId === group.id,
+      hasUnread: (group.unreadCount ?? 0) > 0,
+      timeText: formatRelativeCommTime(group.updatedAt),
+      onSelect: () => openGlobalGroup(group.id),
+    }));
+  }, [commTarget, isGlobal, openGlobalGroup, qTrimmed, threads]);
+
   const noSearchMatches = isGlobal
-    ? projectGroups.length === 0
+    ? projectGroups.length === 0 &&
+      globalBotItems.length === 0 &&
+      globalGroupItems.length === 0
     : Boolean(qTrimmed || (mode !== "mobile" && activeOnly)) &&
       !sidebarModel.showGroupsSection &&
       !sidebarModel.showBotsSection &&
@@ -1417,6 +1548,17 @@ export function useCommTreeViewModel(
     botItems,
     myAgentsItem,
     groupItems,
+    globalMembers: isGlobal ? enabledMembers : [],
+    globalBotItems,
+    globalGroupItems,
+    createGlobalGroupOpen,
+    setCreateGlobalGroupOpen,
+    addGlobalBotOpen,
+    setAddGlobalBotOpen,
+    openGlobalMember,
+    openGlobalGroup,
+    handleGlobalGroupCreated,
+    handleGlobalBotCreated,
     projectGroups,
     noSearchMatches,
     addMemberOpen,

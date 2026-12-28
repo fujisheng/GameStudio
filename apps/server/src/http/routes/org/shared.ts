@@ -1,10 +1,14 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { isTargetAllowedByPool, type OrgBridgeScope } from "@gamestudio/protocol";
+import { isTargetAllowedByPool, type OrgBridgeScope, type OrgProjectPermission, type UserPermission } from "@gamestudio/protocol";
 import {
+  assertProjectVisible,
+  assertUserPermission,
   extractBearerToken,
   requireUserSession,
   type AppContext,
 } from "../../middleware.js";
+import type { AuthUser } from "../../../auth/auth-service.js";
+import { getOrgScopedTables, isGlobalOrgScopeId } from "../../../org/org-scope.js";
 import { ServiceError } from "../../../services/json-helpers.js";
 
 export type OrgPreHandler = ReturnType<typeof requireUserSession>;
@@ -99,14 +103,43 @@ export function assertOrgModelSelectionAllowed(
   }
 }
 
+export function assertOrgScopeVisible(
+  ctx: AppContext,
+  user: AuthUser,
+  projectId: string,
+): void {
+  if (isGlobalOrgScopeId(projectId)) return;
+  assertProjectVisible(ctx, user, projectId);
+}
+
+export function assertOrgScopeUserPermission(
+  ctx: AppContext,
+  user: AuthUser,
+  permission: UserPermission,
+  projectId: string,
+): void {
+  if (isGlobalOrgScopeId(projectId)) return;
+  assertUserPermission(ctx, user, permission, projectId);
+}
+
+export function assertOrgScopePermission(
+  ctx: AppContext,
+  user: AuthUser,
+  permission: OrgProjectPermission,
+  projectId: string,
+): void {
+  ctx.memberOrgAclService.assertOrgPermission(user, permission, projectId);
+}
+
 export function assertMemberBelongsToProject(
   ctx: AppContext,
   projectId: string,
   memberId: string,
 ): void {
+  const t = getOrgScopedTables(projectId);
   const bound = ctx.db
     .prepare(
-      "SELECT 1 FROM project_members WHERE project_id = ? AND member_id = ? LIMIT 1",
+      `SELECT 1 FROM ${t.projectMembers} WHERE project_id = ? AND member_id = ? LIMIT 1`,
     )
     .get(projectId, memberId);
   if (bound) return;
@@ -131,9 +164,10 @@ export function isProjectOwnerUser(
 ): boolean {
   const user = ctx.authService.getUserById(userId);
   if (user?.role === "admin") return true;
+  const t = getOrgScopedTables(projectId);
   const row = ctx.db
     .prepare(
-      "SELECT org_role FROM project_members WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1",
+      `SELECT org_role FROM ${t.projectMembers} WHERE project_id = ? AND member_id = ? AND enabled = 1 LIMIT 1`,
     )
     .get(projectId, memberId) as { org_role?: string } | undefined;
   return row?.org_role === "owner";

@@ -35,6 +35,7 @@ import type { MemoryFreshnessService } from "./memory-freshness-service.js";
 import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgMessageBus } from "./org-message-bus.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import { getOrgScopedTables } from "./org-scope.js";
 import type { WorkItemService } from "./work-item-service.js";
 
 const MAX_READ_BYTES = 16 * 1024;
@@ -186,12 +187,13 @@ export class MemberReadContextGateway {
     projectId: string,
     memberId: string,
   ): { tier: ReadScopeTier; allowedDocGlobs: string[] } {
+    const t = getOrgScopedTables(projectId);
     const profile = this.memberProfileService.getBotProfile(memberId);
     // Clamp against archetype ceiling & apply per-project read_scope_override_json
     const row = this.db
       .prepare(
         `SELECT a.max_read_scope, pm.read_scope_override_json
-         FROM project_members pm
+         FROM ${t.projectMembers} pm
          LEFT JOIN member_templates mt ON mt.id = pm.source_template_id
          LEFT JOIN archetypes a ON a.id = mt.archetype_id
          WHERE pm.project_id = ? AND pm.member_id = ?
@@ -242,7 +244,10 @@ export class MemberReadContextGateway {
     return eff;
   }
 
-  private resolveProjectRoot(projectId: string): { project: ReturnType<ProjectService["getProjectById"]>; rootDir: string | null } {
+  private resolveProjectRoot(projectId: string): { project: ReturnType<ProjectService["getProjectById"]> | null; rootDir: string | null } {
+    if (getOrgScopedTables(projectId).isGlobal) {
+      return { project: null, rootDir: null };
+    }
     const project = this.projectService.getProjectById(projectId);
     const threadRow = this.db
       .prepare("SELECT orca_repo_path FROM project_dispatch_threads WHERE project_id = ? LIMIT 1")
@@ -309,6 +314,9 @@ export class MemberReadContextGateway {
   }
 
   readWorkItems(projectId: string, filters?: { status?: string; assigneeMemberId?: string }) {
+    if (getOrgScopedTables(projectId).isGlobal) {
+      return [];
+    }
     const items = this.workItemService.listWorkItems(projectId, { includeArchived: false });
     return items.filter((it) => {
       if (filters?.status && it.status !== filters.status) return false;
@@ -329,13 +337,14 @@ export class MemberReadContextGateway {
   }
 
   readInbox(projectId: string, memberId: string) {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT od.id, od.thread_id, od.message_id, od.reason, od.status, od.held_reason,
                 om.msg_type, om.subject, om.body_md, om.author_member_id, om.hop_count, om.created_at
-         FROM org_deliveries od
-         INNER JOIN org_messages om ON om.id = od.message_id
-         INNER JOIN org_threads ot ON ot.id = od.thread_id
+         FROM ${t.orgDeliveries} od
+         INNER JOIN ${t.orgMessages} om ON om.id = od.message_id
+         INNER JOIN ${t.orgThreads} ot ON ot.id = od.thread_id
          WHERE od.project_id = ? AND od.recipient_member_id = ?
            AND od.status IN ('unread', 'held')
            AND (ot.kind <> 'dm' AND ot.is_private = 0 OR ot.participants_json LIKE ?)
@@ -569,16 +578,18 @@ export class MemberReadContextGateway {
     if (explicit) {
       return normalizeOutputLanguage(explicit);
     }
-    const projRow = this.db
-      .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
-      .get(projectId) as { settings_json?: string | null } | undefined;
-    const projSettings = parseJson<{ outputLanguage?: string; output_language?: string }>(
-      projRow?.settings_json ?? "{}",
-      {},
-    );
-    const projLang = projSettings.outputLanguage ?? projSettings.output_language;
-    if (typeof projLang === "string" && projLang.trim()) {
-      return normalizeOutputLanguage(projLang);
+    if (!getOrgScopedTables(projectId).isGlobal) {
+      const projRow = this.db
+        .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
+        .get(projectId) as { settings_json?: string | null } | undefined;
+      const projSettings = parseJson<{ outputLanguage?: string; output_language?: string }>(
+        projRow?.settings_json ?? "{}",
+        {},
+      );
+      const projLang = projSettings.outputLanguage ?? projSettings.output_language;
+      if (typeof projLang === "string" && projLang.trim()) {
+        return normalizeOutputLanguage(projLang);
+      }
     }
     const studioRow = this.db
       .prepare("SELECT output_language FROM studio_settings WHERE id = 'default' LIMIT 1")
@@ -652,10 +663,11 @@ export class MemberReadContextGateway {
     summary: string;
     createdAt: number;
   }> {
+    const t = getOrgScopedTables(projectId);
     const thread = this.db
       .prepare(
         `SELECT id, kind, is_private, owner_member_id, participants_json
-         FROM org_threads
+         FROM ${t.orgThreads}
          WHERE project_id = ? AND id = ?
          LIMIT 1`,
       )
@@ -681,7 +693,7 @@ export class MemberReadContextGateway {
       .prepare(
         `SELECT om.id, om.msg_type, om.subject, om.body_md, om.author_member_id,
                 om.created_at, m.display_name AS author_display_name
-         FROM org_messages om
+         FROM ${t.orgMessages} om
          LEFT JOIN members m ON m.id = om.author_member_id
          WHERE om.project_id = ? AND om.thread_id = ?
            ${excludeMessageId ? "AND om.id <> ?" : ""}
@@ -718,12 +730,13 @@ export class MemberReadContextGateway {
     projectId: string,
     memberId: string,
   ): { autonomy: BotAutonomyLevel; canCreateGroup: boolean } {
+    const t = getOrgScopedTables(projectId);
     const profile = this.memberProfileService.getBotProfile(memberId);
     const autonomy: BotAutonomyLevel = profile?.autonomy ?? "key_decisions";
     const row = this.db
       .prepare(
         `SELECT pm.permissions_json, a.default_permissions_json AS arc_perms
-         FROM project_members pm
+         FROM ${t.projectMembers} pm
          LEFT JOIN member_templates mt ON mt.id = pm.source_template_id
          LEFT JOIN archetypes a ON a.id = mt.archetype_id
          WHERE pm.project_id = ? AND pm.member_id = ? AND pm.enabled = 1
@@ -764,6 +777,7 @@ export class MemberReadContextGateway {
     runtimePolicy?: EffectiveMemberRuntimePolicy | null;
     outputLanguage?: OutputLanguage | null;
   }): AssembledBotContext {
+    const t = getOrgScopedTables(input.projectId);
     const { project, rootDir: projectRoot } = this.resolveProjectRoot(input.projectId);
     const policy =
       input.runtimePolicy ?? this.residentSessionService.getEffectiveRuntimePolicy(input.projectId);
@@ -863,8 +877,8 @@ export class MemberReadContextGateway {
           `SELECT om.id, om.thread_id, om.msg_type, om.subject, om.body_md,
                   om.author_member_id, om.hop_count, ot.kind AS thread_kind,
                   ot.is_private, ot.participants_json
-           FROM org_messages om
-           INNER JOIN org_threads ot ON ot.id = om.thread_id
+           FROM ${t.orgMessages} om
+           INNER JOIN ${t.orgThreads} ot ON ot.id = om.thread_id
            WHERE om.project_id = ? AND om.id = ?
            LIMIT 1`,
         )
@@ -994,7 +1008,7 @@ export class MemberReadContextGateway {
         [
           `# 1. 成员人设档案（身份与组织位置，人类维护）`,
           `- 成员：${self?.displayName ?? input.memberId}（${self?.orgRole ?? "member"} / ${profile?.behaviorProfile ?? "specialist"}）`,
-          `- 项目：${project?.name ?? input.projectId}`,
+          t.isGlobal ? `- 作用域：全局跨项目协作` : `- 项目：${project?.name ?? input.projectId}`,
           `- 上级：${parent ? `${parent.displayName} (${parent.orgRole})` : "Owner"}`,
           `- 下级：${children.length > 0 ? children.map((c) => `${c.displayName}(${c.slug ?? c.memberId})`).join("、") : "无"}`,
           `- 可读范围：${readScope.tier}（严禁写文件、严禁 Shell、严禁直接生成资产）`,
@@ -1026,7 +1040,7 @@ export class MemberReadContextGateway {
       // 6) Persona preferences only (kind === 'preference')
       const mem = this.memoryFreshnessService.buildMemberPromptMemorySection(
         input.memberId,
-        input.projectId,
+        t.isGlobal ? null : input.projectId,
       );
       personaPreferenceCount = mem.includedFactIds.length;
       if (mem.text?.trim()) {

@@ -1,8 +1,10 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { type Project } from "@gamestudio/protocol";
+import { STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import { getMemberDmSessions } from "../../../lib/v3/chat-bot-tree";
 import {
+  GLOBAL_COMM_SCOPE,
   fromGlobalCommInlineTarget,
   useScopedCommData,
 } from "../../../lib/v3/use-scoped-comm-data";
@@ -64,9 +66,15 @@ export function AllProjectsCommView({
   const activeProjectId =
     activeSelection.scope.kind === "project" ? activeSelection.scope.projectId : null;
 
+  const needGlobalOrgData =
+    activeSelection.scope.kind === "global" &&
+    (activeSelection.kind === "member" || activeSelection.kind === "group");
   const scopedData = useScopedCommData(activeSelection.scope, {
-    enabled: activeSelection.scope.kind === "project" && Boolean(activeProjectId),
-    includeMembersThreads: activeSelection.scope.kind === "project",
+    enabled:
+      (activeSelection.scope.kind === "project" && Boolean(activeProjectId)) ||
+      needGlobalOrgData,
+    includeMembersThreads:
+      activeSelection.scope.kind === "project" || needGlobalOrgData,
     includeJobs: activeSelection.kind === "worker",
   });
 
@@ -243,6 +251,115 @@ export function AllProjectsCommView({
           }}
           onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
           backLabel="项目会话"
+        />
+      );
+    }
+
+    if (activeSelection.kind === "member" && activeSelection.scope.kind === "global") {
+      if (!scopedData.loadedMembersThreads) {
+        return (
+          <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground)]">
+            正在加载全局成员对话…
+          </div>
+        );
+      }
+      const targetMember = enabledMembers.find(
+        (m) => m.memberId === activeSelection.memberId,
+      );
+      if (!targetMember) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon="message"
+              title="未找到该全局成员"
+              description="该成员可能已被移除，可返回全局调度或切换其他成员。"
+              primaryAction={{
+                label: "返回全局调度",
+                onClick: () => setGlobalCommTarget({ kind: "global_chat" }),
+              }}
+            />
+          </div>
+        );
+      }
+      const homeThreads = threads.filter(
+        (t) =>
+          t.kind === "home" &&
+          t.ownerMemberId === targetMember.memberId &&
+          t.archivedAt == null,
+      );
+      const dmThreads = getMemberDmSessions(threads, targetMember.memberId);
+      const memberSessions = [...homeThreads, ...dmThreads];
+      return (
+        <MemberChatView
+          key={`gdm:${targetMember.memberId}`}
+          scope={GLOBAL_COMM_SCOPE}
+          projectId={STUDIO_GLOBAL_SCOPE_ID}
+          member={targetMember}
+          sessions={memberSessions}
+          activeThreadId={activeSelection.threadId ?? homeThreads[0]?.id}
+          onSelectSession={(threadId) =>
+            setGlobalCommTarget({
+              kind: "global_member",
+              memberId: targetMember.memberId,
+              threadId,
+            })
+          }
+          onSessionCreated={(created) =>
+            scopedData.upsertThread(created, STUDIO_GLOBAL_SCOPE_ID)
+          }
+          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
+          backLabel="全局会话"
+        />
+      );
+    }
+
+    if (activeSelection.kind === "group" && activeSelection.scope.kind === "global") {
+      if (!scopedData.loadedMembersThreads) {
+        return (
+          <div className="flex flex-1 items-center justify-center text-[12px] text-[var(--muted-foreground)]">
+            正在加载全局群聊…
+          </div>
+        );
+      }
+      const groupThread = threads.find(
+        (t) =>
+          t.id === activeSelection.threadId &&
+          t.kind === "channel" &&
+          t.archivedAt == null,
+      );
+      if (!groupThread) {
+        return (
+          <div className="flex flex-1 items-center justify-center p-6">
+            <EmptyState
+              icon="users"
+              title="未找到该全局群聊"
+              description="群聊可能已被归档，可返回全局调度。"
+              primaryAction={{
+                label: "全局调度",
+                onClick: () => setGlobalCommTarget({ kind: "global_chat" }),
+              }}
+            />
+          </div>
+        );
+      }
+      return (
+        <GroupChatView
+          key={`ggrp:${groupThread.id}`}
+          projectId={STUDIO_GLOBAL_SCOPE_ID}
+          thread={groupThread}
+          members={enabledMembers}
+          onThreadUpdated={(updated) => {
+            scopedData.updateThreads(
+              (prev) => prev.map((t) => (t.id === updated.id ? updated : t)),
+              STUDIO_GLOBAL_SCOPE_ID,
+            );
+          }}
+          onThreadArchived={() => {
+            scopedData.removeThread(groupThread.id, STUDIO_GLOBAL_SCOPE_ID);
+            setGlobalCommTarget({ kind: "global_chat" });
+          }}
+          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
+          backLabel="全局会话"
         />
       );
     }

@@ -1654,7 +1654,7 @@ export class MemoryFreshnessService {
 
   buildMemberPromptMemorySection(
     memberId: string,
-    projectId: string,
+    projectId: string | null,
     opts?: { nowMs?: number },
   ): { text: string; includedFactIds: string[]; approxTokens: number } {
     const nowMs = opts?.nowMs ?? Date.now();
