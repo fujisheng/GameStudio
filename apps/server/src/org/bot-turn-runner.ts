@@ -5,20 +5,36 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   BotTurnSchema,
+  DEFAULT_MEMBER_RUNTIME_POLICY,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   OrgProjectCostSummarySchema,
   isBotMemberKind,
   isNoReplyResponse,
+  modelTierRank,
+  normalizeModelCatalogOverrides,
+  normalizeModelPoolConfig,
+  resolveEffectiveModelCatalogEntry,
   type BotTurn,
   type BotTurnActionRecord,
   type BotTurnContextRef,
   type BotTurnOutcome,
   type BotTurnTriggerKind,
+  type MemberRuntimeTokenPolicy,
+  type MemberUsageSource,
+  type ModelTier,
   type OrgItemCostAttribution,
   type OrgMemberCostAttribution,
   type OrgProjectCostSummary,
   type ReadScopeTier,
+  type RuntimeModelTier,
 } from "@gamestudio/protocol";
+import type { AcpPromptUsage } from "../scheduling/acp-client.js";
+import type {
+  BotResidentHibernationInfo,
+  BotResidentMcpContext,
+  BotResidentTurnResult,
+  BotResidentTurnSpec,
+} from "../scheduling/acp-runtime-driver.js";
 import { EffectLaterError } from "../scheduling/effects-queue.js";
 import {
   BOT_SANDBOX_POLICY,
@@ -29,6 +45,7 @@ import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers
 import type { GsorgToolExecutor } from "./gsorg-tool-executor.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import type { MemberReadContextGateway } from "./member-read-context-gateway.js";
+import { MemberResidentSessionService } from "./member-resident-session-service.js";
 import type { MemberTemplateService } from "./member-template-service.js";
 import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgGuardrailService } from "./org-guardrail-service.js";
@@ -40,6 +57,146 @@ function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
 }
 
+const COMPLEX_TURN_KEYWORDS =
+  /(?:架构|规划|方案|汇总|总结|复盘|里程碑|升级|拍板|评审|冲突|拆解|路线图|plan|architecture|summary|rollup|escalat|roadmap|review)/i;
+
+/**
+ * Classifies a bot turn into `economy` / `standard` / `flagship` according to the active
+ * `MemberRuntimeTokenPolicy`. Routine chat/triage uses `coordinationDefaultTier`; complex
+ * planning, escalation, handoff, and digest turns use `complexDecisionTier`.
+ */
+export function classifyBotTurnModelTier(input: {
+  triggerKind: string;
+  triggerMsgType?: string | null;
+  text?: string | null;
+  policy?: Pick<MemberRuntimeTokenPolicy, "coordinationDefaultTier" | "complexDecisionTier">;
+}): RuntimeModelTier {
+  const policy = input.policy ?? DEFAULT_MEMBER_RUNTIME_POLICY;
+  const msgType = (input.triggerMsgType ?? "").toLowerCase();
+  if (
+    input.triggerKind === "digest" ||
+    msgType === "escalation" ||
+    msgType === "decision" ||
+    msgType === "handoff"
+  ) {
+    return policy.complexDecisionTier;
+  }
+  if (input.text && COMPLEX_TURN_KEYWORDS.test(input.text)) {
+    return policy.complexDecisionTier;
+  }
+  return policy.coordinationDefaultTier;
+}
+
+function runtimeTierToCatalogTier(tier: RuntimeModelTier): ModelTier {
+  if (tier === "economy") return "low";
+  if (tier === "flagship") return "high";
+  return "medium";
+}
+
+/**
+ * Picks a model from `studio_settings` matching the requested logical `RuntimeModelTier`.
+ * Returns `null` when no model pool or tier override is configured.
+ */
+export function selectTieredModelFromStudioSettings(
+  db: Database.Database,
+  desiredTier: RuntimeModelTier,
+  preferredProviderId?: string | null,
+): { providerId: string; modelId: string | null; modelTier: RuntimeModelTier } | null {
+  const row = db
+    .prepare(
+      `SELECT dispatch_schema_version, dispatcher_agent, model_pool_json,
+              model_catalog_overrides_json, tier_t1_model, tier_t2_model, tier_t3_model
+       FROM studio_settings
+       WHERE id = 'default'
+       LIMIT 1`,
+    )
+    .get() as
+    | {
+        dispatch_schema_version?: number;
+        dispatcher_agent?: string | null;
+        model_pool_json?: string | null;
+        model_catalog_overrides_json?: string | null;
+        tier_t1_model?: string | null;
+        tier_t2_model?: string | null;
+        tier_t3_model?: string | null;
+      }
+    | undefined;
+  if (!row) return null;
+
+  const targetTier = runtimeTierToCatalogTier(desiredTier);
+  const targetRank = modelTierRank(targetTier);
+  const prefProv = preferredProviderId?.trim() || row.dispatcher_agent?.trim() || "";
+
+  if (row.dispatch_schema_version === 3 && row.model_pool_json) {
+    const pool = normalizeModelPoolConfig(parseJson<unknown>(row.model_pool_json, {}));
+    const overrides = normalizeModelCatalogOverrides(
+      parseJson<unknown>(row.model_catalog_overrides_json ?? "{}", {}),
+    );
+    const entries = pool.entries;
+    if (entries.length > 0) {
+      const scored = entries.map((entry) => {
+        const overrideKey = `${entry.providerId}::${entry.modelId}`;
+        const eff = resolveEffectiveModelCatalogEntry({
+          providerId: entry.providerId,
+          model: { id: entry.modelId, name: entry.modelId },
+          poolId: "default",
+          cliCapabilities: [],
+          override: overrides[overrideKey] ?? null,
+        });
+        const cellValues = Object.values(entry.cells ?? {});
+        const cellTier: ModelTier = cellValues.includes("high")
+          ? "high"
+          : cellValues.includes("medium")
+            ? "medium"
+            : cellValues.includes("low")
+              ? "low"
+              : eff.defaultTier;
+        const effectiveTier = cellValues.length > 0 ? cellTier : eff.defaultTier;
+        const rank = modelTierRank(effectiveTier);
+        const exactMatch = rank === targetRank ? 0 : 1;
+        const upwardDistance = rank >= targetRank ? rank - targetRank : 10 + (targetRank - rank);
+        const providerBonus = prefProv && entry.providerId === prefProv ? 0 : 1;
+        const freePenalty = eff.defaultTier === "free" ? 5 : 0;
+        const hasCoordTag =
+          entry.cells && ("text" in entry.cells || "tool_calling" in entry.cells) ? 0 : 1;
+        return {
+          entry,
+          key: [hasCoordTag, exactMatch, freePenalty, upwardDistance, providerBonus],
+        };
+      });
+      scored.sort((a, b) => {
+        for (let i = 0; i < a.key.length; i += 1) {
+          if (a.key[i]! !== b.key[i]!) return a.key[i]! - b.key[i]!;
+        }
+        return a.entry.modelId.localeCompare(b.entry.modelId);
+      });
+      const best = scored[0]?.entry;
+      if (best) {
+        return {
+          providerId: best.providerId,
+          modelId: best.modelId,
+          modelTier: desiredTier,
+        };
+      }
+    }
+  }
+
+  const legacyModel =
+    desiredTier === "economy"
+      ? row.tier_t1_model?.trim()
+      : desiredTier === "flagship"
+        ? row.tier_t3_model?.trim()
+        : row.tier_t2_model?.trim();
+  if (legacyModel) {
+    return {
+      providerId: prefProv || "opencode2",
+      modelId: legacyModel,
+      modelTier: desiredTier,
+    };
+  }
+  return null;
+}
+
 // ==================== BotDriver Abstraction ====================
 
 export interface BotDriverTurnRequest {
@@ -47,6 +204,14 @@ export interface BotDriverTurnRequest {
   projectId: string;
   memberId: string;
   prompt: string;
+  coldFallbackPrompt?: string;
+  savedDriverSessionId?: string | null;
+  forceFreshSession?: boolean;
+  warmSessionPoolMaxEntries?: number;
+  warmSessionRotationTurns?: number;
+  warmSessionMaxIdleMs?: number;
+  mcpContext?: BotResidentMcpContext;
+  onBeforeEvict?: (info: BotResidentHibernationInfo) => void;
   providerId: string | null;
   modelId: string | null;
   modelEffort: string | null;
@@ -63,9 +228,15 @@ export interface BotDriverTurnResult {
   providerId?: string | null;
   modelId?: string | null;
   inputTokens?: number;
+  cachedInputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
   estimatedCostUsd?: number;
+  usageSource?: MemberUsageSource;
+  driverSessionId?: string | null;
+  warmSessionReused?: boolean;
+  resumedViaLoadSession?: boolean;
+  modelTier?: RuntimeModelTier;
 }
 
 export interface BotDriver {
@@ -73,10 +244,14 @@ export interface BotDriver {
   executeTurn(req: BotDriverTurnRequest): Promise<BotDriverTurnResult>;
 }
 
+interface ResidentCapableRuntimeDriver extends AgentRuntimeDriver {
+  startBotResidentTurn?: (spec: BotResidentTurnSpec) => Promise<BotResidentTurnResult>;
+}
+
 /**
  * Lazy, on-demand ACP BotDriver.
- * Never probes CLIs on startup (avoids opencode popups); resolves cached provider/model only
- * when an actual bot turn executes.
+ * Prefers `startBotResidentTurn()` on resident-capable runtime drivers while preserving
+ * backward-compatible fallback to `startSession()` for legacy/mock drivers.
  */
 export class AcpBotDriver implements BotDriver {
   readonly driverName = "acp-bot";
@@ -101,34 +276,121 @@ export class AcpBotDriver implements BotDriver {
     const modelId = req.modelId?.trim() || defaults.modelId || null;
     const modelEffort = req.modelEffort?.trim() || defaults.modelEffort || null;
 
+    const residentDriver = this.runtimeDriver as ResidentCapableRuntimeDriver;
+    if (typeof residentDriver.startBotResidentTurn === "function") {
+      const res = await residentDriver.startBotResidentTurn({
+        projectId: req.projectId,
+        memberId: req.memberId,
+        providerId,
+        modelId,
+        modelEffort,
+        prompt: req.prompt,
+        coldFallbackPrompt: req.coldFallbackPrompt,
+        savedDriverSessionId: req.savedDriverSessionId,
+        forceFreshSession: req.forceFreshSession,
+        poolMaxEntries: req.warmSessionPoolMaxEntries,
+        maxTurns: req.warmSessionRotationTurns,
+        maxIdleMs: req.warmSessionMaxIdleMs,
+        mcpContext: req.mcpContext ?? {
+          botTurnId: req.turnId,
+          readScopeTier: req.readScopeTier,
+        },
+        onBeforeEvict: req.onBeforeEvict,
+      });
+
+      const actualUsage = res.usage;
+      if (actualUsage && actualUsage.usageSource === "provider_actual") {
+        return {
+          outputText: res.text ?? "",
+          driverName: this.driverName,
+          providerId: res.providerId,
+          modelId: res.modelId ?? modelId,
+          driverSessionId: res.sessionId,
+          warmSessionReused: res.warmSessionReused,
+          resumedViaLoadSession: res.resumedViaLoadSession,
+          inputTokens: actualUsage.inputTokens,
+          cachedInputTokens: actualUsage.cachedInputTokens,
+          outputTokens: actualUsage.outputTokens,
+          totalTokens: actualUsage.totalTokens,
+          estimatedCostUsd: actualUsage.costUsd,
+          usageSource: "provider_actual",
+        };
+      }
+
+      const sentPrompt = res.warmSessionReused
+        ? req.prompt
+        : (req.coldFallbackPrompt ?? req.prompt);
+      const estimatedIn = Math.max(1, Math.ceil(sentPrompt.length / 4));
+      const estimatedOut = Math.max(0, Math.ceil((res.text ?? "").length / 4));
+      return {
+        outputText: res.text ?? "",
+        driverName: this.driverName,
+        providerId: res.providerId,
+        modelId: res.modelId ?? modelId,
+        driverSessionId: res.sessionId,
+        warmSessionReused: res.warmSessionReused,
+        resumedViaLoadSession: res.resumedViaLoadSession,
+        inputTokens: estimatedIn,
+        cachedInputTokens: 0,
+        outputTokens: estimatedOut,
+        totalTokens: estimatedIn + estimatedOut,
+        estimatedCostUsd: Number(((estimatedIn + estimatedOut) * 0.000001).toFixed(6)),
+        usageSource: "estimated",
+      };
+    }
+
     const baseTemp = process.env.TMPDIR?.trim() || os.tmpdir();
     const scratchDir = fs.mkdtempSync(path.join(baseTemp, "gs-bot-turn-"));
     let sessionId: string | null = null;
     try {
-      const handle = await this.runtimeDriver.startSession({
+      const handle = (await this.runtimeDriver.startSession({
         projectId: req.projectId,
         role: "bot",
         providerId,
         modelId,
         modelEffort,
         cwd: scratchDir,
-        initialPrompt: req.prompt,
+        initialPrompt: req.coldFallbackPrompt ?? req.prompt,
         sandboxPolicy: BOT_SANDBOX_POLICY,
         mcpToken: req.mcpToken,
         mcpHttpUrl: req.mcpHttpUrl ?? undefined,
-      });
+      })) as Awaited<ReturnType<AgentRuntimeDriver["startSession"]>> & {
+        usage?: AcpPromptUsage | null;
+      };
       sessionId = handle.sessionId;
-      const estimatedIn = Math.max(1, Math.ceil(req.prompt.length / 4));
+      if (handle.usage && handle.usage.usageSource === "provider_actual") {
+        return {
+          outputText: handle.text ?? "",
+          driverName: this.driverName,
+          providerId: handle.providerId,
+          modelId: handle.modelId ?? modelId,
+          driverSessionId: handle.sessionId,
+          warmSessionReused: false,
+          resumedViaLoadSession: false,
+          inputTokens: handle.usage.inputTokens,
+          cachedInputTokens: handle.usage.cachedInputTokens,
+          outputTokens: handle.usage.outputTokens,
+          totalTokens: handle.usage.totalTokens,
+          estimatedCostUsd: handle.usage.costUsd,
+          usageSource: "provider_actual",
+        };
+      }
+      const estimatedIn = Math.max(1, Math.ceil((req.coldFallbackPrompt ?? req.prompt).length / 4));
       const estimatedOut = Math.max(0, Math.ceil((handle.text ?? "").length / 4));
       return {
         outputText: handle.text ?? "",
         driverName: this.driverName,
         providerId: handle.providerId,
         modelId: handle.modelId ?? modelId,
+        driverSessionId: handle.sessionId,
+        warmSessionReused: false,
+        resumedViaLoadSession: false,
         inputTokens: estimatedIn,
+        cachedInputTokens: 0,
         outputTokens: estimatedOut,
         totalTokens: estimatedIn + estimatedOut,
         estimatedCostUsd: Number(((estimatedIn + estimatedOut) * 0.000001).toFixed(6)),
+        usageSource: "estimated",
       };
     } finally {
       if (sessionId) {
@@ -232,9 +494,14 @@ interface BotTurnRow {
   output_text: string;
   error_message: string | null;
   input_tokens: number;
+  cached_input_tokens?: number;
   output_tokens: number;
   total_tokens: number;
   estimated_cost_usd: number;
+  usage_source?: string;
+  model_tier?: string | null;
+  mission_id?: string | null;
+  warm_session_reused?: number;
   tool_call_count: number;
   duration_ms: number;
   started_at: number | null;
@@ -313,6 +580,7 @@ export interface ScheduleBotTurnInput {
   hopCount?: number;
   idempotencyKey?: string | null;
   manualPrompt?: string | null;
+  missionId?: string | null;
 }
 
 export interface BotTurnRunnerOptions {
@@ -320,10 +588,12 @@ export interface BotTurnRunnerOptions {
   kickEffects: () => void;
   onTurnUpdated?: (turn: BotTurn) => void;
   onMemberUpdated?: (projectId: string, memberId: string) => void;
+  residentSessionService?: MemberResidentSessionService;
   resolveBotModelTarget?: (input: {
     preferredProviderId: string | null;
     preferredModelId: string | null;
     preferredEffort: string | null;
+    modelTier?: RuntimeModelTier;
   }) => Promise<
     | {
         ok: true;
@@ -339,6 +609,7 @@ export interface BotTurnRunnerOptions {
 
 export class BotTurnRunner {
   readonly pool: BotTurnPool;
+  private readonly residentSessionService: MemberResidentSessionService;
   private readonly activeRecorders = new Map<
     string,
     {
@@ -363,6 +634,8 @@ export class BotTurnRunner {
     private readonly botDriver: BotDriver,
     private readonly options: BotTurnRunnerOptions,
   ) {
+    this.residentSessionService =
+      this.options.residentSessionService ?? new MemberResidentSessionService(this.db);
     this.pool = new BotTurnPool(() => {
       const cfg = this.orgSettingsService.getOrgSettings().guardrails;
       return {
@@ -370,6 +643,31 @@ export class BotTurnRunner {
         studioConcurrency: cfg.botPoolStudioConcurrency,
       };
     });
+  }
+
+  getResidentSessionService(): MemberResidentSessionService {
+    return this.residentSessionService;
+  }
+
+  private resolveTurnMissionId(input: {
+    explicitMissionId?: string | null;
+    threadId?: string | null;
+    itemId?: string | null;
+  }): string | null {
+    if (input.explicitMissionId?.trim()) return input.explicitMissionId.trim();
+    if (input.threadId) {
+      const tr = this.db
+        .prepare("SELECT mission_id FROM org_threads WHERE id = ? LIMIT 1")
+        .get(input.threadId) as { mission_id?: string | null } | undefined;
+      if (tr?.mission_id) return tr.mission_id;
+    }
+    if (input.itemId) {
+      const wi = this.db
+        .prepare("SELECT mission_id FROM work_items WHERE id = ? LIMIT 1")
+        .get(input.itemId) as { mission_id?: string | null } | undefined;
+      if (wi?.mission_id) return wi.mission_id;
+    }
+    return null;
   }
 
   private getTurnRow(turnId: string): BotTurnRow | undefined {
@@ -820,6 +1118,11 @@ export class BotTurnRunner {
     const turnId = newId("bturn");
     const status: BotTurn["status"] = check.allowed ? "queued" : "held";
     const outcome: BotTurnOutcome = check.allowed ? "pending" : "held";
+    const resolvedMissionId = this.resolveTurnMissionId({
+      explicitMissionId: input.missionId,
+      threadId: input.threadId,
+      itemId: input.triggerItemId,
+    });
 
     this.db.transaction(() => {
       this.db
@@ -828,10 +1131,10 @@ export class BotTurnRunner {
              id, project_id, member_id, trigger_kind, trigger_message_id, trigger_delivery_id,
              trigger_item_id, trigger_ticket_id, thread_id, on_behalf_of_member_id, on_behalf_of_user_id,
              idempotency_key, hop_count, status, outcome, held_reason,
-             provider_id, model_id, model_effort, driver_name, read_scope_tier,
+             provider_id, model_id, model_effort, driver_name, read_scope_tier, mission_id,
              input_snapshot_json, context_refs_json, actions_json, output_text,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
         )
         .run(
           turnId,
@@ -855,9 +1158,11 @@ export class BotTurnRunner {
           typeof modelPrefs.modelEffort === "string" ? modelPrefs.modelEffort : null,
           this.botDriver.driverName,
           readScope.tier,
+          resolvedMissionId,
           stringifyJson({
             manualPrompt: input.manualPrompt ?? null,
             guardrailDetail: check.detail ?? null,
+            missionId: resolvedMissionId,
           }),
           now,
           now,
@@ -958,6 +1263,60 @@ export class BotTurnRunner {
     let mcpToken: string | null = null;
 
     try {
+      // Dynamic group termination guard before executing or consuming any tokens
+      if (initial.thread_id) {
+        const dynRow = this.db
+          .prepare(
+            `SELECT is_dynamic_group, group_status, mission_id
+             FROM org_threads
+             WHERE project_id = ? AND id = ?
+             LIMIT 1`,
+          )
+          .get(initial.project_id, initial.thread_id) as
+          | { is_dynamic_group?: number; group_status?: string; mission_id?: string | null }
+          | undefined;
+        if (dynRow && dynRow.is_dynamic_group === 1 && dynRow.group_status !== "active") {
+          const endedAt = Date.now();
+          this.db.transaction(() => {
+            this.db
+              .prepare(
+                `UPDATE bot_turns
+                 SET status = 'held', outcome = 'held', held_reason = 'dynamic_group_concluded',
+                     duration_ms = ?, ended_at = ?, updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(Math.max(0, endedAt - startedAt), endedAt, endedAt, turnId);
+            if (initial.trigger_delivery_id) {
+              this.db
+                .prepare(
+                  `UPDATE org_deliveries
+                   SET status = 'held', held_reason = 'dynamic_group_concluded', wake_requested = 0, updated_at = ?
+                   WHERE id = ?`,
+                )
+                .run(endedAt, initial.trigger_delivery_id);
+            }
+            this.orgGuardrailService.recordEvent({
+              projectId: initial.project_id,
+              memberId: initial.member_id,
+              turnId,
+              threadId: initial.thread_id,
+              messageId: initial.trigger_message_id,
+              workItemId: initial.trigger_item_id,
+              guardrailCode: "dynamic_group_concluded",
+              severity: "info",
+              summary: "动态协作群已结案或归档，跳过执行以节省 Token",
+              detail: {
+                groupStatus: dynRow.group_status ?? "concluded",
+                missionId: dynRow.mission_id ?? null,
+              },
+            });
+          })();
+          const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+          this.options.onTurnUpdated?.(heldTurn);
+          return heldTurn;
+        }
+      }
+
       this.db
         .prepare(
           `UPDATE bot_turns SET status = 'running', started_at = ?, updated_at = ? WHERE id = ?`,
@@ -970,7 +1329,39 @@ export class BotTurnRunner {
         initial.input_snapshot_json ?? "{}",
         {},
       );
-      const assembled = this.readGateway.assembleBotTurnContext({
+      const runtimePolicy = this.residentSessionService.getEffectiveRuntimePolicy(
+        initial.project_id,
+      );
+      let residentSession = this.residentSessionService.getOrCreateResidentSession(
+        initial.project_id,
+        initial.member_id,
+        startedAt,
+      );
+      let latestCheckpoint = this.residentSessionService.getLatestMindCheckpoint(
+        initial.project_id,
+        initial.member_id,
+      );
+      const preCompact = this.residentSessionService.shouldCompactCheckpoint(
+        residentSession,
+        runtimePolicy,
+      );
+      let forceFreshSession = residentSession.status === "rotating";
+      if (preCompact.shouldCompact && residentSession.status !== "rotating") {
+        latestCheckpoint = this.residentSessionService.writeMindCheckpoint({
+          projectId: initial.project_id,
+          memberId: initial.member_id,
+          summaryMd: `自动旋转检查点（原因：${preCompact.reason}，累计轮数：${residentSession.turnCount}，估算上下文：${residentSession.approxContextTokens} tokens）。`,
+          coveredUntilCursor: residentSession.lastEventCursor,
+          ledgerHash: residentSession.lastLedgerHash,
+          now: startedAt,
+        });
+        residentSession =
+          this.residentSessionService.getResidentSession(initial.project_id, initial.member_id) ??
+          residentSession;
+        forceFreshSession = true;
+      }
+
+      const coldAssembled = this.readGateway.assembleBotTurnContext({
         projectId: initial.project_id,
         memberId: initial.member_id,
         triggerKind: initial.trigger_kind,
@@ -980,9 +1371,34 @@ export class BotTurnRunner {
         threadId: initial.thread_id,
         onBehalfOfMemberId: initial.on_behalf_of_member_id,
         manualPrompt: savedSnapshot.manualPrompt ?? null,
+        warmSessionReused: false,
+        residentSession,
+        latestCheckpoint,
+        runtimePolicy,
       });
-      const triggerIsPrivateDm = Boolean(assembled.inputSnapshot.triggerIsPrivateDm);
-      const contextRefs: BotTurnContextRef[] = [...assembled.contextRefs];
+      const canTryWarm =
+        !forceFreshSession &&
+        Boolean(residentSession.driverSessionId) &&
+        residentSession.status !== "rotating";
+      const warmAssembled = canTryWarm
+        ? this.readGateway.assembleBotTurnContext({
+            projectId: initial.project_id,
+            memberId: initial.member_id,
+            triggerKind: initial.trigger_kind,
+            triggerMessageId: initial.trigger_message_id,
+            triggerItemId: initial.trigger_item_id,
+            triggerTicketId: initial.trigger_ticket_id,
+            threadId: initial.thread_id,
+            onBehalfOfMemberId: initial.on_behalf_of_member_id,
+            manualPrompt: savedSnapshot.manualPrompt ?? null,
+            warmSessionReused: true,
+            residentSession,
+            latestCheckpoint,
+            runtimePolicy,
+          })
+        : null;
+      const triggerIsPrivateDm = Boolean(coldAssembled.inputSnapshot.triggerIsPrivateDm);
+      const contextRefs: BotTurnContextRef[] = [...coldAssembled.contextRefs];
 
       const recordRef = (kind: string, id: string, label?: string) => {
         if (!contextRefs.some((r) => r.kind === kind && r.id === id)) {
@@ -1005,7 +1421,7 @@ export class BotTurnRunner {
             botTurnId: turnId,
             onBehalfOfMemberId: initial.on_behalf_of_member_id,
             onBehalfOfUserId: initial.on_behalf_of_user_id,
-            readScopeTier: assembled.readScopeTier,
+            readScopeTier: coldAssembled.readScopeTier,
             triggerThreadId: initial.thread_id,
             triggerMessageId: initial.trigger_message_id,
             triggerIsPrivateDm,
@@ -1027,7 +1443,7 @@ export class BotTurnRunner {
         botTurnId: turnId,
         onBehalfOfMemberId: initial.on_behalf_of_member_id ?? null,
         onBehalfOfUserId: initial.on_behalf_of_user_id ?? null,
-        readScopeTier: assembled.readScopeTier,
+        readScopeTier: coldAssembled.readScopeTier,
         triggerThreadId: initial.thread_id ?? null,
         triggerMessageId: initial.trigger_message_id ?? null,
         triggerIsPrivateDm,
@@ -1035,13 +1451,82 @@ export class BotTurnRunner {
       });
       const mcpHttpUrl = this.mcpGateway.getPort() ? this.mcpGateway.getHttpMcpUrl(mcpToken) : null;
 
-      const resolvedModel = this.options.resolveBotModelTarget
-        ? await this.options.resolveBotModelTarget({
-            preferredProviderId: initial.provider_id,
-            preferredModelId: initial.model_id,
-            preferredEffort: initial.model_effort,
-          })
-        : null;
+      // Classify logical model tier & respect explicit member/project pins without overriding
+      let triggerMsgType: string | null = null;
+      if (initial.trigger_message_id) {
+        const mt = this.db
+          .prepare("SELECT msg_type FROM org_messages WHERE id = ? LIMIT 1")
+          .get(initial.trigger_message_id) as { msg_type?: string } | undefined;
+        triggerMsgType = mt?.msg_type ?? null;
+      }
+      const modelTier = classifyBotTurnModelTier({
+        triggerKind: initial.trigger_kind,
+        triggerMsgType,
+        text: savedSnapshot.manualPrompt ?? String(coldAssembled.inputSnapshot.triggerSummary ?? ""),
+        policy: runtimePolicy,
+      });
+
+      const liveProfile = this.memberProfileService.getBotProfile(initial.member_id);
+      const livePrefs = (liveProfile?.turnModelPrefs ?? {}) as Record<string, unknown>;
+      const explicitMemberProvider =
+        typeof livePrefs.providerId === "string" && livePrefs.providerId.trim()
+          ? livePrefs.providerId.trim()
+          : initial.provider_id?.trim() || null;
+      const explicitMemberModel =
+        typeof livePrefs.modelId === "string" && livePrefs.modelId.trim()
+          ? livePrefs.modelId.trim()
+          : initial.model_id?.trim() || null;
+      const explicitMemberEffort =
+        typeof livePrefs.modelEffort === "string" && livePrefs.modelEffort.trim()
+          ? livePrefs.modelEffort.trim()
+          : initial.model_effort?.trim() || null;
+
+      let explicitProjectProvider: string | null = null;
+      let explicitProjectModel: string | null = null;
+      if (!explicitMemberModel) {
+        const pmRow = this.db
+          .prepare(
+            "SELECT org_role FROM project_members WHERE project_id = ? AND member_id = ? LIMIT 1",
+          )
+          .get(initial.project_id, initial.member_id) as { org_role?: string } | undefined;
+        if (pmRow?.org_role === "director") {
+          const pdt = this.db
+            .prepare(
+              "SELECT dispatcher_agent, dispatcher_model FROM project_dispatch_threads WHERE project_id = ? LIMIT 1",
+            )
+            .get(initial.project_id) as
+            | { dispatcher_agent?: string | null; dispatcher_model?: string | null }
+            | undefined;
+          if (pdt?.dispatcher_model?.trim()) {
+            explicitProjectProvider = pdt.dispatcher_agent?.trim() || null;
+            explicitProjectModel = pdt.dispatcher_model.trim();
+          }
+        }
+      }
+
+      const hasExplicitPin = Boolean(explicitMemberModel || explicitProjectModel);
+      const tieredSelection = hasExplicitPin
+        ? null
+        : selectTieredModelFromStudioSettings(
+            this.db,
+            modelTier,
+            explicitMemberProvider,
+          );
+      const preferredProviderForTurn =
+        explicitMemberProvider ?? explicitProjectProvider ?? tieredSelection?.providerId ?? null;
+      const preferredModelForTurn =
+        explicitMemberModel ?? explicitProjectModel ?? tieredSelection?.modelId ?? null;
+      const preferredEffortForTurn = explicitMemberEffort;
+
+      const resolvedModel =
+        !hasExplicitPin && this.options.resolveBotModelTarget
+          ? await this.options.resolveBotModelTarget({
+              preferredProviderId: preferredProviderForTurn,
+              preferredModelId: preferredModelForTurn,
+              preferredEffort: preferredEffortForTurn,
+              modelTier,
+            })
+          : null;
       if (resolvedModel && !resolvedModel.ok) {
         const endedAt = Date.now();
         this.db.transaction(() => {
@@ -1049,12 +1534,13 @@ export class BotTurnRunner {
             .prepare(
               `UPDATE bot_turns
                SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
-                   duration_ms = ?, ended_at = ?, updated_at = ?
+                   model_tier = ?, duration_ms = ?, ended_at = ?, updated_at = ?
                WHERE id = ?`,
             )
             .run(
               resolvedModel.heldReason,
               resolvedModel.detail,
+              modelTier,
               Math.max(0, endedAt - startedAt),
               endedAt,
               endedAt,
@@ -1087,21 +1573,52 @@ export class BotTurnRunner {
         return heldTurn;
       }
 
-      const effectiveProviderId = resolvedModel?.ok ? resolvedModel.providerId : initial.provider_id;
-      const effectiveModelId = resolvedModel?.ok ? resolvedModel.modelId : initial.model_id;
+      const effectiveProviderId = resolvedModel?.ok
+        ? resolvedModel.providerId
+        : preferredProviderForTurn;
+      const effectiveModelId = resolvedModel?.ok
+        ? resolvedModel.modelId
+        : preferredModelForTurn;
       const effectiveModelEffort = resolvedModel?.ok
         ? resolvedModel.modelEffort
-        : initial.model_effort;
+        : preferredEffortForTurn;
 
       const result = await this.botDriver.executeTurn({
         turnId,
         projectId: initial.project_id,
         memberId: initial.member_id,
-        prompt: assembled.prompt,
+        prompt: warmAssembled?.prompt ?? coldAssembled.prompt,
+        coldFallbackPrompt: coldAssembled.prompt,
+        savedDriverSessionId: forceFreshSession ? null : residentSession.driverSessionId,
+        forceFreshSession,
+        warmSessionPoolMaxEntries: runtimePolicy.warmSessionPoolMaxEntries,
+        warmSessionRotationTurns: runtimePolicy.warmSessionRotationTurns,
+        warmSessionMaxIdleMs: runtimePolicy.warmSessionMaxIdleMs,
+        mcpContext: {
+          botTurnId: turnId,
+          onBehalfOfMemberId: initial.on_behalf_of_member_id ?? null,
+          onBehalfOfUserId: initial.on_behalf_of_user_id ?? null,
+          readScopeTier: coldAssembled.readScopeTier,
+          triggerThreadId: initial.thread_id ?? null,
+          triggerMessageId: initial.trigger_message_id ?? null,
+          triggerIsPrivateDm,
+          hopCount: initial.hop_count,
+        },
+        onBeforeEvict: (info) => {
+          try {
+            this.residentSessionService.markSessionHibernated(
+              info.projectId,
+              info.memberId,
+              info.hibernatedAt,
+            );
+          } catch {
+            // Non-fatal: session may belong to a deleted project/member
+          }
+        },
         providerId: effectiveProviderId,
         modelId: effectiveModelId,
         modelEffort: effectiveModelEffort,
-        readScopeTier: assembled.readScopeTier,
+        readScopeTier: coldAssembled.readScopeTier,
         mcpToken,
         mcpHttpUrl,
         callTool,
@@ -1121,9 +1638,30 @@ export class BotTurnRunner {
       const status: BotTurn["status"] = outcome === "no_reply" ? "noop" : "completed";
 
       const inTok = Math.max(0, Math.floor(result.inputTokens ?? 0));
+      const cachedTok = Math.max(0, Math.floor(result.cachedInputTokens ?? 0));
       const outTok = Math.max(0, Math.floor(result.outputTokens ?? 0));
       const totTok = Math.max(0, Math.floor(result.totalTokens ?? inTok + outTok));
       const costUsd = Math.max(0, Number((result.estimatedCostUsd ?? 0).toFixed(6)));
+      const usageSource: MemberUsageSource =
+        result.usageSource === "provider_actual" ? "provider_actual" : "estimated";
+      const warmReused = Boolean(result.warmSessionReused);
+      const effectiveAssembled = warmReused && warmAssembled ? warmAssembled : coldAssembled;
+      const effectiveModelTier: RuntimeModelTier = result.modelTier ?? modelTier;
+      const resolvedMissionId =
+        initial.mission_id ??
+        this.resolveTurnMissionId({
+          threadId: initial.thread_id,
+          itemId: initial.trigger_item_id,
+        });
+      const snapshotPayload = {
+        ...effectiveAssembled.inputSnapshot,
+        usageSource,
+        cachedInputTokens: cachedTok,
+        modelTier: effectiveModelTier,
+        missionId: resolvedMissionId,
+        warmSessionReused: warmReused,
+        explicitModelPin: hasExplicitPin,
+      };
 
       let streakRes = { streak: 0, autoPaused: false };
       this.db.transaction(() => {
@@ -1132,9 +1670,10 @@ export class BotTurnRunner {
             `UPDATE bot_turns
              SET status = ?, outcome = ?, provider_id = ?, model_id = ?, driver_name = ?,
                  read_scope_tier = ?, input_snapshot_json = ?, context_refs_json = ?,
-                 actions_json = ?, output_text = ?, input_tokens = ?, output_tokens = ?,
-                 total_tokens = ?, estimated_cost_usd = ?, tool_call_count = ?,
-                 duration_ms = ?, ended_at = ?, updated_at = ?
+                 actions_json = ?, output_text = ?, input_tokens = ?, cached_input_tokens = ?,
+                 output_tokens = ?, total_tokens = ?, estimated_cost_usd = ?,
+                 usage_source = ?, model_tier = ?, mission_id = ?, warm_session_reused = ?,
+                 tool_call_count = ?, duration_ms = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
           )
           .run(
@@ -1143,15 +1682,20 @@ export class BotTurnRunner {
             result.providerId ?? effectiveProviderId,
             result.modelId ?? effectiveModelId,
             result.driverName,
-            assembled.readScopeTier,
-            stringifyJson(assembled.inputSnapshot),
+            effectiveAssembled.readScopeTier,
+            stringifyJson(snapshotPayload),
             stringifyJson(contextRefs),
             stringifyJson(actions),
             outputText,
             inTok,
+            cachedTok,
             outTok,
             totTok,
             costUsd,
+            usageSource,
+            effectiveModelTier,
+            resolvedMissionId,
+            warmReused ? 1 : 0,
             actions.length,
             Math.max(0, endedAt - startedAt),
             endedAt,
@@ -1165,6 +1709,47 @@ export class BotTurnRunner {
               `UPDATE org_deliveries SET status = 'acted', acted_at = ?, updated_at = ? WHERE id = ?`,
             )
             .run(endedAt, endedAt, initial.trigger_delivery_id);
+        }
+
+        const nextApproxContextTokens = warmReused
+          ? Math.max(residentSession.approxContextTokens + inTok + outTok, totTok)
+          : totTok;
+        const nextTurnCount = warmReused ? residentSession.turnCount + 1 : 1;
+        const updatedResident = this.residentSessionService.recordTurnCompletion({
+          projectId: initial.project_id,
+          memberId: initial.member_id,
+          driverSessionId: result.driverSessionId ?? residentSession.driverSessionId,
+          providerId: result.providerId ?? effectiveProviderId,
+          modelId: result.modelId ?? effectiveModelId,
+          status: "active",
+          lastEventCursor:
+            effectiveAssembled.latestEventCursor ?? residentSession.lastEventCursor,
+          lastLedgerHash: effectiveAssembled.ledgerHash ?? residentSession.lastLedgerHash,
+          turnCount: nextTurnCount,
+          approxContextTokens: nextApproxContextTokens,
+          now: endedAt,
+        });
+
+        const postCompact = this.residentSessionService.shouldCompactCheckpoint(
+          updatedResident,
+          runtimePolicy,
+        );
+        if (postCompact.shouldCompact) {
+          const compactSummary = [
+            `检查点触发原因: ${postCompact.reason}`,
+            outputText ? `最近回复摘要: ${outputText.slice(0, runtimePolicy.passByReferenceMaxSummaryChars)}` : "",
+            actions.length > 0 ? `最近工具调用: ${actions.slice(-5).map((a) => a.toolName).join(", ")}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          this.residentSessionService.writeMindCheckpoint({
+            projectId: initial.project_id,
+            memberId: initial.member_id,
+            summaryMd: compactSummary,
+            coveredUntilCursor: updatedResident.lastEventCursor,
+            ledgerHash: updatedResident.lastLedgerHash,
+            now: endedAt,
+          });
         }
 
         streakRes = this.recordTurnCompletionAndCheckEmptyStreak(
