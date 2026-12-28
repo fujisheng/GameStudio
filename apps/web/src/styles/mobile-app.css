@@ -36,34 +36,10 @@
   transition-timing-function: var(--gs-ease-exit);
 }
 
-/* Native grouped list container inside mobile views */
-.gs-mobile-grouped-list {
-  background-color: var(--gs-surface);
-  box-shadow: none;
-}
-
-html[data-theme="dark"] .gs-mobile-grouped-list {
-  box-shadow: none;
-}
-
-/* Unified mobile pulse strip & header blending */
+/* Unified mobile header blending */
 .gs-mobile-header {
   background-color: var(--gs-bg);
   border-color: var(--gs-border-subtle);
-}
-
-.gs-mobile-pulse-strip {
-  background-color: var(--gs-surface-subtle);
-  border-color: transparent;
-  box-shadow: none;
-}
-
-.gs-mobile-task-row {
-  transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
-}
-
-.gs-mobile-task-row:active {
-  background-color: var(--gs-accent-soft);
 }
 
 /* Mobile horizontal pill rails (Kanban lane filter & Settings category strip) */
@@ -76,37 +52,11 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
   display: none;
 }
 
-.gs-mobile-filter-pill {
-  background-color: transparent;
-  border: 0;
-  color: var(--muted-foreground, var(--gs-text-secondary));
-  transition:
-    background-color var(--gs-dur-fast) var(--gs-ease-standard),
-    color var(--gs-dur-fast) var(--gs-ease-standard),
-    transform var(--gs-dur-fast) var(--gs-ease-spring);
-}
-
-.gs-mobile-filter-pill[data-active="true"] {
-  background-color: var(--surface-selected, var(--gs-accent-soft));
-  color: var(--foreground, var(--gs-text-strong));
-  font-weight: 600;
-}
-
 /* Mobile Composer & Typography refinement (< 640px): crisp CJK/Latin balance & thumb-friendly shell */
 @media (max-width: 639px) {
   .gs-mobile-header {
     font-family: var(--gs-font-ui);
     letter-spacing: -0.005em;
-  }
-
-  .gs-mobile-pulse-strip,
-  .gs-mobile-grouped-list {
-    font-family: var(--gs-font-ui);
-    line-height: 1.48;
-  }
-
-  .gs-mobile-task-row {
-    line-height: 1.48;
   }
 
   .gs-mobile-composer-shell {
@@ -128,13 +78,7 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
   }
 }
 
-/* Mobile reader bar & technical metadata disclosure */
+/* Mobile reader bar */
 .gs-mobile-reader-bar {
   border-color: var(--gs-hairline);
-}
-
-.gs-mobile-meta-disclosure {
-  background-color: var(--gs-surface-subtle);
-  border-color: var(--gs-border);
-  color: var(--gs-text-secondary);
 }

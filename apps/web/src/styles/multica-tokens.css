@@ -85,6 +85,27 @@ html[data-theme="light"] {
   --gs-type-display-size: 36px;
   --gs-type-display-line: 40px;
 
+  /* Semantic z-index layering scale (100% parity with existing stacking order) */
+  --gs-z-base: 1;
+  --gs-z-sticky: 2;
+  --gs-z-scroll-fade: 6;
+  --gs-z-raised: 10;
+  --gs-z-handle: 20;
+  --gs-z-minimap: 25;
+  --gs-z-header: 30;
+  --gs-z-overlay: 42;
+  --gs-z-scrim: 44;
+  --gs-z-tabbar: 46;
+  --gs-z-dropdown: 50;
+  --gs-z-drawer: 55;
+  --gs-z-modal: 60;
+  --gs-z-toast: 60;
+  --gs-z-sheet-menu: 62;
+  --gs-z-popover: 88;
+  --gs-z-popover-top: 90;
+  --gs-z-popover-max: 95;
+  --gs-z-lightbox: 100;
+
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
 }
@@ -149,10 +170,6 @@ html[data-theme="dark"] {
 
 .gs-ring-hairline {
   box-shadow: 0 0 0 var(--gs-ring-w) var(--gs-ring-color, var(--surface-border));
-}
-
-.gs-ring-hairline-page {
-  box-shadow: 0 0 0 var(--gs-ring-w) var(--page-border), var(--page-shadow);
 }
 
 .gs-ring-hairline-menu {

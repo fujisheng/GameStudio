@@ -156,9 +156,9 @@
   text-align: center;
 }
 
-.gs-v3-settings .gs-matrix-td-actions {
+.gs-v3-settings .gs-matrix-row td.gs-matrix-td-actions {
   width: 108px;
-  padding-right: 12px !important;
+  padding-right: 12px;
   text-align: center;
 }
 
@@ -224,54 +224,6 @@
   .gs-p5-card-grid-2 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-
-.gs-p5-discussions-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
-}
-
-@container gs-p5-canvas (min-width: 860px) {
-  .gs-p5-discussions-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(264px, 304px);
-    align-items: start;
-  }
-}
-
-.gs-p5-creator-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-}
-
-@container gs-p5-canvas (min-width: 860px) {
-  .gs-p5-creator-grid {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    align-items: stretch;
-  }
-}
-
-/* Soft fade at bottom of scrollable doc previews */
-.gs-p5-scroll-fade {
-  position: relative;
-}
-
-.gs-p5-scroll-fade::after {
-  content: "";
-  pointer-events: none;
-  position: sticky;
-  display: block;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 24px;
-  margin-top: -24px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    var(--surface, var(--gs-surface))
-  );
 }
 
 /* Suppress native diagonal textarea resize grip on compact inline panes */

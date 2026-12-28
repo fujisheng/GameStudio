@@ -51,26 +51,6 @@
   font-weight: 600;
 }
 
-.gs-v3-palette-chip {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 4px;
-  border: 0;
-  background: var(--muted-fill, var(--gs-surface-subtle));
-  padding: 0 5px;
-  height: 18px;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--gs-text-secondary);
-}
-
-.gs-v3-palette-chip-muted {
-  color: var(--gs-text-subtle);
-  border-color: transparent;
-  background: transparent;
-  padding: 0 2px;
-}
-
 .gs-v3-palette-snippet {
   width: 100%;
   overflow: hidden;
@@ -85,7 +65,7 @@
   position: fixed;
   right: 12px;
   bottom: 36px;
-  z-index: 88;
+  z-index: var(--gs-z-popover);
   width: min(384px, calc(100vw - 24px));
   max-height: min(520px, calc(100dvh - 80px));
   display: flex;
@@ -122,24 +102,7 @@
   background: var(--gs-success-soft);
 }
 
-.gs-v3-lightbox-stage {
-  background: var(--gs-scrim);
-}
-
-.gs-v3-lightbox-bar {
-  border-color: var(--gs-border);
-  background: var(--gs-surface-elevated);
-  color: var(--gs-text);
-}
-
 .gs-v3-slash-palette {
-  border: 1px solid var(--gs-border-strong);
-  background: var(--gs-card, var(--gs-surface-elevated));
-  color: var(--gs-text);
-  box-shadow: var(--gs-shadow-floating);
-}
-
-.gs-v3-quote-toolbar {
   border: 1px solid var(--gs-border-strong);
   background: var(--gs-card, var(--gs-surface-elevated));
   color: var(--gs-text);

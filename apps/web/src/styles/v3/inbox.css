@@ -45,49 +45,11 @@
   white-space: nowrap;
 }
 
-.gs-v2-inbox-header-sep {
-  color: var(--faint-foreground, var(--gs-text-subtle));
-}
-
 .gs-v2-inbox-header-right {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-}
-
-.gs-v2-inbox-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
-}
-
-.gs-v2-inbox-seg-btn {
-  height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted-foreground, var(--gs-text-muted));
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
-}
-
-.gs-v2-inbox-seg-btn:hover {
-  color: var(--foreground, var(--gs-text-strong));
-}
-
-.gs-v2-inbox-seg-btn[data-active="true"] {
-  background-color: var(--surface, var(--gs-surface));
-  color: var(--foreground, var(--gs-text-strong));
-  box-shadow: var(--surface-shadow, none);
 }
 
 .gs-v2-inbox-scroll {
@@ -257,36 +219,6 @@
   cursor: pointer;
 }
 
-.gs-v2-ib-empty {
-  padding: 14px;
-  text-align: center;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--muted-foreground, var(--gs-text-muted));
-}
-
-.gs-v2-ib-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 9999px;
-  background-color: var(--muted-fill, var(--gs-surface-subtle));
-  color: var(--muted-foreground, var(--gs-text-muted));
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.gs-v2-ib-chip-brand {
-  height: 20px;
-  padding: 0 7px;
-  background-color: var(--brand-soft, var(--gs-accent-soft));
-  color: var(--brand, var(--gs-accent-text));
-}
-
 .gs-v2-ib-dot {
   display: inline-block;
   flex-shrink: 0;
@@ -299,18 +231,6 @@
   background-color: var(--warning, var(--gs-warning));
 }
 
-.gs-v2-ib-dot-run {
-  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 78%, var(--foreground, var(--gs-text)));
-}
-
-html[data-theme="dark"] .gs-v2-ib-dot-run {
-  background-color: color-mix(in oklab, var(--brand, var(--gs-accent)) 72%, var(--foreground, var(--gs-text)));
-}
-
-.gs-v2-ib-dot-info {
-  background-color: var(--info, var(--gs-info));
-}
-
 .gs-v2-ib-dot-success {
   background-color: var(--success, var(--gs-success));
 }
@@ -321,21 +241,6 @@ html[data-theme="dark"] .gs-v2-ib-dot-run {
 
 .gs-v2-ib-dot-faint {
   background-color: var(--muted-foreground, var(--gs-text-muted));
-}
-
-@keyframes gs-v2-ib-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.78; transform: scale(0.88); }
-}
-
-.gs-v2-ib-pulse {
-  animation: gs-v2-ib-pulse 1.8s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gs-v2-ib-pulse {
-    animation: none;
-  }
 }
 
 .gs-v2-ib-btn {
@@ -383,17 +288,6 @@ html[data-theme="dark"] .gs-v2-ib-dot-run {
 }
 
 .gs-v2-ib-btn-ghost-plain:hover:not(:disabled) {
-  background-color: var(--surface-hover, var(--gs-surface-hover));
-  color: var(--foreground, var(--gs-text-strong));
-}
-
-.gs-v2-ib-btn-ghost {
-  background: transparent;
-  color: var(--muted-foreground, var(--gs-text-muted));
-  box-shadow: none;
-}
-
-.gs-v2-ib-btn-ghost:hover:not(:disabled) {
   background-color: var(--surface-hover, var(--gs-surface-hover));
   color: var(--foreground, var(--gs-text-strong));
 }
@@ -462,7 +356,7 @@ html[data-theme="dark"] .gs-v2-ib-dot-run {
   position: absolute;
   right: 20px;
   bottom: 20px;
-  z-index: 60;
+  z-index: var(--gs-z-toast);
   display: flex;
   align-items: center;
   gap: 12px;

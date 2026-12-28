@@ -61,7 +61,7 @@ html[data-theme="dark"] {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  z-index: 30;
+  z-index: var(--gs-z-header);
   outline: none;
 }
 
@@ -224,7 +224,7 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-inbox-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-preview-toolbar,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v3-shell-utility-fallback {
-  padding-right: calc(12px + var(--gs-nonmac-electron-inset-r)) !important;
+  padding-right: calc(12px + var(--gs-nonmac-electron-inset-r));
 }
 
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col3-header,
@@ -235,12 +235,12 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-inbox-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-preview-toolbar,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-shell-utility-fallback {
-  padding-right: 12px !important;
+  padding-right: 12px;
 }
 
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col4-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-dock-header {
-  padding-right: calc(10px + var(--gs-nonmac-electron-inset-r)) !important;
+  padding-right: calc(10px + var(--gs-nonmac-electron-inset-r));
 }
 
 /* Desktop full-width topbar window drag regions (Col 1 zone A / Col 2 44px / Col 3 & Col 4 48px).
@@ -268,29 +268,45 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5
   ) {
     -webkit-app-region: drag;
     user-select: none;
+
+    & :is(
+      button,
+      a,
+      input,
+      textarea,
+      select,
+      label,
+      summary,
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="combobox"],
+      [role="listbox"],
+      [role="menu"],
+      [role="dialog"],
+      [role="switch"],
+      [role="checkbox"],
+      [role="textbox"],
+      [role="searchbox"],
+      [aria-haspopup],
+      [draggable="true"],
+      [contenteditable="true"],
+      [tabindex]:not([tabindex="-1"]),
+      .gs-v3-dock-tab-overflow,
+      [data-pane-kind]
+    ) {
+      -webkit-app-region: no-drag;
+    }
+
+    & :is(input, textarea, [contenteditable="true"]) {
+      user-select: text;
+    }
   }
 
   html :is(
     [data-tauri-drag-region="false"],
     [data-gs-no-drag="true"],
-    .gs-v3-titlebar-nodrag,
     .gs-col1-resize-handle,
-    .gs-panel-resize-handle,
-    [data-resize-handle],
-    [data-testid="col1-resize-handle"],
-    [data-testid="panel-resize-handle"],
-    [data-testid="left-sidebar-resize-handle"],
-    [data-testid="right-panel-resize-handle"],
-    [data-testid="right-dock-resize-handle"],
-    [role="separator"]
-  ),
-  html[data-desktop-shell="electron"] [data-tauri-drag-region][data-gs-no-drag="true"],
-  html[data-desktop-shell="electron"] :is(
-    [data-tauri-drag-region="false"],
-    [data-gs-no-drag="true"],
-    .gs-v3-titlebar-nodrag,
-    .gs-col1-resize-handle,
-    .gs-panel-resize-handle,
     [data-resize-handle],
     [data-testid="col1-resize-handle"],
     [data-testid="panel-resize-handle"],
@@ -301,97 +317,5 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5
   ),
   html .gs-v3-shell-utility-fallback :is(button, a, [role="button"], [aria-haspopup]) {
     -webkit-app-region: no-drag;
-  }
-
-  html :is(
-    [data-tauri-drag-region]:not([data-tauri-drag-region="false"]),
-    [data-testid="mac-traffic-light-inset"],
-    [data-testid="primary-rail-zone-a"],
-    [data-testid="col2-mac-traffic-light-inset"],
-    .gs-v5-master-header,
-    .gs-v5-col3-header,
-    .gs-v2-page-header,
-    [data-v2-page-header="true"],
-    .gs-v3-page-header,
-    .gs-unified-chat-header,
-    .gs-v2-team-header,
-    .gs-v2-inbox-header,
-    .gs-v2-preview-toolbar,
-    .gs-v2-rw-page-header,
-    .gs-v3-dock-header,
-    .gs-v5-col4-header
-  ) :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    label,
-    summary,
-    [role="button"],
-    [role="tab"],
-    [role="menuitem"],
-    [role="combobox"],
-    [role="listbox"],
-    [role="menu"],
-    [role="dialog"],
-    [role="switch"],
-    [role="checkbox"],
-    [role="textbox"],
-    [role="searchbox"],
-    [aria-haspopup],
-    [draggable="true"],
-    [contenteditable="true"],
-    [tabindex]:not([tabindex="-1"]),
-    .gs-v3-dock-tab-overflow,
-    .gs-v2-proj-menu-pop,
-    [data-pane-kind]
-  ),
-  html[data-desktop-shell="electron"] [data-tauri-drag-region] :is(
-    button,
-    a,
-    input,
-    textarea,
-    select,
-    label,
-    summary,
-    [role="button"],
-    [role="tab"],
-    [role="menuitem"],
-    [role="combobox"],
-    [role="listbox"],
-    [role="menu"],
-    [role="dialog"],
-    [role="switch"],
-    [role="checkbox"],
-    [role="textbox"],
-    [role="searchbox"],
-    [aria-haspopup],
-    [draggable="true"],
-    [contenteditable="true"],
-    [tabindex]:not([tabindex="-1"]),
-    .gs-v3-dock-tab-overflow,
-    .gs-v2-proj-menu-pop,
-    [data-pane-kind]
-  ) {
-    -webkit-app-region: no-drag;
-  }
-
-  html :is(
-    [data-tauri-drag-region]:not([data-tauri-drag-region="false"]),
-    .gs-v5-master-header,
-    .gs-v5-col3-header,
-    .gs-v2-page-header,
-    [data-v2-page-header="true"],
-    .gs-v3-page-header,
-    .gs-unified-chat-header,
-    .gs-v2-team-header,
-    .gs-v2-inbox-header,
-    .gs-v2-preview-toolbar,
-    .gs-v2-rw-page-header,
-    .gs-v3-dock-header,
-    .gs-v5-col4-header
-  ) :is(input, textarea, [contenteditable="true"]) {
-    user-select: text;
   }
 }

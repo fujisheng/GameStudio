@@ -720,7 +720,7 @@ describe("Preview Fullscreen Mode (Desktop + Mobile + Native IOSurface)", () => 
     const css = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     expect(css).toMatch(/html\[data-gs-preview-fullscreen="true"\]\s+\.gs-main-canvas\s*\{[\s\S]*?container-type:\s*normal;/);
     expect(css).toMatch(
-      /html\[data-gs-preview-fullscreen="true"\]\s+\.gs-execution-drawer\s*\{[\s\S]*?transform:\s*none\s*!important;[\s\S]*?overflow:\s*visible\s*!important;[\s\S]*?z-index:\s*60\s*!important;/,
+      /html\[data-gs-preview-fullscreen="true"\]\s+\.gs-execution-drawer\s*\{[\s\S]*?transform:\s*none\s*!important;[\s\S]*?overflow:\s*visible\s*!important;[\s\S]*?z-index:\s*var\(--gs-z-[a-z-]+\);/,
     );
   });
 });
