@@ -434,4 +434,235 @@ describe("Zero-Config Creator Studio & 5-Stage Blueprint Pipeline", () => {
       reviseJson.createdTask?.id,
     );
   });
+
+  it("supports decoupled blueprint chat CRUD, attachment isolation, message turns, cancel, and keeps blueprints.routes.ts free of raw SQL and discussionService", async () => {
+    const routesSrc = fs.readFileSync(
+      path.resolve(__dirname, "../src/http/routes/blueprints.routes.ts"),
+      "utf8",
+    );
+    expect(routesSrc).not.toContain("ctx.db.prepare");
+    expect(routesSrc).not.toContain("ctx.discussionService");
+
+    const { httpBase, wsBase, cookie } = await startServerWithAuth();
+    const createRes = await fetch(`${httpBase}/api/projects/create-from-idea`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        name: "蓝图对话测试",
+        idea: "一个带重力反转的平台跳跃游戏。",
+        genre: "adventure",
+        autoStartResearch: false,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      project: { id: string };
+    };
+    const projectId = created.project.id;
+
+    // Create a second project for cross-project attachment IDOR verification
+    const otherRes = await fetch(`${httpBase}/api/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        slug: "other-blueprint-proj",
+        name: "OtherProj",
+        engineType: "web",
+      }),
+    });
+    expect(otherRes.status).toBe(201);
+    const otherProjectId = ((await otherRes.json()) as { project: { id: string } })
+      .project.id;
+
+    // 1. GET /blueprint returns both blueprint and chat
+    const bpRes = await fetch(`${httpBase}/api/projects/${projectId}/blueprint`, {
+      headers: { Cookie: cookie },
+    });
+    expect(bpRes.status).toBe(200);
+    const bpJson = (await bpRes.json()) as {
+      blueprint: { projectId: string; discussionId: string | null };
+      chat: {
+        sessionId: string;
+        mode: string;
+        capabilityIds: string[];
+        messages: unknown[];
+        attachments: unknown[];
+      };
+    };
+    expect(bpJson.blueprint.projectId).toBe(projectId);
+    expect(bpJson.chat.sessionId).toBe(bpJson.blueprint.discussionId);
+    expect(Array.isArray(bpJson.chat.messages)).toBe(true);
+    expect(Array.isArray(bpJson.chat.attachments)).toBe(true);
+
+    // 2. GET /blueprint/chat
+    const chatRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(chatRes.status).toBe(200);
+    const chatJson = (await chatRes.json()) as {
+      blueprint: { projectId: string };
+      chat: { sessionId: string; mode: string; capabilityIds: string[] };
+    };
+    expect(chatJson.chat.sessionId).toBe(bpJson.chat.sessionId);
+
+    // 3. PATCH /blueprint/chat updates mode and capabilityIds
+    const patchRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          mode: "editable",
+          capabilityIds: ["cap-game-design-spec"],
+        }),
+      },
+    );
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as {
+      chat: { mode: string; capabilityIds: string[] };
+    };
+    expect(patchJson.chat.mode).toBe("editable");
+    expect(patchJson.chat.capabilityIds).toEqual(["cap-game-design-spec"]);
+
+    // 4. Upload and download attachment via blueprint chat routes + cross-project IDOR guard
+    const bytes = Buffer.from("blueprint-sketch-content-123");
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: "text/plain" }), "sketch.txt");
+    const uploadRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat/attachments`,
+      {
+        method: "POST",
+        headers: { Cookie: cookie },
+        body: form,
+      },
+    );
+    expect(uploadRes.status).toBe(201);
+    const uploadJson = (await uploadRes.json()) as {
+      attachment: { id: string; name: string };
+    };
+    expect(uploadJson.attachment.name).toBe("sketch.txt");
+
+    const dlRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat/attachments/${uploadJson.attachment.id}`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(Buffer.from(await dlRes.arrayBuffer()).equals(bytes)).toBe(true);
+
+    const idorRes = await fetch(
+      `${httpBase}/api/projects/${otherProjectId}/blueprint/chat/attachments/${uploadJson.attachment.id}`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(idorRes.status).toBe(404);
+    const idorJson = (await idorRes.json()) as { error: string };
+    expect(idorJson.error).toBe("ATTACHMENT_NOT_FOUND");
+
+    // 5. Connect fake runner, send message with attachment, verify reply persists
+    const runner = await connectFakeRunner({
+      httpBase,
+      wsBase,
+      cookie,
+      name: "Blueprint-Chat-Runner",
+      installedAgents: ["claude"],
+    });
+    cleanups.push(async () => {
+      runner.ws.close();
+    });
+    await new Promise((r) => setTimeout(r, 80));
+
+    const sendRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          bodyMd: "增加双段跳与重力反转音效说明",
+          attachmentIds: [uploadJson.attachment.id],
+        }),
+      },
+    );
+    expect(sendRes.status).toBe(200);
+    const sendJson = (await sendRes.json()) as {
+      dispatched: boolean;
+      runId: string | null;
+      humanMessage: { bodyMd: string };
+    };
+    expect(sendJson.dispatched).toBe(true);
+    expect(sendJson.runId).toBeTruthy();
+
+    const firstRun = await runner.waitForMsg((m) => m.type === "run.start");
+    if (firstRun.type !== "run.start") throw new Error("Expected run.start");
+
+    runner.send({
+      type: "transcript.delta",
+      runId: firstRun.runId,
+      seq: 1,
+      eventKind: "assistant_delta",
+      text: "已补充重力反转与二段跳音效规范。",
+      ts: Date.now(),
+    });
+    runner.send({
+      type: "transcript.delta",
+      runId: firstRun.runId,
+      seq: 2,
+      eventKind: "turn_done",
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 120));
+
+    const afterMsgRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat`,
+      { headers: { Cookie: cookie } },
+    );
+    const afterMsgJson = (await afterMsgRes.json()) as {
+      chat: { messages: Array<{ senderKind: string; bodyMd: string }> };
+    };
+    expect(
+      afterMsgJson.chat.messages.some(
+        (m) =>
+          m.senderKind === "human" &&
+          m.bodyMd.includes("增加双段跳与重力反转音效说明"),
+      ),
+    ).toBe(true);
+    expect(
+      afterMsgJson.chat.messages.some(
+        (m) =>
+          m.senderKind !== "human" &&
+          m.bodyMd.includes("已补充重力反转与二段跳音效规范"),
+      ),
+    ).toBe(true);
+
+    // 6. Start a second turn and cancel via /blueprint/chat/cancel
+    const send2Res = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ bodyMd: "继续细化第二关布局" }),
+      },
+    );
+    expect(send2Res.status).toBe(200);
+    await runner.waitForMsg(
+      (m) => m.type === "run.start" && m.runId !== firstRun.runId,
+    );
+
+    const cancelRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/blueprint/chat/cancel`,
+      {
+        method: "POST",
+        headers: { Cookie: cookie },
+      },
+    );
+    expect(cancelRes.status).toBe(200);
+    const cancelJson = (await cancelRes.json()) as {
+      ok: boolean;
+      blueprint: { pendingAiAction: string | null };
+      chat: { activeRunId: string | null };
+    };
+    expect(cancelJson.ok).toBe(true);
+    expect(cancelJson.chat.activeRunId).toBeNull();
+    expect(cancelJson.blueprint.pendingAiAction).toBeNull();
+  });
 });

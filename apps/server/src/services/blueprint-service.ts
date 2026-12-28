@@ -5,7 +5,10 @@ import { z } from "zod";
 import {
   TaskTypeSchema,
   type Discussion,
+  type DiscussionAttachment,
   type DiscussionMessage,
+  type DiscussionMode,
+  type DiscussionStatus,
   type GateType,
   type Project,
   type ServerToRunnerMessage,
@@ -155,6 +158,29 @@ export interface ActiveExecutionRunTarget {
   taskId: string;
   runId: string;
   runnerId: string;
+}
+
+export interface BlueprintChatSession {
+  sessionId: string;
+  projectId: string;
+  title: string;
+  mode: DiscussionMode;
+  status: DiscussionStatus;
+  capabilityIds: string[];
+  preferredAgentId: string | null;
+  runnerId: string | null;
+  activeRunId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  messages: DiscussionMessage[];
+  attachments: DiscussionAttachment[];
+}
+
+export interface UpdateBlueprintChatInput {
+  mode?: DiscussionMode;
+  capabilityIds?: string[];
+  preferredAgentId?: string | null;
+  runnerId?: string | null;
 }
 
 const DOC_COLUMN_BY_KEY: Readonly<Record<BlueprintDocKey, string>> = {
@@ -358,6 +384,171 @@ export class BlueprintService {
         "UPDATE project_blueprints SET pending_ai_action = NULL, updated_at = ? WHERE discussion_id = ? AND pending_ai_action IS NOT NULL",
       )
       .run(Date.now(), discussionId);
+  }
+
+  private mapDiscussionDetailToBlueprintChat(
+    projectId: string,
+    detail: {
+      discussion: Discussion;
+      messages: DiscussionMessage[];
+      attachments: DiscussionAttachment[];
+    },
+  ): BlueprintChatSession {
+    return {
+      sessionId: detail.discussion.id,
+      projectId,
+      title: detail.discussion.title,
+      mode: detail.discussion.mode,
+      status: detail.discussion.status,
+      capabilityIds: detail.discussion.capabilityIds,
+      preferredAgentId: detail.discussion.preferredAgentId,
+      runnerId: detail.discussion.runnerId,
+      activeRunId: detail.discussion.activeRunId,
+      createdAt: detail.discussion.createdAt,
+      updatedAt: detail.discussion.updatedAt,
+      messages: detail.messages,
+      attachments: detail.attachments,
+    };
+  }
+
+  getBlueprintChat(
+    projectId: string,
+    actorUserId?: string | null,
+  ): { blueprint: ProjectBlueprint; chat: BlueprintChatSession } {
+    const blueprint = this.getOrCreateBlueprint(projectId, actorUserId);
+    const detail = this.deps.discussionService.getDiscussionDetail(
+      blueprint.discussionId!,
+    );
+    return {
+      blueprint,
+      chat: this.mapDiscussionDetailToBlueprintChat(projectId, detail),
+    };
+  }
+
+  getActiveChatRun(
+    projectId: string,
+    actorUserId?: string | null,
+  ): {
+    blueprint: ProjectBlueprint;
+    sessionId: string;
+    activeRunId: string | null;
+  } {
+    const blueprint = this.getOrCreateBlueprint(projectId, actorUserId);
+    const sessionId = blueprint.discussionId!;
+    const disc = this.deps.discussionService.getDiscussionById(sessionId);
+    return {
+      blueprint,
+      sessionId,
+      activeRunId: disc?.activeRunId ?? null,
+    };
+  }
+
+  updateBlueprintChat(
+    projectId: string,
+    patch: UpdateBlueprintChatInput,
+    actorUserId?: string | null,
+  ): { blueprint: ProjectBlueprint; chat: BlueprintChatSession } {
+    const blueprint = this.getOrCreateBlueprint(projectId, actorUserId);
+    this.deps.discussionService.updateDiscussion(blueprint.discussionId!, patch);
+    return this.getBlueprintChat(projectId, actorUserId);
+  }
+
+  sendBlueprintChatMessage(params: {
+    projectId: string;
+    user: AuthUser;
+    bodyMd: string;
+    attachmentIds?: string[];
+    capabilityIds?: string[];
+    preferredAgentId?: string | null;
+    mode?: DiscussionMode;
+    runnerId?: string | null;
+    isRunnerOnline: (runnerId: string) => boolean;
+  }): TriggerDiscussionPromptResult & {
+    sessionId: string;
+    chat: BlueprintChatSession;
+  } {
+    const blueprint = this.getOrCreateBlueprint(
+      params.projectId,
+      params.user.id,
+    );
+    const sessionId = blueprint.discussionId!;
+    const prepared = this.deps.discussionService.prepareHumanTurnAndRunStart({
+      discussionId: sessionId,
+      user: params.user,
+      bodyMd: params.bodyMd,
+      attachmentIds: params.attachmentIds,
+      capabilityIds: params.capabilityIds,
+      preferredAgentId: params.preferredAgentId,
+      mode: params.mode,
+      runnerId: params.runnerId,
+      isRunnerOnline: params.isRunnerOnline,
+    });
+    const detail = this.deps.discussionService.getDiscussionDetail(sessionId);
+    return {
+      blueprint,
+      sessionId,
+      chat: this.mapDiscussionDetailToBlueprintChat(params.projectId, detail),
+      humanMessage: prepared.humanMessage,
+      runnerId: prepared.runnerId,
+      runStart: prepared.runStart,
+      agentId: prepared.agentId,
+      warning: prepared.warning,
+    };
+  }
+
+  async saveBlueprintAttachmentStream(
+    projectId: string,
+    uploadedByUserId: string | null,
+    fileName: string,
+    mimeType: string,
+    fileStream: NodeJS.ReadableStream & { truncated?: boolean },
+  ): Promise<DiscussionAttachment> {
+    const blueprint = this.getOrCreateBlueprint(projectId, uploadedByUserId);
+    return this.deps.discussionService.saveAttachmentStream(
+      blueprint.discussionId!,
+      uploadedByUserId,
+      fileName,
+      mimeType,
+      fileStream,
+    );
+  }
+
+  getBlueprintAttachmentFile(
+    projectId: string,
+    attachmentId: string,
+    actorUserId?: string | null,
+  ): { attachment: DiscussionAttachment; absPath: string } {
+    const blueprint = this.getOrCreateBlueprint(projectId, actorUserId);
+    const resolved = this.deps.discussionService.getAttachmentFile(attachmentId);
+    if (resolved.attachment.discussionId !== blueprint.discussionId) {
+      throw new ServiceError(
+        "Attachment does not belong to project blueprint",
+        404,
+        "ATTACHMENT_NOT_FOUND",
+      );
+    }
+    return resolved;
+  }
+
+  getActiveExecutionRuns(projectId: string): ActiveExecutionRunTarget[] {
+    const rows = this.db
+      .prepare(
+        `SELECT tr.id AS run_id, tr.task_id AS task_id, tr.runner_id AS runner_id
+         FROM task_runs tr
+         WHERE tr.project_id = ?
+           AND tr.run_kind = 'execution'
+           AND tr.status IN ('starting', 'running', 'waiting_input')`,
+      )
+      .all(projectId) as Array<{
+      run_id: string;
+      task_id: string;
+      runner_id: string;
+    }>;
+    return rows.map((r) => ({
+      runId: r.run_id,
+      taskId: r.task_id,
+      runnerId: r.runner_id,
+    }));
   }
 
   /** 获取（若无则懒初始化）项目五阶段研发蓝图，并在工作流全部完成时自动推进到验收阶段 */
