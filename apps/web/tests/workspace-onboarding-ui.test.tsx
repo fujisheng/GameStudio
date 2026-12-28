@@ -6,7 +6,6 @@ import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherCh
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectStructureStandardizationPanel } from "../src/components/ProjectStructureStandardizationPanel";
-import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import {
   api,
@@ -388,12 +387,6 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
 
   it("keeps empty-project center views clean without duplicate creation forms or button groups", async () => {
     vi.spyOn(api, "browseWorkspaceDirectories").mockResolvedValue(MOCK_BROWSE_ROOT);
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
-      projects: [],
-      tasks: [],
-      recentReports: [],
-      capacity: { used: 0, max: 3, queued: 0 },
-    } as never);
     vi.spyOn(api, "getGlobalDispatch").mockResolvedValue({
       thread: {
         id: "global",
@@ -417,13 +410,6 @@ describe("First-time Onboarding, Workspace Picker, Custom Dir, and .gamestudio U
     expect(screen.queryByTestId("empty-import-project-btn")).toBeNull();
     expect(screen.queryByTestId("empty-browse-parent-dir-btn")).toBeNull();
     unmount();
-
-    // 2. StudioGlobalBoardView empty state: no duplicate create/import button group
-    const boardView = render(<StudioGlobalBoardView />);
-    expect(await screen.findByText("还没有接入任何项目")).toBeTruthy();
-    expect(screen.queryByTestId("global-board-empty-import-project")).toBeNull();
-    expect(screen.queryByTestId("global-board-empty-new-project")).toBeNull();
-    boardView.unmount();
 
     // 3. StudioGlobalDispatcherChatView empty state: no duplicate create/import button group
     render(<StudioGlobalDispatcherChatView />);

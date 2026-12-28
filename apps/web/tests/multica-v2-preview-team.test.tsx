@@ -442,7 +442,6 @@ describe("Multica UI v2 Track B3 — Game Preview & Team 6 Sub-Tabs", () => {
       "src/components/team/OrgCostAndGuardrailsPanel.tsx",
       "src/components/team/OrgAutomationsPanel.tsx",
       "src/components/team/OrgExternalChannelsPanel.tsx",
-      "src/components/team/DirectorDigestCard.tsx",
       "src/components/ProjectCapabilitiesView.tsx",
     ];
     for (const rel of importers) {

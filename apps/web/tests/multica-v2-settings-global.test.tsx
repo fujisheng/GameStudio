@@ -645,7 +645,6 @@ describe("Multica UI v2 Track C: Global Overview, Settings handoff, Project Sett
       "src/components/v3/projects/DeleteProjectConfirmDialog.tsx",
       "src/components/v3/global/GlobalOverviewView.tsx",
       "src/components/v3/global/ProjectPulseCard.tsx",
-      "src/components/v3/shell/V1SettingsSidebar.tsx",
       "src/components/v3/shell/col2/StudioCenterCol2Panel.tsx",
       "src/components/v3/shell/col2/SettingsCol2Panel.tsx",
       "src/lib/v3/studio-col2-store.ts",

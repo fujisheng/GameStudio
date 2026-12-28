@@ -29,7 +29,6 @@ import {
 import { MobileMorePopover } from "../src/components/v3/mobile/MobileMorePopover";
 import { MobileProjectHeader } from "../src/components/v3/mobile/MobileProjectHeader";
 import { MobileTabBar } from "../src/components/v3/mobile/MobileTabBar";
-import { MobileWorkItemPage } from "../src/components/v3/mobile/MobileWorkItemPage";
 
 function runVerifyGatesViaNode(): {
   scan: { ok: boolean; filesScanned: number; hits: Array<{ rule: string; match: string; filePath: string }> };
@@ -352,7 +351,7 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     });
   });
 
-  it("resolves LIFO MobileHyperlinkSheet stack (2/2 -> 1/1 -> closed), supports stack jump, refresh, overflow menu, close-all, and yields MobileWorkItemPage", async () => {
+  it("resolves LIFO MobileHyperlinkSheet stack (2/2 -> 1/1 -> closed), supports stack jump, refresh, overflow menu, and close-all", async () => {
     const user = userEvent.setup();
     const registry = createRightDockPaneRegistry();
     const refreshSpy = vi.fn();
@@ -425,15 +424,6 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(isMobileHyperlinkSheetActive()).toBe(true);
     expect(within(sheet).getByTestId("mobile-hyperlink-sheet-stack-pill")).toHaveTextContent("(2/2)");
     expect(within(sheet).getByTestId("mock-pane-member")).toHaveTextContent("周程序");
-
-    // Yield check: MobileWorkItemPage stays null while MobileHyperlinkSheet owns mobile overlay
-    const yielded = render(
-      <ToastProvider>
-        <MobileWorkItemPage projectId="p-star" itemId="1" onClose={vi.fn()} />
-      </ToastProvider>,
-    );
-    expect(yielded.queryByTestId("mobile-work-item-page")).toBeNull();
-    yielded.unmount();
 
     // Open stack history menu & jump to level 1
     await user.click(within(sheet).getByTestId("mobile-hyperlink-sheet-stack-pill"));

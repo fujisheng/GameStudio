@@ -155,13 +155,13 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
   it("renders brand mark emblem in v3/v2 shell and tactile switches in StudioSettingsView while keeping hard constraints", () => {
     const appShellSrc = [
       fs.readFileSync(path.join(COMPONENTS_DIR, "AppShell.tsx"), "utf8"),
-      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/V1Sidebar.tsx"), "utf8"),
+      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/PrimaryIconRail.tsx"), "utf8"),
+      fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/Col2DomainHost.tsx"), "utf8"),
       fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/AppShellCard.tsx"), "utf8"),
     ].join("\n");
     expect(appShellSrc).toContain("gs-brand-mark");
-    expect(appShellSrc).toContain("lg:w-[var(--gs-left-sidebar-w)]");
+    expect(appShellSrc).toContain("--gs-v5-col2-w");
     expect(appShellSrc).toContain('data-testid="account-menu-trigger"');
-    expect(appShellSrc).toContain("v1-sidebar-footer");
 
     const settingsSrc = fs.readFileSync(
       path.join(COMPONENTS_DIR, "StudioSettingsView.tsx"),

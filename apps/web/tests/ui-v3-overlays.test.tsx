@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { Project, Skill, User } from "@gamestudio/protocol";
 import { CommandPalette } from "../src/components/v3/overlays/CommandPalette";
 import { NotificationCenter } from "../src/components/v3/overlays/NotificationCenter";
 import { StaleServerRecoveryDialog } from "../src/components/v3/overlays/StaleServerRecoveryDialog";
 import { ConnectionBanner } from "../src/components/v3/shell/ConnectionBanner";
-import { ProjectSidebar } from "../src/components/v3/shell/ProjectSidebar";
 import { ToastProvider, ToastStackPortal } from "../src/components/ui/Toast";
 import { CapabilityCuiPalette } from "../src/components/CapabilityCuiPalette";
 import { MediaLightbox } from "../src/components/media/MediaLightbox";
@@ -20,7 +19,6 @@ import {
 } from "../src/lib/v3/notifications";
 import { StudioProvider } from "../src/lib/store";
 import { WorkspaceV3Provider } from "../src/lib/v3/workspace-context";
-import { api } from "../src/lib/api";
 
 const NOW = 1_766_500_000_000;
 
@@ -247,43 +245,6 @@ describe("UI v3 P6-A overlays, notifications, confirm, recovery, lightbox, slash
 
     fireEvent.change(input, { target: { value: "不存在的神秘指令xyz" } });
     expect(screen.getByText("没有匹配的结果")).toBeTruthy();
-  });
-
-  it("wires ProjectSidebar project menu delete action through ConfirmDialog requiring typed name", async () => {
-    const deleteSpy = vi.spyOn(api, "deleteProject").mockResolvedValue({ ok: true } as never);
-    window.localStorage.setItem("gamestudio_v3_startup", "last_location");
-    window.localStorage.setItem("gamestudio_active_tab", "chat");
-    window.localStorage.setItem("gamestudio_selected_project_id", "p-star");
-    window.localStorage.setItem("gamestudio_project_view", "overview");
-
-    render(
-      <ToastProvider>
-        <StudioProvider>
-          <WorkspaceV3Provider>
-            <ProjectSidebar onResizeStart={() => {}} onResizeEnd={() => {}} />
-          </WorkspaceV3Provider>
-        </StudioProvider>
-      </ToastProvider>,
-    );
-
-    const menuTrigger = await screen.findByTestId("project-sidebar-menu-trigger");
-    fireEvent.click(menuTrigger);
-    const deleteAction = await screen.findByTestId("project-sidebar-delete-action");
-    fireEvent.click(deleteAction);
-
-    const dialog = await screen.findByTestId("delete-project-confirm-dialog");
-    expect(dialog).toHaveAttribute("role", "dialog");
-    const confirmBtn = screen.getByTestId("delete-project-confirm-dialog-confirm") as HTMLButtonElement;
-    expect(confirmBtn.disabled).toBe(true);
-
-    const input = within(dialog).getByRole("textbox");
-    fireEvent.change(input, { target: { value: "星际幸存者" } });
-    expect(confirmBtn.disabled).toBe(false);
-    fireEvent.click(confirmBtn);
-
-    await waitFor(() => {
-      expect(deleteSpy).toHaveBeenCalledWith("p-star");
-    });
   });
 
   it("renders ConnectionBanner recovery details button and StaleServerRecoveryDialog preservation checklist", () => {

@@ -532,15 +532,6 @@ describe("Trial Polish R3 Track 1: 100% circular avatars & badges", () => {
     expect(readSrc("src/components/v3/mobile/MobileProjectHeader.tsx")).toContain(
       'data-avatar-shape="circle"',
     );
-    expect(readSrc("src/components/v3/comm/CommSidebar.tsx")).not.toMatch(
-      /rounded-\[8px\][^\n]*border-\[var\(--gs-border\)\][^\n]*>\s*#/,
-    );
-    expect(readSrc("src/components/v3/comm/CommSidebar.tsx")).toContain(
-      'data-avatar-shape="circle"',
-    );
-    expect(readSrc("src/components/v3/shell/V1Sidebar.tsx")).toContain(
-      'data-avatar-shape="circle"',
-    );
     expect(readSrc("src/components/right-dock/MemberProfileRightDockPane.tsx")).not.toContain(
       'className="rounded-2xl transition hover:opacity-90"',
     );

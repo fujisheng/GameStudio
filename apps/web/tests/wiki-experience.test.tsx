@@ -418,7 +418,6 @@ describe("2. Wiki Naming Consistency & Design Token Hygiene", () => {
     const uiFiles = [
       "src/components/AppShell.tsx",
       "src/components/ProjectKnowledgeBaseView.tsx",
-      "src/components/ExecutionInspectorDrawer.tsx",
       "src/components/ProjectTaskKanbanBoard.tsx",
     ];
     for (const rel of uiFiles) {

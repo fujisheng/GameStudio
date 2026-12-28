@@ -1,14 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, WorkItem, WorkItemDetail, WorkItemDependency } from "@gamestudio/protocol";
-import { ToastProvider } from "../src/components/ui/Toast";
+import type { Project, WorkItem, WorkItemDependency } from "@gamestudio/protocol";
 import { MobileProjectHeader } from "../src/components/v3/mobile/MobileProjectHeader";
-import { MobileWorkItemPage } from "../src/components/v3/mobile/MobileWorkItemPage";
 import { ProjectBoardListView } from "../src/components/board/ProjectBoardListView";
 import { ProjectBoardGanttView } from "../src/components/board/ProjectBoardGanttView";
 import { BoardDependencyView } from "../src/components/v3/board/BoardDependencyView";
-import { ProjectOverviewHome } from "../src/components/v3/board/ProjectOverviewHome";
 import { clearProjectOverviewCache } from "../src/lib/v3/use-project-overview-data";
 
 const NOW = 1_766_500_000_000;
@@ -112,24 +109,6 @@ const DEPS: WorkItemDependency[] = [
     createdAt: NOW,
   },
 ];
-
-const DETAIL_PAYLOAD: WorkItemDetail = {
-  item: WORK_ITEMS[0]!,
-  checklists: [],
-  dependencies: [],
-  dependents: [],
-  events: [],
-  linkedTickets: [],
-  watcherMemberIds: [],
-  links: [],
-};
-
-function jsonResponse(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("UI v3 mobile board header, 5 views, detail page & states", () => {
   const originalWidth = window.innerWidth;
@@ -264,79 +243,5 @@ describe("UI v3 mobile board header, 5 views, detail page & states", () => {
       />,
     );
     expect(await screen.findByTestId("gantt-mobile-agenda")).toBeInTheDocument();
-  });
-
-  it("renders MobileWorkItemPage reusing WorkItemDetailBody with layout='page'", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes(`/work-items/${WORK_ITEMS[0]!.id}`)) {
-        return jsonResponse(DETAIL_PAYLOAD);
-      }
-      if (url.includes("/org/members")) return jsonResponse({ members: [] });
-      return jsonResponse({});
-    });
-    const onClose = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <ToastProvider>
-        <MobileWorkItemPage
-          projectId={TEST_PROJECT.id}
-          itemId={WORK_ITEMS[0]!.id}
-          onClose={onClose}
-        />
-      </ToastProvider>,
-    );
-
-    const page = screen.getByTestId("mobile-work-item-page");
-    expect(page).toBeInTheDocument();
-    await waitFor(() => {
-      expect(within(page).getByTestId("work-item-right-dock-pane")).toHaveAttribute(
-        "data-layout",
-        "page",
-      );
-    });
-    await user.click(within(page).getByTestId("mobile-work-item-back"));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("supports empty, loading, and error QA board states on ProjectOverviewHome", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ items: [], members: [] }));
-
-    window.history.replaceState({}, "", "/?qaBoardState=empty");
-    const { rerender } = render(
-      <ToastProvider>
-        <ProjectOverviewHome
-          project={TEST_PROJECT}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </ToastProvider>,
-    );
-    expect(await screen.findByTestId("board-empty-state")).toBeInTheDocument();
-
-    window.history.replaceState({}, "", "/?qaBoardState=loading");
-    rerender(
-      <ToastProvider>
-        <ProjectOverviewHome
-          project={{ ...TEST_PROJECT, id: "p-loading" }}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </ToastProvider>,
-    );
-    expect(await screen.findByTestId("board-loading-skeleton")).toBeInTheDocument();
-
-    window.history.replaceState({}, "", "/?qaBoardState=error");
-    rerender(
-      <ToastProvider>
-        <ProjectOverviewHome
-          project={{ ...TEST_PROJECT, id: "p-error" }}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </ToastProvider>,
-    );
-    expect(await screen.findByTestId("board-error-state")).toBeInTheDocument();
   });
 });

@@ -68,7 +68,6 @@ import { WorkItemRightDockPane } from "../src/components/right-dock/WorkItemRigh
 import { BotTurnReplayRightDockPane } from "../src/components/right-dock/BotTurnReplayRightDockPane";
 import { WorkItemCreateModal } from "../src/components/board/WorkItemCreateModal";
 import { ProjectBoardListView } from "../src/components/board/ProjectBoardListView";
-import { OrgThreadsPanel } from "../src/components/team/OrgThreadsPanel";
 import { OrgMemberProposalsCard } from "../src/components/team/OrgMemberProposalsCard";
 
 function makeWorkItem(overrides: Partial<WorkItem> = {}): WorkItem {
@@ -303,7 +302,7 @@ describe("Member display resolution helpers & raw UUID guards", () => {
     expect(assigneeSelect.textContent).not.toContain(UNKNOWN_UUID);
   });
 
-  it("WorkItemCreateModal, ProjectBoardListView, OrgThreadsPanel, OrgMemberProposalsCard, and BotTurnReplayRightDockPane never expose raw UUIDs", async () => {
+  it("WorkItemCreateModal, ProjectBoardListView, OrgMemberProposalsCard, and BotTurnReplayRightDockPane never expose raw UUIDs", async () => {
     const botMember: ProjectOrgMember = {
       id: "pm-bot",
       projectId: "p-1",
@@ -351,68 +350,6 @@ describe("Member display resolution helpers & raw UUID guards", () => {
     expect(screen.getByTestId("board-list-view").textContent).toContain("未知成员");
     expect(screen.getByTestId("board-list-view").textContent).not.toContain(UNKNOWN_UUID);
     u2();
-
-    vi.spyOn(api, "listOrgThreads").mockResolvedValue({
-      threads: [
-        {
-          id: "th-1",
-          projectId: "p-1",
-          kind: "channel",
-          title: "研发",
-          ownerMemberId: null,
-          workItemId: null,
-          isPrivate: false,
-          participants: [],
-          version: 1,
-          createdByMemberId: RAW_OWNER_UUID,
-          createdAt: NOW,
-          updatedAt: NOW,
-        },
-      ],
-    });
-    vi.spyOn(api, "listOrgThreadMessages").mockResolvedValue({
-      thread: {
-        id: "th-1",
-        projectId: "p-1",
-        kind: "channel",
-        title: "研发",
-        ownerMemberId: null,
-        workItemId: null,
-        isPrivate: false,
-        participants: [],
-        version: 1,
-        createdByMemberId: RAW_OWNER_UUID,
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-      messages: [
-        {
-          id: "msg-1",
-          projectId: "p-1",
-          threadId: "th-1",
-          msgType: "chat",
-          authorMemberId: UNKNOWN_UUID,
-          authorUserId: null,
-          authorDisplayName: "",
-          authorKind: "human",
-          replyToMessageId: null,
-          workItemId: null,
-          subject: "",
-          bodyMd: "你好",
-          payload: {},
-          hopCount: 0,
-          idempotencyKey: null,
-          version: 1,
-          createdAt: NOW,
-        },
-      ],
-    });
-    const { unmount: u3 } = render(<OrgThreadsPanel projectId="p-1" members={[botMember]} />);
-    await waitFor(() => {
-      expect(screen.getByText("你好")).toBeTruthy();
-    });
-    expect(screen.getByTestId("org-threads-panel").textContent).not.toContain(UNKNOWN_UUID);
-    u3();
 
     const proposal: OrgMemberProposal = {
       id: "prop-raw",

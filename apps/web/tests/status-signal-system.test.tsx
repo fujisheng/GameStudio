@@ -9,7 +9,6 @@ import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesVi
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
-import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
 import { deriveTurnExecutionStatus } from "../src/lib/dispatch-turn-status";
@@ -1194,18 +1193,6 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
       expect(within(settingsContainer).getByTestId("relay-status-badge")).toHaveTextContent("已连接");
     });
     expect(settingsContainer.querySelectorAll(".gs-dot-success").length).toBe(0);
-    cleanup();
-
-    // F) Global Board: settled done project/task have 0 green dots
-    const { container: globalContainer } = render(
-      <StudioProvider>
-        <StudioGlobalBoardView />
-      </StudioProvider>,
-    );
-    await waitFor(() => {
-      expect(within(globalContainer).getByText("StarRunner")).toBeInTheDocument();
-    });
-    expect(globalContainer.querySelectorAll(".gs-dot-success").length).toBe(0);
     cleanup();
 
     // G) TurnExecutionStatusCard worker chips: only running breathes green; queued & needs_input never breathe green

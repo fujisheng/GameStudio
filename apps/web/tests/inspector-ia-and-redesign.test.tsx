@@ -992,7 +992,6 @@ describe("3. Visual Token Hygiene across the 4 Redesigned Views", () => {
 
   it("enforces --gs-* design tokens with zero hardcoded hex/discordant Tailwind status colors", () => {
     const redesignedFiles = [
-      "src/components/ExecutionInspectorDrawer.tsx",
       "src/components/InspectorTaskReportBody.tsx",
       "src/components/ExecutionTraceNetworkView.tsx",
       "src/components/CapabilitiesView.tsx",

@@ -631,9 +631,7 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
       ...collectFiles("src/components/right-dock").filter(
         (f) => !f.endsWith("RightDockUtilityCluster.tsx"),
       ),
-      ...collectFiles("src/components/team").filter(
-        (f) => !f.endsWith("OrgThreadsPanel.tsx"),
-      ),
+      ...collectFiles("src/components/team"),
       "src/components/TaskReportFileDiffPanel.tsx",
       "src/components/v3/dock/RightDockEmptyState.tsx",
       "src/components/v3/global/NeedsYouQueuePane.tsx",
@@ -646,7 +644,6 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
       "src/components/StudioSettingsView.tsx",
       "src/components/settings/CapabilityMatrixPanel.tsx",
       "src/components/settings/ThemePickerSection.tsx",
-      "src/components/StudioGlobalBoardView.tsx",
       "src/components/WorkflowsView.tsx",
       "src/components/GameCreatorStudioView.tsx",
       "src/components/UsersRbacView.tsx",
@@ -654,7 +651,6 @@ describe("UI v3 Track 5 — Unified RightDock (20 panes), core views, 6 legacy t
       "src/components/v3/inbox/TurnBasedInboxView.tsx",
       "src/components/v3/pages/InboxCardsView.tsx",
       "src/components/v3/pages/PageHeader.tsx",
-      "src/components/v3/shell/V1SettingsSidebar.tsx",
       "src/styles/v3/shell.css",
       "src/styles/v3/inbox.css",
       "src/styles/v3/preview-team-v2.css",

@@ -1,16 +1,11 @@
 import { useSyncExternalStore } from "react";
 import type { CapabilityCategory } from "@gamestudio/protocol";
 
-export type StudioDiscussionFilter = "all" | "active" | "running" | "promoted";
 export type StudioCapabilitiesScope = "studio" | "all";
 
 export interface StudioCol2Snapshot {
   hostCount: number;
   shellHosted: boolean;
-  discussionsDrilledIn: boolean;
-  discussionFilter: StudioDiscussionFilter;
-  discussionSearch: string;
-  createDiscussionNonce: number;
   capabilitiesDrilledIn: boolean;
   capabilitiesCategory: "all" | CapabilityCategory;
   capabilitiesScope: StudioCapabilitiesScope;
@@ -22,10 +17,6 @@ export interface StudioCol2Snapshot {
 const DEFAULT_SNAPSHOT: StudioCol2Snapshot = {
   hostCount: 0,
   shellHosted: false,
-  discussionsDrilledIn: false,
-  discussionFilter: "all",
-  discussionSearch: "",
-  createDiscussionNonce: 0,
   capabilitiesDrilledIn: false,
   capabilitiesCategory: "all",
   capabilitiesScope: "studio",
@@ -90,22 +81,6 @@ export function registerStudioCol2Host(): () => void {
       hostCount: Math.max(0, snapshot.hostCount - 1),
     });
   };
-}
-
-export function setStudioDiscussionsDrilledIn(drilledIn: boolean): void {
-  updateSnapshot({ discussionsDrilledIn: drilledIn });
-}
-
-export function setStudioDiscussionFilter(filter: StudioDiscussionFilter): void {
-  updateSnapshot({ discussionFilter: filter });
-}
-
-export function setStudioDiscussionSearch(query: string): void {
-  updateSnapshot({ discussionSearch: query });
-}
-
-export function requestOpenCreateDiscussion(): void {
-  updateSnapshot({ createDiscussionNonce: snapshot.createDiscussionNonce + 1 });
 }
 
 export function setStudioCapabilitiesDrilledIn(drilledIn: boolean): void {

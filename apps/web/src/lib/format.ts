@@ -1,9 +1,6 @@
 import type {
   BlockerCategory,
   CapabilityCategory,
-  DiscussionMode,
-  DiscussionStatus,
-  GateStatus,
   GateType,
   ProjectEngineType,
   ProjectStatus,
@@ -75,13 +72,6 @@ export const GATE_TYPE_LABELS: Readonly<Record<GateType, string>> = {
   playable_qa_review: "可玩性 QA",
   release_approval: "发布审批",
   custom: "自定义审批",
-};
-
-export const GATE_STATUS_LABELS: Readonly<Record<GateStatus, string>> = {
-  pending: "待裁决",
-  approved: "已通过",
-  changes_requested: "打回修改",
-  rejected: "已拒绝",
 };
 
 export const ENGINE_TYPE_LABELS: Readonly<Record<ProjectEngineType, string>> = {
@@ -176,19 +166,6 @@ export const CAPABILITY_CATEGORY_LABELS: Readonly<
   qa: "测试 / 模拟",
   workflow: "流程编排",
   general: "通用能力",
-};
-
-export const DISCUSSION_MODE_LABELS: Readonly<Record<DiscussionMode, string>> = {
-  readonly_plan: "只读方案模式",
-  editable: "允许直接修改",
-};
-
-export const DISCUSSION_STATUS_LABELS: Readonly<
-  Record<DiscussionStatus, string>
-> = {
-  open: "讨论中",
-  decided: "已定稿转化",
-  archived: "已归档",
 };
 
 export const WORKFLOW_RUN_STATUS_LABELS: Readonly<

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, ProjectOrgMember, WorkItem } from "@gamestudio/protocol";
 import { api } from "../src/lib/api";
@@ -8,8 +8,6 @@ import {
   clearProjectOverviewCache,
   resetBoardUiState,
 } from "../src/lib/v3/use-project-overview-data";
-import { ProjectOverviewHome } from "../src/components/v3/board/ProjectOverviewHome";
-import { BoardSidebar } from "../src/components/v3/board/BoardSidebar";
 import { ProjectOverviewRightDockPane } from "../src/components/right-dock/ProjectOverviewRightDockPane";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
 
@@ -231,7 +229,7 @@ describe("ui-v3 project-activity and board overview", () => {
     expect(markdownOnlyEntries[0]?.summary).toContain("WI-204");
   });
 
-  it("renders fallback milestone summary, key tasks, and keeps dock overview consistent", async () => {
+  it("keeps dock overview milestone summary consistent", async () => {
     const items = [
       makeItem({ id: "w-1", number: 1, title: "Boss 三阶段", priority: "p0", status: "in_progress", labels: ["重点"], progressPct: 60 }),
       makeItem({ id: "w-2", number: 2, title: "音效接入", priority: "p1", status: "done", progressPct: 100 }),
@@ -250,11 +248,6 @@ describe("ui-v3 project-activity and board overview", () => {
     const studio = makeStudioValue();
     const { container } = render(
       <StudioContext.Provider value={studio}>
-        <ProjectOverviewHome
-          project={PROJECT}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
         <ProjectOverviewRightDockPane
           payload={{ projectId: PROJECT.id }}
           tab={{ id: "t-1", kind: "project_overview", title: PROJECT.name, singletonKey: "project_overview", openedAt: NOW, payload: { projectId: PROJECT.id } }}
@@ -271,148 +264,10 @@ describe("ui-v3 project-activity and board overview", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
       expect(screen.getByTestId("dock-overview-milestone-summary")).toBeTruthy();
     });
 
-    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("未设里程碑 · 按全部工作项统计");
-    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("1 项已完成 · 共 3 项");
     expect(screen.getByTestId("dock-overview-milestone-summary").textContent).toContain("已完成 1/3 项（加权）");
-    expect(screen.getByTestId("key-tasks-list").textContent).toContain("WI-1");
-    expect(screen.getByTestId("key-tasks-list").textContent).toContain("Boss 三阶段");
     expect(container.querySelector('[data-testid="dock-overview-milestone-summary"]')).toBeTruthy();
-  });
-
-  it("renders error state with retry and empty state with director decomposition action", async () => {
-    const listSpy = vi.spyOn(api, "listWorkItems").mockRejectedValueOnce(new Error("网络异常"));
-    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({ members: MEMBERS } as never);
-    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
-      thread: { projectId: PROJECT.id, status: "idle" },
-      jobs: [],
-    } as never);
-    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
-    const sendSpy = vi.spyOn(api, "sendDispatchMessage").mockResolvedValue({} as never);
-
-    const studio = makeStudioValue();
-    render(
-      <StudioContext.Provider value={studio}>
-        <ProjectOverviewHome
-          project={PROJECT}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </StudioContext.Provider>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId("board-error-state")).toBeTruthy());
-
-    listSpy.mockResolvedValueOnce({ items: [] } as never);
-    fireEvent.click(screen.getByRole("button", { name: "重试" }));
-
-    await waitFor(() => expect(screen.getByTestId("board-empty-state")).toBeTruthy());
-    fireEvent.click(screen.getByTestId("board-empty-ask-director-btn"));
-    await waitFor(() => {
-      expect(sendSpy).toHaveBeenCalledWith(PROJECT.id, expect.stringContaining("M1"));
-    });
-  });
-
-  it("renders BoardSidebar views, quick filters, assets without project-view-tab-preview, and create button", async () => {
-    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [makeItem({ id: "w-1", number: 1, status: "needs_you" })] } as never);
-    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({ members: MEMBERS } as never);
-    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
-      thread: { projectId: PROJECT.id, status: "idle" },
-      jobs: [],
-    } as never);
-
-    const studio = makeStudioValue();
-    render(
-      <StudioContext.Provider value={studio}>
-        <BoardSidebar project={PROJECT} />
-      </StudioContext.Provider>,
-    );
-
-    await waitFor(() => expect(screen.getByTestId("board-sidebar-view-overview")).toBeTruthy());
-    expect(screen.getByTestId("project-view-tab-board")).toBeTruthy();
-    expect(screen.getByTestId("board-sidebar-view-list")).toBeTruthy();
-    expect(screen.getByTestId("board-sidebar-view-gantt")).toBeTruthy();
-    expect(screen.getByTestId("board-sidebar-view-dependency")).toBeTruthy();
-    expect(screen.getByTestId("board-sidebar-asset-preview")).toBeTruthy();
-    expect(screen.queryByTestId("project-view-tab-preview")).toBeNull();
-    expect(screen.getByTestId("board-sidebar-create-work-item")).toBeTruthy();
-  });
-
-  it("keeps BoardSidebar phase progress and MilestoneSummaryCard aligned on authoritative progressPct and fallback", async () => {
-    const milestone = makeItem({
-      id: "m2",
-      number: 9,
-      title: "M2 核心战斗闭环",
-      itemType: "milestone",
-      isMilestone: true,
-      phaseName: "M2 核心战斗闭环",
-      status: "in_progress",
-      progressMode: "auto_subtasks",
-      progressPct: 64,
-    });
-    const tasks = Array.from({ length: 8 }, (_, idx) =>
-      makeItem({
-        id: `t-${idx}`,
-        number: idx + 1,
-        title: `战斗任务 ${idx + 1}`,
-        phaseName: "M2 核心战斗闭环",
-        milestoneId: "m2",
-        status: idx === 0 ? "done" : "in_progress",
-      }),
-    );
-
-    vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [milestone, ...tasks] } as never);
-    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({ members: MEMBERS } as never);
-    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
-      thread: { projectId: PROJECT.id, status: "idle" },
-      jobs: [],
-    } as never);
-    vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
-
-    const studio = makeStudioValue();
-    const { unmount } = render(
-      <StudioContext.Provider value={studio}>
-        <BoardSidebar project={PROJECT} />
-        <ProjectOverviewHome
-          project={PROJECT}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </StudioContext.Provider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
-      expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环")).toBeTruthy();
-    });
-    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("64%");
-    expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环").textContent).toContain("64%");
-    unmount();
-
-    // When progressPct is 0, both fall back consistently to done/total (1/8 = 13%)
-    clearProjectOverviewCache();
-    vi.spyOn(api, "listWorkItems").mockResolvedValue({
-      items: [{ ...milestone, progressPct: 0 }, ...tasks],
-    } as never);
-    render(
-      <StudioContext.Provider value={studio}>
-        <BoardSidebar project={PROJECT} />
-        <ProjectOverviewHome
-          project={PROJECT}
-          onOpenWorkItem={vi.fn()}
-          onCreateWorkItem={vi.fn()}
-        />
-      </StudioContext.Provider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("milestone-summary-card")).toBeTruthy();
-      expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环")).toBeTruthy();
-    });
-    expect(screen.getByTestId("milestone-summary-card").textContent).toContain("13%");
-    expect(screen.getByTestId("board-sidebar-phase-M2 核心战斗闭环").textContent).toContain("13%");
   });
 });

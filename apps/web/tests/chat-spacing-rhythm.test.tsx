@@ -274,7 +274,7 @@ describe("2. CSS Token Definitions & Anti-Regression Static Contracts", () => {
   );
   const appShellSrc = [
     fs.readFileSync(path.join(WEB_ROOT, "src/components/AppShell.tsx"), "utf8"),
-    fs.readFileSync(path.join(WEB_ROOT, "src/components/v3/shell/ProjectSidebar.tsx"), "utf8"),
+    fs.readFileSync(path.join(WEB_ROOT, "src/components/v3/shell/Col2DomainHost.tsx"), "utf8"),
   ].join("\n");
   const drawerSrc = [
     fs.readFileSync(
@@ -336,7 +336,7 @@ describe("2. CSS Token Definitions & Anti-Regression Static Contracts", () => {
     expect(chatViewSrc).toContain("gs-chat-row");
 
     // Hard layout constraints must remain untouched (resizable via CSS var + handle)
-    expect(appShellSrc).toContain("lg:w-[var(--gs-left-sidebar-w)]");
+    expect(appShellSrc).toContain("--gs-v5-col2-w");
     expect(appShellSrc).toContain("left-sidebar-resize-handle");
     expect(drawerSrc).toContain("clampRightPanelWidth");
     expect(drawerSrc).toContain("lg:relative");

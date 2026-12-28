@@ -23,7 +23,6 @@ import {
   type ProjectExecutionTrace,
   type ProjectKnowledgeListing,
   type ProjectTaskReportsResponse,
-  type StudioGlobalBoardResponse,
   type StudioGlobalDispatchMessage,
   type StudioGlobalThread,
   type TaskReportRecord,
@@ -42,7 +41,6 @@ import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView
 import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesView";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
-import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import { QuickTriageView } from "../src/components/QuickTriageView";
 import { ExecutionTraceNetworkView } from "../src/components/ExecutionTraceNetworkView";
@@ -979,109 +977,8 @@ describe("Tag & Badge Color Semantics Governance", () => {
       expect(supersededMatches.some((el) => el.className.includes("gs-badge-danger"))).toBe(false);
     });
 
-    it("neutralizes queued/origin/completeness in StudioGlobalBoardView and @mention/resolved in StudioGlobalDispatcherChatView", async () => {
+    it("neutralizes @mention/resolved in StudioGlobalDispatcherChatView", async () => {
       const now = 1_765_500_000_000;
-      const boardRes: StudioGlobalBoardResponse = {
-        generatedAt: now,
-        projects: [
-          {
-            projectId: "proj-1",
-            projectName: "StarRunner",
-            slug: "star-runner",
-            engineType: "web",
-            status: "working",
-            activeGoal: "治理",
-            latestDigest: "推进中",
-            repoPath: "/repo/star-runner",
-            runningCount: 1,
-            queuedCount: 2,
-            attentionCount: 1,
-            doneTodayCount: 1,
-            doneCount: 1,
-            totalCount: 4,
-            reportCount: 1,
-            updatedAt: now,
-          },
-        ],
-        tasks: [
-          {
-            id: "t-g-1",
-            projectId: "proj-1",
-            projectName: "StarRunner",
-            projectSlug: "star-runner",
-            title: "跨项目工单",
-            roleLabel: "程序",
-            taskType: "coding",
-            status: "queued",
-            ticketStatus: "queued",
-            originScope: "studio_global",
-            originGlobalMessageId: "gm-1",
-            agentId: "codex",
-            modelId: "gpt-5.4",
-            effectiveModelLabel: "gpt-5.4",
-            modelTier: "t2",
-            livePhase: null,
-            liveToolTitle: null,
-            blockedReason: null,
-            lastError: null,
-            resultSummary: null,
-            hasReport: false,
-            reportSummary: null,
-            isStale: false,
-            staleReason: null,
-            createdAt: now,
-            updatedAt: now,
-            finishedAt: null,
-          },
-        ],
-        recentReports: [
-          {
-            taskId: "t-r-1",
-            projectId: "proj-1",
-            projectName: "StarRunner",
-            projectSlug: "star-runner",
-            title: "全球汇总报告",
-            roleLabel: "UI",
-            status: "done",
-            source: "structured",
-            executiveSummary: "已收敛",
-            completenessScore: 5,
-            completenessTotal: 5,
-            decisionsCount: 1,
-            technicalChoicesCount: 1,
-            updatedAt: now,
-            finishedAt: now,
-          },
-        ],
-        capacity: { used: 1, max: 4, queued: 2 },
-        totals: {
-          projectCount: 1,
-          activeProjectCount: 1,
-          runningCount: 1,
-          queuedCount: 2,
-          attentionCount: 1,
-          doneTodayCount: 1,
-          reportCount: 1,
-        },
-      };
-
-      vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue(boardRes);
-
-      const user = userEvent.setup();
-      const { unmount } = render(<StudioGlobalBoardView />);
-
-      expect((await screen.findByText("2 排队")).closest(".gs-badge")).toBeNull();
-      expect(
-        within(screen.getByTestId("global-board-task-t-g-1")).getByText(/通用调度/).closest(".gs-badge"),
-      ).toBeNull();
-      expect(screen.getByText("1 待处理").parentElement?.querySelector('[data-tone="warning"]')).not.toBeNull();
-      expect(screen.getByText("1 进行中").parentElement?.querySelector('[data-tone="success"]')).not.toBeNull();
-
-      await user.click(screen.getByTestId("global-board-mode-reports"));
-      expect((await screen.findByText(/完整度 5\/5/)).closest(".gs-badge")).toBeNull();
-
-      unmount();
-
       const thread: StudioGlobalThread = {
         id: "global",
         dispatcherAgent: "claude",

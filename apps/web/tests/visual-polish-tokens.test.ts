@@ -5,7 +5,6 @@ import {
   buildThemeCssVariables,
   STUDIO_THEMES,
 } from "../src/lib/themes";
-import { STUDIO_PALETTES } from "../src/lib/palettes";
 import {
   clampRightPanelWidth,
   DEFAULT_RIGHT_PANEL_WIDTH,
@@ -117,7 +116,7 @@ describe("1. Theme, Palette & Right Panel Width Token Helpers", () => {
     expect(resolveStudioTheme("invalid")).toBe("dark");
     expect(resolveStudioTheme(null)).toBe("dark");
 
-    for (const p of STUDIO_PALETTES) {
+    for (const p of STUDIO_THEMES) {
       expect(resolveStudioPalette(p.id)).toBe(p.id);
     }
     expect(resolveStudioPalette("unknown-palette")).toBe("studio-quiet-dark");
@@ -318,7 +317,6 @@ describe("2. CSS Token System, 6 Palettes x 2 Themes Contrast & Design Hygiene",
     const coreFiles = [
       "src/components/AppShell.tsx",
       "src/components/ProjectDispatcherChatView.tsx",
-      "src/components/ExecutionInspectorDrawer.tsx",
       "src/components/StudioSettingsView.tsx",
       "src/components/ProjectTaskKanbanBoard.tsx",
       "src/components/ProjectKnowledgeBaseView.tsx",

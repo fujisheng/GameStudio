@@ -9,10 +9,7 @@ import { ToastProvider } from "../src/components/ui/Toast";
 import { MobileProjectHeader } from "../src/components/v3/mobile/MobileProjectHeader";
 import { MobileProjectSwitcherSheet } from "../src/components/v3/mobile/MobileProjectSwitcherSheet";
 import { MobileTabBar } from "../src/components/v3/mobile/MobileTabBar";
-import { MobileWorkItemPage } from "../src/components/v3/mobile/MobileWorkItemPage";
 import {
-  consumeTopBackOverlay,
-  hasActiveBackOverlay,
   resetBackOverlayRegistryForTests,
 } from "../src/lib/back-overlay-registry";
 
@@ -762,33 +759,6 @@ describe("Multica UI v2 mobile (390×844) shell", () => {
     expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
     await user.click(screen.getByTestId("mobile-me-settings-general"));
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
-  });
-
-  it("renders MobileWorkItemPage as fullscreen sheet and unwinds cleanly via back-overlay-registry", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes(`/work-items/${SAMPLE_WORK_ITEM.id}`)) return jsonResponse(SAMPLE_DETAIL);
-      if (url.includes("/org/members")) return jsonResponse({ members: [] });
-      return jsonResponse({});
-    });
-    const onClose = vi.fn();
-
-    render(
-      <ToastProvider>
-        <MobileWorkItemPage
-          projectId={PROJECT_STAR.id}
-          itemId={SAMPLE_WORK_ITEM.id}
-          onClose={onClose}
-        />
-      </ToastProvider>,
-    );
-
-    const page = screen.getByTestId("mobile-work-item-page");
-    expect(page).toHaveAttribute("data-presentation", "sheet");
-    expect(page).toHaveAttribute("data-sheet-variant", "fullscreen");
-    expect(hasActiveBackOverlay()).toBe(true);
-    expect(consumeTopBackOverlay()).toBe(true);
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps mobile-v2.css token-only (no hardcoded hex, no backdrop-filter) and adds zero Capacitor plugins", () => {

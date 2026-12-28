@@ -18,7 +18,6 @@ import {
   resetBackOverlayRegistryForTests,
 } from "../src/lib/back-overlay-registry";
 import { Button, IconButton } from "../src/components/ui/Button";
-import { SegmentedControl } from "../src/components/ui/SegmentedControl";
 import { Dialog } from "../src/components/ui/Dialog";
 import { Sheet, SHEET_BREAKPOINT_PX } from "../src/components/ui/Sheet";
 import { Menu, useMenuTrigger, type MenuItem } from "../src/components/ui/Menu";
@@ -37,7 +36,6 @@ const WEB_ROOT = path.resolve(__dirname, "..");
 const UI_DIR = path.join(WEB_ROOT, "src/components/ui");
 const V3_PRIMITIVE_FILES = [
   "Button",
-  "SegmentedControl",
   "Dialog",
   "Sheet",
   "Menu",
@@ -121,101 +119,6 @@ describe("Button / IconButton", () => {
     const btn = screen.getByRole("button", { name: "更多操作" });
     expect(btn).toHaveClass("w-[28px]", "h-[28px]");
     expect(btn.querySelector("svg[data-studio-icon]")).not.toBeNull();
-  });
-});
-
-describe("SegmentedControl", () => {
-  function Harness({ onChange }: { onChange?: (v: string) => void }) {
-    const [value, setValue] = useState("board");
-    return (
-      <SegmentedControl
-        testId="workspace-mode-switcher"
-        ariaLabel="工作区模式"
-        value={value}
-        onChange={(v) => {
-          setValue(v);
-          onChange?.(v);
-        }}
-        options={[
-          { value: "board", label: "项目看板", icon: "kanban" },
-          { value: "comm", label: "沟通", icon: "message", indicator: "warning" },
-        ]}
-      />
-    );
-  }
-
-  it("renders a tablist whose segments share equal 1fr columns", () => {
-    render(<Harness />);
-    const list = screen.getByRole("tablist", { name: "工作区模式" });
-    expect(list).toHaveAttribute("data-testid", "workspace-mode-switcher");
-    expect(list.style.gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))");
-    const tabs = within(list).getAllByRole("tab");
-    expect(tabs).toHaveLength(2);
-    for (const tab of tabs) {
-      expect(tab).toHaveClass("min-w-0");
-      expect(tab).toHaveAttribute("data-segment-equal", "true");
-    }
-    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    expect(tabs[1]).toHaveAttribute("aria-selected", "false");
-    expect(tabs[0]).toHaveAttribute("tabindex", "0");
-    expect(tabs[1]).toHaveAttribute("tabindex", "-1");
-    expect(within(tabs[1]).getByTestId("segment-indicator")).toBeInTheDocument();
-  });
-
-  it("switches with ArrowRight / ArrowLeft (wrapping) and Home / End", () => {
-    const onChange = vi.fn();
-    render(<Harness onChange={onChange} />);
-    const [board, comm] = screen.getAllByRole("tab");
-    act(() => board.focus());
-    fireEvent.keyDown(board, { key: "ArrowRight" });
-    expect(onChange).toHaveBeenLastCalledWith("comm");
-    expect(comm).toHaveAttribute("aria-selected", "true");
-    expect(document.activeElement).toBe(comm);
-
-    fireEvent.keyDown(comm, { key: "ArrowRight" });
-    expect(onChange).toHaveBeenLastCalledWith("board");
-
-    fireEvent.keyDown(board, { key: "ArrowLeft" });
-    expect(onChange).toHaveBeenLastCalledWith("comm");
-
-    fireEvent.keyDown(comm, { key: "Home" });
-    expect(onChange).toHaveBeenLastCalledWith("board");
-    fireEvent.keyDown(board, { key: "End" });
-    expect(onChange).toHaveBeenLastCalledWith("comm");
-  });
-
-  it("skips disabled segments and supports click selection", () => {
-    const onChange = vi.fn();
-    render(
-      <SegmentedControl
-        ariaLabel="筛选"
-        value="a"
-        onChange={onChange}
-        options={[
-          { value: "a", label: "全部" },
-          { value: "b", label: "需关注", disabled: true },
-          { value: "c", label: "运行中" },
-        ]}
-      />,
-    );
-    const [a, b, c] = screen.getAllByRole("tab");
-    fireEvent.keyDown(a, { key: "ArrowRight" });
-    expect(onChange).toHaveBeenLastCalledWith("c");
-    fireEvent.click(b);
-    expect(onChange).toHaveBeenCalledTimes(1);
-    fireEvent.click(c);
-    expect(onChange).toHaveBeenLastCalledWith("c");
-  });
-
-  it("uses fixed heights per size (md 30 for P-B desktop, lg 32 for mobile)", () => {
-    const { rerender } = render(
-      <SegmentedControl ariaLabel="m" value="a" onChange={() => {}} options={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} />,
-    );
-    expect(screen.getByRole("tablist")).toHaveClass("h-[28px]");
-    rerender(
-      <SegmentedControl size="lg" ariaLabel="m" value="a" onChange={() => {}} options={[{ value: "a", label: "A" }, { value: "b", label: "B" }]} />,
-    );
-    expect(screen.getByRole("tablist")).toHaveClass("h-[32px]");
   });
 });
 
@@ -767,7 +670,7 @@ describe("ConfirmDialog", () => {
 });
 
 describe("Source guards for v3 primitives", () => {
-  it("all 15 primitive files exist and use only var(--gs-*) colors (no hex / rgb literals / palette classes)", () => {
+  it("all 14 primitive files exist and use only var(--gs-*) colors (no hex / rgb literals / palette classes)", () => {
     for (const name of V3_PRIMITIVE_FILES) {
       const file = path.join(UI_DIR, `${name}.tsx`);
       expect(fs.existsSync(file), `${name}.tsx should exist`).toBe(true);

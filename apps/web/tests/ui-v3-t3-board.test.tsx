@@ -63,7 +63,6 @@ import {
   resetBoardUiState,
 } from "../src/lib/v3/use-project-overview-data";
 import { ProjectBoardHome } from "../src/components/v3/board/ProjectBoardHome";
-import { ProjectOverviewHome } from "../src/components/v3/board/ProjectOverviewHome";
 import { WorkItemCard } from "../src/components/board/WorkItemCard";
 
 const NOW = 1_766_600_000_000;
@@ -634,62 +633,11 @@ describe("Unified UI v3 Track 3 — Task board 5-view redesign", () => {
     expect(within(depPopover).getByTestId("dependency-blocked-only-toggle")).toBeTruthy();
   });
 
-  it("removes duplicate refresh meta strip on embedded ProjectOverviewHome and opens right dock for reports & members", async () => {
-    const user = userEvent.setup();
-    render(
-      <StudioContext.Provider value={makeStudioValue({ openRightDockPane })}>
-        <RightDockActionsContext.Provider
-          value={{
-            openRightDockPane,
-            activateRightDockTab: vi.fn(),
-            closeRightDockTab: vi.fn(),
-            closeRightDock: vi.fn(),
-          }}
-        >
-          <ProjectOverviewHome
-            project={PROJECT}
-            onOpenWorkItem={vi.fn()}
-            onCreateWorkItem={vi.fn()}
-            embeddedInBoardShell
-          />
-        </RightDockActionsContext.Provider>
-      </StudioContext.Provider>,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("overview-recent-reports")).toBeTruthy();
-    });
-
-    expect(screen.queryByTestId("overview-meta-strip")).toBeNull();
-    expect(screen.queryByTestId("board-overview-refresh-btn")).toBeNull();
-
-    // Recent report opens right dock task_report
-    await user.click(within(screen.getByTestId("overview-recent-reports")).getByText("性能压测基线报告"));
-    expect(openRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "task_report",
-        payload: expect.objectContaining({ projectId: PROJECT.id, taskId: "rep-1" }),
-      }),
-    );
-
-    // Member activity opens right dock member_profile
-    openRightDockPane.mockClear();
-    await user.click(within(screen.getByTestId("overview-member-activity")).getByText("系统程序"));
-    expect(openRightDockPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        kind: "member_profile",
-        payload: expect.objectContaining({ projectId: PROJECT.id, memberId: "m-dev" }),
-      }),
-    );
-  });
-
   it("enforces zero fractional px, zero <11px fonts, zero backdrop-filter, zero signal bars, and @container board grid across Track 3 files", () => {
     const webSrc = path.resolve(__dirname, "../src");
     const files = [
       "components/v3/board/ProjectBoardHome.tsx",
-      "components/v3/board/ProjectOverviewHome.tsx",
       "components/v3/board/BoardFilterPopover.tsx",
-      "components/v3/board/BoardHeader.tsx",
       "components/v3/board/BoardDependencyView.tsx",
       "components/board/WorkItemCard.tsx",
       "components/board/ProjectBoardListView.tsx",

@@ -4335,13 +4335,9 @@ export function buildAuditConfig(platform) {
 /**
  * Explicit allowlist for static banned-hex rule:
  * - apps/web/src/lib/themes.ts: historical theme preset swatch literals.
- * - apps/web/src/lib/user-avatars.ts: geometric SVG human avatar fill palette literals.
- * - apps/web/src/lib/bot-avatars.ts: geometric SVG bot avatar fill palette literals.
  */
 const BANNED_HEX_ALLOWLIST = new Set([
   "apps/web/src/lib/themes.ts",
-  "apps/web/src/lib/user-avatars.ts",
-  "apps/web/src/lib/bot-avatars.ts",
 ]);
 
 function stripAllowedCheckboxCheckmarkBlock(content) {

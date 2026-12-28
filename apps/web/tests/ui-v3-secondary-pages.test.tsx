@@ -212,7 +212,6 @@ import { ProjectTeamPanel } from "../src/components/team/ProjectTeamPanel";
 import { OrgGraphPanel } from "../src/components/team/OrgGraphPanel";
 import { CreateProjectModal } from "../src/components/CreateProjectModal";
 import { WorkflowsView, LaunchWorkflowModal } from "../src/components/WorkflowsView";
-import { DiscussionsView } from "../src/components/DiscussionsView";
 import { NodesAndGovernanceView } from "../src/components/NodesAndGovernanceView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
 import {
@@ -579,10 +578,9 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     expect(await screen.findByTestId("workflow-launch-validation-error")).toBeTruthy();
   });
 
-  it("7. ProjectCapabilitiesView, OrgGraphPanel, DiscussionsView, WorkflowsView, and NodesAndGovernanceView render Quiet v3 surfaces", async () => {
+  it("7. ProjectCapabilitiesView, OrgGraphPanel, WorkflowsView, and NodesAndGovernanceView render Quiet v3 surfaces", async () => {
     vi.spyOn(api, "listSkillsReadiness").mockResolvedValue({ items: [] });
     vi.spyOn(api, "getProjectOrgGraph").mockResolvedValue(SAMPLE_GRAPH);
-    vi.spyOn(api, "listDiscussions").mockResolvedValue({ discussions: [] } as never);
     vi.spyOn(api, "listWorkflowTemplates").mockResolvedValue({ templates: [] } as never);
     vi.spyOn(api, "listWorkflowRuns").mockResolvedValue({ runs: [] } as never);
 
@@ -593,10 +591,6 @@ describe("UI v3 P5-B Secondary & Studio Global Pages", () => {
     const r2 = render(<OrgGraphPanel projectId="p-star" canManageOrg />);
     expect(await screen.findByTestId("org-graph-panel")).toBeTruthy();
     r2.unmount();
-
-    const r3 = render(<DiscussionsView />);
-    expect(await screen.findByTestId("discussions-view")).toBeTruthy();
-    r3.unmount();
 
     const r4 = render(<WorkflowsView />);
     expect(await screen.findByTestId("workflows-view")).toBeTruthy();
