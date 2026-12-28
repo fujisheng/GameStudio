@@ -479,12 +479,12 @@ describe("Phase 1B: Bot profiles, charter revisions, and memory freshness system
     expect(appendixOn!).toContain("可能过期");
 
     // Flag OFF -> returns null
-    server.ctx.orgSettingsService.updateOrgSettings({
-      featureFlags: { org_memory_freshness_v1: false },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { featureFlags: { org_memory_freshness_v1: false } },
     });
     expect(hooks!.getCoordinatorPromptAppendix!(projectId)).toBeNull();
-    server.ctx.orgSettingsService.updateOrgSettings({
-      featureFlags: { org_memory_freshness_v1: true },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { featureFlags: { org_memory_freshness_v1: true } },
     });
 
     // flag-review route works with message permission

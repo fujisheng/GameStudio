@@ -901,8 +901,8 @@ describe("Phase 3: Cross-project members, automations (24h sim), external channe
     expect(orcaCalls[0]).toContain("orchestration");
 
     // Disable org_cross_project_v1 flag -> safe rollback blocks bridge/automations/channels
-    server.ctx.orgSettingsService.updateOrgSettings({
-      featureFlags: { org_cross_project_v1: false },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { featureFlags: { org_cross_project_v1: false } },
     });
     const blockedWhenOff = await server.app.inject({
       method: "GET",
@@ -922,8 +922,8 @@ describe("Phase 3: Cross-project members, automations (24h sim), external channe
     ).toBe(0);
 
     // Re-enable -> works again, then revoke token -> 401
-    server.ctx.orgSettingsService.updateOrgSettings({
-      featureFlags: { org_cross_project_v1: true },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { featureFlags: { org_cross_project_v1: true } },
     });
     const delTok = await server.app.inject({
       method: "DELETE",

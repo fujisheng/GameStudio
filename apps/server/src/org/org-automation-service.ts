@@ -670,92 +670,130 @@ export class OrgAutomationService {
       incrementAttempts?: boolean;
     },
   ): OrgAutomationRun | null {
-    // Check idempotency ledger BEFORE side effects
-    const existingDup = this.db
-      .prepare(
-        "SELECT 1 FROM org_automation_runs WHERE automation_id = ? AND idempotency_key = ? LIMIT 1",
-      )
-      .get(automation.id, idempotencyKey);
-    if (existingDup) {
-      return null;
-    }
-
-    // Precheck hook
-    const pre = this.evaluatePrecheck(automation);
-    if (!pre.passed && !options?.forceEscalate) {
-      const nextRunAt =
-        automation.triggerKind === "scheduled"
-          ? computeNextAutomationRunAt(automation.triggerKind, automation.triggerConfig, nowMs)
-          : automation.nextRunAt;
-      this.db
+    // Phase 1: Atomically check idempotency/precheck/guardrails and CLAIM the run row BEFORE side effects.
+    const claim = this.db.transaction(() => {
+      const fresh = this.getAutomation(automation.projectId, automation.id) ?? automation;
+      const existingDup = this.db
         .prepare(
-          `UPDATE org_member_automations
-           SET next_run_at = ?, last_status = 'skipped_precheck', updated_at = ?
-           WHERE id = ?`,
+          "SELECT 1 FROM org_automation_runs WHERE automation_id = ? AND idempotency_key = ? LIMIT 1",
         )
-        .run(nextRunAt, nowMs, automation.id);
-      return this.recordRun({
-        automationId: automation.id,
-        projectId: automation.projectId,
-        triggerEvent,
-        idempotencyKey,
-        status: "skipped_precheck",
-        summary: `预检跳过: ${pre.reason ?? "unknown"}`,
-        detail: { reason: pre.reason },
-        nowMs,
-      }).run;
-    }
+        .get(fresh.id, idempotencyKey);
+      if (existingDup) {
+        return { kind: "duplicate" as const };
+      }
 
-    // Guardrails (anti-storm cooldown / hour cap / day cap / max attempts)
-    if (!options?.forceEscalate) {
-      const runsInLastHour = this.countRunsInWindow(automation.id, nowMs - 3600_000);
-      const runsToday = this.countRunsInWindow(automation.id, startOfUtcDay(nowMs));
-      const check = evaluateAutomationGuardrails({
-        attempts: automation.attempts,
-        maxAttempts: automation.maxAttempts,
-        lastRunAt: automation.lastRunAt,
-        cooldownSeconds: automation.cooldownSeconds,
-        runsInLastHour,
-        maxRunsPerHour: automation.maxRunsPerHour,
-        runsToday,
-        maxRunsPerDay: automation.maxRunsPerDay,
-        nowMs,
-      });
-      if (!check.allowed) {
+      // Precheck hook
+      const pre = this.evaluatePrecheck(fresh);
+      if (!pre.passed && !options?.forceEscalate) {
         const nextRunAt =
-          automation.triggerKind === "scheduled"
-            ? Math.max(
-                nowMs + (check.retryAfterMs ?? 60_000),
-                computeNextAutomationRunAt(automation.triggerKind, automation.triggerConfig, nowMs) ?? 0,
-              )
-            : automation.nextRunAt;
-        const nextStatus: OrgAutomationStatus =
-          check.reason === "max_attempts_exceeded" ? "escalated" : automation.status;
+          fresh.triggerKind === "scheduled"
+            ? computeNextAutomationRunAt(fresh.triggerKind, fresh.triggerConfig, nowMs)
+            : fresh.nextRunAt;
         this.db
           .prepare(
             `UPDATE org_member_automations
-             SET next_run_at = ?, status = ?, last_status = ?, updated_at = ?
+             SET next_run_at = ?, last_status = 'skipped_precheck', updated_at = ?
              WHERE id = ?`,
           )
-          .run(nextRunAt, nextStatus, `skipped_${check.reason}`, nowMs, automation.id);
-        const res = this.recordRun({
-          automationId: automation.id,
-          projectId: automation.projectId,
+          .run(nextRunAt, nowMs, fresh.id);
+        const rec = this.recordRun({
+          automationId: fresh.id,
+          projectId: fresh.projectId,
           triggerEvent,
           idempotencyKey,
-          status: "skipped_rate_limit",
-          summary: `护栏限流跳过: ${check.reason}`,
-          detail: { reason: check.reason, retryAfterMs: check.retryAfterMs },
+          status: "skipped_precheck",
+          summary: `预检跳过: ${pre.reason ?? "unknown"}`,
+          detail: { reason: pre.reason },
           nowMs,
-        }).run;
+        });
+        if (rec.duplicate) return { kind: "duplicate" as const };
+        return { kind: "skipped" as const, run: rec.run, notify: false };
+      }
+
+      // Guardrails (anti-storm cooldown / hour cap / day cap / max attempts)
+      if (!options?.forceEscalate) {
+        const runsInLastHour = this.countRunsInWindow(fresh.id, nowMs - 3600_000);
+        const runsToday = this.countRunsInWindow(fresh.id, startOfUtcDay(nowMs));
+        const check = evaluateAutomationGuardrails({
+          attempts: fresh.attempts,
+          maxAttempts: fresh.maxAttempts,
+          lastRunAt: fresh.lastRunAt,
+          cooldownSeconds: fresh.cooldownSeconds,
+          runsInLastHour,
+          maxRunsPerHour: fresh.maxRunsPerHour,
+          runsToday,
+          maxRunsPerDay: fresh.maxRunsPerDay,
+          nowMs,
+        });
+        if (!check.allowed) {
+          const nextRunAt =
+            fresh.triggerKind === "scheduled"
+              ? Math.max(
+                  nowMs + (check.retryAfterMs ?? 60_000),
+                  computeNextAutomationRunAt(fresh.triggerKind, fresh.triggerConfig, nowMs) ?? 0,
+                )
+              : fresh.nextRunAt;
+          const nextStatus: OrgAutomationStatus =
+            check.reason === "max_attempts_exceeded" ? "escalated" : fresh.status;
+          this.db
+            .prepare(
+              `UPDATE org_member_automations
+               SET next_run_at = ?, status = ?, last_status = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(nextRunAt, nextStatus, `skipped_${check.reason}`, nowMs, fresh.id);
+          const rec = this.recordRun({
+            automationId: fresh.id,
+            projectId: fresh.projectId,
+            triggerEvent,
+            idempotencyKey,
+            status: "skipped_rate_limit",
+            summary: `护栏限流跳过: ${check.reason}`,
+            detail: { reason: check.reason, retryAfterMs: check.retryAfterMs },
+            nowMs,
+          });
+          if (rec.duplicate) return { kind: "duplicate" as const };
+          return { kind: "skipped" as const, run: rec.run, notify: true };
+        }
+      }
+
+      // Reserve idempotency slot using CHECK-valid status before executing irreversible side effect.
+      const claimedStatus: OrgAutomationRun["status"] =
+        options?.forceEscalate || fresh.actionKind === "escalate_owner"
+          ? "escalated"
+          : "executed";
+      const claimRes = this.recordRun({
+        automationId: fresh.id,
+        projectId: fresh.projectId,
+        triggerEvent,
+        idempotencyKey,
+        status: claimedStatus,
+        summary,
+        detail: { phase: "claimed" },
+        nowMs,
+      });
+      if (claimRes.duplicate || !claimRes.run) {
+        return { kind: "duplicate" as const };
+      }
+      return { kind: "claimed" as const, runId: claimRes.run.id, fresh };
+    })();
+
+    if (claim.kind === "duplicate") {
+      return null;
+    }
+    if (claim.kind === "skipped") {
+      if (claim.notify) {
         const updated = this.getAutomation(automation.projectId, automation.id);
         if (updated) this.options.onAutomationUpdated?.(updated);
-        return res;
       }
+      return claim.run;
     }
 
+    const { fresh, runId } = claim;
+
+    // Phase 2: Execute side effect outside transaction so a crash never rolls back the committed claim row.
     try {
-      const result = this.performAutomationAction(automation, {
+      const result = this.performAutomationAction(fresh, {
         triggerEvent,
         idempotencyKey,
         summary,
@@ -763,7 +801,7 @@ export class OrgAutomationService {
         nowMs,
       });
       const shouldComplete =
-        options?.completeAfter === true || automation.triggerKind === "once";
+        options?.completeAfter === true || fresh.triggerKind === "once";
       const nextStatus: OrgAutomationStatus = result.escalated
         ? "escalated"
         : shouldComplete
@@ -771,66 +809,88 @@ export class OrgAutomationService {
           : "active";
       const nextEnabled = nextStatus === "active" ? 1 : 0;
       const nextRunAt =
-        nextStatus === "active" && automation.triggerKind === "scheduled"
-          ? computeNextAutomationRunAt(automation.triggerKind, automation.triggerConfig, nowMs)
+        nextStatus === "active" && fresh.triggerKind === "scheduled"
+          ? computeNextAutomationRunAt(fresh.triggerKind, fresh.triggerConfig, nowMs)
           : null;
       const nextAttempts =
-        options?.incrementAttempts === false ? automation.attempts : automation.attempts + 1;
+        options?.incrementAttempts === false ? fresh.attempts : fresh.attempts + 1;
+      const finalStatus: OrgAutomationRun["status"] = result.escalated ? "escalated" : "executed";
 
-      this.db
-        .prepare(
-          `UPDATE org_member_automations
-           SET status = ?, enabled = ?, next_run_at = ?, last_run_at = ?,
-               last_status = ?, last_error = NULL, attempts = ?,
-               version = version + 1, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          nextStatus,
-          nextEnabled,
-          nextRunAt,
-          nowMs,
-          result.escalated ? "escalated" : "executed",
-          nextAttempts,
-          nowMs,
-          automation.id,
-        );
+      // Phase 3a: Atomically finalize automation state and claimed run record.
+      const finalized = this.db.transaction(() => {
+        this.db
+          .prepare(
+            `UPDATE org_member_automations
+             SET status = ?, enabled = ?, next_run_at = ?, last_run_at = ?,
+                 last_status = ?, last_error = NULL, attempts = ?,
+                 version = version + 1, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            nextStatus,
+            nextEnabled,
+            nextRunAt,
+            nowMs,
+            finalStatus,
+            nextAttempts,
+            nowMs,
+            fresh.id,
+          );
+        this.db
+          .prepare(
+            `UPDATE org_automation_runs
+             SET status = ?, summary = ?, detail_json = ?
+             WHERE id = ?`,
+          )
+          .run(
+            finalStatus,
+            summary,
+            stringifyJson({ nextStatus, attempts: nextAttempts }),
+            runId,
+          );
+        const runRow = this.db
+          .prepare("SELECT * FROM org_automation_runs WHERE id = ? LIMIT 1")
+          .get(runId) as AutomationRunRow;
+        return {
+          run: mapRunRow(runRow),
+          updated: this.getAutomation(fresh.projectId, fresh.id),
+        };
+      })();
 
-      const recorded = this.recordRun({
-        automationId: automation.id,
-        projectId: automation.projectId,
-        triggerEvent,
-        idempotencyKey,
-        status: result.escalated ? "escalated" : "executed",
-        summary,
-        detail: { nextStatus, attempts: nextAttempts },
-        nowMs,
-      }).run;
-      const updated = this.getAutomation(automation.projectId, automation.id);
-      if (updated) this.options.onAutomationUpdated?.(updated);
-      return recorded;
+      if (finalized.updated) this.options.onAutomationUpdated?.(finalized.updated);
+      return finalized.run;
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      const nextAttempts = automation.attempts + 1;
+      const nextAttempts = fresh.attempts + 1;
       const nextStatus: OrgAutomationStatus =
-        nextAttempts >= automation.maxAttempts ? "failed" : automation.status;
-      this.db
-        .prepare(
-          `UPDATE org_member_automations
-           SET status = ?, last_run_at = ?, last_status = 'failed', last_error = ?,
-               attempts = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(nextStatus, nowMs, errMsg.slice(0, 500), nextAttempts, nowMs, automation.id);
-      return this.recordRun({
-        automationId: automation.id,
-        projectId: automation.projectId,
-        triggerEvent,
-        idempotencyKey,
-        status: "failed",
-        summary: `执行失败: ${errMsg.slice(0, 200)}`,
-        nowMs,
-      }).run;
+        nextAttempts >= fresh.maxAttempts ? "failed" : fresh.status;
+      // Phase 3b: Keep the claimed row in place with status='failed' so duplicate deliveries never re-run.
+      const failedRun = this.db.transaction(() => {
+        this.db
+          .prepare(
+            `UPDATE org_member_automations
+             SET status = ?, last_run_at = ?, last_status = 'failed', last_error = ?,
+                 attempts = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(nextStatus, nowMs, errMsg.slice(0, 500), nextAttempts, nowMs, fresh.id);
+        this.db
+          .prepare(
+            `UPDATE org_automation_runs
+             SET status = 'failed', summary = ?, detail_json = ?
+             WHERE id = ?`,
+          )
+          .run(
+            `执行失败: ${errMsg.slice(0, 200)}`,
+            stringifyJson({ error: errMsg.slice(0, 500), attempts: nextAttempts }),
+            runId,
+          );
+        const runRow = this.db
+          .prepare("SELECT * FROM org_automation_runs WHERE id = ? LIMIT 1")
+          .get(runId) as AutomationRunRow;
+        return mapRunRow(runRow);
+      })();
+      return failedRun;
     }
   }
 
@@ -924,26 +984,34 @@ export class OrgAutomationService {
         }
         if (event.eventType === "ticket.merged" || event.eventType === "ci.passed") {
           const key = `wm-ok:${event.eventType}:${event.ticketId ?? event.workItemId ?? auto.id}`;
-          this.db
-            .prepare(
-              `UPDATE org_member_automations
-               SET status = 'completed', enabled = 0, next_run_at = NULL,
-                   last_run_at = ?, last_status = 'completed', updated_at = ?
-               WHERE id = ?`,
-            )
-            .run(nowMs, nowMs, auto.id);
-          const rec = this.recordRun({
-            automationId: auto.id,
-            projectId: auto.projectId,
-            triggerEvent: event.eventType,
-            idempotencyKey: key,
-            status: "executed",
-            summary: event.summary ?? `watch_merge 已完成（${event.eventType}）`,
-            nowMs,
-          }).run;
-          if (rec) runs.push(rec);
-          const updated = this.getAutomation(auto.projectId, auto.id);
-          if (updated) this.options.onAutomationUpdated?.(updated);
+          const completed = this.db.transaction(() => {
+            const rec = this.recordRun({
+              automationId: auto.id,
+              projectId: auto.projectId,
+              triggerEvent: event.eventType,
+              idempotencyKey: key,
+              status: "executed",
+              summary: event.summary ?? `watch_merge 已完成（${event.eventType}）`,
+              nowMs,
+            });
+            if (rec.duplicate) {
+              return { rec: null, updated: null };
+            }
+            this.db
+              .prepare(
+                `UPDATE org_member_automations
+                 SET status = 'completed', enabled = 0, next_run_at = NULL,
+                     last_run_at = ?, last_status = 'completed', updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(nowMs, nowMs, auto.id);
+            return {
+              rec: rec.run,
+              updated: this.getAutomation(auto.projectId, auto.id),
+            };
+          })();
+          if (completed.rec) runs.push(completed.rec);
+          if (completed.updated) this.options.onAutomationUpdated?.(completed.updated);
           continue;
         }
 

@@ -38,7 +38,6 @@ import {
   type MemoryCompactionProposal,
   type MemoryFreshnessState,
   type MemoryFreshnessSummary,
-  type MemoryJournalEntryKind,
   type MemoryPolicy,
   type MemorySourceKind,
   type WorkItem,
@@ -61,11 +60,6 @@ function newId(prefix: string): string {
 
 function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
-}
-
-function formatMonthKey(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
 function formatDateYmd(ts: number): string {
@@ -297,21 +291,8 @@ function mapProposalRow(row: ProposalRow): MemoryCompactionProposal {
   };
 }
 
-const RELATIVE_ENTITY_PATH_RE = /(?:^|[\s(`"'])((?:apps|packages|src|docs|assets)\/[a-zA-Z0-9._/-]+)/g;
-
-function extractRelativeEntityPaths(text: string): string[] {
-  const out = new Set<string>();
-  RELATIVE_ENTITY_PATH_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = RELATIVE_ENTITY_PATH_RE.exec(text)) !== null) {
-    const clean = m[1]?.replace(/[),.:;'"`]+$/, "");
-    if (clean) out.add(clean);
-  }
-  return Array.from(out);
-}
-
 /**
- * 4-Layer Member Memory & Freshness Service (SQLite authoritative source of truth).
+ * Persona Preference Memory & Freshness Service (SQLite authoritative source of truth).
  * Enforces 5 server-side write guards, tombstone anti-resurrection, authority-based
  * conflict resolution, project isolation, 0-token sweep/compaction, OD-7 human-confirm
  * Stage-2 proposals, sanitized import/export, and optional one-way workspace mirror.
@@ -697,37 +678,39 @@ export class MemoryFreshnessService {
             ? data.expiresAt
             : nowMs + existingExact.ttl_days * DAY_MS;
 
-      this.db
-        .prepare(
-          `UPDATE member_memory_facts SET
-             source_kind = ?, authority_weight = ?, confidence = ?,
-             source_ref = COALESCE(?, source_ref),
-             pinned = ?, freshness_state = ?, last_verified_at = ?,
-             expires_at = ?, version = version + 1, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          nextSourceKind,
-          nextAuthority,
-          nextConfidence,
-          data.sourceRef ?? null,
-          nextPinned,
-          options?.forceNeedsReview ? "needs_review" : "fresh",
-          nowMs,
-          nextExpiresAt,
-          nowMs,
-          existingExact.id,
-        );
+      this.db.transaction(() => {
+        this.db
+          .prepare(
+            `UPDATE member_memory_facts SET
+               source_kind = ?, authority_weight = ?, confidence = ?,
+               source_ref = COALESCE(?, source_ref),
+               pinned = ?, freshness_state = ?, last_verified_at = ?,
+               expires_at = ?, version = version + 1, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(
+            nextSourceKind,
+            nextAuthority,
+            nextConfidence,
+            data.sourceRef ?? null,
+            nextPinned,
+            options?.forceNeedsReview ? "needs_review" : "fresh",
+            nowMs,
+            nextExpiresAt,
+            nowMs,
+            existingExact.id,
+          );
 
-      this.recordAudit({
-        memberId,
-        projectId: checked.effectiveProjectId,
-        action: "refresh",
-        factId: existingExact.id,
-        actor,
-        detail: { sourceKind: checked.effectiveSourceKind, sourceRef: data.sourceRef ?? null },
-        nowMs,
-      });
+        this.recordAudit({
+          memberId,
+          projectId: checked.effectiveProjectId,
+          action: "refresh",
+          factId: existingExact.id,
+          actor,
+          detail: { sourceKind: checked.effectiveSourceKind, sourceRef: data.sourceRef ?? null },
+          nowMs,
+        });
+      })();
 
       return {
         fact: mapFactRow(this.getFactRow(existingExact.id)!, nowMs),
@@ -1108,45 +1091,47 @@ export class MemoryFreshnessService {
           ? data.expiresAt
           : existing.expires_at;
 
-    const res = this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           text = ?, normalized_hash = ?, kind = ?, topic_key = ?,
-           pinned = ?, ttl_days = ?, confidence = ?, expires_at = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ? AND version = ?`,
-      )
-      .run(
-        nextText,
-        nextHash,
-        nextKind,
-        nextTopic,
-        nextPinned ? 1 : 0,
-        nextTtl,
-        nextConfidence,
-        nextExpiresAt,
-        nowMs,
-        factId,
-        data.expectedVersion,
-      );
-    if (res.changes === 0) {
-      throw new ServiceError("记忆版本冲突，请刷新后重试", 409, "MEMORY_VERSION_CONFLICT");
-    }
+    return this.db.transaction(() => {
+      const res = this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             text = ?, normalized_hash = ?, kind = ?, topic_key = ?,
+             pinned = ?, ttl_days = ?, confidence = ?, expires_at = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ? AND version = ?`,
+        )
+        .run(
+          nextText,
+          nextHash,
+          nextKind,
+          nextTopic,
+          nextPinned ? 1 : 0,
+          nextTtl,
+          nextConfidence,
+          nextExpiresAt,
+          nowMs,
+          factId,
+          data.expectedVersion,
+        );
+      if (res.changes === 0) {
+        throw new ServiceError("记忆版本冲突，请刷新后重试", 409, "MEMORY_VERSION_CONFLICT");
+      }
 
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: "edit",
-      factId,
-      actor,
-      detail: {
-        before: { text: existing.text, kind: existing.kind, pinned: existing.pinned === 1 },
-        after: { text: nextText, kind: nextKind, pinned: nextPinned },
-        reason: data.reason ?? "",
-      },
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "edit",
+        factId,
+        actor,
+        detail: {
+          before: { text: existing.text, kind: existing.kind, pinned: existing.pinned === 1 },
+          after: { text: nextText, kind: nextKind, pinned: nextPinned },
+          reason: data.reason ?? "",
+        },
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   verifyFact(
@@ -1177,25 +1162,27 @@ export class MemoryFreshnessService {
       throw new ServiceError("已遗忘条目不可直接复核，请先恢复", 409, "MEMORY_FORGOTTEN");
     }
     const nextExpiresAt = existing.pinned === 1 ? null : nowMs + existing.ttl_days * DAY_MS;
-    this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           freshness_state = 'fresh', last_verified_at = ?, expires_at = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(nowMs, nextExpiresAt, nowMs, factId);
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             freshness_state = 'fresh', last_verified_at = ?, expires_at = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nowMs, nextExpiresAt, nowMs, factId);
 
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: "verify",
-      factId,
-      actor,
-      detail: { prevState: existing.freshness_state },
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "verify",
+        factId,
+        actor,
+        detail: { prevState: existing.freshness_state },
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   setFactPinned(
@@ -1211,23 +1198,25 @@ export class MemoryFreshnessService {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
     this.assertFactMatchesScope(existing, scope);
     const nextExpiresAt = pinned ? null : existing.last_verified_at + existing.ttl_days * DAY_MS;
-    this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           pinned = ?, expires_at = ?, version = version + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(pinned ? 1 : 0, nextExpiresAt, nowMs, factId);
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             pinned = ?, expires_at = ?, version = version + 1, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(pinned ? 1 : 0, nextExpiresAt, nowMs, factId);
 
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: pinned ? "pin" : "unpin",
-      factId,
-      actor,
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: pinned ? "pin" : "unpin",
+        factId,
+        actor,
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   forgetFact(
@@ -1255,26 +1244,28 @@ export class MemoryFreshnessService {
         "BOT_MEMORY_WRITE_FORBIDDEN",
       );
     }
-    this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           freshness_state = 'forgotten', pinned = 0,
-           forgotten_at = ?, forgotten_by_user_id = ?, forget_reason = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(nowMs, actor.userId ?? null, reason.trim() || null, nowMs, factId);
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             freshness_state = 'forgotten', pinned = 0,
+             forgotten_at = ?, forgotten_by_user_id = ?, forget_reason = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nowMs, actor.userId ?? null, reason.trim() || null, nowMs, factId);
 
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: "forget",
-      factId,
-      actor,
-      detail: { reason: reason.trim() || "", text: existing.text },
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "forget",
+        factId,
+        actor,
+        detail: { reason: reason.trim() || "", text: existing.text },
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   restoreFact(
@@ -1293,25 +1284,27 @@ export class MemoryFreshnessService {
     const existing = assertFound(this.getFactRow(factId), `Memory fact '${factId}' not found`, "MEMORY_NOT_FOUND");
     this.assertFactMatchesScope(existing, scope);
     const nextExpiresAt = nowMs + existing.ttl_days * DAY_MS;
-    this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           freshness_state = 'fresh', forgotten_at = NULL, forgotten_by_user_id = NULL,
-           forget_reason = NULL, last_verified_at = ?, expires_at = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(nowMs, nextExpiresAt, nowMs, factId);
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             freshness_state = 'fresh', forgotten_at = NULL, forgotten_by_user_id = NULL,
+             forget_reason = NULL, last_verified_at = ?, expires_at = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nowMs, nextExpiresAt, nowMs, factId);
 
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: "restore",
-      factId,
-      actor,
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "restore",
+        factId,
+        actor,
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   flagFactNeedsReview(
@@ -1326,23 +1319,25 @@ export class MemoryFreshnessService {
     if (existing.freshness_state === "forgotten" || existing.freshness_state === "superseded") {
       return mapFactRow(existing, nowMs);
     }
-    this.db
-      .prepare(
-        `UPDATE member_memory_facts SET
-           freshness_state = 'needs_review', version = version + 1, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(nowMs, factId);
-    this.recordAudit({
-      memberId: existing.member_id,
-      projectId: existing.project_id,
-      action: "flag_review",
-      factId,
-      actor,
-      detail: { reason },
-      nowMs,
-    });
-    return mapFactRow(this.getFactRow(factId)!, nowMs);
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE member_memory_facts SET
+             freshness_state = 'needs_review', version = version + 1, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nowMs, factId);
+      this.recordAudit({
+        memberId: existing.member_id,
+        projectId: existing.project_id,
+        action: "flag_review",
+        factId,
+        actor,
+        detail: { reason },
+        nowMs,
+      });
+      return mapFactRow(this.getFactRow(factId)!, nowMs);
+    })();
   }
 
   // ==================== Topics (L3) ====================
@@ -1467,37 +1462,39 @@ export class MemoryFreshnessService {
     }
 
     const id = newId("mtopic");
-    this.db
-      .prepare(
-        `INSERT INTO member_memory_topics (
-           id, member_id, project_id, slug, title, summary, body_md,
-           source_refs_json, ttl_days, freshness_state, last_verified_at,
-           version, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fresh', ?, 1, ?, ?)`,
-      )
-      .run(
-        id,
+    return this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO member_memory_topics (
+             id, member_id, project_id, slug, title, summary, body_md,
+             source_refs_json, ttl_days, freshness_state, last_verified_at,
+             version, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'fresh', ?, 1, ?, ?)`,
+        )
+        .run(
+          id,
+          memberId,
+          projectId,
+          safeSlug,
+          data.title,
+          data.summary,
+          data.bodyMd,
+          stringifyJson(data.sourceRefs),
+          data.ttlDays ?? 60,
+          nowMs,
+          nowMs,
+          nowMs,
+        );
+      this.recordAudit({
         memberId,
         projectId,
-        safeSlug,
-        data.title,
-        data.summary,
-        data.bodyMd,
-        stringifyJson(data.sourceRefs),
-        data.ttlDays ?? 60,
+        action: "add",
+        actor,
+        detail: { topicSlug: safeSlug },
         nowMs,
-        nowMs,
-        nowMs,
-      );
-    this.recordAudit({
-      memberId,
-      projectId,
-      action: "add",
-      actor,
-      detail: { topicSlug: safeSlug },
-      nowMs,
-    });
-    return this.getTopicBySlug(memberId, projectId, safeSlug)!;
+      });
+      return this.getTopicBySlug(memberId, projectId, safeSlug)!;
+    })();
   }
 
   updateTopic(
@@ -1560,34 +1557,7 @@ export class MemoryFreshnessService {
     );
   }
 
-  // ==================== Journal (L4) ====================
-
-  appendJournalEntry(input: {
-    memberId: string;
-    projectId: string;
-    entryKind: MemoryJournalEntryKind;
-    sourceRef?: string | null;
-    lineText: string;
-    nowMs?: number;
-  }): MemberMemoryJournalEntry | null {
-    const nowMs = input.nowMs ?? Date.now();
-    const monthKey = formatMonthKey(nowMs);
-    const id = newId("mjrn");
-    const lineText = normalizeMemoryFactText(input.lineText);
-    const res = this.db
-      .prepare(
-        `INSERT OR IGNORE INTO member_memory_journal (
-           id, member_id, project_id, month_key, entry_kind, source_ref, line_text, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(id, input.memberId, input.projectId, monthKey, input.entryKind, input.sourceRef ?? null, lineText, nowMs);
-    if (res.changes === 0) {
-      return null;
-    }
-    return mapJournalRow(
-      this.db.prepare("SELECT * FROM member_memory_journal WHERE id = ? LIMIT 1").get(id) as JournalRow,
-    );
-  }
+  // ==================== Journal (L4 — read-only legacy compatibility) ====================
 
   listJournal(memberId: string, projectId: string, monthKey?: string): MemberMemoryJournalEntry[] {
     const rows = (
@@ -1611,7 +1581,10 @@ export class MemoryFreshnessService {
     return rows.map(mapJournalRow);
   }
 
-  /** No-op by owner directive: persona-only memory must never auto-record Work Item closures into journal or mutate facts. */
+  /**
+   * @deprecated No-op retained solely for apps/server/src/app.ts:1160 until Wave 2 assembly cleanup.
+   * Persona-only memory never duplicates Work Item closures into journal or mutates facts.
+   */
   onWorkItemClosed(_item: WorkItem, _nowMs = Date.now()): void {
     // Work Item history is read live from work_items; never duplicated into bot memory.
   }
@@ -1747,9 +1720,8 @@ export class MemoryFreshnessService {
       .prepare(`SELECT * FROM member_memory_facts WHERE ${clauses.join(" AND ")}`)
       .all(...params) as FactRow[];
 
-    const localPathCache = new Map<string, string | null>();
     let updatedCount = 0;
-    let flaggedMissingPathCount = 0;
+    const flaggedMissingPathCount = 0;
     const byState: Record<string, number> = {};
 
     const updateStmt = this.db.prepare(
@@ -1758,41 +1730,6 @@ export class MemoryFreshnessService {
 
     this.db.transaction(() => {
       for (const row of rows) {
-        let missingPath: string | null = null;
-        if (row.kind === "entity_ref" && row.project_id && row.freshness_state !== "needs_review") {
-          let localPath = localPathCache.get(row.project_id);
-          if (localPath === undefined) {
-            localPath = this.resolveProjectLocalPath(row.project_id);
-            localPathCache.set(row.project_id, localPath);
-          }
-          if (localPath && fs.existsSync(localPath)) {
-            for (const rel of extractRelativeEntityPaths(row.text)) {
-              const abs = path.resolve(localPath, rel);
-              if (abs.startsWith(path.resolve(localPath)) && !fs.existsSync(abs)) {
-                missingPath = rel;
-                break;
-              }
-            }
-          }
-        }
-
-        if (missingPath) {
-          updateStmt.run("needs_review", nowMs, row.id);
-          this.recordAudit({
-            memberId: row.member_id,
-            projectId: row.project_id,
-            action: "flag_review",
-            factId: row.id,
-            actor: { actorKind: "system" },
-            detail: { reason: "missing_entity_path", path: missingPath },
-            nowMs,
-          });
-          updatedCount += 1;
-          flaggedMissingPathCount += 1;
-          byState.needs_review = (byState.needs_review ?? 0) + 1;
-          continue;
-        }
-
         const calc = computeMemoryFreshness({
           kind: MemoryFactKindSchema.catch("fact").parse(row.kind),
           lastVerifiedAt: row.last_verified_at,
@@ -1894,7 +1831,7 @@ export class MemoryFreshnessService {
     const proposalsCreated: MemoryCompactionProposal[] = [];
 
     const insertProposal = (input: {
-      proposalKind: "merge_similar" | "distill_topic" | "forget_stale";
+      proposalKind: "merge_similar" | "forget_stale";
       title: string;
       rationale: string;
       sourceFactIds: string[];
@@ -2039,69 +1976,71 @@ export class MemoryFreshnessService {
     const factIds = parseJson<string[]>(row.source_fact_ids_json, []);
     const payload = parseJson<Record<string, unknown>>(row.proposed_payload_json, {});
 
-    if (decision === "approved") {
-      if (row.proposal_kind === "forget_stale") {
-        for (const fid of factIds) {
-          const fRow = this.getFactRow(fid);
-          if (!fRow || fRow.pinned === 1 || fRow.source_kind === "owner_direct") continue;
-          this.forgetFact(
-            fid,
-            { actorKind: "human", userId: actorUserId },
-            "Compaction proposal approved",
-            nowMs,
-          );
-        }
-      } else if (row.proposal_kind === "merge_similar" && factIds.length >= 2) {
-        const mergedText =
-          typeof payload.mergedText === "string" && payload.mergedText.trim()
-            ? payload.mergedText.trim()
-            : this.getFactRow(factIds[0]!)?.text ?? "";
-        if (mergedText && row.project_id) {
-          const keeper = this.writeFact(
-            row.member_id,
-            row.project_id,
-            { text: mergedText, sourceKind: "manual_ui", kind: "preference" },
-            { actorKind: "human", userId: actorUserId },
-            { nowMs },
-          );
+    return this.db.transaction(() => {
+      if (decision === "approved") {
+        if (row.proposal_kind === "forget_stale") {
           for (const fid of factIds) {
-            if (fid !== keeper.fact.id) {
-              this.db
-                .prepare(
-                  `UPDATE member_memory_facts SET freshness_state = 'superseded', superseded_by_fact_id = ?, updated_at = ? WHERE id = ?`,
-                )
-                .run(keeper.fact.id, nowMs, fid);
+            const fRow = this.getFactRow(fid);
+            if (!fRow || fRow.pinned === 1 || fRow.source_kind === "owner_direct") continue;
+            this.forgetFact(
+              fid,
+              { actorKind: "human", userId: actorUserId },
+              "Compaction proposal approved",
+              nowMs,
+            );
+          }
+        } else if (row.proposal_kind === "merge_similar" && factIds.length >= 2) {
+          const mergedText =
+            typeof payload.mergedText === "string" && payload.mergedText.trim()
+              ? payload.mergedText.trim()
+              : this.getFactRow(factIds[0]!)?.text ?? "";
+          if (mergedText && row.project_id) {
+            const keeper = this.writeFact(
+              row.member_id,
+              row.project_id,
+              { text: mergedText, sourceKind: "manual_ui", kind: "preference" },
+              { actorKind: "human", userId: actorUserId },
+              { nowMs },
+            );
+            for (const fid of factIds) {
+              if (fid !== keeper.fact.id) {
+                this.db
+                  .prepare(
+                    `UPDATE member_memory_facts SET freshness_state = 'superseded', superseded_by_fact_id = ?, updated_at = ? WHERE id = ?`,
+                  )
+                  .run(keeper.fact.id, nowMs, fid);
+              }
             }
           }
         }
       }
-    }
 
-    this.db
-      .prepare(
-        `UPDATE memory_compaction_proposals SET
-           status = ?, resolved_by_user_id = ?, resolved_at = ?
-         WHERE id = ?`,
-      )
-      .run(decision, actorUserId, nowMs, proposalId);
-
-    this.recordAudit({
-      memberId: row.member_id,
-      projectId: row.project_id,
-      action:
-        decision === "approved"
-          ? "compaction_proposal_approved"
-          : "compaction_proposal_rejected",
-      actor: { actorKind: "human", userId: actorUserId },
-      detail: { proposalId, proposalKind: row.proposal_kind, factIds },
-      nowMs,
-    });
-
-    return mapProposalRow(
       this.db
-        .prepare("SELECT * FROM memory_compaction_proposals WHERE id = ? LIMIT 1")
-        .get(proposalId) as ProposalRow,
-    );
+        .prepare(
+          `UPDATE memory_compaction_proposals SET
+             status = ?, resolved_by_user_id = ?, resolved_at = ?
+           WHERE id = ?`,
+        )
+        .run(decision, actorUserId, nowMs, proposalId);
+
+      this.recordAudit({
+        memberId: row.member_id,
+        projectId: row.project_id,
+        action:
+          decision === "approved"
+            ? "compaction_proposal_approved"
+            : "compaction_proposal_rejected",
+        actor: { actorKind: "human", userId: actorUserId },
+        detail: { proposalId, proposalKind: row.proposal_kind, factIds },
+        nowMs,
+      });
+
+      return mapProposalRow(
+        this.db
+          .prepare("SELECT * FROM memory_compaction_proposals WHERE id = ? LIMIT 1")
+          .get(proposalId) as ProposalRow,
+      );
+    })();
   }
 
   // ==================== Export / Import / One-Way Workspace Mirror ====================
@@ -2257,9 +2196,7 @@ export class MemoryFreshnessService {
       return { written: false, targetDir: null, files: [] };
     }
 
-    const memoryDir = path.join(targetDir, "memory");
-    const journalDir = path.join(memoryDir, "journal");
-    fs.mkdirSync(journalDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
 
     const files: string[] = [];
     const profile = this.memberProfileService.getBotProfile(memberId);
