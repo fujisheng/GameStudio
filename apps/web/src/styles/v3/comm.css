@@ -1,9 +1,4 @@
-/* UI v3 · 沟通模式样式归属（P3）：CommSidebar、SupervisorReport、GroupChat、MemberSessionList、MemberChat。仅使用 var(--gs-*)。 */
-
-.gs-comm-sidebar {
-  background-color: var(--gs-sidebar);
-  color: var(--gs-text);
-}
+/* UI v3 · 沟通模式样式归属（P3）：SupervisorReport、GroupChat、MemberSessionList、MemberChat。仅使用 var(--gs-*)。 */
 
 .gs-comm-diff-add {
   background-color: color-mix(in srgb, var(--gs-success) 12%, transparent);
@@ -156,34 +151,7 @@ html[data-theme="dark"] .gs-comm-link {
   border-left: 0;
 }
 
-.gs-comm-warning-card {
-  border-color: color-mix(in srgb, var(--gs-warning) 36%, var(--gs-border));
-}
-
-/* Multica UI v2 · Phase 2 Supervisor Report slim header & 1-line digest bar */
-.gs-v2-supervisor-header {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  height: 48px;
-  padding: 0 18px;
-  background-color: var(--page-canvas, var(--gs-surface));
-  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
-}
-
-.gs-v2-digest-bar {
-  flex-shrink: 0;
-  container-type: inline-size;
-  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
-  background-color: color-mix(
-    in oklab,
-    var(--muted-fill, var(--gs-surface-subtle)) 38%,
-    var(--page-canvas, var(--gs-surface))
-  );
-}
-
+/* Multica UI v2 · Phase 2 Supervisor inline brief primitives */
 .gs-v2-digest-row {
   display: flex;
   align-items: center;
@@ -230,28 +198,6 @@ html[data-theme="dark"] .gs-comm-link {
 html[data-theme="dark"] .gs-v2-digest-needs-btn,
 html[data-theme="dark"] .gs-v2-digest-key {
   color: var(--warning, var(--gs-warning));
-}
-
-.gs-v2-digest-decision-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background-color: var(--warning-soft, var(--gs-warning-soft));
-  color: var(--warning, var(--gs-warning));
-  font-size: 11px;
-  line-height: 15px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: opacity 120ms ease, background-color 120ms ease;
-}
-
-.gs-v2-digest-decision-chip:hover {
-  opacity: 0.9;
 }
 
 .gs-v2-digest-toggle:hover {
@@ -311,14 +257,6 @@ html[data-theme="dark"] .gs-v2-digest-key {
 }
 
 @media (max-width: 767px) {
-  .gs-v2-supervisor-header {
-    height: auto;
-    min-height: 44px;
-    padding: 6px 12px;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
   .gs-v2-digest-row {
     padding: 0 12px;
   }
@@ -596,7 +534,7 @@ html[data-theme="dark"] .gs-v2-digest-key {
   transform: translateY(-50%);
   width: 16px;
   max-height: min(56%, 360px);
-  z-index: 25;
+  z-index: var(--gs-z-minimap);
 }
 
 .gs-chat-minimap-popover {
@@ -606,7 +544,7 @@ html[data-theme="dark"] .gs-v2-digest-key {
   transform: translateY(-50%);
   width: 268px;
   max-height: min(64vh, 420px, calc(100% - 16px));
-  z-index: 30;
+  z-index: var(--gs-z-header);
 }
 
 .gs-chat-minimap-tick {

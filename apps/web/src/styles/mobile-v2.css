@@ -169,7 +169,7 @@
 /* Bottom 4-Tab + More Bar */
 .gs-mob-tabbar {
   position: relative;
-  z-index: 46;
+  z-index: var(--gs-z-tabbar);
   background-color: var(--page-canvas, var(--gs-surface));
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -273,7 +273,7 @@
   position: fixed;
   inset: 0;
   background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 22%, transparent);
-  z-index: 44;
+  z-index: var(--gs-z-scrim);
 }
 
 html[data-theme="dark"] .gs-mob-scrim {
@@ -306,7 +306,7 @@ html[data-theme="dark"] .gs-mob-scrim {
   box-shadow:
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
     var(--menu-shadow, none);
-  z-index: 50;
+  z-index: var(--gs-z-dropdown);
   scrollbar-width: none;
 }
 
@@ -336,7 +336,7 @@ html[data-theme="dark"] .gs-mob-scrim {
   right: 0;
   top: calc(44px + env(safe-area-inset-top, 0px));
   bottom: calc(56px + env(safe-area-inset-bottom, 0px));
-  z-index: 42;
+  z-index: var(--gs-z-overlay);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -392,7 +392,7 @@ html[data-theme="dark"] .gs-mob-scrim {
   right: 0;
   bottom: 0;
   max-height: 78dvh;
-  z-index: 55;
+  z-index: var(--gs-z-drawer);
   background-color: var(--surface-raised, var(--gs-surface-elevated));
   border-radius: 18px 18px 0 0;
   padding: 8px 12px calc(16px + env(safe-area-inset-bottom, 0px));
@@ -483,22 +483,6 @@ html[data-theme="dark"] .gs-mob-scrim {
 
 .gs-mob-bsheet-row[data-active="true"] {
   background-color: var(--surface-selected, var(--gs-sidebar-active));
-}
-
-.gs-mob-bsheet-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 9999px;
-  background-color: var(--warning-soft, var(--gs-warning-soft));
-  color: var(--warning, var(--gs-warning));
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  flex-shrink: 0;
 }
 
 .gs-mob-bsheet-action {
@@ -613,7 +597,7 @@ html[data-theme="dark"] .gs-mob-scrim {
   padding: 6px;
   border-radius: var(--radius-popover, 12px);
   background-color: var(--surface-raised, var(--gs-surface-elevated));
-  z-index: 62;
+  z-index: var(--gs-z-sheet-menu);
 }
 
 @media (max-width: 639px) {
@@ -624,24 +608,6 @@ html[data-theme="dark"] .gs-mob-scrim {
     font-size: 16px;
     line-height: 22px;
   }
-}
-
-/* Fullscreen detail Sheet */
-.gs-mob-fullscreen-sheet {
-  background-color: var(--page-canvas, var(--gs-surface));
-  color: var(--foreground, var(--gs-text));
-}
-
-.gs-mob-sheet-head {
-  height: 44px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 10px;
-  background-color: var(--page-canvas, var(--gs-surface));
-  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
 .gs-mob-exit-toast {

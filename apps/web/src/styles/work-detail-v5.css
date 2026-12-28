@@ -145,32 +145,7 @@
 }
 
 /* =====================================================================
- * 1.2 ProjectNeedsYouStrip (D2 conditional 36px strip, 0px when empty)
- * ===================================================================== */
-
-.gs-project-needs-you-strip {
-  flex-shrink: 0;
-  background-color: var(--warning-soft, var(--gs-warning-soft));
-  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
-}
-
-.gs-project-needs-you-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  height: 36px;
-  padding: 0 16px;
-}
-
-.gs-project-needs-you-list {
-  max-height: 240px;
-  overflow-y: auto;
-  border-top: var(--gs-ring-w, 1px) solid color-mix(in oklab, var(--warning, var(--gs-warning)) 24%, transparent);
-}
-
-/* =====================================================================
- * 1.3 TaskLifecycleStepper (44px 5-step horizontal backbone)
+ * 1.2 TaskLifecycleStepper (44px 5-step horizontal backbone)
  * ===================================================================== */
 
 .gs-lifecycle-stepper {
@@ -273,7 +248,7 @@ html[data-theme="dark"] .gs-lifecycle-step-connector[data-completed="true"] {
   transform: translateY(-50%);
   width: 16px;
   max-height: min(56%, 360px);
-  z-index: 25;
+  z-index: var(--gs-z-minimap);
 }
 
 .gs-task-doc-minimap-popover {
@@ -283,7 +258,7 @@ html[data-theme="dark"] .gs-lifecycle-step-connector[data-completed="true"] {
   transform: translateY(-50%);
   width: 248px;
   max-height: min(64vh, 420px, calc(100% - 16px));
-  z-index: 30;
+  z-index: var(--gs-z-header);
 }
 
 .gs-task-doc-minimap-tick {
@@ -316,36 +291,6 @@ html[data-reduced-motion="true"] .gs-task-doc-minimap-tick {
 /* =====================================================================
  * 2. WorkCol2Panel milestone track & progress slider
  * ===================================================================== */
-
-.gs-work-col2-focus-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 22px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: 6px;
-  background-color: transparent;
-  color: var(--muted-foreground, var(--gs-text-muted));
-  font-size: 11px;
-  line-height: 15px;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: none;
-  transition: background-color 110ms ease, color 110ms ease;
-}
-
-.gs-work-col2-focus-btn:hover {
-  background-color: var(--surface-hover, var(--gs-surface-hover));
-  color: var(--foreground, var(--gs-text-strong));
-}
-
-.gs-work-col2-focus-btn[data-active="true"] {
-  background-color: var(--surface-selected, var(--gs-sidebar-active));
-  color: var(--foreground, var(--gs-text-strong));
-  font-weight: 600;
-}
 
 .gs-work-col2-milestone-track {
   width: 100%;
@@ -518,53 +463,50 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
   }
 }
 
-.gs-work-detail-checkbox {
-  border-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent) !important;
+.gs-checkbox.gs-work-detail-checkbox:not(:checked) {
+  border-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 32%, transparent);
 }
 
-.gs-work-detail-inline-submit {
-  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, var(--page-canvas, var(--gs-surface))) !important;
-  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 74%, transparent) !important;
+.gs-btn-ghost.gs-work-detail-inline-submit,
+.gs-btn-ghost.gs-work-detail-inline-submit:disabled,
+html[data-theme="dark"] .gs-btn-ghost.gs-work-detail-inline-submit:disabled {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, var(--page-canvas, var(--gs-surface)));
+  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 74%, transparent);
   border: 0;
   box-shadow: none;
-  opacity: 1 !important;
+  opacity: 1;
 }
 
-html[data-theme="dark"] .gs-work-detail-inline-submit:disabled {
-  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 11%, var(--page-canvas, var(--gs-surface))) !important;
-  color: color-mix(in oklab, var(--foreground, var(--gs-text)) 74%, transparent) !important;
-  opacity: 1 !important;
-}
-
-.gs-work-detail-send-active {
-  background-color: var(--surface-selected, var(--gs-surface-hover)) !important;
-  color: var(--foreground, var(--gs-text-strong)) !important;
+.gs-btn-ghost.gs-work-detail-send-active,
+.gs-btn-ghost.gs-work-detail-send-active:not(:disabled) {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
   font-weight: 600;
-  opacity: 1 !important;
+  opacity: 1;
   box-shadow: none;
 }
 
-.gs-work-detail-send-active:hover:not(:disabled) {
-  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, var(--surface-selected, var(--gs-surface-hover))) !important;
+.gs-btn-ghost.gs-work-detail-send-active:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 14%, var(--surface-selected, var(--gs-surface-hover)));
 }
 
-.gs-work-detail-priority-select[data-value="p0"] {
-  color: var(--destructive, var(--gs-danger)) !important;
+.gs-select-trigger.gs-work-detail-priority-select[data-value="p0"] {
+  color: var(--destructive, var(--gs-danger));
   font-weight: 600;
 }
 
-.gs-work-detail-priority-select[data-value="p1"] {
-  color: var(--priority-high, var(--gs-warning)) !important;
+.gs-select-trigger.gs-work-detail-priority-select[data-value="p1"] {
+  color: var(--priority-high, var(--gs-warning));
   font-weight: 600;
 }
 
-.gs-work-detail-priority-select[data-value="p2"] {
-  color: var(--muted-foreground, var(--gs-text-muted)) !important;
+.gs-select-trigger.gs-work-detail-priority-select[data-value="p2"] {
+  color: var(--muted-foreground, var(--gs-text-muted));
   font-weight: 500;
 }
 
-.gs-work-detail-priority-select[data-value="p3"] {
-  color: var(--faint-foreground, var(--gs-text-subtle)) !important;
+.gs-select-trigger.gs-work-detail-priority-select[data-value="p3"] {
+  color: var(--faint-foreground, var(--gs-text-subtle));
 }
 
 /* =====================================================================
@@ -640,7 +582,7 @@ html[data-theme="dark"] .gs-work-detail-inline-submit:disabled {
   position: absolute;
   top: 6px;
   right: 6px;
-  z-index: 10;
+  z-index: var(--gs-z-raised);
   display: inline-flex;
   align-items: center;
   gap: 2px;

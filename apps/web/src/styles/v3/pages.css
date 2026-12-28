@@ -40,14 +40,6 @@
   min-height: 48px;
 }
 
-.gs-v3-page-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
 .gs-v3-page-tab {
   display: inline-flex;
   align-items: center;
@@ -74,73 +66,11 @@
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-v3-split-pane {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background-color: var(--gs-surface);
-}
-
-.gs-v3-split-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  border-right: 1px solid var(--gs-border);
-  background-color: var(--gs-surface-subtle);
-}
-
-.gs-v3-split-detail {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  background-color: var(--gs-surface);
-}
-
-.gs-v3-card {
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background-color: var(--gs-surface);
-  color: var(--gs-text);
-}
-
 .gs-v3-card-subtle {
   border-radius: 10px;
   border: 1px solid var(--gs-border);
   background-color: var(--gs-surface-subtle);
   color: var(--gs-text);
-}
-
-.gs-v3-card-interactive {
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background-color: var(--gs-surface);
-  color: var(--gs-text);
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.gs-v3-card-interactive:hover {
-  background-color: var(--gs-surface-hover);
-  border-color: var(--gs-border-strong, var(--gs-border));
-}
-
-.gs-v3-kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
-  background-color: var(--gs-surface);
-  min-width: 0;
 }
 
 .gs-v3-kpi-label {
@@ -155,14 +85,6 @@
   line-height: 1.25;
   color: var(--gs-text-strong);
   font-variant-numeric: tabular-nums;
-}
-
-.gs-v3-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
 }
 
 .gs-v3-table {
@@ -218,10 +140,6 @@
   background-color: var(--gs-warning);
 }
 
-.gs-v3-chart-bar-success {
-  background-color: var(--gs-success);
-}
-
 .gs-v3-chart-bar-muted {
   background-color: var(--gs-border-strong, var(--gs-border));
 }
@@ -242,11 +160,6 @@
   background-color: var(--gs-surface-subtle);
   font-size: 12px;
   color: var(--gs-text);
-}
-
-.gs-v3-notice-warning {
-  border-color: var(--gs-warning-border, var(--gs-warning));
-  background-color: var(--gs-warning-soft);
 }
 
 .gs-v3-notice-danger {
