@@ -2,8 +2,8 @@ apply plugin: 'com.android.application'
 
 def mobilePkgFile = file("../../package.json")
 def mobilePkg = mobilePkgFile.exists() ? new groovy.json.JsonSlurper().parse(mobilePkgFile) : [:]
-def resolvedVersionName = (project.findProperty("versionName") ?: mobilePkg.version ?: "0.4.0").toString().trim()
-def resolvedVersionCode = (project.findProperty("versionCode") ?: mobilePkg.androidVersionCode ?: 6).toString().trim().toInteger()
+def resolvedVersionName = (project.findProperty("versionName") ?: mobilePkg.version ?: "0.8.1").toString().trim()
+def resolvedVersionCode = (project.findProperty("versionCode") ?: mobilePkg.androidVersionCode ?: 38).toString().trim().toInteger()
 
 // 从环境变量或未入库的 android/keystore.properties 读取长期 Release Keystore 凭据（严禁硬编码密钥）
 def keystoreProps = new Properties()
@@ -77,6 +77,7 @@ android {
 
     buildTypes {
         release {
+            // Keep R8/ProGuard disabled until Capacitor/Capgo/custom plugin -keep rules are verified on a physical Android device
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             if (hasReleaseKeystore) {

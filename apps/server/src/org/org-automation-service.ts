@@ -449,14 +449,29 @@ export class OrgAutomationService {
     return row.cnt ?? 0;
   }
 
+  private isMemberPausedInProject(projectId: string, memberId: string): boolean {
+    const scoped = this.db
+      .prepare(
+        `SELECT is_paused
+         FROM member_project_runtime_state
+         WHERE project_id = ? AND member_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, memberId) as { is_paused: number } | undefined;
+    if (scoped) {
+      return scoped.is_paused === 1;
+    }
+    const profile = this.memberProfileService.getBotProfile(memberId);
+    return Boolean(profile?.isPaused);
+  }
+
   private evaluatePrecheck(
     automation: OrgMemberAutomation,
     event?: OrgAutomationDomainEvent,
   ): { passed: boolean; reason?: string } {
     const pre = automation.precheck;
     if (pre.skipIfMemberPaused !== false) {
-      const profile = this.memberProfileService.getBotProfile(automation.memberId);
-      if (profile?.isPaused) {
+      if (this.isMemberPausedInProject(automation.projectId, automation.memberId)) {
         return { passed: false, reason: "member_paused" };
       }
     }

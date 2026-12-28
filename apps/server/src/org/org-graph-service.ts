@@ -358,6 +358,18 @@ export class OrgGraphService {
       running_cnt: number;
     }>;
     const statsByMember = new Map(turnStatsRows.map((r) => [r.member_id, r]));
+    const runtimeStateRows = this.db
+      .prepare(
+        `SELECT member_id, is_paused, paused_reason
+         FROM member_project_runtime_state
+         WHERE project_id = ?`,
+      )
+      .all(projectId) as Array<{
+      member_id: string;
+      is_paused: number;
+      paused_reason: string | null;
+    }>;
+    const runtimeStateByMember = new Map(runtimeStateRows.map((r) => [r.member_id, r]));
 
     const byId = new Map(members.map((m) => [m.memberId, m]));
     const childrenMap = new Map<string, string[]>();
@@ -412,9 +424,24 @@ export class OrgGraphService {
       const st = statsByMember.get(m.memberId);
       const isBot = isBotMemberKind(m.kind);
       const profile = isBot ? this.memberProfileService.getBotProfile(m.memberId) : null;
+      const scopedState = isBot ? runtimeStateByMember.get(m.memberId) : undefined;
+      const effectiveIsPaused = isBot
+        ? scopedState
+          ? scopedState.is_paused === 1
+          : Boolean(profile?.isPaused)
+        : false;
+      const effectivePausedReason = isBot
+        ? scopedState
+          ? scopedState.is_paused === 1
+            ? (scopedState.paused_reason ?? null)
+            : null
+          : profile?.isPaused
+            ? (profile.pausedReason ?? null)
+            : null
+        : null;
       const botStatus: OrgGraphNode["botStatus"] = !isBot
         ? "human"
-        : profile?.isPaused
+        : effectiveIsPaused
           ? "paused"
           : (st?.running_cnt ?? 0) > 0
             ? "running"
@@ -441,7 +468,7 @@ export class OrgGraphService {
         depth,
         childrenIds: childrenMap.get(m.memberId) ?? [],
         botStatus,
-        pausedReason: profile?.pausedReason ?? null,
+        pausedReason: effectivePausedReason,
         readScopeTier: profile?.readScope?.tier ?? null,
         autonomy: (profile?.autonomy as BotAutonomyLevel | undefined) ?? null,
         activeWorkItemsCount: m.activeWorkItemsCount ?? 0,

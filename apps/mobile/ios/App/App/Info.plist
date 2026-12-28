@@ -28,10 +28,6 @@
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
 	<string>Main</string>
-	<key>UIRequiredDeviceCapabilities</key>
-	<array>
-		<string>armv7</string>
-	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -53,11 +49,13 @@
 	<array>
 		<string>_gamestudio._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>GameStudio 需要使用相机扫描桌面工作台配对二维码以快速连接服务端。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>GameStudio 需要访问相册以从图片中识别桌面工作台配对二维码。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
-		<true/>
-		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 </dict>

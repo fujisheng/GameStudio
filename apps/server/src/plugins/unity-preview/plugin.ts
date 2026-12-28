@@ -16,18 +16,12 @@ import {
 import type { AuthService, AuthUser } from "../../auth/auth-service.js";
 import { AuthError } from "../../auth/tokens.js";
 import type { ServerConfig } from "../../config.js";
-import {
-  assertProjectVisible,
-  assertUserPermission,
-  requireUserSession,
-  validateInput,
-  type AppContext,
-} from "../../http/middleware.js";
+import { validateInput } from "../../http/middleware.js";
 import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import type { ProjectService } from "../../services/project-service.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import type { UnityPreviewService } from "../../services/unity-preview-service.js";
-import type { StudioServerPlugin } from "../types.js";
+import type { StudioPluginAuthGuard, StudioServerPlugin } from "../types.js";
 import { resolvePreviewCliBinDir } from "./cli-wrapper.js";
 import {
   UnityLiveStreamService,
@@ -67,22 +61,28 @@ function parseTransportParam(raw: string | null): UnityLiveTransport {
 }
 
 function hasUnityLiveControlPermission(
-  authService: AuthService,
+  auth: {
+    hasPermission: (
+      user: AuthUser,
+      permission: "capability_manage" | "task_manage",
+      projectId?: string,
+    ) => boolean;
+  },
   user: AuthUser,
   projectId: string,
 ): boolean {
   return (
-    authService.hasPermission(user, "capability_manage", projectId) ||
-    authService.hasPermission(user, "task_manage", projectId)
+    auth.hasPermission(user, "capability_manage", projectId) ||
+    auth.hasPermission(user, "task_manage", projectId)
   );
 }
 
 function assertUnityLiveControlPermission(
-  appCtx: AppContext,
+  auth: StudioPluginAuthGuard,
   user: AuthUser,
   projectId: string,
 ): void {
-  if (!hasUnityLiveControlPermission(appCtx.authService, user, projectId)) {
+  if (!hasUnityLiveControlPermission(auth, user, projectId)) {
     throw new AuthError(
       "Unity live session control requires editor or admin permission",
       403,
@@ -156,20 +156,20 @@ export function createUnityPreviewServerPlugin(deps: {
     previewProvider,
 
     registerRoutes(app, host) {
-      const userGuard = requireUserSession(host.appCtx);
+      const userGuard = host.auth.requireUserSession();
       const base = "/api/projects/:projectId/plugins/unity-preview/live";
 
       app.get(`${base}/status`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        host.auth.assertPermission(req.authUser!, "view", projectId);
         return await liveService.getLiveStatusAsync(projectId);
       });
 
       app.post(`${base}/start`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        assertUnityLiveControlPermission(host.auth, req.authUser!, projectId);
         const rawBody =
           req.body && typeof req.body === "object"
             ? (req.body as Record<string, unknown>)
@@ -201,16 +201,16 @@ export function createUnityPreviewServerPlugin(deps: {
 
       app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        assertUnityLiveControlPermission(host.auth, req.authUser!, projectId);
         host.assertPluginActive(UNITY_GAME_PREVIEW_PLUGIN_ID);
         return liveService.stopLiveSession(projectId);
       });
 
       app.post(`${base}/control`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        assertUnityLiveControlPermission(host.auth, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveControlBodySchema,
           req.body ?? {},
@@ -221,8 +221,8 @@ export function createUnityPreviewServerPlugin(deps: {
 
       app.post(`${base}/input`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        assertUnityLiveControlPermission(host.auth, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveInputEventSchema,
           req.body ?? {},
@@ -233,8 +233,8 @@ export function createUnityPreviewServerPlugin(deps: {
 
       app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUnityLiveControlPermission(host.appCtx, req.authUser!, projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        assertUnityLiveControlPermission(host.auth, req.authUser!, projectId);
         const body = validateInput(
           UnityLiveScreenshotBodySchema,
           req.body ?? {},
@@ -245,8 +245,8 @@ export function createUnityPreviewServerPlugin(deps: {
 
       app.get(`${base}/console`, { preHandler: userGuard }, async (req) => {
         const { projectId } = req.params as { projectId: string };
-        assertProjectVisible(host.appCtx, req.authUser!, projectId);
-        assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        host.projectAccess.assertProjectVisible(req.authUser!, projectId);
+        host.auth.assertPermission(req.authUser!, "view", projectId);
         host.assertPluginActive(UNITY_GAME_PREVIEW_PLUGIN_ID);
         const q = (req.query ?? {}) as { limit?: string };
         const parsedLimit = q.limit ? Number(q.limit) : 100;

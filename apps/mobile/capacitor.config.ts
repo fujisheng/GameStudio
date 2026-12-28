@@ -16,8 +16,7 @@ const config: CapacitorConfig = {
   plugins: {
     StatusBar: {
       overlaysWebView: false,
-      style: Style.Dark,
-      backgroundColor: "#141517",
+      style: Style.Default,
     },
     Keyboard: {
       resize: KeyboardResize.Native,
