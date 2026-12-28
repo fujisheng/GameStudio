@@ -112,6 +112,14 @@ import {
   getCachedGlobalDispatch,
   setCachedGlobalDispatch,
 } from "../lib/view-cache";
+import { readCommDraft, writeCommDraft } from "../lib/api-v3/threads";
+import {
+  GLOBAL_COMM_SCOPE,
+  getScopedGlobalDispatchSnapshot,
+  resolveCommScopeId,
+  setScopedGlobalDispatchSnapshot,
+  type CommScope,
+} from "../lib/v3/use-scoped-comm-data";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
 import {
@@ -122,6 +130,7 @@ import {
 import "../styles/message-feedback.css";
 
 export interface StudioGlobalDispatcherChatViewProps {
+  scope?: CommScope;
   sendRequestTimeoutMs?: number;
   planningTimeoutMs?: number;
 }
@@ -167,9 +176,11 @@ function readDecisionOptions(payload: Record<string, unknown>): DecisionCardOpti
 }
 
 export function StudioGlobalDispatcherChatView({
+  scope = GLOBAL_COMM_SCOPE,
   sendRequestTimeoutMs = DEFAULT_SEND_REQUEST_TIMEOUT_MS,
   planningTimeoutMs = DEFAULT_PLANNING_TIMEOUT_MS,
 }: StudioGlobalDispatcherChatViewProps = {}) {
+  const scopeId = resolveCommScopeId(scope);
   const {
     projects,
     user,
@@ -194,7 +205,8 @@ export function StudioGlobalDispatcherChatView({
     setStudioSettingsSnapshot,
   } = useStudio();
 
-  const initialGlobalDispatch = getCachedGlobalDispatch();
+  const initialGlobalDispatch =
+    getScopedGlobalDispatchSnapshot() ?? getCachedGlobalDispatch();
   const currentUserIdentity = useMemo(
     () =>
       resolveCurrentUserChatIdentity({
@@ -234,7 +246,17 @@ export function StudioGlobalDispatcherChatView({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => readCommDraft(scope, "supervisor"));
+  const updateText = useCallback(
+    (next: string) => {
+      setText(next);
+      writeCommDraft(scope, "supervisor", next);
+    },
+    [scope],
+  );
+  useEffect(() => {
+    setText(readCommDraft(scope, "supervisor"));
+  }, [scopeId]);
   const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
   const [pendingAttachments, setPendingAttachments] = useState<
     DispatchAttachment[]
@@ -316,6 +338,7 @@ export function StudioGlobalDispatcherChatView({
     try {
       const res = await api.getGlobalDispatch({ messageLimit: 40 });
       setCachedGlobalDispatch(res);
+      setScopedGlobalDispatchSnapshot(res);
       setThread(res.thread);
       setMessages(Array.isArray(res.messages) ? res.messages : []);
       setPagination(res.messagePagination ?? null);
@@ -427,7 +450,7 @@ export function StudioGlobalDispatcherChatView({
       messages.length > 0 ? messages[messages.length - 1]!.id : null;
 
     if (isFromComposer) {
-      setText("");
+      updateText("");
       setPendingAttachments([]);
       setPendingLinks([]);
       setPendingQuotes([]);
@@ -449,7 +472,7 @@ export function StudioGlobalDispatcherChatView({
 
     setPendingTurn({
       clientId,
-      projectId: "__studio_global__",
+      projectId: scopeId,
       text: trimmed,
       targetProjectIds:
         targetsToSend.length > 0 ? [...targetsToSend] : undefined,
@@ -558,7 +581,7 @@ export function StudioGlobalDispatcherChatView({
 
   const handleRestoreFailedDraft = () => {
     if (!pendingTurn) return;
-    setText(pendingTurn.text);
+    updateText(pendingTurn.text);
     if (pendingTurn.targetProjectIds?.length) {
       setSelectedTargetIds(pendingTurn.targetProjectIds);
     }
@@ -599,7 +622,7 @@ export function StudioGlobalDispatcherChatView({
         delete next[messageId];
         return next;
       });
-      markDecisionResolved("__studio_global__", messageId);
+      markDecisionResolved(scopeId, messageId);
       bumpGlobalDispatchVersion();
     } catch (err) {
       setDecisionErrors((prev) => ({
@@ -947,6 +970,7 @@ export function StudioGlobalDispatcherChatView({
   return (
     <div
       data-testid="studio-global-dispatcher-chat"
+      data-comm-scope={scope.kind}
       className="relative flex-1 min-h-0 flex bg-[var(--page-canvas,var(--gs-bg))] overflow-hidden"
     >
       {/* 主对话滚动流 + 底部吸底输入框 */}
@@ -1056,7 +1080,7 @@ export function StudioGlobalDispatcherChatView({
                       ))}
                       <button
                         type="button"
-                        onClick={() => setText("/status")}
+                        onClick={() => updateText("/status")}
                         className="gs-starter-card group flex items-center justify-between gap-2.5 rounded-[10px] gs-ring-hairline px-4 py-3 text-[12px] leading-relaxed text-[var(--muted-foreground,var(--gs-text-secondary))] hover:text-[var(--foreground,var(--gs-text))]"
                       >
                         <span>/status 全工作室巡检</span>
@@ -2077,7 +2101,7 @@ export function StudioGlobalDispatcherChatView({
           sendButtonTestId="global-dispatch-send-btn"
           textareaRef={inputRef}
           value={text}
-          onChange={setText}
+          onChange={updateText}
           onKeyDown={handleComposerKeyDown}
           placeholder="输入跨项目指令，或点 @ 指定项目…"
           ariaLabel="发送全局指令"

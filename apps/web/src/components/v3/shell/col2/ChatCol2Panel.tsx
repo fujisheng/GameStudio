@@ -1,37 +1,18 @@
 import {
   Suspense,
   lazy,
-  useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { type ProjectOrgMember } from "@gamestudio/protocol";
-import { api, type WorkerJob } from "../../../../lib/api";
+import { formatRelativeCommTime } from "../../../../lib/v3/chat-bot-tree";
 import {
-  createMemberSession,
-  listThreads,
-  notifyCommThreadsChanged,
-  subscribeCommThreadsChanged,
-  type OrgThreadV3,
-} from "../../../../lib/api-v3/threads";
-import { useOptionalRightDockActions } from "../../../../lib/right-dock";
+  useCommTreeViewModel,
+  type CommBotTreeItemVM,
+} from "../../../../lib/v3/use-comm-tree-view-model";
 import { useOptionalStudio } from "../../../../lib/store";
-import {
-  CHILD_SESSION_PAGE_STEP,
-  buildBotChildSessions,
-  buildChatSidebarModel,
-  formatRelativeCommTime,
-  resolveBotNodeExpanded,
-  sliceVisibleChildSessions,
-  type ChatBotTreeNode,
-  type ChatFilterMode,
-  type ChatSortMode,
-} from "../../../../lib/v3/chat-bot-tree";
-import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
-import type { CommMemberPrefs } from "../../../../lib/v3/workspace-state";
 import { StudioIcon } from "../../../icons";
 import { FilterTrigger } from "../../../ui/FilterTrigger";
 import { IconActionButton } from "../../../ui/IconActionButton";
@@ -65,59 +46,39 @@ const LazyAddMemberModal = lazy(() =>
 );
 
 interface BotRowShellProps {
-  node: ChatBotTreeNode;
-  isExpanded: boolean;
-  canExpand: boolean;
-  isMainChatActive: boolean;
-  isBotRowHighlighted: boolean;
-  selectedThreadId?: string;
+  item: CommBotTreeItemVM;
   focusedWorkerJobId: string | null;
-  projectNeedsYouCount: number;
   contextTriggerProps?: Record<string, unknown>;
   moreButtonProps?: Record<string, unknown>;
   menuNode?: ReactNode;
-  onSelectBotMain: () => void;
-  onSelectSession: (threadId: string) => void;
-  onSelectWorker: (workerId: string) => void;
-  onToggleExpand: () => void;
 }
 
 function BotRowShell({
-  node,
-  isExpanded,
-  canExpand,
-  isMainChatActive,
-  isBotRowHighlighted,
-  selectedThreadId,
+  item,
   focusedWorkerJobId,
-  projectNeedsYouCount,
   contextTriggerProps,
   moreButtonProps,
   menuNode,
-  onSelectBotMain,
-  onSelectSession,
-  onSelectWorker,
-  onToggleExpand,
 }: BotRowShellProps) {
-  const [extraHistoryCount, setExtraHistoryCount] = useState(0);
-  const timeText = formatRelativeCommTime(node.latestActivityAt);
-  const showPendingDot = node.isSupervisor && projectNeedsYouCount > 0;
-  const showUnreadDot = !node.muted && node.unreadCount > 0;
+  const {
+    node,
+    isExpanded,
+    canExpand,
+    isMainChatActive,
+    isBotRowHighlighted,
+    selectedThreadId,
+    timeText,
+    showPendingDot,
+    showUnreadDot,
+    childSlice,
+    onSelectMain,
+    onSelectSession,
+    onSelectWorker,
+    onToggleExpand,
+    onExpandMoreChildren,
+  } = item;
   const hasMoreButton = Boolean(moreButtonProps && node.member);
   const hasHoverActions = hasMoreButton || canExpand;
-
-  const combinedChildren = useMemo(
-    () => buildBotChildSessions(node.sessions, node.workers),
-    [node.sessions, node.workers],
-  );
-  const activeChildId =
-    focusedWorkerJobId && node.workers.some((w) => w.id === focusedWorkerJobId)
-      ? focusedWorkerJobId
-      : selectedThreadId ?? null;
-  const childSlice = useMemo(
-    () => sliceVisibleChildSessions(combinedChildren, extraHistoryCount, activeChildId),
-    [activeChildId, combinedChildren, extraHistoryCount],
-  );
 
   return (
     <div className="space-y-0.5">
@@ -132,11 +93,11 @@ function BotRowShell({
         role="button"
         tabIndex={0}
         {...(contextTriggerProps ?? {})}
-        onClick={onSelectBotMain}
+        onClick={onSelectMain}
         onKeyDown={(ev) => {
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
-            onSelectBotMain();
+            onSelectMain();
           }
         }}
         className={`gs-comm-member-row group relative flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
@@ -273,7 +234,7 @@ function BotRowShell({
             type="button"
             data-testid={`col2-chat-bot-main-${node.botKey}`}
             data-active={isMainChatActive && !selectedThreadId ? "true" : "false"}
-            onClick={onSelectBotMain}
+            onClick={onSelectMain}
             className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
               isMainChatActive && !selectedThreadId
                 ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
@@ -386,7 +347,7 @@ function BotRowShell({
               type="button"
               data-testid={`comm-children-more-${node.botKey}`}
               data-hidden-count={childSlice.hiddenCount}
-              onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
+              onClick={onExpandMoreChildren}
               className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
               <span>查看更多 ({childSlice.hiddenCount})</span>
@@ -400,46 +361,30 @@ function BotRowShell({
   );
 }
 
-interface BotTreeNodeWithMenuProps extends Omit<BotRowShellProps, "contextTriggerProps" | "moreButtonProps" | "menuNode"> {
-  member: ProjectOrgMember;
-  prefs: CommMemberPrefs;
-  onOpenProfile: (member: ProjectOrgMember, tab: "profile" | "memory" | "config") => void;
-  onOpenAvatarPicker?: (member: ProjectOrgMember) => void;
-  onNewSession: (member: ProjectOrgMember) => void;
-  onTogglePin: (memberId: string, nextPinned: boolean) => void;
-  onToggleMute: (memberId: string, nextMuted: boolean) => void;
-  onRemoveMember?: (member: ProjectOrgMember) => void;
-}
-
 function BotTreeNodeWithMenu({
+  item,
   member,
-  prefs,
-  onOpenProfile,
-  onOpenAvatarPicker,
-  onNewSession,
-  onTogglePin,
-  onToggleMute,
-  onRemoveMember,
-  ...rest
-}: BotTreeNodeWithMenuProps) {
+  focusedWorkerJobId,
+}: {
+  item: CommBotTreeItemVM;
+  member: ProjectOrgMember;
+  focusedWorkerJobId: string | null;
+}) {
   const menuTrigger = useMemberContextMenu({
     member,
-    prefs,
-    onOpenProfile: (tab) => onOpenProfile(member, tab),
-    onOpenAvatarPicker: onOpenAvatarPicker ? () => onOpenAvatarPicker(member) : undefined,
-    onNewSession: () => onNewSession(member),
-    onSendMessage: rest.onSelectBotMain,
-    onTogglePin: () => onTogglePin(member.memberId, !prefs.pinned),
-    onToggleMute: () => onToggleMute(member.memberId, !prefs.muted),
-    onRemove:
-      member.orgRole !== "director" && onRemoveMember
-        ? () => onRemoveMember(member)
-        : undefined,
+    prefs: item.prefs,
+    onOpenProfile: item.onOpenProfile,
+    onNewSession: item.onNewSession,
+    onSendMessage: item.onSelectMain,
+    onTogglePin: item.onTogglePin,
+    onToggleMute: item.onToggleMute,
+    onRemove: item.onRequestRemove,
   });
 
   return (
     <BotRowShell
-      {...rest}
+      item={item}
+      focusedWorkerJobId={focusedWorkerJobId}
       contextTriggerProps={menuTrigger.contextTriggerProps as unknown as Record<string, unknown>}
       moreButtonProps={menuTrigger.moreButtonProps as unknown as Record<string, unknown>}
       menuNode={menuTrigger.menu}
@@ -448,11 +393,7 @@ function BotTreeNodeWithMenu({
 }
 
 /**
- * Orca-style Chat Col 2 panel:
- * - No empty Groups heading (renders `群聊` only when groups.length > 0).
- * - Unified `机器人` tree nesting `主聊天`, extra DM/item sessions, and child Worker sessions under their parent bot.
- * - Orphaned / unattributed Workers always fall back under the Supervisor Bot (zero lost workers).
- * - Human collaborators section renders only when present.
+ * Orca-style Chat Col 2 panel powered by unified `useCommTreeViewModel`.
  */
 export function ChatCol2Panel({
   projectId,
@@ -460,268 +401,40 @@ export function ChatCol2Panel({
   onOpenCreateGroup,
 }: ChatCol2PanelProps) {
   const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const rightDock = useOptionalRightDockActions();
-
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<ChatFilterMode>("all");
-  const [activeOnly, setActiveOnly] = useState(false);
-  const [sortMode, setSortMode] = useState<ChatSortMode>("recent");
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  const [addMemberOpen, setAddMemberOpen] = useState(false);
-  const [members, setMembers] = useState<ProjectOrgMember[]>([]);
-  const [threads, setThreads] = useState<OrgThreadV3[]>([]);
-  const [dispatchJobs, setDispatchJobs] = useState<WorkerJob[]>([]);
-  const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
-  const [localCreateGroupOpen, setLocalCreateGroupOpen] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<ProjectOrgMember | null>(null);
-
   const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
   const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const membersVersion = projectId
-    ? studio?.orgMembersVersionByProject?.[projectId] ?? 0
-    : 0;
-  const messagesVersion = projectId
-    ? studio?.orgMessagesVersionByProject?.[projectId] ?? 0
-    : 0;
-  const dispatchVersion = projectId
-    ? studio?.dispatchVersionByProject?.[projectId] ?? 0
-    : 0;
-
-  const loadData = useCallback(async () => {
-    if (!projectId) {
-      setMembers([]);
-      setThreads([]);
-      return;
-    }
-    const [memRes, threadList] = await Promise.all([
-      typeof api.listProjectOrgMembers === "function"
-        ? api.listProjectOrgMembers(projectId).catch(() => ({ members: [] as ProjectOrgMember[] }))
-        : Promise.resolve({ members: [] as ProjectOrgMember[] }),
-      listThreads(projectId).catch(() => [] as OrgThreadV3[]),
-    ]);
-    setMembers(memRes.members ?? []);
-    setThreads(threadList);
-  }, [projectId]);
-
-  const loadJobs = useCallback(async () => {
-    if (!projectId || typeof api.getProjectDispatch !== "function") {
-      setDispatchJobs([]);
-      return;
-    }
-    try {
-      const res = await api.getProjectDispatch(projectId, { messageLimit: 1 });
-      setDispatchJobs(Array.isArray(res?.jobs) ? res.jobs : []);
-    } catch {
-      setDispatchJobs([]);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData, membersVersion, messagesVersion]);
-
-  useEffect(() => {
-    void loadJobs();
-  }, [loadJobs, dispatchVersion]);
-
-  useEffect(() => {
-    if (!projectId) return;
-    return subscribeCommThreadsChanged((changedId) => {
-      if (changedId === projectId) void loadData();
-    });
-  }, [loadData, projectId]);
-
-  const commMemberPrefs = v3?.commMemberPrefs ?? localPrefs;
-  const updateCommMemberPref = useCallback(
-    (memberId: string, patch: Partial<CommMemberPrefs>) => {
-      if (v3) {
-        v3.updateCommMemberPref(memberId, patch);
-      } else {
-        setLocalPrefs((prev) => ({
-          ...prev,
-          [memberId]: { ...(prev[memberId] ?? {}), ...patch },
-        }));
-      }
-    },
-    [v3],
+  const scope = useMemo(
+    () => ({ kind: "project" as const, projectId: projectId ?? "" }),
+    [projectId],
   );
-
-  const enabledMembers = useMemo(
-    () => members.filter((m) => m.enabled),
-    [members],
-  );
-
-  const currentMemberId = studio?.currentMemberId ?? null;
-  const currentUserId = studio?.user?.id ?? null;
-  const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
-  const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
-
-  const sidebarModel = useMemo(
-    () =>
-      buildChatSidebarModel({
-        members,
-        threads,
-        jobs: dispatchJobs,
-        dagTasks,
-        liveActivityByJobId: liveActivityMap,
-        query,
-        filter,
-        activeOnly,
-        sortMode,
-        memberPrefs: commMemberPrefs,
-        currentMemberId,
-        currentUserId,
-      }),
-    [
-      activeOnly,
-      commMemberPrefs,
-      currentMemberId,
-      currentUserId,
-      dagTasks,
-      dispatchJobs,
-      filter,
-      liveActivityMap,
-      members,
-      query,
-      sortMode,
-      threads,
-    ],
-  );
-
-  useEffect(() => {
-    if (filter === "groups" && sidebarModel.totalGroupCount === 0) {
-      setFilter("all");
-    }
-  }, [filter, sidebarModel.totalGroupCount]);
-
-  const projectNeedsYouCount = useMemo(() => {
-    if (!projectId) return 0;
-    return (v3?.needsYouItems ?? []).filter((item) => item.projectId === projectId).length;
-  }, [projectId, v3?.needsYouItems]);
-
-  const focusedWorkerJobId = studio?.focusedWorkerSessionJobId ?? null;
-  const commSelection = v3?.commSelection ?? { kind: "supervisor" as const };
-  const inComm =
-    studio?.activeTab === "chat" &&
-    (studio?.projectViewMode === "comm" || studio?.projectViewMode === "chat") &&
-    !focusedWorkerJobId;
-
-  const openSupervisor = () => {
-    if (!projectId) return;
-    if (v3) {
-      v3.enterProjectComm(projectId, {
-        navigationMode: "peer",
-        selection: { kind: "supervisor" },
-      });
-    } else {
-      studio?.openProjectView(projectId, "comm", { navigationMode: "peer" });
-    }
-  };
-
-  const openGroup = (threadId: string) => {
-    if (!projectId) return;
-    if (v3) {
-      v3.enterProjectComm(projectId, {
-        navigationMode: "peer",
-        selection: { kind: "group", threadId },
-      });
-    } else {
-      studio?.openProjectView(projectId, "comm", { navigationMode: "peer" });
-    }
-  };
-
-  const openMember = (memberId: string, threadId?: string) => {
-    if (!projectId) return;
-    if (v3) {
-      v3.enterProjectComm(projectId, {
-        navigationMode: "peer",
-        selection: { kind: "member", memberId, threadId },
-      });
-    } else {
-      studio?.openProjectView(projectId, "comm", { navigationMode: "peer" });
-    }
-  };
-
-  const handleCreateMemberSession = async (member: ProjectOrgMember) => {
-    if (!projectId) return;
-    try {
-      const created = await createMemberSession(
-        projectId,
-        member.memberId,
-        `与${member.displayName}的新会话`,
-        currentMemberId,
-      );
-      setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      updateCommMemberPref(member.memberId, { expanded: true });
-      openMember(member.memberId, created.id);
-      notifyCommThreadsChanged(projectId);
-    } catch {
-      openMember(member.memberId);
-    }
-  };
-
-  const handleOpenMemberProfile = (
-    member: ProjectOrgMember,
-    initialTab: "profile" | "memory" | "config",
-  ) => {
-    if (!projectId) return;
-    rightDock?.openRightDockPane({
-      kind: "member_profile",
-      title: `${member.displayName} · 档案与设置`,
-      payload: { projectId, memberId: member.memberId, initialTab },
-    });
-  };
-
-  const handleOpenWorker = (workerId: string) => {
-    if (!projectId) return;
-    studio?.openWorkerLiveSession?.(workerId, {
-      projectId,
-      returnView: "comm",
-      replace: Boolean(focusedWorkerJobId),
-      target: "center",
-    });
-  };
-
-  const handleCreateGroupClick = () => {
-    if (onOpenCreateGroup) {
-      onOpenCreateGroup();
-    } else {
-      setLocalCreateGroupOpen(true);
-    }
-  };
-
-  const filterLabel =
-    filter === "all"
-      ? "全部会话"
-      : filter === "groups"
-        ? "群聊"
-        : filter === "bots"
-          ? "机器人与成员"
-          : "含子 Worker";
+  const vm = useCommTreeViewModel(scope, {
+    mode: "desktop",
+    onOpenCreateGroup,
+  });
 
   const filterMenuItems: MenuItem[] = [
     {
       id: "all",
       label: "全部会话",
-      checked: filter === "all",
+      checked: vm.filter === "all",
       testId: "col2-chat-filter-all",
       onSelect: () => {
-        setFilter("all");
+        vm.setFilter("all");
         setFilterMenuOpen(false);
       },
     },
-    ...(sidebarModel.totalGroupCount > 0
+    ...(vm.sidebarModel.totalGroupCount > 0
       ? [
           {
             id: "groups",
             label: "群聊",
-            checked: filter === "groups",
+            checked: vm.filter === "groups",
             testId: "col2-chat-filter-groups",
             onSelect: () => {
-              setFilter("groups");
+              vm.setFilter("groups");
               setFilterMenuOpen(false);
             },
           },
@@ -730,31 +443,31 @@ export function ChatCol2Panel({
     {
       id: "bots",
       label: "机器人与成员",
-      checked: filter === "bots",
+      checked: vm.filter === "bots",
       testId: "col2-chat-filter-members",
       onSelect: () => {
-        setFilter("bots");
+        vm.setFilter("bots");
         setFilterMenuOpen(false);
       },
     },
     {
       id: "workers",
       label: "含子 Worker",
-      checked: filter === "workers",
+      checked: vm.filter === "workers",
       testId: "col2-chat-filter-workers",
       onSelect: () => {
-        setFilter("workers");
+        vm.setFilter("workers");
         setFilterMenuOpen(false);
       },
     },
     {
       id: "active-only",
       label: "仅看未读 / 运行中",
-      checked: activeOnly,
+      checked: vm.activeOnly,
       dividerBefore: true,
       testId: "col2-chat-filter-active-only",
       onSelect: () => {
-        setActiveOnly((prev) => !prev);
+        vm.setActiveOnly((prev) => !prev);
         setFilterMenuOpen(false);
       },
     },
@@ -768,7 +481,7 @@ export function ChatCol2Panel({
       testId: "col2-chat-add-member",
       onSelect: () => {
         setAddMenuOpen(false);
-        setAddMemberOpen(true);
+        vm.setAddMemberOpen(true);
       },
     },
     {
@@ -778,31 +491,10 @@ export function ChatCol2Panel({
       testId: "v1-sessions-create-group",
       onSelect: () => {
         setAddMenuOpen(false);
-        handleCreateGroupClick();
+        vm.handleCreateGroupClick();
       },
     },
   ];
-
-  const effectiveHumanPrefs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commMemberPrefs;
-    const expanded: Record<string, CommMemberPrefs> = { ...commMemberPrefs };
-    for (const member of sidebarModel.humanMembers) {
-      const hasSessionMatch = (sidebarModel.threadsByMemberId[member.memberId] ?? []).some((s) =>
-        `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
-      );
-      if (hasSessionMatch) {
-        expanded[member.memberId] = { ...(expanded[member.memberId] ?? {}), expanded: true };
-      }
-    }
-    return expanded;
-  }, [commMemberPrefs, query, sidebarModel.humanMembers, sidebarModel.threadsByMemberId]);
-
-  const noSearchMatches =
-    Boolean(query.trim() || activeOnly) &&
-    !sidebarModel.showGroupsSection &&
-    !sidebarModel.showBotsSection &&
-    !sidebarModel.showHumansSection;
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -811,8 +503,8 @@ export function ChatCol2Panel({
         title="会话"
         onCollapse={onCollapse}
         searchPlaceholder="搜索机器人、群聊或 Worker…"
-        searchValue={query}
-        onSearchChange={setQuery}
+        searchValue={vm.query}
+        onSearchChange={vm.setQuery}
         listClassName="gap-0.5 py-1.5"
         headerActionsExtra={
           <>
@@ -841,8 +533,8 @@ export function ChatCol2Panel({
           <>
             <FilterTrigger
               ref={filterTriggerRef}
-              label={filterLabel}
-              active={filter !== "all" || activeOnly}
+              label={vm.filterLabel}
+              active={vm.filter !== "all" || vm.activeOnly}
               open={filterMenuOpen}
               testId="col2-chat-filter-toggle"
               onClick={() => setFilterMenuOpen((v) => !v)}
@@ -863,218 +555,138 @@ export function ChatCol2Panel({
           <button
             type="button"
             data-testid="col2-chat-sort-toggle"
-            onClick={() => setSortMode((prev) => (prev === "recent" ? "name" : "recent"))}
+            onClick={vm.toggleSortMode}
             className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           >
-            <span>{sortMode === "recent" ? "最近活跃" : "名称排序"}</span>
+            <span>{vm.sortMode === "recent" ? "最近活跃" : "名称排序"}</span>
             <StudioIcon name="arrow-down" size="xs" />
           </button>
         }
       >
-        {sidebarModel.showGroupsSection ? (
+        {vm.sidebarModel.showGroupsSection ? (
           <section
             data-testid="col2-chat-group-channels"
             className={`flex flex-col gap-0.5 ${
-              sidebarModel.showBotsSection || sidebarModel.showHumansSection
+              vm.sidebarModel.showBotsSection || vm.sidebarModel.showHumansSection
                 ? "mb-1 pb-1.5 gs-hairline-b"
                 : ""
             }`}
           >
-            {sidebarModel.groups.map((group) => {
-              const isGroupActive =
-                inComm &&
-                commSelection.kind === "group" &&
-                commSelection.threadId === group.id;
-              const groupTime = formatRelativeCommTime(group.updatedAt);
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  data-testid={`v1-nav-group-${group.id}`}
-                  data-active={isGroupActive ? "true" : "false"}
-                  aria-current={isGroupActive ? "page" : undefined}
-                  onClick={() => openGroup(group.id)}
-                  className={`flex h-[56px] w-full items-center gap-2.5 rounded-[8px] border-0 px-2 text-left transition-colors ${
-                    isGroupActive
-                      ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
-                      : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                  }`}
+            {vm.groupItems.map(({ group, isActive, timeText, hasUnread, onSelect }) => (
+              <button
+                key={group.id}
+                type="button"
+                data-testid={`v1-nav-group-${group.id}`}
+                data-active={isActive ? "true" : "false"}
+                aria-current={isActive ? "page" : undefined}
+                onClick={onSelect}
+                className={`flex h-[56px] w-full items-center gap-2.5 rounded-[8px] border-0 px-2 text-left transition-colors ${
+                  isActive
+                    ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
+                    : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  data-testid={`col2-chat-group-avatar-${group.id}`}
+                  data-avatar-shape="circle"
+                  className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
                 >
-                  <span
-                    aria-hidden="true"
-                    data-testid={`col2-chat-group-avatar-${group.id}`}
-                    data-avatar-shape="circle"
-                    className="inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-elevated))] font-mono text-[15px] font-semibold text-[var(--muted-foreground)]"
-                  >
-                    #
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center justify-between gap-1.5">
-                      <span
-                        className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
-                          isGroupActive ? "font-semibold" : "font-medium"
-                        }`}
-                      >
-                        {group.title || "未命名群聊"}
+                  #
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center justify-between gap-1.5">
+                    <span
+                      className={`truncate text-[13px] leading-[18px] text-[var(--foreground)] ${
+                        isActive ? "font-semibold" : "font-medium"
+                      }`}
+                    >
+                      {group.title || "未命名群聊"}
+                    </span>
+                    {timeText ? (
+                      <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
+                        {timeText}
                       </span>
-                      {groupTime ? (
-                        <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
-                          {groupTime}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
-                      <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-                        {group.lastMessagePreview?.trim() || "暂无消息"}
-                      </span>
-                      {(group.unreadCount ?? 0) > 0 ? (
-                        <StatusDot
-                          tone="accent"
-                          size={6}
-                          testId={`col2-chat-group-unread-dot-${group.id}`}
-                        />
-                      ) : null}
-                    </div>
+                    ) : null}
                   </div>
-                </button>
-              );
-            })}
+                  <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+                      {group.lastMessagePreview?.trim() || "暂无消息"}
+                    </span>
+                    {hasUnread ? (
+                      <StatusDot
+                        tone="accent"
+                        size={6}
+                        testId={`col2-chat-group-unread-dot-${group.id}`}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              </button>
+            ))}
           </section>
         ) : null}
 
-        {sidebarModel.showBotsSection ? (
+        {vm.sidebarModel.showBotsSection ? (
           <section data-testid="col2-chat-group-bots" className="flex flex-col gap-0.5">
-            {sidebarModel.botNodes.map((node) => {
-              const isMainChatActive = node.isSupervisor
-                ? inComm && commSelection.kind === "supervisor"
-                : inComm &&
-                  commSelection.kind === "member" &&
-                  commSelection.memberId === node.botKey;
-              const matchedSelectedThreadId =
-                !node.isSupervisor &&
-                isMainChatActive &&
-                commSelection.kind === "member" &&
-                commSelection.threadId &&
-                node.sessions.some((s) => s.id === commSelection.threadId)
-                  ? commSelection.threadId
-                  : undefined;
-              const hasActiveChildWorker =
-                Boolean(focusedWorkerJobId) &&
-                node.workers.some((w) => w.id === focusedWorkerJobId);
-              const prefs = commMemberPrefs[node.botKey] ?? {};
-              const isExpanded = resolveBotNodeExpanded({
-                explicitExpanded: prefs.expanded,
-                isActiveBot: isMainChatActive || hasActiveChildWorker,
-                hasRunningWorker: node.runningWorkerCount > 0,
-                forceExpandForSearch: node.forceExpandForSearch,
-                filterWorkersOnly: filter === "workers",
-                hasExpandableChildren: node.hasExpandableChildren,
-              });
-              const canExpand = node.hasExpandableChildren || isExpanded;
-              const isBotRowHighlighted = isMainChatActive && !isExpanded;
-              const handleSelectMain = () => {
-                if (node.isSupervisor) {
-                  openSupervisor();
-                } else {
-                  openMember(node.botKey);
-                }
-              };
-              const handleSelectSession = (threadId: string) => {
-                openMember(node.botKey, threadId);
-              };
-              const handleToggle = () => {
-                updateCommMemberPref(node.botKey, { expanded: !isExpanded });
-              };
-
-              if (node.member) {
-                return (
-                  <BotTreeNodeWithMenu
-                    key={`${projectId ?? "none"}:${node.botKey}`}
-                    node={node}
-                    member={node.member}
-                    prefs={prefs}
-                    isExpanded={isExpanded}
-                    canExpand={canExpand}
-                    isMainChatActive={isMainChatActive}
-                    isBotRowHighlighted={isBotRowHighlighted}
-                    selectedThreadId={matchedSelectedThreadId}
-                    focusedWorkerJobId={focusedWorkerJobId}
-                    projectNeedsYouCount={projectNeedsYouCount}
-                    onSelectBotMain={handleSelectMain}
-                    onSelectSession={handleSelectSession}
-                    onSelectWorker={handleOpenWorker}
-                    onToggleExpand={handleToggle}
-                    onOpenProfile={handleOpenMemberProfile}
-                    onNewSession={(member) => void handleCreateMemberSession(member)}
-                    onTogglePin={(memberId, nextPinned) =>
-                      updateCommMemberPref(memberId, { pinned: nextPinned })
-                    }
-                    onToggleMute={(memberId, nextMuted) =>
-                      updateCommMemberPref(memberId, { muted: nextMuted })
-                    }
-                    onRemoveMember={(member) => setRemoveTarget(member)}
-                  />
-                );
-              }
-
-              return (
-                <BotRowShell
-                  key={`${projectId ?? "none"}:${node.botKey}`}
-                  node={node}
-                  isExpanded={isExpanded}
-                  canExpand={canExpand}
-                  isMainChatActive={isMainChatActive}
-                  isBotRowHighlighted={isBotRowHighlighted}
-                  selectedThreadId={matchedSelectedThreadId}
-                  focusedWorkerJobId={focusedWorkerJobId}
-                  projectNeedsYouCount={projectNeedsYouCount}
-                  onSelectBotMain={handleSelectMain}
-                  onSelectSession={handleSelectSession}
-                  onSelectWorker={handleOpenWorker}
-                  onToggleExpand={handleToggle}
+            {vm.botItems.map((item) =>
+              item.member ? (
+                <BotTreeNodeWithMenu
+                  key={`${projectId ?? "none"}:${item.node.botKey}`}
+                  item={item}
+                  member={item.member}
+                  focusedWorkerJobId={vm.focusedWorkerJobId}
                 />
-              );
-            })}
+              ) : (
+                <BotRowShell
+                  key={`${projectId ?? "none"}:${item.node.botKey}`}
+                  item={item}
+                  focusedWorkerJobId={vm.focusedWorkerJobId}
+                />
+              ),
+            )}
           </section>
         ) : null}
 
-        {sidebarModel.showHumansSection ? (
+        {vm.sidebarModel.showHumansSection ? (
           <section data-testid="col2-chat-group-humans" className="flex flex-col gap-0.5">
             <Suspense fallback={null}>
               <LazyMemberSessionList
-                members={sidebarModel.humanMembers}
-                threadsByMemberId={sidebarModel.threadsByMemberId}
+                members={vm.sidebarModel.humanMembers}
+                threadsByMemberId={vm.sidebarModel.threadsByMemberId}
                 selectedMemberId={
-                  inComm && commSelection.kind === "member" ? commSelection.memberId : null
+                  vm.inComm && vm.projectSelection.kind === "member"
+                    ? vm.projectSelection.memberId
+                    : null
                 }
                 selectedThreadId={
-                  inComm && commSelection.kind === "member"
-                    ? (commSelection.threadId ??
-                      sidebarModel.threadsByMemberId[commSelection.memberId]?.[0]?.id)
+                  vm.inComm && vm.projectSelection.kind === "member"
+                    ? (vm.projectSelection.threadId ??
+                      vm.sidebarModel.threadsByMemberId[vm.projectSelection.memberId]?.[0]?.id)
                     : undefined
                 }
-                memberPrefs={effectiveHumanPrefs}
+                memberPrefs={vm.effectiveHumanPrefs}
                 unreadDisplay="dot"
                 layoutVariant="desktop"
-                onSelectMember={openMember}
-                onNewSession={(member) => void handleCreateMemberSession(member)}
+                onSelectMember={(memberId, threadId) => vm.openMember(memberId, threadId)}
+                onNewSession={(member) => void vm.handleCreateMemberSession(member)}
                 onToggleExpand={(memberId, nextExpanded) =>
-                  updateCommMemberPref(memberId, { expanded: nextExpanded })
+                  vm.updateCommMemberPref(memberId, { expanded: nextExpanded })
                 }
-                onOpenProfile={handleOpenMemberProfile}
+                onOpenProfile={(member, tab) => vm.handleOpenMemberProfile(member, tab)}
                 onTogglePin={(memberId, nextPinned) =>
-                  updateCommMemberPref(memberId, { pinned: nextPinned })
+                  vm.updateCommMemberPref(memberId, { pinned: nextPinned })
                 }
                 onToggleMute={(memberId, nextMuted) =>
-                  updateCommMemberPref(memberId, { muted: nextMuted })
+                  vm.updateCommMemberPref(memberId, { muted: nextMuted })
                 }
-                onRemoveMember={(member) => setRemoveTarget(member)}
+                onRemoveMember={(member) => vm.setRemoveTarget(member)}
               />
             </Suspense>
           </section>
         ) : null}
 
-        {noSearchMatches ? (
+        {vm.noSearchMatches ? (
           <div
             data-testid="col2-chat-search-empty"
             className="px-2.5 py-3 text-[12px] text-[var(--muted-foreground)]"
@@ -1084,60 +696,42 @@ export function ChatCol2Panel({
         ) : null}
       </ContextualMasterListShell>
 
-      {addMemberOpen && projectId ? (
+      {vm.addMemberOpen && projectId ? (
         <Suspense fallback={null}>
           <LazyAddMemberModal
-            open={addMemberOpen}
+            open={vm.addMemberOpen}
             projectId={projectId}
             projectName={studio?.projects?.find((p) => p.id === projectId)?.name}
-            existingMembers={enabledMembers}
-            onClose={() => setAddMemberOpen(false)}
-            onAdded={() => {
-              studio?.bumpOrgMembersVersion?.(projectId);
-              void loadData();
-            }}
+            existingMembers={vm.enabledMembers}
+            onClose={() => vm.setAddMemberOpen(false)}
+            onAdded={vm.handleMemberAdded}
           />
         </Suspense>
       ) : null}
 
-      {localCreateGroupOpen && projectId ? (
+      {vm.localCreateGroupOpen && projectId ? (
         <Suspense fallback={null}>
           <LazyCreateGroupModal
-            open={localCreateGroupOpen}
+            open={vm.localCreateGroupOpen}
             projectId={projectId}
-            members={enabledMembers}
-            onClose={() => setLocalCreateGroupOpen(false)}
-            onCreated={(created) => {
-              setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-              openGroup(created.id);
-            }}
+            members={vm.enabledMembers}
+            onClose={() => vm.setLocalCreateGroupOpen(false)}
+            onCreated={vm.handleGroupCreated}
           />
         </Suspense>
       ) : null}
 
-      {removeTarget ? (
+      {vm.removeTarget ? (
         <Suspense fallback={null}>
           <LazyConfirmDialog
-            open={Boolean(removeTarget)}
-            title={`确认移除「${removeTarget?.displayName ?? ""}」？`}
+            open={Boolean(vm.removeTarget)}
+            title={`确认移除「${vm.removeTarget?.displayName ?? ""}」？`}
             description="移除后将停止其在本项目中的协作，历史记录会保留。"
             confirmLabel="确认移除"
             tone="danger"
             testId="comm-remove-member-confirm"
-            onCancel={() => setRemoveTarget(null)}
-            onConfirm={async () => {
-              if (!projectId || !removeTarget) return;
-              await api.removeProjectOrgMember(projectId, removeTarget.memberId);
-              studio?.bumpOrgMembersVersion?.(projectId);
-              if (
-                commSelection.kind === "member" &&
-                commSelection.memberId === removeTarget.memberId
-              ) {
-                openSupervisor();
-              }
-              setRemoveTarget(null);
-              await loadData();
-            }}
+            onCancel={() => vm.setRemoveTarget(null)}
+            onConfirm={vm.confirmRemoveMember}
           />
         </Suspense>
       ) : null}

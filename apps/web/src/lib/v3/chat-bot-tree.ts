@@ -355,7 +355,18 @@ export interface ChatSidebarModel {
   totalRunningWorkers: number;
 }
 
-function getMemberThreads(
+export function resolveDirectorMember(
+  members: ReadonlyArray<ProjectOrgMember>,
+): ProjectOrgMember | null {
+  const enabledMembers = members.filter((m) => m.enabled);
+  return (
+    enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
+    enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
+    null
+  );
+}
+
+export function getMemberDmSessions(
   threads: ReadonlyArray<OrgThreadV3>,
   memberId: string,
 ): OrgThreadV3[] {
@@ -371,6 +382,29 @@ function getMemberThreads(
 
 function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"]): boolean {
   return status === "running" || status === "queued";
+}
+
+export function computeEffectiveHumanPrefs(
+  humanMembers: ReadonlyArray<ProjectOrgMember>,
+  threadsByMemberId: Readonly<Record<string, OrgThreadV3[]>>,
+  basePrefs: Readonly<Record<string, CommMemberPrefs>>,
+  query: string,
+): Record<string, CommMemberPrefs> {
+  const q = query.trim().toLowerCase();
+  if (!q) return { ...basePrefs };
+  const expanded: Record<string, CommMemberPrefs> = { ...basePrefs };
+  for (const member of humanMembers) {
+    const hasSessionMatch = (threadsByMemberId[member.memberId] ?? []).some((s) =>
+      `${s.title ?? ""} ${s.lastMessagePreview ?? ""}`.toLowerCase().includes(q),
+    );
+    if (hasSessionMatch) {
+      expanded[member.memberId] = {
+        ...(expanded[member.memberId] ?? {}),
+        expanded: true,
+      };
+    }
+  }
+  return expanded;
 }
 
 export function buildChatSidebarModel({
@@ -396,10 +430,7 @@ export function buildChatSidebarModel({
         (currentUserId && m.userId === currentUserId),
     );
 
-  const directorMember =
-    enabledMembers.find((m) => m.orgRole === "director" && isBotMemberKind(m.kind)) ??
-    enabledMembers.find((m) => isBotMemberKind(m.kind)) ??
-    null;
+  const directorMember = resolveDirectorMember(enabledMembers);
 
   const supervisorKey = directorMember?.memberId ?? SUPERVISOR_FALLBACK_KEY;
   const homeThread = threads.find((t) => t.kind === "home" && t.archivedAt == null) ?? null;
@@ -419,7 +450,7 @@ export function buildChatSidebarModel({
 
   const threadsByMemberId: Record<string, OrgThreadV3[]> = {};
   for (const member of enabledMembers) {
-    threadsByMemberId[member.memberId] = getMemberThreads(threads, member.memberId);
+    threadsByMemberId[member.memberId] = getMemberDmSessions(threads, member.memberId);
   }
 
   const allActiveGroups = threads.filter((t) => t.kind === "channel" && t.archivedAt == null);
@@ -790,6 +821,20 @@ export function buildBotChildSessions(
     });
   }
   return entries;
+}
+
+export function buildBotChildSessionSlice(
+  sessions: ReadonlyArray<OrgThreadV3>,
+  workers: ReadonlyArray<BotChildWorkerItem>,
+  extraHistoryCount = 0,
+  activeChildId?: string | null,
+): {
+  combined: BotChildSessionEntry[];
+  slice: VisibleChildSessionsSlice<BotChildSessionEntry>;
+} {
+  const combined = buildBotChildSessions(sessions, workers);
+  const slice = sliceVisibleChildSessions(combined, extraHistoryCount, activeChildId);
+  return { combined, slice };
 }
 
 export function resolveBotNodeExpanded({
