@@ -17,11 +17,14 @@
  *   选项：--port 3910  --base-url URL  --data-dir DIR  --username admin  --password PW  --json
  *   环境：UIV3_QA_PORT / UIV3_QA_DATA_DIR / UIV3_QA_USERNAME / UIV3_QA_PASSWORD
  */
-import crypto from "node:crypto";
 import fs from "node:fs";
-import module from "node:module";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import {
+  isHealthzOk,
+  loginStudioSession,
+  startInProcessServer,
+} from "./lib/qa-cdp-and-server.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -223,20 +226,7 @@ export function assertSafeQaTarget({ port, baseUrl, dataDir } = {}) {
 // ---------------------------------------------------------------------------
 
 export async function loginQa(baseUrl, username, password) {
-  const res = await fetch(`${baseUrl}/api/auth/login`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
-  });
-  if (res.status !== 200) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`POST /api/auth/login → ${res.status} ${text.slice(0, 200)}`);
-  }
-  const setCookie = res.headers.get("set-cookie") ?? "";
-  const pair = setCookie.split(";")[0]?.trim() ?? "";
-  const m = /^studio_session=(.+)$/.exec(pair);
-  if (!m?.[1]) throw new Error(`Missing studio_session cookie: ${setCookie}`);
-  return { cookiePair: pair, sessionValue: m[1] };
+  return loginStudioSession(baseUrl, username, password);
 }
 
 export function createApiClient(baseUrl, cookiePair) {
@@ -1027,26 +1017,8 @@ export async function countDemoData({ baseUrl, username = QA_DEFAULT_USERNAME, p
 // Isolated in-process QA server
 // ---------------------------------------------------------------------------
 
-function registerProtocolDistHook() {
-  if (typeof module.registerHooks !== "function") return;
-  const localProtocolDist = path.join(REPO_ROOT, "packages", "protocol", "dist", "index.js");
-  if (!fs.existsSync(localProtocolDist)) return;
-  const protocolUrl = pathToFileURL(localProtocolDist).href;
-  module.registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === "@gamestudio/protocol") return { url: protocolUrl, shortCircuit: true };
-      return nextResolve(specifier, context);
-    },
-  });
-}
-
 export async function isServerUp(baseUrl) {
-  try {
-    const res = await fetch(`${baseUrl}/healthz`, { signal: AbortSignal.timeout(1500) });
-    return res.status === 200;
-  } catch {
-    return false;
-  }
+  return isHealthzOk(baseUrl);
 }
 
 /**
@@ -1061,38 +1033,15 @@ export async function startIsolatedQaServer({
   webDistDir = path.join(REPO_ROOT, "apps/web/dist"),
 } = {}) {
   assertSafeQaTarget({ port, dataDir });
-  const serverAppJs = path.join(REPO_ROOT, "apps/server/dist/app.js");
-  const serverConfigJs = path.join(REPO_ROOT, "apps/server/dist/config.js");
-  for (const f of [serverAppJs, serverConfigJs]) {
-    if (!fs.existsSync(f)) throw new Error(`Missing build artifact ${f}. Run \`npm run build\` first.`);
-  }
-  fs.mkdirSync(dataDir, { recursive: true });
-  registerProtocolDistHook();
-  const [{ buildServer }, { loadServerConfig }] = await Promise.all([
-    import(pathToFileURL(serverAppJs).href),
-    import(pathToFileURL(serverConfigJs).href),
-  ]);
-  const secretFile = path.join(dataDir, ".uiv3-qa-token-secret");
-  if (!fs.existsSync(secretFile)) fs.writeFileSync(secretFile, crypto.randomBytes(24).toString("hex"));
-  const config = loadServerConfig({
-    ...process.env,
-    STUDIO_DATA_DIR: dataDir,
-    STUDIO_HOST: "127.0.0.1",
-    STUDIO_PORT: String(port),
-    STUDIO_ADMIN_USERNAME: username,
-    STUDIO_ADMIN_PASSWORD: password,
-    STUDIO_TOKEN_SECRET: fs.readFileSync(secretFile, "utf8").trim(),
-    STUDIO_WEB_DIST_DIR: webDistDir,
-    STUDIO_DISCOVERY_ENABLED: "false",
+  const handle = await startInProcessServer({
+    port,
+    dataDir,
+    username,
+    password,
+    webDistDir,
+    tokenSecretFile: path.join(dataDir, ".uiv3-qa-token-secret"),
   });
-  const server = await buildServer(config);
-  const baseUrl = await server.app.listen({ port, host: "127.0.0.1" });
-  return {
-    baseUrl: baseUrl.replace("localhost", "127.0.0.1"),
-    close: async () => {
-      await server.close().catch(() => undefined);
-    },
-  };
+  return { baseUrl: handle.baseUrl, close: handle.close };
 }
 
 // ---------------------------------------------------------------------------
