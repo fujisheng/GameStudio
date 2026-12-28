@@ -51,6 +51,7 @@ import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgGuardrailService } from "./org-guardrail-service.js";
 import type { OrgMessageBus } from "./org-message-bus.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import { SupervisorMissionService } from "./supervisor-mission-service.js";
 import type { WorkItemService } from "./work-item-service.js";
 
 function newId(prefix: string): string {
@@ -543,9 +544,19 @@ function mapBotTurnRow(row: BotTurnRow): BotTurn {
     outputText: row.output_text ?? "",
     errorMessage: row.error_message ?? null,
     inputTokens: row.input_tokens ?? 0,
+    cachedInputTokens: row.cached_input_tokens ?? 0,
     outputTokens: row.output_tokens ?? 0,
     totalTokens: row.total_tokens ?? 0,
     estimatedCostUsd: row.estimated_cost_usd ?? 0,
+    usageSource: row.usage_source === "provider_actual" ? "provider_actual" : "estimated",
+    modelTier:
+      row.model_tier === "economy" ||
+      row.model_tier === "standard" ||
+      row.model_tier === "flagship"
+        ? row.model_tier
+        : null,
+    missionId: row.mission_id ?? null,
+    warmSessionReused: row.warm_session_reused === 1,
     toolCallCount: row.tool_call_count ?? 0,
     durationMs: row.duration_ms ?? 0,
     startedAt: row.started_at ?? null,
@@ -581,6 +592,9 @@ export interface ScheduleBotTurnInput {
   idempotencyKey?: string | null;
   manualPrompt?: string | null;
   missionId?: string | null;
+  desiredModelTier?: RuntimeModelTier | null;
+  extraSnapshot?: Record<string, unknown> | null;
+  bypassDynamicGroupMessageCap?: boolean;
 }
 
 export interface BotTurnRunnerOptions {
@@ -589,6 +603,7 @@ export interface BotTurnRunnerOptions {
   onTurnUpdated?: (turn: BotTurn) => void;
   onMemberUpdated?: (projectId: string, memberId: string) => void;
   residentSessionService?: MemberResidentSessionService;
+  missionService?: SupervisorMissionService;
   resolveBotModelTarget?: (input: {
     preferredProviderId: string | null;
     preferredModelId: string | null;
@@ -610,6 +625,7 @@ export interface BotTurnRunnerOptions {
 export class BotTurnRunner {
   readonly pool: BotTurnPool;
   private readonly residentSessionService: MemberResidentSessionService;
+  private readonly missionService: SupervisorMissionService;
   private readonly activeRecorders = new Map<
     string,
     {
@@ -636,6 +652,8 @@ export class BotTurnRunner {
   ) {
     this.residentSessionService =
       this.options.residentSessionService ?? new MemberResidentSessionService(this.db);
+    this.missionService =
+      this.options.missionService ?? new SupervisorMissionService(this.db);
     this.pool = new BotTurnPool(() => {
       const cfg = this.orgSettingsService.getOrgSettings().guardrails;
       return {
@@ -649,10 +667,15 @@ export class BotTurnRunner {
     return this.residentSessionService;
   }
 
+  getMissionService(): SupervisorMissionService {
+    return this.missionService;
+  }
+
   private resolveTurnMissionId(input: {
     explicitMissionId?: string | null;
     threadId?: string | null;
     itemId?: string | null;
+    ticketId?: string | null;
   }): string | null {
     if (input.explicitMissionId?.trim()) return input.explicitMissionId.trim();
     if (input.threadId) {
@@ -666,6 +689,12 @@ export class BotTurnRunner {
         .prepare("SELECT mission_id FROM work_items WHERE id = ? LIMIT 1")
         .get(input.itemId) as { mission_id?: string | null } | undefined;
       if (wi?.mission_id) return wi.mission_id;
+    }
+    if (input.ticketId) {
+      const st = this.db
+        .prepare("SELECT mission_id FROM scheduling_tickets WHERE id = ? LIMIT 1")
+        .get(input.ticketId) as { mission_id?: string | null } | undefined;
+      if (st?.mission_id) return st.mission_id;
     }
     return null;
   }
@@ -1089,31 +1118,66 @@ export class BotTurnRunner {
       input.projectId,
       input.memberId,
     );
-    const check =
-      !this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1") && !isDirector
-        ? {
+    const check = (() => {
+      if (!this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1") && !isDirector) {
+        return {
+          allowed: false,
+          heldReason: "multi_bot_disabled",
+          shouldEscalate: false,
+        };
+      }
+      if (projectRuntime.isPaused) {
+        return {
+          allowed: false,
+          heldReason: "bot_paused",
+          shouldEscalate: false,
+          detail: {
+            pausedReason: projectRuntime.pausedReason,
+            scope: projectRuntime.source,
+          },
+        };
+      }
+      if (input.bypassDynamicGroupMessageCap && input.threadId) {
+        const dynRow = this.db
+          .prepare(
+            `SELECT is_dynamic_group, group_status, mission_id
+             FROM org_threads
+             WHERE project_id = ? AND id = ?
+             LIMIT 1`,
+          )
+          .get(input.projectId, input.threadId) as
+          | { is_dynamic_group?: number; group_status?: string; mission_id?: string | null }
+          | undefined;
+        if (dynRow && dynRow.is_dynamic_group === 1 && dynRow.group_status !== "active") {
+          return {
             allowed: false,
-            heldReason: "multi_bot_disabled",
+            heldReason: "dynamic_group_concluded",
             shouldEscalate: false,
-          }
-        : projectRuntime.isPaused
-          ? {
-              allowed: false,
-              heldReason: "bot_paused",
-              shouldEscalate: false,
-              detail: {
-                pausedReason: projectRuntime.pausedReason,
-                scope: projectRuntime.source,
-              },
-            }
-          : this.orgGuardrailService.checkPreTurnGuardrails({
-              projectId: input.projectId,
-              memberId: input.memberId,
-              hopCount,
-              threadId: input.threadId ?? null,
-              isDirector,
-              now,
-            });
+            detail: {
+              threadId: input.threadId,
+              groupStatus: dynRow.group_status ?? "concluded",
+              missionId: dynRow.mission_id ?? null,
+            },
+          };
+        }
+        return this.orgGuardrailService.checkPreTurnGuardrails({
+          projectId: input.projectId,
+          memberId: input.memberId,
+          hopCount,
+          threadId: null,
+          isDirector,
+          now,
+        });
+      }
+      return this.orgGuardrailService.checkPreTurnGuardrails({
+        projectId: input.projectId,
+        memberId: input.memberId,
+        hopCount,
+        threadId: input.threadId ?? null,
+        isDirector,
+        now,
+      });
+    })();
 
     const turnId = newId("bturn");
     const status: BotTurn["status"] = check.allowed ? "queued" : "held";
@@ -1122,6 +1186,7 @@ export class BotTurnRunner {
       explicitMissionId: input.missionId,
       threadId: input.threadId,
       itemId: input.triggerItemId,
+      ticketId: input.triggerTicketId,
     });
 
     this.db.transaction(() => {
@@ -1131,10 +1196,10 @@ export class BotTurnRunner {
              id, project_id, member_id, trigger_kind, trigger_message_id, trigger_delivery_id,
              trigger_item_id, trigger_ticket_id, thread_id, on_behalf_of_member_id, on_behalf_of_user_id,
              idempotency_key, hop_count, status, outcome, held_reason,
-             provider_id, model_id, model_effort, driver_name, read_scope_tier, mission_id,
+             provider_id, model_id, model_effort, driver_name, read_scope_tier, model_tier, mission_id,
              input_snapshot_json, context_refs_json, actions_json, output_text,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', '', ?, ?)`,
         )
         .run(
           turnId,
@@ -1158,11 +1223,14 @@ export class BotTurnRunner {
           typeof modelPrefs.modelEffort === "string" ? modelPrefs.modelEffort : null,
           this.botDriver.driverName,
           readScope.tier,
+          input.desiredModelTier ?? null,
           resolvedMissionId,
           stringifyJson({
+            ...(input.extraSnapshot ?? {}),
             manualPrompt: input.manualPrompt ?? null,
             guardrailDetail: check.detail ?? null,
             missionId: resolvedMissionId,
+            ...(input.desiredModelTier ? { desiredModelTier: input.desiredModelTier } : {}),
           }),
           now,
           now,
@@ -1209,10 +1277,78 @@ export class BotTurnRunner {
           check.detail,
         );
       }
+      if (check.detail?.requiresDirectorClosure === true) {
+        const cappedThreadId =
+          (typeof check.detail.threadId === "string" ? check.detail.threadId : null) ??
+          input.threadId ??
+          null;
+        if (cappedThreadId) {
+          this.scheduleDirectorGroupClosureTurn(input.projectId, cappedThreadId, check.detail);
+        }
+      }
       return { turn, deduplicated: false, held: true };
     }
 
     return { turn, deduplicated: false, held: false };
+  }
+
+  private scheduleDirectorGroupClosureTurn(
+    projectId: string,
+    threadId: string,
+    detail?: Record<string, unknown>,
+  ): BotTurn | null {
+    const dynRow = this.db
+      .prepare(
+        `SELECT id, title, is_dynamic_group, group_status, mission_id
+         FROM org_threads
+         WHERE project_id = ? AND id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, threadId) as
+      | {
+          id: string;
+          title: string;
+          is_dynamic_group?: number;
+          group_status?: string;
+          mission_id?: string | null;
+        }
+      | undefined;
+    if (!dynRow || dynRow.is_dynamic_group !== 1 || dynRow.group_status !== "active") {
+      return null;
+    }
+    const director = this.memberTemplateService
+      .listProjectOrgMembers(projectId)
+      .find((m) => m.enabled && m.orgRole === "director" && isBotMemberKind(m.kind));
+    if (!director) return null;
+
+    const policy = this.residentSessionService.getEffectiveRuntimePolicy(projectId);
+    const maxMsgs =
+      typeof detail?.maxMessages === "number" ? detail.maxMessages : policy.maxGroupMessagesPerDynamicGroup;
+    try {
+      const scheduled = this.scheduleBotTurn({
+        projectId,
+        memberId: director.memberId,
+        triggerKind: "system",
+        threadId,
+        missionId: dynRow.mission_id ?? null,
+        idempotencyKey: `close-group:${threadId}`,
+        hopCount: 0,
+        desiredModelTier: policy.complexDecisionTier,
+        bypassDynamicGroupMessageCap: true,
+        manualPrompt: [
+          `## 动态协作群消息已达上限（${maxMsgs} 条），请执行终态拍板与归档`,
+          `- 群聊线程：${dynRow.title} (threadId=${threadId})`,
+          `- 请基于现有讨论形成最终结论（<= 300 字），并立即调用 \`org_conclude_group\`（\`threadId: "${threadId}"\`, \`archive: true\`）收口归档。`,
+        ].join("\n"),
+        extraSnapshot: {
+          requiresDirectorClosure: true,
+          cappedThreadId: threadId,
+        },
+      });
+      return scheduled.turn;
+    } catch {
+      return null;
+    }
   }
 
   private escalateGuardrailToHuman(
@@ -1325,10 +1461,15 @@ export class BotTurnRunner {
       const runningTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
       this.options.onTurnUpdated?.(runningTurn);
 
-      const savedSnapshot = parseJson<{ manualPrompt?: string | null }>(
-        initial.input_snapshot_json ?? "{}",
-        {},
-      );
+      const savedSnapshot = parseJson<{
+        manualPrompt?: string | null;
+        desiredModelTier?: RuntimeModelTier | null;
+        missionSummaryClosure?: {
+          missionId: string;
+          finalStatus: "completed" | "blocked";
+          targetThreadId: string | null;
+        } | null;
+      }>(initial.input_snapshot_json ?? "{}", {});
       const runtimePolicy = this.residentSessionService.getEffectiveRuntimePolicy(
         initial.project_id,
       );
@@ -1461,12 +1602,20 @@ export class BotTurnRunner {
           .get(initial.trigger_message_id) as { msg_type?: string } | undefined;
         triggerMsgType = mt?.msg_type ?? null;
       }
-      const modelTier = classifyBotTurnModelTier({
-        triggerKind: initial.trigger_kind,
-        triggerMsgType,
-        text: savedSnapshot.manualPrompt ?? String(coldAssembled.inputSnapshot.triggerSummary ?? ""),
-        policy: runtimePolicy,
-      });
+      const modelTier: RuntimeModelTier =
+        savedSnapshot.desiredModelTier ??
+        (initial.model_tier === "economy" ||
+        initial.model_tier === "standard" ||
+        initial.model_tier === "flagship"
+          ? initial.model_tier
+          : classifyBotTurnModelTier({
+              triggerKind: initial.trigger_kind,
+              triggerMsgType,
+              text:
+                savedSnapshot.manualPrompt ??
+                String(coldAssembled.inputSnapshot.triggerSummary ?? ""),
+              policy: runtimePolicy,
+            }));
 
       const liveProfile = this.memberProfileService.getBotProfile(initial.member_id);
       const livePrefs = (liveProfile?.turnModelPrefs ?? {}) as Record<string, unknown>;
@@ -1775,6 +1924,65 @@ export class BotTurnRunner {
       }
 
       const doneTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+      if (resolvedMissionId) {
+        this.missionService.refreshMissionUsageTotals(resolvedMissionId);
+      }
+      const closureMeta =
+        savedSnapshot.missionSummaryClosure ??
+        (resolvedMissionId && initial.idempotency_key === `mission-summary:${resolvedMissionId}`
+          ? {
+              missionId: resolvedMissionId,
+              finalStatus: "completed" as const,
+              targetThreadId: initial.thread_id ?? null,
+            }
+          : null);
+      if (closureMeta) {
+        let summaryMessageId: string | null = null;
+        const targetThreadId = closureMeta.targetThreadId ?? initial.thread_id ?? null;
+        if (targetThreadId) {
+          const authoredMsg = this.db
+            .prepare(
+              `SELECT id FROM org_messages
+               WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
+                 AND created_at >= ? AND msg_type <> 'system'
+               ORDER BY created_at DESC, rowid DESC
+               LIMIT 1`,
+            )
+            .get(initial.project_id, targetThreadId, initial.member_id, startedAt) as
+            | { id: string }
+            | undefined;
+          if (authoredMsg?.id) {
+            summaryMessageId = authoredMsg.id;
+          } else if (outputText && !isNoReply) {
+            try {
+              const posted = this.orgMessageBus.postMessage(
+                initial.project_id,
+                targetThreadId,
+                {
+                  msgType: "report",
+                  subject: `根任务收口汇报 · ${closureMeta.missionId}`.slice(0, 160),
+                  bodyMd: outputText.slice(0, 4000),
+                  payload: {
+                    missionId: closureMeta.missionId,
+                    botTurnId: turnId,
+                    skippedLlm: false,
+                  },
+                  idempotencyKey: `mission-summary-msg:${closureMeta.missionId}`,
+                },
+                { isSystem: true },
+              );
+              summaryMessageId = posted.message.id;
+            } catch {
+              // Non-fatal: still mark mission summary emitted below
+            }
+          }
+        }
+        this.missionService.markMissionSummaryEmitted(closureMeta.missionId, {
+          summaryMessageId,
+          finalStatus: closureMeta.finalStatus,
+          now: endedAt,
+        });
+      }
       this.options.onTurnUpdated?.(doneTurn);
       return doneTurn;
     } catch (err) {
@@ -1862,14 +2070,174 @@ export class BotTurnRunner {
     );
   }
 
+  private resolveMissionTargetThreadId(
+    projectId: string,
+    originThreadId: string | null,
+    supervisorMemberId: string,
+  ): string {
+    if (originThreadId) {
+      const tr = this.db
+        .prepare(
+          `SELECT id, archived_at, is_dynamic_group, group_status
+           FROM org_threads
+           WHERE project_id = ? AND id = ?
+           LIMIT 1`,
+        )
+        .get(projectId, originThreadId) as
+        | {
+            id: string;
+            archived_at: number | null;
+            is_dynamic_group?: number;
+            group_status?: string;
+          }
+        | undefined;
+      if (
+        tr &&
+        tr.archived_at === null &&
+        (tr.is_dynamic_group !== 1 || tr.group_status === "active")
+      ) {
+        return tr.id;
+      }
+    }
+    return this.orgMessageBus.ensureHomeThread(
+      projectId,
+      supervisorMemberId,
+      "项目总管对话",
+    ).id;
+  }
+
+  private tryHandleMissionClosure(missionId: string): {
+    handled: boolean;
+    missionOwnerMemberId?: string;
+    skippedLlm?: boolean;
+    summaryMessageId?: string | null;
+    turnId?: string | null;
+    reason?: string;
+  } {
+    const res = this.missionService.evaluateMissionClosure(missionId);
+    if (!res.ready) {
+      return { handled: false, reason: res.reason };
+    }
+    if (!res.projectId) {
+      if (res.skippedLlm) {
+        this.missionService.markMissionSummaryEmitted(missionId, {
+          finalStatus: "completed",
+        });
+      }
+      return {
+        handled: true,
+        missionOwnerMemberId: res.ownerMemberId,
+        skippedLlm: res.skippedLlm,
+        summaryMessageId: null,
+      };
+    }
+
+    const projectMembers = this.memberTemplateService.listProjectOrgMembers(res.projectId);
+    const ownerBot = projectMembers.find(
+      (m) => m.memberId === res.ownerMemberId && m.enabled && isBotMemberKind(m.kind),
+    );
+    const directorBot = projectMembers.find(
+      (m) => m.enabled && m.orgRole === "director" && isBotMemberKind(m.kind),
+    );
+    const supervisorBot = ownerBot ?? directorBot ?? null;
+    const targetMemberId = supervisorBot?.memberId ?? res.ownerMemberId;
+    const targetThreadId = this.resolveMissionTargetThreadId(
+      res.projectId,
+      res.originThreadId,
+      targetMemberId,
+    );
+
+    if (res.skippedLlm || !supervisorBot) {
+      let summaryMessageId: string | null = null;
+      const bodyMd = res.summaryMd ?? res.digestMd;
+      try {
+        const posted = this.orgMessageBus.postMessage(
+          res.projectId,
+          targetThreadId,
+          {
+            msgType: "report",
+            subject: `任务交付汇总 · ${res.mission.title}`.slice(0, 160),
+            bodyMd,
+            payload: {
+              missionId,
+              skippedLlm: res.skippedLlm,
+              hasAnomalies: res.hasAnomalies,
+            },
+            idempotencyKey: `mission-summary-msg:${missionId}`,
+          },
+          { isSystem: true },
+        );
+        summaryMessageId = posted.message.id;
+      } catch {
+        // Non-fatal: still mark mission summary emitted below
+      }
+      this.missionService.markMissionSummaryEmitted(missionId, {
+        summaryMessageId,
+        finalStatus: res.hasAnomalies ? "blocked" : "completed",
+      });
+      return {
+        handled: true,
+        missionOwnerMemberId: res.ownerMemberId,
+        skippedLlm: true,
+        summaryMessageId,
+      };
+    }
+
+    const scheduled = this.scheduleBotTurn({
+      projectId: res.projectId,
+      memberId: supervisorBot.memberId,
+      triggerKind: "digest",
+      threadId: targetThreadId,
+      missionId,
+      idempotencyKey: `mission-summary:${missionId}`,
+      hopCount: 0,
+      desiredModelTier: res.desiredTier ?? "standard",
+      manualPrompt: [
+        "请基于以下按引用汇总档案完成一次最终验收汇报（若需详情请按 ID 调用只读工具，严禁编造细节）：",
+        res.digestMd,
+      ].join("\n\n"),
+      extraSnapshot: {
+        missionSummaryClosure: {
+          missionId,
+          finalStatus: res.hasAnomalies ? "blocked" : "completed",
+          targetThreadId,
+        },
+      },
+    });
+    return {
+      handled: true,
+      missionOwnerMemberId: res.ownerMemberId,
+      skippedLlm: false,
+      turnId: scheduled.turn.id,
+    };
+  }
+
   /**
-   * Pass-through回流: wakes ONLY the ticket's owning bot member (not Director) on
-   * terminal / waiting_human transitions, and checks ticket failure circuit breaker.
+   * Called when a mission-linked Work Item transitions to `done | canceled | blocked`.
+   * Refreshes mission usage totals and attempts atomic Level-2 closure.
+   */
+  onWorkItemSettledForMission(workItemId: string): void {
+    const row = this.db
+      .prepare("SELECT id, status, mission_id FROM work_items WHERE id = ? LIMIT 1")
+      .get(workItemId) as { id: string; status: string; mission_id: string | null } | undefined;
+    if (!row || !row.mission_id) return;
+    if (row.status !== "done" && row.status !== "canceled" && row.status !== "blocked") {
+      return;
+    }
+    this.missionService.refreshMissionUsageTotals(row.mission_id);
+    this.tryHandleMissionClosure(row.mission_id);
+  }
+
+  /**
+   * Two-level closure bus entry point on ticket transitions:
+   * - Runs failure circuit breaker on linked Work Item
+   * - Wakes ticket's owning bot (including director) via batch quorum / immediate attention
+   * - Refreshes mission cost totals and triggers atomic Level-2 mission closure when ready
    */
   onTicketResultForBot(ticketId: string): void {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, status, owner_member_id, item_id, updated_at
+        `SELECT id, project_id, title, status, owner_member_id, item_id, mission_id, batch_id, updated_at
          FROM scheduling_tickets
          WHERE id = ?
          LIMIT 1`,
@@ -1882,20 +2250,28 @@ export class BotTurnRunner {
           status: string;
           owner_member_id: string | null;
           item_id: string | null;
+          mission_id: string | null;
+          batch_id: string | null;
           updated_at: number;
         }
       | undefined;
-    if (!row || !row.owner_member_id) return;
+    if (!row) return;
 
     const isWakeStatus =
       row.status === "merged" ||
+      row.status === "stopped" ||
       row.status === "failed" ||
       row.status === "blocked" ||
+      row.status === "merge_blocked" ||
       row.status === "waiting_human";
     if (!isWakeStatus) return;
 
     // Check failure circuit breaker on linked Work Item
-    if ((row.status === "failed" || row.status === "blocked") && row.item_id) {
+    if (
+      (row.status === "failed" || row.status === "blocked") &&
+      row.item_id &&
+      row.owner_member_id
+    ) {
       const cb = this.orgGuardrailService.checkTicketFailureCircuitBreaker(
         row.project_id,
         row.item_id,
@@ -1941,19 +2317,50 @@ export class BotTurnRunner {
       }
     }
 
+    if (row.mission_id) {
+      this.missionService.refreshMissionUsageTotals(row.mission_id);
+    }
+
+    const ownerEval = row.owner_member_id
+      ? this.missionService.evaluateTicketSettledForOwner(ticketId)
+      : ({ shouldWake: false, reason: "ticket_or_owner_missing" } as const);
+
+    const closure = row.mission_id
+      ? this.tryHandleMissionClosure(row.mission_id)
+      : ({ handled: false } as const);
+
+    // Avoid redundant Level-1 wake when Level-2 already closed/woke the same mission owner
+    if (
+      closure.handled &&
+      row.owner_member_id &&
+      row.owner_member_id === closure.missionOwnerMemberId
+    ) {
+      return;
+    }
+
+    if (!ownerEval.shouldWake || !row.owner_member_id) return;
+
     const ownerPm = this.memberTemplateService
       .listProjectOrgMembers(row.project_id)
       .find((m) => m.memberId === row.owner_member_id && m.enabled);
-    if (!ownerPm || !isBotMemberKind(ownerPm.kind) || ownerPm.orgRole === "director") return;
+    if (!ownerPm || !isBotMemberKind(ownerPm.kind)) return;
 
+    const isMultiTicketBatch =
+      ownerEval.mode === "batch_settled" && ownerEval.ticketIds.length > 1;
     this.scheduleBotTurn({
       projectId: row.project_id,
       memberId: row.owner_member_id,
       triggerKind: "ticket_result",
-      triggerTicketId: row.id,
-      triggerItemId: row.item_id,
-      idempotencyKey: `ticket-result:${row.id}:${row.status}:${row.updated_at}`,
+      triggerTicketId: isMultiTicketBatch ? null : row.id,
+      triggerItemId: isMultiTicketBatch ? null : row.item_id,
+      missionId: row.mission_id ?? null,
+      idempotencyKey: ownerEval.idempotencyKey,
       hopCount: 0,
+      manualPrompt: ownerEval.summaryMd,
+      extraSnapshot: {
+        closureMode: ownerEval.mode,
+        batchTicketIds: ownerEval.ticketIds,
+      },
     });
   }
 

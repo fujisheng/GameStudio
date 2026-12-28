@@ -201,6 +201,13 @@ export interface WorkItemServiceOptions {
   onWorkItemUpdated?: (item: WorkItem) => void;
   onWorkItemClosed?: (item: WorkItem) => void;
   onInboxUpdated?: (userId: string) => void;
+  onWorkItemSettled?: (event: {
+    projectId: string;
+    workItemId: string;
+    missionId: string | null;
+    status: string;
+    actorMemberId: string | null;
+  }) => void | Promise<void>;
   onAssigneeWakeRequested?: (event: {
     projectId: string;
     workItemId: string;
@@ -851,6 +858,26 @@ export class WorkItemService {
         403,
         "MISSION_PROJECT_MISMATCH",
       );
+    }
+  }
+
+  private maybeTriggerWorkItemSettled(item: WorkItem, actor: WorkItemActor = {}): void {
+    if (!this.options.onWorkItemSettled || !item.missionId) return;
+    if (item.status !== "done" && item.status !== "canceled" && item.status !== "blocked") {
+      return;
+    }
+    try {
+      Promise.resolve(
+        this.options.onWorkItemSettled({
+          projectId: item.projectId,
+          workItemId: item.id,
+          missionId: item.missionId,
+          status: item.status,
+          actorMemberId: actor.memberId ?? null,
+        }),
+      ).catch(() => {});
+    } catch {
+      // Non-fatal: work item transition already committed
     }
   }
 
@@ -1781,6 +1808,13 @@ export class WorkItemService {
     if (data.toStatus === "done" || data.toStatus === "canceled") {
       this.options.onWorkItemClosed?.(updated);
     }
+    if (
+      data.toStatus === "done" ||
+      data.toStatus === "canceled" ||
+      data.toStatus === "blocked"
+    ) {
+      this.maybeTriggerWorkItemSettled(updated, actor);
+    }
     return updated;
   }
 
@@ -2539,6 +2573,7 @@ export class WorkItemService {
       if (outcome.autoClosed) {
         const closed = this.emitUpdated(tRow.project_id, itemId);
         this.options.onWorkItemClosed?.(closed);
+        this.maybeTriggerWorkItemSettled(closed);
         continue;
       }
       this.emitUpdated(tRow.project_id, itemId);
