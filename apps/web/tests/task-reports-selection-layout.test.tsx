@@ -22,23 +22,26 @@ const mockReportProjectSubviewSignals = vi.fn();
 const mockReportCompletedJobsSnapshot = vi.fn();
 const mockMarkCompletedJobSeen = vi.fn();
 
+const mockStudioState = {
+  selectedTaskReportId: null,
+  setSelectedTaskReportId: mockSetSelectedTaskReportId,
+  openKnowledgeDoc: mockOpenKnowledgeDoc,
+  openExecutionDrawer: mockOpenExecutionDrawer,
+  openReportFileDiff: mockOpenReportFileDiff,
+  executionDrawerOpen: false,
+  selectedExecutionJobId: null,
+  selectedExecutionDiffFilePath: null,
+  openWorkerLiveSession: mockOpenWorkerLiveSession,
+  dispatchVersionByProject: {},
+  reportProjectSubviewSignals: mockReportProjectSubviewSignals,
+  reportCompletedJobsSnapshot: mockReportCompletedJobsSnapshot,
+  isCompletedJobUnread: () => false,
+  markCompletedJobSeen: mockMarkCompletedJobSeen,
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedTaskReportId: null,
-    setSelectedTaskReportId: mockSetSelectedTaskReportId,
-    openKnowledgeDoc: mockOpenKnowledgeDoc,
-    openExecutionDrawer: mockOpenExecutionDrawer,
-    openReportFileDiff: mockOpenReportFileDiff,
-    executionDrawerOpen: false,
-    selectedExecutionJobId: null,
-    selectedExecutionDiffFilePath: null,
-    openWorkerLiveSession: mockOpenWorkerLiveSession,
-    dispatchVersionByProject: {},
-    reportProjectSubviewSignals: mockReportProjectSubviewSignals,
-    reportCompletedJobsSnapshot: mockReportCompletedJobsSnapshot,
-    isCompletedJobUnread: () => false,
-    markCompletedJobSeen: mockMarkCompletedJobSeen,
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

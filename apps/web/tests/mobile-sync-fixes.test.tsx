@@ -5,14 +5,17 @@ import { DecisionCardReplyControls } from "../src/components/DecisionCardReplyCo
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { api } from "../src/lib/api";
 
+const mockStudioState = {
+  selectedKnowledgePath: null,
+  setSelectedKnowledgePath: vi.fn(),
+  setProjectKnowledgeCount: vi.fn(),
+  openExecutionDrawer: vi.fn(),
+  dispatchVersionByProject: {},
+};
+
 vi.mock("../src/lib/store", () => ({
-  useStudio: () => ({
-    selectedKnowledgePath: null,
-    setSelectedKnowledgePath: vi.fn(),
-    setProjectKnowledgeCount: vi.fn(),
-    openExecutionDrawer: vi.fn(),
-    dispatchVersionByProject: {},
-  }),
+  useStudio: () => mockStudioState,
+  useOptionalStudio: () => mockStudioState,
 }));
 
 describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input)", () => {
