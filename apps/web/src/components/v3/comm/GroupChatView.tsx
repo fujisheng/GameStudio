@@ -4,13 +4,11 @@ import {
   isBotMemberKind,
   type OrgMessage,
   type ProjectOrgMember,
+  type StructuredMention,
 } from "@gamestudio/protocol";
 import { api, dispatchAttachmentUrl } from "../../../lib/api";
 import {
-  applyMentionToText,
   archiveThread,
-  buildMentionSuggestions,
-  extractActiveMentionQuery,
   formatCommTime,
   notifyCommThreadsChanged,
   readCommDraft,
@@ -19,6 +17,12 @@ import {
   writeCommDraft,
   type OrgThreadV3,
 } from "../../../lib/api-v3/threads";
+import {
+  createOrgMentionAdapter,
+  extractMentionsFromOrgMessage,
+  reconcileStructuredMentions,
+} from "../../../lib/mentions/parser";
+import { useMentionAutocomplete } from "../../../lib/mentions/use-mention-autocomplete";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
   composeMessageTextWithLinks,
@@ -48,7 +52,6 @@ import {
   fromOrgMessages,
   useChatOutlineScrollSpy,
 } from "../../../lib/chat-outline";
-import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import {
@@ -90,32 +93,6 @@ const MSG_TYPE_OPTIONS: ReadonlyArray<{
   { value: "handoff", label: "移交", shortLabel: "移交", description: "转交负责岗位推进", icon: "zap" },
 ];
 
-const MENTION_TOKEN_RE =
-  /@(?:role:[a-zA-Z0-9_-]+|template:[a-zA-Z0-9_-]+|[a-zA-Z0-9_\u4e00-\u9fff][a-zA-Z0-9_.\-\u4e00-\u9fff]*)/gi;
-
-function extractMentionedMembers(
-  text: string,
-  members: ReadonlyArray<ProjectOrgMember>,
-): ProjectOrgMember[] {
-  const matches = text.match(MENTION_TOKEN_RE);
-  if (!matches || matches.length === 0) return [];
-  const seen = new Set<string>();
-  const resolved: ProjectOrgMember[] = [];
-  for (const raw of matches) {
-    const needle = raw.slice(1).toLowerCase();
-    const hit = members.find(
-      (m) =>
-        (m.slug && m.slug.toLowerCase() === needle) ||
-        m.displayName.toLowerCase() === needle,
-    );
-    if (hit && !seen.has(hit.memberId)) {
-      seen.add(hit.memberId);
-      resolved.push(hit);
-    }
-  }
-  return resolved;
-}
-
 /**
  * UI v3 活跃群聊视图（统一 UnifiedChatHeader / UnifiedMessageStream / UnifiedChatComposer）。
  */
@@ -145,7 +122,6 @@ export function GroupChatView({
   const [sendError, setSendError] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeMentionIdx, setActiveMentionIdx] = useState(0);
 
   const [infoOpen, setInfoOpen] = useState(false);
   const [editTitle, setEditTitle] = useState(thread.title);
@@ -234,15 +210,16 @@ export function GroupChatView({
     [members, studio?.members, studio?.currentMemberId, studio?.user],
   );
 
-  const mentionMatch = useMemo(() => extractActiveMentionQuery(draft), [draft]);
-  const mentionSuggestions = useMemo(
-    () => buildMentionSuggestions(draft, members),
-    [draft, members],
+  const mentionAdapter = useMemo(
+    () => createOrgMentionAdapter({ members, includeAll: true, includeRoles: true }),
+    [members],
   );
-
-  useEffect(() => {
-    setActiveMentionIdx(0);
-  }, [mentionMatch]);
+  const mentionAutocomplete = useMentionAutocomplete({
+    value: draft,
+    onChange: updateDraft,
+    textareaRef,
+    adapter: mentionAdapter,
+  });
 
   const mentionOnly = thread.settings?.mentionOnly !== false;
 
@@ -260,6 +237,29 @@ export function GroupChatView({
       });
     },
     [projectId, rightDock],
+  );
+
+  const handleMentionClick = useCallback(
+    (mention: StructuredMention) => {
+      if (mention.kind === "member") {
+        openMemberProfile(mention.id, mention.displayLabel);
+      } else if (mention.kind === "task") {
+        rightDock?.openRightDockPane({
+          kind: "work_item",
+          payload: { projectId, itemId: mention.id },
+        });
+      } else if (mention.kind === "doc") {
+        rightDock?.openRightDockPane({
+          kind: "knowledge_doc",
+          payload: {
+            projectId,
+            path: mention.id,
+            title: mention.displayLabel || mention.id.split("/").pop() || mention.id,
+          },
+        });
+      }
+    },
+    [openMemberProfile, projectId, rightDock],
   );
 
   const { rootMessages, repliesByRootId } = useMemo(() => {
@@ -314,6 +314,10 @@ export function GroupChatView({
       .map((att) => `![${att.name}](${dispatchAttachmentUrl(projectId, att.id)})`);
     const bodyMd = [textWithLinks, ...imageLines].filter(Boolean).join("\n\n");
     if (!bodyMd.trim()) return;
+    const reconciledMentions = reconcileStructuredMentions(
+      bodyMd,
+      mentionAutocomplete.mentions,
+    );
 
     setSending(true);
     setSendError(null);
@@ -322,8 +326,12 @@ export function GroupChatView({
         msgType,
         subject: "",
         bodyMd,
+        ...(reconciledMentions.length > 0
+          ? { payload: { mentions: reconciledMentions } }
+          : {}),
       });
       updateDraft("");
+      mentionAutocomplete.resetMentions();
       setPendingLinks([]);
       clearPendingAttachments();
       notifyCommThreadsChanged(projectId);
@@ -597,7 +605,7 @@ export function GroupChatView({
             const isBot = isBotMemberKind(author.kind);
             const replies = repliesByRootId[msg.id] ?? [];
             const lastReply = replies[replies.length - 1] ?? null;
-            const mentionedMembers = extractMentionedMembers(msg.bodyMd, members);
+            const msgMentions = extractMentionsFromOrgMessage(msg);
             const botTurnId =
               typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
                 ? String((msg.payload as Record<string, unknown>).botTurnId)
@@ -634,10 +642,17 @@ export function GroupChatView({
                       }
                     />
                     <div className={UNIFIED_USER_BUBBLE_CLASS}>
-                      <ChatAutolinkText text={msg.bodyMd} />
+                      <ChatAutolinkText
+                        text={msg.bodyMd}
+                        mentions={msgMentions}
+                        members={members}
+                        onMentionClick={handleMentionClick}
+                      />
                       <OrgMessageCard
                         projectId={projectId}
                         message={msg}
+                        members={members}
+                        onMentionClick={handleMentionClick}
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
@@ -749,30 +764,18 @@ export function GroupChatView({
                     <MarkdownContent
                       content={msg.bodyMd}
                       context={{ surface: "chat", projectId }}
+                      mentions={msgMentions}
+                      mentionMembers={members}
+                      onMentionClick={handleMentionClick}
+                      highlightMentions
                     />
                   </div>
-
-                  {mentionedMembers.length > 0 ? (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      {mentionedMembers
-                        .filter((m) => !msg.bodyMd.includes(`@${m.displayName}`))
-                        .map((m) => (
-                          <button
-                            key={m.memberId}
-                            type="button"
-                            data-testid={`group-mention-link-${m.memberId}`}
-                            onClick={() => openMemberProfile(m.memberId, m.displayName)}
-                            className="gs-comm-mention text-[12px] leading-[16px] hover:underline"
-                          >
-                            @{m.displayName}
-                          </button>
-                        ))}
-                    </div>
-                  ) : null}
 
                   <OrgMessageCard
                     projectId={projectId}
                     message={msg}
+                    members={members}
+                    onMentionClick={handleMentionClick}
                     onActionDone={() => void loadMessages()}
                   />
 
@@ -819,34 +822,6 @@ export function GroupChatView({
         onDragOver={handleComposerDragOver}
         onDragLeave={handleComposerDragLeave}
         onDrop={handleComposerDrop}
-        onKeyDown={(e) => {
-          if (mentionSuggestions.length > 0 && mentionMatch !== null) {
-            if (e.key === "ArrowDown") {
-              e.preventDefault();
-              setActiveMentionIdx((i) => (i + 1) % mentionSuggestions.length);
-              return;
-            }
-            if (e.key === "ArrowUp") {
-              e.preventDefault();
-              setActiveMentionIdx(
-                (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
-              );
-              return;
-            }
-            if (e.key === "Tab") {
-              e.preventDefault();
-              const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
-              if (picked) updateDraft(applyMentionToText(draft, picked.insert));
-              return;
-            }
-            if (e.key === "Enter" && !e.shiftKey && !draft.endsWith(" ")) {
-              e.preventDefault();
-              const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
-              if (picked) updateDraft(applyMentionToText(draft, picked.insert));
-              return;
-            }
-          }
-        }}
         inputNode={
           <input
             ref={imageInputRef}
@@ -911,49 +886,11 @@ export function GroupChatView({
           },
           mention: {
             label: "提及成员",
+            shortcutHint: "@",
             menuItemTestId: "group-quick-mention-btn",
-            onTrigger: () => {
-              updateDraft(`${draft}${draft && !draft.endsWith(" ") ? " " : ""}@`);
-              textareaRef.current?.focus();
-            },
-            popoverNode: (
-              <ComposerPopoverAnchor
-                open={mentionSuggestions.length > 0 && mentionMatch !== null}
-                anchorRef={textareaRef}
-                onClose={() => undefined}
-                align="stretch"
-                role="listbox"
-                ariaLabel="@ 提及建议"
-                testId="org-mention-autocomplete"
-                maxHeight={196}
-              >
-                {mentionSuggestions.map((s, idx) => (
-                  <button
-                    key={s.key}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === activeMentionIdx}
-                    data-testid={`mention-opt-${s.key}`}
-                    onClick={() => {
-                      updateDraft(applyMentionToText(draft, s.insert));
-                      textareaRef.current?.focus();
-                    }}
-                    className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] ${
-                      idx === activeMentionIdx
-                        ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
-                        : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                    }`}
-                  >
-                    <span className="font-mono font-medium text-[var(--brand,var(--gs-accent-text))]">
-                      {s.label}
-                    </span>
-                    <span className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      {s.meta}
-                    </span>
-                  </button>
-                ))}
-              </ComposerPopoverAnchor>
-            ),
+            onTrigger: mentionAutocomplete.insertTriggerAtCursor,
+            controller: mentionAutocomplete,
+            popoverTestId: "org-mention-autocomplete",
           },
           modeOption: {
             kind: "radio_submenu",

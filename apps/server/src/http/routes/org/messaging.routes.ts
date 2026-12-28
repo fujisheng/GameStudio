@@ -3,10 +3,10 @@ import { z } from "zod";
 import {
   CreateOrgThreadInputSchema,
   ListOrgThreadsQuerySchema,
-  PostOrgMessageInputSchema,
   UpdateOrgDeliveryInputSchema,
   UpdateOrgThreadInputSchema,
 } from "@gamestudio/protocol";
+import { PostOrgMessageWithMentionsInputSchema } from "../../../org/org-message-bus.js";
 import {
   assertProjectVisible,
   assertUserPermission,
@@ -152,11 +152,31 @@ export function registerOrgMessagingRoutes(
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const q = (req.query ?? {}) as { messageId?: string; limit?: string };
       const actor = actorFromRequest(ctx, req);
-      return ctx.orgMessageBus.listThreadMessages(projectId, threadId, {
-        ...actor,
-        user: req.authUser!,
-      });
+      const msgId = typeof q.messageId === "string" ? q.messageId.trim() : "";
+      if (msgId) {
+        const detail = ctx.orgMessageBus.getThreadMessage(projectId, threadId, msgId, {
+          ...actor,
+          user: req.authUser!,
+        });
+        return {
+          thread: detail.thread,
+          message: detail.message,
+          messages: [detail.message],
+        };
+      }
+      const rawLimit = q.limit ? Number(q.limit) : undefined;
+      const limit = rawLimit && Number.isFinite(rawLimit) ? rawLimit : undefined;
+      return ctx.orgMessageBus.listThreadMessages(
+        projectId,
+        threadId,
+        {
+          ...actor,
+          user: req.authUser!,
+        },
+        limit,
+      );
     },
   );
 
@@ -167,7 +187,7 @@ export function registerOrgMessagingRoutes(
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
-      const body = validateInput(PostOrgMessageInputSchema, req.body);
+      const body = validateInput(PostOrgMessageWithMentionsInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const res = ctx.orgMessageBus.postMessage(projectId, threadId, body, {
         ...actor,

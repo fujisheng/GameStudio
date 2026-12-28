@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { StructuredMention } from "@gamestudio/protocol";
 import {
   api,
   type ReportAnnotation,
@@ -15,6 +16,9 @@ import {
   type ReportAnnotationStatus,
   type ReportAnnotationTargetKind,
 } from "../lib/api";
+import { createOrgMentionAdapter } from "../lib/mentions/parser";
+import type { MentionMemberLike } from "../lib/mentions/types";
+import { useMentionAutocomplete } from "../lib/mentions/use-mention-autocomplete";
 import {
   ANNOTATION_KIND_META,
   ANNOTATION_KIND_ORDER,
@@ -23,9 +27,13 @@ import {
   SPLIT_STRATEGY_OPTIONS,
   TICKET_STATUS_SHORT_LABEL,
 } from "../lib/report-annotations-ui";
+import { useOptionalRightDockActions } from "../lib/right-dock/context";
+import { useOptionalStudio } from "../lib/store";
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { MentionPopover } from "./chat/MentionPopover";
 import { StudioIcon } from "./icons";
+import { ChatAutolinkText } from "./right-dock/ChatAutolinkText";
 import { IconActionButton } from "./ui/IconActionButton";
 import { Menu, type MenuItem } from "./ui/Menu";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -38,6 +46,7 @@ export interface ReportAnnotationsPanelProps {
   targetKey: string;
   targetTitle: string;
   sourceTaskId?: string | null;
+  members?: ReadonlyArray<MentionMemberLike>;
   layout?: "sidebar" | "inline" | "compact";
   placement?: "left" | "right" | "compact";
   controller?: TargetReportAnnotationsController;
@@ -76,6 +85,7 @@ export function ReportAnnotationsPanel({
   targetKey,
   targetTitle,
   sourceTaskId,
+  members: membersProp,
   layout = "sidebar",
   placement,
   controller,
@@ -95,6 +105,8 @@ export function ReportAnnotationsPanel({
     placement ?? (layout === "compact" ? "compact" : "right");
   const isDrawerPlacement =
     effectivePlacement === "left" || effectivePlacement === "right";
+  const studio = useOptionalStudio();
+  const rightDock = useOptionalRightDockActions();
 
   // 独立状态模式（兼容 InspectorTaskReportBody 等未传入共享 controller 的宿主）
   const [localAnnotations, setLocalAnnotations] = useState<ReportAnnotation[]>(
@@ -124,6 +136,88 @@ export function ReportAnnotationsPanel({
   const [savingEdit, setSavingEdit] = useState(false);
   const [cardMenuId, setCardMenuId] = useState<string | null>(null);
   const cardMenuBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [loadedOrgMembers, setLoadedOrgMembers] = useState<MentionMemberLike[]>([]);
+
+  const needsMembers =
+    !membersProp &&
+    Boolean(projectId) &&
+    (editingId !== null || annotations.some((a) => a.commentMd.includes("@")));
+
+  useEffect(() => {
+    if (!needsMembers || typeof api.listProjectOrgMembers !== "function") {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listProjectOrgMembers(projectId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.members)) {
+          setLoadedOrgMembers(res.members);
+        }
+      })
+      .catch(() => {
+        // Fallback to studio.members silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsMembers, projectId]);
+
+  const resolvedMembers = useMemo<ReadonlyArray<MentionMemberLike>>(() => {
+    if (membersProp) return membersProp;
+    if (loadedOrgMembers.length > 0) return loadedOrgMembers;
+    return studio?.members ?? [];
+  }, [loadedOrgMembers, membersProp, studio?.members]);
+
+  const mentionAdapter = useMemo(
+    () =>
+      createOrgMentionAdapter({
+        members: resolvedMembers,
+        includeAll: true,
+        includeRoles: true,
+      }),
+    [resolvedMembers],
+  );
+
+  const editMention = useMentionAutocomplete({
+    value: editingText,
+    onChange: setEditingText,
+    textareaRef: editTextareaRef,
+    adapter: mentionAdapter,
+    enabled: editingId !== null,
+  });
+
+  const handleMentionClick = useCallback(
+    (mention: StructuredMention) => {
+      if (mention.kind === "member") {
+        rightDock?.openRightDockPane({
+          kind: "member_profile",
+          title: mention.displayLabel ? `${mention.displayLabel} · 档案与设置` : "成员资料",
+          payload: {
+            projectId,
+            memberId: mention.id,
+            initialTab: "profile",
+          },
+        });
+      } else if (mention.kind === "task") {
+        rightDock?.openRightDockPane({
+          kind: "work_item",
+          payload: { projectId, itemId: mention.id },
+        });
+      } else if (mention.kind === "doc") {
+        rightDock?.openRightDockPane({
+          kind: "knowledge_doc",
+          payload: {
+            projectId,
+            path: mention.id,
+            title: mention.displayLabel || mention.id.split("/").pop() || mention.id,
+          },
+        });
+      }
+    },
+    [projectId, rightDock],
+  );
 
   // 批注勾选与总控转任务状态
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -537,10 +631,25 @@ export function ReportAnnotationsPanel({
                       }))}
                     />
                     <textarea
+                      ref={editTextareaRef}
                       rows={2}
                       value={editingText}
-                      onChange={(e) => setEditingText(e.target.value)}
+                      onChange={(e) => {
+                        setEditingText(e.target.value);
+                        editMention.syncFromTextarea(e.currentTarget);
+                      }}
+                      onSelect={(e) => editMention.syncFromTextarea(e.currentTarget)}
+                      onClick={(e) => editMention.syncFromTextarea(e.currentTarget)}
+                      onKeyUp={(e) => editMention.syncFromTextarea(e.currentTarget)}
+                      onKeyDown={(e) => {
+                        editMention.handleKeyDown(e);
+                      }}
                       className="gs-input w-full rounded-lg border px-2 py-1.5 text-xs"
+                    />
+                    <MentionPopover
+                      controller={editMention}
+                      anchorRef={editTextareaRef}
+                      testId="annotation-mention-autocomplete"
                     />
                     <div className="flex items-center justify-end gap-1.5">
                       <button
@@ -562,7 +671,11 @@ export function ReportAnnotationsPanel({
                   </div>
                 ) : (
                   <p className="text-xs text-[var(--gs-text)] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                    {ann.commentMd}
+                    <ChatAutolinkText
+                      text={ann.commentMd}
+                      members={resolvedMembers}
+                      onMentionClick={handleMentionClick}
+                    />
                   </p>
                 )}
 

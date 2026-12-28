@@ -7,6 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { useAutoResizeTextarea, COMPOSER_TEXTAREA_MIN_HEIGHT_PX } from "../../lib/composer-controls";
+import type { MentionAutocompleteController } from "../../lib/mentions/use-mention-autocomplete";
 import { formatModKey } from "../../lib/platform-shortcuts";
 import "../../styles/v3/comm.css";
 import {
@@ -22,6 +23,7 @@ import {
   type ComposerPlusCommandsSpec,
   type ComposerPlusMentionSpec,
 } from "./ComposerPlusMenu";
+import { MentionPopover } from "./MentionPopover";
 
 export type {
   ComposerModeOptionSpec,
@@ -52,6 +54,8 @@ export interface UnifiedChatComposerSlots {
     menuTestId?: string;
   };
   mention?: ComposerPlusMentionSpec & {
+    controller?: MentionAutocompleteController;
+    popoverTestId?: string;
     popoverNode?: ReactNode;
     /** 禁止独立外露 @ 触发器，统一收口进 [+] 菜单 */
     renderTrigger?: never;
@@ -86,6 +90,7 @@ export interface UnifiedChatComposerProps {
   onSend: () => void;
   onStop?: () => void;
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  onSelectionChange?: (selectionStart: number, selectionEnd: number) => void;
   onPaste?: ClipboardEventHandler<HTMLTextAreaElement>;
   onDragOver?: DragEventHandler<HTMLDivElement>;
   onDragLeave?: DragEventHandler<HTMLDivElement>;
@@ -122,6 +127,7 @@ export function UnifiedChatComposer({
   onSend,
   onStop,
   onKeyDown,
+  onSelectionChange,
   onPaste,
   onDragOver,
   onDragLeave,
@@ -163,6 +169,9 @@ export function UnifiedChatComposer({
   });
 
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slots?.mention?.controller?.handleKeyDown(event)) {
+      return;
+    }
     onKeyDown?.(event);
     if (event.defaultPrevented) {
       return;
@@ -278,7 +287,14 @@ export function UnifiedChatComposer({
       {inputNode}
       {attachments?.pendingNode}
       {slots?.commands?.popoverNode}
-      {slots?.mention?.popoverNode}
+      {slots?.mention?.popoverNode ??
+        (slots?.mention?.controller ? (
+          <MentionPopover
+            controller={slots.mention.controller}
+            anchorRef={activeTextareaRef}
+            testId={slots.mention.popoverTestId ?? `${testIdPrefix}-mention-autocomplete`}
+          />
+        ) : null)}
 
       <textarea
         ref={activeTextareaRef}
@@ -287,7 +303,35 @@ export function UnifiedChatComposer({
         aria-label={ariaLabel ?? placeholder}
         value={value}
         disabled={action.disabled}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          slots?.mention?.controller?.syncFromTextarea(e.currentTarget);
+          onSelectionChange?.(
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
+          );
+        }}
+        onSelect={(e) => {
+          slots?.mention?.controller?.syncFromTextarea(e.currentTarget);
+          onSelectionChange?.(
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
+          );
+        }}
+        onClick={(e) => {
+          slots?.mention?.controller?.syncFromTextarea(e.currentTarget);
+          onSelectionChange?.(
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
+          );
+        }}
+        onKeyUp={(e) => {
+          slots?.mention?.controller?.syncFromTextarea(e.currentTarget);
+          onSelectionChange?.(
+            e.currentTarget.selectionStart ?? e.currentTarget.value.length,
+            e.currentTarget.selectionEnd ?? e.currentTarget.value.length,
+          );
+        }}
         onPaste={onPaste}
         onCompositionStart={() => {
           isComposingRef.current = true;

@@ -94,6 +94,7 @@ export interface ComposerPlusAttachmentsSpec {
 
 export interface ComposerPlusMentionSpec {
   label: string;
+  shortcutHint?: string;
   hasSelection?: boolean;
   selectedCount?: number;
   onTrigger: () => void;
@@ -406,6 +407,10 @@ export function ComposerPlusMenu({
                   <span className="font-mono tabular-nums">{selectedCount}</span>
                 ) : null}
                 <StudioIcon name="chevron-right" size="xs" />
+              </span>
+            ) : mention.shortcutHint ? (
+              <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground)]">
+                {mention.shortcutHint}
               </span>
             ) : null}
           </button>

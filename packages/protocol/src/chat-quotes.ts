@@ -10,6 +10,8 @@ export const ChatQuoteSourceSessionSchema = z.enum([
   "worker_session",
   "task_report",
   "wiki_doc",
+  "org_thread",
+  "work_item",
 ]);
 export type ChatQuoteSourceSession = z.infer<typeof ChatQuoteSourceSessionSchema>;
 

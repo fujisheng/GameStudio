@@ -1,4 +1,6 @@
 import {
+  Children,
+  Fragment,
   createContext,
   isValidElement,
   memo,
@@ -11,8 +13,11 @@ import {
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
+import type { StructuredMention } from "@gamestudio/protocol";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { segmentTextWithMentions } from "../lib/mentions/parser";
+import type { MentionMemberLike } from "../lib/mentions/types";
 import {
   defaultMarkdownPluginRegistry,
   isSafeUrl,
@@ -28,6 +33,7 @@ import {
   isExternalLinkBypassEvent,
   useOptionalRightDockActions,
 } from "../lib/right-dock";
+import { InlineMentionToken } from "./chat/MentionPopover";
 import { StudioIcon } from "./icons";
 import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { MediaGalleryScope } from "./media";
@@ -37,12 +43,20 @@ export interface MarkdownContentProps {
   className?: string;
   context?: Partial<MarkdownRenderContext>;
   registry?: MarkdownPluginRegistry;
+  mentions?: ReadonlyArray<StructuredMention>;
+  mentionMembers?: ReadonlyArray<MentionMemberLike>;
+  onMentionClick?: (mention: StructuredMention) => void;
+  highlightMentions?: boolean;
 }
 
 interface MarkdownInternalContextValue {
   registry: MarkdownPluginRegistry;
   context: MarkdownRenderContext;
   pluginSnapshot: readonly MarkdownPluginSnapshot[];
+  enableMentions: boolean;
+  mentions?: ReadonlyArray<StructuredMention>;
+  mentionMembers?: ReadonlyArray<MentionMemberLike>;
+  onMentionClick?: (mention: StructuredMention) => void;
 }
 
 const DEFAULT_RENDER_CONTEXT: MarkdownRenderContext = {
@@ -56,7 +70,44 @@ const MarkdownInternalContext = createContext<MarkdownInternalContextValue>({
   registry: defaultMarkdownPluginRegistry,
   context: DEFAULT_RENDER_CONTEXT,
   pluginSnapshot: [],
+  enableMentions: false,
 });
+
+function renderMarkdownChildrenWithMentions(
+  children: ReactNode,
+  ctx: MarkdownInternalContextValue,
+): ReactNode {
+  if (!ctx.enableMentions) return children;
+  return Children.map(children, (child, idx) => {
+    if (typeof child !== "string" || !child.includes("@")) {
+      return child;
+    }
+    const segs = segmentTextWithMentions(child, {
+      mentions: ctx.mentions,
+      members: ctx.mentionMembers,
+      skipCodeScan: true,
+    });
+    if (segs.length === 1 && segs[0]!.type === "text") {
+      return child;
+    }
+    return (
+      <Fragment key={`m-frag-${idx}`}>
+        {segs.map((seg, sIdx) =>
+          seg.type === "mention" ? (
+            <InlineMentionToken
+              key={`m-tok-${idx}-${sIdx}-${seg.start}`}
+              mention={seg.mention}
+              text={seg.text}
+              onClick={ctx.onMentionClick}
+            />
+          ) : (
+            <Fragment key={`m-txt-${idx}-${sIdx}`}>{seg.text}</Fragment>
+          ),
+        )}
+      </Fragment>
+    );
+  });
+}
 
 const CODE_LANG_DISPLAY_MAP: Readonly<Record<string, string>> = {
   csharp: "C#",
@@ -306,7 +357,9 @@ function MarkdownParagraph({
   node,
   children,
 }: ComponentPropsWithoutRef<"p"> & { node?: unknown }) {
-  const { registry, context } = useContext(MarkdownInternalContext);
+  const internalCtx = useContext(MarkdownInternalContext);
+  const { registry, context } = internalCtx;
+  const renderedChildren = renderMarkdownChildrenWithMentions(children, internalCtx);
   if (
     paragraphContainsBlockPlugin(
       node as unknown as HastElementLike,
@@ -316,13 +369,13 @@ function MarkdownParagraph({
   ) {
     return (
       <div className="my-2.5 text-[var(--gs-text)]">
-        {children}
+        {renderedChildren}
       </div>
     );
   }
   return (
     <p className="my-2 whitespace-pre-wrap text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
-      {children}
+      {renderedChildren}
     </p>
   );
 }
@@ -330,7 +383,8 @@ function MarkdownParagraph({
 function MarkdownBlockquote({
   children,
 }: ComponentPropsWithoutRef<"blockquote">) {
-  const { registry, context } = useContext(MarkdownInternalContext);
+  const internalCtx = useContext(MarkdownInternalContext);
+  const { registry, context } = internalCtx;
   const rawText = extractReactPlainText(children);
   const matched = registry.resolveBlockquote(rawText, context);
   if (matched) {
@@ -349,9 +403,59 @@ function MarkdownBlockquote({
   }
   return (
     <blockquote className="my-3.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-4 py-2.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-      {children}
+      {renderMarkdownChildrenWithMentions(children, internalCtx)}
     </blockquote>
   );
+}
+
+function MarkdownListItem({ className, children }: ComponentPropsWithoutRef<"li">) {
+  const internalCtx = useContext(MarkdownInternalContext);
+  return (
+    <li
+      className={
+        className?.includes("task-list-item")
+          ? "list-none flex items-start gap-2"
+          : undefined
+      }
+    >
+      {renderMarkdownChildrenWithMentions(children, internalCtx)}
+    </li>
+  );
+}
+
+function MarkdownTableCell({ children, style }: ComponentPropsWithoutRef<"td">) {
+  const internalCtx = useContext(MarkdownInternalContext);
+  const rawCell = extractReactPlainText(children).trim();
+  const content =
+    rawCell === "PASS" ? (
+      <span
+        data-status-token="pass"
+        className="font-medium text-[var(--success,var(--gs-success))]"
+      >
+        通过
+      </span>
+    ) : (
+      renderMarkdownChildrenWithMentions(children, internalCtx)
+    );
+  return (
+    <td
+      style={style}
+      data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
+      className="border-b border-[var(--border,var(--gs-hairline))] px-3 py-2 text-[var(--foreground,var(--gs-text))] align-top"
+    >
+      {content}
+    </td>
+  );
+}
+
+function MarkdownStrong({ children }: ComponentPropsWithoutRef<"strong">) {
+  const internalCtx = useContext(MarkdownInternalContext);
+  return <strong>{renderMarkdownChildrenWithMentions(children, internalCtx)}</strong>;
+}
+
+function MarkdownEm({ children }: ComponentPropsWithoutRef<"em">) {
+  const internalCtx = useContext(MarkdownInternalContext);
+  return <em>{renderMarkdownChildrenWithMentions(children, internalCtx)}</em>;
 }
 
 function MarkdownImg({
@@ -666,17 +770,9 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
       {children}
     </ol>
   ),
-  li: ({ className, children }) => (
-    <li
-      className={
-        className?.includes("task-list-item")
-          ? "list-none flex items-start gap-2"
-          : undefined
-      }
-    >
-      {children}
-    </li>
-  ),
+  li: MarkdownListItem,
+  strong: MarkdownStrong,
+  em: MarkdownEm,
   input: ({ type, checked }) =>
     type === "checkbox" ? (
       <input
@@ -714,29 +810,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
       {children}
     </th>
   ),
-  td: ({ children, style }) => {
-    const rawCell = extractReactPlainText(children).trim();
-    const content =
-      rawCell === "PASS" ? (
-        <span
-          data-status-token="pass"
-          className="font-medium text-[var(--success,var(--gs-success))]"
-        >
-          通过
-        </span>
-      ) : (
-        children
-      );
-    return (
-      <td
-        style={style}
-        data-align={typeof style?.textAlign === "string" ? style.textAlign : undefined}
-        className="border-b border-[var(--border,var(--gs-hairline))] px-3 py-2 text-[var(--foreground,var(--gs-text))] align-top"
-      >
-        {content}
-      </td>
-    );
-  },
+  td: MarkdownTableCell,
   img: MarkdownImg,
   a: MarkdownAnchor,
   code: MarkdownCode,
@@ -767,6 +841,10 @@ function areMarkdownPropsEqual(
     prev.content === next.content &&
     (prev.className ?? "") === (next.className ?? "") &&
     prev.registry === next.registry &&
+    prev.mentions === next.mentions &&
+    prev.mentionMembers === next.mentionMembers &&
+    prev.onMentionClick === next.onMentionClick &&
+    prev.highlightMentions === next.highlightMentions &&
     (prev.context?.surface ?? "generic") === (next.context?.surface ?? "generic") &&
     (prev.context?.projectId ?? null) === (next.context?.projectId ?? null) &&
     (prev.context?.docPath ?? null) === (next.context?.docPath ?? null) &&
@@ -792,6 +870,10 @@ export const MarkdownContent = memo(function MarkdownContent({
   className = "",
   context,
   registry = defaultMarkdownPluginRegistry,
+  mentions,
+  mentionMembers,
+  onMentionClick,
+  highlightMentions,
 }: MarkdownContentProps) {
   const pluginSnapshot = useMarkdownPlugins(registry);
   const onOpenKnowledgeDocRef = useRef(context?.onOpenKnowledgeDoc);
@@ -825,13 +907,32 @@ export const MarkdownContent = memo(function MarkdownContent({
     [content, registry, effectiveContext, pluginSnapshot],
   );
 
+  const enableMentions =
+    highlightMentions === true ||
+    (highlightMentions !== false &&
+      (effectiveContext.surface === "chat" ||
+        Boolean(mentions && mentions.length > 0) ||
+        Boolean(onMentionClick)));
+
   const internalContextValue = useMemo<MarkdownInternalContextValue>(
     () => ({
       registry,
       context: effectiveContext,
       pluginSnapshot,
+      enableMentions,
+      mentions,
+      mentionMembers,
+      onMentionClick,
     }),
-    [registry, effectiveContext, pluginSnapshot],
+    [
+      registry,
+      effectiveContext,
+      pluginSnapshot,
+      enableMentions,
+      mentions,
+      mentionMembers,
+      onMentionClick,
+    ],
   );
 
   const surfaceClass =
