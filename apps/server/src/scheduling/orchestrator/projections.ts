@@ -235,6 +235,7 @@ import type {
   OrgLifecycleHooks,
   OrgMessageAuthor,
 } from "../../org/org-hooks.js";
+import { upsertStructuredCardMessageInDb } from "../../org/org-message-bus.js";
 import { WorkerActivityTracker } from "../worker-activity-tracker.js";
 import { WorkerSlots } from "../worker-slots.js";
 import { WorkerStreamStore } from "../worker-stream-store.js";
@@ -267,6 +268,89 @@ import type {
   WorkerLiveLogEntry,
 } from "./types.js";
 
+
+function mirrorProgressCapsuleToOrgThread(
+  host: OrchestratorHost,
+  projectId: string,
+  tickets: SchedulingTicket[],
+  opts?: { capsuleId?: string | null; sourceDispatchMessageId?: string | null },
+): void {
+  if (tickets.length === 0) return;
+  const primaryMissionId = tickets.find((t) => t.missionId)?.missionId ?? null;
+  const primaryOwnerMemberId = tickets.find((t) => t.ownerMemberId)?.ownerMemberId ?? null;
+  if (!primaryMissionId && !primaryOwnerMemberId) return;
+  try {
+    const jobs = tickets.map((t) => {
+      const asgs = host.engine.listAssignments(t.id);
+      const latestAsg = asgs[asgs.length - 1];
+      const recovery = host.state.recoveryTracker.get(t.id);
+      return {
+        id: t.id,
+        taskTitle: t.title,
+        roleLabel: t.roleLabel,
+        status: mapTicketStatusToJobStatus(t.status),
+        ticketStatus: t.status,
+        attemptNo: asgs.length || 1,
+        agentId: t.providerId,
+        modelId: t.modelId,
+        effectiveModelLabel: t.modelId || "默认模型",
+        worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
+        dependsOnJobIds: t.dependsOn,
+        dependencySpec: t.dependencySpec ?? null,
+        dependencyBlocked: t.dependencyBlocked ?? null,
+        dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
+        intentLane: t.intentLane ?? null,
+        sprintContract: t.sprintContract ?? null,
+        lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
+        recoveryState: recovery?.state ?? null,
+        nextRetryAt: recovery?.nextRetryAt ?? null,
+      };
+    });
+    const doneCount = tickets.filter((t) => t.status === "merged").length;
+    const totalCount = tickets.length;
+    const hasAttention = tickets.some((t) =>
+      ["failed", "blocked", "merge_blocked", "waiting_human"].includes(t.status),
+    );
+    const cardStatus =
+      doneCount === totalCount && totalCount > 0
+        ? "completed"
+        : hasAttention
+          ? "blocked"
+          : "active";
+    const batchId = tickets.find((t) => t.batchId)?.batchId ?? null;
+    const capsuleId = opts?.capsuleId ?? null;
+    const idempotencyKey = capsuleId
+      ? `card:progress_capsule:${capsuleId}`
+      : primaryMissionId
+        ? `card:progress_capsule:mission:${primaryMissionId}`
+        : batchId
+          ? `card:progress_capsule:batch:${batchId}`
+          : `card:progress_capsule:ticket:${tickets[0]!.id}`;
+    const summaryText = `执行进度：${doneCount}/${totalCount} 已完成`;
+    upsertStructuredCardMessageInDb(host.deps.db, {
+      projectId,
+      missionId: primaryMissionId,
+      ownerMemberId: primaryOwnerMemberId,
+      workItemId: tickets.find((t) => t.itemId)?.itemId ?? null,
+      cardKind: "progress_capsule",
+      subject: summaryText,
+      bodyMd: summaryText,
+      payload: {
+        cardStatus,
+        doneCount,
+        totalCount,
+        ...(batchId ? { batchId } : {}),
+        ...(capsuleId ? { capsuleMessageId: capsuleId } : {}),
+        jobs,
+      },
+      idempotencyKey,
+      sourceDispatchMessageId: opts?.sourceDispatchMessageId ?? capsuleId ?? null,
+      onDuplicate: "update",
+    });
+  } catch {
+    // Non-fatal: never block scheduling projections
+  }
+}
 
 export function resolveProjectRoot(
   host: OrchestratorHost,
@@ -405,6 +489,10 @@ export function refreshCapsuleMessage(
       "UPDATE dispatch_messages SET content_md = ?, payload_json = ? WHERE id = ?",
     )
     .run(`执行进度：${done}/${tickets.length} 已完成`, JSON.stringify(payload), capsuleId);
+  mirrorProgressCapsuleToOrgThread(host, projectId, tickets, {
+    capsuleId,
+    sourceDispatchMessageId: capsuleId,
+  });
 }
 
 export function insertDispatchMessage(
@@ -513,6 +601,18 @@ export function syncTicketProjection(
       t.updatedAt,
       t.endedAt,
     );
+
+  if (!capsuleId && (t.missionId || t.ownerMemberId)) {
+    const groupTickets = t.missionId
+      ? host.engine.listTickets(t.projectId).filter((item) => item.missionId === t.missionId)
+      : [t];
+    mirrorProgressCapsuleToOrgThread(
+      host,
+      t.projectId,
+      groupTickets.length > 0 ? groupTickets : [t],
+      { capsuleId: null },
+    );
+  }
 }
 
 export function syncProjectThreadState(
@@ -633,7 +733,7 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
     detailMd: opts.detailMd,
     status: "done",
   });
-  host.insertDispatchMessage(projectId, {
+  const outcomeMsgId = host.insertDispatchMessage(projectId, {
     role: "dispatcher",
     kind: "outcome_card",
     contentMd: opts.outcomeCardMd,
@@ -644,6 +744,32 @@ export function recordTicketCompletionAndMaybeSynthesizeOutcome(
       ...(opts.payloadExtra ?? {}),
     },
   });
+  if (ticket.missionId || ticket.ownerMemberId) {
+    try {
+      upsertStructuredCardMessageInDb(host.deps.db, {
+        projectId,
+        missionId: ticket.missionId ?? null,
+        ownerMemberId: ticket.ownerMemberId ?? null,
+        workItemId: ticket.itemId ?? null,
+        cardKind: "outcome_card",
+        subject: opts.title,
+        bodyMd: opts.outcomeCardMd,
+        payload: {
+          ticketId: ticket.id,
+          title: opts.title,
+          detailMd: opts.detailMd,
+          cardStatus: ticket.status,
+          ...(capId ? { capsuleMessageId: capId } : {}),
+          ...(opts.payloadExtra ?? {}),
+        },
+        idempotencyKey: `card:outcome_card:${ticket.id}`,
+        sourceDispatchMessageId: outcomeMsgId,
+        onDuplicate: "update",
+      });
+    } catch {
+      // Non-fatal: never block ticket completion
+    }
+  }
   const capsuleTickets = capId
     ? host.engine
         .listTickets(projectId)
@@ -933,6 +1059,35 @@ export function ensureDependencyBlockedDecisionCard(
       options,
     },
   });
+  if (ticket.missionId || ticket.ownerMemberId) {
+    try {
+      upsertStructuredCardMessageInDb(host.deps.db, {
+        projectId,
+        missionId: ticket.missionId ?? null,
+        ownerMemberId: ticket.ownerMemberId ?? null,
+        workItemId: ticket.itemId ?? null,
+        cardKind: "decision_card",
+        subject: `前置依赖异常决策：${ticket.title}`,
+        bodyMd: question,
+        payload: {
+          ticketId: ticket.id,
+          workerJobId: ticket.id,
+          dependencyDecision: true,
+          abnormalSignature: signature,
+          abnormalUpstreams,
+          title: `前置依赖异常决策：${ticket.title}`,
+          question,
+          options,
+          cardStatus: "pending_decision",
+        },
+        idempotencyKey: `card:decision_card:${msgId}`,
+        sourceDispatchMessageId: msgId,
+        onDuplicate: "update",
+      });
+    } catch {
+      // Non-fatal: never block dependency decision card emission
+    }
+  }
 
   if (ticket.originScope === "studio_global") {
     const projName =

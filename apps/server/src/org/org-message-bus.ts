@@ -168,8 +168,328 @@ interface MessageRow {
   payload_json: string;
   hop_count: number;
   idempotency_key: string | null;
+  source_dispatch_message_id?: string | null;
   version: number;
   created_at: number;
+}
+
+export type StructuredOrgCardKind =
+  | "progress_capsule"
+  | "decision_card"
+  | "explore_plan_card"
+  | "outcome_card"
+  | "mission_summary";
+
+export interface PostStructuredCardInput {
+  projectId: string;
+  threadId?: string | null;
+  missionId?: string | null;
+  ownerMemberId?: string | null;
+  cardKind: StructuredOrgCardKind;
+  subject?: string;
+  bodyMd: string;
+  payload?: Record<string, unknown>;
+  workItemId?: string | null;
+  authorMemberId?: string | null;
+  idempotencyKey?: string | null;
+  sourceDispatchMessageId?: string | null;
+  onDuplicate?: "update" | "skip";
+  createdAt?: number;
+}
+
+export interface PostStructuredCardResult {
+  threadId: string | null;
+  message: OrgMessage | null;
+  created: boolean;
+  updated: boolean;
+  skipped: boolean;
+}
+
+export interface LegacyDispatchBackfillResult {
+  migrated: number;
+  skipped: number;
+  threadId: string | null;
+  directorMemberId: string | null;
+}
+
+interface LegacyDispatchMessageRow {
+  id: string;
+  project_id: string;
+  role: string;
+  kind: string;
+  content_md: string;
+  payload_json: string;
+  status: string;
+  decision_choice: string | null;
+  author_user_id: string | null;
+  author_member_id: string | null;
+  resolved_by_user_id: string | null;
+  resolved_by_member_id: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+function resolveCardMsgType(cardKind: StructuredOrgCardKind): OrgMessage["msgType"] {
+  if (cardKind === "progress_capsule") return "status";
+  if (cardKind === "decision_card") return "decision";
+  return "report";
+}
+
+function resolveCardThreadIdInDb(
+  db: Database.Database,
+  input: Pick<PostStructuredCardInput, "projectId" | "threadId" | "missionId" | "ownerMemberId">,
+): string | null {
+  if (input.threadId?.trim()) {
+    const explicit = db
+      .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+      .get(input.threadId.trim(), input.projectId) as { id: string } | undefined;
+    if (explicit) return explicit.id;
+  }
+
+  let missionOwnerMemberId: string | null = null;
+  if (input.missionId?.trim()) {
+    const mRow = db
+      .prepare(
+        `SELECT origin_thread_id, owner_member_id
+         FROM supervisor_missions
+         WHERE id = ? AND (project_id = ? OR project_id IS NULL)
+         LIMIT 1`,
+      )
+      .get(input.missionId.trim(), input.projectId) as
+      | { origin_thread_id: string | null; owner_member_id: string | null }
+      | undefined;
+    if (mRow?.origin_thread_id?.trim()) {
+      const originRow = db
+        .prepare("SELECT id FROM org_threads WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(mRow.origin_thread_id.trim(), input.projectId) as { id: string } | undefined;
+      if (originRow) return originRow.id;
+    }
+    missionOwnerMemberId = mRow?.owner_member_id?.trim() || null;
+  }
+
+  const ensureMemberHomeThread = (memberId: string, defaultTitle: string): string | null => {
+    const existingHome = db
+      .prepare(
+        `SELECT id FROM org_threads
+         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+         LIMIT 1`,
+      )
+      .get(input.projectId, memberId) as { id: string } | undefined;
+    if (existingHome) return existingHome.id;
+
+    const memberExists = db
+      .prepare("SELECT id, display_name FROM members WHERE id = ? LIMIT 1")
+      .get(memberId) as { id: string; display_name?: string | null } | undefined;
+    if (!memberExists) return null;
+
+    const now = Date.now();
+    const title = memberExists.display_name?.trim() || defaultTitle;
+    const participantsJson = stringifyJson([memberId]);
+    const primaryId = `thread-home-${input.projectId}-${memberId}`;
+    db.prepare(
+      `INSERT OR IGNORE INTO org_threads (
+         id, project_id, kind, title, owner_member_id, work_item_id,
+         is_private, participants_json, version, created_by_member_id, created_at, updated_at
+       ) VALUES (?, ?, 'home', ?, ?, NULL, 0, ?, 1, ?, ?, ?)`,
+    ).run(primaryId, input.projectId, title, memberId, participantsJson, memberId, now, now);
+    const createdHome = db
+      .prepare(
+        `SELECT id FROM org_threads
+         WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+         LIMIT 1`,
+      )
+      .get(input.projectId, memberId) as { id: string } | undefined;
+    return createdHome?.id ?? null;
+  };
+
+  const preferredMemberId = input.ownerMemberId?.trim() || missionOwnerMemberId;
+  if (preferredMemberId) {
+    const resolved = ensureMemberHomeThread(preferredMemberId, "成员对话");
+    if (resolved) return resolved;
+  }
+
+  const directorRow = db
+    .prepare(
+      `SELECT pm.member_id, m.display_name
+       FROM project_members pm
+       INNER JOIN members m ON m.id = pm.member_id
+       WHERE pm.project_id = ? AND pm.enabled = 1 AND m.is_active = 1
+         AND pm.org_role = 'director' AND m.kind IN ('bot', 'agent')
+       LIMIT 1`,
+    )
+    .get(input.projectId) as { member_id: string; display_name?: string | null } | undefined;
+  if (directorRow?.member_id) {
+    return ensureMemberHomeThread(
+      directorRow.member_id,
+      directorRow.display_name?.trim() || "项目总管对话",
+    );
+  }
+  return null;
+}
+
+/**
+ * Idempotently inserts or updates a structured rich-media card in an `org_threads` thread
+ * WITHOUT creating `org_deliveries`, waking any Bot, or triggering unread inbox storms.
+ * Safe to invoke from orchestrator modules (`mcp-handlers.ts`, `projections.ts`).
+ */
+export function upsertStructuredCardMessageInDb(
+  db: Database.Database,
+  input: PostStructuredCardInput,
+): PostStructuredCardResult {
+  const targetThreadId = resolveCardThreadIdInDb(db, input);
+  if (!targetThreadId) {
+    return { threadId: null, message: null, created: false, updated: false, skipped: true };
+  }
+
+  const msgType = resolveCardMsgType(input.cardKind);
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
+  const sourceDispatchMsgId = input.sourceDispatchMessageId?.trim() || null;
+  const now = input.createdAt !== undefined ? Math.max(0, Math.floor(input.createdAt)) : Date.now();
+  const payloadToStore: Record<string, unknown> = {
+    ...(input.payload ?? {}),
+    cardKind: input.cardKind,
+    ...(input.missionId?.trim() ? { missionId: input.missionId.trim() } : {}),
+    ...(sourceDispatchMsgId ? { sourceDispatchMessageId: sourceDispatchMsgId } : {}),
+  };
+  const subject = (input.subject ?? "").slice(0, 160);
+  const bodyMd = input.bodyMd ?? "";
+
+  return db.transaction((): PostStructuredCardResult => {
+    let existing: MessageRow | undefined;
+    if (idempotencyKey) {
+      existing = db
+        .prepare(
+          `SELECT * FROM org_messages
+           WHERE project_id = ? AND idempotency_key = ?
+           LIMIT 1`,
+        )
+        .get(input.projectId, idempotencyKey) as MessageRow | undefined;
+    }
+    if (!existing && sourceDispatchMsgId) {
+      existing = db
+        .prepare(
+          `SELECT * FROM org_messages
+           WHERE source_dispatch_message_id = ?
+           LIMIT 1`,
+        )
+        .get(sourceDispatchMsgId) as MessageRow | undefined;
+    }
+
+    if (existing) {
+      const dupMode =
+        input.onDuplicate ??
+        (input.cardKind === "progress_capsule" ||
+        input.cardKind === "explore_plan_card" ||
+        input.cardKind === "decision_card"
+          ? "update"
+          : "skip");
+      if (dupMode === "skip") {
+        return {
+          threadId: existing.thread_id,
+          message: mapMessageRow(existing),
+          created: false,
+          updated: false,
+          skipped: true,
+        };
+      }
+
+      const prevPayload = parseJson<Record<string, unknown>>(existing.payload_json, {});
+      const mergedPayload: Record<string, unknown> = {
+        ...prevPayload,
+        ...payloadToStore,
+        cardKind: input.cardKind,
+      };
+      let nextSourceId = existing.source_dispatch_message_id ?? null;
+      if (!nextSourceId && sourceDispatchMsgId) {
+        const taken = db
+          .prepare(
+            `SELECT id FROM org_messages
+             WHERE source_dispatch_message_id = ? AND id <> ?
+             LIMIT 1`,
+          )
+          .get(sourceDispatchMsgId, existing.id) as { id: string } | undefined;
+        if (!taken) {
+          nextSourceId = sourceDispatchMsgId;
+        }
+      }
+
+      db.prepare(
+        `UPDATE org_messages
+         SET msg_type = ?,
+             subject = ?,
+             body_md = ?,
+             payload_json = ?,
+             work_item_id = COALESCE(?, work_item_id),
+             source_dispatch_message_id = ?,
+             version = version + 1
+         WHERE id = ?`,
+      ).run(
+        msgType,
+        subject || existing.subject,
+        bodyMd,
+        stringifyJson(mergedPayload),
+        input.workItemId ?? null,
+        nextSourceId,
+        existing.id,
+      );
+      db.prepare(
+        `UPDATE org_threads
+         SET version = version + 1,
+             updated_at = MAX(updated_at, ?)
+         WHERE id = ?`,
+      ).run(now, existing.thread_id);
+
+      const updatedRow = db
+        .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+        .get(existing.id) as MessageRow;
+      return {
+        threadId: existing.thread_id,
+        message: mapMessageRow(updatedRow),
+        created: false,
+        updated: true,
+        skipped: false,
+      };
+    }
+
+    const messageId = newId("omsg");
+    db.prepare(
+      `INSERT INTO org_messages (
+         id, project_id, thread_id, msg_type, author_member_id, author_user_id,
+         reply_to_message_id, work_item_id, subject, body_md, payload_json,
+         hop_count, idempotency_key, source_dispatch_message_id, version, created_at
+       ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, 0, ?, ?, 1, ?)`,
+    ).run(
+      messageId,
+      input.projectId,
+      targetThreadId,
+      msgType,
+      input.authorMemberId ?? null,
+      input.workItemId ?? null,
+      subject,
+      bodyMd,
+      stringifyJson(payloadToStore),
+      idempotencyKey,
+      sourceDispatchMsgId,
+      now,
+    );
+    db.prepare(
+      `UPDATE org_threads
+       SET version = version + 1,
+           updated_at = MAX(updated_at, ?)
+       WHERE id = ?`,
+    ).run(now, targetThreadId);
+
+    const insertedRow = db
+      .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+      .get(messageId) as MessageRow;
+    return {
+      threadId: targetThreadId,
+      message: mapMessageRow(insertedRow),
+      created: true,
+      updated: false,
+      skipped: false,
+    };
+  })();
 }
 
 interface DeliveryRow {
@@ -2160,6 +2480,505 @@ export class OrgMessageBus {
     return {
       message: hydratedMessage,
       deliveries: createdDeliveries,
+      deduplicated: false,
+    };
+  }
+
+  /** Reads the raw `studio_settings.org_settings_json` opt-in flag for unified supervisor chat. */
+  isUnifiedSupervisorChatEnabled(): boolean {
+    try {
+      const row = this.db
+        .prepare("SELECT org_settings_json FROM studio_settings WHERE id = 'default' LIMIT 1")
+        .get() as { org_settings_json?: string | null } | undefined;
+      if (!row?.org_settings_json) return false;
+      const raw = parseJson<Record<string, unknown>>(row.org_settings_json, {});
+      if (raw.unified_supervisor_chat === true) return true;
+      const flags =
+        raw.featureFlags && typeof raw.featureFlags === "object"
+          ? (raw.featureFlags as Record<string, unknown>)
+          : null;
+      return flags?.unified_supervisor_chat === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Binds `org_threads.mission_id` so subsequent `BotTurnRunner` turns inherit the mission ID. */
+  bindThreadMission(
+    projectId: string,
+    threadId: string,
+    missionId: string,
+    now = Date.now(),
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE org_threads
+         SET mission_id = ?, updated_at = ?
+         WHERE id = ? AND project_id = ?`,
+      )
+      .run(missionId, now, threadId, projectId);
+  }
+
+  /** Sets `supervisor_missions.origin_message_id` after the originating message is persisted. */
+  setMissionOriginMessage(
+    missionId: string,
+    messageId: string,
+    now = Date.now(),
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE supervisor_missions
+         SET origin_message_id = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(messageId, now, missionId);
+  }
+
+  /** Reads the raw `project_dispatch_threads` row without leaking DB handles into HTTP routes. */
+  getProjectDispatchThreadRow(projectId: string): Record<string, unknown> | undefined {
+    return this.db
+      .prepare("SELECT * FROM project_dispatch_threads WHERE project_id = ? LIMIT 1")
+      .get(projectId) as Record<string, unknown> | undefined;
+  }
+
+  /** Updates `project_dispatch_threads` status/goal/digest when unified chat accepts a turn. */
+  markDispatchThreadPlanning(
+    projectId: string,
+    goal: string,
+    digest: string,
+    now = Date.now(),
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE project_dispatch_threads
+         SET status = 'planning',
+             active_goal = CASE WHEN ? <> '' THEN ? ELSE active_goal END,
+             latest_digest = ?,
+             last_error = NULL,
+             updated_at = ?
+         WHERE project_id = ?`,
+      )
+      .run(goal, goal, digest, now, projectId);
+  }
+
+  /**
+   * Idempotently mirrors historical `dispatch_messages` into the project director Bot's `home`
+   * thread, preserving chronological `created_at` epoch ms and full `payload_json` (plus mapped
+   * `cardKind` for rich cards). Strictly silent: zero `org_deliveries`, zero bot wake storms.
+   */
+  backfillLegacyDispatchMessagesToHomeThread(
+    projectId: string,
+  ): LegacyDispatchBackfillResult {
+    const director = this.memberProfileService.getProjectDirectorMember(projectId);
+    if (!director || !isBotMemberKind(director.kind)) {
+      return {
+        migrated: 0,
+        skipped: 0,
+        threadId: null,
+        directorMemberId: null,
+      };
+    }
+
+    const homeThread = this.ensureHomeThread(
+      projectId,
+      director.memberId,
+      director.displayName?.trim() || "项目总管对话",
+    );
+
+    const pendingRows = this.db
+      .prepare(
+        `SELECT dm.id, dm.project_id, dm.role, dm.kind, dm.content_md, dm.payload_json,
+                dm.status, dm.decision_choice, dm.author_user_id, dm.author_member_id,
+                dm.resolved_by_user_id, dm.resolved_by_member_id, dm.created_at, dm.resolved_at
+         FROM dispatch_messages dm
+         WHERE dm.project_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM org_messages om WHERE om.source_dispatch_message_id = dm.id
+           )
+         ORDER BY dm.created_at ASC, dm.rowid ASC`,
+      )
+      .all(projectId) as LegacyDispatchMessageRow[];
+
+    if (pendingRows.length === 0) {
+      return {
+        migrated: 0,
+        skipped: 0,
+        threadId: homeThread.id,
+        directorMemberId: director.memberId,
+      };
+    }
+
+    let migrated = 0;
+    let skipped = 0;
+    let maxCreatedAt = 0;
+
+    this.db.transaction(() => {
+      const findExistingByIdem = this.db.prepare(
+        `SELECT id, source_dispatch_message_id
+         FROM org_messages
+         WHERE project_id = ? AND idempotency_key IN (?, ?, ?)
+         LIMIT 1`,
+      );
+      const findExistingByCardKey = this.db.prepare(
+        `SELECT id, source_dispatch_message_id
+         FROM org_messages
+         WHERE project_id = ? AND idempotency_key = ?
+         LIMIT 1`,
+      );
+      const linkSourceId = this.db.prepare(
+        `UPDATE org_messages
+         SET source_dispatch_message_id = ?
+         WHERE id = ? AND source_dispatch_message_id IS NULL`,
+      );
+      const insertStmt = this.db.prepare(
+        `INSERT OR IGNORE INTO org_messages (
+           id, project_id, thread_id, msg_type, author_member_id, author_user_id,
+           reply_to_message_id, work_item_id, subject, body_md, payload_json,
+           hop_count, idempotency_key, source_dispatch_message_id, version, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, 0, ?, ?, 1, ?)`,
+      );
+
+      for (const dm of pendingRows) {
+        const rawPayload = parseJson<Record<string, unknown>>(dm.payload_json, {});
+        const legacyKey = `legacy-dispatch:${dm.id}`;
+        const mentionKey = `dispatch-mention:${dm.id}`;
+        const cardDirectKey = `card:${dm.kind}:${dm.id}`;
+        const preExisting =
+          (findExistingByIdem.get(projectId, legacyKey, mentionKey, cardDirectKey) as
+            | { id: string; source_dispatch_message_id: string | null }
+            | undefined) ??
+          (dm.kind === "outcome_card" &&
+          typeof rawPayload.ticketId === "string" &&
+          rawPayload.ticketId.trim()
+            ? (findExistingByCardKey.get(
+                projectId,
+                `card:outcome_card:${rawPayload.ticketId.trim()}`,
+              ) as { id: string; source_dispatch_message_id: string | null } | undefined)
+            : undefined) ??
+          (rawPayload.creativeReportCard &&
+          typeof rawPayload.creativeReportCard === "object" &&
+          typeof (rawPayload.creativeReportCard as { planId?: unknown }).planId === "string"
+            ? (findExistingByCardKey.get(
+                projectId,
+                `card:explore_plan_card:${(rawPayload.creativeReportCard as { planId: string }).planId}`,
+              ) as { id: string; source_dispatch_message_id: string | null } | undefined)
+            : undefined);
+        if (preExisting) {
+          if (!preExisting.source_dispatch_message_id) {
+            linkSourceId.run(dm.id, preExisting.id);
+          }
+          skipped += 1;
+          continue;
+        }
+        let msgType: OrgMessage["msgType"] = "chat";
+        let cardKind: StructuredOrgCardKind | undefined;
+        if (dm.kind === "progress_capsule") {
+          msgType = "status";
+          cardKind = "progress_capsule";
+        } else if (dm.kind === "decision_card") {
+          msgType = "decision";
+          cardKind = "decision_card";
+        } else if (dm.kind === "outcome_card") {
+          msgType = "report";
+          cardKind = "outcome_card";
+        } else if (dm.kind === "error") {
+          msgType = "system";
+        } else if (
+          (rawPayload.creativeReportCard && typeof rawPayload.creativeReportCard === "object") ||
+          rawPayload.cardKind === "explore_plan_card"
+        ) {
+          msgType = "report";
+          cardKind = "explore_plan_card";
+        } else if (rawPayload.cardKind === "mission_summary") {
+          msgType = "report";
+          cardKind = "mission_summary";
+        } else if (dm.role === "system") {
+          msgType = "system";
+        }
+
+        const payloadToStore: Record<string, unknown> = {
+          ...rawPayload,
+          ...(cardKind ? { cardKind } : {}),
+          cardStatus: dm.status,
+          ...(dm.decision_choice !== null && dm.decision_choice !== undefined
+            ? { decisionChoice: dm.decision_choice }
+            : {}),
+          ...(dm.resolved_at !== null && dm.resolved_at !== undefined
+            ? { resolvedAt: dm.resolved_at }
+            : {}),
+          ...(dm.resolved_by_user_id ? { resolvedByUserId: dm.resolved_by_user_id } : {}),
+          ...(dm.resolved_by_member_id ? { resolvedByMemberId: dm.resolved_by_member_id } : {}),
+          sourceDispatchMessageId: dm.id,
+          dispatchMessageId: dm.id,
+          legacyRole: dm.role,
+          legacyKind: dm.kind,
+          backfilledFromDispatch: true,
+        };
+
+        const authorMemberId =
+          dm.role === "dispatcher"
+            ? director.memberId
+            : dm.role === "user"
+              ? (dm.author_member_id ?? null)
+              : null;
+        const authorUserId = dm.role === "user" ? (dm.author_user_id ?? null) : null;
+        const subject =
+          typeof rawPayload.title === "string" ? rawPayload.title.slice(0, 160) : "";
+
+        const res = insertStmt.run(
+          newId("omsg"),
+          projectId,
+          homeThread.id,
+          msgType,
+          authorMemberId,
+          authorUserId,
+          subject,
+          dm.content_md ?? "",
+          stringifyJson(payloadToStore),
+          legacyKey,
+          dm.id,
+          dm.created_at,
+        );
+        if (res.changes > 0) {
+          migrated += 1;
+          if (dm.created_at > maxCreatedAt) maxCreatedAt = dm.created_at;
+        } else {
+          skipped += 1;
+        }
+      }
+
+      if (migrated > 0) {
+        this.db
+          .prepare(
+            `UPDATE org_threads
+             SET updated_at = MAX(updated_at, ?)
+             WHERE id = ?`,
+          )
+          .run(maxCreatedAt, homeThread.id);
+      }
+    })();
+
+    return {
+      migrated,
+      skipped,
+      threadId: homeThread.id,
+      directorMemberId: director.memberId,
+    };
+  }
+
+  /**
+   * Idempotently posts or updates a structured rich-media card in an `org_threads` thread
+   * (explicit `threadId`, or resolved via `missionId` / `ownerMemberId` / active director).
+   * Never creates `org_deliveries`, never wakes bots, and never triggers unread inbox storms.
+   */
+  postStructuredCardToThread(input: PostStructuredCardInput): {
+    threadId: string | null;
+    message: HydratedOrgMessage | null;
+    created: boolean;
+    updated: boolean;
+    skipped: boolean;
+  } {
+    const result = upsertStructuredCardMessageInDb(this.db, input);
+    if (result.message && result.threadId && (result.created || result.updated)) {
+      const threadRow = this.db
+        .prepare("SELECT kind, is_private, participants_json FROM org_threads WHERE id = ? LIMIT 1")
+        .get(result.threadId) as
+        | { kind: string; is_private: number; participants_json: string }
+        | undefined;
+      const isPrivate = Boolean(
+        threadRow && (threadRow.is_private === 1 || threadRow.kind === "dm"),
+      );
+      if (isPrivate && threadRow) {
+        const participantIds = parseJson<string[]>(threadRow.participants_json, []);
+        if (participantIds.length > 0) {
+          const ph = participantIds.map(() => "?").join(", ");
+          const userRows = this.db
+            .prepare(
+              `SELECT user_id FROM members
+               WHERE id IN (${ph}) AND kind = 'human' AND user_id IS NOT NULL`,
+            )
+            .all(...participantIds) as Array<{ user_id: string }>;
+          for (const u of userRows) {
+            this.options.onUserMessageCreated?.(u.user_id, {
+              projectId: input.projectId,
+              threadId: result.threadId,
+              messageId: result.message.id,
+              msgType: result.message.msgType,
+              ts: result.message.createdAt,
+            });
+          }
+        }
+      } else {
+        this.options.onProjectMessageCreated?.(input.projectId, {
+          threadId: result.threadId,
+          messageId: result.message.id,
+          msgType: result.message.msgType,
+          ts: result.message.createdAt,
+        });
+      }
+      return {
+        ...result,
+        message: this.hydrateMessages([result.message])[0]!,
+      };
+    }
+    return {
+      ...result,
+      message: result.message ? this.hydrateMessages([result.message])[0]! : null,
+    };
+  }
+
+  /**
+   * Records a user message (and optional deterministic 0-token reply) into an `org_threads` thread
+   * WITHOUT creating `org_deliveries`, waking any Bot, or triggering unread inbox storms.
+   * Used for fast-path slash commands / waiting_human replies and silent `mode="explore"` sends.
+   */
+  recordFastPathExchangeInThread(
+    projectId: string,
+    threadId: string,
+    input: {
+      userBodyMd: string;
+      userPayload?: Record<string, unknown>;
+      replyBodyMd?: string | null;
+      replySubject?: string;
+      replyPayload?: Record<string, unknown>;
+      replyAuthorMemberId?: string | null;
+      action?: string;
+      idempotencyKey?: string | null;
+      author: OrgMessageBusActor;
+      workItemId?: string | null;
+    },
+  ): {
+    userMessage: HydratedOrgMessage;
+    replyMessage: HydratedOrgMessage | null;
+    deduplicated: boolean;
+  } {
+    const thread = this.getThread(projectId, threadId, input.author);
+    if (thread.archivedAt !== null && thread.archivedAt !== undefined && !input.author.isSystem) {
+      throw new ServiceError("线程已归档，请先恢复后再发送消息", 409, "THREAD_ARCHIVED");
+    }
+    if (thread.isDynamicGroup && thread.groupStatus !== "active" && !input.author.isSystem) {
+      throw new ServiceError("动态群聊已结束，无法继续发言", 409, "DYNAMIC_GROUP_CONCLUDED");
+    }
+
+    const idempotencyKey = input.idempotencyKey?.trim() || null;
+    if (idempotencyKey) {
+      const existingUser = this.db
+        .prepare(
+          `SELECT * FROM org_messages
+           WHERE project_id = ? AND idempotency_key = ?
+           LIMIT 1`,
+        )
+        .get(projectId, idempotencyKey) as MessageRow | undefined;
+      if (existingUser) {
+        const existingReply = this.db
+          .prepare(
+            `SELECT * FROM org_messages
+             WHERE project_id = ? AND idempotency_key = ?
+             LIMIT 1`,
+          )
+          .get(projectId, `${idempotencyKey}:reply`) as MessageRow | undefined;
+        return {
+          userMessage: this.hydrateMessages([mapMessageRow(existingUser)])[0]!,
+          replyMessage: existingReply
+            ? this.hydrateMessages([mapMessageRow(existingReply)])[0]!
+            : null,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const now = Date.now();
+    const userMsgId = newId("omsg");
+    const hasReply = Boolean(input.replyBodyMd?.trim());
+    const replyMsgId = hasReply ? newId("omsg") : null;
+    const workItemId = input.workItemId ?? thread.workItemId ?? null;
+
+    this.db.transaction(() => {
+      const insertStmt = this.db.prepare(
+        `INSERT INTO org_messages (
+           id, project_id, thread_id, msg_type, author_member_id, author_user_id,
+           reply_to_message_id, work_item_id, subject, body_md, payload_json,
+           hop_count, idempotency_key, version, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?)`,
+      );
+      insertStmt.run(
+        userMsgId,
+        projectId,
+        threadId,
+        "chat",
+        input.author.memberId ?? null,
+        input.author.userId ?? null,
+        null,
+        workItemId,
+        "",
+        input.userBodyMd,
+        stringifyJson(input.userPayload ?? {}),
+        idempotencyKey,
+        now,
+      );
+      if (hasReply && replyMsgId) {
+        insertStmt.run(
+          replyMsgId,
+          projectId,
+          threadId,
+          "status",
+          input.replyAuthorMemberId ?? null,
+          null,
+          userMsgId,
+          workItemId,
+          (input.replySubject ?? "").slice(0, 160),
+          input.replyBodyMd!.trim(),
+          stringifyJson({
+            ...(input.replyPayload ?? {}),
+            fastPath: true,
+            ...(input.action ? { action: input.action } : {}),
+          }),
+          idempotencyKey ? `${idempotencyKey}:reply` : null,
+          now + 1,
+        );
+      }
+      this.db
+        .prepare("UPDATE org_threads SET version = version + 1, updated_at = ? WHERE id = ?")
+        .run(hasReply ? now + 1 : now, threadId);
+    })();
+
+    const userRow = this.db
+      .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+      .get(userMsgId) as MessageRow;
+    const replyRow = replyMsgId
+      ? (this.db
+          .prepare("SELECT * FROM org_messages WHERE id = ? LIMIT 1")
+          .get(replyMsgId) as MessageRow)
+      : undefined;
+
+    const notify = (msgId: string, msgType: string, ts: number) => {
+      if (thread.isPrivate || thread.kind === "dm") {
+        if (input.author.userId) {
+          this.options.onUserMessageCreated?.(input.author.userId, {
+            projectId,
+            threadId,
+            messageId: msgId,
+            msgType,
+            ts,
+          });
+        }
+      } else {
+        this.options.onProjectMessageCreated?.(projectId, {
+          threadId,
+          messageId: msgId,
+          msgType,
+          ts,
+        });
+      }
+    };
+    notify(userMsgId, "chat", now);
+    if (replyMsgId) {
+      notify(replyMsgId, "status", now + 1);
+    }
+
+    return {
+      userMessage: this.hydrateMessages([mapMessageRow(userRow)])[0]!,
+      replyMessage: replyRow ? this.hydrateMessages([mapMessageRow(replyRow)])[0]! : null,
       deduplicated: false,
     };
   }
