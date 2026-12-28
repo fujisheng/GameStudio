@@ -240,8 +240,8 @@ describe("Merge safety P0 invariants & decision card action fidelity (TDD)", () 
     const ticketAfter = server.schedulingOrchestrator.engine.getTicket(ticketId)!;
     expect(ticketAfter.status).toBe("merge_blocked");
 
-    (server.schedulingOrchestrator as unknown as {
-      finalizeMergeOutcome: (pid: string, tid: string, res: typeof item) => void;
+    await (server.schedulingOrchestrator as unknown as {
+      finalizeMergeOutcome: (pid: string, tid: string, res: typeof item) => Promise<void>;
     }).finalizeMergeOutcome(projectId, ticketId, item);
 
     const pendingCards = server.db

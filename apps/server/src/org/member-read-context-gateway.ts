@@ -21,7 +21,7 @@ import { ServiceError, parseJson } from "../services/json-helpers.js";
 import type { ArtifactService } from "../services/artifact-service.js";
 import type { ProjectService } from "../services/project-service.js";
 import { resolveProjectWorkspaceRoot } from "../services/project-knowledge-service.js";
-import { getProjectLedgersPayload } from "../services/project-ledger-service.js";
+import { resolveLedgerFileCandidates } from "../services/gamestudio-paths.js";
 import type { TaskReportService } from "../services/task-report-service.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import {
@@ -39,6 +39,30 @@ import type { WorkItemService } from "./work-item-service.js";
 
 const MAX_READ_BYTES = 16 * 1024;
 const MAX_SLICE_LINES = 200;
+
+function readProjectLedgerReadOnly(
+  projectRoot: string,
+  fileName: "CONSTRAINTS.md" | "STATE_DIGEST.md" | "REPO_MAP.md",
+): string {
+  try {
+    if (!fs.existsSync(projectRoot)) return "";
+    const realRoot = fs.realpathSync(projectRoot);
+    const candidates = resolveLedgerFileCandidates(realRoot, fileName);
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) continue;
+      if (fs.lstatSync(candidate).isSymbolicLink()) continue;
+      const realCand = fs.realpathSync(candidate);
+      if (realCand !== realRoot && !realCand.startsWith(realRoot + path.sep)) {
+        continue;
+      }
+      if (!fs.statSync(realCand).isFile()) continue;
+      return fs.readFileSync(realCand, "utf8");
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
 
 const FORBIDDEN_PATH_PATTERNS: ReadonlyArray<RegExp> = [
   /(?:^|\/)\.env(?:\..+)?$/i,
@@ -777,13 +801,11 @@ export class MemberReadContextGateway {
     let ledgerSectionText: string | null = null;
     if (projectRoot && this.orgSettingsService.isFeatureEnabled("org_memory_freshness_v1")) {
       try {
-        const rawLedgers = getProjectLedgersPayload(
-          this.db,
-          input.projectId,
-          projectRoot,
-          project?.name ?? "Project",
-          project?.engineType ?? "web",
-        );
+        const rawLedgers = {
+          constraintsMd: readProjectLedgerReadOnly(projectRoot, "CONSTRAINTS.md"),
+          stateDigestMd: readProjectLedgerReadOnly(projectRoot, "STATE_DIGEST.md"),
+          repoMapMd: readProjectLedgerReadOnly(projectRoot, "REPO_MAP.md"),
+        };
         const hasAnyLedger =
           rawLedgers.constraintsMd.trim() ||
           rawLedgers.stateDigestMd.trim() ||

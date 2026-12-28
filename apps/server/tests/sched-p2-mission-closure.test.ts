@@ -522,12 +522,16 @@ describe("Unified Scheduling Phase 2 (1/3): Two-Level Closure Bus, Missions, Cos
       { expectedVersion: crossWi.version, toStatus: "done", force: true },
       { memberId: otherBot },
     );
+    // app.ts wires WorkItemService.onWorkItemSettled -> onWorkItemSettledForMission automatically,
+    // so cross-member closure atomically claims awaiting_summary and schedules a standard-tier LLM summary turn.
+    expect(missionSvc.getMission(projectId, mCross.id)!.status).toBe("awaiting_summary");
+    const crossTurn = server.ctx.botTurnRunner
+      .listProjectTurns(projectId, 20)
+      .find((t) => t.idempotencyKey === `mission-summary:${mCross.id}`);
+    expect(crossTurn).toBeTruthy();
+    expect(crossTurn!.modelTier).toBe("standard");
     const crossEval = missionSvc.evaluateMissionClosure(mCross.id);
-    expect(crossEval.ready).toBe(true);
-    if (crossEval.ready) {
-      expect(crossEval.needsLlmSummary).toBe(true);
-      expect(crossEval.skippedLlm).toBe(false);
-    }
+    expect(crossEval.ready).toBe(false);
   });
 
   it("5. enforces atomic idempotency on evaluateMissionClosure via summary_emitted_at and awaiting_summary", async () => {

@@ -81,6 +81,7 @@ import { OrgAutomationService } from "./org/org-automation-service.js";
 import { OrgExternalChannelService } from "./org/org-external-channel-service.js";
 import { OrgBridgeService, type OrcaCommandRunner } from "./org/org-bridge-service.js";
 import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
+import type { SchedulingTicket } from "./scheduling/types.js";
 import {
   SchedulingOrchestrator,
   shouldEnableStartupWarmup,
@@ -127,11 +128,11 @@ import { WorkflowService } from "./services/workflow-service.js";
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
 const RESIDENT_HIBERNATE_SWEEP_INTERVAL_MS = 5 * 60_000;
 
-interface IdleBotResidentEvictableDriver {
-  evictIdleBotResidentSessions?: (
-    maxIdleMs: number,
-    now?: number,
-  ) => Promise<unknown> | unknown;
+export interface PeriodicMaintenanceSweepResult {
+  hibernatedSessionCount: number;
+  evictedResidentDriver: boolean;
+  cleanedWorktreeTicketIds: string[];
+  skippedWorktreeCount: number;
 }
 
 const STATIC_MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -572,6 +573,9 @@ export interface BuiltServer {
   lanDiscoveryResponder: LanDiscoveryResponder | null;
   startBackgroundServices: () => Promise<void>;
   startLanDiscovery: () => Promise<void>;
+  runPeriodicMaintenanceSweep: (options?: {
+    now?: number;
+  }) => Promise<PeriodicMaintenanceSweepResult>;
   close: () => Promise<void>;
 }
 
@@ -913,26 +917,46 @@ export async function buildServer(
       return minIdleMs;
     };
 
-    const runResidentHibernateSweep = async () => {
+    const runPeriodicMaintenanceSweep = async (sweepOptions?: {
+      now?: number;
+    }): Promise<PeriodicMaintenanceSweepResult> => {
+      const result: PeriodicMaintenanceSweepResult = {
+        hibernatedSessionCount: 0,
+        evictedResidentDriver: false,
+        cleanedWorktreeTicketIds: [],
+        skippedWorktreeCount: 0,
+      };
       if (serverClosing || !db.open || residentHibernateSweepInFlight) {
-        return;
+        return result;
       }
+      const hasExplicitNow = typeof sweepOptions?.now === "number";
+      const sweepNow = hasExplicitNow ? sweepOptions!.now! : Date.now();
       residentHibernateSweepInFlight = true;
       try {
         try {
-          botTurnRunnerRef?.getResidentSessionService().hibernateIdleSessions();
+          const residentSvc = botTurnRunnerRef?.getResidentSessionService();
+          if (residentSvc) {
+            const hibernated = hasExplicitNow
+              ? residentSvc.hibernateIdleSessions(sweepNow)
+              : residentSvc.hibernateIdleSessions();
+            result.hibernatedSessionCount = hibernated.length;
+          }
         } catch (err) {
           console.warn(
             "[app] Resident session DB hibernation sweep failed:",
             err instanceof Error ? err.message : String(err),
           );
         }
-        const evictableDriver =
-          schedulingOrchestrator.driver as IdleBotResidentEvictableDriver;
-        if (typeof evictableDriver.evictIdleBotResidentSessions === "function") {
+        const evictFn = schedulingOrchestrator.driver.evictIdleBotResidentSessions;
+        if (typeof evictFn === "function") {
           try {
             const idleThresholdMs = resolveResidentEvictIdleMs();
-            await evictableDriver.evictIdleBotResidentSessions(idleThresholdMs);
+            if (hasExplicitNow) {
+              await evictFn.call(schedulingOrchestrator.driver, idleThresholdMs, sweepNow);
+            } else {
+              await evictFn.call(schedulingOrchestrator.driver, idleThresholdMs);
+            }
+            result.evictedResidentDriver = true;
           } catch (err) {
             console.warn(
               "[app] Resident ACP idle eviction sweep failed:",
@@ -940,9 +964,60 @@ export async function buildServer(
             );
           }
         }
+        try {
+          const expiredTickets =
+            schedulingOrchestrator.engine.listExpiredWorktreeGcTickets(sweepNow);
+          if (expiredTickets.length > 0) {
+            const ticketsByProject = new Map<string, SchedulingTicket[]>();
+            for (const ticket of expiredTickets) {
+              const bucket = ticketsByProject.get(ticket.projectId);
+              if (bucket) {
+                bucket.push(ticket);
+              } else {
+                ticketsByProject.set(ticket.projectId, [ticket]);
+              }
+            }
+            for (const [projectId, projectTickets] of ticketsByProject) {
+              if (serverClosing || !db.open) break;
+              try {
+                const projectRoot = schedulingOrchestrator.resolveProjectRoot(projectId);
+                if (!projectRoot || !fs.existsSync(projectRoot)) {
+                  continue;
+                }
+                const gcRes =
+                  await schedulingOrchestrator.worktrees.reconcileExpiredFailedWorktrees({
+                    projectRoot,
+                    tickets: projectTickets,
+                    now: sweepNow,
+                  });
+                result.skippedWorktreeCount += gcRes.skipped.length;
+                for (const ticketId of gcRes.removedTicketIds) {
+                  schedulingOrchestrator.engine.markWorktreeCleaned(ticketId);
+                  try {
+                    schedulingOrchestrator.projectTicketState(ticketId);
+                  } catch {
+                    // Non-fatal projection refresh after worktree cleanup
+                  }
+                  result.cleanedWorktreeTicketIds.push(ticketId);
+                }
+              } catch (err) {
+                console.warn(
+                  `[app] Expired worktree TTL GC sweep failed for project ${projectId}:`,
+                  err instanceof Error ? err.message : String(err),
+                );
+              }
+            }
+          }
+        } catch (err) {
+          console.warn(
+            "[app] Expired worktree TTL GC listing failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       } finally {
         residentHibernateSweepInFlight = false;
       }
+      return result;
     };
 
     const startBackgroundServices = async () => {
@@ -958,7 +1033,7 @@ export async function buildServer(
         ),
       );
       residentHibernateTimer = setInterval(() => {
-        void runResidentHibernateSweep();
+        void runPeriodicMaintenanceSweep();
       }, hibernateIntervalMs);
       residentHibernateTimer.unref?.();
       cleanupResidentHibernateTimer = residentHibernateTimer;
@@ -1278,6 +1353,9 @@ export async function buildServer(
         },
         onInboxUpdated: (userId) => {
           emitInboxUpdatedForUser(userId);
+        },
+        onWorkItemSettled: (event) => {
+          botTurnRunnerRef?.onWorkItemSettledForMission(event.workItemId);
         },
         onAssigneeWakeRequested: (event) => {
           try {
@@ -2167,6 +2245,7 @@ export async function buildServer(
       lanDiscoveryResponder,
       startBackgroundServices,
       startLanDiscovery,
+      runPeriodicMaintenanceSweep,
       close,
     };
   } catch (err) {

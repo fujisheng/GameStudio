@@ -2338,6 +2338,23 @@ export class BotTurnRunner {
       return;
     }
 
+    if (
+      !closure.handled &&
+      "reason" in closure &&
+      row.mission_id &&
+      row.owner_member_id &&
+      ownerEval.shouldWake &&
+      ownerEval.mode !== "immediate_attention" &&
+      (closure.reason === "already_emitted" ||
+        closure.reason === "already_awaiting_summary" ||
+        closure.reason === "mission_terminal")
+    ) {
+      const existingMission = this.missionService.getMissionById(row.mission_id);
+      if (existingMission && existingMission.ownerMemberId === row.owner_member_id) {
+        return;
+      }
+    }
+
     if (!ownerEval.shouldWake || !row.owner_member_id) return;
 
     const ownerPm = this.memberTemplateService

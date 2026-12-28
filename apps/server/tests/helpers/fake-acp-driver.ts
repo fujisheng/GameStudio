@@ -78,6 +78,22 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     turnChain?: Promise<unknown>;
   }> = [];
 
+  botSessions: Array<{
+    sessionId: string;
+    role: string;
+    providerId: string;
+    modelId: string | null;
+    ticketId?: string;
+    cwd: string;
+    mcpHttpUrl?: string;
+    resumeSessionId?: string | null;
+    sandboxPolicy?: SandboxPolicy;
+    prompts: string[];
+    images?: PromptImageInput[];
+    stopped: boolean;
+    turnChain?: Promise<unknown>;
+  }> = [];
+
   onCoordinatorTurn?: (ctx: {
     projectId: string;
     role?: "coordinator" | "global_coordinator";
@@ -92,6 +108,21 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
   }) => Promise<string | void>;
 
   onWorkerSession?: (ctx: {
+    role: string;
+    providerId: string;
+    modelId: string | null;
+    ticketId?: string;
+    cwd: string;
+    mcpHttpUrl?: string;
+    initialPrompt: string;
+    images?: PromptImageInput[];
+    sandboxPolicy?: SandboxPolicy;
+    resumeSessionId?: string | null;
+    sessionId: string;
+    onUpdate?: DriverStartSessionSpec["onUpdate"];
+  }) => Promise<string | void>;
+
+  onBotSession?: (ctx: {
     role: string;
     providerId: string;
     modelId: string | null;
@@ -350,10 +381,12 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
   async startSession(
     spec: DriverStartSessionSpec,
   ): Promise<DriverSessionHandle> {
-    const seqNo = this.workerSessions.length + 1;
+    const isBot = spec.role === "bot";
+    const targetSessions = isBot ? this.botSessions : this.workerSessions;
+    const seqNo = targetSessions.length + 1;
     const sessionId =
       spec.resumeSessionId?.trim() ||
-      `wrk-${spec.ticketId ?? seqNo}-${seqNo}`;
+      (isBot ? `bot-${seqNo}` : `wrk-${spec.ticketId ?? seqNo}-${seqNo}`);
     const effectivePrompt =
       spec.resumeSessionId?.trim() && spec.resumePrompt?.trim()
         ? spec.resumePrompt
@@ -377,7 +410,7 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
       stopped: false,
       turnChain: turnPromise,
     };
-    this.workerSessions.push(rec);
+    targetSessions.push(rec);
     spec.onSessionCreated?.(sessionId);
     const providers = await this.listProviders().catch(() => []);
     const matchingProvider = providers.find((p) => p.id === spec.providerId) as
@@ -393,9 +426,10 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
       ).onModelResolved?.(resolvedModel);
     }
     try {
-      let customText = "Worker session finished";
-      if (this.onWorkerSession) {
-        const res = await this.onWorkerSession({
+      let customText = isBot ? "Bot session finished" : "Worker session finished";
+      const hook = isBot ? this.onBotSession : this.onWorkerSession;
+      if (hook) {
+        const res = await hook({
           role: spec.role,
           providerId: spec.providerId,
           modelId: rec.modelId,
@@ -429,6 +463,11 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     for (let i = this.workerSessions.length - 1; i >= 0; i--) {
       if (this.workerSessions[i]!.sessionId === sessionId) {
         return this.workerSessions[i]!;
+      }
+    }
+    for (let i = this.botSessions.length - 1; i >= 0; i--) {
+      if (this.botSessions[i]!.sessionId === sessionId) {
+        return this.botSessions[i]!;
       }
     }
     return undefined;
