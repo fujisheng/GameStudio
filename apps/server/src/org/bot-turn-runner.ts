@@ -288,6 +288,17 @@ function mapBotTurnRow(row: BotTurnRow): BotTurn {
   });
 }
 
+export interface BotProjectRuntimeState {
+  projectId: string;
+  memberId: string;
+  isPaused: boolean;
+  pausedReason: string | null;
+  consecutiveEmptyTurns: number;
+  lastTurnAt: number | null;
+  updatedAt: number;
+  source: "project_runtime_state" | "legacy_bot_profile" | "default";
+}
+
 export interface ScheduleBotTurnInput {
   projectId: string;
   memberId: string;
@@ -416,25 +427,255 @@ export class BotTurnRunner {
     return rows.map(mapBotTurnRow);
   }
 
+  getBotProjectRuntimeState(
+    projectId: string,
+    memberId: string,
+  ): BotProjectRuntimeState {
+    const scoped = this.db
+      .prepare(
+        `SELECT project_id, member_id, is_paused, paused_reason,
+                consecutive_empty_turns, last_turn_at, updated_at
+         FROM member_project_runtime_state
+         WHERE project_id = ? AND member_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, memberId) as
+      | {
+          project_id: string;
+          member_id: string;
+          is_paused: number;
+          paused_reason: string | null;
+          consecutive_empty_turns: number;
+          last_turn_at: number | null;
+          updated_at: number;
+        }
+      | undefined;
+
+    if (scoped) {
+      return {
+        projectId: scoped.project_id,
+        memberId: scoped.member_id,
+        isPaused: scoped.is_paused === 1,
+        pausedReason: scoped.paused_reason ?? null,
+        consecutiveEmptyTurns: scoped.consecutive_empty_turns ?? 0,
+        lastTurnAt: scoped.last_turn_at ?? null,
+        updatedAt: scoped.updated_at ?? 0,
+        source: "project_runtime_state",
+      };
+    }
+
+    const legacy = this.db
+      .prepare(
+        `SELECT is_paused, paused_reason, consecutive_empty_turns, last_turn_at, updated_at
+         FROM bot_profiles
+         WHERE member_id = ?
+         LIMIT 1`,
+      )
+      .get(memberId) as
+      | {
+          is_paused: number;
+          paused_reason: string | null;
+          consecutive_empty_turns: number;
+          last_turn_at: number | null;
+          updated_at: number;
+        }
+      | undefined;
+
+    if (legacy) {
+      return {
+        projectId,
+        memberId,
+        isPaused: legacy.is_paused === 1,
+        pausedReason: legacy.paused_reason ?? null,
+        consecutiveEmptyTurns: legacy.consecutive_empty_turns ?? 0,
+        lastTurnAt: legacy.last_turn_at ?? null,
+        updatedAt: legacy.updated_at ?? 0,
+        source: "legacy_bot_profile",
+      };
+    }
+
+    return {
+      projectId,
+      memberId,
+      isPaused: false,
+      pausedReason: null,
+      consecutiveEmptyTurns: 0,
+      lastTurnAt: null,
+      updatedAt: 0,
+      source: "default",
+    };
+  }
+
   setBotPaused(
     projectId: string,
     memberId: string,
     paused: boolean,
     reason?: string | null,
-  ): void {
+  ): BotProjectRuntimeState {
     const now = Date.now();
-    this.memberProfileService.ensureBotProfileForMember(memberId);
+    const effectiveReason = paused ? reason?.trim() || "manual_pause" : null;
+
+    this.db.transaction(() => {
+      this.memberProfileService.ensureBotProfileForMember(memberId);
+
+      if (!paused) {
+        const legacy = this.db
+          .prepare(
+            `SELECT is_paused, paused_reason, consecutive_empty_turns, last_turn_at
+             FROM bot_profiles
+             WHERE member_id = ?
+             LIMIT 1`,
+          )
+          .get(memberId) as
+          | {
+              is_paused: number;
+              paused_reason: string | null;
+              consecutive_empty_turns: number;
+              last_turn_at: number | null;
+            }
+          | undefined;
+
+        if (legacy && legacy.is_paused === 1) {
+          // Preserve legacy global pause for all sibling projects before clearing bot_profiles
+          const siblingProjects = this.db
+            .prepare(
+              `SELECT project_id FROM project_members
+               WHERE member_id = ? AND project_id <> ?`,
+            )
+            .all(memberId, projectId) as Array<{ project_id: string }>;
+
+          const backfillStmt = this.db.prepare(
+            `INSERT OR IGNORE INTO member_project_runtime_state (
+               project_id, member_id, is_paused, paused_reason,
+               consecutive_empty_turns, last_turn_at, updated_at
+             ) VALUES (?, ?, 1, ?, ?, ?, ?)`,
+          );
+          for (const sibling of siblingProjects) {
+            backfillStmt.run(
+              sibling.project_id,
+              memberId,
+              legacy.paused_reason ?? "legacy_global",
+              legacy.consecutive_empty_turns ?? 0,
+              legacy.last_turn_at ?? null,
+              now,
+            );
+          }
+
+          this.db
+            .prepare(
+              `UPDATE bot_profiles
+               SET is_paused = 0,
+                   paused_reason = NULL,
+                   consecutive_empty_turns = 0,
+                   updated_at = ?
+               WHERE member_id = ?`,
+            )
+            .run(now, memberId);
+        }
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO member_project_runtime_state (
+             project_id, member_id, is_paused, paused_reason,
+             consecutive_empty_turns, last_turn_at, updated_at
+           ) VALUES (?, ?, ?, ?, 0, NULL, ?)
+           ON CONFLICT(project_id, member_id) DO UPDATE SET
+             is_paused = excluded.is_paused,
+             paused_reason = excluded.paused_reason,
+             consecutive_empty_turns = CASE WHEN excluded.is_paused = 0 THEN 0 ELSE member_project_runtime_state.consecutive_empty_turns END,
+             updated_at = excluded.updated_at`,
+        )
+        .run(projectId, memberId, paused ? 1 : 0, effectiveReason, now);
+    })();
+
+    this.options.onMemberUpdated?.(projectId, memberId);
+    return this.getBotProjectRuntimeState(projectId, memberId);
+  }
+
+  recordTurnCompletionAndCheckEmptyStreak(
+    projectId: string,
+    memberId: string,
+    outcome: BotTurnOutcome,
+    now = Date.now(),
+  ): { autoPaused: boolean; streak: number } {
+    const cfg = this.orgGuardrailService.getEffectiveConfig(projectId);
+
+    if (outcome === "acted" || outcome === "no_reply") {
+      this.db
+        .prepare(
+          `INSERT INTO member_project_runtime_state (
+             project_id, member_id, is_paused, paused_reason,
+             consecutive_empty_turns, last_turn_at, updated_at
+           ) VALUES (?, ?, 0, NULL, 0, ?, ?)
+           ON CONFLICT(project_id, member_id) DO UPDATE SET
+             consecutive_empty_turns = 0,
+             last_turn_at = excluded.last_turn_at,
+             updated_at = excluded.updated_at`,
+        )
+        .run(projectId, memberId, now, now);
+      return { autoPaused: false, streak: 0 };
+    }
+
+    if (outcome === "empty_turn") {
+      this.db
+        .prepare(
+          `INSERT INTO member_project_runtime_state (
+             project_id, member_id, is_paused, paused_reason,
+             consecutive_empty_turns, last_turn_at, updated_at
+           ) VALUES (?, ?, 0, NULL, 1, ?, ?)
+           ON CONFLICT(project_id, member_id) DO UPDATE SET
+             consecutive_empty_turns = member_project_runtime_state.consecutive_empty_turns + 1,
+             last_turn_at = excluded.last_turn_at,
+             updated_at = excluded.updated_at`,
+        )
+        .run(projectId, memberId, now, now);
+
+      const row = this.db
+        .prepare(
+          `SELECT consecutive_empty_turns
+           FROM member_project_runtime_state
+           WHERE project_id = ? AND member_id = ?
+           LIMIT 1`,
+        )
+        .get(projectId, memberId) as { consecutive_empty_turns: number } | undefined;
+      const streak = row?.consecutive_empty_turns ?? 1;
+
+      if (streak >= cfg.maxConsecutiveEmptyTurns) {
+        this.db
+          .prepare(
+            `UPDATE member_project_runtime_state
+             SET is_paused = 1,
+                 paused_reason = 'consecutive_empty_turns',
+                 updated_at = ?
+             WHERE project_id = ? AND member_id = ?`,
+          )
+          .run(now, projectId, memberId);
+        this.orgGuardrailService.recordEvent({
+          projectId,
+          memberId,
+          guardrailCode: "consecutive_empty_turns",
+          severity: "critical",
+          summary: `连续 ${streak} 个空回合，已自动暂停该 Bot`,
+          detail: { streak, threshold: cfg.maxConsecutiveEmptyTurns, scope: "project_runtime_state" },
+        });
+        return { autoPaused: true, streak };
+      }
+      return { autoPaused: false, streak };
+    }
+
     this.db
       .prepare(
-        `UPDATE bot_profiles
-         SET is_paused = ?,
-             paused_reason = ?,
-             consecutive_empty_turns = CASE WHEN ? = 0 THEN 0 ELSE consecutive_empty_turns END,
-             updated_at = ?
-         WHERE member_id = ?`,
+        `INSERT INTO member_project_runtime_state (
+           project_id, member_id, is_paused, paused_reason,
+           consecutive_empty_turns, last_turn_at, updated_at
+         ) VALUES (?, ?, 0, NULL, 0, ?, ?)
+         ON CONFLICT(project_id, member_id) DO UPDATE SET
+           last_turn_at = excluded.last_turn_at,
+           updated_at = excluded.updated_at`,
       )
-      .run(paused ? 1 : 0, paused ? reason ?? "manual_pause" : null, paused ? 1 : 0, now, memberId);
-    this.options.onMemberUpdated?.(projectId, memberId);
+      .run(projectId, memberId, now, now);
+    return { autoPaused: false, streak: 0 };
   }
 
   /**
@@ -546,14 +787,35 @@ export class BotTurnRunner {
     const profile = this.memberProfileService.ensureBotProfileForMember(input.memberId);
     const modelPrefs = (profile.turnModelPrefs ?? {}) as Record<string, unknown>;
 
-    const check = this.orgGuardrailService.checkPreTurnGuardrails({
-      projectId: input.projectId,
-      memberId: input.memberId,
-      hopCount,
-      threadId: input.threadId ?? null,
-      isDirector,
-      now,
-    });
+    const projectRuntime = this.getBotProjectRuntimeState(
+      input.projectId,
+      input.memberId,
+    );
+    const check =
+      !this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1") && !isDirector
+        ? {
+            allowed: false,
+            heldReason: "multi_bot_disabled",
+            shouldEscalate: false,
+          }
+        : projectRuntime.isPaused
+          ? {
+              allowed: false,
+              heldReason: "bot_paused",
+              shouldEscalate: false,
+              detail: {
+                pausedReason: projectRuntime.pausedReason,
+                scope: projectRuntime.source,
+              },
+            }
+          : this.orgGuardrailService.checkPreTurnGuardrails({
+              projectId: input.projectId,
+              memberId: input.memberId,
+              hopCount,
+              threadId: input.threadId ?? null,
+              isDirector,
+              now,
+            });
 
     const turnId = newId("bturn");
     const status: BotTurn["status"] = check.allowed ? "queued" : "held";
@@ -905,10 +1167,11 @@ export class BotTurnRunner {
             .run(endedAt, endedAt, initial.trigger_delivery_id);
         }
 
-        streakRes = this.orgGuardrailService.recordTurnCompletionAndCheckEmptyStreak(
+        streakRes = this.recordTurnCompletionAndCheckEmptyStreak(
           initial.project_id,
           initial.member_id,
           outcome,
+          endedAt,
         );
       })();
       if (streakRes.autoPaused) {

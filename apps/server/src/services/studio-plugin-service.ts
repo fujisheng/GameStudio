@@ -7,12 +7,129 @@ import {
   UpdateStudioPluginStateSchema,
   type ListStudioPluginsQuery,
   type RegisterStudioPluginInput,
+  type RegisterStudioPluginRawInput,
   type StudioPluginManifest,
   type StudioPluginRecord,
   type StudioPluginStatus,
   type UpdateStudioPluginState,
 } from "@gamestudio/protocol";
 import { ServiceError, parseJson, stringifyJson } from "./json-helpers.js";
+
+export interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+/** 解析 SemVer 字符串（支持可选 v 前缀、两段简写与 +build 元数据忽略） */
+export function parseSemver(version: string): ParsedSemver | null {
+  const trimmed = version.trim();
+  const match =
+    /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+      trimmed,
+    );
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = match[3] !== undefined ? Number(match[3]) : 0;
+  if (
+    !Number.isSafeInteger(major) ||
+    !Number.isSafeInteger(minor) ||
+    !Number.isSafeInteger(patch)
+  ) {
+    return null;
+  }
+  const prerelease = match[4] ? match[4].split(".").filter(Boolean) : [];
+  return { major, minor, patch, prerelease };
+}
+
+/** 遵循 SemVer 2.0.0 优先级比较两个版本（a > b 返回正数，a < b 返回负数，相等返回 0） */
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) {
+    return a.localeCompare(b);
+  }
+  if (pa.major !== pb.major) return pa.major - pb.major;
+  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
+  if (pa.prerelease.length === 0) return 1;
+  if (pb.prerelease.length === 0) return -1;
+
+  const len = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < len; i += 1) {
+    const ai = pa.prerelease[i];
+    const bi = pb.prerelease[i];
+    if (ai === undefined) return -1;
+    if (bi === undefined) return 1;
+    if (ai === bi) continue;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) return Number(ai) - Number(bi);
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ai < bi ? -1 : 1;
+  }
+  return 0;
+}
+
+export interface ProjectPluginConfigRecord {
+  projectId: string;
+  pluginId: string;
+  config: Record<string, unknown>;
+  updatedAt: number | null;
+}
+
+function validateProjectConfigAgainstSchema(
+  plugin: StudioPluginRecord,
+  config: Record<string, unknown>,
+): void {
+  const fields = plugin.manifest.settingsSchema;
+  if (!fields || fields.length === 0) return;
+  const fieldByKey = new Map(fields.map((f) => [f.key, f]));
+  for (const [key, value] of Object.entries(config)) {
+    if (value === null || value === undefined) continue;
+    const field = fieldByKey.get(key);
+    if (!field) continue;
+    if (field.type === "boolean" && typeof value !== "boolean") {
+      throw new ServiceError(
+        `Plugin config field '${key}' must be a boolean`,
+        400,
+        "INVALID_PROJECT_PLUGIN_CONFIG",
+      );
+    }
+    if (field.type === "string" && typeof value !== "string") {
+      throw new ServiceError(
+        `Plugin config field '${key}' must be a string`,
+        400,
+        "INVALID_PROJECT_PLUGIN_CONFIG",
+      );
+    }
+    if (field.type === "select") {
+      if (typeof value !== "string") {
+        throw new ServiceError(
+          `Plugin config field '${key}' must be a string option`,
+          400,
+          "INVALID_PROJECT_PLUGIN_CONFIG",
+        );
+      }
+      if (
+        field.options &&
+        field.options.length > 0 &&
+        !field.options.some((opt) => opt.value === value)
+      ) {
+        throw new ServiceError(
+          `Plugin config field '${key}' value '${value}' is not an allowed option`,
+          400,
+          "INVALID_PROJECT_PLUGIN_CONFIG",
+        );
+      }
+    }
+  }
+}
 
 interface StudioPluginRow {
   id: string;
@@ -86,11 +203,12 @@ export class StudioPluginService {
     this.syncPluginManifests(BUILTIN_STUDIO_PLUGIN_MANIFESTS);
   }
 
-  /** 将一组插件清单幂等同步写入 SQLite 注册表（保留用户启停与有效配置，支持清洗废弃配置键） */
+  /** 将一组插件清单幂等同步写入 SQLite 注册表（semver 感知防降级覆写，保留用户启停与有效配置，支持清洗废弃配置键） */
   syncPluginManifests(
     manifests: ReadonlyArray<StudioPluginManifest>,
     options?: {
       sanitizeConfigKeysByPluginId?: Record<string, ReadonlyArray<string>>;
+      forceDowngrade?: boolean;
     },
   ): void {
     const now = Date.now();
@@ -106,6 +224,11 @@ export class StudioPluginService {
     const updateManifestStmt = this.db.prepare(
       `UPDATE studio_plugins
        SET manifest_json = ?, source = ?, kind = ?, config_json = ?, updated_at = ?
+       WHERE id = ?`,
+    );
+    const updateConfigOnlyStmt = this.db.prepare(
+      `UPDATE studio_plugins
+       SET config_json = ?, updated_at = ?
        WHERE id = ?`,
     );
     const upgradeDefaultInstalledStmt = this.db.prepare(
@@ -151,10 +274,10 @@ export class StudioPluginService {
             now,
           );
         } else {
-          const oldManifest = parseJson<{ defaultInstalled?: boolean }>(
-            existing.manifest_json,
-            {},
-          );
+          const oldManifest = parseJson<{
+            version?: string;
+            defaultInstalled?: boolean;
+          }>(existing.manifest_json, {});
           const sanitizeKeys =
             options?.sanitizeConfigKeysByPluginId?.[manifest.id] ?? [];
           let nextConfigJson = existing.config_json;
@@ -173,6 +296,20 @@ export class StudioPluginService {
             if (configChanged) {
               nextConfigJson = stringifyJson(parsedConfig);
             }
+          }
+
+          const isDowngrade =
+            !options?.forceDowngrade &&
+            typeof oldManifest.version === "string" &&
+            parseSemver(manifest.version) !== null &&
+            parseSemver(oldManifest.version) !== null &&
+            compareSemver(manifest.version, oldManifest.version) < 0;
+
+          if (isDowngrade) {
+            if (configChanged) {
+              updateConfigOnlyStmt.run(nextConfigJson, now, manifest.id);
+            }
+            continue;
           }
 
           const shouldUpgradeUntouchedDefaultInstall =
@@ -360,7 +497,7 @@ export class StudioPluginService {
   }
 
   registerCustomPlugin(
-    rawInput: RegisterStudioPluginInput,
+    rawInput: RegisterStudioPluginRawInput | RegisterStudioPluginInput,
   ): StudioPluginRecord {
     const parsed = RegisterStudioPluginInputSchema.safeParse(rawInput);
     if (!parsed.success) {
@@ -390,14 +527,25 @@ export class StudioPluginService {
       kind: input.kind,
       source: "custom",
       engineTypes: input.engineTypes,
-      capabilities: input.capabilities ?? ["html5_sandbox"],
+      capabilities:
+        input.capabilities ??
+        (input.kind === "game_preview" ? ["html5_sandbox"] : []),
       tags: input.tags ?? [],
       priority: input.priority ?? 100,
       defaultInstalled: input.autoInstall,
       defaultEnabled: input.autoEnable,
       removable: true,
-      previewSubdirs: input.previewSubdirs ?? ["dist", "build", "export/web"],
+      previewSubdirs:
+        input.previewSubdirs ??
+        (input.kind === "game_preview" ? ["dist", "build", "export/web"] : []),
       settingsSchema: input.settingsSchema ?? [],
+      ...(input.contributes ? { contributes: input.contributes } : {}),
+      ...(input.serverEntry ? { serverEntry: input.serverEntry } : {}),
+      ...(input.uiEntry ? { uiEntry: input.uiEntry } : {}),
+      ...(input.cliEntry ? { cliEntry: input.cliEntry } : {}),
+      ...(input.apiVersion ? { apiVersion: input.apiVersion } : {}),
+      ...(input.permissions ? { permissions: input.permissions } : {}),
+      ...(input.checksum ? { checksum: input.checksum } : {}),
     });
 
     const now = Date.now();
@@ -459,14 +607,38 @@ export class StudioPluginService {
     return row ? parseJson<Record<string, unknown>>(row.config_json, {}) : {};
   }
 
+  getProjectPluginConfigRecord(
+    projectId: string,
+    pluginId: string,
+  ): ProjectPluginConfigRecord {
+    this.requirePlugin(pluginId);
+    const row = this.db
+      .prepare(
+        `SELECT * FROM project_plugin_configs
+         WHERE project_id = ? AND plugin_id = ?
+         LIMIT 1`,
+      )
+      .get(projectId, pluginId) as ProjectPluginConfigRow | undefined;
+    return {
+      projectId,
+      pluginId,
+      config: row ? parseJson<Record<string, unknown>>(row.config_json, {}) : {},
+      updatedAt: row ? row.updated_at : null,
+    };
+  }
+
   setProjectPluginConfig(
     projectId: string,
     pluginId: string,
     patch: Record<string, unknown>,
+    options?: { replace?: boolean },
   ): Record<string, unknown> {
-    this.requirePlugin(pluginId);
-    const current = this.getProjectPluginConfig(projectId, pluginId);
-    const merged: Record<string, unknown> = { ...current };
+    const plugin = this.requirePlugin(pluginId);
+    validateProjectConfigAgainstSchema(plugin, patch);
+    const base = options?.replace
+      ? {}
+      : this.getProjectPluginConfig(projectId, pluginId);
+    const merged: Record<string, unknown> = { ...base };
     for (const [k, v] of Object.entries(patch)) {
       if (v === null || v === undefined) {
         delete merged[k];
@@ -485,5 +657,15 @@ export class StudioPluginService {
       )
       .run(projectId, pluginId, stringifyJson(merged), now);
     return merged;
+  }
+
+  setProjectPluginConfigRecord(
+    projectId: string,
+    pluginId: string,
+    patch: Record<string, unknown>,
+    options?: { replace?: boolean },
+  ): ProjectPluginConfigRecord {
+    this.setProjectPluginConfig(projectId, pluginId, patch, options);
+    return this.getProjectPluginConfigRecord(projectId, pluginId);
   }
 }

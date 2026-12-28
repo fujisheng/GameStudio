@@ -293,6 +293,18 @@ export interface AppContext {
   runSelfRebuild?: SelfRebuildHook;
 }
 
+export interface AuthMiddlewareContext {
+  config: Pick<ServerConfig, "cookieName" | "sessionTtlSec" | "cookieSecure">;
+  authService: Pick<
+    AuthService,
+    | "verifySessionTokenWithMeta"
+    | "hasPermission"
+    | "canUserAccessProject"
+    | "getAccessibleProjectIds"
+    | "verifyRunnerToken"
+  >;
+}
+
 /** 统一校验请求体或查询参数并抛出 400 ServiceError */
 export function validateInput<T>(
   schema: ZodType<T, ZodTypeDef, unknown>,
@@ -327,7 +339,7 @@ export interface CandidateSessionToken {
 
 /** 按优先级提取请求中携带的所有候选会话令牌，避免过期 Cookie 遮蔽有效 Bearer Token */
 export function extractCandidateSessionTokens(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "config">,
   req: FastifyRequest,
 ): CandidateSessionToken[] {
   const candidates: CandidateSessionToken[] = [];
@@ -371,14 +383,14 @@ export function extractCandidateSessionTokens(
 
 /** 统一提取用户会话令牌：Cookie 优先，其次 Bearer Token，文件直链 GET 允许 ?sessionToken */
 export function extractUserSessionToken(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "config">,
   req: FastifyRequest,
 ): string {
   return extractCandidateSessionTokens(ctx, req)[0]?.token ?? "";
 }
 
 function resolveSessionUser(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
   req: FastifyRequest,
   reply: FastifyReply,
 ): AuthUser | null {
@@ -401,7 +413,9 @@ function resolveSessionUser(
 }
 
 /** 人类制作人 / Web 客户端 Session Cookie / Bearer 鉴权守卫 */
-export function requireUserSession(ctx: AppContext): preHandlerHookHandler {
+export function requireUserSession(
+  ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
+): preHandlerHookHandler {
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const user = resolveSessionUser(ctx, req, reply);
     if (!user) {
@@ -413,7 +427,7 @@ export function requireUserSession(ctx: AppContext): preHandlerHookHandler {
 
 /** 校验当前登录用户是否具备目标权限及项目访问范围 */
 export function assertUserPermission(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "authService">,
   user: AuthUser,
   permission: UserPermission,
   projectId?: string | null,
@@ -430,7 +444,7 @@ export function assertUserPermission(
 
 /** 校验当前登录用户是否有权查看指定项目 */
 export function assertProjectVisible(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "authService">,
   user: AuthUser,
   projectId: string,
 ): void {
@@ -445,7 +459,7 @@ export function assertProjectVisible(
 
 /** 按当前用户可见项目集合过滤列表 */
 export function filterVisibleByProject<T>(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "authService">,
   user: AuthUser,
   items: readonly T[],
   getProjectId: (item: T) => string | null | undefined,
@@ -462,7 +476,7 @@ export function filterVisibleByProject<T>(
 
 /** 带权限校验的用户鉴权 preHandler 守卫 */
 export function requirePermission(
-  ctx: AppContext,
+  ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
   permission: UserPermission,
   resolveProjectId?: (req: FastifyRequest) => string | undefined,
 ): preHandlerHookHandler {
@@ -478,7 +492,9 @@ export function requirePermission(
 }
 
 /** Runner Bearer Token 鉴权守卫 */
-export function requireRunnerAuth(ctx: AppContext): preHandlerHookHandler {
+export function requireRunnerAuth(
+  ctx: Pick<AuthMiddlewareContext, "authService">,
+): preHandlerHookHandler {
   return async (req: FastifyRequest) => {
     const token = extractBearerToken(req);
     const verified = ctx.authService.verifyRunnerToken(token);

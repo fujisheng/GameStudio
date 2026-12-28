@@ -130,6 +130,12 @@ export const StudioPluginManifestSchema = z.object({
   previewSubdirs: z.array(z.string().trim().min(1).max(160)).default([]),
   settingsSchema: z.array(PluginSettingFieldSchema).default([]),
   contributes: StudioPluginContributesSchema.optional(),
+  serverEntry: z.string().trim().min(1).max(240).optional(),
+  uiEntry: z.string().trim().min(1).max(240).optional(),
+  cliEntry: z.string().trim().min(1).max(240).optional(),
+  apiVersion: z.string().trim().min(1).max(32).optional(),
+  permissions: z.array(z.string().trim().min(1).max(64)).max(64).optional(),
+  checksum: z.string().trim().min(1).max(128).optional(),
 });
 export type StudioPluginManifest = z.infer<typeof StudioPluginManifestSchema>;
 
@@ -164,32 +170,75 @@ export const UpdateStudioPluginStateSchema = z.object({
 });
 export type UpdateStudioPluginState = z.infer<typeof UpdateStudioPluginStateSchema>;
 
-/** 在插件商店注册新插件（用于扩展新游戏引擎预览或能力插件） */
-export const RegisterStudioPluginInputSchema = z.object({
-  id: z
-    .string()
-    .trim()
-    .regex(
-      STUDIO_PLUGIN_ID_REGEX,
-      "Plugin id must be 2-64 lowercase alphanumeric/._- characters",
-    ),
-  name: z.string().trim().min(1).max(80),
-  description: z.string().trim().min(1).max(300),
-  version: z.string().trim().min(1).max(32).optional(),
-  author: z.string().trim().min(1).max(80).optional(),
-  icon: z.string().trim().min(1).max(64).optional(),
-  kind: StudioPluginKindSchema.default("game_preview"),
-  engineTypes: z.array(ProjectEngineTypeSchema).min(1),
-  capabilities: z.array(z.string().trim().min(1).max(64)).optional(),
-  tags: z.array(z.string().trim().min(1).max(32)).optional(),
-  priority: z.number().int().min(-1000).max(1000).optional(),
-  previewSubdirs: z.array(z.string().trim().min(1).max(160)).optional(),
-  settingsSchema: z.array(PluginSettingFieldSchema).optional(),
-  autoInstall: z.boolean().optional().default(true),
-  autoEnable: z.boolean().optional().default(true),
-});
+/** 在插件商店注册新插件（用于扩展新游戏引擎预览、工具或 Markdown 渲染插件） */
+export const RegisterStudioPluginInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .regex(
+        STUDIO_PLUGIN_ID_REGEX,
+        "Plugin id must be 2-64 lowercase alphanumeric/._- characters",
+      ),
+    name: z.string().trim().min(1).max(80),
+    description: z.string().trim().min(1).max(300),
+    version: z.string().trim().min(1).max(32).optional(),
+    author: z.string().trim().min(1).max(80).optional(),
+    icon: z.string().trim().min(1).max(64).optional(),
+    kind: StudioPluginKindSchema.default("game_preview"),
+    engineTypes: z.array(ProjectEngineTypeSchema).optional().default([]),
+    capabilities: z.array(z.string().trim().min(1).max(64)).optional(),
+    tags: z.array(z.string().trim().min(1).max(32)).optional(),
+    priority: z.number().int().min(-1000).max(1000).optional(),
+    previewSubdirs: z.array(z.string().trim().min(1).max(160)).optional(),
+    settingsSchema: z.array(PluginSettingFieldSchema).optional(),
+    contributes: StudioPluginContributesSchema.optional(),
+    serverEntry: z.string().trim().min(1).max(240).optional(),
+    uiEntry: z.string().trim().min(1).max(240).optional(),
+    cliEntry: z.string().trim().min(1).max(240).optional(),
+    apiVersion: z.string().trim().min(1).max(32).optional(),
+    permissions: z.array(z.string().trim().min(1).max(64)).max(64).optional(),
+    checksum: z.string().trim().min(1).max(128).optional(),
+    autoInstall: z.boolean().optional().default(true),
+    autoEnable: z.boolean().optional().default(true),
+  })
+  .superRefine((val, ctx) => {
+    if (val.kind === "game_preview" && val.engineTypes.length < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.too_small,
+        minimum: 1,
+        type: "array",
+        inclusive: true,
+        path: ["engineTypes"],
+        message: "game_preview plugin requires at least 1 engineType",
+      });
+    }
+  });
 export type RegisterStudioPluginInput = z.infer<
   typeof RegisterStudioPluginInputSchema
+>;
+export type RegisterStudioPluginRawInput = z.input<
+  typeof RegisterStudioPluginInputSchema
+>;
+
+/** 项目级插件配置更新请求体（默认全量替换，replace=false 支持局部合并，值为 null 时删除键） */
+export const UpdateProjectPluginConfigBodySchema = z.object({
+  config: z.record(z.unknown()),
+  replace: z.boolean().optional().default(true),
+});
+export type UpdateProjectPluginConfigBody = z.infer<
+  typeof UpdateProjectPluginConfigBodySchema
+>;
+
+/** 项目级插件配置响应体 */
+export const ProjectPluginConfigResponseSchema = z.object({
+  projectId: z.string(),
+  pluginId: z.string(),
+  config: z.record(z.unknown()),
+  updatedAt: z.number().nullable(),
+});
+export type ProjectPluginConfigResponse = z.infer<
+  typeof ProjectPluginConfigResponseSchema
 >;
 
 /** Unity 预览构建来源 */

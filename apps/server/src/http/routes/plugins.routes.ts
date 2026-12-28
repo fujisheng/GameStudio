@@ -9,6 +9,7 @@ import {
   RegisterStudioPluginInputSchema,
   TriggerUnityWebGLBuildBodySchema,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
+  UpdateProjectPluginConfigBodySchema,
   UpdateStudioPluginStateSchema,
   UpdateUnityPreviewConfigBodySchema,
 } from "@gamestudio/protocol";
@@ -335,15 +336,7 @@ export async function registerPluginRoutes(
         })
         .catch(() => undefined);
     }
-    const hostPlugin = ctx.pluginHost.getPlugin(pluginId) as
-      | (typeof existing extends never ? never : { onUninstall?: () => Promise<void> | void; close?: () => Promise<void> | void })
-      | undefined;
-    if (typeof hostPlugin?.onUninstall === "function") {
-      await Promise.resolve(hostPlugin.onUninstall()).catch(() => undefined);
-    }
-    if (typeof hostPlugin?.close === "function") {
-      await Promise.resolve(hostPlugin.close()).catch(() => undefined);
-    }
+    await ctx.pluginHost.unloadPlugin(pluginId);
     ctx.wsHub.unregisterPluginWsChannel(pluginId);
     return { deleted: true, pluginId };
   });
@@ -456,7 +449,50 @@ export async function registerPluginRoutes(
     },
   );
 
-  // 3. 通用自定义游戏预览插件状态接口
+  // 3. 通用项目级插件配置与游戏预览插件状态接口
+  app.get(
+    "/api/projects/:projectId/plugins/:pluginId/config",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, pluginId } = req.params as {
+        projectId: string;
+        pluginId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      ctx.projectService.requireProjectById(projectId);
+      return ctx.studioPluginService.getProjectPluginConfigRecord(
+        projectId,
+        pluginId,
+      );
+    },
+  );
+
+  app.put(
+    "/api/projects/:projectId/plugins/:pluginId/config",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, pluginId } = req.params as {
+        projectId: string;
+        pluginId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "project_manage", projectId);
+      ctx.projectService.requireProjectById(projectId);
+      const body = validateInput(
+        UpdateProjectPluginConfigBodySchema,
+        req.body ?? {},
+        "INVALID_PROJECT_PLUGIN_CONFIG",
+      );
+      return ctx.studioPluginService.setProjectPluginConfigRecord(
+        projectId,
+        pluginId,
+        body.config,
+        { replace: body.replace },
+      );
+    },
+  );
+
   app.get(
     "/api/projects/:projectId/plugins/:pluginId/preview-status",
     { preHandler: userGuard },
@@ -467,6 +503,10 @@ export async function registerPluginRoutes(
       };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const provider = ctx.pluginHost.getGamePreviewProvider(pluginId);
+      if (provider) {
+        return await provider.getStatus(projectId);
+      }
       return ctx.unityPreviewService.getCustomPluginPreviewStatus(
         projectId,
         pluginId,
@@ -474,8 +514,17 @@ export async function registerPluginRoutes(
     },
   );
 
-  // 3.5 挂载所有已注册服务端插件声明的 HTTP 路由（与核心路由零耦合）
-  await ctx.pluginHost.registerAllRoutes(app, ctx);
+  // 3.5 挂载所有已注册服务端插件声明的 HTTP 路由（窄权上下文，切断对 AppContext 的反向依赖）
+  await ctx.pluginHost.registerAllRoutes(app, {
+    authService: ctx.authService,
+    requireUserSession: () => requireUserSession(ctx),
+    getProjectMeta: (projectId) => {
+      const proj = ctx.projectService.getProjectById(projectId);
+      return proj
+        ? { id: proj.id, name: proj.name, engineType: proj.engineType }
+        : null;
+    },
+  });
 
   // 4. 独立剥离 Cookie 的 Unity & 自定义游戏预览 WebGL/WASM 沙箱网关（先验签/鉴权再剥离 Cookie）
   await app.register(async (pluginSandboxApp) => {
@@ -649,10 +698,15 @@ export async function registerPluginRoutes(
       }
 
       ctx.projectService.requireProjectById(params.projectId);
-      const { buildDir } = ctx.unityPreviewService.resolveCustomPluginServableDir(
-        params.projectId,
+      const previewProvider = ctx.pluginHost.getGamePreviewProvider(
         params.pluginId,
       );
+      const { buildDir } = previewProvider
+        ? await previewProvider.resolveServableDir(params.projectId)
+        : ctx.unityPreviewService.resolveCustomPluginServableDir(
+            params.projectId,
+            params.pluginId,
+          );
       if (!buildDir) {
         applyWebGlSandboxSecurityHeaders(reply, req, prefix);
         return reply.status(404).send({
