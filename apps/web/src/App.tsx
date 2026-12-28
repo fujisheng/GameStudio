@@ -1,10 +1,15 @@
 import { Suspense, lazy } from "react";
 import { AppShell } from "./components/AppShell";
-import { LoginView } from "./components/LoginView";
 import { ToastProvider } from "./components/ui/Toast";
 import { ChunkErrorBoundary } from "./lib/lazy-with-retry";
 import { StudioProvider, useStudio } from "./lib/store";
 import { WorkspaceV3Provider } from "./lib/v3/workspace-context";
+
+const LazyLoginView = lazy(() =>
+  import("./components/LoginView").then((m) => ({
+    default: m.LoginView,
+  })),
+);
 
 const LazyP6aOverlayGallery = import.meta.env.DEV
   ? lazy(() =>
@@ -56,7 +61,17 @@ function StudioRoot() {
   }
 
   if (authStatus === "unauthenticated") {
-    return <LoginView />;
+    return (
+      <Suspense
+        fallback={
+          <div className="gs-page h-dvh w-full overflow-hidden flex items-center justify-center text-xs gs-text-muted">
+            正在加载登录界面...
+          </div>
+        }
+      >
+        <LazyLoginView />
+      </Suspense>
+    );
   }
 
   return <AppShell />;

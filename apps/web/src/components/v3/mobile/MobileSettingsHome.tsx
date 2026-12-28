@@ -1,9 +1,10 @@
 import { Suspense, lazy, useState } from "react";
-import type {
-  AvatarToneId,
-  SubscriptionUsageSummary,
-  UserAvatarPresetId,
-  V3AvatarPresetId,
+import {
+  isValidUserAvatarPresetId,
+  type AvatarToneId,
+  type SubscriptionUsageSummary,
+  type UserAvatarPresetId,
+  type V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import {
@@ -94,14 +95,16 @@ export function MobileSettingsHome({
     presetId: V3AvatarPresetId;
     tone: AvatarToneId;
   }) => {
+    if (!isValidUserAvatarPresetId(next.presetId)) {
+      setAvatarError("无效的头像预设");
+      return;
+    }
     setAvatarBusy(true);
     setAvatarError(null);
     try {
       if (typeof api.updateMe === "function") {
         await api.updateMe({
-          avatarId: next.presetId.startsWith("h")
-            ? (next.presetId as UserAvatarPresetId)
-            : undefined,
+          avatarId: next.presetId as UserAvatarPresetId,
           avatarTone: next.tone,
         });
       }
@@ -155,15 +158,9 @@ export function MobileSettingsHome({
       <div data-testid="mobile-settings-home" className="flex flex-col gap-3 min-w-0">
         {/* Profile Card */}
         <div className="flex min-w-0 items-center gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
-          <button
-            type="button"
-            data-testid="mobile-me-avatar-btn"
-            aria-label="更换头像"
-            onClick={() => {
-              setAvatarError(null);
-              setAvatarPickerOpen(true);
-            }}
-            className="relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+          <div
+            data-testid="mobile-me-header-avatar"
+            className="relative shrink-0 rounded-full"
           >
             <UserAvatar
               avatarId={avatarId}
@@ -171,10 +168,7 @@ export function MobileSettingsHome({
               displayName={displayName}
               size="lg"
             />
-            <span className="absolute -right-0.5 -bottom-0.5 flex h-5 w-5 items-center justify-center rounded-full gs-ring-hairline bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-              <StudioIcon name="edit" size="xs" />
-            </span>
-          </button>
+          </div>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 min-w-0">
@@ -210,6 +204,21 @@ export function MobileSettingsHome({
               ) : null}
             </div>
           </div>
+
+          <button
+            type="button"
+            data-testid="mobile-me-avatar-btn"
+            data-avatar-settings-entry="explicit"
+            aria-label="头像设置"
+            onClick={() => {
+              setAvatarError(null);
+              setAvatarPickerOpen(true);
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+          >
+            <StudioIcon name="edit" size="xs" tone="muted" />
+            <span>头像设置</span>
+          </button>
         </div>
 
         {/* Grouped Quick Status, Search, Quota, Notifications & Studio Pages */}

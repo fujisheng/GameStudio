@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
@@ -13,8 +13,14 @@ import { useOptionalStudio } from "../../store";
 import { useOptionalWorkspaceV3 } from "../../v3/workspace-context";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { PreviewStartScreen } from "./PreviewStartScreen";
-import { UnityLiveStreamStage, type UnityLiveMode } from "./UnityLiveStreamStage";
+import type { UnityLiveMode } from "./UnityLiveStreamStage";
 import { resolveDefaultViewportFromInspection } from "./unity-live-viewport";
+
+const LazyUnityLiveStreamStage = lazy(() =>
+  import("./UnityLiveStreamStage").then((m) => ({
+    default: m.UnityLiveStreamStage,
+  })),
+);
 
 type UnityPreviewMode = "webgl" | "live";
 
@@ -40,7 +46,7 @@ interface UnityTelemetryState {
   ticks: number;
 }
 
-function UnityGamePreviewStage({
+export function UnityGamePreviewStage({
   project,
   pluginRecord,
   viewport,
@@ -456,41 +462,50 @@ function UnityGamePreviewStage({
     return (
       <>
         {renderedModeSwitcher}
-        <UnityLiveStreamStage
-          project={project}
-          inspection={inspection}
-          inspectionLoaded={!loadingStatus}
-          viewport={viewport}
-          bezelSizeClass={bezelSizeClass}
-          liveMode={liveMode}
-          onLiveModeChange={setLiveMode}
-          modeSwitcher={toolbarSlots?.modeEl ? null : modeSwitcher}
-          onBackToChat={onBackToChat}
-          onLiveActiveChange={(active) => {
-            if (active) {
-              onCanPreviewChange?.(true, null);
-            }
-            onLiveActiveChange?.(active);
-          }}
-          onOpenProjectSettings={() => {
-            if (v3) {
-              v3.setActiveDomain("team", { projectId: project.id });
-              v3.setTeamSubView("project_settings");
-            } else {
-              studio?.setProjectViewMode("team");
-            }
-          }}
-          onSwitchToWebgl={() => {
-            setModeTouched(true);
-            setWebglStarted(false);
-            setPreviewMode("webgl");
-          }}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={onToggleFullscreen}
-          toolbarSlots={toolbarSlots}
-          paneActive={paneActive}
-          layoutKey={layoutKey}
-        />
+        <Suspense
+          fallback={
+            <div className="flex h-full w-full items-center justify-center gap-2 text-xs gs-text-muted">
+              <StudioIcon name="loader" size="sm" spin />
+              <span>正在加载 Unity 实时画面…</span>
+            </div>
+          }
+        >
+          <LazyUnityLiveStreamStage
+            project={project}
+            inspection={inspection}
+            inspectionLoaded={!loadingStatus}
+            viewport={viewport}
+            bezelSizeClass={bezelSizeClass}
+            liveMode={liveMode}
+            onLiveModeChange={setLiveMode}
+            modeSwitcher={toolbarSlots?.modeEl ? null : modeSwitcher}
+            onBackToChat={onBackToChat}
+            onLiveActiveChange={(active) => {
+              if (active) {
+                onCanPreviewChange?.(true, null);
+              }
+              onLiveActiveChange?.(active);
+            }}
+            onOpenProjectSettings={() => {
+              if (v3) {
+                v3.setActiveDomain("team", { projectId: project.id });
+                v3.setTeamSubView("project_settings");
+              } else {
+                studio?.setProjectViewMode("team");
+              }
+            }}
+            onSwitchToWebgl={() => {
+              setModeTouched(true);
+              setWebglStarted(false);
+              setPreviewMode("webgl");
+            }}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            toolbarSlots={toolbarSlots}
+            paneActive={paneActive}
+            layoutKey={layoutKey}
+          />
+        </Suspense>
       </>
     );
   }

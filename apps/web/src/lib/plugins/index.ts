@@ -2,15 +2,12 @@ import {
   defaultGamePreviewPluginRegistry,
   defaultStudioToolPluginRegistry,
 } from "./registry";
-import { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
-import { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
+import { registerLazyBuiltinPreviewPlugins } from "./builtin-loader";
 import { builtinBrowserToolPlugin } from "./browser";
 import { builtinGamePreviewLinkHandler } from "./preview-link-handler";
 
-// 注册内置游戏预览插件（按 priority 降序匹配；新增游戏插件可在此注册或通过设置内插件 Store 动态注册）
-defaultGamePreviewPluginRegistry
-  .register(unityGamePreviewPlugin)
-  .register(webGamePreviewPlugin);
+// 幂等注册轻量级懒加载内置游戏预览插件（零重模块静态导入，打断 store ↔ plugins 循环）
+registerLazyBuiltinPreviewPlugins(defaultGamePreviewPluginRegistry);
 
 // 注册工具插件扩展点适配器（仅在插件商店明确安装并启用后才会激活挂载 UI）
 defaultStudioToolPluginRegistry.register(builtinBrowserToolPlugin);
@@ -68,8 +65,12 @@ export {
   type ResolvedStatusBarItem,
   type ResolvedStudioToolPlugin,
 } from "./registry";
-export { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
-export { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
+export {
+  lazyUnityGamePreviewPlugin as unityGamePreviewPlugin,
+  lazyWebGamePreviewPlugin as webGamePreviewPlugin,
+  ensurePreviewPluginsLoaded,
+  ensureMarkdownPluginsLoaded,
+} from "./builtin-loader";
 export { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
 export { builtinBrowserToolPlugin } from "./browser";
 export {

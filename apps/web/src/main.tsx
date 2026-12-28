@@ -17,7 +17,6 @@ import { installAutoHideScrollbars } from "./lib/auto-hide-scrollbars";
 import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
-import { ensureBuiltinOnboardingSlotsRegistered } from "./components/onboarding/registerBuiltinSlots";
 import {
   applyStudioThemeAttributes,
   readInitialStudioThemeId,
@@ -42,7 +41,6 @@ try {
 
 installGlobalChunkPreloadRecovery();
 installAutoHideScrollbars();
-ensureBuiltinOnboardingSlotsRegistered();
 registerStudioServiceWorker();
 void notifyMobileAppReady();
 

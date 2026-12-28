@@ -4,7 +4,12 @@ import { api } from "../../lib/api";
 import { useStudio } from "../../lib/store";
 import { AvatarPicker } from "../AvatarPicker";
 import { StudioSelect } from "../ui/StudioSelect";
-import { getOnboardingSlot, registerOnboardingSlot } from "./registry";
+import {
+  ensureBuiltinOnboardingSlotsLoaded,
+  getOnboardingSlot,
+  registerOnboardingSlot,
+} from "./slot-helpers";
+export { ensureBuiltinOnboardingSlotsLoaded };
 import type { OnboardingSlotProps } from "./types";
 
 function OnboardingAvatarSlot(_props: OnboardingSlotProps) {

@@ -2,7 +2,10 @@ import { useEffect, useRef } from "react";
 import { ENGINE_TYPE_LABELS } from "../../../lib/format";
 import { useStudio } from "../../../lib/store";
 import { StudioIcon } from "../../icons";
-import { getOnboardingSlot } from "../registry";
+import {
+  ensureBuiltinOnboardingSlotsLoaded,
+  useOnboardingSlot,
+} from "../slot-helpers";
 import type { OnboardingStepProps } from "../types";
 
 export function ProjectStep({
@@ -13,7 +16,12 @@ export function ProjectStep({
 }: OnboardingStepProps) {
   const { projects, openCreateProjectModal, can } = useStudio();
   const canManageProjects = can("project_manage");
-  const OrgTemplateSlot = getOnboardingSlot("project.orgTemplate");
+  const OrgTemplateSlot = useOnboardingSlot("project.orgTemplate");
+  useEffect(() => {
+    if (!OrgTemplateSlot) {
+      void ensureBuiltinOnboardingSlotsLoaded();
+    }
+  }, [OrgTemplateSlot]);
 
   const initialProjectIdsRef = useRef<Set<string> | null>(null);
   if (initialProjectIdsRef.current === null) {
