@@ -1,14 +1,19 @@
 import { useState } from "react";
-import type { OrgMessage } from "@gamestudio/protocol";
+import type { OrgMessage, StructuredMention } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
+import { extractMentionsFromOrgMessage } from "../../../lib/mentions/parser";
+import type { MentionMemberLike } from "../../../lib/mentions/types";
 import { splitDiffFilePath } from "../../../lib/report-diff-utils";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
+import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { Button } from "../../ui/Button";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
 export interface OrgMessageCardProps {
   projectId: string;
   message: OrgMessage;
+  members?: ReadonlyArray<MentionMemberLike>;
+  onMentionClick?: (mention: StructuredMention) => void;
   onOpenWorkItem?: (itemId: string) => void;
   onOpenDiff?: (taskId: string, filePath: string) => void;
   onOpenReport?: (taskId: string) => void;
@@ -106,12 +111,15 @@ function statusToTone(status: string | null): StatusDotTone {
 export function OrgMessageCard({
   projectId,
   message,
+  members,
+  onMentionClick,
   onOpenWorkItem,
   onOpenDiff,
   onOpenReport,
   onActionDone,
 }: OrgMessageCardProps) {
   const rightDock = useOptionalRightDockActions();
+  const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -236,7 +244,12 @@ export function OrgMessageCard({
             </div>
           ) : (
             <div className="px-3 py-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {readString(payload, ["summary"]) || "可打开辅助面板查看完整变更或任务报告。"}
+              <ChatAutolinkText
+                text={readString(payload, ["summary"]) || "可打开辅助面板查看完整变更或任务报告。"}
+                mentions={msgMentions}
+                members={members}
+                onMentionClick={onMentionClick}
+              />
             </div>
           )}
 
@@ -332,7 +345,16 @@ export function OrgMessageCard({
             </div>
             {(readString(payload, ["summary"]) || readString(payload, ["itemStatus"])) ? (
               <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {readString(payload, ["summary"]) || `状态：${formatStatusZh(readString(payload, ["itemStatus"]))}`}
+                {readString(payload, ["summary"]) ? (
+                  <ChatAutolinkText
+                    text={readString(payload, ["summary"])!}
+                    mentions={msgMentions}
+                    members={members}
+                    onMentionClick={onMentionClick}
+                  />
+                ) : (
+                  `状态：${formatStatusZh(readString(payload, ["itemStatus"]))}`
+                )}
               </div>
             ) : null}
           </div>
@@ -355,7 +377,12 @@ export function OrgMessageCard({
             </div>
             {readString(payload, ["summary"]) ? (
               <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {readString(payload, ["summary"])}
+                <ChatAutolinkText
+                  text={readString(payload, ["summary"])!}
+                  mentions={msgMentions}
+                  members={members}
+                  onMentionClick={onMentionClick}
+                />
               </div>
             ) : null}
           </div>

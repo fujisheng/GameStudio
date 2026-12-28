@@ -9,11 +9,16 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import type {
-  ReportAnnotation,
-  ReportAnnotationAnchor,
-  ReportAnnotationKind,
+import type { StructuredMention } from "@gamestudio/protocol";
+import {
+  api,
+  type ReportAnnotation,
+  type ReportAnnotationAnchor,
+  type ReportAnnotationKind,
 } from "../lib/api";
+import { createOrgMentionAdapter } from "../lib/mentions/parser";
+import type { MentionMemberLike } from "../lib/mentions/types";
+import { useMentionAutocomplete } from "../lib/mentions/use-mention-autocomplete";
 import {
   ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX,
   buildAnnotatableTextIndex,
@@ -33,8 +38,12 @@ import {
   ANNOTATION_STATUS_META,
   extractSelectionAnchorFromContainer,
 } from "../lib/report-annotations-ui";
+import { useOptionalRightDockActions } from "../lib/right-dock/context";
+import { useOptionalStudio } from "../lib/store";
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
+import { MentionPopover } from "./chat/MentionPopover";
 import { StudioIcon } from "./icons";
+import { ChatAutolinkText } from "./right-dock/ChatAutolinkText";
 import { formatSendShortcutLabel } from "../lib/platform-shortcuts";
 import {
   copyTextSafely,
@@ -46,6 +55,8 @@ export interface ReportInlineAnnotationLayerProps {
   containerRef: RefObject<HTMLElement | null>;
   active: boolean;
   controller: TargetReportAnnotationsController;
+  projectId?: string | null;
+  members?: ReadonlyArray<MentionMemberLike>;
   hoveredAnnotationId?: string | null;
   flashedAnnotationId?: string | null;
   onHoverAnnotation?: (id: string | null) => void;
@@ -294,6 +305,8 @@ export function ReportInlineAnnotationLayer({
   containerRef,
   active,
   controller,
+  projectId: projectIdProp,
+  members: membersProp,
   hoveredAnnotationId = null,
   flashedAnnotationId = null,
   onHoverAnnotation,
@@ -331,15 +344,125 @@ export function ReportInlineAnnotationLayer({
   const { contextMenu, openContextMenu, closeContextMenu } =
     useQuoteContextMenu();
 
+  const studio = useOptionalStudio();
+  const rightDock = useOptionalRightDockActions();
+  const [loadedOrgMembers, setLoadedOrgMembers] = useState<MentionMemberLike[]>([]);
+
   const composerRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const draftInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const popoverEditInputRef = useRef<HTMLTextAreaElement | null>(null);
   const draftRef = useRef<InlineDraftState | null>(null);
   draftRef.current = draft;
   const draftCommentRef = useRef("");
   draftCommentRef.current = draftComment;
   const draftLockedRef = useRef(false);
   const rafRef = useRef<number | null>(null);
+
+  const effectiveProjectId =
+    projectIdProp ??
+    controller.annotations[0]?.projectId ??
+    (studio?.selectedProjectId && studio.selectedProjectId !== "all"
+      ? studio.selectedProjectId
+      : null);
+
+  const needsMembers =
+    !membersProp &&
+    Boolean(effectiveProjectId) &&
+    (draft !== null ||
+      popoverEditing ||
+      controller.annotations.some((a) => a.commentMd.includes("@")));
+
+  useEffect(() => {
+    if (
+      !needsMembers ||
+      !effectiveProjectId ||
+      typeof api.listProjectOrgMembers !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listProjectOrgMembers(effectiveProjectId)
+      .then((res) => {
+        if (!cancelled && Array.isArray(res?.members)) {
+          setLoadedOrgMembers(res.members);
+        }
+      })
+      .catch(() => {
+        // Fallback to studio.members silently
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveProjectId, needsMembers]);
+
+  const resolvedMembers = useMemo<ReadonlyArray<MentionMemberLike>>(() => {
+    if (membersProp) return membersProp;
+    if (loadedOrgMembers.length > 0) return loadedOrgMembers;
+    return studio?.members ?? [];
+  }, [loadedOrgMembers, membersProp, studio?.members]);
+
+  const mentionAdapter = useMemo(
+    () =>
+      createOrgMentionAdapter({
+        members: resolvedMembers,
+        includeAll: true,
+        includeRoles: true,
+      }),
+    [resolvedMembers],
+  );
+
+  const draftMention = useMentionAutocomplete({
+    value: draftComment,
+    onChange: (next) => {
+      draftLockedRef.current = true;
+      setDraftComment(next);
+    },
+    textareaRef: draftInputRef,
+    adapter: mentionAdapter,
+    enabled: draft !== null,
+  });
+
+  const popoverEditMention = useMentionAutocomplete({
+    value: popoverEditText,
+    onChange: setPopoverEditText,
+    textareaRef: popoverEditInputRef,
+    adapter: mentionAdapter,
+    enabled: popoverEditing,
+  });
+
+  const handleMentionClick = useCallback(
+    (mention: StructuredMention) => {
+      if (!effectiveProjectId) return;
+      if (mention.kind === "member") {
+        rightDock?.openRightDockPane({
+          kind: "member_profile",
+          title: mention.displayLabel ? `${mention.displayLabel} · 档案与设置` : "成员资料",
+          payload: {
+            projectId: effectiveProjectId,
+            memberId: mention.id,
+            initialTab: "profile",
+          },
+        });
+      } else if (mention.kind === "task") {
+        rightDock?.openRightDockPane({
+          kind: "work_item",
+          payload: { projectId: effectiveProjectId, itemId: mention.id },
+        });
+      } else if (mention.kind === "doc") {
+        rightDock?.openRightDockPane({
+          kind: "knowledge_doc",
+          payload: {
+            projectId: effectiveProjectId,
+            path: mention.id,
+            title: mention.displayLabel || mention.id.split("/").pop() || mention.id,
+          },
+        });
+      }
+    },
+    [effectiveProjectId, rightDock],
+  );
 
   const recomputeLayouts = useCallback(() => {
     const container = containerRef.current;
@@ -929,6 +1052,9 @@ export function ReportInlineAnnotationLayer({
   const handleDraftTextareaKeyDown = (
     e: KeyboardEvent<HTMLTextAreaElement>,
   ) => {
+    if (draftMention.handleKeyDown(e)) {
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       void handleSubmitDraft();
@@ -1326,10 +1452,20 @@ export function ReportInlineAnnotationLayer({
             onChange={(e) => {
               draftLockedRef.current = true;
               setDraftComment(e.target.value);
+              draftMention.syncFromTextarea(e.currentTarget);
             }}
+            onSelect={(e) => draftMention.syncFromTextarea(e.currentTarget)}
+            onClick={(e) => draftMention.syncFromTextarea(e.currentTarget)}
+            onKeyUp={(e) => draftMention.syncFromTextarea(e.currentTarget)}
             onKeyDown={handleDraftTextareaKeyDown}
-            placeholder={`写下针对选中文字的批注…（${formatSendShortcutLabel()} 保存）`}
+            placeholder={`写下针对选中文字的批注…（可 @ 提及成员，${formatSendShortcutLabel()} 保存）`}
             className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed resize-y"
+          />
+          <MentionPopover
+            controller={draftMention}
+            anchorRef={draftInputRef}
+            testId="inline-annotation-mention-autocomplete"
+            insideAnnotationUi
           />
 
           <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1510,11 +1646,27 @@ export function ReportInlineAnnotationLayer({
                   ))}
                 </div>
                 <textarea
+                  ref={popoverEditInputRef}
                   rows={2}
                   data-testid="inline-popover-edit-input"
                   value={popoverEditText}
-                  onChange={(e) => setPopoverEditText(e.target.value)}
+                  onChange={(e) => {
+                    setPopoverEditText(e.target.value);
+                    popoverEditMention.syncFromTextarea(e.currentTarget);
+                  }}
+                  onSelect={(e) => popoverEditMention.syncFromTextarea(e.currentTarget)}
+                  onClick={(e) => popoverEditMention.syncFromTextarea(e.currentTarget)}
+                  onKeyUp={(e) => popoverEditMention.syncFromTextarea(e.currentTarget)}
+                  onKeyDown={(e) => {
+                    popoverEditMention.handleKeyDown(e);
+                  }}
                   className="gs-input w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                />
+                <MentionPopover
+                  controller={popoverEditMention}
+                  anchorRef={popoverEditInputRef}
+                  testId="inline-annotation-edit-mention-autocomplete"
+                  insideAnnotationUi
                 />
                 <div className="flex items-center justify-end gap-1.5">
                   <button
@@ -1537,7 +1689,11 @@ export function ReportInlineAnnotationLayer({
               </div>
             ) : (
               <p className="text-[13px] text-[var(--foreground,var(--gs-text))] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                {ann.commentMd}
+                <ChatAutolinkText
+                  text={ann.commentMd}
+                  members={resolvedMembers}
+                  onMentionClick={handleMentionClick}
+                />
               </p>
             )}
 

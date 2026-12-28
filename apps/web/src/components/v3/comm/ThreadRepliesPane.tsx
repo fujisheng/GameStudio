@@ -3,17 +3,21 @@ import type {
   OrgMessage,
   OrgThread,
   ProjectOrgMember,
+  StructuredMention,
   WorkItem,
 } from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import {
-  applyMentionToText,
-  buildMentionSuggestions,
-  extractActiveMentionQuery,
   formatCommTime,
   notifyCommThreadsChanged,
   subscribeCommThreadsChanged,
 } from "../../../lib/api-v3/threads";
+import {
+  createOrgMentionAdapter,
+  extractMentionsFromOrgMessage,
+  reconcileStructuredMentions,
+} from "../../../lib/mentions/parser";
+import { useMentionAutocomplete } from "../../../lib/mentions/use-mention-autocomplete";
 import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
@@ -30,7 +34,6 @@ import {
   resolveCurrentUserChatIdentity,
   resolveOtherHumanOrBotIdentity,
 } from "../../chat/ChatSenderIdentity";
-import { ComposerPopoverAnchor } from "../../chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
@@ -74,7 +77,6 @@ export function ThreadRepliesPane({
   const [replyDraft, setReplyDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [activeMentionIdx, setActiveMentionIdx] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -165,15 +167,22 @@ export function ThreadRepliesPane({
     });
   };
 
-  const mentionMatch = useMemo(() => extractActiveMentionQuery(replyDraft), [replyDraft]);
-  const mentionSuggestions = useMemo(
-    () => buildMentionSuggestions(replyDraft, members),
-    [replyDraft, members],
+  const mentionAdapter = useMemo(
+    () =>
+      createOrgMentionAdapter({
+        members,
+        workItems,
+        includeAll: true,
+        includeRoles: true,
+      }),
+    [members, workItems],
   );
-
-  useEffect(() => {
-    setActiveMentionIdx(0);
-  }, [mentionMatch]);
+  const mentionAutocomplete = useMentionAutocomplete({
+    value: replyDraft,
+    onChange: setReplyDraft,
+    textareaRef,
+    adapter: mentionAdapter,
+  });
 
   const rootMessage = useMemo<OrgMessage | null>(() => {
     if (messages.length === 0) return null;
@@ -220,9 +229,44 @@ export function ThreadRepliesPane({
     });
   };
 
+  const handleMentionClick = useCallback(
+    (mention: StructuredMention) => {
+      if (mention.kind === "member") {
+        openPane({
+          kind: "member_profile",
+          title: mention.displayLabel ? `${mention.displayLabel} · 档案与设置` : "成员资料",
+          payload: {
+            projectId,
+            memberId: mention.id,
+            initialTab: "profile",
+          },
+        });
+      } else if (mention.kind === "task") {
+        openPane({
+          kind: "work_item",
+          payload: { projectId, itemId: mention.id },
+        });
+      } else if (mention.kind === "doc") {
+        openPane({
+          kind: "knowledge_doc",
+          payload: {
+            projectId,
+            path: mention.id,
+            title: mention.displayLabel || mention.id.split("/").pop() || mention.id,
+          },
+        });
+      }
+    },
+    [openPane, projectId],
+  );
+
   const handleSendReply = async () => {
     const text = replyDraft.trim();
     if (!text || !rootMessage || sending) return;
+    const reconciledMentions = reconcileStructuredMentions(
+      text,
+      mentionAutocomplete.mentions,
+    );
     setSending(true);
     setSendError(null);
     try {
@@ -231,8 +275,12 @@ export function ThreadRepliesPane({
         subject: "",
         bodyMd: text,
         replyToMessageId: rootMessage.id,
+        ...(reconciledMentions.length > 0
+          ? { payload: { mentions: reconciledMentions } }
+          : {}),
       });
       setReplyDraft("");
+      mentionAutocomplete.resetMentions();
       notifyCommThreadsChanged(projectId);
       await loadData();
     } catch (err) {
@@ -364,6 +412,10 @@ export function ThreadRepliesPane({
                     <MarkdownContent
                       content={rootMessage.bodyMd}
                       context={{ surface: "chat", projectId }}
+                      mentions={extractMentionsFromOrgMessage(rootMessage)}
+                      mentionMembers={members}
+                      onMentionClick={handleMentionClick}
+                      highlightMentions
                     />
                   </div>
                   {rootFilePath ? (
@@ -453,6 +505,10 @@ export function ThreadRepliesPane({
                           <MarkdownContent
                             content={reply.bodyMd}
                             context={{ surface: "chat", projectId }}
+                            mentions={extractMentionsFromOrgMessage(reply)}
+                            mentionMembers={members}
+                            onMentionClick={handleMentionClick}
+                            highlightMentions
                           />
                         </div>
                       </div>
@@ -479,28 +535,6 @@ export function ThreadRepliesPane({
               sendShortcut: studio?.sendShortcut ?? "enter",
             }}
             onSend={() => void handleSendReply()}
-            onKeyDown={(e) => {
-              if (mentionSuggestions.length > 0 && mentionMatch !== null) {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setActiveMentionIdx((i) => (i + 1) % mentionSuggestions.length);
-                  return;
-                }
-                if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setActiveMentionIdx(
-                    (i) => (i - 1 + mentionSuggestions.length) % mentionSuggestions.length,
-                  );
-                  return;
-                }
-                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !replyDraft.endsWith(" "))) {
-                  e.preventDefault();
-                  const picked = mentionSuggestions[activeMentionIdx] ?? mentionSuggestions[0];
-                  if (picked) setReplyDraft(applyMentionToText(replyDraft, picked.insert));
-                  return;
-                }
-              }
-            }}
             slots={{
               aboveShell: sendError ? (
                 <div role="alert" className="mb-1.5 text-[11px] text-[var(--destructive,var(--gs-danger))]">
@@ -509,49 +543,10 @@ export function ThreadRepliesPane({
               ) : null,
               mention: {
                 label: "提及成员",
-                onTrigger: () => {
-                  setReplyDraft(
-                    (prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@`,
-                  );
-                  textareaRef.current?.focus();
-                },
-                popoverNode: (
-                  <ComposerPopoverAnchor
-                    open={mentionSuggestions.length > 0 && mentionMatch !== null}
-                    anchorRef={textareaRef}
-                    onClose={() => undefined}
-                    align="stretch"
-                    role="listbox"
-                    ariaLabel="@ 提及建议"
-                    testId="thread-mention-autocomplete"
-                    maxHeight={180}
-                  >
-                    {mentionSuggestions.map((s, idx) => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        role="option"
-                        aria-selected={idx === activeMentionIdx}
-                        onClick={() => {
-                          setReplyDraft(applyMentionToText(replyDraft, s.insert));
-                          textareaRef.current?.focus();
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[12px] ${
-                          idx === activeMentionIdx
-                            ? "bg-[var(--surface-selected)]"
-                            : "hover:bg-[var(--surface-hover)]"
-                        }`}
-                      >
-                        <span className="font-mono font-medium text-[var(--brand)]">
-                          {s.label}
-                        </span>
-                        <span className="truncate text-[11px] text-[var(--muted-foreground)]">
-                          {s.meta}
-                        </span>
-                      </button>
-                    ))}
-                  </ComposerPopoverAnchor>
-                ),
+                shortcutHint: "@",
+                onTrigger: mentionAutocomplete.insertTriggerAtCursor,
+                controller: mentionAutocomplete,
+                popoverTestId: "thread-mention-autocomplete",
               },
             }}
           />
