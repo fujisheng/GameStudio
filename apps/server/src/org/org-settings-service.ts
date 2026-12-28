@@ -1,10 +1,8 @@
 import type Database from "better-sqlite3";
 import {
   DEFAULT_ORG_SETTINGS,
-  normalizeOrgGuardrailConfig,
   normalizeOrgSettings,
   type OrgFeatureFlags,
-  type OrgGuardrailConfig,
   type OrgSettings,
   type OrgProjectMode,
   type ProjectOrgSettings,
@@ -26,50 +24,6 @@ export class OrgSettingsService {
       return normalizeOrgSettings(DEFAULT_ORG_SETTINGS);
     }
     return normalizeOrgSettings(parseJson<Record<string, unknown>>(row.org_settings_json, {}));
-  }
-
-  updateOrgSettings(
-    patch: Partial<{
-      featureFlags: Partial<OrgFeatureFlags>;
-      defaultNewProjectOrgTemplateSlug: string;
-      autoCreateItemForL1Tickets: boolean;
-      maxOrgDepth: number;
-      maxBots: number;
-      directorDailyDigestEnabled: boolean;
-      directorDailyDigestHour: number;
-      memorySweepIntervalHours: number;
-      memoryCompactionIntervalDays: number;
-      exportMemoryMirrorToWorkspace: boolean;
-      guardrails: Partial<OrgGuardrailConfig>;
-    }>,
-  ): OrgSettings {
-    const current = this.getOrgSettings();
-    const merged = normalizeOrgSettings({
-      ...current,
-      ...patch,
-      featureFlags: {
-        ...current.featureFlags,
-        ...(patch.featureFlags ?? {}),
-      },
-      guardrails: normalizeOrgGuardrailConfig({
-        ...current.guardrails,
-        ...(patch.guardrails ?? {}),
-      }),
-    });
-    const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT INTO studio_settings (
-           id, orca_environment, dispatcher_agent, dispatcher_model,
-           worker_agent, worker_model, trust_level, max_auto_heal_rounds,
-           org_settings_json, updated_at
-         ) VALUES ('default', 'local', 'opencode2', '', 'antigravity', '', 'key_decisions', 2, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           org_settings_json = excluded.org_settings_json,
-           updated_at = excluded.updated_at`,
-      )
-      .run(stringifyJson(merged), now);
-    return merged;
   }
 
   isFeatureEnabled(flag: keyof OrgFeatureFlags): boolean {

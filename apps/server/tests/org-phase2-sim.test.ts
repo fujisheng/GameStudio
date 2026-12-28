@@ -304,8 +304,8 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     expect(graph.escalationPaths[uiBotId]).toEqual([artBotId, director.memberId, adminMemberId]);
 
     // Rollback flag org_multi_bot_v1 = false blocks adding another bot and holds specialist turns
-    server.ctx.orgSettingsService.updateOrgSettings({
-      featureFlags: { org_multi_bot_v1: false },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { featureFlags: { org_multi_bot_v1: false } },
     });
     const flagBlocked = await server.app.inject({
       method: "POST",
@@ -347,8 +347,8 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     const threadId = chanRes.json().thread.id as string;
 
     // Raise roundtrip limit so hop_limit (default 4) fires first
-    server.ctx.orgSettingsService.updateOrgSettings({
-      guardrails: { maxHopCount: 4, maxConsecutiveBotMessagesInThread: 20 },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { guardrails: { maxHopCount: 4, maxConsecutiveBotMessagesInThread: 20 } },
     });
 
     let lastMsgId: string | undefined;
@@ -461,8 +461,8 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     await waitUntil(() => server.ctx.botTurnRunner.getTurnDetail(projectId, t1.turn.id)?.status === "noop");
 
     // Rate limit (hourly = 1)
-    server.ctx.orgSettingsService.updateOrgSettings({
-      guardrails: { maxTurnsPerBotPerHour: 1 },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { guardrails: { maxTurnsPerBotPerHour: 1 } },
     });
     const rateHeld = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
@@ -474,8 +474,8 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     expect(rateHeld.turn.heldReason).toBe("rate_limit_hour");
 
     // Budget exhausted
-    server.ctx.orgSettingsService.updateOrgSettings({
-      guardrails: { maxTurnsPerBotPerHour: 30, defaultBotDailyUsd: 0.005 },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { guardrails: { maxTurnsPerBotPerHour: 30, defaultBotDailyUsd: 0.005 } },
     });
     const budgetHeld = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
@@ -487,8 +487,10 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     expect(budgetHeld.turn.heldReason).toBe("budget_exceeded");
 
     // Consecutive empty turns auto-pause bot
-    server.ctx.orgSettingsService.updateOrgSettings({
-      guardrails: { maxTurnsPerBotPerHour: 30, defaultBotDailyUsd: 100, maxConsecutiveEmptyTurns: 2 },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: {
+        guardrails: { maxTurnsPerBotPerHour: 30, defaultBotDailyUsd: 100, maxConsecutiveEmptyTurns: 2 },
+      },
     });
     fakeBot.handler = async () => ({
       outputText: "",
@@ -752,8 +754,8 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     const artBotId = artRes.json().member.memberId as string;
 
     // 1. Thread consecutive bot message roundtrip limit
-    server.ctx.orgSettingsService.updateOrgSettings({
-      guardrails: { maxHopCount: 10, maxConsecutiveBotMessagesInThread: 2 },
+    server.ctx.dispatcherService.updateSettings({
+      orgSettings: { guardrails: { maxHopCount: 10, maxConsecutiveBotMessagesInThread: 2 } },
     });
     const chRes = await server.app.inject({
       method: "POST",

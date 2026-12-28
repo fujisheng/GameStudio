@@ -611,134 +611,162 @@ export class OrgGraphService {
     input: { decision: "approved" | "rejected"; note?: string },
     actor: { user: AuthUser; memberId: string },
   ): { proposal: OrgMemberProposal; createdMember: ProjectOrgMember | null } {
-    const existing = assertFound(
-      this.getMemberProposal(projectId, proposalId) ?? undefined,
-      `Member proposal '${proposalId}' not found`,
-      "PROPOSAL_NOT_FOUND",
-    );
-    if (existing.status !== "pending") {
-      throw new ServiceError(
-        `提议已处于 '${existing.status}' 状态，无法重复审批`,
-        409,
-        "PROPOSAL_ALREADY_DECIDED",
-      );
-    }
-
     const now = Date.now();
-    if (input.decision === "rejected") {
-      this.db
-        .prepare(
-          `UPDATE org_member_proposals
-           SET status = 'rejected', decision_note = ?, decided_by_user_id = ?,
-               decided_by_member_id = ?, decided_at = ?, version = version + 1, updated_at = ?
-           WHERE id = ? AND project_id = ?`,
-        )
-        .run(input.note ?? null, actor.user.id, actor.memberId, now, now, proposalId, projectId);
-      const updated = this.getMemberProposal(projectId, proposalId)!;
-      this.options.onProposalUpdated?.(projectId, updated);
-      this.options.onInboxUpdatedForProjectManagers?.(projectId);
-      return { proposal: updated, createdMember: null };
-    }
-
-    // Approved: enforce bot limits, multi-bot flag, and reporting tree validation
-    if (existing.kind === "bot") {
-      this.validateBotAddition(projectId, 1);
-    }
-    if (existing.reportsToMemberId) {
-      this.validateReportingChange(projectId, `__new_member__${proposalId}`, existing.reportsToMemberId);
-    }
-
-    const sanitizedPerms =
-      Object.keys(existing.permissions).length > 0
-        ? (makeOrgPermissionsMap(existing.permissions as Partial<OrgProjectPermissionsMap>) as Partial<OrgProjectPermissionsMap>)
-        : undefined;
-    if (existing.kind === "bot" && sanitizedPerms) {
-      for (const perm of BOT_HARD_FORBIDDEN_PERMISSIONS) {
-        sanitizedPerms[perm] = false;
-      }
-    }
-
-    let createdMember: ProjectOrgMember;
-    if (existing.templateIdOrSlug) {
-      createdMember = this.memberTemplateService.instantiateMemberFromTemplate(projectId, {
-        templateIdOrSlug: existing.templateIdOrSlug,
-        displayName: existing.displayName,
-        title: existing.title || undefined,
-        kind: existing.kind,
-        orgRole: existing.orgRole || "member",
-        reportsToMemberId: existing.reportsToMemberId ?? undefined,
-        permissionsOverride: sanitizedPerms,
-      });
-    } else {
-      createdMember = this.memberTemplateService.createBlankProjectMember(projectId, {
-        kind: existing.kind,
-        displayName: existing.displayName,
-        title: existing.title || undefined,
-        orgRole: existing.orgRole || "member",
-        reportsToMemberId: existing.reportsToMemberId ?? undefined,
-        permissions: sanitizedPerms,
-        userIdActor: actor.user.id,
-      }).member;
-    }
-
-    if (existing.kind === "bot") {
-      const profile = this.memberProfileService.ensureBotProfileForMember(createdMember.memberId);
-      const patch: Record<string, unknown> = {};
-      if (existing.purposeMd.trim()) {
-        patch.charterMd = existing.purposeMd.trim();
-      }
-      if (existing.readScope && Object.keys(existing.readScope).length > 0) {
-        const tier = existing.readScope.tier;
-        if (tier === "R0" || tier === "R1" || tier === "R2") {
-          patch.readScope = {
-            ...profile.readScope,
-            tier,
-            ...(Array.isArray(existing.readScope.allowedDocGlobs)
-              ? { allowedDocGlobs: existing.readScope.allowedDocGlobs as string[] }
-              : {}),
-          };
-        }
-      }
-      if (existing.budget && Object.keys(existing.budget).length > 0) {
-        patch.budget = {
-          ...profile.budget,
-          ...existing.budget,
-        };
-      }
-      if (Object.keys(patch).length > 0) {
-        this.memberProfileService.updateProfile(
-          projectId,
-          createdMember.memberId,
-          { ...patch, expectedVersion: profile.profileVersion, changeReason: `Approved proposal ${proposalId}` },
-          { userId: actor.user.id, memberId: actor.memberId },
+    const outcome = this.db.transaction(() => {
+      const existing = assertFound(
+        this.getMemberProposal(projectId, proposalId) ?? undefined,
+        `Member proposal '${proposalId}' not found`,
+        "PROPOSAL_NOT_FOUND",
+      );
+      if (existing.status !== "pending") {
+        throw new ServiceError(
+          `提议已处于 '${existing.status}' 状态，无法重复审批`,
+          409,
+          "PROPOSAL_ALREADY_DECIDED",
         );
       }
+
+      if (input.decision === "rejected") {
+        const res = this.db
+          .prepare(
+            `UPDATE org_member_proposals
+             SET status = 'rejected', decision_note = ?, decided_by_user_id = ?,
+                 decided_by_member_id = ?, decided_at = ?, version = version + 1, updated_at = ?
+             WHERE id = ? AND project_id = ? AND status = 'pending' AND version = ?`,
+          )
+          .run(
+            input.note ?? null,
+            actor.user.id,
+            actor.memberId,
+            now,
+            now,
+            proposalId,
+            projectId,
+            existing.version,
+          );
+        if (res.changes === 0) {
+          throw new ServiceError(
+            "提议已被处理，无法重复审批",
+            409,
+            "PROPOSAL_ALREADY_DECIDED",
+          );
+        }
+        const updated = this.getMemberProposal(projectId, proposalId)!;
+        return { proposal: updated, createdMember: null as ProjectOrgMember | null };
+      }
+
+      // Approved: enforce bot limits, multi-bot flag, and reporting tree validation
+      if (existing.kind === "bot") {
+        this.validateBotAddition(projectId, 1);
+      }
+      if (existing.reportsToMemberId) {
+        this.validateReportingChange(projectId, `__new_member__${proposalId}`, existing.reportsToMemberId);
+      }
+
+      const sanitizedPerms =
+        Object.keys(existing.permissions).length > 0
+          ? (makeOrgPermissionsMap(existing.permissions as Partial<OrgProjectPermissionsMap>) as Partial<OrgProjectPermissionsMap>)
+          : undefined;
+      if (existing.kind === "bot" && sanitizedPerms) {
+        for (const perm of BOT_HARD_FORBIDDEN_PERMISSIONS) {
+          sanitizedPerms[perm] = false;
+        }
+      }
+
+      let createdMember: ProjectOrgMember;
+      if (existing.templateIdOrSlug) {
+        createdMember = this.memberTemplateService.instantiateMemberFromTemplate(projectId, {
+          templateIdOrSlug: existing.templateIdOrSlug,
+          displayName: existing.displayName,
+          title: existing.title || undefined,
+          kind: existing.kind,
+          orgRole: existing.orgRole || "member",
+          reportsToMemberId: existing.reportsToMemberId ?? undefined,
+          permissionsOverride: sanitizedPerms,
+        });
+      } else {
+        createdMember = this.memberTemplateService.createBlankProjectMember(projectId, {
+          kind: existing.kind,
+          displayName: existing.displayName,
+          title: existing.title || undefined,
+          orgRole: existing.orgRole || "member",
+          reportsToMemberId: existing.reportsToMemberId ?? undefined,
+          permissions: sanitizedPerms,
+          userIdActor: actor.user.id,
+        }).member;
+      }
+
+      if (existing.kind === "bot") {
+        const profile = this.memberProfileService.ensureBotProfileForMember(createdMember.memberId);
+        const patch: Record<string, unknown> = {};
+        if (existing.purposeMd.trim()) {
+          patch.charterMd = existing.purposeMd.trim();
+        }
+        if (existing.readScope && Object.keys(existing.readScope).length > 0) {
+          const tier = existing.readScope.tier;
+          if (tier === "R0" || tier === "R1" || tier === "R2") {
+            patch.readScope = {
+              ...profile.readScope,
+              tier,
+              ...(Array.isArray(existing.readScope.allowedDocGlobs)
+                ? { allowedDocGlobs: existing.readScope.allowedDocGlobs as string[] }
+                : {}),
+            };
+          }
+        }
+        if (existing.budget && Object.keys(existing.budget).length > 0) {
+          patch.budget = {
+            ...profile.budget,
+            ...existing.budget,
+          };
+        }
+        if (Object.keys(patch).length > 0) {
+          this.memberProfileService.updateProfile(
+            projectId,
+            createdMember.memberId,
+            { ...patch, expectedVersion: profile.profileVersion, changeReason: `Approved proposal ${proposalId}` },
+            { userId: actor.user.id, memberId: actor.memberId },
+          );
+        }
+      }
+
+      const res = this.db
+        .prepare(
+          `UPDATE org_member_proposals
+           SET status = 'approved', decision_note = ?, decided_by_user_id = ?,
+               decided_by_member_id = ?, decided_at = ?, created_member_id = ?,
+               version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND status = 'pending' AND version = ?`,
+        )
+        .run(
+          input.note ?? null,
+          actor.user.id,
+          actor.memberId,
+          now,
+          createdMember.memberId,
+          now,
+          proposalId,
+          projectId,
+          existing.version,
+        );
+      if (res.changes === 0) {
+        throw new ServiceError(
+          "提议已被处理，无法重复审批",
+          409,
+          "PROPOSAL_ALREADY_DECIDED",
+        );
+      }
+
+      const updated = this.getMemberProposal(projectId, proposalId)!;
+      return { proposal: updated, createdMember };
+    })();
+
+    if (outcome.createdMember) {
+      this.options.onMemberUpdated?.(projectId, outcome.createdMember.memberId);
     }
-
-    this.db
-      .prepare(
-        `UPDATE org_member_proposals
-         SET status = 'approved', decision_note = ?, decided_by_user_id = ?,
-             decided_by_member_id = ?, decided_at = ?, created_member_id = ?,
-             version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ?`,
-      )
-      .run(
-        input.note ?? null,
-        actor.user.id,
-        actor.memberId,
-        now,
-        createdMember.memberId,
-        now,
-        proposalId,
-        projectId,
-      );
-
-    const updated = this.getMemberProposal(projectId, proposalId)!;
-    this.options.onMemberUpdated?.(projectId, createdMember.memberId);
-    this.options.onProposalUpdated?.(projectId, updated);
+    this.options.onProposalUpdated?.(projectId, outcome.proposal);
     this.options.onInboxUpdatedForProjectManagers?.(projectId);
-    return { proposal: updated, createdMember };
+    return outcome;
   }
 }
 

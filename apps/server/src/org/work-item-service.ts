@@ -759,7 +759,11 @@ export class WorkItemService {
     return rows.some((r) => isActiveLinkedTicketStatus(r.status));
   }
 
-  private recomputeAutoProgress(projectId: string, itemId: string): void {
+  private recomputeAutoProgress(
+    projectId: string,
+    itemId: string,
+    incrementVersion = true,
+  ): void {
     const row = this.getRow(projectId, itemId);
     if (!row || row.progress_mode === "manual") return;
     let nextPct = row.progress_pct;
@@ -802,7 +806,11 @@ export class WorkItemService {
     }
     if (nextPct !== row.progress_pct) {
       this.db
-        .prepare("UPDATE work_items SET progress_pct = ?, updated_at = ? WHERE id = ?")
+        .prepare(
+          incrementVersion
+            ? "UPDATE work_items SET progress_pct = ?, version = version + 1, updated_at = ? WHERE id = ?"
+            : "UPDATE work_items SET progress_pct = ?, updated_at = ? WHERE id = ?",
+        )
         .run(nextPct, Date.now(), itemId);
     }
   }
@@ -1337,89 +1345,96 @@ export class WorkItemService {
     actor: WorkItemActor = {},
   ): WorkItem {
     const data = parseWithSchema(UpdateWorkItemInputSchema, input, "INVALID_WORK_ITEM_PATCH");
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    if (existing.version !== data.expectedVersion) {
-      throw new ServiceError(
-        `任务版本冲突（当前 v${existing.version}，提交 v${data.expectedVersion}），请刷新后重试`,
-        409,
-        "ITEM_VERSION_CONFLICT",
+    const assigneeNotifyId = this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
       );
-    }
-    const nextStartAt = data.startAt !== undefined ? data.startAt : existing.start_at;
-    const nextDueAt = data.dueAt !== undefined ? data.dueAt : existing.due_at;
-    if (nextStartAt != null && nextDueAt != null && nextDueAt < nextStartAt) {
-      throw new ServiceError("截止时间不能早于开始时间", 400, "INVALID_DATE_RANGE");
-    }
-    if (data.ownerMemberId) this.ensureMemberExists(data.ownerMemberId);
-    if (data.assigneeMemberId) this.ensureMemberExists(data.assigneeMemberId);
+      if (existing.version !== data.expectedVersion) {
+        throw new ServiceError(
+          `任务版本冲突（当前 v${existing.version}，提交 v${data.expectedVersion}），请刷新后重试`,
+          409,
+          "ITEM_VERSION_CONFLICT",
+        );
+      }
+      const nextStartAt = data.startAt !== undefined ? data.startAt : existing.start_at;
+      const nextDueAt = data.dueAt !== undefined ? data.dueAt : existing.due_at;
+      if (nextStartAt != null && nextDueAt != null && nextDueAt < nextStartAt) {
+        throw new ServiceError("截止时间不能早于开始时间", 400, "INVALID_DATE_RANGE");
+      }
+      if (data.ownerMemberId) this.ensureMemberExists(data.ownerMemberId);
+      if (data.assigneeMemberId) this.ensureMemberExists(data.assigneeMemberId);
 
-    const now = Date.now();
-    const res = this.db
-      .prepare(
-        `UPDATE work_items SET
-           title = ?, description_md = ?, done_means = ?, item_type = ?, priority = ?,
-           labels_json = ?, phase_name = ?, parent_item_id = ?, milestone_id = ?,
-           owner_member_id = ?, assignee_member_id = ?, reviewer_member_id = ?,
-           start_at = ?, due_at = ?, estimate_hours = ?, actual_hours = ?,
-           is_milestone = ?, progress_pct = ?, progress_mode = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ?`,
-      )
-      .run(
-        data.title ?? existing.title,
-        data.descriptionMd ?? existing.description_md,
-        data.doneMeans ?? existing.done_means,
-        data.itemType ?? existing.item_type,
-        data.priority ?? existing.priority,
-        data.labels !== undefined ? stringifyJson(data.labels) : existing.labels_json,
-        data.phaseName ?? existing.phase_name,
-        data.parentItemId !== undefined ? data.parentItemId : existing.parent_item_id,
-        data.milestoneId !== undefined ? data.milestoneId : existing.milestone_id,
-        data.ownerMemberId ?? existing.owner_member_id,
-        data.assigneeMemberId !== undefined ? data.assigneeMemberId : existing.assignee_member_id,
-        data.reviewerMemberId !== undefined ? data.reviewerMemberId : existing.reviewer_member_id,
-        nextStartAt,
-        nextDueAt,
-        data.estimateHours !== undefined ? data.estimateHours : existing.estimate_hours,
-        data.actualHours !== undefined ? data.actualHours : existing.actual_hours,
-        data.isMilestone !== undefined ? (data.isMilestone ? 1 : 0) : existing.is_milestone,
-        data.progressPct !== undefined ? data.progressPct : existing.progress_pct,
-        data.progressMode ?? existing.progress_mode,
-        now,
-        itemId,
-        projectId,
-        data.expectedVersion,
-      );
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             title = ?, description_md = ?, done_means = ?, item_type = ?, priority = ?,
+             labels_json = ?, phase_name = ?, parent_item_id = ?, milestone_id = ?,
+             owner_member_id = ?, assignee_member_id = ?, reviewer_member_id = ?,
+             start_at = ?, due_at = ?, estimate_hours = ?, actual_hours = ?,
+             is_milestone = ?, progress_pct = ?, progress_mode = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(
+          data.title ?? existing.title,
+          data.descriptionMd ?? existing.description_md,
+          data.doneMeans ?? existing.done_means,
+          data.itemType ?? existing.item_type,
+          data.priority ?? existing.priority,
+          data.labels !== undefined ? stringifyJson(data.labels) : existing.labels_json,
+          data.phaseName ?? existing.phase_name,
+          data.parentItemId !== undefined ? data.parentItemId : existing.parent_item_id,
+          data.milestoneId !== undefined ? data.milestoneId : existing.milestone_id,
+          data.ownerMemberId ?? existing.owner_member_id,
+          data.assigneeMemberId !== undefined ? data.assigneeMemberId : existing.assignee_member_id,
+          data.reviewerMemberId !== undefined ? data.reviewerMemberId : existing.reviewer_member_id,
+          nextStartAt,
+          nextDueAt,
+          data.estimateHours !== undefined ? data.estimateHours : existing.estimate_hours,
+          data.actualHours !== undefined ? data.actualHours : existing.actual_hours,
+          data.isMilestone !== undefined ? (data.isMilestone ? 1 : 0) : existing.is_milestone,
+          data.progressPct !== undefined ? data.progressPct : existing.progress_pct,
+          data.progressMode ?? existing.progress_mode,
+          now,
+          itemId,
+          projectId,
+          data.expectedVersion,
+        );
 
-    if (res.changes === 0) {
-      throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
-    }
+      if (res.changes === 0) {
+        throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
+      }
 
-    if (data.startAt !== undefined || data.dueAt !== undefined) {
-      this.recordEvent(itemId, "schedule", actor, "", {
-        startAt: nextStartAt,
-        dueAt: nextDueAt,
-      });
-    }
-    if (data.assigneeMemberId !== undefined && data.assigneeMemberId !== existing.assignee_member_id) {
-      this.recordEvent(
-        itemId,
-        existing.assignee_member_id ? "reassign" : "assign",
-        actor,
-        "",
-        { from: existing.assignee_member_id, to: data.assigneeMemberId },
-      );
-      this.notifyMemberInbox(data.assigneeMemberId);
-    }
-    if (data.progressPct !== undefined && data.progressPct !== existing.progress_pct) {
-      this.recordEvent(itemId, "progress", actor, "", {
-        from: existing.progress_pct,
-        to: data.progressPct,
-      });
+      if (data.startAt !== undefined || data.dueAt !== undefined) {
+        this.recordEvent(itemId, "schedule", actor, "", {
+          startAt: nextStartAt,
+          dueAt: nextDueAt,
+        });
+      }
+      let notifyTarget: string | null = null;
+      if (data.assigneeMemberId !== undefined && data.assigneeMemberId !== existing.assignee_member_id) {
+        this.recordEvent(
+          itemId,
+          existing.assignee_member_id ? "reassign" : "assign",
+          actor,
+          "",
+          { from: existing.assignee_member_id, to: data.assigneeMemberId },
+        );
+        notifyTarget = data.assigneeMemberId;
+      }
+      if (data.progressPct !== undefined && data.progressPct !== existing.progress_pct) {
+        this.recordEvent(itemId, "progress", actor, "", {
+          from: existing.progress_pct,
+          to: data.progressPct,
+        });
+      }
+      return notifyTarget;
+    })();
+    if (assigneeNotifyId) {
+      this.notifyMemberInbox(assigneeNotifyId);
     }
     return this.emitUpdated(projectId, itemId);
   }
@@ -1436,46 +1451,49 @@ export class WorkItemService {
     if (!claimantId) {
       throw new ServiceError("缺少认领人成员身份", 400, "MISSING_ACTOR_MEMBER");
     }
-    this.ensureMemberExists(claimantId);
 
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    if (existing.archived_at !== null) {
-      throw new ServiceError("已归档任务不可认领", 409, "ITEM_ARCHIVED");
-    }
+    this.db.transaction(() => {
+      this.ensureMemberExists(claimantId);
 
-    const now = Date.now();
-    const res = this.db
-      .prepare(
-        `UPDATE work_items
-         SET assignee_member_id = ?, claimed_at = ?,
-             status = CASE WHEN status = 'planned' THEN 'in_progress' ELSE status END,
-             actual_start_at = COALESCE(actual_start_at, ?),
-             version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ? AND archived_at IS NULL
-           AND (assignee_member_id IS NULL OR assignee_member_id = ?)`,
-      )
-      .run(claimantId, now, now, now, itemId, projectId, data.expectedVersion, claimantId);
-
-    if (res.changes === 0) {
-      const latest = this.getRow(projectId, itemId);
-      const assigneeInfo = latest?.assignee_member_id
-        ? this.memberIdentityService.getMemberById(latest.assignee_member_id)?.displayName ??
-          latest.assignee_member_id
-        : null;
-      throw new ServiceError(
-        assigneeInfo
-          ? `认领冲突：任务已被「${assigneeInfo}」认领（当前 v${latest?.version ?? "?"}）`
-          : `认领冲突：任务版本已更新（当前 v${latest?.version ?? "?"}），请刷新后重试`,
-        409,
-        "ITEM_VERSION_CONFLICT",
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
       );
-    }
+      if (existing.archived_at !== null) {
+        throw new ServiceError("已归档任务不可认领", 409, "ITEM_ARCHIVED");
+      }
 
-    this.recordEvent(itemId, "claim", actor, "", { memberId: claimantId });
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items
+           SET assignee_member_id = ?, claimed_at = ?,
+               status = CASE WHEN status = 'planned' THEN 'in_progress' ELSE status END,
+               actual_start_at = COALESCE(actual_start_at, ?),
+               version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ? AND archived_at IS NULL
+             AND (assignee_member_id IS NULL OR assignee_member_id = ?)`,
+        )
+        .run(claimantId, now, now, now, itemId, projectId, data.expectedVersion, claimantId);
+
+      if (res.changes === 0) {
+        const latest = this.getRow(projectId, itemId);
+        const assigneeInfo = latest?.assignee_member_id
+          ? this.memberIdentityService.getMemberById(latest.assignee_member_id)?.displayName ??
+            latest.assignee_member_id
+          : null;
+        throw new ServiceError(
+          assigneeInfo
+            ? `认领冲突：任务已被「${assigneeInfo}」认领（当前 v${latest?.version ?? "?"}）`
+            : `认领冲突：任务版本已更新（当前 v${latest?.version ?? "?"}），请刷新后重试`,
+          409,
+          "ITEM_VERSION_CONFLICT",
+        );
+      }
+
+      this.recordEvent(itemId, "claim", actor, "", { memberId: claimantId });
+    })();
     return this.emitUpdated(projectId, itemId);
   }
 
@@ -1485,23 +1503,25 @@ export class WorkItemService {
     expectedVersion: number,
     actor: WorkItemActor,
   ): WorkItem {
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    const now = Date.now();
-    const res = this.db
-      .prepare(
-        `UPDATE work_items
-         SET assignee_member_id = NULL, claimed_at = NULL, version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ?`,
-      )
-      .run(now, itemId, projectId, expectedVersion);
-    if (res.changes === 0) {
-      throw new ServiceError("取消认领冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
-    }
-    this.recordEvent(itemId, "unclaim", actor, "", { previousAssignee: existing.assignee_member_id });
+    this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
+      );
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items
+           SET assignee_member_id = NULL, claimed_at = NULL, version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(now, itemId, projectId, expectedVersion);
+      if (res.changes === 0) {
+        throw new ServiceError("取消认领冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      this.recordEvent(itemId, "unclaim", actor, "", { previousAssignee: existing.assignee_member_id });
+    })();
     return this.emitUpdated(projectId, itemId);
   }
 
@@ -1511,39 +1531,41 @@ export class WorkItemService {
     input: { expectedVersion: number; assigneeMemberId: string | null },
     actor: WorkItemActor,
   ): WorkItem {
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    if (input.assigneeMemberId) {
-      this.ensureMemberExists(input.assigneeMemberId);
-    }
-    const now = Date.now();
-    const res = this.db
-      .prepare(
-        `UPDATE work_items
-         SET assignee_member_id = ?, claimed_at = ?, version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ?`,
-      )
-      .run(
-        input.assigneeMemberId,
-        input.assigneeMemberId ? now : null,
-        now,
-        itemId,
-        projectId,
-        input.expectedVersion,
+    this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
       );
-    if (res.changes === 0) {
-      throw new ServiceError("指派冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
-    }
-    this.recordEvent(
-      itemId,
-      existing.assignee_member_id ? "reassign" : "assign",
-      actor,
-      "",
-      { from: existing.assignee_member_id, to: input.assigneeMemberId },
-    );
+      if (input.assigneeMemberId) {
+        this.ensureMemberExists(input.assigneeMemberId);
+      }
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items
+           SET assignee_member_id = ?, claimed_at = ?, version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(
+          input.assigneeMemberId,
+          input.assigneeMemberId ? now : null,
+          now,
+          itemId,
+          projectId,
+          input.expectedVersion,
+        );
+      if (res.changes === 0) {
+        throw new ServiceError("指派冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      this.recordEvent(
+        itemId,
+        existing.assignee_member_id ? "reassign" : "assign",
+        actor,
+        "",
+        { from: existing.assignee_member_id, to: input.assigneeMemberId },
+      );
+    })();
     this.notifyMemberInbox(input.assigneeMemberId);
     return this.emitUpdated(projectId, itemId);
   }
@@ -1559,102 +1581,104 @@ export class WorkItemService {
       input,
       "INVALID_TRANSITION_INPUT",
     );
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    if (existing.version !== data.expectedVersion) {
-      throw new ServiceError("状态切换冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
-    }
-    const hasActiveTickets = this.hasActiveLinkedTickets(projectId, itemId);
-    const check = validateWorkItemTransition({
-      from: existing.status,
-      to: data.toStatus,
-      hasActiveTickets,
-      waitingNote: data.waitingNote,
-      blockedReason: data.blockedReason,
-      reason: data.reason,
-      force: data.force,
-    });
-    if (!check.allowed) {
-      throw new ServiceError(
-        check.error ?? "状态切换被拒绝",
-        check.code === "ITEM_ACTIVE_TICKETS_BLOCK_WAITING" ||
-          check.code === "ITEM_ACTIVE_TICKETS_BLOCK_CLOSE"
-          ? 409
-          : 400,
-        check.code ?? "ITEM_INVALID_TRANSITION",
+    this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
       );
-    }
+      if (existing.version !== data.expectedVersion) {
+        throw new ServiceError("状态切换冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      const hasActiveTickets = this.hasActiveLinkedTickets(projectId, itemId);
+      const check = validateWorkItemTransition({
+        from: existing.status,
+        to: data.toStatus,
+        hasActiveTickets,
+        waitingNote: data.waitingNote,
+        blockedReason: data.blockedReason,
+        reason: data.reason,
+        force: data.force,
+      });
+      if (!check.allowed) {
+        throw new ServiceError(
+          check.error ?? "状态切换被拒绝",
+          check.code === "ITEM_ACTIVE_TICKETS_BLOCK_WAITING" ||
+            check.code === "ITEM_ACTIVE_TICKETS_BLOCK_CLOSE"
+            ? 409
+            : 400,
+          check.code ?? "ITEM_INVALID_TRANSITION",
+        );
+      }
 
-    const now = Date.now();
-    const waitingNote = data.toStatus === "waiting" ? data.waitingNote?.trim() ?? null : null;
-    const waitingWakeRef = data.toStatus === "waiting" ? data.waitingWakeRef?.trim() ?? null : null;
-    const checkbackAt =
-      data.toStatus === "waiting" && !waitingWakeRef ? now + DEFAULT_CHECKBACK_MS : null;
-    const blockedReason =
-      data.toStatus === "blocked"
-        ? data.blockedReason?.trim() || data.reason?.trim() || null
-        : null;
-    const actualStartAt =
-      data.toStatus === "in_progress"
-        ? existing.actual_start_at ?? now
-        : existing.actual_start_at;
-    const completedAt = data.toStatus === "done" ? now : null;
-    const progressPct = data.toStatus === "done" ? 100 : existing.progress_pct;
-    const nextAssignee = data.unclaim ? null : existing.assignee_member_id;
-    const nextLifecycleStage: string | null =
-      data.toStatus === "done" || data.toStatus === "canceled"
-        ? "completed"
-        : data.lifecycleStage !== undefined
-          ? data.lifecycleStage
-          : data.toStatus === "planned"
-            ? "backlog"
-            : data.toStatus === "in_progress"
-              ? "executing"
-              : existing.lifecycle_stage ?? null;
+      const now = Date.now();
+      const waitingNote = data.toStatus === "waiting" ? data.waitingNote?.trim() ?? null : null;
+      const waitingWakeRef = data.toStatus === "waiting" ? data.waitingWakeRef?.trim() ?? null : null;
+      const checkbackAt =
+        data.toStatus === "waiting" && !waitingWakeRef ? now + DEFAULT_CHECKBACK_MS : null;
+      const blockedReason =
+        data.toStatus === "blocked"
+          ? data.blockedReason?.trim() || data.reason?.trim() || null
+          : null;
+      const actualStartAt =
+        data.toStatus === "in_progress"
+          ? existing.actual_start_at ?? now
+          : existing.actual_start_at;
+      const completedAt = data.toStatus === "done" ? now : null;
+      const progressPct = data.toStatus === "done" ? 100 : existing.progress_pct;
+      const nextAssignee = data.unclaim ? null : existing.assignee_member_id;
+      const nextLifecycleStage: string | null =
+        data.toStatus === "done" || data.toStatus === "canceled"
+          ? "completed"
+          : data.lifecycleStage !== undefined
+            ? data.lifecycleStage
+            : data.toStatus === "planned"
+              ? "backlog"
+              : data.toStatus === "in_progress"
+                ? "executing"
+                : existing.lifecycle_stage ?? null;
 
-    const res = this.db
-      .prepare(
-        `UPDATE work_items SET
-           status = ?, lifecycle_stage = ?, assignee_member_id = ?,
-           waiting_note = ?, waiting_wake_ref = ?, checkback_at = ?,
-           blocked_reason = ?,
-           needs_you_member_id = CASE WHEN ? = 'needs_you' THEN needs_you_member_id ELSE NULL END,
-           needs_you_payload_json = CASE WHEN ? = 'needs_you' THEN needs_you_payload_json ELSE NULL END,
-           actual_start_at = ?, completed_at = ?, progress_pct = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ?`,
-      )
-      .run(
-        data.toStatus,
-        nextLifecycleStage,
-        nextAssignee,
-        waitingNote,
-        waitingWakeRef,
-        checkbackAt,
-        blockedReason,
-        data.toStatus,
-        data.toStatus,
-        actualStartAt,
-        completedAt,
-        progressPct,
-        now,
-        itemId,
-        projectId,
-        data.expectedVersion,
-      );
-    if (res.changes === 0) {
-      throw new ServiceError("状态切换冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
-    }
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             status = ?, lifecycle_stage = ?, assignee_member_id = ?,
+             waiting_note = ?, waiting_wake_ref = ?, checkback_at = ?,
+             blocked_reason = ?,
+             needs_you_member_id = CASE WHEN ? = 'needs_you' THEN needs_you_member_id ELSE NULL END,
+             needs_you_payload_json = CASE WHEN ? = 'needs_you' THEN needs_you_payload_json ELSE NULL END,
+             actual_start_at = ?, completed_at = ?, progress_pct = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(
+          data.toStatus,
+          nextLifecycleStage,
+          nextAssignee,
+          waitingNote,
+          waitingWakeRef,
+          checkbackAt,
+          blockedReason,
+          data.toStatus,
+          data.toStatus,
+          actualStartAt,
+          completedAt,
+          progressPct,
+          now,
+          itemId,
+          projectId,
+          data.expectedVersion,
+        );
+      if (res.changes === 0) {
+        throw new ServiceError("状态切换冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
 
-    this.recordEvent(itemId, "status", actor, data.reason ?? data.waitingNote ?? data.blockedReason ?? "", {
-      from: existing.status,
-      to: data.toStatus,
-      lifecycleStage: nextLifecycleStage,
-      force: data.force === true,
-    });
+      this.recordEvent(itemId, "status", actor, data.reason ?? data.waitingNote ?? data.blockedReason ?? "", {
+        from: existing.status,
+        to: data.toStatus,
+        lifecycleStage: nextLifecycleStage,
+        force: data.force === true,
+      });
+    })();
     const updated = this.emitUpdated(projectId, itemId);
     if (data.toStatus === "done" || data.toStatus === "canceled") {
       this.options.onWorkItemClosed?.(updated);
@@ -1701,45 +1725,55 @@ export class WorkItemService {
     actor: WorkItemActor = {},
   ): WorkItem {
     const data = parseWithSchema(AskHumanWorkItemInputSchema, input, "INVALID_ASK_INPUT");
-    const existing = assertFound(
-      this.getRow(projectId, itemId),
-      `Work item '${itemId}' not found`,
-      "WORK_ITEM_NOT_FOUND",
-    );
-    if (existing.version !== data.expectedVersion) {
-      throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
-    }
-    const targetMemberId = data.needsYouMemberId ?? existing.owner_member_id;
-    this.ensureMemberExists(targetMemberId);
+    const targetMemberId = this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
+      );
+      if (existing.version !== data.expectedVersion) {
+        throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
+      }
+      const nextTargetMemberId = data.needsYouMemberId ?? existing.owner_member_id;
+      this.ensureMemberExists(nextTargetMemberId);
 
-    const resolvedDispatchMessageId =
-      data.dispatchMessageId !== undefined
-        ? data.dispatchMessageId
-        : this.findPendingDispatchMessageIdForItem(projectId, itemId);
+      const resolvedDispatchMessageId =
+        data.dispatchMessageId !== undefined
+          ? data.dispatchMessageId
+          : this.findPendingDispatchMessageIdForItem(projectId, itemId);
 
-    const payload = WorkItemNeedsYouPayloadSchema.parse({
-      question: data.question,
-      comment: data.comment,
-      options: data.options,
-      multiSelect: data.multiSelect,
-      dispatchMessageId: resolvedDispatchMessageId ?? null,
-    });
-    const now = Date.now();
-    const res = this.db
-      .prepare(
-        `UPDATE work_items SET
-           status = 'needs_you', needs_you_member_id = ?, needs_you_payload_json = ?,
-           version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ? AND version = ?`,
-      )
-      .run(targetMemberId, stringifyJson(payload), now, itemId, projectId, data.expectedVersion);
-    if (res.changes === 0) {
-      throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
-    }
-    this.recordEvent(itemId, "ask", actor, data.question, {
-      needsYouMemberId: targetMemberId,
-      options: data.options,
-    });
+      const payload = WorkItemNeedsYouPayloadSchema.parse({
+        question: data.question,
+        comment: data.comment,
+        options: data.options,
+        multiSelect: data.multiSelect,
+        dispatchMessageId: resolvedDispatchMessageId ?? null,
+      });
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             status = 'needs_you', needs_you_member_id = ?, needs_you_payload_json = ?,
+             version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(
+          nextTargetMemberId,
+          stringifyJson(payload),
+          now,
+          itemId,
+          projectId,
+          data.expectedVersion,
+        );
+      if (res.changes === 0) {
+        throw new ServiceError("任务版本冲突，请刷新后重试", 409, "ITEM_VERSION_CONFLICT");
+      }
+      this.recordEvent(itemId, "ask", actor, data.question, {
+        needsYouMemberId: nextTargetMemberId,
+        options: data.options,
+      });
+      return nextTargetMemberId;
+    })();
     this.notifyMemberInbox(targetMemberId);
     return this.emitUpdated(projectId, itemId);
   }
@@ -1764,23 +1798,8 @@ export class WorkItemService {
       : {};
     const prevTarget = existing.needs_you_member_id;
     const summary = data.choice?.trim() || data.freeText?.trim() || "已确认";
-    const now = Date.now();
 
-    this.db
-      .prepare(
-        `UPDATE work_items SET
-           status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
-           actual_start_at = COALESCE(actual_start_at, ?),
-           version = version + 1, updated_at = ?
-         WHERE id = ? AND project_id = ?`,
-      )
-      .run(now, now, itemId, projectId);
-
-    this.recordEvent(itemId, "answer", actor, summary, {
-      choice: data.choice ?? null,
-      freeText: data.freeText ?? null,
-    });
-
+    // Resolve external dispatch decision card FIRST so failures keep work_items in 'needs_you' for retry.
     if (prevPayload.dispatchMessageId && this.options.resolveDecisionCard) {
       await this.options.resolveDecisionCard({
         projectId,
@@ -1790,8 +1809,38 @@ export class WorkItemService {
         actor,
       });
     }
-    this.notifyMemberInbox(prevTarget);
-    return this.emitUpdated(projectId, itemId);
+
+    const transitioned = this.db.transaction(() => {
+      const current = this.getRow(projectId, itemId);
+      if (!current || current.status !== "needs_you") {
+        // Already transitioned synchronously by onDecisionResolved inside resolveDecisionCard.
+        return false;
+      }
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
+             actual_start_at = COALESCE(actual_start_at, ?),
+             version = version + 1, updated_at = ?
+           WHERE id = ? AND project_id = ? AND status = 'needs_you'`,
+        )
+        .run(now, now, itemId, projectId);
+      if (res.changes === 0) {
+        return false;
+      }
+      this.recordEvent(itemId, "answer", actor, summary, {
+        choice: data.choice ?? null,
+        freeText: data.freeText ?? null,
+      });
+      return true;
+    })();
+
+    if (transitioned) {
+      this.notifyMemberInbox(prevTarget);
+      return this.emitUpdated(projectId, itemId);
+    }
+    return this.getWorkItem(projectId, itemId)!;
   }
 
   // ==================== Checklists / Dependencies / Watchers / Comments / Links ====================
@@ -2273,98 +2322,127 @@ export class WorkItemService {
 
     const now = Date.now();
     for (const itemId of itemIds) {
-      const row = this.getRow(tRow.project_id, itemId);
-      if (row && row.archived_at === null && row.status !== "done" && row.status !== "canceled") {
-        const linkedIds = this.collectLinkedTicketIdsByItem(tRow.project_id, [itemId]).get(itemId) ?? [];
-        const statusRows =
-          linkedIds.length > 0
-            ? (this.db
-                .prepare(
-                  `SELECT status FROM scheduling_tickets
-                   WHERE project_id = ? AND id IN (${linkedIds.map(() => "?").join(", ")})
-                     AND archived_at IS NULL`,
-                )
-                .all(tRow.project_id, ...linkedIds) as Array<{ status: string }>)
-            : [];
-        const statuses = statusRows.map((s) => s.status);
-        const hasReviewTicket = statuses.some(
-          (s) => s === "ready_to_merge" || s === "merging" || s === "merge_blocked",
-        );
-        const hasRunningTicket = statuses.some(
-          (s) => s === "running" || s === "starting",
-        );
-        const allMerged =
-          statuses.length > 0 && statuses.every((s) => s === "merged");
+      const outcome = this.db.transaction(() => {
+        const row = this.getRow(tRow.project_id, itemId);
+        let autoClosed = false;
+        let bumpedVersion = false;
+        if (row && row.archived_at === null && row.status !== "done" && row.status !== "canceled") {
+          const linkedIds = this.collectLinkedTicketIdsByItem(tRow.project_id, [itemId]).get(itemId) ?? [];
+          const statusRows =
+            linkedIds.length > 0
+              ? (this.db
+                  .prepare(
+                    `SELECT status FROM scheduling_tickets
+                     WHERE project_id = ? AND id IN (${linkedIds.map(() => "?").join(", ")})
+                       AND archived_at IS NULL`,
+                  )
+                  .all(tRow.project_id, ...linkedIds) as Array<{ status: string }>)
+              : [];
+          const statuses = statusRows.map((s) => s.status);
+          const hasReviewTicket = statuses.some(
+            (s) => s === "ready_to_merge" || s === "merging" || s === "merge_blocked",
+          );
+          const hasRunningTicket = statuses.some(
+            (s) => s === "running" || s === "starting",
+          );
+          const allMerged =
+            statuses.length > 0 && statuses.every((s) => s === "merged");
 
-        if (hasReviewTicket) {
-          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
-          this.db
-            .prepare(
-              `UPDATE work_items
-               SET lifecycle_stage = 'reviewing',
-                   status = ?,
-                   actual_start_at = COALESCE(actual_start_at, ?),
-                   updated_at = ?
-               WHERE id = ? AND project_id = ?`,
-            )
-            .run(nextStatus, now, now, itemId, tRow.project_id);
-        } else if (allMerged && row.progress_mode === "auto_tickets") {
-          if (this.shouldAutoCloseMergedWorkItem(tRow.project_id, row.reviewer_member_id)) {
-            this.db
-              .prepare(
-                `UPDATE work_items
-                 SET status = 'done',
-                     lifecycle_stage = 'completed',
-                     progress_pct = 100,
-                     completed_at = COALESCE(completed_at, ?),
-                     version = version + 1,
-                     updated_at = ?
-                 WHERE id = ? AND project_id = ?`,
-              )
-              .run(now, now, itemId, tRow.project_id);
-            this.recordEvent(itemId, "status", {}, "全部关联工单已合入，自动完成", {
-              from: row.status,
-              to: "done",
-              lifecycleStage: "completed",
-              source: "auto_tickets",
-            });
-            const closed = this.emitUpdated(tRow.project_id, itemId);
-            this.options.onWorkItemClosed?.(closed);
-            continue;
-          }
-          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
-          this.db
-            .prepare(
-              `UPDATE work_items
-               SET lifecycle_stage = 'reviewing',
-                   status = ?,
-                   actual_start_at = COALESCE(actual_start_at, ?),
-                   progress_pct = 95,
-                   updated_at = ?
-               WHERE id = ? AND project_id = ?`,
-            )
-            .run(nextStatus, now, now, itemId, tRow.project_id);
-        } else if (hasRunningTicket) {
-          const nextStatus = row.status === "planned" ? "in_progress" : row.status;
-          const nextStage =
-            row.lifecycle_stage === "reviewing" || row.lifecycle_stage === "backlog" || !row.lifecycle_stage
-              ? "executing"
-              : row.lifecycle_stage;
-          if (nextStatus !== row.status || nextStage !== row.lifecycle_stage) {
-            this.db
-              .prepare(
-                `UPDATE work_items
-                 SET status = ?,
-                     lifecycle_stage = ?,
-                     actual_start_at = COALESCE(actual_start_at, ?),
-                     updated_at = ?
-                 WHERE id = ? AND project_id = ?`,
-              )
-              .run(nextStatus, nextStage, now, now, itemId, tRow.project_id);
+          if (hasReviewTicket) {
+            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+            if (
+              row.lifecycle_stage !== "reviewing" ||
+              nextStatus !== row.status ||
+              row.actual_start_at === null
+            ) {
+              this.db
+                .prepare(
+                  `UPDATE work_items
+                   SET lifecycle_stage = 'reviewing',
+                       status = ?,
+                       actual_start_at = COALESCE(actual_start_at, ?),
+                       version = version + 1,
+                       updated_at = ?
+                   WHERE id = ? AND project_id = ?`,
+                )
+                .run(nextStatus, now, now, itemId, tRow.project_id);
+              bumpedVersion = true;
+            }
+          } else if (allMerged && row.progress_mode === "auto_tickets") {
+            if (this.shouldAutoCloseMergedWorkItem(tRow.project_id, row.reviewer_member_id)) {
+              this.db
+                .prepare(
+                  `UPDATE work_items
+                   SET status = 'done',
+                       lifecycle_stage = 'completed',
+                       progress_pct = 100,
+                       completed_at = COALESCE(completed_at, ?),
+                       version = version + 1,
+                       updated_at = ?
+                   WHERE id = ? AND project_id = ?`,
+                )
+                .run(now, now, itemId, tRow.project_id);
+              this.recordEvent(itemId, "status", {}, "全部关联工单已合入，自动完成", {
+                from: row.status,
+                to: "done",
+                lifecycleStage: "completed",
+                source: "auto_tickets",
+              });
+              autoClosed = true;
+              return { autoClosed };
+            }
+            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+            if (
+              row.lifecycle_stage !== "reviewing" ||
+              nextStatus !== row.status ||
+              row.progress_pct !== 95 ||
+              row.actual_start_at === null
+            ) {
+              this.db
+                .prepare(
+                  `UPDATE work_items
+                   SET lifecycle_stage = 'reviewing',
+                       status = ?,
+                       actual_start_at = COALESCE(actual_start_at, ?),
+                       progress_pct = 95,
+                       version = version + 1,
+                       updated_at = ?
+                   WHERE id = ? AND project_id = ?`,
+                )
+                .run(nextStatus, now, now, itemId, tRow.project_id);
+              bumpedVersion = true;
+            }
+          } else if (hasRunningTicket) {
+            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+            const nextStage =
+              row.lifecycle_stage === "reviewing" || row.lifecycle_stage === "backlog" || !row.lifecycle_stage
+                ? "executing"
+                : row.lifecycle_stage;
+            if (nextStatus !== row.status || nextStage !== row.lifecycle_stage) {
+              this.db
+                .prepare(
+                  `UPDATE work_items
+                   SET status = ?,
+                       lifecycle_stage = ?,
+                       actual_start_at = COALESCE(actual_start_at, ?),
+                       version = version + 1,
+                       updated_at = ?
+                   WHERE id = ? AND project_id = ?`,
+                )
+                .run(nextStatus, nextStage, now, now, itemId, tRow.project_id);
+              bumpedVersion = true;
+            }
           }
         }
+        this.recomputeAutoProgress(tRow.project_id, itemId, !bumpedVersion);
+        return { autoClosed };
+      })();
+
+      if (outcome.autoClosed) {
+        const closed = this.emitUpdated(tRow.project_id, itemId);
+        this.options.onWorkItemClosed?.(closed);
+        continue;
       }
-      this.recomputeAutoProgress(tRow.project_id, itemId);
       this.emitUpdated(tRow.project_id, itemId);
     }
   }
@@ -2423,24 +2501,32 @@ export class WorkItemService {
       const matchedByTicketFallback =
         !payload.dispatchMessageId && linkedItemIdsFromTicket.has(row.id);
       if (!matchedByMessage && !matchedByTicketFallback) continue;
-      this.db
-        .prepare(
-          `UPDATE work_items SET
-             status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
-             actual_start_at = COALESCE(actual_start_at, ?),
-             version = version + 1, updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(now, now, row.id);
-      this.recordEvent(
-        row.id,
-        "answer",
-        { userId: event.actorUserId ?? null, memberId: event.actorMemberId ?? null },
-        event.summary,
-        { choice: event.choice, freeText: event.freeText, dispatchMessageId: event.messageId },
-      );
-      this.notifyMemberInbox(row.needs_you_member_id);
-      this.emitUpdated(event.projectId, row.id);
+      const updated = this.db.transaction(() => {
+        const res = this.db
+          .prepare(
+            `UPDATE work_items SET
+               status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
+               actual_start_at = COALESCE(actual_start_at, ?),
+               version = version + 1, updated_at = ?
+             WHERE id = ? AND status = 'needs_you'`,
+          )
+          .run(now, now, row.id);
+        if (res.changes === 0) {
+          return false;
+        }
+        this.recordEvent(
+          row.id,
+          "answer",
+          { userId: event.actorUserId ?? null, memberId: event.actorMemberId ?? null },
+          event.summary,
+          { choice: event.choice, freeText: event.freeText, dispatchMessageId: event.messageId },
+        );
+        return true;
+      })();
+      if (updated) {
+        this.notifyMemberInbox(row.needs_you_member_id);
+        this.emitUpdated(event.projectId, row.id);
+      }
     }
   }
 
