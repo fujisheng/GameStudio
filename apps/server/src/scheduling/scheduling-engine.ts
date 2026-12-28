@@ -2387,8 +2387,8 @@ export class SchedulingEngine {
     })();
   }
 
-  /** 唤醒处于 merge_blocked（或无活跃可投递会话）的工单：保留 Worktree 与历史冲突诊断，新建 assignment 并附带制作人指令重新启动 */
-  reopenMergeBlockedTicket(
+  /** 唤醒非归档终态或无活跃可投递会话的工单：支持 failed / blocked / stopped / merged / merge_blocked，禁止 archived / merging / ready_to_merge。 */
+  reopenTicketWithHumanInput(
     ticketId: string,
     triggerId: string,
     guidanceText: string,
@@ -2400,9 +2400,13 @@ export class SchedulingEngine {
       if (!ticket) {
         throw new Error(`Ticket '${ticketId}' not found`);
       }
-      if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
-        throw new Error(`Ticket '${ticketId}' has ended`);
+      if (ticket.archivedAt != null) {
+        throw new Error(`Ticket '${ticketId}' is archived and cannot be reopened`);
       }
+      if (ticket.status === "merging" || ticket.status === "ready_to_merge") {
+        throw new Error(`Ticket '${ticketId}' is currently merging and cannot be reopened`);
+      }
+      const reopenFromStatus: TicketStatus = ticket.status;
       const now = Date.now();
       const inputId = shortId("inp");
       this.db
@@ -2413,11 +2417,11 @@ export class SchedulingEngine {
         )
         .run(inputId, ticketId, triggerId, guidanceText.trim(), now);
 
-      // 清理旧的未执行 merge/deliver 效果，避免与重新启动冲突
+      // 清理旧的未执行 merge/deliver/cleanup 效果，避免与重新启动冲突或误删新 Worktree
       this.db
         .prepare(
           `DELETE FROM scheduling_effects
-           WHERE effect_key = ? AND kind IN ('deliver_input', 'merge_ticket', 'launch_assignment')`,
+           WHERE effect_key = ? AND kind IN ('deliver_input', 'merge_ticket', 'launch_assignment', 'cleanup_worktree')`,
         )
         .run(ticketId);
 
@@ -2436,6 +2440,7 @@ export class SchedulingEngine {
             this.effects.enqueue("stop_session", ticketId, {
               projectId: ticket.projectId,
               ticketId,
+              assignmentId: activeAsg.id,
               sessionId: activeAsg.driverSessionId,
             });
           }
@@ -2508,7 +2513,8 @@ export class SchedulingEngine {
         );
 
       const nextRetained =
-        ticket.status === "merge_blocked" ? "merge_conflict_user_resume" : null;
+        reopenFromStatus === "merge_blocked" ? "merge_conflict_user_resume" : null;
+      const shouldResetMergedWorkspace = reopenFromStatus === "merged";
       this.db
         .prepare(
           `UPDATE scheduling_tickets
@@ -2523,7 +2529,9 @@ export class SchedulingEngine {
                dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = ?,
                human_action = NULL,
+               merge_commit_sha = NULL,
                ended_at = NULL,
+               ${shouldResetMergedWorkspace ? "worktree_path = NULL, branch_name = NULL, base_git_ref = NULL," : ""}
                updated_at = ?
            WHERE id = ?`,
         )
@@ -2543,18 +2551,24 @@ export class SchedulingEngine {
           ticketId,
         );
 
-      // 仅清零重试计数与 last_error，保留 conflicting_files_json / 分类 / 审计轨迹供新 Worker 阅读
-      if (ticket.status === "merge_blocked") {
+      // merge_blocked 保留历史冲突诊断供新 Worker 阅读；其余状态清理旧合并队列行避免 Step A 误判 split-brain
+      if (reopenFromStatus === "merge_blocked") {
         this.db
           .prepare(
             `UPDATE scheduling_merge_queue
              SET status = 'queued',
                  integrator_attempts = 0,
+                 merged_commit_sha = NULL,
+                 merged_at = NULL,
                  last_error = NULL,
                  updated_at = ?
              WHERE ticket_id = ?`,
           )
           .run(now, ticketId);
+      } else {
+        this.db
+          .prepare("DELETE FROM scheduling_merge_queue WHERE ticket_id = ?")
+          .run(ticketId);
       }
 
       this.effects.enqueue("launch_assignment", ticketId, {
@@ -2562,6 +2576,7 @@ export class SchedulingEngine {
         ticketId,
         assignmentId,
         priorityHuman: options.priorityHuman !== false,
+        reopenFromStatus,
       });
 
       depActions = evaluateDependentsOfUpstream(
@@ -2581,6 +2596,16 @@ export class SchedulingEngine {
     return updated;
   }
 
+  /** 向后兼容包装：委托至泛化后的 reopenTicketWithHumanInput。 */
+  reopenMergeBlockedTicket(
+    ticketId: string,
+    triggerId: string,
+    guidanceText: string,
+    options: { forceEscalateModel?: boolean; priorityHuman?: boolean } = {},
+  ): SchedulingTicket {
+    return this.reopenTicketWithHumanInput(ticketId, triggerId, guidanceText, options);
+  }
+
   deliverHumanReply(
     ticketId: string,
     triggerId: string,
@@ -2592,11 +2617,31 @@ export class SchedulingEngine {
       if (!ticket) {
         throw new Error(`Ticket '${ticketId}' not found`);
       }
-      if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
-        throw new Error(`Ticket '${ticketId}' has ended`);
+      if (ticket.archivedAt != null) {
+        throw new Error(`Ticket '${ticketId}' is archived and cannot receive replies`);
+      }
+      if (ticket.status === "merging" || ticket.status === "ready_to_merge") {
+        throw new Error(`Ticket '${ticketId}' is currently merging and cannot receive replies`);
       }
 
-      // 关键修复：merge_blocked 或 activeAssignment 已终结时，绝不把消息扔进死会话，而是新建 assignment 重新唤醒执行！
+      if (ticket.status === "waiting_deps") {
+        const now = Date.now();
+        const inputId = shortId("inp");
+        this.db
+          .prepare(
+            `INSERT INTO scheduling_inputs (
+               id, ticket_id, trigger_id, kind, from_human, text, created_at
+             ) VALUES (?, ?, ?, 'human_reply', 1, ?, ?)`,
+          )
+          .run(inputId, ticketId, triggerId, clean, now);
+        this.db
+          .prepare("UPDATE scheduling_tickets SET updated_at = ? WHERE id = ?")
+          .run(now, ticketId);
+        this.onTicketChanged?.(ticketId);
+        return this.getTicket(ticketId)!;
+      }
+
+      // 关键修复：终态、merge_blocked、failed/blocked 或 activeAssignment 已终结时，统一委托至 reopenTicketWithHumanInput 唤醒续聊！
       const activeAsg = ticket.activeAssignmentId
         ? this.getAssignment(ticket.activeAssignmentId)
         : null;
@@ -2607,8 +2652,16 @@ export class SchedulingEngine {
         activeAsg.status === "stopped" ||
         activeAsg.status === "interrupted";
 
-      if (ticket.status === "merge_blocked" || isAssignmentDead) {
-        return this.reopenMergeBlockedTicket(ticketId, triggerId, clean, {
+      const shouldReopen =
+        TERMINAL_TICKET_STATUSES.has(ticket.status) ||
+        ticket.endedAt != null ||
+        ticket.status === "merge_blocked" ||
+        ticket.status === "failed" ||
+        ticket.status === "blocked" ||
+        isAssignmentDead;
+
+      if (shouldReopen) {
+        return this.reopenTicketWithHumanInput(ticketId, triggerId, clean, {
           priorityHuman: true,
         });
       }

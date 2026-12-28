@@ -90,13 +90,81 @@ import {
   extractThinkingPreview,
   formatLiveActivityHeadline,
   groupWorkerStreamBlocks,
+  isReopenableWorkerStatus,
   isTerminalWorkerJobStatus,
   parsePlanChecklistStats,
   sliceExpandedProcessEntries,
   type DescribedToolCall,
 } from "../lib/worker-stream-presenter";
+import type { WorkerSendMode } from "../lib/use-worker-live-session";
 
-export interface WorkerLiveChatPanelProps {
+export interface WorkerLiveChatSessionGroup {
+  projectId?: string | null;
+  taskTitle: string;
+  roleLabel: string;
+  jobStatus: WorkerJobStatus | string;
+  entries: WorkerStreamEntry[];
+  rawLogs: WorkerLogEntry[];
+  loading: boolean;
+  liveActivity: WorkerLiveActivity | null;
+  showRawLogs?: boolean;
+  onToggleRawLogs?: (next: boolean) => void;
+  onRefresh?: () => void;
+  runtimeMetaLabel?: string | null;
+  elapsedLabel?: string | null;
+  selectedRoundLabel?: string | null;
+  onClearRoundFilter?: () => void;
+  jobErrorBanner?: string | null;
+}
+
+export interface WorkerLiveChatComposerGroup {
+  canSendMessage: boolean;
+  cannotSendReason: string | null;
+  sendMode?: WorkerSendMode;
+  showComposer: boolean;
+  draftText: string;
+  onDraftChange: (value: string) => void;
+  interruptMode?: boolean;
+  onInterruptModeChange?: (next: boolean) => void;
+  sending: boolean;
+  onSend: () => void;
+  onStop?: () => void;
+  sendShortcut?: "enter" | "mod_enter";
+  pendingQuotes?: ChatQuote[];
+  onPendingQuotesChange?: (next: ChatQuote[]) => void;
+  skills?: ReadonlyArray<Skill>;
+  projectEngine?: ProjectEngineType | null;
+  onRunCapabilityResult?: (result: CapabilityRunResult) => void;
+  modelSwitcher?: ComposerModelSelectorProps | null;
+  onSendWithQuotes?: (params: {
+    text: string;
+    quotes: ChatQuote[];
+    attachmentIds?: string[];
+    preserveComposerDraft?: boolean;
+  }) => Promise<void> | void;
+}
+
+export interface WorkerLiveChatSlotsGroup {
+  fallbackEmptySummary?: string | null;
+}
+
+export interface WorkerLiveChatUiGroup {
+  compact?: boolean;
+  embedded?: boolean;
+  hideHeaderContext?: boolean;
+  variant?: "canvas" | "drawer";
+  onExpandFocused?: () => void;
+  onOpenInCanvas?: () => void;
+}
+
+export interface WorkerLiveChatPanelGroupedProps {
+  session: WorkerLiveChatSessionGroup;
+  composer: WorkerLiveChatComposerGroup;
+  slots?: WorkerLiveChatSlotsGroup;
+  ui?: WorkerLiveChatUiGroup;
+}
+
+export interface WorkerLiveChatPanelLegacyFlatProps {
   projectId?: string | null;
   taskTitle: string;
   roleLabel: string;
@@ -110,6 +178,7 @@ export interface WorkerLiveChatPanelProps {
   liveActivity: WorkerLiveActivity | null;
   canSendMessage: boolean;
   cannotSendReason: string | null;
+  sendMode?: WorkerSendMode;
   showComposer: boolean;
   draftText: string;
   onDraftChange: (value: string) => void;
@@ -143,6 +212,81 @@ export interface WorkerLiveChatPanelProps {
     attachmentIds?: string[];
     preserveComposerDraft?: boolean;
   }) => Promise<void> | void;
+}
+
+export type WorkerLiveChatPanelProps =
+  | WorkerLiveChatPanelGroupedProps
+  | WorkerLiveChatPanelLegacyFlatProps;
+
+function isGroupedWorkerLiveChatProps(
+  props: WorkerLiveChatPanelProps,
+): props is WorkerLiveChatPanelGroupedProps {
+  return "session" in props && "composer" in props;
+}
+
+export function normalizeWorkerLiveChatPanelProps(
+  props: WorkerLiveChatPanelProps,
+): Required<WorkerLiveChatPanelGroupedProps> {
+  if (isGroupedWorkerLiveChatProps(props)) {
+    return {
+      session: props.session,
+      composer: props.composer,
+      slots: props.slots ?? {},
+      ui: props.ui ?? {},
+    };
+  }
+  return {
+    session: {
+      projectId: props.projectId,
+      taskTitle: props.taskTitle,
+      roleLabel: props.roleLabel,
+      jobStatus: props.jobStatus,
+      entries: props.entries,
+      rawLogs: props.rawLogs,
+      loading: props.loading,
+      liveActivity: props.liveActivity,
+      showRawLogs: props.showRawLogs,
+      onToggleRawLogs: props.onToggleRawLogs,
+      onRefresh: props.onRefresh,
+      runtimeMetaLabel: props.runtimeMetaLabel,
+      elapsedLabel: props.elapsedLabel,
+      selectedRoundLabel: props.selectedRoundLabel,
+      onClearRoundFilter: props.onClearRoundFilter,
+      jobErrorBanner: props.jobErrorBanner,
+    },
+    composer: {
+      canSendMessage: props.canSendMessage,
+      cannotSendReason: props.cannotSendReason,
+      sendMode: props.sendMode,
+      showComposer: props.showComposer,
+      draftText: props.draftText,
+      onDraftChange: props.onDraftChange,
+      interruptMode: props.interruptMode,
+      onInterruptModeChange: props.onInterruptModeChange,
+      sending: props.sending,
+      onSend: props.onSend,
+      onStop: props.onStop,
+      sendShortcut: props.sendShortcut,
+      pendingQuotes: props.pendingQuotes,
+      onPendingQuotesChange: props.onPendingQuotesChange,
+      skills: props.skills,
+      projectEngine: props.projectEngine,
+      onRunCapabilityResult: props.onRunCapabilityResult,
+      modelSwitcher: props.modelSwitcher,
+      onSendWithQuotes: props.onSendWithQuotes,
+    },
+    slots: {
+      fallbackEmptySummary: props.fallbackEmptySummary,
+    },
+    ui: {
+      compact: props.compact,
+      embedded: props.embedded,
+      hideHeaderContext: props.hideHeaderContext,
+      variant: props.variant,
+      onExpandFocused: props.onExpandFocused,
+      onOpenInCanvas: props.onOpenInCanvas,
+    },
+  };
 }
 
 function formatEntryClock(ts?: number | string | null): string {
@@ -435,44 +579,55 @@ function BorderlessThinkingRow({
   );
 }
 
-export function WorkerLiveChatPanel({
-  projectId = null,
-  taskTitle,
-  roleLabel,
-  jobStatus,
-  entries,
-  rawLogs,
-  loading,
-  liveActivity,
-  canSendMessage,
-  cannotSendReason,
-  showComposer,
-  draftText,
-  onDraftChange,
-  sending,
-  onSend,
-  onStop,
-  fallbackEmptySummary,
-  compact = false,
-  embedded = false,
-  hideHeaderContext = false,
-  variant = "drawer",
-  runtimeMetaLabel = null,
-  elapsedLabel = null,
-  selectedRoundLabel = null,
-  onClearRoundFilter,
-  jobErrorBanner = null,
-  onExpandFocused,
-  onOpenInCanvas,
-  sendShortcut = "enter",
-  pendingQuotes: controlledPendingQuotes,
-  onPendingQuotesChange,
-  skills,
-  projectEngine = null,
-  onRunCapabilityResult,
-  modelSwitcher = null,
-  onSendWithQuotes,
-}: WorkerLiveChatPanelProps) {
+export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
+  const { session, composer, slots, ui } = normalizeWorkerLiveChatPanelProps(rawProps);
+  const {
+    projectId = null,
+    taskTitle,
+    roleLabel,
+    jobStatus,
+    entries,
+    rawLogs,
+    loading,
+    liveActivity,
+    runtimeMetaLabel = null,
+    elapsedLabel = null,
+    selectedRoundLabel = null,
+    onClearRoundFilter,
+    jobErrorBanner = null,
+  } = session;
+  const {
+    canSendMessage,
+    cannotSendReason,
+    sendMode: explicitSendMode,
+    showComposer,
+    draftText,
+    onDraftChange,
+    sending,
+    onSend,
+    onStop,
+    sendShortcut = "enter",
+    pendingQuotes: controlledPendingQuotes,
+    onPendingQuotesChange,
+    skills,
+    projectEngine = null,
+    onRunCapabilityResult,
+    modelSwitcher = null,
+    onSendWithQuotes,
+  } = composer;
+  const { fallbackEmptySummary } = slots;
+  const {
+    compact = false,
+    embedded = false,
+    hideHeaderContext = false,
+    variant = "drawer",
+    onExpandFocused,
+    onOpenInCanvas,
+  } = ui;
+  const effectiveSendMode: WorkerSendMode = !canSendMessage
+    ? "readonly"
+    : explicitSendMode ??
+      (isReopenableWorkerStatus(jobStatus) ? "reopen_session" : "live");
   const studio = useOptionalStudio();
   const currentUserIdentity = useMemo(
     () =>
@@ -1045,6 +1200,16 @@ export function WorkerLiveChatPanel({
           {cannotSendReason}
         </span>,
       );
+    } else if (canSendMessage && effectiveSendMode === "reopen_session" && jobStatus !== "merge_blocked") {
+      parts.push(
+        <span
+          key="reopen"
+          data-testid="worker-composer-reopen-hint"
+          className="truncate"
+        >
+          发送后自动唤醒续聊
+        </span>,
+      );
     }
     if (parts.length === 0) return null;
     return (
@@ -1055,7 +1220,7 @@ export function WorkerLiveChatPanel({
         {parts}
       </span>
     );
-  }, [canSendMessage, cannotSendReason, onClearRoundFilter, selectedRoundLabel]);
+  }, [canSendMessage, cannotSendReason, effectiveSendMode, jobStatus, onClearRoundFilter, selectedRoundLabel]);
 
   const outlineTurnItems = useMemo(
     () =>
@@ -1077,6 +1242,7 @@ export function WorkerLiveChatPanel({
     <div
       data-testid="worker-live-chat-panel"
       data-panel-variant={variant}
+      data-send-mode={effectiveSendMode}
       className={
         isCanvas
           ? "flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
@@ -2079,9 +2245,13 @@ export function WorkerLiveChatPanel({
             canSendMessage
               ? jobStatus === "merge_blocked"
                 ? "输入冲突解决指引，发送后将自动唤醒任务解决并重新合入…"
-                : hasSlashSkills
-                  ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
-                  : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
+                : effectiveSendMode === "reopen_session"
+                  ? jobStatus === "done" || jobStatus === "merged" || jobStatus === "completed"
+                    ? "继续追问或追加改动，发送后将基于最新主干自动唤醒续聊…"
+                    : "输入补充指令，发送后将自动唤醒该 Worker 会话继续执行…"
+                  : hasSlashSkills
+                    ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
+                    : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
               : cannotSendReason
                 ? "当前会话为只读状态"
                 : "该 Worker 会话已结束，当前为只读回看"

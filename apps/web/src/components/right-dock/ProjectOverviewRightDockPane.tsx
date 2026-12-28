@@ -25,6 +25,12 @@ import { formatLiveActivityHeadline } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
 import { WorkerLiveChatPanel } from "../WorkerLiveChatPanel";
 import {
+  resolveWorkerResumeCapability,
+  WORKER_CHAT_SEND_INTERRUPT,
+  type WorkerLogsResponseCompat,
+  type WorkerResumeCapability,
+} from "../../lib/use-worker-live-session";
+import {
   formatJobDurationLabel,
   isJobCurrentlyActive,
   ManualHandoffForm,
@@ -66,6 +72,9 @@ export function ProjectOverviewRightDockPane({
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
   const [logs, setLogs] = useState<WorkerLogEntry[]>([]);
   const [streamEntries, setStreamEntries] = useState<WorkerStreamEntry[]>([]);
+  const [inlineCapByJobId, setInlineCapByJobId] = useState<
+    Record<string, { canSendMessage: boolean | null; sendMode: WorkerResumeCapability["sendMode"] | null; cannotSendReason: string | null }>
+  >({});
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [draftText, setDraftText] = useState("");
   const [sending, setSending] = useState(false);
@@ -88,9 +97,23 @@ export function ProjectOverviewRightDockPane({
       if (!projectId || typeof api.getDispatchWorkerLogs !== "function") return;
       setLoadingLogs(true);
       try {
-        const res = await api.getDispatchWorkerLogs(projectId, jobId);
+        const res = (await api.getDispatchWorkerLogs(projectId, jobId)) as WorkerLogsResponseCompat;
         setLogs(res.messages ?? []);
         setStreamEntries(res.entries ?? []);
+        setInlineCapByJobId((prev) => ({
+          ...prev,
+          [jobId]: {
+            canSendMessage:
+              typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
+            sendMode:
+              res.sendMode === "live" ||
+              res.sendMode === "reopen_session" ||
+              res.sendMode === "readonly"
+                ? res.sendMode
+                : null,
+            cannotSendReason: res.cannotSendReason ?? null,
+          },
+        }));
       } catch {
         // ignore
       } finally {
@@ -352,16 +375,21 @@ export function ProjectOverviewRightDockPane({
                           : headline;
                       })()
                   : null;
-              const canSend = [
-                "queued",
-                "starting",
-                "running",
-                "needs_input",
-                "waiting_human",
-                "ready_to_merge",
-                "merging",
-                "merge_blocked",
-              ].includes(job.status ?? ticket?.status ?? "");
+              const inlineCap = inlineCapByJobId[job.id];
+              const resolvedCap = resolveWorkerResumeCapability({
+                hasJob: true,
+                loading: isExpanded && loadingLogs,
+                jobStatus: job.status,
+                ticketStatus: ticket?.status ?? job.ticketStatus ?? null,
+                archivedAt:
+                  (ticket as { archivedAt?: number | null } | undefined)?.archivedAt ??
+                  (job as { archivedAt?: number | null }).archivedAt ??
+                  null,
+                serverCanSendMessage: inlineCap?.canSendMessage ?? null,
+                serverSendMode: inlineCap?.sendMode ?? null,
+                serverCannotSendReason: inlineCap?.cannotSendReason ?? null,
+              });
+              const canSend = resolvedCap.canSendMessage;
 
               let btnRef = workerMenuRefs.get(job.id);
               if (!btnRef) {
@@ -707,46 +735,70 @@ export function ProjectOverviewRightDockPane({
                       className="border-t border-[var(--border,var(--gs-hairline))] p-2.5"
                     >
                       <WorkerLiveChatPanel
-                        projectId={projectId}
-                        taskTitle={job.taskTitle}
-                        roleLabel={job.roleLabel}
-                        jobStatus={job.status}
-                        entries={streamEntries}
-                        rawLogs={logs}
-                        loading={loadingLogs}
-                        onRefresh={() => void loadWorkerLogs(job.id)}
-                        liveActivity={ticket?.liveActivity ?? job.liveActivity ?? null}
-                        canSendMessage={canSend}
-                        cannotSendReason={null}
-                        showComposer={canSend || Boolean(job.orcaDispatchId)}
-                        draftText={draftText}
-                        onDraftChange={setDraftText}
-                        sending={sending}
-                        onSend={() => {
-                          if (!projectId || !draftText.trim() || sending) return;
-                          setSending(true);
-                          void api
-                            .steerDispatchWorker(projectId, job.id, draftText.trim())
-                            .then(() => {
-                              setDraftText("");
-                              return loadWorkerLogs(job.id);
-                            })
-                            .finally(() => setSending(false));
+                        session={{
+                          projectId,
+                          taskTitle: job.taskTitle,
+                          roleLabel: job.roleLabel,
+                          jobStatus: job.status,
+                          entries: streamEntries,
+                          rawLogs: logs,
+                          loading: loadingLogs,
+                          onRefresh: () => void loadWorkerLogs(job.id),
+                          liveActivity: ticket?.liveActivity ?? job.liveActivity ?? null,
                         }}
-                        fallbackEmptySummary={job.resultSummary ?? null}
-                        compact
-                        embedded
-                        hideHeaderContext
-                        variant="drawer"
-                        onExpandFocused={() =>
-                          openPane({
-                            kind: "worker_session",
-                            payload: { projectId, jobId: job.id },
-                            fromRightDock: true,
-                          })
-                        }
-                        onOpenInCanvas={
-                          projectId
+                        composer={{
+                          canSendMessage: canSend,
+                          cannotSendReason: resolvedCap.cannotSendReason,
+                          sendMode: resolvedCap.sendMode,
+                          showComposer: canSend || Boolean(job.orcaDispatchId),
+                          draftText,
+                          onDraftChange: setDraftText,
+                          sending,
+                          onSend: () => {
+                            const text = draftText.trim();
+                            if (!projectId || !text || sending || !canSend) return;
+                            setSending(true);
+                            const sendPromise =
+                              typeof api.sendDispatchWorkerMessage === "function"
+                                ? api.sendDispatchWorkerMessage(
+                                    projectId,
+                                    job.id,
+                                    text,
+                                    WORKER_CHAT_SEND_INTERRUPT,
+                                  )
+                                : api.steerDispatchWorker(
+                                    projectId,
+                                    job.id,
+                                    text,
+                                    WORKER_CHAT_SEND_INTERRUPT,
+                                  );
+                            void sendPromise
+                              .then(() => {
+                                setDraftText("");
+                                bumpProjectDispatchVersion(projectId);
+                                return Promise.all([loadWorkerLogs(job.id), loadState()]);
+                              })
+                              .finally(() => setSending(false));
+                          },
+                          sendShortcut,
+                          skills,
+                          projectEngine: project?.engineType ?? null,
+                        }}
+                        slots={{
+                          fallbackEmptySummary: job.resultSummary ?? null,
+                        }}
+                        ui={{
+                          compact: true,
+                          embedded: true,
+                          hideHeaderContext: true,
+                          variant: "drawer",
+                          onExpandFocused: () =>
+                            openPane({
+                              kind: "worker_session",
+                              payload: { projectId, jobId: job.id },
+                              fromRightDock: true,
+                            }),
+                          onOpenInCanvas: projectId
                             ? () => {
                                 openWorkerLiveSession(job.id, {
                                   projectId,
@@ -754,11 +806,8 @@ export function ProjectOverviewRightDockPane({
                                 });
                                 if (isMobileViewport) closeDock();
                               }
-                            : undefined
-                        }
-                        sendShortcut={sendShortcut}
-                        skills={skills}
-                        projectEngine={project?.engineType ?? null}
+                            : undefined,
+                        }}
                       />
                     </div>
                   )}

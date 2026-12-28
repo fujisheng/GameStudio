@@ -327,6 +327,8 @@ export class MergeQueueService {
         `UPDATE scheduling_merge_queue
          SET status = 'queued',
              integrator_attempts = 0,
+             merged_commit_sha = NULL,
+             merged_at = NULL,
              last_error = NULL,
              updated_at = ?
          WHERE ticket_id = ?`,
