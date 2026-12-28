@@ -22,18 +22,13 @@ import {
   BuiltinBrowserStorageImportBodySchema,
   BuiltinBrowserViewportBodySchema,
 } from "@gamestudio/protocol";
-import {
-  assertUserPermission,
-  requireUserSession,
-  validateInput,
-  type AppContext,
-} from "../../http/middleware.js";
+import { validateInput } from "../../http/middleware.js";
 import type { AuthUser } from "../../auth/auth-service.js";
 import { AuthError } from "../../auth/tokens.js";
 import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import type { ServerConfig } from "../../config.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
-import type { StudioServerPlugin } from "../types.js";
+import type { StudioPluginAuthGuard, StudioServerPlugin } from "../types.js";
 import {
   BuiltinBrowserPluginService,
   type BuiltinBrowserPluginHooks,
@@ -58,10 +53,13 @@ const BrowserScreenshotBodySchema = z.object({
   fullPage: z.boolean().optional(),
 });
 
-function assertBrowserInteractivePermission(appCtx: AppContext, user: AuthUser): void {
+function assertBrowserInteractivePermission(
+  auth: StudioPluginAuthGuard,
+  user: AuthUser,
+): void {
   if (
-    appCtx.authService.hasPermission(user, "capability_manage") ||
-    appCtx.authService.hasPermission(user, "task_manage")
+    auth.hasPermission(user, "capability_manage") ||
+    auth.hasPermission(user, "task_manage")
   ) {
     return;
   }
@@ -114,11 +112,11 @@ export function createBuiltinBrowserServerPlugin(deps: {
     deprecatedConfigKeys: ["mode", "executablePath", "cliPath", "autoMountWorkerMcp"],
 
     registerRoutes(app, host) {
-      const userGuard = requireUserSession(host.appCtx);
+      const userGuard = host.auth.requireUserSession();
       const base = BUILTIN_BROWSER_API_PREFIX;
 
       app.get(`${base}/status`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        host.auth.assertPermission(req.authUser!, "view");
         return service.getStatus();
       });
 
@@ -126,7 +124,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/electron-bridge/register`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const body = validateInput(
             BuiltinBrowserElectronBridgeRegisterBodySchema,
             req.body ?? {},
@@ -140,7 +138,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/electron-bridge/unregister`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const body = validateInput(
             BuiltinBrowserElectronBridgeUnregisterBodySchema,
             req.body ?? {},
@@ -151,7 +149,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       );
 
       app.post(`${base}/runtime/provision`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserProvisionBodySchema,
           req.body ?? {},
@@ -164,17 +162,17 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.delete(`${base}/runtime`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         return service.removeRuntime();
       });
 
       app.post(`${base}/profile/reset`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         return service.resetProfile();
       });
 
       app.post(`${base}/login-window/open`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserLoginWindowBodySchema,
           req.body ?? {},
@@ -184,12 +182,12 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/login-window/close`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         return service.returnToHeadless();
       });
 
       app.post(`${base}/storage/export`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserStorageExportBodySchema,
           req.body ?? {},
@@ -199,7 +197,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/storage/import`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const rawBody = req.body as Record<string, unknown> | undefined;
         const normalizedBody =
           rawBody && typeof rawBody === "object" && "storageState" in rawBody
@@ -214,7 +212,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/launch`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserLaunchBodySchema,
           req.body ?? {},
@@ -224,13 +222,13 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         service.assertPluginActive();
         return service.stop();
       });
 
       app.get(`${base}/spaces`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        host.auth.assertPermission(req.authUser!, "view");
         const status = service.getStatus();
         return {
           spaces: status.spaces ?? service.listSpaces(),
@@ -240,7 +238,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/spaces`, { preHandler: userGuard }, async (req, reply) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserSpaceCreateBodySchema,
           req.body ?? {},
@@ -259,7 +257,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/watch`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.watchSpace(spaceId);
         },
@@ -269,7 +267,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/handoff`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           const body = validateInput(
             BuiltinBrowserSpaceHandoffBodySchema,
@@ -284,7 +282,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/takeover`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.takeOverSpace(spaceId);
         },
@@ -294,7 +292,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/handback`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.handBackSpace(spaceId);
         },
@@ -304,14 +302,14 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/spaces/:spaceId/finish`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { spaceId } = req.params as { spaceId: string };
           return service.finishAgentSpace(spaceId);
         },
       );
 
       app.post(`${base}/run-steps`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserRunStepsBodySchema,
           req.body ?? {},
@@ -321,7 +319,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/tabs`, { preHandler: userGuard }, async (req, reply) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserCreateTabBodySchema,
           req.body ?? {},
@@ -334,7 +332,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
         `${base}/tabs/:tabId/activate`,
         { preHandler: userGuard },
         async (req) => {
-          assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+          assertBrowserInteractivePermission(host.auth, req.authUser!);
           const { tabId } = req.params as { tabId: string };
           const body = validateInput(
             BrowserSpaceOptionalBodySchema,
@@ -349,13 +347,13 @@ export function createBuiltinBrowserServerPlugin(deps: {
       );
 
       app.delete(`${base}/tabs/:tabId`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const { tabId } = req.params as { tabId: string };
         return service.closeTab(tabId, { actor: "user" });
       });
 
       app.post(`${base}/navigate`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserNavigateBodySchema,
           req.body ?? {},
@@ -365,7 +363,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/reload`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BrowserTabTargetBodySchema,
           req.body ?? {},
@@ -375,7 +373,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/back`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BrowserTabTargetBodySchema,
           req.body ?? {},
@@ -385,7 +383,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/forward`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BrowserTabTargetBodySchema,
           req.body ?? {},
@@ -395,7 +393,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/viewport`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserViewportBodySchema,
           req.body ?? {},
@@ -405,7 +403,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/snapshot`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BrowserTabTargetBodySchema,
           req.body ?? {},
@@ -415,7 +413,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BrowserScreenshotBodySchema,
           req.body ?? {},
@@ -429,7 +427,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/interact`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserInteractBodySchema,
           req.body ?? {},
@@ -439,7 +437,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/eval`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserEvaluateBodySchema,
           req.body ?? {},
@@ -449,7 +447,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.post(`${base}/cdp`, { preHandler: userGuard }, async (req) => {
-        assertBrowserInteractivePermission(host.appCtx, req.authUser!);
+        assertBrowserInteractivePermission(host.auth, req.authUser!);
         const body = validateInput(
           BuiltinBrowserCdpBodySchema,
           req.body ?? {},
@@ -459,7 +457,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
       });
 
       app.get(`${base}/console`, { preHandler: userGuard }, async (req) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
+        host.auth.assertPermission(req.authUser!, "view");
         service.assertPluginActive();
         const q = (req.query ?? {}) as { limit?: string; clear?: string };
         const parsedLimit = q.limit ? Number(q.limit) : 100;
