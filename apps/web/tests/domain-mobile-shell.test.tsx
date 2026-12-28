@@ -994,13 +994,15 @@ describe("[item34-mobile-adaptation]", () => {
         );
       });
 
-      it("configures Android 15 edge-to-edge and #141517 StatusBar in capacitor.config.ts", () => {
+      it("configures Android 15 edge-to-edge and theme-neutral StatusBar in capacitor.config.ts", () => {
         const capCfg = fs.readFileSync(
           path.join(REPO_ROOT, "apps/mobile/capacitor.config.ts"),
           "utf8",
         );
         expect(capCfg).toContain('adjustMarginsForEdgeToEdge: "auto"');
-        expect(capCfg).toContain('backgroundColor: "#141517"');
+        expect(capCfg).toContain("overlaysWebView: false");
+        expect(capCfg).toContain("style: Style.Default");
+        expect(capCfg).not.toContain("#141517");
       });
 
       it("wires MainViewController and LanDiscoveryPlugin in iOS project", () => {

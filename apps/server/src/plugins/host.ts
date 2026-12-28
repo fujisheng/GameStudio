@@ -299,10 +299,6 @@ export class StudioPluginHost {
     adapters: StudioPluginHostRuntimeAdapters,
   ): Promise<void> {
     const publicConfig = this.buildPublicConfig();
-    const legacyAppCtxCompat = Object.freeze({
-      config: publicConfig,
-      authService: adapters.authService,
-    });
 
     for (const plugin of this.listPlugins()) {
       if (!plugin.registerRoutes) continue;
@@ -412,7 +408,6 @@ export class StudioPluginHost {
           this.assertPluginActive(targetPluginId),
         getPluginDataDir: (targetPluginId = plugin.id) =>
           this.getPluginDataDir(targetPluginId),
-        appCtx: legacyAppCtxCompat as never,
       };
 
       await app.register(async (pluginApp) => {

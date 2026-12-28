@@ -1,6 +1,6 @@
 ---
 name: gamestudio-dev-verify
-description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 386 个测试文件 / 2,257 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
+description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 361 个测试文件 / 2,360 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
 ---
 
 # GameStudio 全栈开发与验证（Dev & Verify）
@@ -25,7 +25,7 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    npm run verify:ui-static
    ```
-   - `check-migrations.mjs` 确认 SQLite 迁移前缀严格唯一（现行 `001..048`，共 48 个）。
+   - `check-migrations.mjs` 确认 SQLite 迁移前缀严格唯一（现行 `001..049`，共 49 个）。
    - `sync-versions.mjs --check` 确认跨端版本号单源一致（`inSync: true`）。
    - `verify:ui-static` 执行 8 项 UI 静态规则扫描（须 **0 hits**）。
 
@@ -35,7 +35,7 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
    ```
-   - **现行测试基线**：`386` 个测试文件 / `2,257` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（`@gamestudio/web` 198、`@gamestudio/server` 132、`@gamestudio/protocol` 33、`@gamestudio/desktop-electron` 13、`@gamestudio/runner` 4、`@gamestudio/studio-mcp` 3、`@gamestudio/relay` 2、`@gamestudio/browser-cli` 1）。
+   - **现行测试基线**：`361` 个测试文件 / `2,360` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（`@gamestudio/web` 157、`@gamestudio/server` 146、`@gamestudio/protocol` 35、`@gamestudio/desktop-electron` 13、`@gamestudio/runner` 4、`@gamestudio/studio-mcp` 3、`@gamestudio/relay` 2、`@gamestudio/browser-cli` 1）。
    - 架构治理波次推进中测试文件数与用例数可能动态变化，**通过标准为全量 `0 failed`**。
 
 3. **服务端 / 前端改动追加实测**：

@@ -238,12 +238,6 @@ export interface StudioPluginHostContext {
   registerCapabilityProvider: (provider: StudioPluginImageGenProvider) => () => void;
   assertPluginActive: (pluginId?: string) => void;
   getPluginDataDir: (pluginId?: string) => string;
-  /**
-   * @deprecated 向后兼容未改动的内置插件（gs.browser / gs.unity-game-preview，待 W3-5 合入后移除）。
-   * 运行时仅冻结暴露 `{ config: StudioPluginPublicConfig, authService }` 两个属性，
-   * 绝不暴露 `db`、`tokenSecret` 或其他 `AppContext` 服务。
-   */
-  readonly appCtx: never;
 }
 
 /** 插件声明的生图能力提供方（挂载后参与能力目录与 image_create 调度） */

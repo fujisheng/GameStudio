@@ -367,11 +367,10 @@ describe("Wave 3-4: Plugin Host least-privilege, hot-unload, project config API,
     expect(typeof h.registerWsChannel).toBe("function");
     expect(typeof h.registerCapabilityProvider).toBe("function");
 
-    const shim = h.appCtx as unknown as Record<string, unknown>;
-    expect(Object.isFrozen(shim)).toBe(true);
-    expect(Object.keys(shim).sort()).toEqual(["authService", "config"]);
-    expect("db" in shim).toBe(false);
-    expect("tokenSecret" in (shim.config as Record<string, unknown>)).toBe(false);
+    expect("appCtx" in h).toBe(false);
+    expect((h as unknown as Record<string, unknown>).appCtx).toBeUndefined();
+    expect(typesSrc).not.toMatch(/\bappCtx\b/);
+    expect(hostSrc).not.toMatch(/\bappCtx\b/);
 
     const ping = await server.app.inject({
       method: "GET",

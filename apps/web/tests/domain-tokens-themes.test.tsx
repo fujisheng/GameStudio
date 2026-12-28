@@ -604,7 +604,10 @@ describe("[ui-v3-theme-quiet]", () => {
         path.join(REPO_ROOT, "apps/mobile/capacitor.config.ts"),
         "utf8",
       );
-      expect(capCfg).toContain('backgroundColor: "#141517"');
+      expect(capCfg).toContain('adjustMarginsForEdgeToEdge: "auto"');
+      expect(capCfg).toContain("overlaysWebView: false");
+      expect(capCfg).toContain("style: Style.Default");
+      expect(capCfg).not.toContain("#141517");
     });
   });
 });
