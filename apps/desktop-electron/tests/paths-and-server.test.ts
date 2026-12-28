@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createGracefulQuitCoordinator } from "../src/lifecycle.js";
 import {
   buildEnrichedPathWith,
   compareSemverStrings,
@@ -14,6 +15,8 @@ import {
   parseIso8601UtcMs,
   parseNodeSemver,
   resolveAccessibleStoragePaths,
+  resolveAccessibleStoragePathsAsync,
+  resolveBootstrapStoragePaths,
   resolveDataDirWith,
   resolveHomeDir,
   resolveServerPort,
@@ -160,11 +163,38 @@ describe("paths & environment helpers", () => {
     expect(resolveServerPort({ GAMESTUDIO_PORT: "bad" })).toBe(3900);
 
     expect(
-      resolveDataDirWith({ explicitEnv: "/tmp/custom", homeDir: "/home/u", legacyDirExists: true }),
+      resolveDataDirWith({
+        explicitEnv: "/tmp/custom",
+        homeDir: "/home/u",
+        legacyDirExists: true,
+        platform: "linux",
+      }),
     ).toBe("/tmp/custom");
     expect(
-      resolveDataDirWith({ explicitEnv: null, homeDir: "/home/u", legacyDirExists: false }),
+      resolveDataDirWith({
+        explicitEnv: null,
+        homeDir: "/home/u",
+        legacyDirExists: false,
+        platform: "linux",
+      }),
     ).toBe(path.join("/home/u", ".gamestudio"));
+    expect(
+      resolveDataDirWith({
+        explicitEnv: null,
+        homeDir: "/Users/alice",
+        legacyDirExists: true,
+        platform: "darwin",
+      }),
+    ).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(
+      resolveDataDirWith({
+        explicitEnv: null,
+        homeDir: "/Users/alice",
+        legacyDirExists: true,
+        allowLegacyExternal: true,
+        platform: "darwin",
+      }),
+    ).toBe("/Volumes/FData/MacStorage/GameStudioData");
 
     expect(resolveUserDataDir({}, "/data/gs")).toBe(path.join("/data/gs", "desktop-electron"));
     expect(
@@ -175,10 +205,14 @@ describe("paths & environment helpers", () => {
       nodeBin: "/opt/node/bin/node",
       isWindows: false,
       homeDir: "/Users/dev",
-      existingPath: "/custom/bin:/opt/homebrew/bin",
+      existingPath:
+        "/custom/bin:opt/homebrew/bin:/Users/dev/Library/Application Support/orca/agy-sessions/abc123/bin:/Volumes/FData/GameStudio/node_modules/.bin:/opt/homebrew/bin",
     });
     expect(macPath.startsWith("/opt/node/bin:/Users/dev/.local/bin:/opt/homebrew/bin")).toBe(true);
     expect(macPath.split(":").filter((x) => x === "/opt/homebrew/bin")).toHaveLength(1);
+    expect(macPath).not.toContain("orca/agy-sessions");
+    expect(macPath).not.toContain("/Volumes/FData/GameStudio/node_modules/.bin");
+    expect(macPath.split(":").every((entry) => entry.startsWith("/"))).toBe(true);
   });
 
   it("resolves studio root, node binary, and web dist dir with precedence", () => {
@@ -1147,22 +1181,62 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     ).toBe(true);
   });
 
-  it("preserves writable /Volumes dataDir and falls back to Application Support with TCC guidance when /Volumes is EPERM", () => {
-    const okRes = resolveAccessibleStoragePaths({
+  it("defaults macOS GUI storage to internal disk, keeps external opt-in async, and falls back with TCC guidance on EPERM", async () => {
+    const defaultProbed: string[] = [];
+    const defaultRes = resolveAccessibleStoragePaths({
       env: { HOME: "/Users/alice" },
       platform: "darwin",
       legacyDirExists: true,
+      probeDir: (dirPath) => {
+        defaultProbed.push(dirPath);
+        return { ok: true };
+      },
+    });
+    expect(defaultRes.fallbackUsed).toBe(false);
+    expect(defaultRes.dataDir).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(defaultRes.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
+    expect(defaultRes.fallbackNotice).toBeNull();
+    expect(defaultProbed.some((p) => p.startsWith("/Volumes/"))).toBe(false);
+
+    // Explicit STUDIO_DATA_DIR on /Volumes uses it for server dataDir while decoupling GUI userDataDir to internal disk
+    const explicitDataRes = resolveAccessibleStoragePaths({
+      env: {
+        HOME: "/Users/alice",
+        STUDIO_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData",
+      },
+      platform: "darwin",
       probeDir: () => ({ ok: true }),
     });
-    expect(okRes.fallbackUsed).toBe(false);
-    expect(okRes.dataDir).toBe("/Volumes/FData/MacStorage/GameStudioData");
-    expect(okRes.userDataDir).toBe("/Volumes/FData/MacStorage/GameStudioData/desktop-electron");
-    expect(okRes.fallbackNotice).toBeNull();
+    expect(explicitDataRes.fallbackUsed).toBe(false);
+    expect(explicitDataRes.dataDir).toBe("/Volumes/FData/MacStorage/GameStudioData");
+    expect(explicitDataRes.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
 
-    const tccRes = resolveAccessibleStoragePaths({
-      env: { HOME: "/Users/alice" },
+    // Explicit GAMESTUDIO_ELECTRON_USER_DATA_DIR on /Volumes is honored when writable
+    const explicitUdRes = resolveAccessibleStoragePaths({
+      env: {
+        HOME: "/Users/alice",
+        STUDIO_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData",
+        GAMESTUDIO_ELECTRON_USER_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData/desktop-electron",
+      },
       platform: "darwin",
-      legacyDirExists: true,
+      probeDir: () => ({ ok: true }),
+    });
+    expect(explicitUdRes.fallbackUsed).toBe(false);
+    expect(explicitUdRes.userDataDir).toBe(
+      "/Volumes/FData/MacStorage/GameStudioData/desktop-electron",
+    );
+
+    // Legacy opt-in / explicit external env falls back cleanly with TCC guidance when EPERM
+    const tccRes = resolveAccessibleStoragePaths({
+      env: {
+        HOME: "/Users/alice",
+        GAMESTUDIO_USE_LEGACY_EXTERNAL_DATA_DIR: "1",
+      },
+      platform: "darwin",
       probeDir: (dirPath) =>
         dirPath.startsWith("/Volumes/")
           ? { ok: false, code: "EPERM", message: "Operation not permitted" }
@@ -1176,6 +1250,64 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     );
     expect(tccRes.fallbackNotice).toContain("可移除宗卷");
 
+    // Bootstrap storage resolution performs zero /Volumes probes and emits migration hint
+    const bootDefault = resolveBootstrapStoragePaths({
+      env: { HOME: "/Users/alice" },
+      platform: "darwin",
+    });
+    expect(bootDefault.guiDataDir).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(bootDefault.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
+    expect(bootDefault.pendingExternalDataDir).toBeNull();
+    expect(bootDefault.pendingExternalUserDataDir).toBeNull();
+    expect(bootDefault.migrationHint).toContain("desktop-electron");
+
+    const bootExternal = resolveBootstrapStoragePaths({
+      env: {
+        HOME: "/Users/alice",
+        STUDIO_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData",
+      },
+      platform: "darwin",
+    });
+    expect(bootExternal.guiDataDir).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(bootExternal.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
+    expect(bootExternal.pendingExternalDataDir).toBe("/Volumes/FData/MacStorage/GameStudioData");
+    expect(bootExternal.pendingExternalUserDataDir).toBeNull();
+
+    // Async probe after app.whenReady() handles writable explicit external dir and EPERM fallback
+    const asyncOk = await resolveAccessibleStoragePathsAsync({
+      env: {
+        HOME: "/Users/alice",
+        STUDIO_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData",
+      },
+      platform: "darwin",
+      probeDirAsync: async () => ({ ok: true }),
+    });
+    expect(asyncOk.fallbackUsed).toBe(false);
+    expect(asyncOk.dataDir).toBe("/Volumes/FData/MacStorage/GameStudioData");
+    expect(asyncOk.userDataDir).toBe(
+      "/Users/alice/Library/Application Support/GameStudio/desktop-electron",
+    );
+
+    const asyncTcc = await resolveAccessibleStoragePathsAsync({
+      env: {
+        HOME: "/Users/alice",
+        STUDIO_DATA_DIR: "/Volumes/FData/MacStorage/GameStudioData",
+      },
+      platform: "darwin",
+      probeDirAsync: async (dirPath) =>
+        dirPath.startsWith("/Volumes/")
+          ? { ok: false, code: "EPERM", message: "Operation not permitted" }
+          : { ok: true },
+    });
+    expect(asyncTcc.fallbackUsed).toBe(true);
+    expect(asyncTcc.isRemovableVolumeTcc).toBe(true);
+    expect(asyncTcc.dataDir).toBe("/Users/alice/Library/Application Support/GameStudio");
+    expect(asyncTcc.fallbackNotice).toContain("可移除宗卷");
+
     const fatalMsg = formatFatalBootstrapErrorMessage(
       Object.assign(new Error("unable to open database file (/Volumes/FData/MacStorage/GameStudioData/vault.db)"), {
         code: "ERR_SQLITE_ERROR",
@@ -1187,6 +1319,46 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     expect(fatalMsg.title).toBeTruthy();
     expect(fatalMsg.detail).toContain("可移除宗卷");
     expect(fatalMsg.detail).toContain("desktop-launch.log");
+  });
+
+  it("guards main.ts against trayController TDZ and sync top-level /Volumes probing before app.whenReady()", async () => {
+    let trayController: { destroy: () => void } | null = null;
+    let exitedCode: number | null = null;
+    const quitCoordinator = createGracefulQuitCoordinator({
+      timeoutMs: 1000,
+      onBeforeCleanup: () => {
+        trayController?.destroy();
+      },
+      stopBrowserManager: async () => undefined,
+      flushMainCookies: async () => undefined,
+      stopBrowserBridge: async () => undefined,
+      releaseInstanceLock: async () => undefined,
+      exitApp: (code) => {
+        exitedCode = code;
+      },
+    });
+    await expect(quitCoordinator.shutdownAndExit(0)).resolves.toBeUndefined();
+    expect(exitedCode).toBe(0);
+
+    const mainSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, "../src/main.ts"),
+      "utf8",
+    );
+    const whenReadyIdx = mainSrc.indexOf("await app.whenReady()");
+    expect(whenReadyIdx).toBeGreaterThan(0);
+    const beforeReady = mainSrc.slice(0, whenReadyIdx);
+    const afterReady = mainSrc.slice(whenReadyIdx);
+
+    expect(beforeReady).toContain("resolveBootstrapStoragePaths(");
+    expect(beforeReady).not.toContain("resolveAccessibleStoragePaths(");
+    expect(beforeReady).not.toContain("LEGACY_LOCAL_DATA_DIR");
+    expect(afterReady).toContain("resolveAccessibleStoragePathsAsync(");
+
+    const trayDeclIdx = mainSrc.indexOf("let trayController");
+    const quitCoordIdx = mainSrc.indexOf("createGracefulQuitCoordinator(");
+    expect(trayDeclIdx).toBeGreaterThan(-1);
+    expect(quitCoordIdx).toBeGreaterThan(-1);
+    expect(trayDeclIdx).toBeLessThan(quitCoordIdx);
   });
 
   it("classifies GameStudio server processes strictly and refuses unrelated node or non-node services", () => {

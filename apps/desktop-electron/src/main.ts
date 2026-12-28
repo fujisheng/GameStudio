@@ -23,7 +23,8 @@ import { createGracefulQuitCoordinator } from "./lifecycle.js";
 import { PasswordVaultService } from "./password-vault.js";
 import {
   formatFatalBootstrapErrorMessage,
-  resolveAccessibleStoragePaths,
+  resolveAccessibleStoragePathsAsync,
+  resolveBootstrapStoragePaths,
   resolveCurrentAppBundlePath,
   resolveLocalFallbackDataDir,
   resolveLocalFallbackUserDataDir,
@@ -64,32 +65,34 @@ function readAppVersion(): string {
   return app.getVersion() || "0.4.20";
 }
 
-// Configure isolated userData & plugin profile directory BEFORE app.whenReady()
+// Configure isolated internal-disk userData & plugin profile directory BEFORE app.whenReady()
 // (required by Electron 45 / Chromium 156 macOS NetworkService Seatbelt).
-// When /Volumes/... is blocked (e.g. macOS RemovableVolumes TCC denied), fall back
-// cleanly to local disk Application Support instead of crashing silently on launch.
-const STORAGE = resolveAccessibleStoragePaths({ env: process.env });
-const DATA_DIR = STORAGE.dataDir;
-const USER_DATA_DIR = STORAGE.userDataDir;
+// Never synchronously probe /Volumes/... during ESM top-level evaluation; any explicit
+// external volume directory is verified asynchronously AFTER app.whenReady().
+const BOOTSTRAP_STORAGE = resolveBootstrapStoragePaths({ env: process.env });
+const GUI_DATA_DIR = BOOTSTRAP_STORAGE.guiDataDir;
+const INITIAL_USER_DATA_DIR = BOOTSTRAP_STORAGE.userDataDir;
 try {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(GUI_DATA_DIR, { recursive: true });
 } catch {
   // best-effort
 }
-try {
-  fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-  migrateLegacyElectronBrowserDataDir(USER_DATA_DIR);
-  fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"), {
-    recursive: true,
-  });
-} catch {
-  // best-effort
+if (!BOOTSTRAP_STORAGE.pendingExternalUserDataDir) {
+  try {
+    fs.mkdirSync(INITIAL_USER_DATA_DIR, { recursive: true });
+    migrateLegacyElectronBrowserDataDir(INITIAL_USER_DATA_DIR);
+    fs.mkdirSync(
+      path.join(INITIAL_USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"),
+      {
+        recursive: true,
+      },
+    );
+  } catch {
+    // best-effort
+  }
 }
-if (STORAGE.fallbackNotice) {
-  console.warn("[gamestudio-electron] storage fallback:", STORAGE.fallbackNotice);
-}
-app.setPath("userData", USER_DATA_DIR);
-app.setPath("crashDumps", path.join(USER_DATA_DIR, "crash-dumps"));
+app.setPath("userData", INITIAL_USER_DATA_DIR);
+app.setPath("crashDumps", path.join(INITIAL_USER_DATA_DIR, "crash-dumps"));
 if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
   app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
 }
@@ -136,14 +139,37 @@ async function bootstrap(): Promise<void> {
   const forceReplace = process.argv.includes("--replace-existing");
   const startHidden = process.env.GAMESTUDIO_ELECTRON_START_HIDDEN === "1";
 
-  // Single-instance preflight before creating any window.
-  const preflight = await notifyExistingInstanceAt(DATA_DIR, appVersion, forceReplace);
+  // Single-instance preflight on internal GUI data directory before creating any window.
+  const preflight = await notifyExistingInstanceAt(GUI_DATA_DIR, appVersion, forceReplace);
   if (preflight === "FocusExistingAndExit") {
     app.exit(0);
     return;
   }
 
   await app.whenReady();
+
+  // Probe any explicitly configured external /Volumes/... directories asynchronously after ready.
+  const STORAGE = await resolveAccessibleStoragePathsAsync({ env: process.env });
+  const DATA_DIR = STORAGE.dataDir;
+  const USER_DATA_DIR = STORAGE.userDataDir;
+  if (BOOTSTRAP_STORAGE.pendingExternalUserDataDir) {
+    try {
+      await fs.promises.mkdir(USER_DATA_DIR, { recursive: true });
+      migrateLegacyElectronBrowserDataDir(USER_DATA_DIR);
+      await fs.promises.mkdir(
+        path.join(USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"),
+        { recursive: true },
+      );
+    } catch {
+      // best-effort
+    }
+  }
+  if (STORAGE.fallbackNotice) {
+    console.warn("[gamestudio-electron] storage fallback:", STORAGE.fallbackNotice);
+  }
+  if (BOOTSTRAP_STORAGE.migrationHint) {
+    appendDesktopLaunchLog(GUI_DATA_DIR, BOOTSTRAP_STORAGE.migrationHint);
+  }
 
   const resourceDir = app.isPackaged ? process.resourcesPath : null;
   const effectiveCwd = app.isPackaged ? path.dirname(process.execPath) : process.cwd();
@@ -181,7 +207,11 @@ async function bootstrap(): Promise<void> {
     isPackaged: app.isPackaged,
   });
   if (STORAGE.fallbackNotice) {
-    appendDesktopLaunchLog(DATA_DIR, `storage fallback active: ${STORAGE.fallbackNotice.replace(/\n/g, " | ")}`);
+    const flatNotice = STORAGE.fallbackNotice.replace(/\n/g, " | ");
+    appendDesktopLaunchLog(GUI_DATA_DIR, `storage fallback active: ${flatNotice}`);
+    if (DATA_DIR !== GUI_DATA_DIR) {
+      appendDesktopLaunchLog(DATA_DIR, `storage fallback active: ${flatNotice}`);
+    }
   }
 
   const resolveLoopbackProxy = async (): Promise<string> => {
@@ -280,39 +310,6 @@ async function bootstrap(): Promise<void> {
     if (g) await g.release();
   };
 
-  const quitCoordinator = createGracefulQuitCoordinator({
-    timeoutMs: 4000,
-    onBeforeCleanup: () => {
-      windowController.setExiting(true);
-      serverManager.stopWatchdog();
-      unitySurface.detach();
-      passwordVault.close();
-      trayController.destroy();
-    },
-    stopBrowserManager: () => browserManager.stopAll(),
-    flushMainCookies: () => windowController.flushCookies(),
-    stopBrowserBridge: () => browserBridgeServer.stop(),
-    releaseInstanceLock: releaseLock,
-    exitApp: (code) => app.exit(code),
-  });
-
-  const singleInstance = await acquireOrHandoffSingleInstance({
-    dataDir: DATA_DIR,
-    appVersion,
-    forceReplace,
-    onFocus: () => windowController.focus(),
-    onQuitForUpdate: () => {
-      windowController.hide();
-      void quitCoordinator.shutdownAndExit(0);
-    },
-  });
-  if (singleInstance.outcome === "handed_off") {
-    windowController.setExiting(true);
-    app.exit(0);
-    return;
-  }
-  instanceGuard = singleInstance.guard;
-
   const quitKeepServer = () => {
     windowController.setExiting(true);
     app.quit();
@@ -340,7 +337,10 @@ async function bootstrap(): Promise<void> {
     return info;
   };
 
-  const trayController = new TrayController({
+  // Declare & construct trayController before quitCoordinator so early onQuitForUpdate
+  // signals never hit a TDZ ReferenceError inside onBeforeCleanup.
+  let trayController: TrayController | null = null;
+  trayController = new TrayController({
     onOpenWindow: () => windowController.focus(),
     onReloadUi: () => {
       windowController.focus();
@@ -356,6 +356,39 @@ async function bootstrap(): Promise<void> {
     onQuitKeepServer: quitKeepServer,
     onQuitStopServer: quitStopServer,
   });
+
+  const quitCoordinator = createGracefulQuitCoordinator({
+    timeoutMs: 4000,
+    onBeforeCleanup: () => {
+      windowController.setExiting(true);
+      serverManager.stopWatchdog();
+      unitySurface.detach();
+      passwordVault.close();
+      trayController?.destroy();
+    },
+    stopBrowserManager: () => browserManager.stopAll(),
+    flushMainCookies: () => windowController.flushCookies(),
+    stopBrowserBridge: () => browserBridgeServer.stop(),
+    releaseInstanceLock: releaseLock,
+    exitApp: (code) => app.exit(code),
+  });
+
+  const singleInstance = await acquireOrHandoffSingleInstance({
+    dataDir: GUI_DATA_DIR,
+    appVersion,
+    forceReplace,
+    onFocus: () => windowController.focus(),
+    onQuitForUpdate: () => {
+      windowController.hide();
+      void quitCoordinator.shutdownAndExit(0);
+    },
+  });
+  if (singleInstance.outcome === "handed_off") {
+    windowController.setExiting(true);
+    app.exit(0);
+    return;
+  }
+  instanceGuard = singleInstance.guard;
 
   const dispatchCommand = createDesktopCommandDispatcher({
     getRuntimeInfo: () => serverManager.buildRuntimeInfo(),
@@ -385,7 +418,7 @@ async function bootstrap(): Promise<void> {
     relaunchClientOnly: async () => {
       await browserManager.flushCookies();
       await windowController.relaunchInPlace({
-        dataDir: DATA_DIR,
+        dataDir: GUI_DATA_DIR,
         releaseInstanceLock: releaseLock,
       });
     },
@@ -429,13 +462,13 @@ async function bootstrap(): Promise<void> {
             .flushCookies()
             .then(() =>
               windowController.relaunchInPlace({
-                dataDir: DATA_DIR,
+                dataDir: GUI_DATA_DIR,
                 releaseInstanceLock: releaseLock,
               }),
             );
         },
       }),
-    setTrayBadge: (count) => trayController.setBadge(count),
+    setTrayBadge: (count) => trayController?.setBadge(count),
     sendNativeNotification: (title, body) => {
       try {
         if (Notification.isSupported()) {
@@ -616,9 +649,9 @@ async function bootstrap(): Promise<void> {
 
 void bootstrap().catch((err) => {
   const stack = err instanceof Error ? err.stack || err.message : String(err);
-  let logPath = path.join(DATA_DIR, "desktop-launch.log");
+  let logPath = path.join(GUI_DATA_DIR, "desktop-launch.log");
   try {
-    appendDesktopLaunchLog(DATA_DIR, `fatal bootstrap error: ${stack}`);
+    appendDesktopLaunchLog(GUI_DATA_DIR, `fatal bootstrap error: ${stack}`);
   } catch {
     try {
       const fbDir = resolveLocalFallbackDataDir(process.env);

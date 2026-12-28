@@ -559,4 +559,31 @@ describe("packaged desktop env override precedence (Owner v0.6.2 reproduction)",
       await forceKillTestPid(oldPid, legacyChild);
     }
   }, 20_000);
+
+  it("does not implicitly fall back to LEGACY_LOCAL_STUDIO_ROOT unless GAMESTUDIO_USE_LEGACY_EXTERNAL_ROOT=1 is set", () => {
+    const emptyDir = mkTempDir("gs-no-legacy-root-");
+    const fakeExe = path.join(emptyDir, "bin", "electron");
+    const defaultRoot = resolveStudioRoot({
+      cwd: emptyDir,
+      exePath: fakeExe,
+      isPackaged: false,
+      env: { HOME: emptyDir },
+    });
+    expect(defaultRoot).toBeNull();
+
+    const optInRoot = resolveStudioRoot({
+      cwd: emptyDir,
+      exePath: fakeExe,
+      isPackaged: false,
+      env: {
+        HOME: emptyDir,
+        GAMESTUDIO_USE_LEGACY_EXTERNAL_ROOT: "1",
+      },
+    });
+    if (fs.existsSync("/Volumes/FData/GameStudio/apps/server/dist/index.js")) {
+      expect(optInRoot).toEqual({ root: "/Volumes/FData/GameStudio", source: "legacy" });
+    } else {
+      expect(optInRoot).toBeNull();
+    }
+  });
 });

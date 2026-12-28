@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,6 +13,8 @@ const require = createRequire(import.meta.url);
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = path.resolve(APP_DIR, "../..");
 const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "artifacts", "desktop-electron");
+
+export const DEFAULT_LOCAL_SIGNING_IDENTITY = "GameStudio Local Dev";
 
 function normalizeArch(raw) {
   const v = String(raw || process.arch).trim().toLowerCase();
@@ -33,6 +35,8 @@ function parseArgs(argv) {
     skipServerRuntime: false,
     skipBuild: false,
     skipCodesign: false,
+    signIdentity: "",
+    localIdentity: DEFAULT_LOCAL_SIGNING_IDENTITY,
     dmg: false,
     tarball: false,
     sign: false,
@@ -53,6 +57,10 @@ function parseArgs(argv) {
       opts.skipBuild = true;
     } else if (arg === "--skip-codesign") {
       opts.skipCodesign = true;
+    } else if (arg === "--sign-identity" && argv[i + 1]) {
+      opts.signIdentity = argv[++i];
+    } else if (arg === "--local-identity" && argv[i + 1]) {
+      opts.localIdentity = argv[++i];
     } else if (arg === "--dmg") {
       opts.dmg = true;
     } else if (arg === "--tarball") {
@@ -94,6 +102,376 @@ function describeArtifact(filePath) {
     path: filePath,
     sizeBytes: stat.size,
     sha256: sha256File(filePath),
+  };
+}
+
+function defaultExec(cmd, args, opts = {}) {
+  const res = spawnSync(cmd, args, {
+    encoding: "utf8",
+    timeout: opts.timeout ?? 60_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return {
+    status: res.status ?? (res.error ? 1 : 0),
+    stdout: String(res.stdout || ""),
+    stderr: String(res.stderr || (res.error ? res.error.message : "")),
+  };
+}
+
+/**
+ * Prefer Electron-owned icon assets (`apps/desktop-electron/assets/`) and fall back
+ * to legacy Tauri icon paths until Wave 2 retires `apps/desktop/`.
+ */
+export function resolveMacIconAssetPaths(repoRoot = REPO_ROOT, appDir = APP_DIR) {
+  const electronAssetsDir = path.join(appDir, "assets");
+  const tauriIconsDir = path.join(repoRoot, "apps", "desktop", "src-tauri", "icons");
+  const pickFirst = (candidates) => candidates.find((p) => fs.existsSync(p)) ?? null;
+  return {
+    icnsPath: pickFirst([
+      path.join(electronAssetsDir, "icon.icns"),
+      path.join(tauriIconsDir, "icon.icns"),
+    ]),
+    trayPath: pickFirst([
+      path.join(electronAssetsDir, "tray.png"),
+      path.join(tauriIconsDir, "32x32.png"),
+      path.join(electronAssetsDir, "icon.png"),
+    ]),
+  };
+}
+
+export function parseCodesignIdentities(stdout) {
+  const out = [];
+  for (const rawLine of String(stdout || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match = /^\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]+)"(.*)$/.exec(line);
+    if (!match) continue;
+    const trailing = (match[3] || "").trim();
+    if (/CSSMERR_|REVOKED|EXPIRED|NOT_TRUSTED|INVALID/i.test(trailing)) continue;
+    out.push({ sha1: match[1].toUpperCase(), name: match[2] });
+  }
+  return out;
+}
+
+function classifySigningMode(identityLabel) {
+  const label = String(identityLabel || "").trim();
+  if (!label || label === "-") return "adhoc";
+  if (/^(Developer ID Application|Apple Distribution):/i.test(label)) {
+    return "developer_id";
+  }
+  return "local_dev";
+}
+
+export function resolveMacSigningIdentity(opts = {}) {
+  const env = opts.env ?? process.env;
+  const preferredLocalIdentity =
+    String(opts.preferredLocalIdentity || DEFAULT_LOCAL_SIGNING_IDENTITY).trim() ||
+    DEFAULT_LOCAL_SIGNING_IDENTITY;
+  const cliIdentity = String(opts.explicitIdentity || "").trim();
+  if (cliIdentity) {
+    const mode = classifySigningMode(cliIdentity);
+    return {
+      identity: cliIdentity,
+      displayName: cliIdentity,
+      sha1: /^[0-9A-Fa-f]{40}$/.test(cliIdentity) ? cliIdentity.toUpperCase() : null,
+      source: "cli",
+      mode,
+      warning:
+        mode === "adhoc"
+          ? "显式使用了 ad-hoc (-) 签名；重打包后 cdhash 会变化并导致 macOS 可移除宗卷 TCC 授权失效。"
+          : null,
+    };
+  }
+
+  const envIdentity = String(env.APPLE_SIGNING_IDENTITY || "").trim();
+  if (envIdentity) {
+    const mode = classifySigningMode(envIdentity);
+    return {
+      identity: envIdentity,
+      displayName: envIdentity,
+      sha1: /^[0-9A-Fa-f]{40}$/.test(envIdentity) ? envIdentity.toUpperCase() : null,
+      source: "env",
+      mode,
+      warning:
+        mode === "adhoc"
+          ? "APPLE_SIGNING_IDENTITY 设为 ad-hoc (-)，重打包后 cdhash 会变化。"
+          : null,
+    };
+  }
+
+  const listIdentitiesFn =
+    opts.listIdentitiesFn ??
+    (() => {
+      const res = defaultExec("security", ["find-identity", "-v", "-p", "codesigning"], {
+        timeout: 5000,
+      });
+      if (res.status !== 0) {
+        throw new Error(res.stderr || "security find-identity failed");
+      }
+      return res.stdout;
+    });
+
+  let listError = null;
+  try {
+    const identities = parseCodesignIdentities(listIdentitiesFn());
+    const match = identities.find((item) => item.name === preferredLocalIdentity);
+    if (match) {
+      return {
+        identity: match.sha1,
+        displayName: match.name,
+        sha1: match.sha1,
+        source: "keychain",
+        mode: classifySigningMode(match.name),
+        warning: null,
+      };
+    }
+  } catch (err) {
+    listError = err instanceof Error ? err.message : String(err);
+  }
+
+  const errNote = listError ? `（检测 Keychain 失败：${listError}）` : "";
+  return {
+    identity: "-",
+    displayName: "-",
+    sha1: null,
+    source: "adhoc_fallback",
+    mode: "adhoc",
+    warning: `未检测到 APPLE_SIGNING_IDENTITY 或本机持久证书「${preferredLocalIdentity}」${errNote}，本次打包优雅回退至 ad-hoc (-) 签名。重打包后 cdhash 将变化并可能重置 macOS 可移除宗卷授权；建议运行 node scripts/sign-local-dev.mjs setup 或配置 APPLE_SIGNING_IDENTITY。`,
+  };
+}
+
+export function isPreservedBundledNodePath(targetPath, appPath) {
+  const rel = path.relative(path.resolve(appPath), path.resolve(targetPath)).replace(/\\/g, "/");
+  return (
+    rel === "Contents/Resources/server-runtime/bin/node" ||
+    rel === "Contents/Resources/resources/server-runtime/bin/node"
+  );
+}
+
+function sortDeepestFirst(paths) {
+  return [...new Set(paths)].sort((a, b) => {
+    const depthDiff = b.split(path.sep).length - a.split(path.sep).length;
+    if (depthDiff !== 0) return depthDiff;
+    return a.localeCompare(b);
+  });
+}
+
+/**
+ * Collect signable targets strictly inside-out while skipping symlinks and
+ * strictly preserving `Contents/Resources/server-runtime/bin/node`.
+ */
+export function collectInsideOutSignTargets(appPath) {
+  const resolvedApp = path.resolve(appPath);
+  const contentsDir = path.join(resolvedApp, "Contents");
+  const nativeLibrariesAndHelpers = [];
+  const nestedBundles = [];
+  const frameworks = [];
+  const helperApps = [];
+
+  let preservedNodePath = null;
+  for (const relCandidate of [
+    path.join("Contents", "Resources", "server-runtime", "bin", "node"),
+    path.join("Contents", "Resources", "resources", "server-runtime", "bin", "node"),
+  ]) {
+    const absCandidate = path.join(resolvedApp, relCandidate);
+    try {
+      const st = fs.lstatSync(absCandidate);
+      if (st.isFile() && !st.isSymbolicLink()) {
+        preservedNodePath = absCandidate;
+        break;
+      }
+    } catch {
+      // absent
+    }
+  }
+
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      // Never follow or re-sign symlinks (e.g. .framework/Versions/Current -> A)
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (isPreservedBundledNodePath(fullPath, resolvedApp)) continue;
+      const relPosix = path.relative(resolvedApp, fullPath).replace(/\\/g, "/");
+
+      if (entry.isDirectory()) {
+        if (entry.name.endsWith(".framework")) {
+          frameworks.push(fullPath);
+          walk(fullPath);
+        } else if (entry.name.endsWith(".app")) {
+          helperApps.push(fullPath);
+          walk(fullPath);
+        } else if (
+          entry.name.endsWith(".bundle") ||
+          entry.name.endsWith(".xpc") ||
+          entry.name.endsWith(".appex")
+        ) {
+          nestedBundles.push(fullPath);
+          walk(fullPath);
+        } else {
+          walk(fullPath);
+        }
+        continue;
+      }
+
+      if (!entry.isFile()) continue;
+      const isNativeLib =
+        entry.name.endsWith(".node") ||
+        entry.name.endsWith(".dylib") ||
+        entry.name.endsWith(".so");
+      const isFrameworkHelperExec =
+        /^Contents\/Frameworks\/.+\.framework\/Versions\/[^/]+\/Helpers\/[^/]+$/.test(relPosix) ||
+        /^Contents\/Frameworks\/.+\.framework\/Versions\/[^/]+\/Resources\/ShipIt$/.test(relPosix);
+      if (isNativeLib || isFrameworkHelperExec) {
+        nativeLibrariesAndHelpers.push(fullPath);
+      }
+    }
+  };
+
+  if (fs.existsSync(contentsDir)) {
+    walk(contentsDir);
+  }
+
+  const phases = {
+    nativeLibrariesAndHelpers: sortDeepestFirst(nativeLibrariesAndHelpers),
+    nestedBundles: sortDeepestFirst(nestedBundles),
+    frameworks: sortDeepestFirst(frameworks),
+    helperApps: sortDeepestFirst(helperApps),
+    topLevelApp: [resolvedApp],
+  };
+
+  return {
+    preservedNodePath,
+    phases,
+    targets: [
+      ...phases.nativeLibrariesAndHelpers,
+      ...phases.nestedBundles,
+      ...phases.frameworks,
+      ...phases.helperApps,
+      ...phases.topLevelApp,
+    ],
+  };
+}
+
+export function buildCodesignArgs(targetPath, resolvedIdentity, opts = {}) {
+  const identity = resolvedIdentity?.identity || "-";
+  const mode = resolvedIdentity?.mode || classifySigningMode(identity);
+  const args = ["--force"];
+  if (mode === "developer_id" || opts.hardenedRuntime === true) {
+    args.push("--options", "runtime", "--timestamp");
+  } else if (identity !== "-") {
+    // Self-signed local dev certs must not request remote TSA timestamps or enable
+    // hardened runtime without JIT entitlements (which breaks Electron V8 / native addons).
+    args.push("--timestamp=none");
+  }
+  if (opts.entitlementsPath) {
+    args.push("--entitlements", opts.entitlementsPath);
+  }
+  args.push("--sign", identity, targetPath);
+  return args;
+}
+
+export function inspectCodesignMetadata(targetPath, opts = {}) {
+  const execFn = opts.execFn ?? defaultExec;
+  const res = execFn("codesign", ["-dvvv", targetPath], { timeout: 10_000 });
+  const combined = `${res.stderr || ""}\n${res.stdout || ""}`;
+  const authorities = [];
+  let teamIdentifier = null;
+  let signature = null;
+  let cdHash = null;
+  for (const rawLine of combined.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("Authority=")) {
+      authorities.push(line.slice("Authority=".length));
+    } else if (line.startsWith("TeamIdentifier=")) {
+      teamIdentifier = line.slice("TeamIdentifier=".length);
+    } else if (line.startsWith("Signature=")) {
+      signature = line.slice("Signature=".length);
+    } else if (line.startsWith("CDHash=")) {
+      cdHash = line.slice("CDHash=".length);
+    }
+  }
+  return {
+    ok: res.status === 0,
+    teamIdentifier,
+    authorities,
+    signature,
+    cdHash,
+    raw: combined.trim(),
+  };
+}
+
+export function signMacAppInsideOut(appPath, opts = {}) {
+  const execFn = opts.execFn ?? defaultExec;
+  const resolvedIdentity =
+    opts.resolvedIdentity ??
+    resolveMacSigningIdentity({
+      env: opts.env,
+      explicitIdentity: opts.explicitIdentity,
+      preferredLocalIdentity: opts.preferredLocalIdentity,
+      listIdentitiesFn: opts.listIdentitiesFn,
+    });
+  const plan = collectInsideOutSignTargets(appPath);
+  const beforeNodeMeta = plan.preservedNodePath
+    ? inspectCodesignMetadata(plan.preservedNodePath, { execFn })
+    : null;
+
+  for (const target of plan.targets) {
+    if (isPreservedBundledNodePath(target, appPath)) {
+      throw new Error(`Refusing to re-sign preserved bundled Node binary: ${target}`);
+    }
+    const args = buildCodesignArgs(target, resolvedIdentity, opts);
+    const res = execFn("codesign", args, { timeout: 60_000 });
+    if (res.status !== 0) {
+      throw new Error(
+        `codesign failed for ${target} (exit ${res.status}): ${res.stderr || res.stdout}`,
+      );
+    }
+  }
+
+  const verifyRes = execFn("codesign", ["--verify", "--strict", path.resolve(appPath)], {
+    timeout: 60_000,
+  });
+  if (verifyRes.status !== 0) {
+    throw new Error(
+      `codesign --verify --strict failed for ${appPath}: ${verifyRes.stderr || verifyRes.stdout}`,
+    );
+  }
+
+  let afterNodeMeta = null;
+  if (plan.preservedNodePath) {
+    afterNodeMeta = inspectCodesignMetadata(plan.preservedNodePath, { execFn });
+    const teamChanged = beforeNodeMeta?.teamIdentifier !== afterNodeMeta.teamIdentifier;
+    const authChanged =
+      (beforeNodeMeta?.authorities ?? []).join("|") !== afterNodeMeta.authorities.join("|");
+    const hashChanged = beforeNodeMeta?.cdHash !== afterNodeMeta.cdHash;
+    if (teamChanged || authChanged || hashChanged) {
+      throw new Error(
+        `Preserved bundled Node signature changed for ${plan.preservedNodePath} (Contents/Resources/server-runtime/bin/node)`,
+      );
+    }
+  }
+
+  return {
+    identity: resolvedIdentity.identity,
+    displayName: resolvedIdentity.displayName,
+    source: resolvedIdentity.source,
+    mode: resolvedIdentity.mode,
+    warning: resolvedIdentity.warning,
+    signedCount: plan.targets.length,
+    targets: plan.targets,
+    preservedNode: afterNodeMeta
+      ? {
+          path: plan.preservedNodePath,
+          teamIdentifier: afterNodeMeta.teamIdentifier,
+          authorities: afterNodeMeta.authorities,
+          cdHash: afterNodeMeta.cdHash,
+        }
+      : null,
   };
 }
 
@@ -164,15 +542,13 @@ async function main() {
   plistSetOrAdd(plistPath, "NSHighResolutionCapable", true, "bool");
   plistSetOrAdd(plistPath, "NSSupportsAutomaticGraphicsSwitching", true, "bool");
 
-  // Icons
-  const tauriIconsDir = path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons");
-  const icnsSrc = path.join(tauriIconsDir, "icon.icns");
-  const traySrc = path.join(tauriIconsDir, "32x32.png");
-  if (fs.existsSync(icnsSrc)) {
-    fs.copyFileSync(icnsSrc, path.join(resourcesDir, "icon.icns"));
+  // Icons: prefer apps/desktop-electron/assets/, fall back to Tauri icons dir for compatibility
+  const { icnsPath, trayPath } = resolveMacIconAssetPaths(REPO_ROOT, APP_DIR);
+  if (icnsPath) {
+    fs.copyFileSync(icnsPath, path.join(resourcesDir, "icon.icns"));
   }
-  if (fs.existsSync(traySrc)) {
-    fs.copyFileSync(traySrc, path.join(resourcesDir, "tray.png"));
+  if (trayPath) {
+    fs.copyFileSync(trayPath, path.join(resourcesDir, "tray.png"));
   }
 
   // Replace default_app.asar with app payload
@@ -233,19 +609,24 @@ async function main() {
     serverRuntimeStaged = true;
   }
 
-  // Code sign (.app): use APPLE_SIGNING_IDENTITY if provided, otherwise ad-hoc sign.
+  // Code sign (.app) inside-out without --deep, strictly preserving bundled Node signature.
   let codeSignMode = "skipped";
+  let codeSignResult = null;
   if (!opts.skipCodesign) {
-    const identity = process.env.APPLE_SIGNING_IDENTITY?.trim() || "-";
-    const signArgs = ["--force", "--deep", "--sign", identity];
-    if (identity !== "-") {
-      signArgs.push("--options", "runtime", "--timestamp");
-      codeSignMode = "identity";
+    const resolvedIdentity = resolveMacSigningIdentity({
+      env: process.env,
+      explicitIdentity: opts.signIdentity,
+      preferredLocalIdentity: opts.localIdentity,
+    });
+    if (resolvedIdentity.warning) {
+      console.warn(`[package-mac] ${resolvedIdentity.warning}`);
     } else {
-      codeSignMode = "adhoc";
+      console.log(
+        `[package-mac] Signing inside-out with ${resolvedIdentity.displayName} (source=${resolvedIdentity.source}, mode=${resolvedIdentity.mode})`,
+      );
     }
-    signArgs.push(targetApp);
-    execFileSync("codesign", signArgs, { stdio: "inherit" });
+    codeSignResult = signMacAppInsideOut(targetApp, { resolvedIdentity });
+    codeSignMode = codeSignResult.mode;
   }
 
   let dmgInfo = null;
@@ -320,6 +701,10 @@ async function main() {
         artifactArch,
         target,
         codeSignMode,
+        codeSignIdentity: codeSignResult?.displayName ?? null,
+        codeSignSource: codeSignResult?.source ?? null,
+        signedTargetsCount: codeSignResult?.signedCount ?? 0,
+        preservedNode: codeSignResult?.preservedNode ?? null,
         appPath: targetApp,
         serverRuntimeStaged,
         dmg: dmgInfo,
@@ -332,7 +717,13 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error("[package-mac] failed:", err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+const isDirectEntry =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  main().catch((err) => {
+    console.error("[package-mac] failed:", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

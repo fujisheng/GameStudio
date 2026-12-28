@@ -1,7 +1,20 @@
 export const DEFAULT_PORT = 3900;
 export const LAUNCH_AGENT_LABEL = "com.gamestudio.server";
+export const MACOS_APP_BUNDLE_IDENTIFIER = "com.gamestudio.workbench";
 export const WINDOWS_APP_USER_MODEL_ID = "com.gamestudio.workbench";
+export const ENV_USE_LEGACY_EXTERNAL_DATA_DIR = "GAMESTUDIO_USE_LEGACY_EXTERNAL_DATA_DIR";
+export const ENV_USE_LEGACY_EXTERNAL_ROOT = "GAMESTUDIO_USE_LEGACY_EXTERNAL_ROOT";
+/**
+ * @deprecated Legacy external-volume paths are never probed by default on macOS.
+ * Opt in explicitly via `STUDIO_DATA_DIR` / `GAMESTUDIO_ROOT` or
+ * `GAMESTUDIO_USE_LEGACY_EXTERNAL_DATA_DIR=1` / `GAMESTUDIO_USE_LEGACY_EXTERNAL_ROOT=1`
+ * (probed asynchronously after `app.whenReady()`).
+ */
 export const LEGACY_LOCAL_STUDIO_ROOT = "/Volumes/FData/GameStudio";
+/**
+ * @deprecated See `LEGACY_LOCAL_STUDIO_ROOT`. GUI `userData` defaults to internal disk
+ * (`~/Library/Application Support/GameStudio/desktop-electron` on macOS).
+ */
 export const LEGACY_LOCAL_DATA_DIR = "/Volumes/FData/MacStorage/GameStudioData";
 export const WINDOWS_SHARED_NAME_PREFIX = "Local\\GameStudioUnitySurface_";
 export const DEFAULT_MINISIGN_PUBKEY_B64 =
