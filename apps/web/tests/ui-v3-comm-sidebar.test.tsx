@@ -1,7 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OrgProjectPermissionsMap, ProjectOrgMember } from "@gamestudio/protocol";
-import { CommSidebar } from "../src/components/v3/comm/CommSidebar";
 import { CommunicationHome } from "../src/components/v3/comm/CommunicationHome";
 import { api } from "../src/lib/api";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
@@ -10,7 +9,6 @@ import {
   commSelectionStorageKey,
   readCommSelection,
 } from "../src/lib/v3/workspace-state";
-import type { OrgThreadV3 } from "../src/lib/api-v3/threads";
 
 const NOW = 1_766_500_000_000;
 
@@ -59,29 +57,6 @@ function makeMember(
     enabled: true,
     isActive: true,
     joinedAt: NOW,
-    ...overrides,
-  };
-}
-
-function makeThread(
-  id: string,
-  kind: OrgThreadV3["kind"],
-  title: string,
-  overrides: Partial<OrgThreadV3> = {},
-): OrgThreadV3 {
-  return {
-    id,
-    projectId: "p-star",
-    kind,
-    title,
-    ownerMemberId: null,
-    workItemId: null,
-    isPrivate: kind === "dm",
-    participants: [],
-    version: 1,
-    createdByMemberId: "m-owner",
-    createdAt: NOW,
-    updatedAt: NOW,
     ...overrides,
   };
 }
@@ -165,7 +140,7 @@ function makeStudioValue(overrides: Partial<StudioContextValue> = {}): StudioCon
   } as unknown as StudioContextValue;
 }
 
-describe("CommSidebar & selection persistence", () => {
+describe("CommunicationHome selection persistence", () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.restoreAllMocks();
@@ -173,50 +148,6 @@ describe("CommSidebar & selection persistence", () => {
 
   afterEach(() => {
     cleanup();
-  });
-
-  it("shows empty groups state with two create-group entries by default, pinned supervisor badge, and no legacy '团队与机器人' text", async () => {
-    const members = [
-      makeMember("m-dir", "星领", { orgRole: "director", title: "总管", avatar: { presetId: "b01" } }),
-      makeMember("m-dev", "周程序", { title: "主程序 Bot" }),
-      makeMember("m-owner", "制作人", { kind: "human", userId: "u-owner", orgRole: "owner" }),
-    ];
-    vi.spyOn(api, "getPersonalOrgInbox").mockResolvedValue({
-      memberId: "m-owner",
-      needsYouItems: [],
-      assignedToMeItems: [],
-      ownedByMeItems: [],
-      unclaimedItems: [],
-      unreadDecisions: 0,
-      deliveries: [],
-      directorDigests: [],
-    });
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ projects: [], totals: { needsYou: 0 }, needsYouWorkItems: [] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    render(
-      <StudioContext.Provider value={makeStudioValue()}>
-        <WorkspaceV3Provider>
-          <CommSidebar projectId="p-star" initialMembers={members} initialThreads={[]} />
-        </WorkspaceV3Provider>
-      </StudioContext.Provider>,
-    );
-
-    expect(screen.getByTestId("comm-sidebar-supervisor")).toBeTruthy();
-    expect(screen.getByTestId("comm-sidebar-supervisor-badge").textContent).toBe("1");
-    expect(screen.getByTestId("comm-sidebar-groups-empty")).toBeTruthy();
-    expect(screen.getByTestId("comm-sidebar-create-group-btn")).toBeTruthy();
-    expect(screen.getByTestId("comm-sidebar-groups-empty-create-btn")).toBeTruthy();
-    expect(screen.getByText("成员（1）")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("团队与机器人");
-
-    // Clicking empty create-group opens CreateGroupModal
-    fireEvent.click(screen.getByTestId("comm-sidebar-groups-empty-create-btn"));
-    expect(await screen.findByTestId("create-group-modal")).toBeTruthy();
   });
 
   it("falls back to supervisor when persisted comm selection references a missing group or member", async () => {
@@ -310,28 +241,5 @@ describe("CommSidebar & selection persistence", () => {
       expect(readCommSelection("p-star")).toEqual({ kind: "supervisor" });
     });
     expect(await screen.findByTestId("supervisor-report-view")).toBeTruthy();
-  });
-
-  it("handles large teams (35 members, 60 threads) cleanly without errors", () => {
-    const members = [
-      makeMember("m-dir", "星领", { orgRole: "director", title: "总管", avatar: { presetId: "b01" } }),
-      ...Array.from({ length: 35 }, (_, idx) => makeMember(`m-${idx}`, `成员-${idx}`)),
-    ];
-    const threads = Array.from({ length: 60 }, (_, idx) =>
-      makeThread(`th-${idx}`, idx % 10 === 0 ? "channel" : "dm", `会话-${idx}`, {
-        participants: [`m-${idx % 35}`],
-      }),
-    );
-
-    render(
-      <StudioContext.Provider value={makeStudioValue()}>
-        <WorkspaceV3Provider>
-          <CommSidebar projectId="p-star" initialMembers={members} initialThreads={threads} />
-        </WorkspaceV3Provider>
-      </StudioContext.Provider>,
-    );
-
-    expect(screen.getByText("成员（35）")).toBeTruthy();
-    expect(screen.getByTestId("comm-member-session-list")).toBeTruthy();
   });
 });

@@ -829,13 +829,5 @@ describe("3. Component Render Containment With Extreme Long Titles & Paths", () 
     expect(grid).toBeTruthy();
     const chatBtn = screen.getByTestId("chat-item-task-chat-1");
     expect(chatBtn.className).toContain("overflow-hidden");
-
-    // StudioGlobalBoardView static overflow containment checks
-    const globalBoardSrc = fs.readFileSync(
-      path.join(WEB_ROOT, "src/components/StudioGlobalBoardView.tsx"),
-      "utf8",
-    );
-    expect(globalBoardSrc).not.toContain("<span>{task.roleLabel}</span>");
-    expect(globalBoardSrc).toContain("gs-card rounded-2xl border p-4 min-w-0 overflow-hidden");
   });
 });

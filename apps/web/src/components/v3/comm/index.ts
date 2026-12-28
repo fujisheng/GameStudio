@@ -1,1 +1,0 @@
-export { CommunicationHome } from "./CommunicationHome";

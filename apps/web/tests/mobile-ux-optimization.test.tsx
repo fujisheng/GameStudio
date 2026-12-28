@@ -3,18 +3,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Project } from "@gamestudio/protocol";
 import {
-  api,
   type DispatchOverview,
-  type StudioGlobalBoardTaskItem,
 } from "../src/lib/api";
-import {
-  buildProjectDrawerCompactMeta,
-  extractDecisionContextSnippet,
-  formatCompactRelativeTime,
-  formatTaskLiveSignalLine,
-  getTaskRowStatusMeta,
-  sortAndFilterHomeTasks,
-} from "../src/lib/mobile-home-presenter";
 
 const mockStudioState: Record<string, unknown> = {};
 
@@ -25,7 +15,6 @@ vi.mock("../src/lib/store", () => ({
 
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
-import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { QuickTriageView } from "../src/components/QuickTriageView";
 
 function makeProject(overrides: Partial<Project> = {}): Project {
@@ -45,36 +34,6 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     settings: overrides.settings ?? {},
     createdAt: now,
     updatedAt: now,
-  };
-}
-
-function makeTask(
-  overrides: Partial<StudioGlobalBoardTaskItem> = {},
-): StudioGlobalBoardTaskItem {
-  const now = 1_765_000_000_000;
-  return {
-    id: overrides.id ?? "task-1",
-    projectId: overrides.projectId ?? "proj-1",
-    projectName: overrides.projectName ?? "FrostTD",
-    projectSlug: overrides.projectSlug ?? "frost-td",
-    title: overrides.title ?? "冰冻减速叠加曲线仿真调优",
-    roleLabel: overrides.roleLabel ?? "Gameplay",
-    status: overrides.status ?? "running",
-    originScope: overrides.originScope ?? "project",
-    agentId: overrides.agentId ?? "codex",
-    modelId: overrides.modelId ?? "gpt-5.4",
-    effectiveModelLabel: overrides.effectiveModelLabel ?? "GPT-5.4",
-    livePhase: overrides.livePhase,
-    liveToolTitle: overrides.liveToolTitle,
-    blockedReason: overrides.blockedReason,
-    lastError: overrides.lastError,
-    resultSummary: overrides.resultSummary,
-    hasReport: overrides.hasReport ?? false,
-    reportSummary: overrides.reportSummary,
-    isStale: overrides.isStale ?? false,
-    createdAt: overrides.createdAt ?? now - 120_000,
-    updatedAt: overrides.updatedAt ?? now - 30_000,
-    finishedAt: overrides.finishedAt ?? null,
   };
 }
 
@@ -154,181 +113,6 @@ function resetStudioMock(overrides: Record<string, unknown> = {}) {
     overrides,
   );
 }
-
-describe("1. Mobile Home Presenter Pure Helpers", () => {
-  it("formats compact relative timestamps cleanly", () => {
-    const now = 1_765_000_000_000;
-    expect(formatCompactRelativeTime(now - 15_000, now)).toBe("刚刚");
-    expect(formatCompactRelativeTime(now - 5 * 60_000, now)).toBe("5m");
-    expect(formatCompactRelativeTime(now - 2 * 3_600_000, now)).toBe("2h");
-    expect(formatCompactRelativeTime(now - 3 * 86_400_000, now)).toBe("3d");
-    expect(formatCompactRelativeTime(null, now)).toBe("");
-    expect(formatCompactRelativeTime(undefined, now)).toBe("");
-    expect(formatCompactRelativeTime(Number.NaN, now)).toBe("");
-  });
-
-  it("extracts high-signal single-line task status summaries and collapses whitespace", () => {
-    expect(
-      formatTaskLiveSignalLine(
-        makeTask({
-          status: "running",
-          livePhase: "tool_running",
-          liveToolTitle: "  Running\n  500-wave   balance sim  ",
-        }),
-      ),
-    ).toBe("Running 500-wave balance sim");
-
-    expect(
-      formatTaskLiveSignalLine(
-        makeTask({
-          status: "running",
-          livePhase: "thinking",
-          liveToolTitle: null,
-        }),
-      ),
-    ).toBe("思考规划中");
-
-    expect(
-      formatTaskLiveSignalLine(
-        makeTask({
-          status: "needs_input",
-          blockedReason: "  等待确认\n顶栏融合样式  ",
-        }),
-      ),
-    ).toBe("等待确认 顶栏融合样式");
-
-    expect(
-      formatTaskLiveSignalLine(
-        makeTask({
-          status: "failed",
-          lastError: "Vitest 1 case failed in MobileAppHeader",
-        }),
-      ),
-    ).toBe("Vitest 1 case failed in MobileAppHeader");
-
-    expect(
-      formatTaskLiveSignalLine(
-        makeTask({
-          status: "done",
-          reportSummary: "顿帧收敛至 48ms，60fps 零掉帧",
-        }),
-      ),
-    ).toBe("顿帧收敛至 48ms，60fps 零掉帧");
-  });
-
-  it("maps task row status to restrained semantic badges (active/attention/error) and quiet icons", () => {
-    const running = getTaskRowStatusMeta("running");
-    expect(running.showBadge).toBe(true);
-    expect(running.breathing).toBe(true);
-    expect(running.badgeClass).toContain("gs-badge-success");
-    expect(running.badgeClass).toContain("px-2");
-    expect(running.badgeClass).toContain("py-0.5");
-    expect(running.badgeClass).toContain("text-[11px]");
-    expect(running.dotClass).toContain("h-1.5");
-    expect(running.dotClass).toContain("w-1.5");
-
-    const starting = getTaskRowStatusMeta("starting");
-    expect(starting.showBadge).toBe(true);
-    expect(starting.breathing).toBe(true);
-    expect(starting.badgeClass).toContain("gs-badge-success");
-
-    const attention = getTaskRowStatusMeta("needs_input");
-    expect(attention.showBadge).toBe(true);
-    expect(attention.breathing).toBe(false);
-    expect(attention.badgeClass).toContain("gs-badge-warning");
-
-    const failed = getTaskRowStatusMeta("failed");
-    expect(failed.showBadge).toBe(true);
-    expect(failed.breathing).toBe(false);
-    expect(failed.badgeClass).toContain("gs-badge-danger");
-
-    const done = getTaskRowStatusMeta("done");
-    expect(done.showBadge).toBe(false);
-    expect(done.breathing).toBe(false);
-    expect(done.quietIcon).toBe("check");
-
-    const queued = getTaskRowStatusMeta("queued");
-    expect(queued.showBadge).toBe(false);
-    expect(queued.breathing).toBe(false);
-    expect(queued.quietIcon).toBe("clock");
-
-    const stopped = getTaskRowStatusMeta("stopped");
-    expect(stopped.showBadge).toBe(false);
-    expect(stopped.breathing).toBe(false);
-    expect(stopped.quietIcon).toBe("pause");
-  });
-
-  it("sorts tasks by urgency (needs_input > failed > running > starting > queued > done > stopped) and filters accurately", () => {
-    const base = 1_765_000_000_000;
-    const tasks = [
-      makeTask({ id: "t-done", status: "done", updatedAt: base + 100 }),
-      makeTask({ id: "t-stop", status: "stopped", updatedAt: base + 500 }),
-      makeTask({ id: "t-run-old", status: "running", updatedAt: base + 10 }),
-      makeTask({ id: "t-run-new", status: "running", updatedAt: base + 200 }),
-      makeTask({ id: "t-queue", status: "queued", updatedAt: base + 300 }),
-      makeTask({ id: "t-fail", status: "failed", updatedAt: base + 5 }),
-      makeTask({ id: "t-start", status: "starting", updatedAt: base + 400 }),
-      makeTask({ id: "t-need", status: "needs_input", updatedAt: base + 1 }),
-    ];
-
-    expect(sortAndFilterHomeTasks(tasks, "all").map((t) => t.id)).toEqual([
-      "t-need",
-      "t-fail",
-      "t-run-new",
-      "t-run-old",
-      "t-start",
-      "t-queue",
-      "t-done",
-      "t-stop",
-    ]);
-
-    expect(sortAndFilterHomeTasks(tasks, "active").map((t) => t.id)).toEqual([
-      "t-need",
-      "t-fail",
-      "t-run-new",
-      "t-run-old",
-      "t-start",
-      "t-queue",
-    ]);
-
-    expect(sortAndFilterHomeTasks(tasks, "done").map((t) => t.id)).toEqual([
-      "t-done",
-      "t-stop",
-    ]);
-  });
-
-  it("extracts concise single-line decision context snippet and skips redundant or empty text", () => {
-    expect(
-      extractDecisionContextSnippet(
-        "第 6 波精英怪抗性是否锁定 35%？",
-        "**无头 500 局仿真** 通过率 `94%`，\n心流曲线稳定",
-      ),
-    ).toBe("无头 500 局仿真 通过率 94%， 心流曲线稳定");
-
-    expect(
-      extractDecisionContextSnippet(
-        "确认上线",
-        "确认上线",
-      ),
-    ).toBeNull();
-
-    expect(extractDecisionContextSnippet("标题", "   ")).toBeNull();
-  });
-
-  it("computes compact drawer project metadata without verbose labels", () => {
-    expect(
-      buildProjectDrawerCompactMeta({ runningCount: 2, pendingDecisionCount: 1 }),
-    ).toEqual({ count: 1, tone: "warning" });
-
-    expect(
-      buildProjectDrawerCompactMeta({ runningCount: 3, pendingDecisionCount: 0 }),
-    ).toEqual({ count: 3, tone: "success" });
-
-    expect(
-      buildProjectDrawerCompactMeta({ runningCount: 0, pendingDecisionCount: 0 }),
-    ).toBeNull();
-  });
-});
 
 describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
   afterEach(() => {
@@ -504,7 +288,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
   });
 });
 
-describe("4. StudioGlobalBoardView & QuickTriageView Mobile Ergonomics", () => {
+describe("4. QuickTriageView Mobile Ergonomics", () => {
   beforeEach(() => {
     resetStudioMock();
   });
@@ -512,73 +296,6 @@ describe("4. StudioGlobalBoardView & QuickTriageView Mobile Ergonomics", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-  });
-
-  it("renders mobile status pill rail and kanban lane filter in StudioGlobalBoardView while hiding desktop subtitle on mobile", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
-      generatedAt: 1_765_000_000_000,
-      capacity: { used: 1, max: 4, queued: 0 },
-      projects: [
-        {
-          projectId: "proj-1",
-          projectName: "FrostTD",
-          slug: "frost-td",
-          engineType: "unity",
-          status: "working",
-          activeGoal: "平衡测试",
-          latestDigest: "执行中",
-          repoPath: "/repo/frost-td",
-          runningCount: 1,
-          queuedCount: 0,
-          attentionCount: 0,
-          doneTodayCount: 1,
-          doneCount: 1,
-          totalCount: 2,
-          reportCount: 0,
-          updatedAt: 1_765_000_000_000,
-        },
-      ],
-      tasks: [
-        makeTask({ id: "t-run", status: "running", title: "运行中任务" }),
-        makeTask({ id: "t-done", status: "done", title: "已完成任务" }),
-      ],
-      recentReports: [],
-      totals: {
-        projectCount: 1,
-        activeProjectCount: 1,
-        runningCount: 1,
-        queuedCount: 0,
-        attentionCount: 0,
-        doneTodayCount: 1,
-        reportCount: 0,
-      },
-    });
-
-    render(<StudioGlobalBoardView />);
-    const view = await screen.findByTestId("studio-global-board-view");
-
-    // Subtitle replaced by compact capacity chip (when active) or help tip
-    expect(within(view).queryByText(/集中展示所有游戏的推进状态/)).toBeNull();
-    expect(within(view).getByTestId("global-board-capacity-chip")).toBeInTheDocument();
-
-    // Mobile status rail present
-    expect(within(view).getByTestId("global-board-mobile-status-rail").className).toContain(
-      "md:hidden",
-    );
-
-    // Switch to kanban mode and check mobile lane filter
-    await user.click(within(view).getByTestId("global-board-mode-kanban"));
-    const laneRail = await within(view).findByTestId("global-kanban-mobile-lane-filter");
-    expect(laneRail.className).toContain("md:hidden");
-
-    await user.click(within(laneRail).getByRole("tab", { name: /进行中/ }));
-    expect(within(view).getByTestId("global-kanban-lane-active").className).not.toContain(
-      "hidden md:block",
-    );
-    expect(within(view).getByTestId("global-kanban-lane-done").className).toContain(
-      "hidden md:block",
-    );
   });
 
   it("moves verbose explainer copy into interactive '?' help tip for mobile & desktop in QuickTriageView", async () => {

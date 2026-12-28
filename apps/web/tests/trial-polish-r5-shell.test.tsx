@@ -15,7 +15,6 @@ import { MemberChatView } from "../src/components/v3/comm/MemberChatView";
 import { GroupChatView } from "../src/components/v3/comm/GroupChatView";
 import { AllProjectsCommView } from "../src/components/v3/global/AllProjectsCommView";
 import { GlobalCommCol2Panel } from "../src/components/v3/global/GlobalCommCol2Panel";
-import { GlobalSidebar } from "../src/components/v3/global/GlobalSidebar";
 import { CommandPalette } from "../src/components/v3/overlays/CommandPalette";
 import { MobileStudioPagesList } from "../src/components/v3/mobile/MobileStudioPagesList";
 import { StudioCenterCol2Panel } from "../src/components/v3/shell/col2/StudioCenterCol2Panel";
@@ -625,15 +624,6 @@ describe("R5 Shell Drag, Header Clean & Discussions Removal", () => {
     expect(screen.queryByText("方案讨论室")).toBeNull();
     expect(screen.getByText("全局调度")).toBeInTheDocument();
     u3();
-
-    const { unmount: u4 } = render(
-      <StudioContext.Provider value={studio}>
-        <GlobalSidebar />
-      </StudioContext.Provider>,
-    );
-    expect(screen.queryByText("方案讨论室")).toBeNull();
-    expect(screen.getByTestId("global-sidebar-nav-global-chat")).toBeInTheDocument();
-    u4();
 
     const { unmount: u5 } = render(
       <StudioContext.Provider value={studio}>

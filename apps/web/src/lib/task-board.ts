@@ -4,17 +4,14 @@ import type {
 } from "@gamestudio/protocol";
 import type { WorkerJob } from "./api";
 
-/** 已完成条目超过此阈值时默认收纳折叠，避免看板尾部堆积 */
-export const DONE_AUTO_COLLAPSE_THRESHOLD = 3;
-
 /** 展开的已完成列表超过此阈值时启用虚拟窗口渲染 */
 export const DONE_VIRTUALIZE_THRESHOLD = 18;
 
 /** 虚拟列表单行固定高度（px） */
-export const DONE_VIRTUAL_ROW_HEIGHT = 60;
+const DONE_VIRTUAL_ROW_HEIGHT = 60;
 
 /** 虚拟列表分组标题行高度（px） */
-export const DONE_VIRTUAL_HEADER_HEIGHT = 32;
+const DONE_VIRTUAL_HEADER_HEIGHT = 32;
 
 export type DoneEntry =
   | { kind: "job"; id: string; timestamp: number; job: WorkerJob }

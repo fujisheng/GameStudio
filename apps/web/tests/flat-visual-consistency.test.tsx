@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { STUDIO_PALETTES } from "../src/lib/palettes";
+import { STUDIO_THEMES } from "../src/lib/themes";
 import {
   applyStudioThemeAttributes,
   getFlatButtonClass,
@@ -259,7 +259,7 @@ describe("2. <StudioSelect /> Rendering, Portal Listbox, Keyboard & A11y", () =>
   });
 
   it("maintains theme and palette DOM attributes and flat control helper tokens across all 32 themes", () => {
-    for (const preset of STUDIO_PALETTES) {
+    for (const preset of STUDIO_THEMES) {
       applyStudioThemeAttributes(document.documentElement, preset.id);
       expect(document.documentElement.dataset.theme).toBe(preset.mode);
       expect(document.documentElement.dataset.studioTheme).toBe(preset.id);

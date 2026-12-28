@@ -15,9 +15,6 @@ import {
 import {
   STUDIO_AVATAR_PRESETS,
   STUDIO_AVATAR_ROLES,
-  V3_AVATAR_PRESETS,
-  V3_BOT_AVATAR_PRESETS,
-  V3_HUMAN_AVATAR_PRESETS,
   getV3AvatarPreset,
   resolveAvatarAssetPath,
   resolveAvatarPresetUrl,
@@ -217,9 +214,6 @@ describe("R6 Track 2: 36 Style A avatars, bot explicit avatar settings, and user
 
   it("registers all 36 Style A WebP occupational avatars (9 roles x 4) as unified human/bot assets", () => {
     expect(STUDIO_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_BOT_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(36);
     expect(STUDIO_AVATAR_ROLES).toHaveLength(9);
 
     expect(new Set(STUDIO_AVATAR_PRESETS.map((p) => p.id)).size).toBe(36);

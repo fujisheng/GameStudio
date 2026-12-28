@@ -12,7 +12,6 @@ import {
 import { ComposerAttachmentBar } from "../src/components/chat/ComposerAttachmentBar";
 import { UnifiedChatComposer } from "../src/components/chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../src/components/chat/UnifiedChatHeader";
-import { OrgThreadsPanel } from "../src/components/team/OrgThreadsPanel";
 import { GroupChatView } from "../src/components/v3/comm/GroupChatView";
 import { MemberChatView } from "../src/components/v3/comm/MemberChatView";
 import { ThreadRepliesPane } from "../src/components/v3/comm/ThreadRepliesPane";
@@ -557,45 +556,6 @@ describe("Unified UI v3 Track 2: Unified Chat & Builtin Browser", () => {
     const dmLink = screen.getByRole("link", { name: /example\.com\/t2-doc/ });
     await user.click(dmLink);
     expect(openExternalLink).toHaveBeenCalledTimes(2);
-  });
-
-  it("OrgThreadsPanel preserves selectedThreadId in commSelection when opening in comm mode (V-15)", async () => {
-    const user = userEvent.setup();
-    const thread = makeThread({ id: "thread-v15", kind: "channel", title: "设计评审群" });
-
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.includes("/messages")) {
-        return jsonResponse({ messages: [] });
-      }
-      return jsonResponse({ threads: [thread] });
-    });
-
-    render(
-      <StudioContext.Provider value={makeStudioValue()}>
-        <RightDockActionsContext.Provider value={makeRightDockActions()}>
-          <OrgThreadsPanel projectId="proj-1" members={[makeMember()]} />
-        </RightDockActionsContext.Provider>
-      </StudioContext.Provider>,
-    );
-
-    await screen.findByTestId("org-threads-panel");
-    await waitFor(() => {
-      expect(screen.getByTestId("org-threads-open-comm-btn")).toBeInTheDocument();
-    });
-    await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        expect.stringContaining("/threads/thread-v15/messages"),
-        expect.anything(),
-      );
-    });
-
-    await user.click(screen.getByTestId("org-threads-open-comm-btn"));
-    expect(mockSetCommSelection).toHaveBeenCalledWith({
-      kind: "group",
-      threadId: "thread-v15",
-    });
-    expect(mockSetWorkspaceMode).toHaveBeenCalledWith("comm");
   });
 
   it("ThreadRepliesPane opens file_diff right-dock pane on root diff link (V-31) and uses compact UnifiedChatComposer", async () => {

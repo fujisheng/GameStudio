@@ -5,7 +5,6 @@ import {
   DAY_MS,
   type ExplorePlan,
   type Project,
-  type ProjectDecisionsResponse,
   type WorkItem,
   type WorkItemDetail,
 } from "@gamestudio/protocol";
@@ -49,7 +48,6 @@ import { StudioContext, type StudioContextValue } from "../src/lib/store";
 import { resetWorkCol2Store } from "../src/lib/v3/work-col2-store";
 import { BoardKanbanView } from "../src/components/v3/board/BoardKanbanView";
 import { MilestonePopover } from "../src/components/v3/board/MilestonePopover";
-import { ProjectNeedsYouStrip } from "../src/components/v3/board/ProjectNeedsYouStrip";
 import { TaskLifecycleStepper } from "../src/components/v3/board/TaskLifecycleStepper";
 import { WorkItemDetailCanvas } from "../src/components/v3/board/WorkItemDetailCanvas";
 import { WorkStandaloneReportView } from "../src/components/v3/board/WorkStandaloneReportView";
@@ -294,62 +292,6 @@ describe("v8 Track W2 — Pure 4-col Kanban, Strip, Milestone, Col2, Detail & St
     fireEvent.click(screen.getByTestId("kanban-work-item-card-wi-card"), { metaKey: true });
     expect(onOpenInDock).toHaveBeenCalledWith("wi-card");
     expect(onOpen).not.toHaveBeenCalled();
-  });
-
-  it("D2 ProjectNeedsYouStrip: renders nothing at 0 items, collapses to 36px with items, expands and answers inline", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(api, "listProjectDecisions").mockResolvedValueOnce({
-      projectId: PROJECT.id,
-      generatedAt: NOW,
-      workItemDecisions: [],
-      dispatchDecisions: [],
-      memberProposals: [],
-      counts: { workItems: 0, dispatchDecisions: 0, memberProposals: 0, legacyGates: 0, legacyBlockers: 0, total: 0 },
-    } as unknown as ProjectDecisionsResponse);
-
-    const { rerender } = render(
-      <StudioContext.Provider value={makeStudio()}>
-        <ProjectNeedsYouStrip projectId={PROJECT.id} onOpenWorkItem={vi.fn()} />
-      </StudioContext.Provider>,
-    );
-    await waitFor(() => expect(api.listProjectDecisions).toHaveBeenCalledTimes(1));
-    expect(screen.queryByTestId("project-needs-you-strip")).toBeNull();
-
-    const answerSpy = vi.spyOn(api, "answerWorkItemDecision").mockResolvedValue({} as never);
-    vi.spyOn(api, "listProjectDecisions").mockResolvedValue({
-      projectId: PROJECT.id,
-      generatedAt: NOW,
-      workItemDecisions: [
-        {
-          id: "wi-dec",
-          number: 9,
-          title: "武器数值拍板",
-          priority: "p1",
-          status: "needs_you",
-          question: "选择暴击上限？",
-          options: [{ id: "o1", label: "200%" }],
-          askedAt: NOW,
-        },
-      ],
-      dispatchDecisions: [],
-      memberProposals: [],
-      counts: { workItems: 1, dispatchDecisions: 0, memberProposals: 0, legacyGates: 0, legacyBlockers: 0, total: 1 },
-    } as unknown as ProjectDecisionsResponse);
-
-    rerender(
-      <StudioContext.Provider value={makeStudio()}>
-        <ProjectNeedsYouStrip projectId={PROJECT.id} onOpenWorkItem={vi.fn()} refreshTrigger={1} />
-      </StudioContext.Provider>,
-    );
-
-    const strip = await screen.findByTestId("project-needs-you-strip");
-    expect(strip).toBeInTheDocument();
-    await user.click(screen.getByTestId("project-needs-you-strip-toggle"));
-    expect(await screen.findByText("选择暴击上限？")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "200%" }));
-    await waitFor(() => {
-      expect(answerSpy).toHaveBeenCalledWith(PROJECT.id, "wi-dec", { choice: "200%" });
-    });
   });
 
   it("D3 MilestonePopover: separates completionPct vs weightedProgressPct and filters phase on click", async () => {

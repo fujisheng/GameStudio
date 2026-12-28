@@ -14,7 +14,6 @@ import {
 import { searchSettingsCatalog } from "../src/lib/settings-catalog";
 import { AddMemberModal } from "../src/components/team/AddMemberModal";
 import { MemberTemplateEditorModal } from "../src/components/team/MemberTemplateEditorModal";
-import { BottomStatusBar } from "../src/components/BottomStatusBar";
 import { SubscriptionQuotaEntry } from "../src/components/SubscriptionQuotaEntry";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
@@ -478,7 +477,7 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
     expect(within(popover).getByTestId("quota-window-claude-5h")).toBeInTheDocument();
   });
 
-  it("BottomStatusBar resolves & sorts enabled plugin contributions and hides disabled/desktopOnly items", () => {
+  it("resolveActiveStatusBarItems resolves & sorts enabled plugin contributions and hides disabled/desktopOnly items", () => {
     const reg = createStudioToolPluginRegistry();
     reg.register({
       id: "plugin-a",
@@ -566,19 +565,5 @@ describe("Bot UX Overhaul, Flattened Quota Popover, and Plugin Bottom Status Bar
 
     const mobileItems = resolveActiveStatusBarItems(reg, records, { isMobile: true });
     expect(mobileItems.map((i) => i.item.id)).toEqual(["left-a"]);
-
-    render(
-      <BottomStatusBar
-        usage={makeQuotaSummary()}
-        loading={false}
-        error={null}
-        open={false}
-        onOpenChange={vi.fn()}
-        onRefresh={vi.fn()}
-        onOpenQuotaSettings={vi.fn()}
-      />,
-    );
-    const bar = screen.getByTestId("bottom-status-bar");
-    expect(within(bar).getByTestId("subscription-quota-trigger")).toBeInTheDocument();
   });
 });

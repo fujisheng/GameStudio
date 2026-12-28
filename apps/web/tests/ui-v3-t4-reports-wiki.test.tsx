@@ -319,7 +319,6 @@ describe("Track 4: UI v3 Task Reports & Wiki Minimalist Refactor", () => {
       "src/components/ReportsFilterPopover.tsx",
       "src/components/ProjectKnowledgeBaseView.tsx",
       "src/components/ProjectStructureStandardizationPanel.tsx",
-      "src/components/WikiFilterPopover.tsx",
       "src/components/v3/shell/col2/DocsCol2Panel.tsx",
       "src/lib/v3/docs-col2-store.ts",
     ];

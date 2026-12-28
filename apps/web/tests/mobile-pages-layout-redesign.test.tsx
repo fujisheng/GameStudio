@@ -30,11 +30,13 @@ import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskKanbanBoard } from "../src/components/ProjectTaskKanbanBoard";
 import { ProjectCapabilitiesView } from "../src/components/ProjectCapabilitiesView";
-import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
 import { QuickTriageView } from "../src/components/QuickTriageView";
-import { ExecutionInspectorDrawer } from "../src/components/ExecutionInspectorDrawer";
+import {
+  ensureBuiltinRightDockPanesRegistered,
+  RightDockHost,
+} from "../src/components/right-dock";
 import { ProjectWorkerLiveSessionView } from "../src/components/ProjectWorkerLiveSessionView";
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -627,102 +629,6 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     void rerender;
   });
 
-  it("5. StudioGlobalBoardView: hides duplicate h1, prevents duplicate mobile filter rails in kanban mode, and formats reports card cleanly", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
-      generatedAt: 1_765_500_000_000,
-      capacity: { used: 1, max: 4, queued: 0 },
-      projects: [
-        {
-          projectId: "proj-1",
-          projectName: "星穹战记",
-          slug: "star-chronicle",
-          engineType: "web",
-          status: "working",
-          activeGoal: "优化移动布局",
-          latestDigest: "执行中",
-          repoPath: "/repo/star-chronicle",
-          runningCount: 1,
-          queuedCount: 0,
-          attentionCount: 0,
-          doneTodayCount: 0,
-          doneCount: 0,
-          totalCount: 1,
-          reportCount: 1,
-          updatedAt: 1_765_500_000_000,
-        },
-      ],
-      tasks: [
-        {
-          id: "t-1",
-          projectId: "proj-1",
-          projectName: "星穹战记",
-          projectSlug: "star-chronicle",
-          title: "测试任务",
-          roleLabel: "前端",
-          status: "running",
-          originScope: "project",
-          agentId: "antigravity",
-          modelId: "gemini",
-          effectiveModelLabel: "Gemini",
-          hasReport: false,
-          isStale: false,
-          createdAt: 1_765_500_000_000,
-          updatedAt: 1_765_500_000_000,
-          finishedAt: null,
-        },
-      ],
-      recentReports: [
-        {
-          projectId: "proj-1",
-          projectName: "星穹战记",
-          projectSlug: "star-chronicle",
-          taskId: "t-rep-1",
-          title: "移动端布局报告",
-          roleLabel: "前端工程师",
-          status: "done",
-          reportType: "ui_ux_craft",
-          source: "structured",
-          executiveSummary: "报告摘要",
-          decisionsCount: 2,
-          technicalChoicesCount: 1,
-          completenessScore: 5,
-          completenessTotal: 5,
-          updatedAt: 1_765_500_000_000,
-          finishedAt: 1_765_500_000_000,
-        },
-      ],
-      totals: {
-        projectCount: 1,
-        activeProjectCount: 1,
-        runningCount: 1,
-        queuedCount: 0,
-        attentionCount: 0,
-        doneTodayCount: 0,
-        reportCount: 1,
-      },
-    });
-
-    render(<StudioGlobalBoardView />);
-    const view = await screen.findByTestId("studio-global-board-view");
-    const h1 = within(view).getByRole("heading", { level: 1, name: "全局调度看板" });
-    expect(h1).toBeInTheDocument();
-
-    expect(within(view).getByTestId("global-board-search-input").className).toContain("text-base");
-
-    // Switch to kanban -> hides redundant status rail and empty lanes
-    await user.click(within(view).getByTestId("global-board-mode-kanban"));
-    const statusRail = within(view).getByTestId("global-board-mobile-status-rail");
-    expect(statusRail.className).toContain("hidden");
-    expect(within(view).getByTestId("global-kanban-lane-done").className).toContain("hidden md:block");
-
-    // Switch to reports -> title has its own block row separated from metadata badges
-    await user.click(within(view).getByTestId("global-board-mode-reports"));
-    const previewBtn = await within(view).findByTestId("global-report-preview-t-rep-1");
-    const titleEl = within(previewBtn).getByText("移动端布局报告");
-    expect(titleEl.tagName).toBe("DIV");
-  });
-
   it("6. StudioSettingsView & index.css: keeps mobile category nav as a single horizontal scrollable rail and uses text-base search", () => {
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     expect(indexCss).toMatch(
@@ -763,7 +669,8 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
     expect(triageRoot.querySelector(".gs-card")).toBeNull();
   });
 
-  it("8. ExecutionInspectorDrawer & ProjectWorkerLiveSessionView: mobile sheet close button and accurate mobile detail action label", async () => {
+  it("8. RightDockHost & ProjectWorkerLiveSessionView: mobile sheet close button and accurate mobile detail action label", async () => {
+    ensureBuiltinRightDockPanesRegistered();
     const originalInnerWidth = window.innerWidth;
     try {
       resetStudioMock({ executionDrawerOpen: true });
@@ -772,7 +679,7 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
         writable: true,
         value: 390,
       });
-      const { unmount: unmountMobile } = render(<ExecutionInspectorDrawer />);
+      const { unmount: unmountMobile } = render(<RightDockHost />);
       const sheet = await screen.findByTestId("mobile-hyperlink-sheet");
       expect(within(sheet).getByTestId("mobile-hyperlink-sheet-back")).toBeInTheDocument();
       expect(within(sheet).getByTestId("mobile-hyperlink-sheet-more")).toBeInTheDocument();
@@ -786,7 +693,7 @@ describe("Mobile Pages Layout Redesign TDD Guards", () => {
         writable: true,
         value: 1360,
       });
-      const { unmount: unmountDesktop } = render(<ExecutionInspectorDrawer />);
+      const { unmount: unmountDesktop } = render(<RightDockHost />);
       await screen.findByTestId("execution-inspector-drawer");
       expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       unmountDesktop();

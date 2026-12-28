@@ -5,7 +5,6 @@ import type {
   OrgGraphResponse,
   OrgMemberProposal,
   OrgProjectCostSummary,
-  ProjectOrgMember,
 } from "@gamestudio/protocol";
 
 const openRightDockPaneMock = vi.fn();
@@ -36,7 +35,6 @@ import { BotTurnReplayRightDockPane } from "../src/components/right-dock/BotTurn
 import { OrgCostAndGuardrailsPanel } from "../src/components/team/OrgCostAndGuardrailsPanel";
 import { OrgGraphPanel } from "../src/components/team/OrgGraphPanel";
 import { OrgMemberProposalsCard } from "../src/components/team/OrgMemberProposalsCard";
-import { OrgThreadsPanel } from "../src/components/team/OrgThreadsPanel";
 import type { BotTurnReplayPanePayload, RightDockPaneRenderContext } from "../src/lib/right-dock";
 
 const NOW = Date.UTC(2026, 11, 23, 9, 0, 0);
@@ -239,53 +237,6 @@ const SAMPLE_COSTS: OrgProjectCostSummary = {
   ],
   heldByReason: { hop_limit: 1 },
 };
-
-const SAMPLE_MEMBERS: ProjectOrgMember[] = [
-  {
-    id: "pm-owner",
-    memberId: "m-owner",
-    projectId: "p-1",
-    kind: "human",
-    slug: "owner",
-    displayName: "制作人",
-    userId: "u-admin",
-    orgRole: "owner",
-    title: "Owner",
-    reportsToMemberId: null,
-    enabled: true,
-    isActive: true,
-    avatar: {},
-    notifyPrefs: {},
-    templateSnapshot: {},
-    overrides: {},
-    permissions: {} as ProjectOrgMember["permissions"],
-    sourceTemplateId: null,
-    sourceTemplateVersion: null,
-    joinedAt: NOW,
-  },
-  {
-    id: "pm-dir",
-    memberId: "bot-dir",
-    projectId: "p-1",
-    kind: "bot",
-    slug: "director-p1",
-    displayName: "项目总管",
-    userId: null,
-    orgRole: "director",
-    title: "总管",
-    reportsToMemberId: "m-owner",
-    enabled: true,
-    isActive: true,
-    avatar: {},
-    notifyPrefs: {},
-    templateSnapshot: {},
-    overrides: {},
-    permissions: {} as ProjectOrgMember["permissions"],
-    sourceTemplateId: "tpl-starter-director",
-    sourceTemplateVersion: 1,
-    joinedAt: NOW,
-  },
-];
 
 describe("Phase 2 Org & Bot Turn UI components", () => {
   afterEach(() => {
@@ -517,83 +468,5 @@ describe("Phase 2 Org & Bot Turn UI components", () => {
       expect(screen.getByText("未配置（不限）")).toBeTruthy();
     });
     expect(screen.getByTestId("org-cost-guardrails-panel").textContent).not.toMatch(/undefined|NaN/);
-  });
-
-  it("supports inline @ autocomplete and replay button in OrgThreadsPanel", async () => {
-    vi.spyOn(api, "listOrgThreads").mockResolvedValue({
-      threads: [
-        {
-          id: "th-1",
-          projectId: "p-1",
-          kind: "channel",
-          title: "研发频道",
-          ownerMemberId: null,
-          workItemId: null,
-          isPrivate: false,
-          participants: [],
-          version: 1,
-          createdByMemberId: "m-owner",
-          createdAt: NOW,
-          updatedAt: NOW,
-        },
-      ],
-    });
-    vi.spyOn(api, "listOrgThreadMessages").mockResolvedValue({
-      thread: {
-        id: "th-1",
-        projectId: "p-1",
-        kind: "channel",
-        title: "研发频道",
-        ownerMemberId: null,
-        workItemId: null,
-        isPrivate: false,
-        participants: [],
-        version: 1,
-        createdByMemberId: "m-owner",
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-      messages: [
-        {
-          id: "msg-bot-1",
-          projectId: "p-1",
-          threadId: "th-1",
-          msgType: "answer",
-          authorMemberId: "bot-dir",
-          authorUserId: null,
-          authorDisplayName: "项目总管",
-          authorKind: "bot",
-          replyToMessageId: null,
-          workItemId: null,
-          subject: "",
-          bodyMd: "已检查相关文档。",
-          payload: { botTurnId: "turn-1" },
-          hopCount: 2,
-          idempotencyKey: null,
-          version: 1,
-          createdAt: NOW,
-        },
-      ],
-    });
-
-    render(<OrgThreadsPanel projectId="p-1" members={SAMPLE_MEMBERS} />);
-    await waitFor(() => {
-      expect(screen.getByTestId("msg-replay-turn-msg-bot-1")).toBeTruthy();
-      expect(screen.getByText("hop 2")).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByTestId("msg-replay-turn-msg-bot-1"));
-    expect(openRightDockPaneMock).toHaveBeenCalledWith({
-      kind: "bot_turn_replay",
-      payload: { projectId: "p-1", turnId: "turn-1" },
-    });
-
-    const input = screen.getByTestId("org-thread-msg-input") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "@dir" } });
-    await waitFor(() => {
-      expect(screen.getByTestId("org-mention-autocomplete")).toBeTruthy();
-    });
-    fireEvent.click(screen.getByTestId("mention-opt-mem:bot-dir"));
-    expect(input.value).toBe("@director-p1 ");
   });
 });

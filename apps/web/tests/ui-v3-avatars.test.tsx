@@ -13,9 +13,6 @@ import {
 import {
   STUDIO_AVATAR_PRESETS,
   STUDIO_AVATAR_ROLES,
-  V3_AVATAR_PRESETS,
-  V3_BOT_AVATAR_PRESETS,
-  V3_HUMAN_AVATAR_PRESETS,
   getV3AvatarPreset,
 } from "../src/lib/v3/avatar-presets";
 import { PresetAvatar } from "../src/components/v3/avatar/PresetAvatar";
@@ -82,16 +79,13 @@ describe("UI v3 / R6 36 unified Style A occupational avatars", () => {
 
   it("defines 36 unique Style A presets (9 roles x 4) unified for humans/bots with zero hardcoded hexes", () => {
     expect(STUDIO_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_BOT_AVATAR_PRESETS).toHaveLength(36);
-    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(36);
     expect(STUDIO_AVATAR_ROLES).toHaveLength(9);
 
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.id)).size).toBe(36);
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.name)).size).toBe(36);
-    expect(new Set(V3_AVATAR_PRESETS.map((p) => p.file)).size).toBe(36);
+    expect(new Set(STUDIO_AVATAR_PRESETS.map((p) => p.id)).size).toBe(36);
+    expect(new Set(STUDIO_AVATAR_PRESETS.map((p) => p.name)).size).toBe(36);
+    expect(new Set(STUDIO_AVATAR_PRESETS.map((p) => p.file)).size).toBe(36);
 
-    for (const preset of V3_AVATAR_PRESETS) {
+    for (const preset of STUDIO_AVATAR_PRESETS) {
       expect(AVATAR_TONE_IDS).toContain(preset.defaultTone);
       expect(preset.file).toMatch(/\.webp$/);
     }

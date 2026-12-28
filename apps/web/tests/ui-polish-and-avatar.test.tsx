@@ -14,7 +14,7 @@ import { UserAvatar } from "../src/components/UserAvatar";
 import { AvatarPicker } from "../src/components/AvatarPicker";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
 import { api } from "../src/lib/api";
-import { V3_HUMAN_AVATAR_PRESETS } from "../src/lib/v3/avatar-presets";
+import { STUDIO_AVATAR_PRESETS } from "../src/lib/v3/avatar-presets";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 
@@ -185,7 +185,6 @@ describe("Owner UI polish & avatar system", () => {
     expect(indexCss).not.toContain(".gs-sidebar-runtime-pill");
 
     for (const rel of [
-      "src/components/v3/shell/TitleBar.tsx",
       "src/components/LoginView.tsx",
       "src/components/MobileNavDrawer.tsx",
       "src/components/ProjectDispatcherChatView.tsx",
@@ -203,7 +202,7 @@ describe("Owner UI polish & avatar system", () => {
   });
 
   it("2. UserAvatar renders 36 unified Style A presets (56 total protocol IDs), defaults to studio-a-producer-1-otter-headset, displays custom image, and falls back on error", () => {
-    expect(V3_HUMAN_AVATAR_PRESETS).toHaveLength(36);
+    expect(STUDIO_AVATAR_PRESETS).toHaveLength(36);
     expect(USER_AVATAR_PRESET_IDS).toHaveLength(56);
     expect(V3_HUMAN_AVATAR_PRESET_IDS).toHaveLength(12);
 

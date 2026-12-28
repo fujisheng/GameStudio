@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OrgProjectPermissionsMap, ProjectOrgMember } from "@gamestudio/protocol";
-import { CommSidebar } from "../src/components/v3/comm/CommSidebar";
+import type { OrgProjectPermissionsMap, Project, ProjectOrgMember } from "@gamestudio/protocol";
+import { ChatCol2Panel } from "../src/components/v3/shell/col2/ChatCol2Panel";
+import * as threadsApi from "../src/lib/api-v3/threads";
 import { api } from "../src/lib/api";
 import { RightDockActionsContext } from "../src/lib/right-dock";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
@@ -29,7 +30,20 @@ const PERMS: OrgProjectPermissionsMap = {
   template_use: true,
 };
 
-function makeMember(memberId: string, displayName: string): ProjectOrgMember {
+const PROJECT_STAR = {
+  id: "p-star",
+  name: "星际幸存者",
+  slug: "star",
+  engineType: "unity",
+  priority: 1,
+  status: "active",
+} as unknown as Project;
+
+function makeMember(
+  memberId: string,
+  displayName: string,
+  overrides: Partial<ProjectOrgMember> = {},
+): ProjectOrgMember {
   return {
     id: `pm-${memberId}`,
     projectId: "p-star",
@@ -51,6 +65,7 @@ function makeMember(memberId: string, displayName: string): ProjectOrgMember {
     enabled: true,
     isActive: true,
     joinedAt: NOW,
+    ...overrides,
   };
 }
 
@@ -59,7 +74,7 @@ function makeStudio(): StudioContextValue {
     authStatus: "authenticated",
     user: { id: "u-owner", username: "admin", displayName: "制作人", role: "admin" },
     currentMemberId: "m-owner",
-    projects: [{ id: "p-star", name: "星际幸存者", slug: "star", engineType: "unity", priority: 1, status: "active" }],
+    projects: [PROJECT_STAR],
     selectedProjectId: "p-star",
     projectViewMode: "comm",
     dispatchOverview: { projects: [], pendingDecisions: [], pendingEvolutions: [] },
@@ -107,20 +122,37 @@ describe("MemberContextMenu (right-click & hover ⋯ parity, prefs, dock & avata
 
   it("opens identical menu items from right-click and ⋯ button, and persists pin/mute to localStorage", async () => {
     const openRightDockPane = vi.fn();
-    const members = [makeMember("m-dev", "周程序"), makeMember("m-art", "陈美术")];
+    const members = [
+      makeMember("m-dir", "星领", { orgRole: "director" }),
+      makeMember("m-dev", "周程序"),
+      makeMember("m-art", "陈美术"),
+    ];
+    vi.spyOn(api, "listProjectOrgMembers").mockResolvedValue({
+      members,
+      orgSettings: { orgMode: "team", autoCreateItemForL1Tickets: false },
+      effectivePermissions: PERMS,
+    });
+    vi.spyOn(threadsApi, "listThreads").mockResolvedValue([]);
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: "p-star", status: "idle" } as never,
+      messages: [],
+      jobs: [],
+      skills: [],
+    });
 
     render(
       <StudioContext.Provider value={makeStudio()}>
         <WorkspaceV3Provider>
           <RightDockActionsContext.Provider value={{ openRightDockPane, activateRightDockTab: vi.fn(), closeRightDockTab: vi.fn(), closeRightDock: vi.fn(), openExternalLink: vi.fn() }}>
-            <CommSidebar projectId="p-star" initialMembers={members} initialThreads={[]} />
+            <ChatCol2Panel projectId="p-star" project={PROJECT_STAR} />
           </RightDockActionsContext.Provider>
         </WorkspaceV3Provider>
       </StudioContext.Provider>,
     );
 
     // 1. Open via right-click
-    fireEvent.contextMenu(screen.getByTestId("comm-member-row-m-art"), {
+    const artRow = await screen.findByTestId("comm-member-row-m-art");
+    fireEvent.contextMenu(artRow, {
       clientX: 120,
       clientY: 220,
     });

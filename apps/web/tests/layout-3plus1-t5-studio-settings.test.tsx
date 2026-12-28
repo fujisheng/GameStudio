@@ -868,7 +868,6 @@ describe("Wave 2 T5: Studio Center, Discussions Drill-Down, Pinned Settings & En
       "src/components/v3/shell/col2/StudioCenterCol2Panel.tsx",
       "src/components/v3/shell/col2/SettingsCol2Panel.tsx",
       "src/components/v3/global/GlobalOverviewView.tsx",
-      "src/components/DiscussionsView.tsx",
       "src/components/StudioSettingsView.tsx",
       "src/components/v3/settings/SettingsProjectAutomationsSection.tsx",
       "src/components/right-dock/WorkItemRightDockPane.tsx",

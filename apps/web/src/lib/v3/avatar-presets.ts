@@ -124,11 +124,6 @@ export const STUDIO_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = [
   { id: "studio-a-ops-4-bunny-rocket", kind: "unified", roleKey: "ops", roleLabel: "发行 / 运营", name: "火箭垂耳兔", label: "火箭垂耳兔", file: "ops-4-bunny-rocket.webp", defaultTone: "dusk" },
 ] as const;
 
-/** Unified aliases — humans and bots share the exact same 36 occupational avatars. */
-export const V3_BOT_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
-export const V3_HUMAN_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
-export const V3_AVATAR_PRESETS: readonly AvatarPresetDefinition[] = STUDIO_AVATAR_PRESETS;
-
 const STUDIO_PRESET_MAP = new Map<StudioAvatarPresetId, AvatarPresetDefinition>(
   STUDIO_AVATAR_PRESETS.map((preset) => [preset.id, preset]),
 );

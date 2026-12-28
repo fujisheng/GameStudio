@@ -5,10 +5,8 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExplorePlan } from "@gamestudio/protocol";
-import { useRef } from "react";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { ProjectTaskReportsView } from "../src/components/ProjectTaskReportsView";
-import { WikiFilterPopover } from "../src/components/WikiFilterPopover";
 import { DocsCol2Panel } from "../src/components/v3/shell/col2/DocsCol2Panel";
 import {
   api,
@@ -27,7 +25,6 @@ import {
   setDocsSearchQuery,
   setDocsSort,
 } from "../src/lib/v3/docs-col2-store";
-import { DEFAULT_WIKI_FILTERS } from "../src/lib/wiki-filters";
 
 const mockOpenRightDockPane = vi.fn();
 const mockOpenReportFileDiff = vi.fn();
@@ -678,13 +675,12 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(await within(wikiView).findByTestId("mobile-wiki-bucket-art")).toBeInTheDocument();
   });
 
-  it("5. passes Style v4 hygiene across all W3 files and refactors WikiFilterPopover (#16) to StudioSelect rows", () => {
+  it("5. passes Style v4 hygiene across all W3 files", () => {
     const t3Files = [
       "src/lib/wiki-filters.ts",
       "src/lib/v3/docs-col2-store.ts",
       "src/components/v3/shell/col2/DocsCol2Panel.tsx",
       "src/components/ProjectKnowledgeBaseView.tsx",
-      "src/components/WikiFilterPopover.tsx",
       "src/styles/v3/reports-wiki-v2.css",
     ];
     for (const rel of t3Files) {
@@ -705,41 +701,6 @@ describe("Wave 2 T3: 3+1 Unified Docs & Deliverables", () => {
     expect(col2Src).not.toContain("知识库");
     expect(col2Src).not.toContain("docsSegment");
     expect(col2Src).not.toContain("docsTypeFilter");
-
-    // #16: WikiFilterPopover renders 6 labeled StudioSelect rows without duplicate 仅看现行 switch
-    function PopoverHarness() {
-      const anchorRef = useRef<HTMLButtonElement | null>(null);
-      return (
-        <div>
-          <button ref={anchorRef} type="button">anchor</button>
-          <WikiFilterPopover
-            open
-            anchorRef={anchorRef}
-            onClose={vi.fn()}
-            filters={{ ...DEFAULT_WIKI_FILTERS }}
-            onUpdateFilter={vi.fn()}
-            onToggleCanonicalOnly={vi.fn()}
-            onReset={vi.fn()}
-            categoryCounts={{ all: 5, design: 2, tech: 1, art: 1, qa: 0, general: 1 }}
-            docTypeCounts={{ all: 5, gdd: 2, decision: 0, architecture: 1, design_system: 1, baseline: 1, reference: 0 }}
-            statusOptionCounts={{ all: 5, active: 4, canonical: 4, draft: 0, superseded: 1, archived: 0, historical: 1 }}
-            filteredCount={5}
-            totalCount={5}
-            filtersActive={false}
-          />
-        </div>
-      );
-    }
-    const { unmount } = render(<PopoverHarness />);
-    const pop = screen.getByTestId("wiki-filter-popover");
-    expect(within(pop).queryByTestId("kb-canonical-only-toggle")).toBeNull();
-    expect(within(pop).getByTestId("wiki-filter-category-select")).toBeInTheDocument();
-    expect(within(pop).getByTestId("wiki-filter-doctype-select")).toBeInTheDocument();
-    expect(within(pop).getByTestId("wiki-filter-status-select")).toBeInTheDocument();
-    expect(within(pop).getByTestId("wiki-filter-source-select")).toBeInTheDocument();
-    expect(within(pop).getByTestId("wiki-filter-kind-select")).toBeInTheDocument();
-    expect(within(pop).getByTestId("wiki-filter-sort-select")).toBeInTheDocument();
-    unmount();
   });
 
   it("6. enforces P3 craft regressions: mobile Wiki ledger dedupe, single bucket dropdown, annotate icon, inline editor toolbar, dashed amber underlines, and MM-DD HH:mm dates", async () => {
