@@ -578,6 +578,21 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
     );
     expect(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8")).toContain("round-1");
 
+    // Verify GET /logs directly passes through sendMode before reopening
+    const preLogsRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${tid}/logs`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(preLogsRes.status).toBe(200);
+    const preLogsJson = (await preLogsRes.json()) as {
+      canSendMessage: boolean;
+      sendMode?: string;
+      workers?: Array<{ sendMode?: string }>;
+    };
+    expect(preLogsJson.canSendMessage).toBe(true);
+    expect(preLogsJson.sendMode).toBe("reopen_session");
+    expect(preLogsJson.workers?.[0]?.sendMode).toBe("reopen_session");
+
     // Round 2: simulate loadSession hit
     orch.state.markHooksEvaluated(tid);
     simulateResumed = true;
@@ -593,10 +608,12 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
     expect(round2Res.status).toBe(200);
     const round2Json = (await round2Res.json()) as {
       accepted: boolean;
+      sendMode?: string;
       entry: { assignmentId: string | null };
       job: { status: string };
     };
     expect(round2Json.accepted).toBe(true);
+    expect(round2Json.sendMode).toBe("live");
 
     let secondMergeSha = "";
     await vi.waitFor(

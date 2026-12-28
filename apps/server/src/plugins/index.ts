@@ -1,7 +1,5 @@
 import {
   BUILTIN_BROWSER_PLUGIN_ID,
-  GenerateUnitySampleBodySchema,
-  TriggerUnityWebGLBuildBodySchema,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
 } from "@gamestudio/protocol";
 import type { AuthService } from "../auth/auth-service.js";
@@ -51,36 +49,4 @@ export function registerLocalServerPlugins(
       hooks: unityLiveHooks,
     }),
   );
-
-  // Wave 3-4 transitional adapter: exposes UnityPreviewService through the standard
-  // GamePreviewProvider contract without modifying W3-5-exclusive unity-preview files.
-  host.registerGamePreviewProvider(UNITY_GAME_PREVIEW_PLUGIN_ID, {
-    pluginId: UNITY_GAME_PREVIEW_PLUGIN_ID,
-    engineTypes: ["unity"],
-    supportsLiveStream: true,
-    supportsHeadlessBuild: true,
-    supportsVerificationSample: true,
-    getStatus: (projectId) =>
-      deps.unityPreviewService.getUnityPreviewStatus(projectId),
-    resolveServableDir: (projectId) => ({
-      buildDir: deps.unityPreviewService.resolveServableBuildDir(projectId),
-    }),
-    updateConfig: (projectId, config) =>
-      deps.unityPreviewService.updateProjectConfig(
-        projectId,
-        typeof config.webglBuildPath === "string" || config.webglBuildPath === null
-          ? config.webglBuildPath
-          : null,
-      ),
-    startHeadlessBuild: (projectId, input) =>
-      deps.unityPreviewService.startHeadlessWebGLBuild(
-        projectId,
-        TriggerUnityWebGLBuildBodySchema.parse(input),
-      ),
-    generateVerificationSample: (projectId, input) =>
-      deps.unityPreviewService.generateVerificationSample(
-        projectId,
-        GenerateUnitySampleBodySchema.parse(input),
-      ),
-  });
 }

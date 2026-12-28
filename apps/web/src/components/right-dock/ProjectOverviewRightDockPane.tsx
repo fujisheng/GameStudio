@@ -25,6 +25,7 @@ import { formatLiveActivityHeadline } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
 import { WorkerLiveChatPanel } from "../WorkerLiveChatPanel";
 import {
+  normalizeServerSendMode,
   resolveWorkerResumeCapability,
   WORKER_CHAT_SEND_INTERRUPT,
   type WorkerLogsResponseCompat,
@@ -105,12 +106,7 @@ export function ProjectOverviewRightDockPane({
           [jobId]: {
             canSendMessage:
               typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-            sendMode:
-              res.sendMode === "live" ||
-              res.sendMode === "reopen_session" ||
-              res.sendMode === "readonly"
-                ? res.sendMode
-                : null,
+            sendMode: normalizeServerSendMode(res.sendMode),
             cannotSendReason: res.cannotSendReason ?? null,
           },
         }));

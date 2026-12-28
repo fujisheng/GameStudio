@@ -118,6 +118,20 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
     if (process.platform !== "win32") {
       expect((fs.statSync(path.join(stageDir, "bin/gs-preview")).mode & 0o111) !== 0).toBe(true);
     }
+    expect(fs.existsSync(path.join(stageDir, "packages/unity-live-preview-upm/package.json"))).toBe(true);
+    expect(
+      fs.existsSync(path.join(stageDir, "packages/unity-live-preview-upm/Runtime/GameStudioLiveBridge.cs")),
+    ).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(stageDir, "packages/unity-live-preview-upm/Runtime/GameStudio.LivePreview.Runtime.asmdef"),
+      ),
+    ).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(stageDir, "packages/unity-live-preview-upm/Editor/GameStudio.LivePreview.Editor.asmdef"),
+      ),
+    ).toBe(true);
 
     const nodeBinName = process.platform === "win32" ? "node.exe" : "node";
     const bundledNode = path.join(stageDir, "bin", nodeBinName);
@@ -128,9 +142,16 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
 
     const manifest = JSON.parse(
       fs.readFileSync(path.join(stageDir, "runtime-manifest.json"), "utf8"),
-    ) as { bundledNode: boolean; browserCliStaged: boolean; nodeVersion: string; arch: string };
+    ) as {
+      bundledNode: boolean;
+      browserCliStaged: boolean;
+      unityUpmPackageStaged: boolean;
+      nodeVersion: string;
+      arch: string;
+    };
     expect(manifest.bundledNode).toBe(true);
     expect(manifest.browserCliStaged).toBe(true);
+    expect(manifest.unityUpmPackageStaged).toBe(true);
     expect(manifest.nodeVersion).toBe(process.version);
     expect(manifest.arch).toBe(process.arch);
   });

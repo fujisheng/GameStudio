@@ -45,6 +45,7 @@ import type {
   UpdateReportAnnotationInput,
   UpsertTaskReportInput,
   WorkerLiveActivityProtocol,
+  WorkerSendMode,
   WorkerSessionSummary,
   WorkerStreamEntry,
 } from "@gamestudio/protocol";
@@ -904,6 +905,7 @@ export class DispatcherService {
     job: OrcaWorkerJob;
     entry: WorkerStreamEntry;
     deliveryStatus: WorkerStreamEntry["deliveryStatus"];
+    sendMode: WorkerSendMode;
   }> {
     return harnessWorkers.sendWorkerMessage(
       this.ctx,
@@ -1050,6 +1052,7 @@ export class DispatcherService {
     workers: WorkerSessionSummary[];
     activeWorkersCount: number;
     canSendMessage: boolean;
+    sendMode: WorkerSendMode;
     cannotSendReason: string | null;
     liveActivity: WorkerLiveActivityProtocol | null;
     entries: WorkerStreamEntry[];

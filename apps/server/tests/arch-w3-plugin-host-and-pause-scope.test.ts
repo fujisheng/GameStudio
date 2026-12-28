@@ -15,6 +15,7 @@ import { openDatabase, runMigrations } from "../src/db/database.js";
 import type { BotDriver, BotDriverTurnRequest, BotDriverTurnResult } from "../src/org/bot-turn-runner.js";
 import { loadBuiltinBrowserManifest } from "../src/plugins/browser/manifest.js";
 import type { GamePreviewProvider, StudioPluginHostContext } from "../src/plugins/types.js";
+import { UnityGamePreviewProvider } from "../src/plugins/unity-preview/preview-provider.js";
 import {
   StudioPluginService,
   compareSemver,
@@ -347,9 +348,10 @@ describe("Wave 3-4: Plugin Host least-privilege, hot-unload, project config API,
         });
       },
     });
-    // Unity preview adapter registered via plugins/index.ts
+    // Unity preview provider registered directly from createUnityPreviewServerPlugin()
     const unityProvider = server.ctx.pluginHost.getGamePreviewProvider(UNITY_GAME_PREVIEW_PLUGIN_ID);
     expect(unityProvider).toBeDefined();
+    expect(unityProvider).toBeInstanceOf(UnityGamePreviewProvider);
     expect(unityProvider?.engineTypes).toContain("unity");
 
     expect(capturedHost).not.toBeNull();

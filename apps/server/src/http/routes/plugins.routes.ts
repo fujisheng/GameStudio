@@ -375,7 +375,7 @@ export async function registerPluginRoutes(
     },
   );
 
-  // 2. Unity 游戏预览插件项目级 API
+  // 2. Unity 游戏预览插件项目级 API（优先委托标准 GamePreviewProvider）
   app.get(
     "/api/projects/:projectId/plugins/unity-preview/status",
     { preHandler: userGuard },
@@ -383,6 +383,12 @@ export async function registerPluginRoutes(
       const { projectId } = req.params as { projectId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const provider = ctx.pluginHost.getGamePreviewProvider(
+        UNITY_GAME_PREVIEW_PLUGIN_ID,
+      );
+      if (provider) {
+        return await provider.getStatus(projectId);
+      }
       return ctx.unityPreviewService.getUnityPreviewStatus(projectId);
     },
   );
@@ -399,6 +405,14 @@ export async function registerPluginRoutes(
         req.body ?? {},
         "INVALID_UNITY_PREVIEW_CONFIG",
       );
+      const provider = ctx.pluginHost.getGamePreviewProvider(
+        UNITY_GAME_PREVIEW_PLUGIN_ID,
+      );
+      if (provider?.updateConfig) {
+        return await provider.updateConfig(projectId, {
+          webglBuildPath: body.webglBuildPath,
+        });
+      }
       return ctx.unityPreviewService.updateProjectConfig(
         projectId,
         body.webglBuildPath,
@@ -418,13 +432,18 @@ export async function registerPluginRoutes(
         req.body ?? {},
         "INVALID_UNITY_BUILD_INPUT",
       );
-      const buildJob = ctx.unityPreviewService.startHeadlessWebGLBuild(
-        projectId,
-        body,
+      const provider = ctx.pluginHost.getGamePreviewProvider(
+        UNITY_GAME_PREVIEW_PLUGIN_ID,
       );
+      const buildJob = provider?.startHeadlessBuild
+        ? await provider.startHeadlessBuild(projectId, body)
+        : ctx.unityPreviewService.startHeadlessWebGLBuild(projectId, body);
+      const status = provider
+        ? await provider.getStatus(projectId)
+        : ctx.unityPreviewService.getUnityPreviewStatus(projectId);
       return reply.status(202).send({
         buildJob,
-        status: ctx.unityPreviewService.getUnityPreviewStatus(projectId),
+        status,
       });
     },
   );
@@ -441,10 +460,12 @@ export async function registerPluginRoutes(
         req.body ?? {},
         "INVALID_UNITY_SAMPLE_INPUT",
       );
-      const status = ctx.unityPreviewService.generateVerificationSample(
-        projectId,
-        body,
+      const provider = ctx.pluginHost.getGamePreviewProvider(
+        UNITY_GAME_PREVIEW_PLUGIN_ID,
       );
+      const status = provider?.generateVerificationSample
+        ? await provider.generateVerificationSample(projectId, body)
+        : ctx.unityPreviewService.generateVerificationSample(projectId, body);
       return reply.status(201).send(status);
     },
   );
@@ -638,9 +659,12 @@ export async function registerPluginRoutes(
       }
 
       ctx.projectService.requireProjectById(params.projectId);
-      const buildDir = ctx.unityPreviewService.resolveServableBuildDir(
-        params.projectId,
+      const previewProvider = ctx.pluginHost.getGamePreviewProvider(
+        UNITY_GAME_PREVIEW_PLUGIN_ID,
       );
+      const buildDir = previewProvider
+        ? (await previewProvider.resolveServableDir(params.projectId)).buildDir
+        : ctx.unityPreviewService.resolveServableBuildDir(params.projectId);
       if (!buildDir) {
         applyWebGlSandboxSecurityHeaders(reply, req, prefix);
         return reply.status(404).send({

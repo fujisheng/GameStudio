@@ -22,6 +22,19 @@ import {
 /** Canonical send mode aligned with backend `getWorkerSendCapability`. */
 export type WorkerSendMode = "live" | "reopen_session" | "readonly";
 
+/** Normalizes protocol `WorkerSendMode` (including `merge_blocked`) into the UI controller mode. */
+export function normalizeServerSendMode(
+  mode?: string | null,
+): WorkerSendMode | null {
+  if (mode === "live" || mode === "reopen_session" || mode === "readonly") {
+    return mode;
+  }
+  if (mode === "merge_blocked") {
+    return "reopen_session";
+  }
+  return null;
+}
+
 /** Unified `interrupt` flag used across center canvas, right dock, and overview inline composer (eliminates historical `true`/`false` drift). */
 export const WORKER_CHAT_SEND_INTERRUPT = true;
 
@@ -31,15 +44,9 @@ export interface WorkerResumeCapability {
   cannotSendReason: string | null;
 }
 
-/** Backward-compatible local extension of `WorkerLogsResponse` (avoids editing W3-6-owned `api.ts`). */
-export interface WorkerLogsResponseCompat extends WorkerLogsResponse {
-  sendMode?: WorkerSendMode;
-}
-
-/** Backward-compatible local extension of `SendWorkerMessageResponse` (avoids editing W3-6-owned `api.ts`). */
-export interface SendWorkerMessageResponseCompat extends SendWorkerMessageResponse {
-  sendMode?: WorkerSendMode;
-}
+/** Backward-compatible aliases onto canonical `api.ts` response DTOs (now carrying `sendMode`). */
+export type WorkerLogsResponseCompat = WorkerLogsResponse;
+export type SendWorkerMessageResponseCompat = SendWorkerMessageResponse;
 
 export interface WorkerStreamEventPayload {
   ticketId?: string;
@@ -60,7 +67,7 @@ export interface ResolveWorkerResumeCapabilityInput {
   ticketStatus?: string | null;
   archivedAt?: number | string | null;
   serverCanSendMessage?: boolean | null;
-  serverSendMode?: WorkerSendMode | null;
+  serverSendMode?: WorkerSendMode | "merge_blocked" | null;
   serverCannotSendReason?: string | null;
 }
 
@@ -109,18 +116,15 @@ export function resolveWorkerResumeCapability(
   const effectiveHint = (ticketStatus ?? jobStatus ?? "").trim().toLowerCase();
 
   // Priority 1: Explicit server sendMode
-  if (
-    serverSendMode === "live" ||
-    serverSendMode === "reopen_session" ||
-    serverSendMode === "readonly"
-  ) {
+  const normalizedServerSendMode = normalizeServerSendMode(serverSendMode);
+  if (normalizedServerSendMode) {
     const canSend =
       typeof serverCanSendMessage === "boolean"
         ? serverCanSendMessage
-        : serverSendMode !== "readonly";
+        : normalizedServerSendMode !== "readonly";
     return {
       canSendMessage: canSend,
-      sendMode: canSend ? serverSendMode : "readonly",
+      sendMode: canSend ? normalizedServerSendMode : "readonly",
       cannotSendReason: canSend ? null : (serverCannotSendReason ?? null),
     };
   }
@@ -379,13 +383,7 @@ export function useWorkerLiveSession({
       if (typeof res.canSendMessage === "boolean") {
         setServerCanSendMessage(res.canSendMessage);
       }
-      setServerSendMode(
-        res.sendMode === "live" ||
-          res.sendMode === "reopen_session" ||
-          res.sendMode === "readonly"
-          ? res.sendMode
-          : null,
-      );
+      setServerSendMode(normalizeServerSendMode(res.sendMode));
       setServerCannotSendReason(res.cannotSendReason ?? null);
       if (isWorkerStatusPollingActive(res.job?.status)) {
         setRecentlyWoken(false);
@@ -618,13 +616,20 @@ export function useWorkerLiveSession({
 
         if (wasReopen) {
           setServerCanSendMessage(true);
-          setServerSendMode("live");
+          setServerSendMode(normalizeServerSendMode(res.sendMode) ?? "live");
           setServerCannotSendReason(null);
           setRecentlyWoken(true);
           setStreamReconnectEpoch((n) => n + 1);
           await loadLogs();
-        } else if (!res.entry) {
-          await loadLogs();
+        } else {
+          const nextMode = normalizeServerSendMode(res.sendMode);
+          if (nextMode) {
+            setServerSendMode(nextMode);
+            setServerCanSendMessage(nextMode !== "readonly");
+          }
+          if (!res.entry) {
+            await loadLogs();
+          }
         }
 
         await onAfterSendRef.current?.({

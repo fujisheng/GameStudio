@@ -405,6 +405,7 @@ export function getWorkerSessionSummaries(
         ticketStatus: ticket.status,
         isActive: isCurrentActive,
         canSendMessage: canSendForAssignment,
+        sendMode: canSendForAssignment ? sendCap.sendMode : "readonly",
         liveActivity: isCurrentActive ? liveActivity : null,
         worktreeMode: ticket.worktreePath
           ? `path:${ticket.worktreePath}`

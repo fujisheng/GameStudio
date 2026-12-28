@@ -92,6 +92,15 @@ export const WorkerStreamEntrySchema = z.object({
 });
 export type WorkerStreamEntry = z.infer<typeof WorkerStreamEntrySchema>;
 
+/** Worker 会话发送能力模式 */
+export const WorkerSendModeSchema = z.enum([
+  "live",
+  "merge_blocked",
+  "reopen_session",
+  "readonly",
+]);
+export type WorkerSendMode = z.infer<typeof WorkerSendModeSchema>;
+
 /** 任务关联的单个 Worker 实例摘要 */
 export const WorkerSessionSummarySchema = z.object({
   assignmentId: z.string().min(1),
@@ -116,6 +125,7 @@ export const WorkerSessionSummarySchema = z.object({
   ticketStatus: z.string().min(1),
   isActive: z.boolean(),
   canSendMessage: z.boolean(),
+  sendMode: WorkerSendModeSchema.optional(),
   liveActivity: WorkerLiveActivityProtocolSchema.nullable().default(null),
   worktreeMode: z.string().default("isolated_worktree"),
   branchName: z.string().nullable().default(null),

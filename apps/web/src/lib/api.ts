@@ -332,6 +332,7 @@ import type {
   WorkflowRun,
   WorkflowStageDef,
   WorkflowTemplate,
+  WorkerSendMode,
   WorkerSessionSummary,
   WorkerStreamEntry,
   WorkerLiveActivityProtocol,
@@ -1579,13 +1580,14 @@ export interface WorkerLogEntry {
   createdAt?: string | number | null;
 }
 
-export type { WorkerSessionSummary, WorkerStreamEntry };
+export type { WorkerSendMode, WorkerSessionSummary, WorkerStreamEntry };
 
 export interface WorkerLogsResponse {
   job: WorkerJob;
   workers?: WorkerSessionSummary[];
   activeWorkersCount?: number;
   canSendMessage?: boolean;
+  sendMode?: WorkerSendMode;
   cannotSendReason?: string | null;
   liveActivity?: WorkerLiveActivity | null;
   entries?: WorkerStreamEntry[];
@@ -1597,6 +1599,7 @@ export interface SendWorkerMessageResponse {
   job: WorkerJob;
   entry?: WorkerStreamEntry;
   deliveryStatus?: WorkerStreamEntry["deliveryStatus"];
+  sendMode?: WorkerSendMode;
 }
 
 export interface CreateProjectPayload {

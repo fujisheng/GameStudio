@@ -10,6 +10,7 @@ import type {
   TasteProfileCategory,
   TasteProfileScope,
   WorkerLiveActivityProtocol,
+  WorkerSendMode,
   WorkerSessionSummary,
   WorkerStreamEntry,
 } from "@gamestudio/protocol";
@@ -291,6 +292,7 @@ export async function sendWorkerMessage(
   job: OrcaWorkerJob;
   entry: WorkerStreamEntry;
   deliveryStatus: WorkerStreamEntry["deliveryStatus"];
+  sendMode: WorkerSendMode;
 }> {
   const ticket = ctx.schedulingOrchestrator.engine.getTicket(jobId);
   if (!ticket || ticket.projectId !== projectId) {
@@ -311,6 +313,7 @@ export async function sendWorkerMessage(
     throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
   }
   const workerSessions = ctx.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
+  const postSendCap = ctx.schedulingOrchestrator.getWorkerSendCapability(sent.ticket);
   const job: OrcaWorkerJob = {
     ...mapJobRow(row),
     liveActivity: ctx.schedulingOrchestrator.getWorkerLiveActivity(jobId),
@@ -322,6 +325,7 @@ export async function sendWorkerMessage(
     job,
     entry: sent.entry,
     deliveryStatus: sent.entry.deliveryStatus ?? "queued",
+    sendMode: postSendCap.sendMode,
   };
 }
 
@@ -700,6 +704,7 @@ export async function getWorkerLogs(
   workers: WorkerSessionSummary[];
   activeWorkersCount: number;
   canSendMessage: boolean;
+  sendMode: WorkerSendMode;
   cannotSendReason: string | null;
   liveActivity: WorkerLiveActivityProtocol | null;
   entries: WorkerStreamEntry[];
@@ -762,6 +767,7 @@ export async function getWorkerLogs(
     workers,
     activeWorkersCount,
     canSendMessage: sendCap.canSendMessage,
+    sendMode: sendCap.sendMode,
     cannotSendReason: sendCap.cannotSendReason,
     liveActivity,
     entries,

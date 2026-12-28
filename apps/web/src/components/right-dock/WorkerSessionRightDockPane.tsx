@@ -7,6 +7,7 @@ import {
   type WorkerStreamEntry,
 } from "../../lib/api";
 import {
+  normalizeServerSendMode,
   useWorkerLiveSession,
   type WorkerLogsResponseCompat,
   type WorkerSendMode,
@@ -149,7 +150,7 @@ export function WorkerSessionRightDockPane({
             loading: false,
             canSendMessage:
               typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-            sendMode: res.sendMode ?? null,
+            sendMode: normalizeServerSendMode(res.sendMode),
             cannotSendReason: res.cannotSendReason ?? null,
             liveActivity: res.liveActivity ?? null,
           },
@@ -194,7 +195,7 @@ export function WorkerSessionRightDockPane({
               loading: false,
               canSendMessage:
                 typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
-              sendMode: res.sendMode ?? null,
+              sendMode: normalizeServerSendMode(res.sendMode),
               cannotSendReason: res.cannotSendReason ?? null,
               liveActivity: res.liveActivity ?? null,
             },

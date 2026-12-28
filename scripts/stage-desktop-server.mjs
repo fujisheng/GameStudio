@@ -189,6 +189,7 @@ export function stageDesktopServerRuntime(options = {}) {
     path.join(repoRoot, "packages/browser-cli/package.json"),
     path.join(repoRoot, "packages/studio-mcp/dist/preview-bin.js"),
     path.join(repoRoot, "packages/studio-mcp/package.json"),
+    path.join(repoRoot, "packages/unity-live-preview-upm/package.json"),
   ];
   for (const required of requiredFiles) {
     if (!fs.existsSync(required)) {
@@ -376,6 +377,14 @@ export function stageDesktopServerRuntime(options = {}) {
     "utf8",
   );
 
+  // 5d. Copy standalone Unity Live Preview UPM package (com.gamestudio.live-preview)
+  const srcUnityUpmDir = path.join(repoRoot, "packages/unity-live-preview-upm");
+  const destUnityUpmDir = path.join(outputDir, "packages/unity-live-preview-upm");
+  fs.cpSync(srcUnityUpmDir, destUnityUpmDir, {
+    recursive: true,
+    dereference: true,
+  });
+
   // 6. Bundle Node runtime binary when requested and host arch matches target arch
   const includeNode = options.includeNode !== false && targetArch === process.arch;
   let bundledNodePath = null;
@@ -398,6 +407,7 @@ export function stageDesktopServerRuntime(options = {}) {
     bundledNode: includeNode,
     webDistStaged: includeWebDist,
     browserCliStaged: true,
+    unityUpmPackageStaged: true,
     nativePluginsStaged,
     packageCount: runtimePackages.length,
   };

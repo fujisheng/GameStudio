@@ -1,17 +1,21 @@
 import path from "node:path";
-import type {
-  GenerateUnitySampleBody,
-  ProjectEngineType,
-  TriggerUnityWebGLBuildBody,
-  UnityLiveConsoleEntry,
-  UnityLiveControlBody,
-  UnityLiveInputEvent,
-  UnityLiveStartBody,
-  UnityLiveStatus,
-  UnityPreviewBuildJob,
-  UnityPreviewStatusResponse,
+import {
+  GenerateUnitySampleBodySchema,
+  TriggerUnityWebGLBuildBodySchema,
+  UNITY_GAME_PREVIEW_PLUGIN_ID,
+  type GenerateUnitySampleBody,
+  type ProjectEngineType,
+  type TriggerUnityWebGLBuildBody,
+  type UnityLiveConsoleEntry,
+  type UnityLiveControlBody,
+  type UnityLiveInputEvent,
+  type UnityLiveStartBody,
+  type UnityLiveStatus,
+  type UnityPreviewBuildJob,
+  type UnityPreviewStatusResponse,
 } from "@gamestudio/protocol";
 import type { UnityPreviewService } from "../../services/unity-preview-service.js";
+import type { GamePreviewProvider, GamePreviewServableTarget } from "../types.js";
 import {
   UNITY_UPM_PACKAGE_NAME,
   cleanupLegacyAssetsBridge,
@@ -90,12 +94,18 @@ export interface GamePreviewProviderContract<
  */
 export class UnityGamePreviewProvider
   implements
+    GamePreviewProvider,
     GamePreviewProviderContract<
       UnityPreviewStatusResponse,
       UnityLiveStatus,
       UnityPreviewBuildJob
     >
 {
+  readonly pluginId = UNITY_GAME_PREVIEW_PLUGIN_ID;
+  readonly engineTypes: ReadonlyArray<ProjectEngineType> = ["unity"];
+  readonly supportsLiveStream = true;
+  readonly supportsHeadlessBuild = true;
+  readonly supportsVerificationSample = true;
   readonly engineType: ProjectEngineType = "unity";
   readonly capabilities: GamePreviewCapabilities = {
     supportsLiveStream: true,
@@ -182,6 +192,35 @@ export class UnityGamePreviewProvider
 
   resolveServableBuildDir(projectId: string): string | null {
     return this.deps.unityPreviewService.resolveServableBuildDir(projectId);
+  }
+
+  resolveServableDir(projectId: string): GamePreviewServableTarget {
+    return { buildDir: this.resolveServableBuildDir(projectId) };
+  }
+
+  updateConfig(
+    projectId: string,
+    config: Record<string, unknown>,
+  ): UnityPreviewStatusResponse {
+    const buildPath =
+      typeof config.webglBuildPath === "string" || config.webglBuildPath === null
+        ? config.webglBuildPath
+        : null;
+    return this.updateBuildConfig(projectId, buildPath);
+  }
+
+  startHeadlessBuild(
+    projectId: string,
+    input: Record<string, unknown>,
+  ): UnityPreviewBuildJob {
+    return this.startBuild(projectId, TriggerUnityWebGLBuildBodySchema.parse(input));
+  }
+
+  generateVerificationSample(
+    projectId: string,
+    input: Record<string, unknown>,
+  ): UnityPreviewStatusResponse {
+    return this.generateSample(projectId, GenerateUnitySampleBodySchema.parse(input));
   }
 
   updateBuildConfig(projectId: string, buildPath: string | null): UnityPreviewStatusResponse {
