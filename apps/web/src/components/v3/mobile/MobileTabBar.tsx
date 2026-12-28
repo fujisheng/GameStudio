@@ -7,9 +7,19 @@ import {
   useMobileStudioPagesOverlayOpen,
   type MobileRootTab,
 } from "../../../lib/mobile-navigation";
+import {
+  defaultRailDomainRegistry,
+  resolveActiveGlobalTeamTool,
+  type RailDomainId,
+} from "../../../lib/domains/domain-registry";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { triggerHapticFeedback } from "../../../lib/runtime";
-import { useOptionalStudio } from "../../../lib/store";
+import {
+  useOptionalStudioAuth,
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioRightDock,
+} from "../../../lib/stores/contexts";
 import { useNotificationsStore } from "../../../lib/v3/notifications";
 import {
   deriveActiveDomain,
@@ -79,7 +89,11 @@ export function MobileTabBar({
   onClearCooldown,
   onOpenQuotaSettings,
 }: MobileTabBarProps) {
-  const studio = useOptionalStudio();
+  const auth = useOptionalStudioAuth();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const dock = useOptionalStudioRightDock();
+  const hasStudio = Boolean(nav && data);
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
   const rightDock = useOptionalRightDockActions();
@@ -96,43 +110,44 @@ export function MobileTabBar({
   const hasUnreadNotifications =
     needsYouCount > 0 || notificationsStore.items.some((item) => !item.read);
 
-  const activeStudioTab = studio?.activeTab;
-  const projectViewMode = studio?.projectViewMode;
+  const activeStudioTab = nav?.activeTab;
+  const projectViewMode = nav?.projectViewMode;
   const isMobileMeOverlayOpen =
     activeTab === "me" &&
     activeStudioTab !== "settings" &&
     activeStudioTab !== "member_templates";
 
-  const targetProject = studio
-    ? (studio.selectedProjectId !== "all"
-        ? studio.projects.find((p) => p.id === studio.selectedProjectId) ?? null
-        : null) ??
-      studio.projects[0] ??
-      null
-    : null;
+  const targetProject =
+    nav && data
+      ? (nav.selectedProjectId !== "all"
+          ? data.projects.find((p) => p.id === nav.selectedProjectId) ?? null
+          : null) ??
+        data.projects[0] ??
+        null
+      : null;
 
   const isMoreOverlayActive = moreOpen || studioPagesOverlayOpen;
-  const effectiveDomain = studio
+  const effectiveDomain = hasStudio
     ? resolveRailDomain(
         v3?.activeDomain ??
-          deriveActiveDomain(activeStudioTab ?? "chat", projectViewMode ?? "overview"),
+          deriveActiveDomain(activeStudioTab ?? "chat", projectViewMode ?? "board"),
         activeStudioTab ?? "chat",
       )
     : null;
 
-  const isInboxActive = studio
+  const isInboxActive = hasStudio
     ? effectiveDomain === "inbox" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : activeTab === "triage" && !isMoreOverlayActive;
 
-  const isCommActive = studio
+  const isCommActive = hasStudio
     ? effectiveDomain === "comm" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : false;
 
-  const isTasksActive = studio
+  const isTasksActive = hasStudio
     ? effectiveDomain === "tasks" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : activeTab === "project" && !isMoreOverlayActive;
 
-  const isPreviewActive = studio
+  const isPreviewActive = hasStudio
     ? effectiveDomain === "preview" && !isMobileMeOverlayOpen && !isMoreOverlayActive
     : false;
 
@@ -140,7 +155,7 @@ export function MobileTabBar({
     if (studioPagesOverlayOpen) {
       return "studio_pages";
     }
-    if (!studio) {
+    if (!hasStudio) {
       if (activeTab === "overview") return "board";
       if (activeTab === "me") return "settings";
       return null;
@@ -172,7 +187,7 @@ export function MobileTabBar({
   const closeOverlaysForTabSwitch = () => {
     setMoreOpen(false);
     closeMobileStudioPagesOverlay();
-    if (studio?.executionDrawerOpen) {
+    if (dock?.rightDockOpen) {
       rightDock?.closeRightDock?.();
     }
   };
@@ -187,7 +202,7 @@ export function MobileTabBar({
   const handleTasks = () => {
     void triggerHapticFeedback("selection");
     closeOverlaysForTabSwitch();
-    if (studio) {
+    if (nav) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
         setGlobalTaskTarget(null);
@@ -201,7 +216,7 @@ export function MobileTabBar({
             standaloneWorkView: null,
           });
         } else {
-          studio.openProjectView(targetProject.id, "board", {
+          nav.openProjectView(targetProject.id, "board", {
             navigationMode: "peer",
           });
         }
@@ -217,20 +232,20 @@ export function MobileTabBar({
   const handleComm = () => {
     void triggerHapticFeedback("selection");
     closeOverlaysForTabSwitch();
-    if (studio) {
+    if (nav) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
-        studio.setActiveTab("global_chat", { navigationMode: "peer" });
+        nav.setActiveTab("global_chat", { navigationMode: "peer" });
       } else if (targetProject) {
         if (v3) {
           v3.enterProjectComm(targetProject.id, { navigationMode: "peer" });
         } else {
-          studio.openProjectView(targetProject.id, "comm", {
+          nav.openProjectView(targetProject.id, "comm", {
             navigationMode: "peer",
           });
         }
       } else {
-        studio.setActiveTab("global_chat", { navigationMode: "peer" });
+        nav.setActiveTab("global_chat", { navigationMode: "peer" });
       }
     }
     onSelectMulticaTab?.("comm");
@@ -239,7 +254,7 @@ export function MobileTabBar({
   const handlePreview = () => {
     void triggerHapticFeedback("selection");
     closeOverlaysForTabSwitch();
-    if (studio) {
+    if (nav) {
       clearMeOverlayIfNeeded();
       if (v3?.isAllProjectsScope) {
         if (effectiveDomain === "preview") {
@@ -247,7 +262,7 @@ export function MobileTabBar({
         }
         v3.setActiveDomain("preview");
       } else if (targetProject) {
-        studio.openProjectView(targetProject.id, "preview", {
+        nav.openProjectView(targetProject.id, "preview", {
           navigationMode: "peer",
         });
       } else {
@@ -275,7 +290,7 @@ export function MobileTabBar({
           payload: { tabSlot: "default" },
         });
       } else {
-        studio?.openRightDockPane({
+        dock?.openRightDockPane({
           kind: "browser",
           payload: { tabSlot: "default" },
         });
@@ -288,7 +303,7 @@ export function MobileTabBar({
       if (rightDock) {
         rightDock.openRightDockPane({ kind: "trace", payload });
       } else {
-        studio?.openRightDockPane({ kind: "trace", payload });
+        dock?.openRightDockPane({ kind: "trace", payload });
       }
       return;
     }
@@ -297,7 +312,7 @@ export function MobileTabBar({
       if (rightDock) {
         rightDock.openRightDockPane({ kind: "connectors", payload: {} });
       } else {
-        studio?.openRightDockPane({ kind: "connectors", payload: {} });
+        dock?.openRightDockPane({ kind: "connectors", payload: {} });
       }
       return;
     }
@@ -307,7 +322,7 @@ export function MobileTabBar({
       return;
     }
     if (item === "studio_pages") {
-      if (studio?.executionDrawerOpen) {
+      if (dock?.rightDockOpen) {
         rightDock?.closeRightDock?.();
       }
       openMobileStudioPagesOverlay();
@@ -315,7 +330,7 @@ export function MobileTabBar({
     }
 
     closeOverlaysForTabSwitch();
-    if (!studio) {
+    if (!nav) {
       if (item === "overview") onSelectTab("overview");
       if (item === "settings") onSelectTab("me");
       return;
@@ -337,7 +352,7 @@ export function MobileTabBar({
             : allProjectsSubView.board === "studio"
               ? "studio"
               : "global_board";
-        studio.setActiveTab(boardTab, { navigationMode: "peer" });
+        nav.setActiveTab(boardTab, { navigationMode: "peer" });
         return;
       }
       if (targetProject) {
@@ -347,7 +362,7 @@ export function MobileTabBar({
             autoCollapseCol2: false,
           });
         } else {
-          studio.openProjectView(targetProject.id, "overview", {
+          nav.openProjectView(targetProject.id, "board", {
             navigationMode: "peer",
           });
         }
@@ -357,14 +372,11 @@ export function MobileTabBar({
       return;
     }
     if (item === "team" && v3?.isAllProjectsScope) {
-      const teamTab =
-        allProjectsSubView.team === "capabilities" ||
-        allProjectsSubView.team === "nodes" ||
-        allProjectsSubView.team === "users" ||
-        allProjectsSubView.team === "member_templates"
-          ? allProjectsSubView.team
-          : "member_templates";
-      studio.setActiveTab(teamTab, { navigationMode: "peer" });
+      const teamTab = resolveActiveGlobalTeamTool(
+        allProjectsSubView.team,
+        auth?.can("user_manage") ?? false,
+      );
+      nav.setActiveTab(teamTab, { navigationMode: "peer" });
       return;
     }
     if ((item === "docs" || item === "wiki") && v3?.isAllProjectsScope) {
@@ -379,7 +391,7 @@ export function MobileTabBar({
       if (v3?.openWorkRollup) {
         v3.openWorkRollup(targetProject.id);
       } else {
-        studio.openTaskReport(null, targetProject.id, {
+        nav.openTaskReport(null, targetProject.id, {
           navigationMode: "peer",
           target: "center",
         });
@@ -390,11 +402,21 @@ export function MobileTabBar({
       item === "docs" || item === "wiki"
         ? "knowledge"
         : "team";
-    studio.openProjectView(targetProject.id, mode, { navigationMode: "peer" });
+    nav.openProjectView(targetProject.id, mode, { navigationMode: "peer" });
   };
 
   const formattedBadge =
     needsYouCount > 99 ? "99+" : String(Math.max(0, needsYouCount));
+
+  const primaryTabState: Partial<
+    Record<RailDomainId, { active: boolean; onClick: () => void }>
+  > = {
+    inbox: { active: isInboxActive, onClick: handleInbox },
+    comm: { active: isCommActive, onClick: handleComm },
+    tasks: { active: isTasksActive, onClick: handleTasks },
+    preview: { active: isPreviewActive, onClick: handlePreview },
+  };
+  const primaryDomains = defaultRailDomainRegistry.getMobilePrimaryDomains();
 
   return (
     <>
@@ -402,7 +424,7 @@ export function MobileTabBar({
         open={moreOpen}
         onClose={() => setMoreOpen(false)}
         activeItem={activeMoreItem}
-        hasProject={studio ? Boolean(targetProject) : true}
+        hasProject={hasStudio ? Boolean(targetProject) : true}
         hasUnreadNotifications={hasUnreadNotifications}
         onSelectItem={handleMoreSelect}
       />
@@ -425,11 +447,11 @@ export function MobileTabBar({
               onNavigate={(tab) => {
                 closeMobileStudioPagesOverlay();
                 clearMeOverlayIfNeeded();
-                if (!studio && tab === "global_board") {
+                if (!nav && tab === "global_board") {
                   onSelectTab("overview");
                   return;
                 }
-                studio?.setActiveTab(tab, { navigationMode: "drill" });
+                nav?.setActiveTab(tab, { navigationMode: "drill" });
               }}
             />
           </Suspense>
@@ -461,78 +483,37 @@ export function MobileTabBar({
         className="gs-v3-mobile-tabbar gs-mob-tabbar lg:hidden shrink-0 w-full"
       >
         <div className="gs-mob-tabbar-grid">
-          <button
-            type="button"
-            data-testid="mobile-tab-inbox"
-            data-active={isInboxActive ? "true" : "false"}
-            aria-current={isInboxActive ? "page" : undefined}
-            onClick={handleInbox}
-            className="gs-mob-tab"
-          >
-            <StudioIcon
-              name="inbox"
-              size="md"
-              weight={isInboxActive ? "bold" : "regular"}
-            />
-            <span className="truncate">收件箱</span>
-            {needsYouCount > 0 ? (
-              <span
-                data-testid="mobile-tab-inbox-badge"
-                data-badge-role="v1-nav-inbox-badge"
-                className="gs-mob-tab-badge tabular-nums"
+          {primaryDomains.map((spec) => {
+            const tabState = primaryTabState[spec.id];
+            const isTabActive = Boolean(tabState?.active);
+            return (
+              <button
+                key={spec.id}
+                type="button"
+                data-testid={spec.mobileTestId ?? `mobile-tab-${spec.id}`}
+                data-active={isTabActive ? "true" : "false"}
+                aria-current={isTabActive ? "page" : undefined}
+                onClick={tabState?.onClick}
+                className="gs-mob-tab"
               >
-                {formattedBadge}
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-tab-comm"
-            data-active={isCommActive ? "true" : "false"}
-            aria-current={isCommActive ? "page" : undefined}
-            onClick={handleComm}
-            className="gs-mob-tab"
-          >
-            <StudioIcon
-              name="message"
-              size="md"
-              weight={isCommActive ? "bold" : "regular"}
-            />
-            <span className="truncate">会话</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-tab-tasks"
-            data-active={isTasksActive ? "true" : "false"}
-            aria-current={isTasksActive ? "page" : undefined}
-            onClick={handleTasks}
-            className="gs-mob-tab"
-          >
-            <StudioIcon
-              name="clipboard-check"
-              size="md"
-              weight={isTasksActive ? "bold" : "regular"}
-            />
-            <span className="truncate">任务</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="mobile-tab-preview"
-            data-active={isPreviewActive ? "true" : "false"}
-            aria-current={isPreviewActive ? "page" : undefined}
-            onClick={handlePreview}
-            className="gs-mob-tab"
-          >
-            <StudioIcon
-              name="gamepad"
-              size="md"
-              weight={isPreviewActive ? "bold" : "regular"}
-            />
-            <span className="truncate">预览</span>
-          </button>
+                <StudioIcon
+                  name={spec.icon}
+                  size="md"
+                  weight={isTabActive ? "bold" : "regular"}
+                />
+                <span className="truncate">{spec.label}</span>
+                {spec.id === "inbox" && needsYouCount > 0 ? (
+                  <span
+                    data-testid="mobile-tab-inbox-badge"
+                    data-badge-role="v1-nav-inbox-badge"
+                    className="gs-mob-tab-badge tabular-nums"
+                  >
+                    {formattedBadge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
 
           <button
             type="button"

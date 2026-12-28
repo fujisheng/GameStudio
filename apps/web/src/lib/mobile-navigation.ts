@@ -2,8 +2,8 @@ import { useSyncExternalStore } from "react";
 import type { StudioIconName } from "../components/icons";
 import type { ConnectionChannel } from "./lan-discovery";
 import { isCapacitorRuntime } from "./runtime";
-import { SETTINGS_SECTION_LABELS } from "./settings-catalog";
-import type { ProjectViewMode, SettingsSection, StudioTab } from "./store";
+import { SETTINGS_SECTION_LABELS, type SettingsSection } from "./settings-catalog";
+import type { ProjectViewMode, StudioTab } from "./stores/types";
 import type { WsConnectionStatus } from "./ws";
 
 export const MOBILE_HOME_MIGRATION_KEY = "gamestudio_mobile_home_v4_init";

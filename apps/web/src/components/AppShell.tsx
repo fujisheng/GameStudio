@@ -54,6 +54,16 @@ import {
   RightDockHost,
   RightDockUtilityCluster,
 } from "./right-dock";
+import {
+  PROJECT_ENGINE_LABELS,
+  getVisibleGlobalTeamTools,
+  isGlobalTeamTab,
+  resolveActiveGlobalTeamTool,
+} from "../lib/domains/domain-registry";
+import {
+  subscribeStudioWindowEvent,
+  useInvalidationVersion,
+} from "../lib/query/invalidation-bus";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   useStudio,
@@ -109,16 +119,12 @@ import {
 import { AppShellCard } from "./v3/shell/AppShellCard";
 import { PrimaryIconRail } from "./v3/shell/PrimaryIconRail";
 import {
-  getAllProjectsInlineState,
-  setGlobalCommTarget,
   setGlobalDocTarget,
   setGlobalPreviewProjectId,
   useAllProjectsInlineState,
 } from "../lib/v3/workspace-scope";
 import {
   Col2DomainHost,
-  Col2RestoreFallbackMarker,
-  Col2RestoreSlotProvider,
   isFullWidthNoCol2View,
   resolveRailDomain,
   setAllProjectsBoardSubView,
@@ -269,26 +275,6 @@ const OnboardingWizard = lazyWithRetry(() =>
   })),
 );
 
-const ENGINE_LABELS_GLOBAL: Record<string, string> = {
-  unity: "Unity",
-  godot: "Godot",
-  unreal: "Unreal",
-  web: "Web",
-  custom: "工具",
-};
-
-const GLOBAL_TEAM_MOBILE_TOOLS: ReadonlyArray<{
-  id: GlobalTeamSubView;
-  label: string;
-  requiresUserManage?: boolean;
-}> = [
-  { id: "member_templates", label: "角色模板" },
-  { id: "capabilities", label: "通用能力库" },
-  { id: "workflows", label: "工作流编排" },
-  { id: "nodes", label: "节点与治理" },
-  { id: "users", label: "用户与权限", requiresUserManage: true },
-];
-
 export function AppShell() {
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
@@ -311,8 +297,6 @@ export function AppShell() {
     authStatus,
     user,
     can,
-    orgFeatureFlags,
-    orgMembersVersionByProject,
     pendingLanPairings,
     wsStatus,
     connectionChannel,
@@ -356,13 +340,10 @@ export function AppShell() {
     rightDockTabs = [],
     openRightDockPane,
     closeRightDock,
+    toggleRightDock,
     popRightDockEscape,
-    executionDrawerOpen,
     selectedExecutionDiffFilePath,
     clearReportFileDiff,
-    openExecutionDrawer,
-    toggleExecutionDrawer,
-    closeExecutionDrawer,
     activeInspectorTaskId,
     setActiveInspectorTaskId,
     createProjectModalOpen,
@@ -630,8 +611,8 @@ export function AppShell() {
     mobileDrawerOpen,
     quotaPopoverOpen,
     accountMenuOpen,
-    executionDrawerOpen,
-    executionDiffOpen: Boolean(executionDrawerOpen && selectedExecutionDiffFilePath),
+    executionDrawerOpen: rightDockOpen,
+    executionDiffOpen: Boolean(rightDockOpen && selectedExecutionDiffFilePath),
     activeInspectorTaskId,
     createProjectModalOpen,
     accountModalOpen,
@@ -652,8 +633,8 @@ export function AppShell() {
     mobileDrawerOpen,
     quotaPopoverOpen,
     accountMenuOpen,
-    executionDrawerOpen,
-    executionDiffOpen: Boolean(executionDrawerOpen && selectedExecutionDiffFilePath),
+    executionDrawerOpen: rightDockOpen,
+    executionDiffOpen: Boolean(rightDockOpen && selectedExecutionDiffFilePath),
     activeInspectorTaskId,
     createProjectModalOpen,
     accountModalOpen,
@@ -750,7 +731,7 @@ export function AppShell() {
         clearReportFileDiff();
         break;
       case "close_execution_drawer":
-        closeExecutionDrawer();
+        closeRightDock();
         break;
       case "close_task_inspector":
         setActiveInspectorTaskId(null);
@@ -821,7 +802,7 @@ export function AppShell() {
   }, [
     clearNavigationBackTarget,
     clearReportFileDiff,
-    closeExecutionDrawer,
+    closeRightDock,
     closeWorkerLiveSession,
     exitMobileSubPane,
     goBackNavigation,
@@ -918,9 +899,18 @@ export function AppShell() {
           (effectiveProjectId && cur.activeTab === "chat")
         ) {
           event.preventDefault();
-          toggleExecutionDrawer(
-            undefined,
-            inGlobalNav ? "global_queue" : "project",
+          toggleRightDock(
+            inGlobalNav
+              ? {
+                  kind: "global_queue",
+                  singletonKey: "global_queue",
+                  payload: {},
+                }
+              : {
+                  kind: "project_overview",
+                  payload: { projectId: effectiveProjectId },
+                },
+            inGlobalNav ? { forceFallback: true } : undefined,
           );
         }
       } else if (matchesSettingsShortcut(event)) {
@@ -985,7 +975,7 @@ export function AppShell() {
               if (sc.popRightDockEscape) {
                 return sc.popRightDockEscape();
               }
-              closeExecutionDrawer();
+              closeRightDock();
               return "collapse_dock";
             },
           });
@@ -1013,7 +1003,7 @@ export function AppShell() {
       window.removeEventListener("mouseup", handleMouseUp);
     };
   }, [
-    closeExecutionDrawer,
+    closeRightDock,
     commandPaletteOpen,
     effectiveProjectId,
     goBackNavigation,
@@ -1021,7 +1011,7 @@ export function AppShell() {
     goForwardNavigation,
     toggleCol1Mode,
     setCommandPaletteOpen,
-    toggleExecutionDrawer,
+    toggleRightDock,
   ]);
 
   const inboxCount = inbox.blockers.length + inbox.gates.length;
@@ -1161,29 +1151,16 @@ export function AppShell() {
     const prevTab = prevActiveTabRef.current;
     prevActiveTabRef.current = activeTab;
     if (!isAllProjectsMode || prevTab === activeTab) return;
-    if (
-      activeTab === "capabilities" ||
-      activeTab === "member_templates" ||
-      activeTab === "workflows" ||
-      activeTab === "nodes" ||
-      activeTab === "users"
-    ) {
+    if (isGlobalTeamTab(activeTab)) {
       setAllProjectsTeamSubView(activeTab);
     } else if (activeTab === "global_board" || activeTab === "global_home") {
       if (allProjectsSubView.board !== "cross_board") {
         setAllProjectsBoardSubView("overview");
       }
-    } else if (activeTab === "discussions") {
-      setGlobalCommTarget({ kind: "global_chat" });
-      setAllProjectsCommSubView("global_chat");
-      setActiveTab("global_chat", { navigationMode: "peer" });
     } else if (activeTab === "global_chat") {
-      if (getAllProjectsInlineState().commTarget.kind === "discussions") {
-        setGlobalCommTarget({ kind: "global_chat" });
-      }
       setAllProjectsCommSubView("global_chat");
     }
-  }, [activeTab, allProjectsSubView.board, isAllProjectsMode, setActiveTab]);
+  }, [activeTab, allProjectsSubView.board, isAllProjectsMode]);
   const effectiveAllProjectsDomain = resolveRailDomain(
     v3?.activeDomain ?? "tasks",
     activeTab,
@@ -1201,11 +1178,7 @@ export function AppShell() {
         return <WorkflowsView />;
       case "member_templates":
       default:
-        return orgFeatureFlags?.org_member_templates_v1 !== false ? (
-          <MemberTemplatesView />
-        ) : (
-          <CapabilitiesView />
-        );
+        return <MemberTemplatesView />;
     }
   };
 
@@ -1335,7 +1308,7 @@ export function AppShell() {
                             {proj.name}
                           </div>
                           <div className="text-[11px] text-[var(--muted-foreground)] tabular-nums">
-                            {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} · {docCount} 篇文档
+                            {PROJECT_ENGINE_LABELS[proj.engineType] ?? proj.engineType} · {docCount} 篇文档
                           </div>
                         </div>
                       </div>
@@ -1439,7 +1412,7 @@ export function AppShell() {
                           {proj.name}
                         </div>
                         <div className="text-[11px] text-[var(--muted-foreground)]">
-                          {ENGINE_LABELS_GLOBAL[proj.engineType] ?? proj.engineType} ·{" "}
+                          {PROJECT_ENGINE_LABELS[proj.engineType] ?? proj.engineType} ·{" "}
                           {proj.status === "paused" ? "已暂停" : "就绪"}
                         </div>
                       </div>
@@ -1497,7 +1470,7 @@ export function AppShell() {
           usage={subscriptionUsage}
           usageLoading={subscriptionUsageLoading}
           usageError={subscriptionUsageError}
-          showMemberTemplates={orgFeatureFlags?.org_member_templates_v1 !== false}
+          showMemberTemplates
           unreadNotificationsCount={v3?.needsYouCount ?? triageCount}
           onOpenQuota={() => {
             if (!subscriptionUsage && !subscriptionUsageLoading) {
@@ -1519,16 +1492,12 @@ export function AppShell() {
             setNotificationCenterOpen(true);
           }}
           onOpenSearch={() => setCommandPaletteOpen(true)}
-          onOpenMemberTemplates={
-            orgFeatureFlags?.org_member_templates_v1 !== false
-              ? () => {
-                  setMobileMeOpen(false);
-                  setMobileStudioPagesOpen(false);
-                  setActiveTab("member_templates", { navigationMode: "peer" });
-                  clearNavigationBackTarget();
-                }
-              : undefined
-          }
+          onOpenMemberTemplates={() => {
+            setMobileMeOpen(false);
+            setMobileStudioPagesOpen(false);
+            setActiveTab("member_templates", { navigationMode: "peer" });
+            clearNavigationBackTarget();
+          }}
           onOpenAccountModal={() => setAccountModalOpen(true)}
           onRefreshAll={() => void refreshAll()}
           onLogout={() => void logout()}
@@ -1598,14 +1567,14 @@ export function AppShell() {
         case "docs":
           return renderAllProjectsDocsView();
         case "team": {
-          const visibleMobileTeamTools = GLOBAL_TEAM_MOBILE_TOOLS.filter(
-            (tool) => !tool.requiresUserManage || can("user_manage"),
+          const visibleMobileTeamTools = getVisibleGlobalTeamTools(
+            can("user_manage"),
           );
-          const activeMobileTeamTool: GlobalTeamSubView = visibleMobileTeamTools.some(
-            (tool) => tool.id === allProjectsSubView.team,
-          )
-            ? allProjectsSubView.team
-            : "member_templates";
+          const activeMobileTeamTool: GlobalTeamSubView =
+            resolveActiveGlobalTeamTool(
+              allProjectsSubView.team,
+              can("user_manage"),
+            );
           return (
             <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {isMobileViewport ? (
@@ -1621,7 +1590,7 @@ export function AppShell() {
                           : "bg-transparent text-[var(--muted-foreground)]"
                       }`}
                     >
-                      {tool.label}
+                      {tool.mobileLabel}
                     </button>
                   ))}
                 </div>
@@ -1670,8 +1639,6 @@ export function AppShell() {
         return <GameCreatorStudioView />;
       case "inbox":
         return isMobileViewport ? <MobileNeedsYouPage /> : <InboxView />;
-      case "discussions":
-        return <StudioGlobalDispatcherChatView />;
       case "board":
         return <BoardView />;
       case "chats":
@@ -1679,11 +1646,7 @@ export function AppShell() {
       case "capabilities":
         return <CapabilitiesView />;
       case "member_templates":
-        return orgFeatureFlags?.org_member_templates_v1 !== false ? (
-          <MemberTemplatesView />
-        ) : (
-          <CapabilitiesView />
-        );
+        return <MemberTemplatesView />;
       case "workflows":
         return <WorkflowsView />;
       case "users":
@@ -1694,6 +1657,8 @@ export function AppShell() {
         );
       case "nodes":
         return <NodesAndGovernanceView />;
+      default:
+        return <StudioGlobalDispatcherChatView />;
     }
   };
 
@@ -1726,19 +1691,20 @@ export function AppShell() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+  const orgMembersTargetProjectId =
+    effectiveProject?.id ??
+    (selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : null);
+  const orgMembersVersion = useInvalidationVersion(
+    "org_members",
+    orgMembersTargetProjectId ?? undefined,
+  );
   useEffect(() => {
-    const targetProjectId =
-      effectiveProject?.id ??
-      (selectedProjectId && selectedProjectId !== "all" ? selectedProjectId : null);
-    if (
-      !targetProjectId ||
-      orgFeatureFlags?.org_member_templates_v1 === false
-    ) {
+    if (!orgMembersTargetProjectId) {
       return;
     }
     let cancelled = false;
     void api
-      .listProjectOrgMembers(targetProjectId)
+      .listProjectOrgMembers(orgMembersTargetProjectId)
       .then((res) => {
         if (cancelled) return;
         const members = (res.members ?? []).filter((m) => m.enabled);
@@ -1748,7 +1714,7 @@ export function AppShell() {
           null;
         setProjectOrgSummaryByProject((prev) => ({
           ...prev,
-          [targetProjectId]: {
+          [orgMembersTargetProjectId]: {
             count: members.length,
             director,
             members,
@@ -1759,14 +1725,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [
-    effectiveProject?.id,
-    selectedProjectId,
-    orgFeatureFlags?.org_member_templates_v1,
-    effectiveProject?.id
-      ? orgMembersVersionByProject?.[effectiveProject.id]
-      : 0,
-  ]);
+  }, [orgMembersTargetProjectId, orgMembersVersion]);
   const mobileConnectionLabel = formatMobileConnectionLabel(
     connectionChannel,
     wsStatus,
@@ -1827,7 +1786,6 @@ export function AppShell() {
       settings: ["设置中心", SETTINGS_SECTION_LABELS[settingsSection] ?? "常规"],
       dashboard: ["游戏大厅", "工作室项目总览"],
       studio: ["创意工作室", "方案与创意工作台"],
-      discussions: ["全局调度", "跨项目调度与总管协作"],
       board: ["研发看板", "工作室任务看板"],
       chats: ["AI 会话", "执行会话历史"],
       capabilities: ["通用能力库", "技能与工具包"],
@@ -1858,7 +1816,6 @@ export function AppShell() {
     activeTab === "inbox" ||
     activeTab === "capabilities" ||
     activeTab === "studio" ||
-    activeTab === "discussions" ||
     activeTab === "workflows" ||
     activeTab === "member_templates" ||
     activeTab === "nodes" ||
@@ -1986,15 +1943,12 @@ export function AppShell() {
       effectiveProject,
   );
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const onCommDetailChange = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ inDetail?: boolean }>).detail;
-      setMobileCommInDetail(Boolean(detail?.inDetail));
-    };
-    window.addEventListener("gs:mobile-comm-detail-change", onCommDetailChange);
-    return () => {
-      window.removeEventListener("gs:mobile-comm-detail-change", onCommDetailChange);
-    };
+    return subscribeStudioWindowEvent(
+      "gs:mobile-comm-detail-change",
+      (detail) => {
+        setMobileCommInDetail(Boolean(detail?.inDetail));
+      },
+    );
   }, []);
 
   useEffect(() => {
@@ -2045,7 +1999,6 @@ export function AppShell() {
     }
     return (
       activeTab === "triage" ||
-      activeTab === "discussions" ||
       activeTab === "workflows" ||
       activeTab === "nodes" ||
       activeTab === "settings" ||
@@ -2285,7 +2238,7 @@ export function AppShell() {
                       }
                     },
                     onOpenDrawer: () => {
-                      if (executionDrawerOpen) closeExecutionDrawer();
+                      if (rightDockOpen) closeRightDock();
                       setMobileDrawerOpen(true);
                     },
                     onCreateWorkItem:
@@ -2293,9 +2246,12 @@ export function AppShell() {
                         ? () => requestBoardCreateWorkItem(effectiveProject.id)
                         : undefined,
                     onToggleInspector: () =>
-                      toggleExecutionDrawer(undefined, "project"),
+                      toggleRightDock({
+                        kind: "project_overview",
+                        payload: { projectId: effectiveProject.id },
+                      }),
                     mobileDrawerOpen,
-                    executionDrawerOpen,
+                    executionDrawerOpen: rightDockOpen,
                     triageCount: v3?.needsYouCount ?? triageCount,
                     activeWorkersCount: topbarRunningCount,
                     wsStatus,
@@ -2317,16 +2273,25 @@ export function AppShell() {
                 : topbarRunningCount,
               mobileDrawerOpen,
               onOpenDrawer: () => {
-                if (executionDrawerOpen) {
-                  closeExecutionDrawer();
+                if (rightDockOpen) {
+                  closeRightDock();
                 }
                 setMobileDrawerOpen(true);
               },
-              executionDrawerOpen,
+              executionDrawerOpen: rightDockOpen,
               onToggleExecutionDrawer: () =>
-                toggleExecutionDrawer(
-                  undefined,
-                  inStudioGlobalScope ? "global_queue" : "project",
+                toggleRightDock(
+                  inStudioGlobalScope
+                    ? {
+                        kind: "global_queue",
+                        singletonKey: "global_queue",
+                        payload: {},
+                      }
+                    : {
+                        kind: "project_overview",
+                        payload: { projectId: effectiveProjectId },
+                      },
+                  inStudioGlobalScope ? { forceFallback: true } : undefined,
                 ),
               showPreviewButton:
                 activeTab === "chat" &&
@@ -2415,10 +2380,9 @@ export function AppShell() {
                       });
                     }
                   : undefined,
-              onOpenAddMember:
-                effectiveProject && orgFeatureFlags?.org_member_templates_v1 !== false
-                  ? () => setAddMemberModalProjectId(effectiveProject.id)
-                  : undefined,
+              onOpenAddMember: effectiveProject
+                ? () => setAddMemberModalProjectId(effectiveProject.id)
+                : undefined,
             }}
           />
           )}
@@ -2547,10 +2511,19 @@ export function AppShell() {
                         activeWorkerSessionHeader.actionsRef.current.onDockRight();
                       } else {
                         closeWorkerLiveSession?.();
-                        openExecutionDrawer(
-                          "workers",
-                          focusedWorkerSessionJobId,
-                          null,
+                        openRightDockPane?.(
+                          focusedWorkerSessionJobId
+                            ? {
+                                kind: "worker_session",
+                                payload: {
+                                  projectId: effectiveProject.id,
+                                  jobId: focusedWorkerSessionJobId,
+                                },
+                              }
+                            : {
+                                kind: "project_overview",
+                                payload: { projectId: effectiveProject.id },
+                              },
                         );
                       }
                     }}
@@ -2596,13 +2569,12 @@ export function AppShell() {
         <RightDockHost />
         </>
         ) : (
-        <Col2RestoreSlotProvider>
         <HeaderUtilityClusterProvider>
         <AppShellCard
           isWindowsElectron={isWindowsElectron}
           rightDock={<RightDockHost inShellCard />}
         >
-          <Col2RestoreFallbackMarker className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {desktopBackButton}
 
           <ConnectionBanner
@@ -2729,10 +2701,19 @@ export function AppShell() {
                         activeWorkerSessionHeader.actionsRef.current.onDockRight();
                       } else {
                         closeWorkerLiveSession?.();
-                        openExecutionDrawer(
-                          "workers",
-                          focusedWorkerSessionJobId,
-                          null,
+                        openRightDockPane?.(
+                          focusedWorkerSessionJobId
+                            ? {
+                                kind: "worker_session",
+                                payload: {
+                                  projectId: effectiveProject.id,
+                                  jobId: focusedWorkerSessionJobId,
+                                },
+                              }
+                            : {
+                                kind: "project_overview",
+                                payload: { projectId: effectiveProject.id },
+                              },
                         );
                       }
                     }}
@@ -2781,10 +2762,9 @@ export function AppShell() {
               className="pointer-events-auto"
             />
           </div>
-          </Col2RestoreFallbackMarker>
+          </div>
         </AppShellCard>
         </HeaderUtilityClusterProvider>
-        </Col2RestoreSlotProvider>
         )}
       </div>
 
@@ -2999,15 +2979,12 @@ export function AppShell() {
             setActiveTab(tab, { navigationMode: "peer" });
             clearNavigationBackTarget();
           },
-          showMemberTemplates: orgFeatureFlags?.org_member_templates_v1 !== false,
-          onOpenMemberTemplates:
-            orgFeatureFlags?.org_member_templates_v1 !== false
-              ? () => {
-                  setMobileMeOpen(false);
-                  setActiveTab("member_templates", { navigationMode: "peer" });
-                  clearNavigationBackTarget();
-                }
-              : undefined,
+          showMemberTemplates: true,
+          onOpenMemberTemplates: () => {
+            setMobileMeOpen(false);
+            setActiveTab("member_templates", { navigationMode: "peer" });
+            clearNavigationBackTarget();
+          },
           orgSummaryByProject: projectOrgSummaryByProject,
           onSelectProjectChat: (projectId) => {
             setMobileMeOpen(false);

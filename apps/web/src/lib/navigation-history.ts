@@ -1,9 +1,14 @@
 import type { ExecutionDrawerScope, ExecutionDrawerTab } from "./execution-drawer-state";
-import type { ProjectViewMode, SettingsSection, StudioTab } from "./store";
+import type { SettingsSection } from "./settings-catalog";
+import type {
+  MobileSubPane,
+  NavigationTrigger,
+  ProjectViewMode,
+  StudioTab,
+} from "./stores/types";
 import type { BoardView, CommSelection } from "./v3/workspace-state";
 
-export type NavigationTrigger = "peer" | "drill";
-export type MobileSubPane = "list" | "reader";
+export type { MobileSubPane, NavigationTrigger };
 
 /** @deprecated Legacy single-drawer snapshot preserved only for backwards type compatibility. */
 export interface NavigationDrawerSnapshot {

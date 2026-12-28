@@ -16,7 +16,26 @@ import type {
 } from "@gamestudio/protocol";
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
-import { StudioContext, type ProjectViewMode, type StudioTab } from "../store";
+import {
+  deriveActiveDomainFromRoute,
+  type ActiveDomainV5,
+} from "../domains/domain-registry";
+import {
+  useDomainVersionSum,
+  useInvalidationVersion,
+  type InvalidationSnapshot,
+} from "../query/invalidation-bus";
+import {
+  useOptionalStudioAuth,
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioRightDock,
+} from "../stores/contexts";
+import type {
+  ProjectViewMode,
+  StudioDataCachesSlice,
+  StudioTab,
+} from "../stores/types";
 import { resolveCurrentUserIdentity, type CurrentUserIdentity } from "../user-identity";
 import {
   buildNeedsYouQueue,
@@ -88,17 +107,7 @@ export type TeamSectionTab =
   | "automations"
   | "channels";
 
-export type ActiveDomainV5 =
-  | "inbox"
-  | "comm"
-  | "work"
-  | "tasks"
-  | "board"
-  | "docs"
-  | "team"
-  | "preview"
-  | "studio"
-  | "settings";
+export type { ActiveDomainV5 };
 
 export function normalizeActiveDomainV5(
   domain: ActiveDomainV5,
@@ -124,61 +133,27 @@ export interface EnterProjectBoardOptions {
   autoCollapseCol2?: boolean;
 }
 
-export type DocsSegmentV5 = "all" | "wiki" | "reports";
-
 export type TeamSubViewV5 = TeamSectionTab | "skills" | "project_settings";
 
 export type StudioToolV5 =
   | "overview"
   | "global_chat"
   | "studio"
-  | "discussions"
   | "workflows"
   | "capabilities"
   | "member_templates"
   | "nodes"
   | "users";
 
-export function deriveActiveDomain(
-  activeTab: StudioTab,
-  projectViewMode: ProjectViewMode,
-  workDomainMode: "work" | "tasks" | "board" = "work",
-): ActiveDomainV5 {
-  if (activeTab === "triage" || activeTab === "inbox") return "inbox";
-  if (activeTab === "settings") return "settings";
-  if (
-    activeTab === "global_home" ||
-    activeTab === "global_board" ||
-    activeTab === "global_chat" ||
-    activeTab === "studio" ||
-    activeTab === "discussions" ||
-    activeTab === "workflows" ||
-    activeTab === "capabilities" ||
-    activeTab === "member_templates" ||
-    activeTab === "nodes" ||
-    activeTab === "users" ||
-    activeTab === "dashboard"
-  ) {
-    return "studio";
-  }
-  if (activeTab === "chats") return "comm";
-  if (activeTab === "board") return workDomainMode;
-  // activeTab === "chat" (project workspace)
-  if (projectViewMode === "comm" || projectViewMode === "chat") return "comm";
-  if (projectViewMode === "knowledge") return "docs";
-  if (projectViewMode === "team" || projectViewMode === "skills") return "team";
-  if (projectViewMode === "preview") return "preview";
-  return workDomainMode;
-}
+export const deriveActiveDomain = deriveActiveDomainFromRoute;
 
 export function deriveStudioTool(activeTab: StudioTab): StudioToolV5 {
   switch (activeTab) {
     case "global_chat":
+    case "discussions":
       return "global_chat";
     case "studio":
       return "studio";
-    case "discussions":
-      return "discussions";
     case "workflows":
       return "workflows";
     case "capabilities":
@@ -209,10 +184,6 @@ export interface WorkspaceV3ContextValue {
   openWorkRollup: (projectId: string) => void;
   openStandaloneCreativePlan: (projectId: string, planId: string) => void;
   clearWorkDetailAndStandalone: () => void;
-  /** @deprecated Docs domain is unified under knowledge; retained for W3 migration safety. */
-  docsSegment: DocsSegmentV5;
-  /** @deprecated Docs domain is unified under knowledge; retained for W3 migration safety. */
-  setDocsSegment: (segment: DocsSegmentV5) => void;
   teamSubView: TeamSubViewV5;
   setTeamSubView: (subView: TeamSubViewV5) => void;
   studioTool: StudioToolV5;
@@ -273,28 +244,46 @@ export interface WorkspaceV3ContextValue {
 
 const WorkspaceV3Context = createContext<WorkspaceV3ContextValue | null>(null);
 
+const EMPTY_PROJECTS: ReadonlyArray<never> = [];
+const EMPTY_DISPATCH_OVERVIEW: DispatchOverview = {
+  projects: [],
+  pendingDecisions: [],
+  pendingEvolutions: [],
+};
+const EMPTY_INBOX = { blockers: [], gates: [] };
+
 export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
-  const studio = useContext(StudioContext);
-  const authStatus = studio?.authStatus ?? "unauthenticated";
-  const projects = studio?.projects ?? [];
-  const selectedProjectId = studio?.selectedProjectId ?? "all";
-  const projectViewMode = studio?.projectViewMode ?? "overview";
-  const dispatchOverview: DispatchOverview = studio?.dispatchOverview ?? {
-    projects: [],
-    pendingDecisions: [],
-    pendingEvolutions: [],
-  };
-  const inbox = studio?.inbox ?? { blockers: [], gates: [] };
-  const globalBoardVersion = studio?.globalBoardVersion ?? 0;
-  const orgInboxVersion = studio?.orgInboxVersion ?? 0;
-  const workItemsVersionSum = useMemo(
+  const auth = useOptionalStudioAuth();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const dock = useOptionalStudioRightDock();
+  const legacyData = data as
+    | (StudioDataCachesSlice & Partial<InvalidationSnapshot>)
+    | null;
+
+  const authStatus = auth?.authStatus ?? "unauthenticated";
+  const projects = data?.projects ?? EMPTY_PROJECTS;
+  const selectedProjectId = nav?.selectedProjectId ?? "all";
+  const projectViewMode = nav?.projectViewMode ?? "board";
+  const dispatchOverview: DispatchOverview =
+    data?.dispatchOverview ?? EMPTY_DISPATCH_OVERVIEW;
+  const inbox = data?.inbox ?? EMPTY_INBOX;
+  const busGlobalBoardVersion = useInvalidationVersion("global_board");
+  const busOrgInboxVersion = useInvalidationVersion("org_inbox");
+  const busWorkItemsVersionSum = useDomainVersionSum("work_items");
+  const globalBoardVersion =
+    busGlobalBoardVersion + (legacyData?.globalBoardVersion ?? 0);
+  const orgInboxVersion =
+    busOrgInboxVersion + (legacyData?.orgInboxVersion ?? 0);
+  const legacyWorkItemsVersionSum = useMemo(
     () =>
-      Object.values(studio?.workItemsVersionByProject ?? {}).reduce(
+      Object.values(legacyData?.workItemsVersionByProject ?? {}).reduce(
         (sum, v) => sum + (typeof v === "number" ? v : 0),
         0,
       ),
-    [studio?.workItemsVersionByProject],
+    [legacyData?.workItemsVersionByProject],
   );
+  const workItemsVersionSum = busWorkItemsVersionSum + legacyWorkItemsVersionSum;
   const dispatchOverviewFingerprint = useMemo(
     () =>
       `${(dispatchOverview.pendingDecisions ?? []).length}|${(
@@ -330,7 +319,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   >(null);
   const [standaloneWorkView, setStandaloneWorkView] =
     useState<StandaloneWorkView>(null);
-  const [docsSegment, setDocsSegment] = useState<DocsSegmentV5>("wiki");
   const [workEntryDomain, setWorkEntryDomain] = useState<"work" | "tasks" | "board">("work");
   const [isAllProjectsScope, setIsAllProjectsScope] = useState<boolean>(() =>
     readAllProjectsScope(),
@@ -479,20 +467,20 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const setWorkspaceMode = useCallback(
     (mode: WorkspaceMode) => {
-      if (!studio) return;
+      if (!nav) return;
       if (mode === "comm") {
         if (currentProjectId && deriveWorkspaceMode(projectViewMode) === "board") {
           writeBoardLastSubview(currentProjectId, projectViewMode);
         }
-        studio.setProjectViewMode?.("comm");
+        nav.setProjectViewMode?.("comm");
         return;
       }
       const restored = currentProjectId
         ? readBoardLastSubview(currentProjectId)
-        : "overview";
-      studio.setProjectViewMode?.(restored);
+        : "board";
+      nav.setProjectViewMode?.(restored);
     },
-    [currentProjectId, projectViewMode, studio],
+    [currentProjectId, nav, projectViewMode],
   );
 
   const refreshOverview = useCallback(
@@ -563,9 +551,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     }
   }, [currentProjectId]);
 
-  const pendingWorkRouteTarget = studio?.pendingWorkRouteTarget ?? null;
-  const clearPendingWorkRouteTarget = studio?.clearPendingWorkRouteTarget;
-  const studioSetSelectedCreativePlanId = studio?.setSelectedCreativePlanId;
+  const pendingWorkRouteTarget = nav?.pendingWorkRouteTarget ?? null;
+  const clearPendingWorkRouteTarget = nav?.clearPendingWorkRouteTarget;
+  const studioSetSelectedCreativePlanId = nav?.setSelectedCreativePlanId;
   const lastAppliedWorkRouteNonceRef = useRef<number>(0);
   useEffect(() => {
     if (!pendingWorkRouteTarget) return;
@@ -668,10 +656,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setStandaloneWorkView(null);
       setSelectedStandaloneReportId(taskId);
       setWorkCol2SelectedItemId(projectId, null);
-      studio?.setSelectedTaskReportId?.(taskId);
-      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+      nav?.setSelectedTaskReportId?.(taskId);
+      nav?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
     },
-    [studio],
+    [nav],
   );
 
   const openWorkRollup = useCallback(
@@ -686,10 +674,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("rollup");
       setWorkCol2SelectedItemId(projectId, null);
-      studio?.setSelectedTaskReportId?.(null);
-      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+      nav?.setSelectedTaskReportId?.(null);
+      nav?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
     },
-    [studio],
+    [nav],
   );
 
   const openStandaloneCreativePlan = useCallback(
@@ -704,10 +692,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setSelectedStandaloneReportId(null);
       setStandaloneWorkView("creative_plan");
       setWorkCol2SelectedItemId(projectId, null);
-      studio?.setSelectedCreativePlanId?.(planId);
-      studio?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
+      nav?.setSelectedCreativePlanId?.(planId);
+      nav?.openProjectView?.(projectId, "board", { navigationMode: "drill" });
     },
-    [studio],
+    [nav],
   );
 
   const restoreCol2IfAutoCollapsed = useCallback(() => {
@@ -716,7 +704,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const enterProjectTasks = useCallback(
     (projectId: string, options?: EnterProjectTasksOptions) => {
-      if (!studio) return;
+      if (!nav) return;
       setWorkEntryDomain("tasks");
       restoreCol2IfAutoCollapsed();
       if (options?.itemId !== undefined) {
@@ -761,7 +749,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           setSelectedWorkItemId(null);
           setStandaloneWorkView(null);
           setWorkCol2SelectedItemId(projectId, null);
-          studio.setSelectedTaskReportId?.(options.standaloneReportId);
+          nav.setSelectedTaskReportId?.(options.standaloneReportId);
         }
       }
       if (options?.standaloneWorkView !== undefined) {
@@ -776,22 +764,22 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           setWorkCol2SelectedItemId(projectId, null);
         }
       }
-      if (studio.openProjectView) {
-        studio.openProjectView(projectId, "board", {
+      if (nav.openProjectView) {
+        nav.openProjectView(projectId, "board", {
           navigationMode: options?.navigationMode ?? "drill",
         });
       } else {
-        studio.setSelectedProjectId?.(projectId);
-        studio.setProjectViewMode?.("board");
-        studio.setActiveTab?.("chat");
+        nav.setSelectedProjectId?.(projectId);
+        nav.setProjectViewMode?.("board");
+        nav.setActiveTab?.("chat");
       }
     },
-    [restoreCol2IfAutoCollapsed, studio],
+    [nav, restoreCol2IfAutoCollapsed],
   );
 
   const enterProjectBoard = useCallback(
     (projectId: string, options?: EnterProjectBoardOptions) => {
-      if (!studio) return;
+      if (!nav) return;
       if (options?.view) {
         writeBoardView(projectId, options.view);
         setBoardViewByProject((prev) => ({ ...prev, [projectId]: options.view! }));
@@ -838,7 +826,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           setSelectedWorkItemId(null);
           setStandaloneWorkView(null);
           setWorkCol2SelectedItemId(projectId, null);
-          studio.setSelectedTaskReportId?.(options.standaloneReportId);
+          nav.setSelectedTaskReportId?.(options.standaloneReportId);
         }
       }
       if (options?.standaloneWorkView !== undefined) {
@@ -869,7 +857,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         setSelectedStandaloneReportId(null);
         setStandaloneWorkView(null);
         setWorkCol2SelectedItemId(projectId, null);
-        studio.setActiveTab?.("global_board", {
+        nav.setActiveTab?.("global_board", {
           navigationMode: options?.navigationMode ?? "peer",
         });
         return;
@@ -902,17 +890,17 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       const nextViewMode: ProjectViewMode = hasDetailTarget
         ? "board"
         : "overview";
-      if (studio.openProjectView) {
-        studio.openProjectView(projectId, nextViewMode, {
+      if (nav.openProjectView) {
+        nav.openProjectView(projectId, nextViewMode, {
           navigationMode: options?.navigationMode ?? "drill",
         });
       } else {
-        studio.setSelectedProjectId?.(projectId);
-        studio.setProjectViewMode?.(nextViewMode);
-        studio.setActiveTab?.("chat");
+        nav.setSelectedProjectId?.(projectId);
+        nav.setProjectViewMode?.(nextViewMode);
+        nav.setActiveTab?.("chat");
       }
     },
-    [restoreCol2IfAutoCollapsed, studio],
+    [nav, restoreCol2IfAutoCollapsed],
   );
 
   const enterProjectComm = useCallback(
@@ -920,7 +908,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       projectId: string,
       options?: { navigationMode?: "peer" | "drill"; selection?: CommSelection },
     ) => {
-      if (!studio) return;
+      if (!nav) return;
       if (options?.selection) {
         writeCommSelection(projectId, options.selection);
         setCommSelByProject((prev) => ({
@@ -950,22 +938,22 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           });
         }
         setAllProjectsCommSubView("global_chat");
-        studio.setActiveTab?.("global_chat", {
+        nav.setActiveTab?.("global_chat", {
           navigationMode: options?.navigationMode ?? "peer",
         });
         return;
       }
-      if (studio.openProjectView) {
-        studio.openProjectView(projectId, "comm", {
+      if (nav.openProjectView) {
+        nav.openProjectView(projectId, "comm", {
           navigationMode: options?.navigationMode ?? "drill",
         });
       } else {
-        studio.setSelectedProjectId?.(projectId);
-        studio.setProjectViewMode?.("comm");
-        studio.setActiveTab?.("chat");
+        nav.setSelectedProjectId?.(projectId);
+        nav.setProjectViewMode?.("comm");
+        nav.setActiveTab?.("chat");
       }
     },
-    [studio],
+    [nav],
   );
 
   const openGlobalOverview = useCallback(
@@ -973,14 +961,14 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       if (filter) {
         setGlobalFilter(filter);
       }
-      studio?.setActiveTab?.("global_board");
+      nav?.setActiveTab?.("global_board");
     },
-    [setGlobalFilter, studio],
+    [nav, setGlobalFilter],
   );
 
   const switchProjectPreservingView = useCallback(
     (projectId: string) => {
-      if (!studio || !projectId) return;
+      if (!nav || !projectId) return;
       if (projectViewMode === "comm" || projectViewMode === "chat") {
         enterProjectComm(projectId, {
           navigationMode: "peer",
@@ -997,12 +985,12 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         projectViewMode === "board" ||
         projectViewMode === "overview"
       ) {
-        if (typeof studio.switchProjectPreservingView === "function") {
-          studio.switchProjectPreservingView(projectId, {
+        if (typeof nav.switchProjectPreservingView === "function") {
+          nav.switchProjectPreservingView(projectId, {
             navigationMode: "peer",
           });
         } else {
-          studio.openProjectView?.(projectId, projectViewMode, {
+          nav.openProjectView?.(projectId, projectViewMode, {
             navigationMode: "peer",
           });
         }
@@ -1010,7 +998,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       }
       enterProjectBoard(projectId, { navigationMode: "peer" });
     },
-    [enterProjectBoard, enterProjectComm, projectViewMode, studio],
+    [enterProjectBoard, enterProjectComm, nav, projectViewMode],
   );
 
   const needsYouItems = useMemo<NeedsYouItem[]>(() => {
@@ -1093,16 +1081,16 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
             await api.resolveGlobalDispatchDecision(messageId, payload);
           } else {
             await api.resolveDispatchDecision(projectId, messageId, payload);
-            studio?.markDecisionResolved?.(projectId, messageId);
+            data?.markDecisionResolved?.(projectId, messageId);
           }
           await Promise.allSettled([
             refreshOverview(),
-            studio?.refreshRuntimeAndDispatch?.(),
+            data?.refreshRuntimeAndDispatch?.(),
           ]);
         },
         answerWorkItem: async (projectId, itemId, payload) => {
           await api.answerWorkItemDecision(projectId, itemId, payload);
-          studio?.bumpWorkItemsVersion?.(projectId);
+          data?.bumpWorkItemsVersion?.(projectId);
           await Promise.allSettled([refreshOverview(), refreshOrgInbox()]);
         },
         decideEvolution: async (proposalId, action) => {
@@ -1113,7 +1101,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           }
           await Promise.allSettled([
             refreshOverview(),
-            studio?.refreshRuntimeAndDispatch?.(),
+            data?.refreshRuntimeAndDispatch?.(),
           ]);
         },
         actOrgDelivery: async (messageId, action, expectedVersion) => {
@@ -1127,41 +1115,43 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         decideGate: async (gateId, decision) => {
           await api.decideGate(gateId, { decision });
           await Promise.allSettled([
-            studio?.refreshInbox?.(),
-            studio?.refreshRuntimeAndDispatch?.(),
+            data?.refreshInbox?.(),
+            data?.refreshRuntimeAndDispatch?.(),
           ]);
         },
         openBlocker: (projectId, blockerId, taskId) => {
           const resolvedPid = projectId ?? currentProjectId;
           const matchedBlocker = (inbox.blockers ?? []).find((b) => b.id === blockerId);
           const resolvedTaskId = taskId ?? matchedBlocker?.taskId ?? null;
-          if (studio?.openRightDockPane) {
+          if (dock?.openRightDockPane) {
             if (resolvedTaskId) {
-              studio.openRightDockPane({
+              dock.openRightDockPane({
                 kind: "dag_task",
                 payload: {
                   projectId: resolvedPid,
                   taskId: resolvedTaskId,
                 },
-                fromRightDock: studio.rightDockOpen,
+                fromRightDock: dock.rightDockOpen,
               });
             } else {
-              studio.openRightDockPane({
+              dock.openRightDockPane({
                 kind: "project_overview",
                 payload: { projectId: resolvedPid },
-                fromRightDock: studio.rightDockOpen,
+                fromRightDock: dock.rightDockOpen,
               });
             }
           } else if (resolvedTaskId) {
-            studio?.openTaskInspector?.(resolvedTaskId);
+            dock?.openTaskInspector?.(resolvedTaskId);
           }
         },
       },
     });
   }, [
     currentProjectId,
+    data,
     dispatchOverview.pendingDecisions,
     dispatchOverview.pendingEvolutions,
+    dock,
     enterProjectBoard,
     inbox.blockers,
     inbox.gates,
@@ -1170,7 +1160,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     projects,
     refreshOrgInbox,
     refreshOverview,
-    studio,
   ]);
 
   const snoozedIds = useSnoozedInboxIds();
@@ -1316,7 +1305,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     [dispatchOverview.projects, needsYouItems, overview?.projects, projects, suppressedInboxIdSet],
   );
 
-  const activeTab = studio?.activeTab ?? "global_board";
+  const activeTab = nav?.activeTab ?? "global_board";
   const activeDomain = useMemo<ActiveDomainV5>(
     () => deriveActiveDomain(activeTab, projectViewMode, workEntryDomain),
     [activeTab, projectViewMode, workEntryDomain],
@@ -1340,34 +1329,34 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       const pid = currentProjectId || projectsRef.current[0]?.id || "";
       if (subView === "skills") {
         if (pid) {
-          studio?.openProjectView?.(pid, "skills", { navigationMode: "peer" });
+          nav?.openProjectView?.(pid, "skills", { navigationMode: "peer" });
         }
         return;
       }
       if (subView === "project_settings") {
         if (pid) {
-          studio?.openProjectView?.(pid, "team", { navigationMode: "peer" });
+          nav?.openProjectView?.(pid, "team", { navigationMode: "peer" });
         }
         return;
       }
       if (pid) {
         setTeamSectionByProject((prev) => ({ ...prev, [pid]: subView }));
         if (projectViewMode !== "team" || activeTab !== "chat") {
-          studio?.openProjectView?.(pid, "team", { navigationMode: "peer" });
+          nav?.openProjectView?.(pid, "team", { navigationMode: "peer" });
         }
       }
     },
-    [activeTab, currentProjectId, projectViewMode, studio],
+    [activeTab, currentProjectId, nav, projectViewMode],
   );
 
   const setStudioTool = useCallback(
     (tool: StudioToolV5) => {
-      if (!studio) return;
+      if (!nav) return;
       const targetTab: StudioTab =
         tool === "overview" ? "global_board" : tool;
-      studio.setActiveTab?.(targetTab, { navigationMode: "peer" });
+      nav.setActiveTab?.(targetTab, { navigationMode: "peer" });
     },
-    [studio],
+    [nav],
   );
 
   const selectAllProjectsScope = useCallback(() => {
@@ -1378,8 +1367,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     setAllProjectsBoardSubView("overview");
   }, []);
 
-  const studioKnowledgePath = studio?.selectedKnowledgePath ?? null;
-  const studioKnowledgeNonce = studio?.knowledgeNavNonce ?? 0;
+  const studioKnowledgePath = nav?.selectedKnowledgePath ?? null;
+  const studioKnowledgeNonce = nav?.knowledgeNavNonce ?? 0;
   const lastSyncedKnowledgeNonceRef = useRef<number>(studioKnowledgeNonce);
   useEffect(() => {
     if (studioKnowledgeNonce === lastSyncedKnowledgeNonceRef.current) return;
@@ -1387,8 +1376,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     if (
       !isAllProjectsScopeRef.current ||
       !studioKnowledgePath ||
-      studio?.activeTab !== "chat" ||
-      studio?.projectViewMode !== "knowledge"
+      nav?.activeTab !== "chat" ||
+      nav?.projectViewMode !== "knowledge"
     ) {
       return;
     }
@@ -1399,8 +1388,8 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     }
   }, [
     currentProjectId,
-    studio?.activeTab,
-    studio?.projectViewMode,
+    nav?.activeTab,
+    nav?.projectViewMode,
     studioKnowledgeNonce,
     studioKnowledgePath,
   ]);
@@ -1410,9 +1399,9 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       setIsAllProjectsScope(false);
       isAllProjectsScopeRef.current = false;
       writeAllProjectsScope(false);
-      if (!studio || !projectId || projectId === "all") return;
+      if (!nav || !projectId || projectId === "all") return;
       if (activeDomain === "inbox" || activeDomain === "settings") {
-        studio.setSelectedProjectId?.(projectId);
+        nav.setSelectedProjectId?.(projectId);
         return;
       }
       if (activeDomain === "studio") {
@@ -1421,12 +1410,12 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       }
       switchProjectPreservingView(projectId);
     },
-    [activeDomain, enterProjectTasks, studio, switchProjectPreservingView],
+    [activeDomain, enterProjectTasks, nav, switchProjectPreservingView],
   );
 
   const setActiveDomain = useCallback(
     (domain: ActiveDomainV5, options?: { projectId?: string }) => {
-      if (!studio) return;
+      if (!nav) return;
       if (domain !== "board") {
         restoreCol2IfAutoCollapsed();
       }
@@ -1434,26 +1423,26 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         options?.projectId || currentProjectId || projectsRef.current[0]?.id || "";
       switch (domain) {
         case "inbox":
-          studio.setActiveTab?.("triage", { navigationMode: "peer" });
+          nav.setActiveTab?.("triage", { navigationMode: "peer" });
           return;
         case "comm":
           if (targetProjectId) {
             enterProjectComm(targetProjectId, { navigationMode: "peer" });
           } else {
-            studio.setActiveTab?.("global_chat", { navigationMode: "peer" });
+            nav.setActiveTab?.("global_chat", { navigationMode: "peer" });
           }
           return;
         case "work":
           setWorkEntryDomain("work");
           if (targetProjectId) {
-            if (studio.openProjectView) {
-              studio.openProjectView(targetProjectId, "overview", {
+            if (nav.openProjectView) {
+              nav.openProjectView(targetProjectId, "board", {
                 navigationMode: "peer",
               });
             } else {
-              studio.setSelectedProjectId?.(targetProjectId);
-              studio.setProjectViewMode?.("overview");
-              studio.setActiveTab?.("chat");
+              nav.setSelectedProjectId?.(targetProjectId);
+              nav.setProjectViewMode?.("board");
+              nav.setActiveTab?.("chat");
             }
           } else {
             openGlobalOverview("all");
@@ -1478,7 +1467,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           return;
         case "docs":
           if (targetProjectId) {
-            studio.openProjectView?.(targetProjectId, "knowledge", {
+            nav.openProjectView?.(targetProjectId, "knowledge", {
               navigationMode: "peer",
             });
           } else {
@@ -1489,17 +1478,17 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           if (targetProjectId) {
             const nextView: ProjectViewMode =
               teamSubViewState === "skills" ? "skills" : "team";
-            studio.openProjectView?.(targetProjectId, nextView, {
+            nav.openProjectView?.(targetProjectId, nextView, {
               navigationMode: "peer",
             });
           } else {
-            studio.setActiveTab?.("member_templates", { navigationMode: "peer" });
+            nav.setActiveTab?.("member_templates", { navigationMode: "peer" });
           }
           return;
         case "preview":
           // Strict C1: Preview ONLY switches Col 3 center stage, never opens RightDock
           if (targetProjectId) {
-            studio.openProjectView?.(targetProjectId, "preview", {
+            nav.openProjectView?.(targetProjectId, "preview", {
               navigationMode: "peer",
             });
           }
@@ -1508,7 +1497,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
           openGlobalOverview("all");
           return;
         case "settings":
-          studio.openSettings?.(studio.settingsSection || "general");
+          nav.openSettings?.(nav.settingsSection || "general");
           return;
       }
     },
@@ -1517,14 +1506,14 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       enterProjectBoard,
       enterProjectComm,
       enterProjectTasks,
+      nav,
       openGlobalOverview,
       restoreCol2IfAutoCollapsed,
-      studio,
       teamSubViewState,
     ],
   );
 
-  const studioUser = studio?.user;
+  const studioUser = auth?.user;
   const currentUserIdentity = useMemo(
     () => resolveCurrentUserIdentity(studioUser),
     [studioUser],
@@ -1547,8 +1536,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       openWorkRollup,
       openStandaloneCreativePlan,
       clearWorkDetailAndStandalone,
-      docsSegment,
-      setDocsSegment,
       teamSubView,
       setTeamSubView,
       studioTool,
@@ -1608,7 +1595,6 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       openWorkRollup,
       openStandaloneCreativePlan,
       clearWorkDetailAndStandalone,
-      docsSegment,
       teamSubView,
       setTeamSubView,
       studioTool,

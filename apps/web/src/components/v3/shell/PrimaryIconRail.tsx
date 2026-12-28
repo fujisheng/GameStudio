@@ -27,12 +27,24 @@ import {
   COL1_EXPANDED_WIDTH,
   COL1_RAIL_WIDTH,
 } from "../../../lib/spatial-layout-v5";
+import {
+  defaultRailDomainRegistry,
+  navigateToRailDomain,
+  resolveActiveGlobalTeamTool,
+  type ActiveDomainV5,
+  type RailDomainId,
+} from "../../../lib/domains/domain-registry";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
-import { useOptionalStudio } from "../../../lib/store";
+import {
+  useOptionalStudioAuth,
+  useOptionalStudioConnection,
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioThemeLayout,
+} from "../../../lib/stores/contexts";
 import {
   deriveActiveDomain,
   useOptionalWorkspaceV3,
-  type ActiveDomainV5,
 } from "../../../lib/v3/workspace-context";
 import type { ProjectAttentionSummary } from "../../../lib/v3/needs-you";
 import { StudioIcon, type StudioIconName } from "../../icons";
@@ -178,7 +190,12 @@ export function PrimaryIconRail({
   commUnread = false,
   previewLive = false,
 }: PrimaryIconRailProps) {
-  const studio = useOptionalStudio();
+  const auth = useOptionalStudioAuth();
+  const conn = useOptionalStudioConnection();
+  const themeLayout = useOptionalStudioThemeLayout();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const hasStudio = Boolean(auth && conn && themeLayout && nav && data);
   const v3 = useOptionalWorkspaceV3();
   const allProjectsSubView = useAllProjectsSubView();
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -206,10 +223,10 @@ export function PrimaryIconRail({
     return () => window.removeEventListener("mousedown", onPointerDown);
   }, [accountContainerRef, accountMenuOpen, setAccountMenuOpen]);
 
-  const projects = studio?.projects ?? [];
-  const selectedProjectId = studio?.selectedProjectId ?? "all";
-  const activeTab = studio?.activeTab ?? "global_board";
-  const projectViewMode = studio?.projectViewMode ?? "overview";
+  const projects = data?.projects ?? [];
+  const selectedProjectId = nav?.selectedProjectId ?? "all";
+  const activeTab = nav?.activeTab ?? "global_board";
+  const projectViewMode = nav?.projectViewMode ?? "board";
 
   const sidebarProject = useMemo(() => {
     if (selectedProjectId && selectedProjectId !== "all") {
@@ -223,9 +240,9 @@ export function PrimaryIconRail({
   const pulseById = useMemo(
     () =>
       new Map(
-        (studio?.dispatchOverview.projects ?? []).map((p) => [p.projectId, p]),
+        (data?.dispatchOverview.projects ?? []).map((p) => [p.projectId, p]),
       ),
-    [studio?.dispatchOverview.projects],
+    [data?.dispatchOverview.projects],
   );
 
   const runningCountById = useMemo(() => {
@@ -274,10 +291,10 @@ export function PrimaryIconRail({
 
   const totalNeedsYouCount =
     v3?.needsYouCount ??
-    ((studio?.dispatchOverview.pendingDecisions.length ?? 0) +
-      (studio?.dispatchOverview.pendingEvolutionCount ?? 0) +
-      (studio?.inbox.blockers.length ?? 0) +
-      (studio?.inbox.gates.length ?? 0));
+    ((data?.dispatchOverview.pendingDecisions.length ?? 0) +
+      (data?.dispatchOverview.pendingEvolutionCount ?? 0) +
+      (data?.inbox.blockers.length ?? 0) +
+      (data?.inbox.gates.length ?? 0));
 
   const activeDomain: ActiveDomainV5 =
     v3?.activeDomain ?? deriveActiveDomain(activeTab, projectViewMode);
@@ -285,7 +302,7 @@ export function PrimaryIconRail({
   const effectiveRailDomain = resolveRailDomain(activeDomain, activeTab);
   const showOtherProjectPending = !isAllScope && hasOtherProjectPending;
 
-  const col1Mode = studio?.col1Mode ?? "rail";
+  const col1Mode = themeLayout?.col1Mode ?? "rail";
   const isExpanded = col1Mode === "expanded";
   const col1Width = isExpanded ? COL1_EXPANDED_WIDTH : COL1_RAIL_WIDTH;
   const col1WidthRef = useRef(col1Width);
@@ -336,15 +353,15 @@ export function PrimaryIconRail({
   const handleCol1DragMove = useCallback(
     (clientX: number) => {
       const session = col1DragSessionRef.current;
-      if (!session || !studio) return;
+      if (!session || !themeLayout) return;
       const projectedWidth = session.startWidth + (clientX - session.startX);
       const nextExpanded = projectedWidth >= COL1_DRAG_TOGGLE_THRESHOLD;
       if (nextExpanded !== session.lastExpanded) {
         session.lastExpanded = nextExpanded;
-        studio.setCol1Expanded(nextExpanded);
+        themeLayout.setCol1Expanded(nextExpanded);
       }
     },
-    [studio],
+    [themeLayout],
   );
 
   const startCol1Drag = useCallback(
@@ -482,89 +499,26 @@ export function PrimaryIconRail({
 
   const handleSelectDomain = useCallback(
     (domain: ActiveDomainV5) => {
-      if (!studio) return;
-      if (isAllScope) {
-        if (!v3?.isAllProjectsScope) {
-          v3?.selectAllProjectsScope?.();
-        }
-        if (domain === "inbox") {
-          studio.setActiveTab("triage", { navigationMode: "peer" });
-          return;
-        }
-        if (domain === "settings") {
-          studio.openSettings(studio.settingsSection || "general");
-          return;
-        }
-        if (domain === "comm") {
-          studio.setActiveTab("global_chat", { navigationMode: "peer" });
-          return;
-        }
-        if (domain === "tasks") {
-          if (v3?.enterProjectTasks && sidebarProjectId) {
-            v3.enterProjectTasks(sidebarProjectId, { navigationMode: "peer" });
-          } else {
-            v3?.setActiveDomain("tasks", { projectId: sidebarProjectId ?? undefined });
-          }
-          return;
-        }
-        if (domain === "board") {
-          studio.setActiveTab("global_board", { navigationMode: "peer" });
-          studio.setCol2Open?.(true);
-          return;
-        }
-        if (domain === "team") {
-          const teamTab =
-            allProjectsSubView.team === "capabilities" ||
-            allProjectsSubView.team === "workflows" ||
-            allProjectsSubView.team === "nodes" ||
-            allProjectsSubView.team === "users" ||
-            allProjectsSubView.team === "member_templates"
-              ? allProjectsSubView.team
-              : "member_templates";
-          studio.setActiveTab(teamTab, { navigationMode: "peer" });
-          return;
-        }
-        v3?.setActiveDomain(domain, { projectId: sidebarProjectId ?? undefined });
-        return;
-      }
-      if (domain === "tasks" && v3?.enterProjectTasks && sidebarProjectId) {
-        v3.enterProjectTasks(sidebarProjectId, { navigationMode: "peer" });
-        return;
-      }
-      if (domain === "board" && v3?.enterProjectBoard && sidebarProjectId) {
-        v3.enterProjectBoard(sidebarProjectId, {
-          navigationMode: "peer",
-          autoCollapseCol2: true,
-        });
-        return;
-      }
-      if (v3?.setActiveDomain) {
-        v3.setActiveDomain(domain, { projectId: sidebarProjectId ?? undefined });
-        return;
-      }
-      if (domain === "inbox") {
-        studio.setActiveTab("triage", { navigationMode: "peer" });
-      } else if (domain === "comm" && sidebarProjectId) {
-        studio.openProjectView(sidebarProjectId, "comm", { navigationMode: "peer" });
-      } else if ((domain === "work" || domain === "tasks") && sidebarProjectId) {
-        studio.markProjectSubviewSeen?.(sidebarProjectId, "reports");
-        studio.openProjectView(sidebarProjectId, "board", { navigationMode: "peer" });
-      } else if (domain === "board" && sidebarProjectId) {
-        studio.openProjectView(sidebarProjectId, "overview", { navigationMode: "peer" });
-      } else if (domain === "docs" && sidebarProjectId) {
-        studio.openProjectView(sidebarProjectId, "knowledge", { navigationMode: "peer" });
-      } else if (domain === "team" && sidebarProjectId) {
-        studio.openProjectView(sidebarProjectId, "team", { navigationMode: "peer" });
-      } else if (domain === "preview" && sidebarProjectId) {
-        // Strict C1: center preview only, never opens RightDock
-        studio.openProjectView(sidebarProjectId, "preview", { navigationMode: "peer" });
-      } else if (domain === "studio") {
-        studio.setActiveTab("global_board", { navigationMode: "peer" });
-      } else if (domain === "settings") {
-        studio.openSettings(studio.settingsSection || "general");
-      }
+      if (!nav || !data) return;
+      navigateToRailDomain(domain, {
+        isAllScope,
+        needsScopeSync: isAllScope && !v3?.isAllProjectsScope,
+        projectId: sidebarProjectId,
+        allProjectsTeamSubView: allProjectsSubView.team,
+        canManageUsers: auth?.can("user_manage") ?? false,
+        ensureAllProjectsScope: () => v3?.selectAllProjectsScope?.(),
+        setActiveTab: nav.setActiveTab,
+        setActiveDomain: (nextDomain, options) => {
+          v3?.setActiveDomain(nextDomain, options);
+        },
+        openSettings: () => nav.openSettings(nav.settingsSection || "general"),
+        openProjectView: nav.openProjectView,
+        enterProjectTasks: v3?.enterProjectTasks,
+        enterProjectBoard: v3?.enterProjectBoard,
+        enterProjectComm: v3?.enterProjectComm,
+      });
     },
-    [allProjectsSubView.board, allProjectsSubView.comm, allProjectsSubView.team, isAllScope, sidebarProjectId, studio, v3],
+    [allProjectsSubView.team, data, isAllScope, nav, sidebarProjectId, v3],
   );
 
   const handleSelectAllProjectsScope = useCallback(() => {
@@ -577,21 +531,17 @@ export function PrimaryIconRail({
           : allProjectsSubView.board === "studio"
             ? "studio"
             : "global_board";
-      studio?.setActiveTab(boardTab, { navigationMode: "peer" });
-      studio?.setCol2Open?.(true);
+      nav?.setActiveTab(boardTab, { navigationMode: "peer" });
     } else if (effectiveRailDomain === "comm") {
-      studio?.setActiveTab("global_chat", { navigationMode: "peer" });
+      nav?.setActiveTab("global_chat", { navigationMode: "peer" });
     } else if (effectiveRailDomain === "team") {
-      const teamTab =
-        allProjectsSubView.team === "capabilities" ||
-        allProjectsSubView.team === "nodes" ||
-        allProjectsSubView.team === "users" ||
-        allProjectsSubView.team === "member_templates"
-          ? allProjectsSubView.team
-          : "member_templates";
-      studio?.setActiveTab(teamTab, { navigationMode: "peer" });
+      const teamTab = resolveActiveGlobalTeamTool(
+        allProjectsSubView.team,
+        auth?.can("user_manage") ?? false,
+      );
+      nav?.setActiveTab(teamTab, { navigationMode: "peer" });
     }
-  }, [allProjectsSubView.board, allProjectsSubView.comm, allProjectsSubView.team, effectiveRailDomain, studio, v3]);
+  }, [allProjectsSubView.board, allProjectsSubView.team, auth, effectiveRailDomain, nav, v3]);
 
   const handleSelectProject = useCallback(
     (projectId: string) => {
@@ -601,7 +551,7 @@ export function PrimaryIconRail({
         if (effectiveRailDomain === "comm") {
           v3?.enterProjectComm?.(projectId, { navigationMode: "peer" });
         } else if (effectiveRailDomain === "team") {
-          studio?.openProjectView(projectId, "team", { navigationMode: "peer" });
+          nav?.openProjectView(projectId, "team", { navigationMode: "peer" });
         } else {
           v3?.enterProjectBoard?.(projectId, { navigationMode: "peer" });
         }
@@ -612,35 +562,35 @@ export function PrimaryIconRail({
       } else if (v3?.switchProjectPreservingView) {
         v3.switchProjectPreservingView(projectId);
       } else {
-        studio?.openProjectView(projectId, "overview", { navigationMode: "peer" });
+        nav?.openProjectView(projectId, "board", { navigationMode: "peer" });
       }
     },
-    [activeDomain, effectiveRailDomain, studio, v3],
+    [activeDomain, effectiveRailDomain, nav, v3],
   );
 
   const handleOpenProjectSettingsInProject = useCallback(
     (projectId: string) => {
       setSwitcherOpen(false);
       if (v3?.setTeamSubView) {
-        studio?.openProjectView(projectId, "team", { navigationMode: "peer" });
+        nav?.openProjectView(projectId, "team", { navigationMode: "peer" });
         v3.setTeamSubView("project_settings");
       } else {
-        studio?.openProjectView(projectId, "team", { navigationMode: "peer" });
+        nav?.openProjectView(projectId, "team", { navigationMode: "peer" });
       }
     },
-    [studio, v3],
+    [nav, v3],
   );
 
   const workUnread = Boolean(
     sidebarProjectId &&
-      (studio?.isProjectSubviewUnread?.(sidebarProjectId, "overview") ||
-        studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports")),
+      (data?.isProjectSubviewUnread?.(sidebarProjectId, "overview") ||
+        data?.isProjectSubviewUnread?.(sidebarProjectId, "reports")),
   );
   const docsUnread = Boolean(
-    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "knowledge"),
+    sidebarProjectId && data?.isProjectSubviewUnread?.(sidebarProjectId, "knowledge"),
   );
   const teamUnread = Boolean(
-    sidebarProjectId && studio?.isProjectSubviewUnread?.(sidebarProjectId, "skills"),
+    sidebarProjectId && data?.isProjectSubviewUnread?.(sidebarProjectId, "skills"),
   );
 
   useEffect(() => {
@@ -649,103 +599,59 @@ export function PrimaryIconRail({
         activeDomain === "tasks" ||
         activeDomain === "board") &&
       sidebarProjectId &&
-      studio?.isProjectSubviewUnread?.(sidebarProjectId, "reports")
+      data?.isProjectSubviewUnread?.(sidebarProjectId, "reports")
     ) {
-      studio.markProjectSubviewSeen?.(sidebarProjectId, "reports");
+      data.markProjectSubviewSeen?.(sidebarProjectId, "reports");
     }
-  }, [activeDomain, sidebarProjectId, studio]);
+  }, [activeDomain, data, sidebarProjectId]);
 
-  const coreDomains: CoreDomainItemSpec[] = [
-    {
-      domain: "inbox",
-      label: "收件箱",
-      tooltip: "收件箱",
-      shortcutKey: "1",
-      icon: "inbox",
-      testId: "v1-nav-inbox",
-      badgeCount: totalNeedsYouCount,
-    },
-    {
-      domain: "comm",
-      label: "会话",
-      tooltip: "会话",
-      shortcutKey: "2",
-      icon: "message",
-      testId: "rail-nav-comm",
-      dotTone: commUnread || activeProjRunning > 0 ? "brand" : null,
-      dotTestId: "rail-nav-comm-dot",
-      unread: commUnread,
-    },
-    {
-      domain: "tasks",
-      label: "任务",
-      tooltip: "任务",
-      shortcutKey: "3",
-      icon: "clipboard-check",
-      testId: "rail-nav-tasks",
-      dotTone: workUnread ? "brand" : null,
-      dotTestId: "project-view-unread-overview",
-      unread: workUnread,
-    },
-    {
-      domain: "board",
-      label: "看板",
-      tooltip: "看板",
-      shortcutKey: "4",
-      icon: "kanban",
-      testId: "project-view-tab-board",
-    },
-    {
-      domain: "docs",
-      label: "文档",
-      tooltip: "文档",
-      shortcutKey: "5",
-      icon: "book-open",
-      testId: "rail-nav-docs",
-      dotTone: docsUnread ? "brand" : null,
-      dotTestId: "rail-nav-docs-dot",
-      unread: docsUnread,
-    },
-    {
-      domain: "team",
-      label: "团队",
-      tooltip: "团队与治理",
-      shortcutKey: "6",
-      icon: "users",
-      testId: "project-view-tab-team",
-      dotTone: pendingProposalsCount > 0 ? "warning" : teamUnread ? "brand" : null,
-      dotTestId: "rail-nav-team-dot",
-      unread: teamUnread,
-    },
-    {
-      domain: "preview",
-      label: "预览",
-      tooltip: "游戏预览",
-      shortcutKey: "7",
-      icon: "gamepad",
-      testId: "v1-nav-preview",
-      dotTone: previewLive ? "success" : null,
-      dotTestId: "rail-nav-preview-dot",
-    },
-  ];
+  const coreDomains: CoreDomainItemSpec[] = defaultRailDomainRegistry
+    .list()
+    .map((spec) => {
+      const signals: Record<
+        RailDomainId,
+        Pick<CoreDomainItemSpec, "dotTone" | "badgeCount" | "unread">
+      > = {
+        inbox: { badgeCount: totalNeedsYouCount },
+        comm: {
+          dotTone: commUnread || activeProjRunning > 0 ? "brand" : null,
+          unread: commUnread,
+        },
+        tasks: {
+          dotTone: workUnread ? "brand" : null,
+          unread: workUnread,
+        },
+        board: {},
+        docs: {
+          dotTone: docsUnread ? "brand" : null,
+          unread: docsUnread,
+        },
+        team: {
+          dotTone: pendingProposalsCount > 0 ? "warning" : teamUnread ? "brand" : null,
+          unread: teamUnread,
+        },
+        preview: {
+          dotTone: previewLive ? "success" : null,
+        },
+      };
+      return {
+        domain: spec.id,
+        label: spec.label,
+        tooltip: spec.tooltip,
+        shortcutKey: spec.shortcutKey,
+        icon: spec.icon,
+        testId: spec.railTestId,
+        dotTestId: spec.dotTestId,
+        ...signals[spec.id],
+      };
+    });
 
-  if (!studio) return null;
-  const {
-    user,
-    theme,
-    toggleTheme,
-    openSettings,
-    setAccountModalOpen,
-    openCreateProjectModal,
-    refreshAll,
-    refreshRuntimeAndDispatch,
-    loadingData,
-    logout,
-    can,
-    serverRestartState,
-    wsStatus,
-    toggleCol1Mode,
-  } = studio;
+  if (!hasStudio || !auth || !conn || !themeLayout || !nav || !data) return null;
+  const { user, logout, can } = auth;
+  const { wsStatus, serverRestartState } = conn;
+  const { theme, toggleTheme, toggleCol1Mode, setCol1Expanded } = themeLayout;
+  const { openSettings, setAccountModalOpen, openCreateProjectModal } = nav;
+  const { refreshAll, refreshRuntimeAndDispatch, loadingData } = data;
 
   const accountPopover = accountMenuPresence.mounted ? (
     <div
@@ -1407,10 +1313,10 @@ export function PrimaryIconRail({
         onKeyDown={(ev: ReactKeyboardEvent<HTMLDivElement>) => {
           if (ev.key === "ArrowRight") {
             ev.preventDefault();
-            studio.setCol1Expanded(true);
+            setCol1Expanded(true);
           } else if (ev.key === "ArrowLeft") {
             ev.preventDefault();
-            studio.setCol1Expanded(false);
+            setCol1Expanded(false);
           } else if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
             toggleCol1Mode();

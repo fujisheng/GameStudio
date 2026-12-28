@@ -1,4 +1,13 @@
-import { useOptionalStudio, type StudioTab } from "../../../lib/store";
+import {
+  GLOBAL_COLLAB_STUDIO_ENTRIES,
+  getVisibleGlobalTeamTools,
+} from "../../../lib/domains/domain-registry";
+import {
+  useOptionalStudioAuth,
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+} from "../../../lib/stores/contexts";
+import type { StudioTab } from "../../../lib/stores/types";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
 
@@ -20,67 +29,8 @@ interface StudioPageEntry {
   group: "跨项目协作" | "平台与治理";
 }
 
-const STUDIO_PAGE_ENTRIES: ReadonlyArray<StudioPageEntry> = [
-  {
-    id: "global_board",
-    label: "全部项目总览",
-    description: "跨项目脉冲卡片、活跃进度与全局概览",
-    icon: "grid-overview",
-    group: "跨项目协作",
-  },
-  {
-    id: "global_chat",
-    label: "全局调度",
-    description: "跨项目 AI 总调度与全局任务统筹",
-    icon: "message",
-    group: "跨项目协作",
-  },
-  {
-    id: "studio",
-    label: "创意工作室",
-    description: "从灵感到玩法蓝图与试玩制作流程",
-    icon: "sparkles",
-    group: "跨项目协作",
-  },
-  {
-    id: "workflows",
-    label: "工作流编排",
-    description: "多阶段自动化流水线与触发记录",
-    icon: "git-branch",
-    group: "平台与治理",
-  },
-  {
-    id: "capabilities",
-    label: "通用能力库",
-    description: "跨项目共享 Skills、MCP 与内置工具包",
-    icon: "blocks",
-    group: "平台与治理",
-  },
-  {
-    id: "member_templates",
-    label: "角色模板库",
-    description: "可复用的 Bot 与成员人设模板",
-    icon: "bot",
-    group: "平台与治理",
-  },
-  {
-    id: "nodes",
-    label: "节点与治理",
-    description: "执行器节点、资源锁与配额治理",
-    icon: "server",
-    group: "平台与治理",
-  },
-  {
-    id: "users",
-    label: "用户与权限",
-    description: "账号、角色与访问控制管理",
-    icon: "shield-check",
-    group: "平台与治理",
-  },
-];
-
 /**
- * UI v3 / 3+1 移动端工作室级工具入口（完整 9 项，含通用能力库）。
+ * UI v3 / 3+1 移动端工作室级工具入口（由 RailDomainRegistry 单源驱动）。
  */
 export function MobileStudioPagesList({
   onNavigate,
@@ -91,20 +41,40 @@ export function MobileStudioPagesList({
   workflowsCount,
   nodesOnlineCount,
 }: MobileStudioPagesListProps) {
-  const studio = useOptionalStudio();
+  const auth = useOptionalStudioAuth();
+  const data = useOptionalStudioDataCaches();
+  const nav = useOptionalStudioNavigation();
 
   const resolvedNeedsYou = needsYouCount ?? 0;
   const resolvedNodesOnline =
     nodesOnlineCount ??
-    (studio?.runners ? studio.runners.filter((r) => r.status === "online").length : 0);
+    (data?.runners ? data.runners.filter((r) => r.status === "online").length : 0);
   const resolvedCanManageUsers =
-    canManageUsers ?? (typeof studio?.can === "function" ? studio.can("user_manage") : true);
-  const showMemberTemplates = studio?.orgFeatureFlags?.org_member_templates_v1 !== false;
-  const visibleEntries = STUDIO_PAGE_ENTRIES.filter((entry) => {
-    if (entry.id === "users") return resolvedCanManageUsers;
-    if (entry.id === "member_templates") return showMemberTemplates;
-    return true;
-  });
+    canManageUsers ?? (typeof auth?.can === "function" ? auth.can("user_manage") : true);
+  const MOBILE_PLATFORM_ORDER: ReadonlyArray<string> = [
+    "workflows",
+    "capabilities",
+    "member_templates",
+    "nodes",
+    "users",
+  ];
+  const orderedPlatformTools = [...getVisibleGlobalTeamTools(resolvedCanManageUsers)].sort(
+    (a, b) =>
+      MOBILE_PLATFORM_ORDER.indexOf(a.id) - MOBILE_PLATFORM_ORDER.indexOf(b.id),
+  );
+  const visibleEntries: ReadonlyArray<StudioPageEntry> = [
+    ...GLOBAL_COLLAB_STUDIO_ENTRIES.map((entry) => ({
+      ...entry,
+      group: "跨项目协作" as const,
+    })),
+    ...orderedPlatformTools.map((tool) => ({
+      id: tool.id,
+      label: tool.label,
+      description: tool.mobileDesc,
+      icon: tool.mobileIcon,
+      group: "平台与治理" as const,
+    })),
+  ];
 
   const badgeFor = (id: StudioTab): { text: string; tone: "warning" | "neutral" | "success" } | null => {
     if (id === "triage" && resolvedNeedsYou > 0) {
@@ -124,7 +94,7 @@ export function MobileStudioPagesList({
       onNavigate(tab);
       return;
     }
-    studio?.setActiveTab(tab, { navigationMode: "peer" });
+    nav?.setActiveTab(tab, { navigationMode: "peer" });
   };
 
   const groups: ReadonlyArray<"跨项目协作" | "平台与治理"> = ["跨项目协作", "平台与治理"];
