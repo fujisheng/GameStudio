@@ -48,10 +48,16 @@ export interface EffectHandlerOptions {
   concurrency?: number | (() => number);
 }
 
+/** Sentinel `due_at` marking an effect permanently dead-lettered without altering table CHECK constraints. */
+export const EFFECT_DEAD_LETTER_DUE_AT = Number.MAX_SAFE_INTEGER;
+export const DEFAULT_MAX_UNCAUGHT_RETRIES = 10;
+
 export interface EffectsQueueOptions {
   sweepIntervalMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
+  maxUncaughtRetries?: number;
+  onDeadLetter?: (item: EffectRecord, error: unknown) => void;
 }
 
 interface EffectRow {
@@ -88,6 +94,8 @@ export class EffectsQueue {
   private readonly sweepIntervalMs: number;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
+  private readonly maxUncaughtRetries: number;
+  private readonly onDeadLetter?: (item: EffectRecord, error: unknown) => void;
   private nextSeq = 0;
   private paused = false;
   private stopped = false;
@@ -146,7 +154,7 @@ export class EffectsQueue {
   private getStmtSelectNextDue(): Database.Statement {
     if (!this.stmtSelectNextDue) {
       this.stmtSelectNextDue = this.db.prepare(
-        "SELECT MIN(due_at) AS next_due FROM scheduling_effects WHERE due_at > ?",
+        "SELECT MIN(due_at) AS next_due FROM scheduling_effects WHERE due_at > ? AND due_at < ?",
       );
     }
     return this.stmtSelectNextDue;
@@ -177,6 +185,11 @@ export class EffectsQueue {
     this.sweepIntervalMs = options.sweepIntervalMs ?? 2000;
     this.baseBackoffMs = options.baseBackoffMs ?? 1500;
     this.maxBackoffMs = options.maxBackoffMs ?? 60_000;
+    this.maxUncaughtRetries = Math.max(
+      1,
+      Math.floor(options.maxUncaughtRetries ?? DEFAULT_MAX_UNCAUGHT_RETRIES),
+    );
+    this.onDeadLetter = options.onDeadLetter;
 
     const maxSeqRow = this.db
       .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM scheduling_effects")
@@ -254,14 +267,73 @@ export class EffectsQueue {
   pendingCount(kind?: EffectKind): number {
     if (kind) {
       const row = this.db
-        .prepare("SELECT COUNT(*) AS c FROM scheduling_effects WHERE kind = ?")
-        .get(kind) as { c: number };
+        .prepare(
+          "SELECT COUNT(*) AS c FROM scheduling_effects WHERE kind = ? AND due_at < ?",
+        )
+        .get(kind, EFFECT_DEAD_LETTER_DUE_AT) as { c: number };
       return row.c;
     }
     const row = this.db
-      .prepare("SELECT COUNT(*) AS c FROM scheduling_effects")
-      .get() as { c: number };
+      .prepare("SELECT COUNT(*) AS c FROM scheduling_effects WHERE due_at < ?")
+      .get(EFFECT_DEAD_LETTER_DUE_AT) as { c: number };
     return row.c;
+  }
+
+  deadLetterCount(kind?: EffectKind): number {
+    if (kind) {
+      const row = this.db
+        .prepare(
+          "SELECT COUNT(*) AS c FROM scheduling_effects WHERE kind = ? AND due_at >= ?",
+        )
+        .get(kind, EFFECT_DEAD_LETTER_DUE_AT) as { c: number };
+      return row.c;
+    }
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS c FROM scheduling_effects WHERE due_at >= ?")
+      .get(EFFECT_DEAD_LETTER_DUE_AT) as { c: number };
+    return row.c;
+  }
+
+  listDeadLetters(kind?: EffectKind): EffectRecord[] {
+    const rows = (
+      kind
+        ? this.db
+            .prepare(
+              `SELECT kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+               FROM scheduling_effects
+               WHERE kind = ? AND due_at >= ?
+               ORDER BY updated_at DESC`,
+            )
+            .all(kind, EFFECT_DEAD_LETTER_DUE_AT)
+        : this.db
+            .prepare(
+              `SELECT kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+               FROM scheduling_effects
+               WHERE due_at >= ?
+               ORDER BY updated_at DESC`,
+            )
+            .all(EFFECT_DEAD_LETTER_DUE_AT)
+    ) as EffectRow[];
+    return rows.map((row) => {
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+      } catch {
+        payload = {};
+      }
+      return {
+        kind: row.kind,
+        effectKey: row.effect_key,
+        seq: row.seq,
+        generation: row.generation,
+        payload,
+        dueAt: row.due_at,
+        attempts: row.attempts,
+        lastError: row.last_error,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    });
   }
 
   hasReadyQueuedMatching(kind: EffectKind, keyPrefix?: string): boolean {
@@ -357,9 +429,9 @@ export class EffectsQueue {
       .prepare(
         `UPDATE scheduling_effects
          SET due_at = MIN(due_at, ?), updated_at = ?
-         WHERE kind = ? AND effect_key = ?`,
+         WHERE kind = ? AND effect_key = ? AND due_at < ?`,
       )
-      .run(now, now, kind, effectKey);
+      .run(now, now, kind, effectKey, EFFECT_DEAD_LETTER_DUE_AT);
     if (res.changes > 0) {
       this.kick();
       return true;
@@ -378,9 +450,9 @@ export class EffectsQueue {
     if (!this.db.open) return 0;
     const rows = this.db
       .prepare(
-        "SELECT effect_key, payload_json, last_error FROM scheduling_effects WHERE kind = ?",
+        "SELECT effect_key, payload_json, last_error FROM scheduling_effects WHERE kind = ? AND due_at < ?",
       )
-      .all(kind) as Array<{
+      .all(kind, EFFECT_DEAD_LETTER_DUE_AT) as Array<{
       effect_key: string;
       payload_json: string;
       last_error: string | null;
@@ -391,7 +463,7 @@ export class EffectsQueue {
     const stmt = this.db.prepare(
       `UPDATE scheduling_effects
        SET due_at = MIN(due_at, ?), updated_at = ?
-       WHERE kind = ? AND effect_key = ?`,
+       WHERE kind = ? AND effect_key = ? AND due_at < ?`,
     );
     let updated = 0;
     this.db.transaction(() => {
@@ -408,7 +480,7 @@ export class EffectsQueue {
             lastError: row.last_error,
           })
         ) {
-          const r = stmt.run(now, now, kind, row.effect_key);
+          const r = stmt.run(now, now, kind, row.effect_key, EFFECT_DEAD_LETTER_DUE_AT);
           if (r.changes > 0) updated += 1;
         }
       }
@@ -553,9 +625,10 @@ export class EffectsQueue {
       return;
     }
 
-    const futureRow = this.getStmtSelectNextDue().get(checkNow) as
-      | { next_due: number | null }
-      | undefined;
+    const futureRow = this.getStmtSelectNextDue().get(
+      checkNow,
+      EFFECT_DEAD_LETTER_DUE_AT,
+    ) as { next_due: number | null } | undefined;
     if (futureRow?.next_due != null) {
       this.scheduleDeferredWake(futureRow.next_due);
     }
@@ -587,6 +660,54 @@ export class EffectsQueue {
         this.scheduleDeferredWake(nextDue);
       } else {
         const message = err instanceof Error ? err.message : String(err);
+        const nextAttempts = item.attempts + 1;
+        if (nextAttempts >= this.maxUncaughtRetries) {
+          const deadLetterError = `[dead_letter] max uncaught retries (${this.maxUncaughtRetries}) exceeded: ${message}`.slice(
+            0,
+            500,
+          );
+          const nextPayload: Record<string, unknown> = {
+            ...item.payload,
+            __deadLetter: {
+              deadLetteredAt: now,
+              attempts: nextAttempts,
+              maxUncaughtRetries: this.maxUncaughtRetries,
+              lastError: message.slice(0, 500),
+            },
+          };
+          this.db
+            .prepare(
+              `UPDATE scheduling_effects
+               SET attempts = ?, due_at = ?, last_error = ?, payload_json = ?, updated_at = ?
+               WHERE kind = ? AND effect_key = ? AND generation = ?`,
+            )
+            .run(
+              nextAttempts,
+              EFFECT_DEAD_LETTER_DUE_AT,
+              deadLetterError,
+              JSON.stringify(nextPayload),
+              now,
+              item.kind,
+              item.effectKey,
+              item.generation,
+            );
+          try {
+            this.onDeadLetter?.(
+              {
+                ...item,
+                payload: nextPayload,
+                attempts: nextAttempts,
+                dueAt: EFFECT_DEAD_LETTER_DUE_AT,
+                lastError: deadLetterError,
+                updatedAt: now,
+              },
+              err,
+            );
+          } catch {
+            // Never let dead-letter observer break queue worker cleanup
+          }
+          return;
+        }
         const backoff = Math.min(
           this.maxBackoffMs,
           this.baseBackoffMs * Math.pow(2, Math.min(item.attempts, 8)),
@@ -595,10 +716,10 @@ export class EffectsQueue {
         this.db
           .prepare(
             `UPDATE scheduling_effects
-             SET attempts = attempts + 1, due_at = ?, last_error = ?, updated_at = ?
+             SET attempts = ?, due_at = ?, last_error = ?, updated_at = ?
              WHERE kind = ? AND effect_key = ? AND generation = ?`,
           )
-          .run(nextDue, message.slice(0, 500), now, item.kind, item.effectKey, item.generation);
+          .run(nextAttempts, nextDue, message.slice(0, 500), now, item.kind, item.effectKey, item.generation);
         this.scheduleDeferredWake(nextDue);
       }
     } finally {

@@ -444,7 +444,7 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
     });
   });
 
-  it("4. End-to-end reopen from merged injects post-completion follow-up context, logs loadSession hit & fallback, merges Round 2 on top of main, and re-evaluates hooks", async () => {
+  it("4. End-to-end reopen from merged starts fresh session without stale deleted-worktree CWD resume, merges Round 2/3 on top of main, re-evaluates hooks, and keeps loadSession hit/fallback for retained failed worktree", async () => {
     const fakeDriver = new FakeAcpDriver();
     const { server, httpBase, cookie, projectId, repoDir } = await setupProjectServer(fakeDriver);
     const orch = server.schedulingOrchestrator;
@@ -593,7 +593,7 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
     expect(preLogsJson.sendMode).toBe("reopen_session");
     expect(preLogsJson.workers?.[0]?.sendMode).toBe("reopen_session");
 
-    // Round 2: simulate loadSession hit
+    // Round 2: reopen from merged MUST start fresh session (no stale deleted-worktree driverSessionId)
     orch.state.markHooksEvaluated(tid);
     simulateResumed = true;
 
@@ -630,20 +630,10 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
     const p2 = capturedStartSpecs[1]!;
     expect(p2.initialPrompt).toMatch(/已合入|已合并/);
     expect(p2.resumePrompt ?? "").toMatch(/已合入|已合并/);
-    expect(p2.resumeSessionId).toBeTruthy();
+    expect(p2.resumeSessionId).toBeNull();
     expect(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8")).toContain("round-2");
     expect(secondMergeSha).not.toBe(firstMergeSha);
 
-    const logsRound2 = orch.workerStreams.listEntries(tid, { limit: 120 });
-    expect(
-      logsRound2.some(
-        (e) =>
-          e.kind === "system_event" &&
-          e.subject === "session_started" &&
-          e.body.includes("已热恢复原会话") &&
-          e.body.includes("loadSession 命中"),
-      ),
-    ).toBe(true);
     await vi.waitFor(
       () => {
         expect(orch.state.hooksEvaluatedTicketIds.has(tid)).toBe(true);
@@ -651,14 +641,14 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
       { timeout: 3000 },
     );
 
-    // Round 3: simulate loadSession fallback
+    // Round 3: second merged reopen also merges cleanly with fresh session
     simulateResumed = false;
     const round3Res = await fetch(
       `${httpBase}/api/projects/${projectId}/dispatch/workers/${tid}/messages`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ message: "再追加 round-3 并验证 fallback" }),
+        body: JSON.stringify({ message: "再追加 round-3 并验证 fresh session" }),
       },
     );
     expect(round3Res.status).toBe(200);
@@ -672,15 +662,77 @@ describe("Arch W3-2: Lossless Worker Session Resume", () => {
       { timeout: 10_000 },
     );
 
-    const logsRound3 = orch.workerStreams.listEntries(tid, { limit: 200 });
+    const p3 = capturedStartSpecs[2]!;
+    expect(p3.resumeSessionId).toBeNull();
+    expect(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8")).toContain("round-3");
+
+    // Verify loadSession hit & fallback remain intact on a retained failed worktree (CWD still exists)
+    const retainedTid = createSeededTicket(server, projectId, "Retained Failed Resume", {
+      workspaceMode: "isolated_worktree",
+    });
+    const retainedWt = await orch.worktrees.createWorktree({
+      projectRoot: repoDir,
+      ticketId: retainedTid,
+      slug: "retained-failed",
+    });
+    orch.engine.assignWorkspace(retainedTid, {
+      workspaceMode: "isolated_worktree",
+      worktreePath: retainedWt.worktreePath,
+      branchName: retainedWt.branchName,
+      baseGitRef: retainedWt.baseCommitSha,
+      targetBranch: retainedWt.targetBranch,
+    });
+    const retainedAsg1 = orch.engine.getTicket(retainedTid)!.activeAssignmentId!;
+    orch.engine.markAssignmentRunning(retainedTid, retainedAsg1, "sess-retained-1");
+    orch.engine.workerReport(retainedTid, { state: "failed", summary: "fail once" });
+
+    fakeDriver.onWorkerSession = async (spec) => {
+      if (spec.ticketId === retainedTid) {
+        await callMcpTool(spec.mcpHttpUrl!, "worker_report", {
+          state: "failed",
+          summary: "still failing for fallback check",
+        });
+      }
+    };
+    simulateResumed = true;
+    const hitRes = orch.engine.reopenTicketWithHumanInput(retainedTid, "trg-hit", "try hit");
+    await orch.handleLaunchAssignmentEffect({
+      projectId,
+      ticketId: retainedTid,
+      assignmentId: hitRes.activeAssignmentId!,
+      reopenFromStatus: "failed",
+    });
+    const logsHit = orch.workerStreams.listEntries(retainedTid, { limit: 120 });
     expect(
-      logsRound3.some(
+      logsHit.some(
+        (e) =>
+          e.kind === "system_event" &&
+          e.subject === "session_started" &&
+          e.body.includes("已热恢复原会话") &&
+          e.body.includes("loadSession 命中"),
+      ),
+    ).toBe(true);
+
+    simulateResumed = false;
+    const fallbackRes = orch.engine.reopenTicketWithHumanInput(
+      retainedTid,
+      "trg-fallback",
+      "try fallback",
+    );
+    await orch.handleLaunchAssignmentEffect({
+      projectId,
+      ticketId: retainedTid,
+      assignmentId: fallbackRes.activeAssignmentId!,
+      reopenFromStatus: "failed",
+    });
+    const logsFallback = orch.workerStreams.listEntries(retainedTid, { limit: 200 });
+    expect(
+      logsFallback.some(
         (e) =>
           e.kind === "system_event" &&
           e.subject === "session_started" &&
           e.body.includes("loadSession 回退新建会话"),
       ),
     ).toBe(true);
-    expect(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8")).toContain("round-3");
   }, 25_000);
 });

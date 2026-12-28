@@ -200,6 +200,7 @@ import {
   resolveMcpServerName,
   type AgentRuntimeDriver,
   type DiscoveredProviderInfo,
+  type DriverSessionHandle,
   type DriverUpdateEvent,
   type PromptImageInput,
   type RuntimeStatus,
@@ -216,7 +217,7 @@ import {
   supersedePendingGlobalDecisionCards,
   syncGlobalThreadState,
 } from "../global-dispatch-helpers.js";
-import { SchedulingEngine } from "../scheduling-engine.js";
+import { SchedulingEngine, isReadOnlyNonCodingTicket } from "../scheduling-engine.js";
 import {
   SchedulingMcpGateway,
   appendPluginMcpPromptHints,
@@ -267,6 +268,202 @@ import type {
   WorkerLiveLogEntry,
 } from "./types.js";
 
+
+const DEFAULT_STOP_SESSION_TIMEOUT_MS = 5_000;
+const MAX_REVIEW_GRACE_SESSIONS = 16;
+
+export interface ReviewGraceSessionEntry {
+  ticketId: string;
+  projectId: string;
+  sessionId: string;
+  workerToken: string;
+  providerId: string;
+  modelId: string | null;
+  modelEffort: string | null;
+  cwd: string;
+  parkedAt: number;
+  expiresAt: number;
+}
+
+const reviewGraceSessionPools = new WeakMap<
+  OrchestratorHost,
+  Map<string, ReviewGraceSessionEntry>
+>();
+const reviewGraceCloseHookedHosts = new WeakSet<OrchestratorHost>();
+
+function reviewGraceTimerKey(ticketId: string): string {
+  return `review_grace:${ticketId}`;
+}
+
+function getOrCreateReviewGracePool(
+  host: OrchestratorHost,
+): Map<string, ReviewGraceSessionEntry> {
+  let pool = reviewGraceSessionPools.get(host);
+  if (!pool) {
+    pool = new Map();
+    reviewGraceSessionPools.set(host, pool);
+  }
+  if (!reviewGraceCloseHookedHosts.has(host)) {
+    reviewGraceCloseHookedHosts.add(host);
+    const origClose = host.close.bind(host);
+    host.close = async () => {
+      await clearAllReviewGraceSessions(host);
+      await origClose();
+    };
+  }
+  return pool;
+}
+
+function clearReviewGraceTimer(host: OrchestratorHost, ticketId: string): void {
+  const key = reviewGraceTimerKey(ticketId);
+  const timer = host.state.waitingHumanTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    host.state.waitingHumanTimers.delete(key);
+  }
+}
+
+export async function stopSessionWithTimeout(
+  driver: Pick<AgentRuntimeDriver, "stopSession">,
+  sessionId: string,
+  timeoutMs = DEFAULT_STOP_SESSION_TIMEOUT_MS,
+): Promise<{ timedOut: boolean }> {
+  const clampedMs = Math.max(50, Math.round(timeoutMs));
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const stopPromise = Promise.resolve()
+      .then(() => driver.stopSession(sessionId))
+      .catch(() => undefined)
+      .then(() => ({ timedOut: false }));
+    const timeoutPromise = new Promise<{ timedOut: boolean }>((resolve) => {
+      timer = setTimeout(() => resolve({ timedOut: true }), clampedMs);
+      timer.unref?.();
+    });
+    return await Promise.race([stopPromise, timeoutPromise]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+function disposeReviewGraceEntry(
+  host: OrchestratorHost,
+  entry: ReviewGraceSessionEntry,
+  opts: { clearQueuedStopEffect?: boolean } = {},
+): Promise<{ timedOut: boolean }> {
+  clearReviewGraceTimer(host, entry.ticketId);
+  if (host.state.activeSessionTokens.get(entry.sessionId) === entry.workerToken) {
+    host.state.activeSessionTokens.delete(entry.sessionId);
+  }
+  if (host.state.ticketActiveSessionId.get(entry.ticketId) === entry.sessionId) {
+    host.state.ticketActiveSessionId.delete(entry.ticketId);
+  }
+  if (entry.workerToken) {
+    host.mcpGateway.revokeToken(entry.workerToken);
+  }
+  if (opts.clearQueuedStopEffect !== false && host.deps.db.open) {
+    try {
+      host.deps.db
+        .prepare(
+          "DELETE FROM scheduling_effects WHERE kind = 'stop_session' AND effect_key = ?",
+        )
+        .run(entry.ticketId);
+    } catch {
+      // Non-fatal if database is closing
+    }
+  }
+  return stopSessionWithTimeout(host.driver, entry.sessionId);
+}
+
+export function getReviewGraceSession(
+  host: OrchestratorHost,
+  ticketId: string,
+): ReviewGraceSessionEntry | undefined {
+  return reviewGraceSessionPools.get(host)?.get(ticketId);
+}
+
+export function listReviewGraceSessions(
+  host: OrchestratorHost,
+): ReviewGraceSessionEntry[] {
+  const pool = reviewGraceSessionPools.get(host);
+  return pool ? Array.from(pool.values()) : [];
+}
+
+export function parkReviewGraceSession(
+  host: OrchestratorHost,
+  entry: ReviewGraceSessionEntry,
+  graceMs: number,
+): void {
+  const pool = getOrCreateReviewGracePool(host);
+  const existing = pool.get(entry.ticketId);
+  if (existing) {
+    pool.delete(entry.ticketId);
+    if (existing.sessionId !== entry.sessionId) {
+      void disposeReviewGraceEntry(host, existing, { clearQueuedStopEffect: false });
+    } else {
+      clearReviewGraceTimer(host, entry.ticketId);
+    }
+  }
+
+  while (pool.size >= MAX_REVIEW_GRACE_SESSIONS) {
+    const oldestKey = pool.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = pool.get(oldestKey);
+    pool.delete(oldestKey);
+    if (oldest) {
+      void disposeReviewGraceEntry(host, oldest);
+    }
+  }
+
+  pool.set(entry.ticketId, entry);
+  const waitMs = Math.max(1, Math.round(graceMs));
+  const timer = setTimeout(() => {
+    const curPool = reviewGraceSessionPools.get(host);
+    const current = curPool?.get(entry.ticketId);
+    if (!current || current !== entry) {
+      return;
+    }
+    curPool!.delete(entry.ticketId);
+    void disposeReviewGraceEntry(host, current);
+  }, waitMs);
+  timer.unref?.();
+  host.state.waitingHumanTimers.set(reviewGraceTimerKey(entry.ticketId), timer);
+}
+
+export function claimReviewGraceSession(
+  host: OrchestratorHost,
+  ticketId: string,
+): ReviewGraceSessionEntry | undefined {
+  const pool = reviewGraceSessionPools.get(host);
+  const entry = pool?.get(ticketId);
+  if (!entry) return undefined;
+  pool!.delete(ticketId);
+  clearReviewGraceTimer(host, ticketId);
+  return entry;
+}
+
+export async function releaseReviewGraceSession(
+  host: OrchestratorHost,
+  ticketId: string,
+): Promise<boolean> {
+  const entry = claimReviewGraceSession(host, ticketId);
+  if (!entry) return false;
+  await disposeReviewGraceEntry(host, entry);
+  return true;
+}
+
+export async function clearAllReviewGraceSessions(
+  host: OrchestratorHost,
+): Promise<void> {
+  const pool = reviewGraceSessionPools.get(host);
+  if (!pool || pool.size === 0) return;
+  const entries = Array.from(pool.values());
+  pool.clear();
+  await Promise.allSettled(
+    entries.map((entry) => disposeReviewGraceEntry(host, entry)),
+  );
+}
 
 export async function requestWorkerStatus(
   host: OrchestratorHost,
@@ -650,6 +847,7 @@ export async function handleLaunchAssignmentEffect(
   handoffInteractionId?: string | null;
   recovery?: boolean;
   reopenFromStatus?: TicketStatus | null;
+  skipDriverSessionResume?: boolean;
 }): Promise<void> {
   if (host.state.closed) {
     throw new EffectShutdownAbortError("Server shutting down");
@@ -897,6 +1095,7 @@ export async function handleLaunchAssignmentEffect(
     let workerToken = "";
     let sessionId: string | null = null;
     let staleLaunchAborted = false;
+    let createdFreshWorktree = false;
 
     try {
       if (effectiveMode === "isolated_worktree" && projectRoot) {
@@ -911,6 +1110,7 @@ export async function handleLaunchAssignmentEffect(
             baseCommitSha: plan.baseCommitSha,
             snapshotUsed: plan.snapshotUsed,
           });
+          createdFreshWorktree = true;
           workerCwd = wt.worktreePath;
           host.engine.assignWorkspace(ticket.id, {
             workspaceMode: "isolated_worktree",
@@ -1030,15 +1230,22 @@ export async function handleLaunchAssignmentEffect(
         payload.isCrossCliHandoff ||
           (previousAttempt && previousAttempt.providerId !== refreshedTicket.providerId),
       );
-      const priorSessionId = effectiveCrossCliHandoff
-        ? null
-        : assignment.attemptNo > 1 ||
-            refreshedTicket.retainedReason?.startsWith("waiting_network:")
-          ? host.engine.getLastDriverSessionId(
-              refreshedTicket.id,
-              refreshedTicket.providerId,
-            )
-          : null;
+      const skipStaleCwdResume = Boolean(
+        payload.skipDriverSessionResume ||
+          payload.reopenFromStatus === "merged" ||
+          refreshedTicket.retainedReason === "reopened_from_merged" ||
+          (effectiveMode === "isolated_worktree" && createdFreshWorktree),
+      );
+      const priorSessionId =
+        effectiveCrossCliHandoff || skipStaleCwdResume
+          ? null
+          : assignment.attemptNo > 1 ||
+              refreshedTicket.retainedReason?.startsWith("waiting_network:")
+            ? host.engine.getLastDriverSessionId(
+                refreshedTicket.id,
+                refreshedTicket.providerId,
+              )
+            : null;
 
       const settings = host.readSettingsSnapshot();
       const sprintContractSection = refreshedTicket.sprintContract
@@ -1213,13 +1420,44 @@ export async function handleLaunchAssignmentEffect(
         buildOutputLanguageReminder(settings.outputLanguage),
       ].join("\n");
 
-    workerToken = host.mcpGateway.issueToken({
-      role: "worker",
-      projectId: refreshedTicket.projectId,
-      ticketId: refreshedTicket.id,
-      assignmentId: assignment.id,
-      allowedWorkspaceRoot: workerCwd,
-    });
+    const existingGrace = getReviewGraceSession(host, ticket.id);
+    const canReuseGraceSession = Boolean(
+      existingGrace &&
+        !effectiveCrossCliHandoff &&
+        !skipStaleCwdResume &&
+        existingGrace.expiresAt > Date.now() &&
+        existingGrace.providerId === refreshedTicket.providerId &&
+        (existingGrace.modelId ?? null) === (refreshedTicket.modelId ?? null) &&
+        (existingGrace.modelEffort ?? null) === (refreshedTicket.modelEffort ?? null) &&
+        existingGrace.cwd === workerCwd,
+    );
+    if (existingGrace && !canReuseGraceSession) {
+      await releaseReviewGraceSession(host, ticket.id);
+    }
+
+    let claimedGrace: ReviewGraceSessionEntry | null = null;
+    if (canReuseGraceSession) {
+      claimedGrace = claimReviewGraceSession(host, ticket.id) ?? null;
+      if (claimedGrace) {
+        try {
+          host.deps.db
+            .prepare(
+              "DELETE FROM scheduling_effects WHERE kind = 'stop_session' AND effect_key = ?",
+            )
+            .run(ticket.id);
+        } catch {}
+        workerToken = claimedGrace.workerToken;
+      }
+    }
+    if (!workerToken) {
+      workerToken = host.mcpGateway.issueToken({
+        role: "worker",
+        projectId: refreshedTicket.projectId,
+        ticketId: refreshedTicket.id,
+        assignmentId: assignment.id,
+        allowedWorkspaceRoot: workerCwd,
+      });
+    }
     const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(workerToken);
 
     // Fast pre-launch connectivity gate when waking from waiting_network
@@ -1322,21 +1560,113 @@ export async function handleLaunchAssignmentEffect(
       "worker",
       workerPluginServers,
     );
-    const handle = await host.driver.startSession({
-      projectId: refreshedTicket.projectId,
-      role: "worker",
-      providerId: refreshedTicket.providerId,
-      modelId: refreshedTicket.modelId,
-      modelEffort: refreshedTicket.modelEffort ?? null,
-      cwd: workerCwd,
-      ticketId: refreshedTicket.id,
-      assignmentId: assignment.id,
-      initialPrompt: finalWorkerPrompt,
-      ...(workerImages.length > 0 ? { images: workerImages } : {}),
-      resumeSessionId: priorSessionId,
-      resumePrompt: finalResumePrompt,
-      mcpToken: workerToken,
-      mcpHttpUrl,
+    let handle: DriverSessionHandle | null = null;
+    if (claimedGrace) {
+      const markedGrace = host.engine.markAssignmentRunning(
+        ticket.id,
+        assignment.id,
+        claimedGrace.sessionId,
+      );
+      if (!markedGrace) {
+        staleLaunchAborted = true;
+        host.slots.release(ticket.id);
+        if (workerToken) {
+          host.mcpGateway.revokeToken(workerToken);
+          workerToken = "";
+        }
+        await stopSessionWithTimeout(host.driver, claimedGrace.sessionId);
+        return;
+      }
+      sessionId = claimedGrace.sessionId;
+      host.state.activeSessionTokens.set(sessionId, workerToken);
+      host.state.ticketActiveSessionId.set(ticket.id, sessionId);
+      host.state.activityTracker.start(ticket.id);
+      host.engine.markInputsDelivered(ticket.id, pendingIds);
+      host.workerStreams.updateDeliveryStatusByTriggers(
+        refreshedTicket.projectId,
+        ticket.id,
+        pendingInputs.map((i) => i.triggerId),
+        "delivered",
+      );
+      host.workerStreams.recordSystemEvent({
+        projectId: refreshedTicket.projectId,
+        ticketId: ticket.id,
+        assignmentId: assignment.id,
+        subject: "session_started",
+        body: `Worker #${assignment.attemptNo} (${refreshedTicket.providerId}${refreshedTicket.modelId ? ` · ${refreshedTicket.modelId}` : ""}) 已热复用宽限会话 (reviewGraceHit: ${claimedGrace.sessionId})`,
+      });
+      recordExecutionEvent(host.deps.db, {
+        projectId: refreshedTicket.projectId,
+        capsuleMessageId: host.getTicketCapsuleId(ticket.id),
+        jobId: ticket.id,
+        kind: "worker_started",
+        fromNodeId: "coordinator",
+        toNodeId: `worker:${ticket.id}`,
+        actorRole: refreshedTicket.roleLabel,
+        agentId: refreshedTicket.providerId,
+        modelId: refreshedTicket.modelId,
+        effectiveModelLabel: refreshedTicket.modelId || "默认模型",
+        modelTier: refreshedTicket.modelTier ?? "t2",
+        title: `热复用 ${refreshedTicket.roleLabel}：${refreshedTicket.title}`,
+        detailMd: `会话 ${claimedGrace.sessionId} @ ${workerCwd} (reviewGrace=hit)`,
+        status: "running",
+      });
+      host.projectTicketState(ticket.id);
+      try {
+        const graceRes = await host.driver.sendPrompt(
+          claimedGrace.sessionId,
+          finalResumePrompt,
+          {
+            ...(workerImages.length > 0 ? { images: workerImages } : {}),
+          },
+        );
+        handle = {
+          sessionId: claimedGrace.sessionId,
+          providerId: refreshedTicket.providerId,
+          modelId: refreshedTicket.modelId ?? null,
+          text: graceRes.text,
+          stopReason: graceRes.stopReason,
+        };
+      } catch {
+        if (host.state.closed || staleLaunchAborted) {
+          throw new EffectShutdownAbortError("Server shutting down");
+        }
+        host.state.activeSessionTokens.delete(claimedGrace.sessionId);
+        if (host.state.ticketActiveSessionId.get(ticket.id) === claimedGrace.sessionId) {
+          host.state.ticketActiveSessionId.delete(ticket.id);
+        }
+        host.mcpGateway.revokeToken(workerToken);
+        await stopSessionWithTimeout(host.driver, claimedGrace.sessionId);
+        host.engine.markInputsUndelivered(ticket.id, pendingIds);
+        sessionId = null;
+        claimedGrace = null;
+        workerToken = host.mcpGateway.issueToken({
+          role: "worker",
+          projectId: refreshedTicket.projectId,
+          ticketId: refreshedTicket.id,
+          assignmentId: assignment.id,
+          allowedWorkspaceRoot: workerCwd,
+        });
+      }
+    }
+
+    if (!handle) {
+      const freshMcpHttpUrl = host.mcpGateway.getHttpMcpUrl(workerToken);
+      handle = await host.driver.startSession({
+        projectId: refreshedTicket.projectId,
+        role: "worker",
+        providerId: refreshedTicket.providerId,
+        modelId: refreshedTicket.modelId,
+        modelEffort: refreshedTicket.modelEffort ?? null,
+        cwd: workerCwd,
+        ticketId: refreshedTicket.id,
+        assignmentId: assignment.id,
+        initialPrompt: finalWorkerPrompt,
+        ...(workerImages.length > 0 ? { images: workerImages } : {}),
+        resumeSessionId: priorSessionId,
+        resumePrompt: finalResumePrompt,
+        mcpToken: workerToken,
+        mcpHttpUrl: freshMcpHttpUrl,
       sandboxPolicy: {
         ...WORKER_SANDBOX_POLICY,
         allowedWorkspaceRoot: workerCwd,
@@ -1488,6 +1818,7 @@ export async function handleLaunchAssignmentEffect(
         }
       },
     });
+    }
     const postTurnTicket = host.engine.getTicket(ticket.id);
     host.workerStreams.flushActiveTurn(
       refreshedTicket.projectId,
@@ -1634,15 +1965,62 @@ export async function handleLaunchAssignmentEffect(
       }
     }
 
-    if (
+    if (after && (after.status === "ready_to_merge" || after.status === "merging")) {
+      // Elastic 5-state lifecycle: always free concurrency slot immediately upon entering merge/review gate.
+      host.slots.release(ticket.id);
+      host.state.activityTracker.clear(ticket.id);
+      const isReadOnlyTask =
+        enteredConcurrentReadOnly || isReadOnlyNonCodingTicket(after);
+      const runtimePolicy = host.engine.resolveProjectRuntimePolicy(after.projectId);
+      const graceMs = runtimePolicy.workerReviewGraceMs;
+      if (!isReadOnlyTask && graceMs > 0 && effectiveSessionId && !host.state.closed) {
+        if (host.state.ticketActiveSessionId.get(ticket.id) === effectiveSessionId) {
+          host.state.ticketActiveSessionId.delete(ticket.id);
+        }
+        const nowPark = Date.now();
+        parkReviewGraceSession(
+          host,
+          {
+            ticketId: ticket.id,
+            projectId: ticket.projectId,
+            sessionId: effectiveSessionId,
+            workerToken,
+            providerId: refreshedTicket.providerId,
+            modelId: refreshedTicket.modelId,
+            modelEffort: refreshedTicket.modelEffort ?? null,
+            cwd: workerCwd,
+            parkedAt: nowPark,
+            expiresAt: nowPark + graceMs,
+          },
+          graceMs,
+        );
+      } else {
+        await releaseReviewGraceSession(host, ticket.id);
+        if (effectiveSessionId) {
+          host.state.activeSessionTokens.delete(effectiveSessionId);
+          if (host.state.ticketActiveSessionId.get(ticket.id) === effectiveSessionId) {
+            host.state.ticketActiveSessionId.delete(ticket.id);
+          }
+          await stopSessionWithTimeout(host.driver, effectiveSessionId);
+        }
+        if (workerToken) {
+          host.mcpGateway.revokeToken(workerToken);
+          workerToken = "";
+        }
+      }
+    } else if (
       after &&
       after.status !== "running" &&
       after.status !== "waiting_human"
     ) {
       host.state.activityTracker.clear(ticket.id);
+      await releaseReviewGraceSession(host, ticket.id);
       if (effectiveSessionId) {
         host.state.activeSessionTokens.delete(effectiveSessionId);
-        await host.driver.stopSession(effectiveSessionId).catch(() => undefined);
+        if (host.state.ticketActiveSessionId.get(ticket.id) === effectiveSessionId) {
+          host.state.ticketActiveSessionId.delete(ticket.id);
+        }
+        await stopSessionWithTimeout(host.driver, effectiveSessionId);
       }
       if (workerToken) {
         host.mcpGateway.revokeToken(workerToken);
@@ -2252,6 +2630,7 @@ export function isTicketImmuneToFailure(
   }
   if (
     ticket.status === "stopped" ||
+    ticket.status === "failed" ||
     ticket.status === "merged" ||
     ticket.status === "ready_to_merge" ||
     ticket.status === "merging" ||
@@ -2268,7 +2647,13 @@ export function isTicketImmuneToFailure(
       return true;
     }
     const asg = host.engine.getAssignment(assignmentId);
-    if (asg && asg.status === "completed") {
+    if (
+      asg &&
+      (asg.status === "completed" ||
+        asg.status === "interrupted" ||
+        asg.status === "failed" ||
+        asg.status === "stopped")
+    ) {
       return true;
     }
   }
@@ -2289,7 +2674,7 @@ export async function handleWorkerFailure(
   host.clearWaitingHumanTimer(ticketId);
   if (sessionId) {
     host.state.activeSessionTokens.delete(sessionId);
-    await host.driver.stopSession(sessionId).catch(() => undefined);
+    await stopSessionWithTimeout(host.driver, sessionId);
   }
   if (workerToken) {
     host.mcpGateway.revokeToken(workerToken);
@@ -2531,7 +2916,7 @@ export async function hibernateWaitingWorker(
   const { sessionId } = host.engine.hibernateWaitingTicket(ticketId);
   if (sessionId) {
     host.state.activeSessionTokens.delete(sessionId);
-    await host.driver.stopSession(sessionId).catch(() => undefined);
+    await stopSessionWithTimeout(host.driver, sessionId);
   }
   host.slots.release(ticketId);
   host.state.concurrentReadOnlyTickets.delete(ticketId);
@@ -2648,6 +3033,7 @@ export function runWorkerStallWatchdogPass(
       const hard = host.state.activityTracker.checkHardStall(ticketId, now, abortMs);
       if (hard) {
         abortedTicketIds.push(ticketId);
+        const abortReason = `静默挂死超时（静默 ${hard.silentMs}ms，阈值 ${abortMs}ms，阶段 ${hard.phase}），看门狗已强制中止会话`;
         recordExecutionEvent(host.deps.db, {
           projectId: ticket.projectId,
           capsuleMessageId: host.getTicketCapsuleId(ticketId),
@@ -2660,7 +3046,7 @@ export function runWorkerStallWatchdogPass(
           modelId: ticket.modelId,
           effectiveModelLabel: ticket.modelId || "默认模型",
           title: "静默挂死超时，触发会话中止",
-          detailMd: `静默 ${hard.silentMs}ms (阈值 ${abortMs}ms)，阶段 ${hard.phase}`,
+          detailMd: abortReason,
           status: "failed",
         });
         const sid =
@@ -2675,9 +3061,41 @@ export function runWorkerStallWatchdogPass(
             host.mcpGateway.revokeToken(tok);
           }
           host.state.ticketActiveSessionId.delete(ticketId);
-          void host.driver.stopSession(sid).catch(() => undefined);
         }
+        host.clearWaitingHumanTimer(ticketId);
         host.state.activityTracker.clear(ticketId);
+        host.state.recoveryTracker.clear(ticketId);
+        host.state.concurrentReadOnlyTickets.delete(ticketId);
+
+        const abortedTicket = host.engine.abortStalledTicket(
+          ticketId,
+          abortReason,
+          now,
+        );
+        host.slots.release(ticketId);
+        host.releaseSerialSharedLease(ticket.projectId, ticketId);
+
+        if (abortedTicket) {
+          host.recordTerminalFailureArtifacts(
+            ticket.projectId,
+            ticketId,
+            abortedTicket,
+            "failed",
+            abortReason,
+            "watchdog_stall_abort",
+          );
+        }
+        cleanupTicketRuntimeState(host, ticketId, {
+          reason: "fail",
+          projectId: ticket.projectId,
+          sessionId: sid,
+        });
+        host.projectTicketState(ticketId);
+
+        void releaseReviewGraceSession(host, ticketId);
+        if (sid) {
+          void stopSessionWithTimeout(host.driver, sid);
+        }
       }
     }
   }

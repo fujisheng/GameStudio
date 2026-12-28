@@ -243,6 +243,7 @@ import {
   cleanupTicketRuntimeState,
   type OrchestratorHost,
 } from "./state.js";
+import { releaseReviewGraceSession } from "./worker-runner.js";
 import {
   countChangedFilesForTicketMergeAsync,
   describeCoordinatorLiveUpdate,
@@ -286,9 +287,11 @@ export async function approveTicketMerge(
   }
   if (
     ticket.workspaceMode === "serial_shared" &&
-    !ticket.branchName &&
-    !host.mergeQueue.getItem(ticketId)
+    !ticket.branchName
   ) {
+    host.deps.db
+      .prepare("DELETE FROM scheduling_merge_queue WHERE ticket_id = ?")
+      .run(ticketId);
     await host.completeSerialSharedMerge(projectId, ticket);
     const settings = host.readSettingsSnapshot();
     const now = Date.now();
@@ -383,6 +386,7 @@ export async function reconcileExternalMergedTicket(
     forceManualConfirm: options?.forceManualConfirm ?? false,
   });
   if (res.reconciled) {
+    await releaseReviewGraceSession(host, ticketId);
     cleanupTicketRuntimeState(host, ticketId, { reason: "complete", projectId });
     supersedePendingDecisionCards(host.deps.db, projectId, {
       ticketId,
@@ -489,9 +493,12 @@ export async function discardTicketMerge(
   if (
     !projectRoot ||
     (ticket.workspaceMode === "serial_shared" &&
-      !ticket.branchName &&
-      !host.mergeQueue.getItem(ticketId))
+      !ticket.branchName)
   ) {
+    host.deps.db
+      .prepare("DELETE FROM scheduling_merge_queue WHERE ticket_id = ?")
+      .run(ticketId);
+    await releaseReviewGraceSession(host, ticketId);
     host.engine.stopTicket(ticketId, "discarded_by_user");
     cleanupTicketRuntimeState(host, ticketId, { reason: "stop", projectId });
     supersedePendingDecisionCards(host.deps.db, projectId, {
@@ -502,6 +509,7 @@ export async function discardTicketMerge(
     return host.mergeQueue.getItem(ticketId);
   }
   const item = await host.mergeQueue.discardMerge(ticketId, { projectRoot });
+  await releaseReviewGraceSession(host, ticketId);
   cleanupTicketRuntimeState(host, ticketId, { reason: "stop", projectId });
   host.projectTicketState(ticketId);
   host.effects.kick();
@@ -531,6 +539,7 @@ export async function handleMergeTicketEffect(
   const settings = host.readSettingsSnapshot();
 
   if (!projectRoot) {
+    await releaseReviewGraceSession(host, ticketId);
     host.engine.markTicketMergeBlocked(ticketId, "未绑定本地 Git 工作目录");
     host.projectTicketState(ticketId);
     return;
@@ -616,7 +625,109 @@ export async function handleMergeTicketEffect(
             host.projectTicketState(ticketId);
             return;
           }
-          host.engine.markTicketMergeBlocked(ticketId, feedbackMd);
+
+          const nowBlocked = Date.now();
+          const findingFiles = Array.from(
+            new Set(
+              reviewRes.findings
+                .map((f) => f.file?.trim())
+                .filter((f): f is string => Boolean(f)),
+            ),
+          );
+          const mqId = `mq-${crypto.randomUUID().slice(0, 8)}`;
+          host.deps.db.transaction(() => {
+            host.deps.db
+              .prepare(
+                `INSERT INTO scheduling_merge_queue (
+                   id, project_id, ticket_id, status, tier, merge_strategy, require_approval,
+                   conflicting_files_json, last_error, conflict_classification, escalation_reason,
+                   created_at, updated_at
+                 ) VALUES (?, ?, ?, 'needs_human', 'L2', ?, 0, ?, ?, 'gate_failure', 'unresolved_after_escalation', ?, ?)
+                 ON CONFLICT(ticket_id) DO UPDATE SET
+                   status = 'needs_human',
+                   tier = 'L2',
+                   conflicting_files_json = excluded.conflicting_files_json,
+                   last_error = excluded.last_error,
+                   conflict_classification = 'gate_failure',
+                   escalation_reason = 'unresolved_after_escalation',
+                   updated_at = excluded.updated_at`,
+              )
+              .run(
+                mqId,
+                projectId,
+                ticketId,
+                settings.mergeStrategy,
+                JSON.stringify(findingFiles),
+                feedbackMd.slice(0, 2000),
+                nowBlocked,
+                nowBlocked,
+              );
+            host.engine.markTicketMergeBlocked(ticketId, feedbackMd);
+          })();
+
+          const decisionTitle = `盲审二次退回待拍板：${existingTicket.title}`;
+          const question = `工单「${existingTicket.title}」连续 ${priorRejections + 1} 次未通过合入前异构盲审，已升档至 L2 等待你拍板：\n${reviewRes.summary}`;
+          const options = isWorktreeTicket
+            ? [
+                { id: "resolve_with_guidance", label: "按补充指引唤醒继续修复并重新盲审" },
+                { id: "approve_merge", label: "忽略盲审拦截并尝试合入主干" },
+                { id: "reconcile_external_merge", label: "我已在外部合入主干（核销卡片并清理）" },
+                { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
+              ]
+            : [
+                { id: "resolve_with_guidance", label: "按补充指引唤醒继续修复并重新盲审" },
+                { id: "approve_merge", label: "忽略盲审拦截并确认生效" },
+                { id: "discard_merge", label: "废弃该工单变更并停止" },
+              ];
+          if (!host.hasIdenticalPendingMergeCard(projectId, ticketId, question)) {
+            supersedePendingDecisionCards(host.deps.db, projectId, {
+              ticketId,
+              reason: "异构盲审二次退回，已升档至 L2 待拍板",
+            });
+            const mergeDecisionMsgId = host.insertDispatchMessage(projectId, {
+              role: "dispatcher",
+              kind: "decision_card",
+              contentMd: question,
+              status: "pending_decision",
+              payload: {
+                ticketId,
+                workerJobId: ticketId,
+                mergeQueueDecision: true,
+                blindReviewBlocked: true,
+                priorRejections: priorRejections + 1,
+                reviewerProviderId: reviewRes.reviewerProviderId,
+                reviewerModelId: reviewRes.reviewerModelId ?? null,
+                reviewVerdict: reviewRes.verdict,
+                reviewSeverity: reviewRes.severity,
+                reviewSummary: reviewRes.summary,
+                reviewFindings: reviewRes.findings,
+                rejectionReason: feedbackMd,
+                conflictingFiles: findingFiles,
+                worktreePath: existingTicket.worktreePath,
+                title: decisionTitle,
+                question,
+                options,
+              },
+            });
+            if (existingTicket.originScope === "studio_global") {
+              const projName =
+                host.deps.projectService.getProjectById(projectId)?.name ?? projectId;
+              mirrorProjectDecisionCardToGlobal(host.deps.db, {
+                projectId,
+                projectName: projName,
+                projectMessageId: mergeDecisionMsgId,
+                ticketId,
+                title: decisionTitle,
+                question,
+                options,
+                isMergeDecision: true,
+                conflictingFiles: findingFiles,
+                worktreePath: existingTicket.worktreePath,
+              });
+            }
+          }
+          await releaseReviewGraceSession(host, ticketId);
+          cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId });
           host.projectTicketState(ticketId);
           return;
         }
@@ -636,6 +747,10 @@ export async function handleMergeTicketEffect(
   }
 
   if (!isWorktreeTicket) {
+    // Drop any phantom queued row created by worker_request_merge on serial_shared tickets.
+    host.deps.db
+      .prepare("DELETE FROM scheduling_merge_queue WHERE ticket_id = ? AND status = 'queued'")
+      .run(ticketId);
     const gateReport = await runDeterministicPostGateAsync({
       workspaceRoot: projectRoot,
       gateConfigRoot: projectRoot,
@@ -653,6 +768,7 @@ export async function handleMergeTicketEffect(
         .map((c) => `- ${c.name}: ${c.detail}`)
         .join("\n");
       const reason = `确定性门禁拦截（串行共享区）：\n${failedDetail || "检查未通过"}`;
+      await releaseReviewGraceSession(host, ticketId);
       host.engine.markTicketMergeBlocked(ticketId, reason);
       host.emitSerialMergeDecisionCard(
         projectId,
@@ -664,6 +780,7 @@ export async function handleMergeTicketEffect(
     }
     if (lanePolicy.requireMergeApproval) {
       const question = `串行工单「${existingTicket.title}」已通过自动检查，当前信任级别要求你拍板确认合入生效。`;
+      await releaseReviewGraceSession(host, ticketId);
       host.engine.markTicketMergeBlocked(ticketId, question);
       host.emitSerialMergeDecisionCard(
         projectId,
@@ -799,6 +916,7 @@ export async function finalizeMergeOutcome(
     result.status === "needs_human" ||
     result.status === "discarded"
   ) {
+    await releaseReviewGraceSession(host, ticketId);
     cleanupTicketRuntimeState(host, ticketId, {
       reason: result.status === "discarded" ? "stop" : result.status === "merged" ? "complete" : "fail",
       projectId,
@@ -1311,6 +1429,7 @@ export async function completeSerialSharedMerge(
     merged,
     merged.latestReport?.summary ?? "已完成串行合入确认",
   );
+  await releaseReviewGraceSession(host, ticket.id);
   cleanupTicketRuntimeState(host, ticket.id, { reason: "complete", projectId });
   host.projectTicketState(ticket.id);
   host.effects.kick();

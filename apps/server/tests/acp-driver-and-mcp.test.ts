@@ -1328,7 +1328,7 @@ process.stdin.on("data", (chunk) => {
       summary: "任务已完成",
     });
     expect(rDoneAlias.error).toBeUndefined();
-    expect(JSON.parse(rDoneAlias.result!.content[0]!.text).ticketStatus).toBe("merged");
+    expect(JSON.parse(rDoneAlias.result!.content[0]!.text).ticketStatus).toBe("ready_to_merge");
 
     // 3. worker_request_merge with nullable taskReport and array verificationEvidence
     const rMerge = await callTool(isoUrl, "worker_request_merge", {
