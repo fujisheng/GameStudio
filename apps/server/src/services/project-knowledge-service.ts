@@ -20,6 +20,7 @@ import {
 } from "./json-helpers.js";
 import {
   isGamestudioManagedWikiPath,
+  isGamestudioRuntimeRelPath,
   isLedgerRelPath,
   resolvePreferredWikiDocsRootRel,
 } from "./gamestudio-paths.js";
@@ -1827,6 +1828,174 @@ export function updateKnowledgeDocAdmission(
     throw kbError(500, "KNOWLEDGE_WRITE_FAILED", "更新文档准入状态失败");
   }
   return { item: updated, content: nextContent };
+}
+
+const MAX_KNOWLEDGE_PUT_BYTES = 512 * 1024;
+
+const KNOWLEDGE_EDITABLE_EXTS = new Set([
+  ".md",
+  ".json",
+  ".txt",
+  ".yaml",
+  ".yml",
+  ".csv",
+]);
+
+const KNOWLEDGE_DELETABLE_EXTS = new Set([
+  ...KNOWLEDGE_EDITABLE_EXTS,
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".gif",
+  ".svg",
+  ".avif",
+  ".bmp",
+  ".mp4",
+  ".webm",
+  ".mov",
+  ".m4v",
+  ".ogv",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".aac",
+  ".flac",
+  ".opus",
+]);
+
+async function resolveExistingKnowledgeTargetAsync(
+  workspaceRoot: string | null,
+  rawRelPath: string,
+): Promise<{
+  workspaceRoot: string;
+  rootReal: string;
+  fileReal: string;
+  canonicalRel: string;
+}> {
+  if (!workspaceRoot) {
+    throw kbError(400, "WORKSPACE_NOT_FOUND", "当前项目未配置有效的本地 Wiki 目录");
+  }
+  let rootStat: fs.Stats;
+  try {
+    rootStat = await fs.promises.stat(workspaceRoot);
+  } catch {
+    throw kbError(400, "WORKSPACE_NOT_FOUND", "当前项目未配置有效的本地 Wiki 目录");
+  }
+  if (!rootStat.isDirectory()) {
+    throw kbError(400, "WORKSPACE_NOT_FOUND", "当前项目未配置有效的本地 Wiki 目录");
+  }
+
+  const normalized = rawRelPath.replace(/\\/g, "/").trim();
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized)
+  ) {
+    throw kbError(400, "INVALID_KNOWLEDGE_PATH", "非法的文档相对路径");
+  }
+  const segments = normalized.split("/");
+  if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+    throw kbError(400, "INVALID_KNOWLEDGE_PATH", "非法的文档相对路径");
+  }
+
+  const rootReal = await fs.promises.realpath(workspaceRoot);
+  const candidateAbs = path.resolve(rootReal, normalized);
+  if (!isContainedPath(rootReal, candidateAbs)) {
+    throw kbError(403, "FORBIDDEN_KNOWLEDGE_PATH", "目标文档路径越界");
+  }
+
+  let lstat: fs.Stats;
+  try {
+    lstat = await fs.promises.lstat(candidateAbs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      throw kbError(404, "KNOWLEDGE_FILE_NOT_FOUND", "目标 Wiki 文档不存在");
+    }
+    throw err;
+  }
+  if (lstat.isSymbolicLink()) {
+    throw kbError(403, "FORBIDDEN_KNOWLEDGE_PATH", "禁止修改或删除符号链接文件");
+  }
+  if (!lstat.isFile()) {
+    throw kbError(400, "INVALID_KNOWLEDGE_PATH", "目标路径不是普通文件");
+  }
+
+  const fileReal = await fs.promises.realpath(candidateAbs);
+  if (!isContainedPath(rootReal, fileReal)) {
+    throw kbError(403, "FORBIDDEN_KNOWLEDGE_PATH", "目标文档路径越界");
+  }
+
+  const canonicalRel = path.relative(rootReal, fileReal).replace(/\\/g, "/");
+  const lower = canonicalRel.toLowerCase();
+  if (
+    lower === ".git" ||
+    lower.startsWith(".git/") ||
+    lower === "node_modules" ||
+    lower.startsWith("node_modules/") ||
+    isGamestudioRuntimeRelPath(canonicalRel)
+  ) {
+    throw kbError(403, "FORBIDDEN_KNOWLEDGE_PATH", "禁止修改或删除系统/运行态目录文件");
+  }
+
+  return { workspaceRoot, rootReal, fileReal, canonicalRel };
+}
+
+/** 异步就地更新现有知识库文本文档（严格防路径穿越与符号链接越界） */
+export async function updateKnowledgeTextFileAsync(
+  projectId: string,
+  workspaceRoot: string | null,
+  relPath: string,
+  content: string,
+): Promise<{ item: ProjectKnowledgeItem; content: string }> {
+  const target = await resolveExistingKnowledgeTargetAsync(workspaceRoot, relPath);
+  const ext = path.extname(target.canonicalRel).toLowerCase();
+  if (!KNOWLEDGE_EDITABLE_EXTS.has(ext)) {
+    throw kbError(
+      400,
+      "UNSUPPORTED_KNOWLEDGE_FILE",
+      "仅支持就地编辑 Markdown、JSON、TXT、YAML 或 CSV 文本类文档",
+    );
+  }
+  if (Buffer.byteLength(content, "utf8") > MAX_KNOWLEDGE_PUT_BYTES) {
+    throw kbError(413, "KNOWLEDGE_FILE_TOO_LARGE", "文档内容超过 512KB 上限");
+  }
+  await fs.promises.writeFile(target.fileReal, content, "utf8");
+  invalidateKnowledgeFileCache(target.fileReal);
+  return readKnowledgeTextFile(projectId, target.workspaceRoot, target.canonicalRel);
+}
+
+/** 异步删除知识库受支持文档或媒体资源（硬性保护核心三账本并防路径穿越） */
+export async function deleteKnowledgeFileAsync(
+  workspaceRoot: string | null,
+  relPath: string,
+): Promise<{ ok: true; deletedPath: string }> {
+  const target = await resolveExistingKnowledgeTargetAsync(workspaceRoot, relPath);
+  if (
+    isLedgerRelPath(target.canonicalRel) ||
+    /^(?:docs\/_ledger|\.gamestudio\/_?ledger)\/(?:CONSTRAINTS|REPO_MAP|STATE_DIGEST)\.md$/i.test(
+      target.canonicalRel,
+    )
+  ) {
+    throw kbError(
+      403,
+      "PROTECTED_LEDGER_FILE",
+      "核心三账本（硬约束 / 活地图 / 状态摘要）受系统保护，禁止删除",
+    );
+  }
+  const ext = path.extname(target.canonicalRel).toLowerCase();
+  if (!KNOWLEDGE_DELETABLE_EXTS.has(ext)) {
+    throw kbError(
+      400,
+      "UNSUPPORTED_KNOWLEDGE_FILE",
+      "仅允许通过 Wiki 接口删除受支持的文档或媒体资产文件",
+    );
+  }
+  await fs.promises.unlink(target.fileReal);
+  invalidateKnowledgeFileCache(target.fileReal);
+  return { ok: true, deletedPath: target.canonicalRel };
 }
 
 export function buildKnowledgeIndexMarkdown(
