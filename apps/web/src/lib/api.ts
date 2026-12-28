@@ -6106,11 +6106,62 @@ export const api = {
     );
   },
 
-  postOrgThreadMessage(projectId: string, threadId: string, input: PostOrgMessageInput) {
+  listGlobalOrgMembers() {
+    return requestJson<{
+      members: ProjectOrgMember[];
+      effectivePermissions?: Record<string, boolean>;
+    }>("/api/org/global/members");
+  },
+
+  createGlobalOrgMember(input: {
+    templateIdOrSlug?: string;
+    kind?: "human" | "bot";
+    displayName?: string;
+    title?: string;
+    orgRole?: string;
+    userId?: string | null;
+    avatar?: Record<string, unknown>;
+    behaviorProfile?: string;
+    charterMd?: string;
+    neverRules?: string[];
+    readScope?: Record<string, unknown>;
+    turnModelPrefs?: Record<string, unknown>;
+    dispatchPrefs?: Record<string, unknown>;
+    autonomy?: string;
+    budget?: Record<string, unknown>;
+    permissions?: Record<string, boolean>;
+    overrides?: Record<string, unknown>;
+  }) {
+    return requestJson<{ member: ProjectOrgMember }>("/api/org/global/members", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  removeGlobalOrgMember(memberId: string) {
+    return requestJson<{ ok: true }>(
+      `/api/org/global/members/${encodeURIComponent(memberId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  postOrgThreadMessage(
+    projectId: string,
+    threadId: string,
+    input: PostOrgMessageInput & {
+      mode?: ChatInteractionMode;
+      attachmentIds?: string[];
+      quotes?: ChatQuote[];
+      missionId?: string | null;
+    },
+  ) {
     return requestJson<{
       message: OrgMessage;
       deliveries: OrgDelivery[];
       deduplicated: boolean;
+      missionId?: string;
+      fastPath?: boolean;
+      explorePlan?: unknown;
     }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages`,
       { method: "POST", body: JSON.stringify(input) },

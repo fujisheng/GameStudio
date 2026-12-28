@@ -37,7 +37,7 @@ export function sanitizePathEntry(rawEntry) {
   if (/\/Application Support\/orca\/[^/]*sessions\//i.test(trimmed)) {
     return null;
   }
-  if (/^\/Volumes\/.*\/node_modules\/\.bin(?:\/|$)/i.test(trimmed)) {
+  if (/^\/Volumes\/(?:.*\/)?node_modules\/\.bin(?:\/|$)/i.test(trimmed)) {
     return null;
   }
   const normalized = path.posix.normalize(trimmed);

@@ -142,6 +142,19 @@ export function fromGlobalCommInlineTarget(
         scope: { kind: "project", projectId: target.projectId },
         jobId: target.jobId,
       };
+    case "global_member":
+      return {
+        kind: "member",
+        scope: GLOBAL_COMM_SCOPE,
+        memberId: target.memberId,
+        ...(target.threadId ? { threadId: target.threadId } : {}),
+      };
+    case "global_group":
+      return {
+        kind: "group",
+        scope: GLOBAL_COMM_SCOPE,
+        threadId: target.threadId,
+      };
     case "global_chat":
     case "discussions":
     default:
@@ -153,6 +166,19 @@ export function toGlobalCommInlineTarget(
   selection: UnifiedCommSelection,
 ): GlobalCommInlineTarget {
   if (selection.scope.kind === "global") {
+    if (selection.kind === "member") {
+      return {
+        kind: "global_member",
+        memberId: selection.memberId,
+        ...(selection.threadId ? { threadId: selection.threadId } : {}),
+      };
+    }
+    if (selection.kind === "group") {
+      return {
+        kind: "global_group",
+        threadId: selection.threadId,
+      };
+    }
     return { kind: "global_chat" };
   }
   const projectId = selection.scope.projectId;
@@ -182,7 +208,7 @@ export function toGlobalCommInlineTarget(
   }
 }
 
-let globalOrgThreadsEnabled = false;
+let globalOrgThreadsEnabled = true;
 
 export function isGlobalOrgThreadsEnabled(): boolean {
   return globalOrgThreadsEnabled;

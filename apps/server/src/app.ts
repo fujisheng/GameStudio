@@ -66,6 +66,7 @@ import { BoardTimelineService } from "./org/board-timeline-service.js";
 import { MemberProfileService } from "./org/member-profile-service.js";
 import { MemoryFreshnessService } from "./org/memory-freshness-service.js";
 import { OrgMessageBus } from "./org/org-message-bus.js";
+import { getOrgScopedTables, isGlobalOrgScopeId } from "./org/org-scope.js";
 import { DirectorDigestService } from "./org/director-digest-service.js";
 import { OrgGraphService } from "./org/org-graph-service.js";
 import { OrgGuardrailService } from "./org/org-guardrail-service.js";
@@ -879,11 +880,12 @@ export async function buildServer(
       };
       let isPrivate = false;
       let participantIds: string[] = [];
+      const orgTables = getOrgScopedTables(projectId);
       if (db.open) {
         try {
           const threadRow = db
             .prepare(
-              "SELECT kind, is_private, participants_json FROM org_threads WHERE id = ? LIMIT 1",
+              `SELECT kind, is_private, participants_json FROM ${orgTables.orgThreads} WHERE id = ? LIMIT 1`,
             )
             .get(payload.threadId) as
             | { kind: string; is_private: number; participants_json: string }
@@ -915,7 +917,7 @@ export async function buildServer(
         }
         return;
       }
-      hub.broadcastToWeb(projectId, ev);
+      hub.broadcastToWeb(orgTables.isGlobal ? null : projectId, ev);
     };
 
     const enableStartupWarmup = shouldEnableStartupWarmup({
@@ -1172,7 +1174,7 @@ export async function buildServer(
       orgSettingsService,
       {
         onMemberUpdated: (projectId, memberId) => {
-          wsHub.broadcastToWeb(projectId, {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
             type: "org.member.updated",
             projectId,
             memberId,
@@ -1211,7 +1213,7 @@ export async function buildServer(
       memberTemplateService,
       {
         onMemberUpdated: (projectId, memberId) => {
-          wsHub.broadcastToWeb(projectId, {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
             type: "org.member.updated",
             projectId,
             memberId,
@@ -1249,7 +1251,7 @@ export async function buildServer(
       memberProfileService,
       {
         onProjectMessageCreated: (projectId, payload) => {
-          wsHub.broadcastToWeb(projectId, {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
             type: "org.message.created",
             projectId,
             threadId: payload.threadId,
@@ -1620,7 +1622,7 @@ export async function buildServer(
           schedulingOrchestrator.effects.kick();
         },
         onTurnUpdated: (turn) => {
-          wsHub.broadcastToWeb(turn.projectId, {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(turn.projectId) ? null : turn.projectId, {
             type: "bot_turn.updated",
             projectId: turn.projectId,
             memberId: turn.memberId,
@@ -1630,7 +1632,7 @@ export async function buildServer(
           });
         },
         onMemberUpdated: (projectId, memberId) => {
-          wsHub.broadcastToWeb(projectId, {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
             type: "org.member.updated",
             projectId,
             memberId,

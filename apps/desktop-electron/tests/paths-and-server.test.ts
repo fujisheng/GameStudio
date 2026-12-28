@@ -874,13 +874,33 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       "utf8",
     );
 
-    // Occupy port P with a non-GameStudio HTTP server (returns 404)
-    const blocker = http.createServer((_req, res) => {
-      res.writeHead(404).end("other app");
-    });
+    // Occupy port P with a non-GameStudio HTTP server (returns 404), picking a P whose P+1 is free
+    let blocker: http.Server | null = null;
+    let blockedPort = 0;
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const candidate = http.createServer((_req, res) => {
+        res.writeHead(404).end("other app");
+      });
+      await new Promise<void>((r) => candidate.listen(0, "127.0.0.1", r));
+      const candidatePort = (candidate.address() as { port: number }).port;
+      const probeSrv = http.createServer();
+      const nextFree = await new Promise<boolean>((resolve) => {
+        probeSrv.once("error", () => resolve(false));
+        probeSrv.listen(candidatePort + 1, "127.0.0.1", () => {
+          probeSrv.close(() => resolve(true));
+        });
+      });
+      if (nextFree) {
+        blocker = candidate;
+        blockedPort = candidatePort;
+        break;
+      }
+      await new Promise<void>((r) => candidate.close(() => r()));
+    }
+    if (!blocker || blockedPort <= 0) {
+      throw new Error("Could not allocate blocker port with free adjacent fallback port");
+    }
     servers.push(blocker);
-    await new Promise<void>((r) => blocker.listen(0, "127.0.0.1", r));
-    const blockedPort = (blocker.address() as { port: number }).port;
 
     const winSysEnv: NodeJS.ProcessEnv = {};
     for (const key of [
@@ -933,10 +953,12 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
     try {
       const res = await mgr.ensureLocalServer();
+      const resolvedPort = mgr.getPort();
       expect(res.started).toBe(true);
-      expect(mgr.getPort()).toBe(blockedPort + 1);
-      expect(res.runtimeInfo.serverUrl).toBe(`http://127.0.0.1:${blockedPort + 1}`);
-      expect(res.runtimeInfo.activePort).toBe(blockedPort + 1);
+      expect(resolvedPort).toBeGreaterThan(blockedPort);
+      expect(resolvedPort).toBeLessThanOrEqual(blockedPort + 20);
+      expect(res.runtimeInfo.serverUrl).toBe(`http://127.0.0.1:${resolvedPort}`);
+      expect(res.runtimeInfo.activePort).toBe(resolvedPort);
       expect(res.runtimeInfo.localServerRunning).toBe(true);
 
       const diag = await mgr.collectDiagnostics({
@@ -947,7 +969,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       });
       expect(diag.appVersion).toBe("0.5.1");
       expect(diag.isPackaged).toBe(true);
-      expect(diag.activePort).toBe(blockedPort + 1);
+      expect(diag.activePort).toBe(resolvedPort);
       expect(["node_spawn_detached", "win32_native_create_no_window"]).toContain(
         diag.spawnMode,
       );

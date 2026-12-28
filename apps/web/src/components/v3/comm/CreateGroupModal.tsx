@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
+import { STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import {
   createGroup,
   notifyCommThreadsChanged,
@@ -14,21 +15,32 @@ export interface CreateGroupModalProps {
   open: boolean;
   projectId: string;
   members: ReadonlyArray<ProjectOrgMember>;
+  title?: string;
+  description?: string;
   onClose: () => void;
   onCreated?: (thread: OrgThreadV3) => void;
 }
 
 /**
- * UI v3 新建群聊弹窗（对齐 core-comm-create-group-modal.svg）。
+ * UI v3 新建群聊弹窗（固定高度内部滚动，支持项目群聊与全局群聊）。
  * 名称必填 ≤120；至少选 1 名成员；默认勾选「仅 @ 提及触发 Bot 回复」。
  */
 export function CreateGroupModal({
   open,
   projectId,
   members,
+  title: titleProp,
+  description: descriptionProp,
   onClose,
   onCreated,
 }: CreateGroupModalProps) {
+  const isGlobalScope = projectId === STUDIO_GLOBAL_SCOPE_ID;
+  const modalTitle = titleProp ?? (isGlobalScope ? "新建全局群聊" : "新建群聊");
+  const modalDescription =
+    descriptionProp ??
+    (isGlobalScope
+      ? "选择全局成员与跨项目 AI 机器人，共同协作讨论"
+      : "选择项目内的成员与 AI 同事，共同讨论专题或关联任务");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -103,11 +115,13 @@ export function CreateGroupModal({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      title="新建群聊"
-      description="选择项目内的成员与 AI 同事，共同讨论专题或关联任务"
+      title={modalTitle}
+      description={modalDescription}
       size="md"
       testId="create-group-modal"
       dismissOnScrim={!submitting}
+      className="gs-modal-fixed-height gs-modal-fixed-height-md"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
       footer={
         <>
           <Button
@@ -132,7 +146,7 @@ export function CreateGroupModal({
       }
     >
       <form
-        className="space-y-4 text-xs"
+        className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-xs"
         onSubmit={(ev) => {
           ev.preventDefault();
           void handleSubmit();

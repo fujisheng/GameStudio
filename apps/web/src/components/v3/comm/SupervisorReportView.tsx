@@ -1,8 +1,9 @@
 import { useMemo } from "react";
-import type {
-  DirectorDailyDigest,
-  ProjectOrgMember,
-  SupervisorMission,
+import {
+  isBotMemberKind,
+  type DirectorDailyDigest,
+  type ProjectOrgMember,
+  type SupervisorMission,
 } from "@gamestudio/protocol";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import {
@@ -14,12 +15,14 @@ import type { NeedsYouItem } from "../../../lib/v3/needs-you";
 import {
   peekScopedCommSlice,
   toCommScope,
+  useScopedCommData,
   type CommScope,
 } from "../../../lib/v3/use-scoped-comm-data";
 import { MemberAvatar } from "../../MemberAvatar";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import { SupervisorBriefCard } from "./SupervisorBriefCard";
+import { UnifiedSupervisorChatBody } from "./UnifiedSupervisorChatBody";
 
 export interface SupervisorReportViewProps {
   scope?: CommScope;
@@ -59,10 +62,36 @@ export function SupervisorReportView({
     () => scope ?? toCommScope(projectId),
     [projectId, scope],
   );
+  const scopedData = useScopedCommData(resolvedScope, {
+    enabled: !chatSlot && resolvedScope.kind === "project" && Boolean(projectId),
+    includeMembersThreads: true,
+    includeJobs: false,
+  });
+
   const effectiveDirector =
     directorMember !== undefined
       ? directorMember
-      : (peekScopedCommSlice(resolvedScope)?.directorMember ?? null);
+      : (scopedData.directorMember ?? peekScopedCommSlice(resolvedScope)?.directorMember ?? null);
+
+  const directorHomeThread = useMemo(() => {
+    if (!effectiveDirector || !isBotMemberKind(effectiveDirector.kind)) return null;
+    return (
+      scopedData.threads.find(
+        (t) =>
+          t.kind === "home" &&
+          t.ownerMemberId === effectiveDirector.memberId &&
+          t.archivedAt == null,
+      ) ?? null
+    );
+  }, [effectiveDirector, scopedData.threads]);
+
+  const useUnifiedSpine = Boolean(
+    !chatSlot &&
+      resolvedScope.kind === "project" &&
+      effectiveDirector &&
+      isBotMemberKind(effectiveDirector.kind) &&
+      directorHomeThread,
+  );
 
   const bridgedStudio = useMemo<StudioContextValue | null>(() => {
     if (!studio) return null;
@@ -114,6 +143,15 @@ export function SupervisorReportView({
         {briefMessageNode}
       </div>
     </div>
+  ) : useUnifiedSpine && effectiveDirector && directorHomeThread ? (
+    <UnifiedSupervisorChatBody
+      projectId={projectId}
+      directorMember={effectiveDirector}
+      homeThread={directorHomeThread}
+      members={scopedData.enabledMembers}
+      missions={missions}
+      inlineBriefSlot={briefMessageNode}
+    />
   ) : bridgedStudio ? (
     <StudioContext.Provider value={bridgedStudio}>
       <ProjectDispatcherChatView projectId={projectId} inlineBriefSlot={briefMessageNode} />
@@ -126,6 +164,7 @@ export function SupervisorReportView({
     <div
       data-testid="supervisor-report-view"
       data-comm-scope={resolvedScope.kind}
+      data-supervisor-spine={useUnifiedSpine ? "unified" : "legacy"}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       {!compactMobile ? (

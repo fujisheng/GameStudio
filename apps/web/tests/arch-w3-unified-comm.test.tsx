@@ -288,14 +288,14 @@ function makeStudioMock(overrides: Partial<StudioContextValue> = {}): StudioCont
 describe("Arch W3-1 · CommScope & UnifiedCommSelection contracts", () => {
   beforeEach(() => {
     window.localStorage.clear();
-    setGlobalOrgThreadsEnabled(false);
+    setGlobalOrgThreadsEnabled(true);
     resetScopedCommDataCacheForTests();
     studioInvalidationBus.reset();
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
-    setGlobalOrgThreadsEnabled(false);
+    setGlobalOrgThreadsEnabled(true);
     resetScopedCommDataCacheForTests();
     clearAllViewCaches();
     resetAllProjectsInlineStateForTests();
@@ -357,7 +357,7 @@ describe("Arch W3-1 · CommScope & UnifiedCommSelection contracts", () => {
     );
   });
 
-  it("gates global org threads by default and routes via STUDIO_GLOBAL_SCOPE_ID when enabled", async () => {
+  it("enables global org threads by default and routes via STUDIO_GLOBAL_SCOPE_ID", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -370,18 +370,19 @@ describe("Arch W3-1 · CommScope & UnifiedCommSelection contracts", () => {
       ),
     );
 
-    expect(isGlobalOrgThreadsEnabled()).toBe(false);
-    const disabledList = await threadsApi.listThreads(GLOBAL_COMM_SCOPE);
-    expect(disabledList).toEqual([]);
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    setGlobalOrgThreadsEnabled(true);
+    expect(isGlobalOrgThreadsEnabled()).toBe(true);
     const enabledList = await threadsApi.listThreads(GLOBAL_COMM_SCOPE, { kinds: ["channel"] });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(
       `/api/projects/${encodeURIComponent(STUDIO_GLOBAL_SCOPE_ID)}/org/threads?kinds=channel`,
     );
     expect(enabledList.map((t) => t.id)).toEqual(["g-newer", "g-older"]);
+
+    setGlobalOrgThreadsEnabled(false);
+    fetchSpy.mockClear();
+    const disabledList = await threadsApi.listThreads(GLOBAL_COMM_SCOPE);
+    expect(disabledList).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("converts bidirectionally between project/global selections and isolates scoped drafts", () => {

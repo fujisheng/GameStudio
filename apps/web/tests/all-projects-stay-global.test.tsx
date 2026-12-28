@@ -142,6 +142,7 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 function makeMembersFor(projectId: string) {
+  if (projectId === "__studio_global__") return [];
   if (projectId === PROJ_ALPHA.id) {
     return [
       {
@@ -221,6 +222,7 @@ function makeMembersFor(projectId: string) {
 }
 
 function makeThreadsFor(projectId: string) {
+  if (projectId === "__studio_global__") return [];
   if (projectId === PROJ_ALPHA.id) {
     return [
       {
@@ -438,6 +440,13 @@ function installFetch() {
         directorDigests: [],
         pendingMemberProposals: [],
       });
+    }
+
+    if (pathname === "/api/org/global/members") {
+      return jsonResponse({ members: [] });
+    }
+    if (pathname === "/api/org/global/threads") {
+      return jsonResponse({ threads: [] });
     }
 
     const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(.+)$/);

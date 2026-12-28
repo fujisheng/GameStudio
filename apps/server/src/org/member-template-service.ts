@@ -41,6 +41,7 @@ import {
   type OrgTemplateExportBundle,
   type OrgTemplateSlot,
   type ProjectOrgMember,
+  STUDIO_GLOBAL_SCOPE_ID,
   type TemplateFieldDiff,
   type UpdateMemberTemplateInput,
   type UpdateOrgTemplateInput,
@@ -55,6 +56,7 @@ import {
 } from "../services/json-helpers.js";
 import type { MemberIdentityService } from "./member-identity-service.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import { getOrgScopedTables } from "./org-scope.js";
 import {
   ensureBotAvatarPreset,
   sanitizeMemberAvatarForClient,
@@ -1229,9 +1231,10 @@ export class MemberTemplateService {
     if (reportsToMemberId === memberId) {
       throw new ServiceError("汇报线不能指向自己", 409, "ORG_CYCLE");
     }
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
-        "SELECT member_id, org_role, reports_to_member_id FROM project_members WHERE project_id = ? AND enabled = 1",
+        `SELECT member_id, org_role, reports_to_member_id FROM ${t.projectMembers} WHERE project_id = ? AND enabled = 1`,
       )
       .all(projectId) as Array<{
       member_id: string;
@@ -1281,6 +1284,7 @@ export class MemberTemplateService {
   }
 
   listProjectOrgMembers(projectId: string): ProjectOrgMember[] {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT pm.*,
@@ -1291,7 +1295,7 @@ export class MemberTemplateService {
                 m.source_template_id AS m_source_template_id,
                 m.source_template_version AS m_source_template_version,
                 mt.template_version AS t_latest_version
-         FROM project_members pm
+         FROM ${t.projectMembers} pm
          INNER JOIN members m ON m.id = pm.member_id
          LEFT JOIN member_templates mt ON mt.id = COALESCE(pm.source_template_id, m.source_template_id)
          WHERE pm.project_id = ?
@@ -1300,29 +1304,31 @@ export class MemberTemplateService {
       .all(projectId) as ProjectOrgMemberRow[];
 
     const workCounts = new Map<string, number>();
-    const wiRows = this.db
-      .prepare(
-        `SELECT assignee_member_id, owner_member_id
-         FROM work_items
-         WHERE project_id = ? AND archived_at IS NULL AND status NOT IN ('done', 'canceled')`,
-      )
-      .all(projectId) as Array<{ assignee_member_id: string | null; owner_member_id: string }>;
-    for (const r of wiRows) {
-      const target = r.assignee_member_id ?? r.owner_member_id;
-      workCounts.set(target, (workCounts.get(target) ?? 0) + 1);
-    }
-
     const ticketCounts = new Map<string, number>();
-    const tRows = this.db
-      .prepare(
-        `SELECT owner_member_id, COUNT(*) AS cnt
-         FROM scheduling_tickets
-         WHERE project_id = ? AND archived_at IS NULL AND ended_at IS NULL AND owner_member_id IS NOT NULL
-         GROUP BY owner_member_id`,
-      )
-      .all(projectId) as Array<{ owner_member_id: string; cnt: number }>;
-    for (const r of tRows) {
-      ticketCounts.set(r.owner_member_id, r.cnt);
+    if (!t.isGlobal) {
+      const wiRows = this.db
+        .prepare(
+          `SELECT assignee_member_id, owner_member_id
+           FROM work_items
+           WHERE project_id = ? AND archived_at IS NULL AND status NOT IN ('done', 'canceled')`,
+        )
+        .all(projectId) as Array<{ assignee_member_id: string | null; owner_member_id: string }>;
+      for (const r of wiRows) {
+        const target = r.assignee_member_id ?? r.owner_member_id;
+        workCounts.set(target, (workCounts.get(target) ?? 0) + 1);
+      }
+
+      const tRows = this.db
+        .prepare(
+          `SELECT owner_member_id, COUNT(*) AS cnt
+           FROM scheduling_tickets
+           WHERE project_id = ? AND archived_at IS NULL AND ended_at IS NULL AND owner_member_id IS NOT NULL
+           GROUP BY owner_member_id`,
+        )
+        .all(projectId) as Array<{ owner_member_id: string; cnt: number }>;
+      for (const r of tRows) {
+        ticketCounts.set(r.owner_member_id, r.cnt);
+      }
     }
 
     return rows.map((row) => {
@@ -1406,10 +1412,11 @@ export class MemberTemplateService {
           ? DEFAULT_ORG_PERMISSIONS_BY_ROLE.owner
           : DEFAULT_ORG_PERMISSIONS_BY_ROLE.contributor),
     );
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     this.db
       .prepare(
-        `INSERT INTO project_members (
+        `INSERT INTO ${t.projectMembers} (
            id, project_id, member_id, org_role, title, permissions_json,
            notify_prefs_json, template_snapshot_json, overrides_json, enabled, joined_at
          ) VALUES (?, ?, ?, ?, ?, ?, '{}', '{}', '{}', 1, ?)
@@ -1428,6 +1435,19 @@ export class MemberTemplateService {
     return this.listProjectOrgMembers(projectId).find((m) => m.memberId === member.id)!;
   }
 
+  ensureStudioHumanMembersInGlobalScope(): ProjectOrgMember[] {
+    const users = this.db
+      .prepare("SELECT id, role FROM users WHERE is_active = 1 ORDER BY created_at ASC")
+      .all() as Array<{ id: string; role: string }>;
+    for (const u of users) {
+      this.ensureUserAsProjectMember(STUDIO_GLOBAL_SCOPE_ID, u.id, {
+        orgRole: u.role === "admin" ? "owner" : "member",
+        title: u.role === "admin" ? "管理员" : "协作者",
+      });
+    }
+    return this.listProjectOrgMembers(STUDIO_GLOBAL_SCOPE_ID);
+  }
+
   instantiateMemberFromTemplate(
     projectId: string,
     input: InstantiateMemberFromTemplateInput,
@@ -1444,6 +1464,7 @@ export class MemberTemplateService {
     const resolvedKind: "human" | "bot" =
       input.kind ?? (tpl.kind === "human" ? "human" : "bot");
 
+    const t = getOrgScopedTables(projectId);
     const existingMembers = this.listProjectOrgMembers(projectId);
     if (resolvedKind === "bot") {
       if (this.options.validateBotAddition) {
@@ -1480,7 +1501,7 @@ export class MemberTemplateService {
       }
       this.db
         .prepare(
-          `UPDATE project_members
+          `UPDATE ${t.projectMembers}
            SET title = ?, reports_to_member_id = ?, permissions_json = ?,
                source_template_id = ?, source_template_version = ?,
                template_snapshot_json = ?, overrides_json = ?
@@ -1541,7 +1562,7 @@ export class MemberTemplateService {
           );
         this.db
           .prepare(
-            `INSERT INTO project_members (
+            `INSERT INTO ${t.projectMembers} (
                id, project_id, member_id, org_role, title, reports_to_member_id,
                permissions_json, notify_prefs_json, source_template_id, source_template_version,
                template_snapshot_json, overrides_json, enabled, joined_at
@@ -1566,7 +1587,7 @@ export class MemberTemplateService {
     }
 
     const updatedCount = this.listProjectOrgMembers(projectId).filter((m) => m.enabled).length;
-    if (!input.preserveOrgMode && updatedCount > 2) {
+    if (!t.isGlobal && !input.preserveOrgMode && updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
     }
     if (resolvedKind === "bot") {
@@ -1622,6 +1643,7 @@ export class MemberTemplateService {
       preserveOrgMode?: boolean;
     },
   ): { member: ProjectOrgMember; savedTemplate?: MemberTemplate } {
+    const t = getOrgScopedTables(projectId);
     const orgSettings = this.orgSettingsService.getOrgSettings();
     const existing = this.listProjectOrgMembers(projectId);
     if (input.kind === "bot") {
@@ -1656,7 +1678,7 @@ export class MemberTemplateService {
       if (input.reportsToMemberId) {
         this.checkReportingGraphLimits(projectId, memberId, input.reportsToMemberId, orgSettings.maxOrgDepth);
         this.db
-          .prepare("UPDATE project_members SET reports_to_member_id = ? WHERE project_id = ? AND member_id = ?")
+          .prepare(`UPDATE ${t.projectMembers} SET reports_to_member_id = ? WHERE project_id = ? AND member_id = ?`)
           .run(input.reportsToMemberId, projectId, memberId);
       }
     } else {
@@ -1697,7 +1719,7 @@ export class MemberTemplateService {
           );
         this.db
           .prepare(
-            `INSERT INTO project_members (
+            `INSERT INTO ${t.projectMembers} (
                id, project_id, member_id, org_role, title, reports_to_member_id,
                permissions_json, notify_prefs_json, template_snapshot_json, overrides_json, enabled, joined_at
              ) VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '{}', '{}', 1, ?)`,
@@ -1748,7 +1770,7 @@ export class MemberTemplateService {
       });
     }
     const updatedCount = this.listProjectOrgMembers(projectId).filter((m) => m.enabled).length;
-    if (!input.preserveOrgMode && updatedCount > 2) {
+    if (!t.isGlobal && !input.preserveOrgMode && updatedCount > 2) {
       this.orgSettingsService.updateProjectOrgConfig(projectId, { orgMode: "team" });
     }
     const member = this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId)!;
@@ -1757,6 +1779,9 @@ export class MemberTemplateService {
   }
 
   ensureDefaultDirectorForProject(projectId: string): ProjectOrgMember | null {
+    if (getOrgScopedTables(projectId).isGlobal) {
+      return null;
+    }
     const projectExists = this.db
       .prepare("SELECT 1 FROM projects WHERE id = ? LIMIT 1")
       .get(projectId);
@@ -1850,6 +1875,7 @@ export class MemberTemplateService {
       enabled?: boolean;
     },
   ): ProjectOrgMember {
+    const t = getOrgScopedTables(projectId);
     const existing = assertFound(
       this.listProjectOrgMembers(projectId).find((m) => m.memberId === memberId),
       `Project member '${memberId}' not found`,
@@ -1905,7 +1931,7 @@ export class MemberTemplateService {
       }
       this.db
         .prepare(
-          `UPDATE project_members SET
+          `UPDATE ${t.projectMembers} SET
              title = ?, org_role = ?, reports_to_member_id = ?,
              permissions_json = ?, overrides_json = ?, enabled = ?
            WHERE project_id = ? AND member_id = ?`,
@@ -1932,6 +1958,7 @@ export class MemberTemplateService {
     memberId: string,
     options?: { replacementDirectorMemberId?: string | null },
   ): void {
+    const t = getOrgScopedTables(projectId);
     const members = this.listProjectOrgMembers(projectId);
     const existing = assertFound(
       members.find((m) => m.memberId === memberId),
@@ -1982,17 +2009,17 @@ export class MemberTemplateService {
       if (replacementDirectorId) {
         this.db
           .prepare(
-            "UPDATE project_members SET org_role = 'director', reports_to_member_id = NULL WHERE project_id = ? AND member_id = ?",
+            `UPDATE ${t.projectMembers} SET org_role = 'director', reports_to_member_id = NULL WHERE project_id = ? AND member_id = ?`,
           )
           .run(projectId, replacementDirectorId);
       }
       this.db
         .prepare(
-          "UPDATE project_members SET reports_to_member_id = ? WHERE project_id = ? AND reports_to_member_id = ?",
+          `UPDATE ${t.projectMembers} SET reports_to_member_id = ? WHERE project_id = ? AND reports_to_member_id = ?`,
         )
         .run(replacementDirectorId, projectId, existing.memberId);
       this.db
-        .prepare("DELETE FROM project_members WHERE project_id = ? AND member_id = ?")
+        .prepare(`DELETE FROM ${t.projectMembers} WHERE project_id = ? AND member_id = ?`)
         .run(projectId, existing.memberId);
     })();
     this.options.onMemberUpdated?.(projectId, memberId);
@@ -2078,10 +2105,11 @@ export class MemberTemplateService {
         ? tpl.defaultTitle
         : member.title;
 
+    const t = getOrgScopedTables(projectId);
     this.db.transaction(() => {
       this.db
         .prepare(
-          `UPDATE project_members
+          `UPDATE ${t.projectMembers}
            SET source_template_version = ?, template_snapshot_json = ?,
                permissions_json = ?, title = ?
            WHERE project_id = ? AND member_id = ?`,

@@ -28,7 +28,15 @@ import {
   type AppContext,
 } from "../../middleware.js";
 import { ServiceError } from "../../../services/json-helpers.js";
-import { actorFromRequest, isProjectOwnerUser, type OrgRouteGuards } from "./shared.js";
+import {
+  actorFromRequest,
+  assertOrgScopePermission,
+  assertOrgScopeUserPermission,
+  assertOrgScopeVisible,
+  isProjectOwnerUser,
+  type OrgRouteGuards,
+} from "./shared.js";
+import { getOrgScopedTables, isGlobalOrgScopeId } from "../../../org/org-scope.js";
 
 const ExtendedPostOrgMessageBodySchema = PostOrgMessageWithMentionsInputSchema.extend({
   bodyMd: z.string().trim().max(16_000).optional().default(""),
@@ -53,6 +61,7 @@ function isDirectorHomeThread(
   projectId: string,
   threadId: string,
 ) {
+  if (isGlobalOrgScopeId(projectId)) return null;
   const director = ctx.memberProfileService.getProjectDirectorMember(projectId);
   if (!director || !isBotMemberKind(director.kind)) return null;
   const row = ctx.db
@@ -110,8 +119,11 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId } = req.params as { projectId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopeUserPermission(ctx, req.authUser!, "view", projectId);
+      if (isGlobalOrgScopeId(projectId)) {
+        ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      }
       const query = validateInput(
         ListOrgThreadsQuerySchema,
         req.query ?? {},
@@ -136,8 +148,11 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req, reply) => {
       const { projectId } = req.params as { projectId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
+      if (isGlobalOrgScopeId(projectId)) {
+        ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      }
       const body = validateInput(CreateOrgThreadInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const thread = ctx.orgMessageBus.createThread(projectId, body, {
@@ -153,8 +168,11 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req, reply) => {
       const { projectId } = req.params as { projectId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "create_group", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "create_group", projectId);
+      if (isGlobalOrgScopeId(projectId)) {
+        ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      }
       const body = validateInput(OrgCreateGroupInputSchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const created = ctx.orgMessageBus.createDynamicGroupThread(projectId, body, {
@@ -170,8 +188,8 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
       const body = validateInput(
         OrgConcludeGroupInputSchema.omit({ threadId: true }),
         req.body ?? {},
@@ -201,8 +219,8 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
       const body = validateInput(UpdateOrgThreadInputSchema, req.body ?? {});
       const actor = actorFromRequest(ctx, req);
       const thread = ctx.orgMessageBus.updateThread(projectId, threadId, body, {
@@ -218,8 +236,8 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
       const actor = actorFromRequest(ctx, req);
       const thread = ctx.orgMessageBus.archiveThread(projectId, threadId, {
         ...actor,
@@ -234,8 +252,8 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
       const actor = actorFromRequest(ctx, req);
       const thread = ctx.orgMessageBus.restoreThread(projectId, threadId, {
         ...actor,
@@ -250,8 +268,11 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopeUserPermission(ctx, req.authUser!, "view", projectId);
+      if (isGlobalOrgScopeId(projectId)) {
+        ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      }
       const q = (req.query ?? {}) as { messageId?: string; limit?: string };
       const actor = actorFromRequest(ctx, req);
       if (isDirectorHomeThread(ctx, projectId, threadId)) {
@@ -292,8 +313,11 @@ export function registerOrgMessagingRoutes(
     { preHandler: userGuard },
     async (req, reply) => {
       const { projectId, threadId } = req.params as { projectId: string; threadId: string };
-      assertProjectVisible(ctx, req.authUser!, projectId);
-      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "message", projectId);
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopePermission(ctx, req.authUser!, "message", projectId);
+      if (isGlobalOrgScopeId(projectId)) {
+        ctx.memberTemplateService.ensureStudioHumanMembersInGlobalScope();
+      }
       const body = validateInput(ExtendedPostOrgMessageBodySchema, req.body);
       const actor = actorFromRequest(ctx, req);
       const actorCtx = { ...actor, user: req.authUser! };
@@ -311,12 +335,13 @@ export function registerOrgMessagingRoutes(
       }
 
       const director = isDirectorHomeThread(ctx, projectId, threadId);
+      const orgTables = getOrgScopedTables(projectId);
 
       // Check idempotency BEFORE resolving attachments or creating a new SupervisorMission
       if (body.idempotencyKey) {
         const existingRow = ctx.db
           .prepare(
-            `SELECT id FROM org_messages
+            `SELECT id FROM ${orgTables.orgMessages}
              WHERE project_id = ? AND idempotency_key = ?
              LIMIT 1`,
           )

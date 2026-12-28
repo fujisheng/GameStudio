@@ -6,7 +6,7 @@ import {
   type ProjectOrgMember,
   type SupervisorMission,
 } from "@gamestudio/protocol";
-import { api, dispatchAttachmentUrl } from "../../../lib/api";
+import { api, dispatchAttachmentUrl, STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import {
   createMemberSession,
   formatCommTime,
@@ -227,6 +227,10 @@ export function MemberChatView({
   useEffect(() => {
     if (missions !== undefined) {
       setLoadedMissions([...missions]);
+      return;
+    }
+    if (projectId === STUDIO_GLOBAL_SCOPE_ID) {
+      setLoadedMissions([]);
       return;
     }
     if (typeof api.listProjectMissions !== "function") return;

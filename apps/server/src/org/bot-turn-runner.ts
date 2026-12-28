@@ -51,6 +51,7 @@ import type { OrgGraphService } from "./org-graph-service.js";
 import type { OrgGuardrailService } from "./org-guardrail-service.js";
 import type { OrgMessageBus } from "./org-message-bus.js";
 import type { OrgSettingsService } from "./org-settings-service.js";
+import { getOrgScopedTables } from "./org-scope.js";
 import { SupervisorMissionService } from "./supervisor-mission-service.js";
 import type { WorkItemService } from "./work-item-service.js";
 
@@ -672,11 +673,13 @@ export class BotTurnRunner {
   }
 
   private resolveTurnMissionId(input: {
+    projectId?: string;
     explicitMissionId?: string | null;
     threadId?: string | null;
     itemId?: string | null;
     ticketId?: string | null;
   }): string | null {
+    if (input.projectId && getOrgScopedTables(input.projectId).isGlobal) return null;
     if (input.explicitMissionId?.trim()) return input.explicitMissionId.trim();
     if (input.threadId) {
       const tr = this.db
@@ -700,18 +703,20 @@ export class BotTurnRunner {
   }
 
   private getTurnRow(turnId: string): BotTurnRow | undefined {
-    return this.db
-      .prepare(
-        `SELECT bt.*,
-                m.display_name AS member_display_name,
-                bm.display_name AS behalf_display_name
-         FROM bot_turns bt
-         LEFT JOIN members m ON m.id = bt.member_id
-         LEFT JOIN members bm ON bm.id = bt.on_behalf_of_member_id
-         WHERE bt.id = ?
-         LIMIT 1`,
-      )
-      .get(turnId) as BotTurnRow | undefined;
+    const query = (table: string) =>
+      this.db
+        .prepare(
+          `SELECT bt.*,
+                  m.display_name AS member_display_name,
+                  bm.display_name AS behalf_display_name
+           FROM ${table} bt
+           LEFT JOIN members m ON m.id = bt.member_id
+           LEFT JOIN members bm ON bm.id = bt.on_behalf_of_member_id
+           WHERE bt.id = ?
+           LIMIT 1`,
+        )
+        .get(turnId) as BotTurnRow | undefined;
+    return query("bot_turns") ?? query("studio_global_bot_turns");
   }
 
   getTurnDetail(projectId: string, turnId: string): BotTurn | null {
@@ -721,12 +726,13 @@ export class BotTurnRunner {
   }
 
   listProjectTurns(projectId: string, limit = 50): BotTurn[] {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT bt.*,
                 m.display_name AS member_display_name,
                 bm.display_name AS behalf_display_name
-         FROM bot_turns bt
+         FROM ${t.botTurns} bt
          LEFT JOIN members m ON m.id = bt.member_id
          LEFT JOIN members bm ON bm.id = bt.on_behalf_of_member_id
          WHERE bt.project_id = ?
@@ -738,12 +744,13 @@ export class BotTurnRunner {
   }
 
   listMemberTurns(projectId: string, memberId: string, limit = 50): BotTurn[] {
+    const t = getOrgScopedTables(projectId);
     const rows = this.db
       .prepare(
         `SELECT bt.*,
                 m.display_name AS member_display_name,
                 bm.display_name AS behalf_display_name
-         FROM bot_turns bt
+         FROM ${t.botTurns} bt
          LEFT JOIN members m ON m.id = bt.member_id
          LEFT JOIN members bm ON bm.id = bt.on_behalf_of_member_id
          WHERE bt.project_id = ? AND bt.member_id = ?
@@ -758,11 +765,12 @@ export class BotTurnRunner {
     projectId: string,
     memberId: string,
   ): BotProjectRuntimeState {
+    const t = getOrgScopedTables(projectId);
     const scoped = this.db
       .prepare(
         `SELECT project_id, member_id, is_paused, paused_reason,
                 consecutive_empty_turns, last_turn_at, updated_at
-         FROM member_project_runtime_state
+         FROM ${t.memberRuntimeState}
          WHERE project_id = ? AND member_id = ?
          LIMIT 1`,
       )
@@ -839,6 +847,7 @@ export class BotTurnRunner {
     paused: boolean,
     reason?: string | null,
   ): BotProjectRuntimeState {
+    const t = getOrgScopedTables(projectId);
     const now = Date.now();
     const effectiveReason = paused ? reason?.trim() || "manual_pause" : null;
 
@@ -903,14 +912,14 @@ export class BotTurnRunner {
 
       this.db
         .prepare(
-          `INSERT INTO member_project_runtime_state (
+          `INSERT INTO ${t.memberRuntimeState} (
              project_id, member_id, is_paused, paused_reason,
              consecutive_empty_turns, last_turn_at, updated_at
            ) VALUES (?, ?, ?, ?, 0, NULL, ?)
            ON CONFLICT(project_id, member_id) DO UPDATE SET
              is_paused = excluded.is_paused,
              paused_reason = excluded.paused_reason,
-             consecutive_empty_turns = CASE WHEN excluded.is_paused = 0 THEN 0 ELSE member_project_runtime_state.consecutive_empty_turns END,
+             consecutive_empty_turns = CASE WHEN excluded.is_paused = 0 THEN 0 ELSE ${t.memberRuntimeState}.consecutive_empty_turns END,
              updated_at = excluded.updated_at`,
         )
         .run(projectId, memberId, paused ? 1 : 0, effectiveReason, now);
@@ -926,12 +935,13 @@ export class BotTurnRunner {
     outcome: BotTurnOutcome,
     now = Date.now(),
   ): { autoPaused: boolean; streak: number } {
+    const t = getOrgScopedTables(projectId);
     const cfg = this.orgGuardrailService.getEffectiveConfig(projectId);
 
     if (outcome === "acted" || outcome === "no_reply") {
       this.db
         .prepare(
-          `INSERT INTO member_project_runtime_state (
+          `INSERT INTO ${t.memberRuntimeState} (
              project_id, member_id, is_paused, paused_reason,
              consecutive_empty_turns, last_turn_at, updated_at
            ) VALUES (?, ?, 0, NULL, 0, ?, ?)
@@ -947,12 +957,12 @@ export class BotTurnRunner {
     if (outcome === "empty_turn") {
       this.db
         .prepare(
-          `INSERT INTO member_project_runtime_state (
+          `INSERT INTO ${t.memberRuntimeState} (
              project_id, member_id, is_paused, paused_reason,
              consecutive_empty_turns, last_turn_at, updated_at
            ) VALUES (?, ?, 0, NULL, 1, ?, ?)
            ON CONFLICT(project_id, member_id) DO UPDATE SET
-             consecutive_empty_turns = member_project_runtime_state.consecutive_empty_turns + 1,
+             consecutive_empty_turns = ${t.memberRuntimeState}.consecutive_empty_turns + 1,
              last_turn_at = excluded.last_turn_at,
              updated_at = excluded.updated_at`,
         )
@@ -961,7 +971,7 @@ export class BotTurnRunner {
       const row = this.db
         .prepare(
           `SELECT consecutive_empty_turns
-           FROM member_project_runtime_state
+           FROM ${t.memberRuntimeState}
            WHERE project_id = ? AND member_id = ?
            LIMIT 1`,
         )
@@ -971,7 +981,7 @@ export class BotTurnRunner {
       if (streak >= cfg.maxConsecutiveEmptyTurns) {
         this.db
           .prepare(
-            `UPDATE member_project_runtime_state
+            `UPDATE ${t.memberRuntimeState}
              SET is_paused = 1,
                  paused_reason = 'consecutive_empty_turns',
                  updated_at = ?
@@ -993,7 +1003,7 @@ export class BotTurnRunner {
 
     this.db
       .prepare(
-        `INSERT INTO member_project_runtime_state (
+        `INSERT INTO ${t.memberRuntimeState} (
            project_id, member_id, is_paused, paused_reason,
            consecutive_empty_turns, last_turn_at, updated_at
          ) VALUES (?, ?, 0, NULL, 0, ?, ?)
@@ -1017,57 +1027,64 @@ export class BotTurnRunner {
     const recoveredTurnIds: string[] = [];
     const requeuedTurnIds: string[] = [];
 
-    this.db.transaction(() => {
-      const runningRows = this.db
-        .prepare(
-          `SELECT id, trigger_delivery_id
-           FROM bot_turns
-           WHERE status = 'running'`,
-        )
-        .all() as Array<{ id: string; trigger_delivery_id: string | null }>;
+    const scopes = [
+      { turns: "bot_turns", deliveries: "org_deliveries" },
+      { turns: "studio_global_bot_turns", deliveries: "studio_global_org_deliveries" },
+    ] as const;
 
-      if (runningRows.length > 0) {
-        const failTurnStmt = this.db.prepare(
-          `UPDATE bot_turns
-           SET status = 'failed',
-               outcome = 'failed',
-               error_message = 'Interrupted by server restart',
-               duration_ms = CASE WHEN started_at IS NOT NULL THEN MAX(0, ? - started_at) ELSE 0 END,
-               ended_at = ?,
-               updated_at = ?
-           WHERE id = ? AND status = 'running'`,
-        );
-        const holdDeliveryStmt = this.db.prepare(
-          `UPDATE org_deliveries
-           SET status = 'held', held_reason = 'interrupted_by_restart', wake_requested = 0, updated_at = ?
-           WHERE id = ? AND status = 'unread'`,
-        );
-        for (const row of runningRows) {
-          const res = failTurnStmt.run(nowMs, nowMs, nowMs, row.id);
-          if (res.changes > 0) {
-            recoveredTurnIds.push(row.id);
-            if (row.trigger_delivery_id) {
-              holdDeliveryStmt.run(nowMs, row.trigger_delivery_id);
+    this.db.transaction(() => {
+      for (const s of scopes) {
+        const runningRows = this.db
+          .prepare(
+            `SELECT id, trigger_delivery_id
+             FROM ${s.turns}
+             WHERE status = 'running'`,
+          )
+          .all() as Array<{ id: string; trigger_delivery_id: string | null }>;
+
+        if (runningRows.length > 0) {
+          const failTurnStmt = this.db.prepare(
+            `UPDATE ${s.turns}
+             SET status = 'failed',
+                 outcome = 'failed',
+                 error_message = 'Interrupted by server restart',
+                 duration_ms = CASE WHEN started_at IS NOT NULL THEN MAX(0, ? - started_at) ELSE 0 END,
+                 ended_at = ?,
+                 updated_at = ?
+             WHERE id = ? AND status = 'running'`,
+          );
+          const holdDeliveryStmt = this.db.prepare(
+            `UPDATE ${s.deliveries}
+             SET status = 'held', held_reason = 'interrupted_by_restart', wake_requested = 0, updated_at = ?
+             WHERE id = ? AND status = 'unread'`,
+          );
+          for (const row of runningRows) {
+            const res = failTurnStmt.run(nowMs, nowMs, nowMs, row.id);
+            if (res.changes > 0) {
+              recoveredTurnIds.push(row.id);
+              if (row.trigger_delivery_id) {
+                holdDeliveryStmt.run(nowMs, row.trigger_delivery_id);
+              }
             }
           }
         }
-      }
 
-      const orphanQueuedRows = this.db
-        .prepare(
-          `SELECT bt.id, bt.project_id, bt.member_id
-           FROM bot_turns bt
-           WHERE bt.status = 'queued'
-             AND NOT EXISTS (
-               SELECT 1 FROM scheduling_effects se
-               WHERE se.effect_key = 'bot_turn:' || bt.id
-             )`,
-        )
-        .all() as Array<{ id: string; project_id: string; member_id: string }>;
+        const orphanQueuedRows = this.db
+          .prepare(
+            `SELECT bt.id, bt.project_id, bt.member_id
+             FROM ${s.turns} bt
+             WHERE bt.status = 'queued'
+               AND NOT EXISTS (
+                 SELECT 1 FROM scheduling_effects se
+                 WHERE se.effect_key = 'bot_turn:' || bt.id
+               )`,
+          )
+          .all() as Array<{ id: string; project_id: string; member_id: string }>;
 
-      for (const row of orphanQueuedRows) {
-        this.options.enqueueBotTurnEffect(row.id, row.project_id, row.member_id);
-        requeuedTurnIds.push(row.id);
+        for (const row of orphanQueuedRows) {
+          this.options.enqueueBotTurnEffect(row.id, row.project_id, row.member_id);
+          requeuedTurnIds.push(row.id);
+        }
       }
     })();
 
@@ -1086,6 +1103,7 @@ export class BotTurnRunner {
     deduplicated: boolean;
     held: boolean;
   } {
+    const t = getOrgScopedTables(input.projectId);
     const pm = this.memberTemplateService
       .listProjectOrgMembers(input.projectId)
       .find((m) => m.memberId === input.memberId && m.enabled);
@@ -1097,7 +1115,7 @@ export class BotTurnRunner {
     if (input.idempotencyKey) {
       const existing = this.db
         .prepare(
-          `SELECT * FROM bot_turns
+          `SELECT * FROM ${t.botTurns}
            WHERE project_id = ? AND member_id = ? AND idempotency_key = ?
            LIMIT 1`,
         )
@@ -1141,7 +1159,7 @@ export class BotTurnRunner {
         const dynRow = this.db
           .prepare(
             `SELECT is_dynamic_group, group_status, mission_id
-             FROM org_threads
+             FROM ${t.orgThreads}
              WHERE project_id = ? AND id = ?
              LIMIT 1`,
           )
@@ -1183,6 +1201,7 @@ export class BotTurnRunner {
     const status: BotTurn["status"] = check.allowed ? "queued" : "held";
     const outcome: BotTurnOutcome = check.allowed ? "pending" : "held";
     const resolvedMissionId = this.resolveTurnMissionId({
+      projectId: input.projectId,
       explicitMissionId: input.missionId,
       threadId: input.threadId,
       itemId: input.triggerItemId,
@@ -1192,7 +1211,7 @@ export class BotTurnRunner {
     this.db.transaction(() => {
       this.db
         .prepare(
-          `INSERT INTO bot_turns (
+          `INSERT INTO ${t.botTurns} (
              id, project_id, member_id, trigger_kind, trigger_message_id, trigger_delivery_id,
              trigger_item_id, trigger_ticket_id, thread_id, on_behalf_of_member_id, on_behalf_of_user_id,
              idempotency_key, hop_count, status, outcome, held_reason,
@@ -1240,7 +1259,7 @@ export class BotTurnRunner {
         if (input.triggerDeliveryId) {
           this.db
             .prepare(
-              `UPDATE org_deliveries
+              `UPDATE ${t.orgDeliveries}
                SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
                WHERE id = ?`,
             )
@@ -1297,10 +1316,11 @@ export class BotTurnRunner {
     threadId: string,
     detail?: Record<string, unknown>,
   ): BotTurn | null {
+    const t = getOrgScopedTables(projectId);
     const dynRow = this.db
       .prepare(
         `SELECT id, title, is_dynamic_group, group_status, mission_id
-         FROM org_threads
+         FROM ${t.orgThreads}
          WHERE project_id = ? AND id = ?
          LIMIT 1`,
       )
@@ -1389,6 +1409,7 @@ export class BotTurnRunner {
       return initial ? mapBotTurnRow(initial) : null;
     }
 
+    const t = getOrgScopedTables(initial.project_id);
     if (!this.pool.tryAcquire(initial.project_id, initial.member_id)) {
       throw new EffectLaterError(150, `BotTurnPool busy for ${initial.member_id}`);
     }
@@ -1404,7 +1425,7 @@ export class BotTurnRunner {
         const dynRow = this.db
           .prepare(
             `SELECT is_dynamic_group, group_status, mission_id
-             FROM org_threads
+             FROM ${t.orgThreads}
              WHERE project_id = ? AND id = ?
              LIMIT 1`,
           )
@@ -1416,7 +1437,7 @@ export class BotTurnRunner {
           this.db.transaction(() => {
             this.db
               .prepare(
-                `UPDATE bot_turns
+                `UPDATE ${t.botTurns}
                  SET status = 'held', outcome = 'held', held_reason = 'dynamic_group_concluded',
                      duration_ms = ?, ended_at = ?, updated_at = ?
                  WHERE id = ?`,
@@ -1425,7 +1446,7 @@ export class BotTurnRunner {
             if (initial.trigger_delivery_id) {
               this.db
                 .prepare(
-                  `UPDATE org_deliveries
+                  `UPDATE ${t.orgDeliveries}
                    SET status = 'held', held_reason = 'dynamic_group_concluded', wake_requested = 0, updated_at = ?
                    WHERE id = ?`,
                 )
@@ -1455,7 +1476,7 @@ export class BotTurnRunner {
 
       this.db
         .prepare(
-          `UPDATE bot_turns SET status = 'running', started_at = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE ${t.botTurns} SET status = 'running', started_at = ?, updated_at = ? WHERE id = ?`,
         )
         .run(startedAt, startedAt, turnId);
       const runningTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
@@ -1598,7 +1619,7 @@ export class BotTurnRunner {
       let triggerMsgType: string | null = null;
       if (initial.trigger_message_id) {
         const mt = this.db
-          .prepare("SELECT msg_type FROM org_messages WHERE id = ? LIMIT 1")
+          .prepare(`SELECT msg_type FROM ${t.orgMessages} WHERE id = ? LIMIT 1`)
           .get(initial.trigger_message_id) as { msg_type?: string } | undefined;
         triggerMsgType = mt?.msg_type ?? null;
       }
@@ -1634,7 +1655,7 @@ export class BotTurnRunner {
 
       let explicitProjectProvider: string | null = null;
       let explicitProjectModel: string | null = null;
-      if (!explicitMemberModel) {
+      if (!explicitMemberModel && !t.isGlobal) {
         const pmRow = this.db
           .prepare(
             "SELECT org_role FROM project_members WHERE project_id = ? AND member_id = ? LIMIT 1",
@@ -1682,7 +1703,7 @@ export class BotTurnRunner {
         this.db.transaction(() => {
           this.db
             .prepare(
-              `UPDATE bot_turns
+              `UPDATE ${t.botTurns}
                SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
                    model_tier = ?, duration_ms = ?, ended_at = ?, updated_at = ?
                WHERE id = ?`,
@@ -1699,7 +1720,7 @@ export class BotTurnRunner {
           if (initial.trigger_delivery_id) {
             this.db
               .prepare(
-                `UPDATE org_deliveries
+                `UPDATE ${t.orgDeliveries}
                  SET status = 'held', held_reason = ?, wake_requested = 0, updated_at = ?
                  WHERE id = ?`,
               )
@@ -1802,6 +1823,7 @@ export class BotTurnRunner {
       const resolvedMissionId =
         initial.mission_id ??
         this.resolveTurnMissionId({
+          projectId: initial.project_id,
           threadId: initial.thread_id,
           itemId: initial.trigger_item_id,
         });
@@ -1819,7 +1841,7 @@ export class BotTurnRunner {
       this.db.transaction(() => {
         this.db
           .prepare(
-            `UPDATE bot_turns
+            `UPDATE ${t.botTurns}
              SET status = ?, outcome = ?, provider_id = ?, model_id = ?, driver_name = ?,
                  read_scope_tier = ?, input_snapshot_json = ?, context_refs_json = ?,
                  actions_json = ?, output_text = ?, input_tokens = ?, cached_input_tokens = ?,
@@ -1858,7 +1880,7 @@ export class BotTurnRunner {
         if (initial.trigger_delivery_id) {
           this.db
             .prepare(
-              `UPDATE org_deliveries SET status = 'acted', acted_at = ?, updated_at = ? WHERE id = ?`,
+              `UPDATE ${t.orgDeliveries} SET status = 'acted', acted_at = ?, updated_at = ? WHERE id = ?`,
             )
             .run(endedAt, endedAt, initial.trigger_delivery_id);
         }
@@ -1942,7 +1964,7 @@ export class BotTurnRunner {
         if (targetThreadId) {
           const authoredMsg = this.db
             .prepare(
-              `SELECT id FROM org_messages
+              `SELECT id FROM ${t.orgMessages}
                WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
                  AND created_at >= ? AND msg_type <> 'system'
                ORDER BY created_at DESC, rowid DESC
@@ -1992,7 +2014,7 @@ export class BotTurnRunner {
       this.db.transaction(() => {
         this.db
           .prepare(
-            `UPDATE bot_turns
+            `UPDATE ${t.botTurns}
              SET status = 'failed', outcome = 'failed', error_message = ?,
                  actions_json = ?, tool_call_count = ?, duration_ms = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
@@ -2009,7 +2031,7 @@ export class BotTurnRunner {
         if (initial.trigger_delivery_id) {
           this.db
             .prepare(
-              `UPDATE org_deliveries
+              `UPDATE ${t.orgDeliveries}
                SET status = 'held', held_reason = 'bot_turn_failed', wake_requested = 0, updated_at = ?
                WHERE id = ? AND status = 'unread'`,
             )
@@ -2077,10 +2099,11 @@ export class BotTurnRunner {
     supervisorMemberId: string,
   ): string {
     if (originThreadId) {
+      const t = getOrgScopedTables(projectId);
       const tr = this.db
         .prepare(
           `SELECT id, archived_at, is_dynamic_group, group_status
-           FROM org_threads
+           FROM ${t.orgThreads}
            WHERE project_id = ? AND id = ?
            LIMIT 1`,
         )
@@ -2386,6 +2409,7 @@ export class BotTurnRunner {
   // ==================== Cost Attribution ====================
 
   getProjectCostSummary(projectId: string, windowDays = 7): OrgProjectCostSummary {
+    const t = getOrgScopedTables(projectId);
     const days = Math.min(90, Math.max(1, Math.floor(windowDays)));
     const sinceTs = Date.now() - days * 86_400_000;
     const limits = this.orgGraphService.getEffectiveProjectLimits(projectId);
@@ -2396,7 +2420,7 @@ export class BotTurnRunner {
                 bt.total_tokens, bt.estimated_cost_usd,
                 COALESCE(m.display_name, bt.member_id) AS display_name,
                 COALESCE(m.kind, 'bot') AS kind
-         FROM bot_turns bt
+         FROM ${t.botTurns} bt
          LEFT JOIN members m ON m.id = bt.member_id
          WHERE bt.project_id = ? AND bt.created_at >= ?`,
       )
@@ -2411,20 +2435,22 @@ export class BotTurnRunner {
       kind: string;
     }>;
 
-    const jobRows = this.db
-      .prepare(
-        `SELECT owner_member_id, item_id, input_tokens, cached_tokens, output_tokens, cost_usd
-         FROM orca_worker_jobs
-         WHERE project_id = ? AND updated_at >= ?`,
-      )
-      .all(projectId, sinceTs) as Array<{
-      owner_member_id: string | null;
-      item_id: string | null;
-      input_tokens: number;
-      cached_tokens: number;
-      output_tokens: number;
-      cost_usd: number;
-    }>;
+    const jobRows = t.isGlobal
+      ? []
+      : (this.db
+          .prepare(
+            `SELECT owner_member_id, item_id, input_tokens, cached_tokens, output_tokens, cost_usd
+             FROM orca_worker_jobs
+             WHERE project_id = ? AND updated_at >= ?`,
+          )
+          .all(projectId, sinceTs) as Array<{
+          owner_member_id: string | null;
+          item_id: string | null;
+          input_tokens: number;
+          cached_tokens: number;
+          output_tokens: number;
+          cost_usd: number;
+        }>);
 
     const memberMeta = new Map(
       this.memberTemplateService
