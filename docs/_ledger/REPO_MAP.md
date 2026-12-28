@@ -9,11 +9,11 @@
 - `AGENTS.md`
 - `Dockerfile`
 - `README.md`
-- `apps/`（7 项：`server`、`web`、`desktop-electron`、`mobile`、`runner`、`relay`，及待 Wave 2 退役的旧 Tauri 2.4 遗壳 `desktop`）
+- `apps/`（6 项：`server`、`web`、`desktop-electron`、`mobile`、`runner`、`relay`；旧 Tauri 2.4 遗壳 `apps/desktop/` 已于 Wave 2 正式退役）
 - `deploy/`（`relay/`）
 - `docker-compose.yml`
 - `docs/`（6 项）
-- `native/`（`unity-bridge/`）
+- `native/`（`unity-bridge/`、`surface-host/`）
 - `package-lock.json`
 - `package.json`
 - `packages/`（3 项：`protocol`、`studio-mcp`、`browser-cli`）
@@ -26,7 +26,7 @@
 ## 可用命令脚本
 - `npm run build` -> `tsc -b && npm run copy-assets -w @gamestudio/server && npm run build -w @gamestudio/web`
 - `npm run typecheck` -> `tsc -b && npm run typecheck -w @gamestudio/web`
-- `npm test` -> `vitest run`（基线 `391` 个测试文件 / `2,253` 个用例，随治理波次动态变化）
+- `npm test` -> `vitest run`（基线 `396` 个测试文件 / `2,298` 个用例，全量 100% 通过）
 - `npm run verify:ui-static` -> `node scripts/verify-ui-v3-visual.mjs --static-gates`（8 项静态门禁 0 hits）
 - `npm run verify:ui-selftest` -> `node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`
 - `npm run verify:ui-real` -> `node scripts/verify-web-real.mjs`
@@ -59,10 +59,10 @@
 ## 人工补充备注
 <!-- manual-notes:start -->
 - **自举工作台核心入口**：
-  - 控制面与服务端入口：`apps/server/src/scheduling/`（`scheduling-orchestrator.ts`、`scheduling-engine.ts`、`acp-runtime-driver.ts`、`acp-provider-registry.ts`、`worktree-manager.ts`、`merge-queue-service.ts`、`scheduling-mcp-gateway.ts`）、`apps/server/src/http/routes/dispatch.routes.ts`、`apps/server/src/services/dispatcher-service.ts`、`super-agent-harness-service.ts`、`project-knowledge-service.ts`、`project-ledger-service.ts`、`durable-execution-service.ts`
-  - Web 与桌面 UI v8.0 / R7 入口：`apps/web/src/components/AppShell.tsx`（组合层）、`apps/web/src/components/v3/shell/{PrimaryIconRail,Col2DomainHost,ContextualMasterListShell,col2/*,MobileShell}.tsx`、`apps/web/src/components/v3/{global,board,comm,mobile,avatar,overlays,pages,dock,settings,qa}/`、`apps/web/src/components/ui/`、`apps/web/src/lib/v3/`（`WorkspaceScope` 状态机、启动解析、待拍板、重点任务、关键路径、主题模式、通知）、`apps/web/public/avatars/studio-a/`（**36 款风格 A 统一职业正圆头像**，人机通用）、`apps/web/src/lib/themes.ts`（**34 套 Multica OKLCH 主题**）、`apps/web/src/lib/font-catalog.ts`（**38 款开源自宿主字体** + 系统字体）、`apps/web/src/lib/settings-catalog.ts` 与 `StudioSettingsView.tsx`（**R7 3 组 12 分类设置中心** + 统一 9 插件 `PluginStoreSection`）、`apps/web/src/components/right-dock/RightDockHost.tsx`（方案 A `320..680px` 按需辅助面板 + `36px` 纯 A 类独立工具轨，20 类内置 Pane）、`apps/web/src/styles/{multica-tokens,layout-3plus1,fonts,mobile-v2,work-detail-v5}.css` 与 `apps/web/src/styles/v3/`；Wave 1（W1-1/W1-2）已完成 33 个孤儿文件清理与主包按需拆分（`index-*.js` **`1,423,206 B` → `728,265 B`，`-48.8%`**）
-  - 服务端与插件入口：`apps/server/src/services/studio-overview-service.ts`、`apps/server/src/http/routes/{studio,org,dispatch,orca-dispatcher}.routes.ts`、`apps/server/src/plugins/`（统一内置插件宿主与 SQLite `studio_plugins` 持久化）、`apps/server/src/db/migrations/001..049_*.sql`（**共 49 个唯一迁移**，含 `046_model_pool_tag_dispatch.sql`、`047_work_item_lifecycle_stage.sql`、`048_user_role_title.sql`、`049_perf_indexes_and_scope_prep.sql`）、协议 `packages/protocol/src/{studio-overview,user-avatars,org-bus,plugins}.ts`、`packages/browser-cli/`（`gs-browser` CLI）
+  - 控制面与服务端入口：`apps/server/src/scheduling/`（`scheduling-orchestrator.ts` `13,116 → 1,065` + `orchestrator/` 12 模块、`scheduling-mcp-gateway.ts` `4,293 → 360` + `mcp-gateway/` 8 模块、`scheduling-engine.ts`、`acp-runtime-driver.ts`、`acp-provider-registry.ts`、`worktree-manager.ts`、`merge-queue-service.ts`）、`apps/server/src/http/routes/dispatch/` 7 域（`dispatch.routes.ts` `2,495 → 23`）、`apps/server/src/services/dispatcher/` 8 模块（`dispatcher-service.ts` `4,784 → 1,066`）、`super-agent-harness-service.ts`、`project-knowledge-service.ts`、`project-ledger-service.ts`、`durable-execution-service.ts`
+  - Web 与桌面 UI v8.0 / R7 入口：`apps/web/src/components/AppShell.tsx`（组合层）、`apps/web/src/lib/store.tsx`（`7,488 → 544` 组合门面 + `apps/web/src/lib/stores/` 6 切片 + `query/invalidation-bus.ts` + `domains/domain-registry.ts`）、`apps/web/src/components/v3/shell/{PrimaryIconRail,Col2DomainHost,ContextualMasterListShell,col2/*,MobileShell}.tsx`、`apps/web/src/components/v3/{global,board,comm,mobile,avatar,overlays,pages,dock,settings,qa}/`、`apps/web/src/components/ui/`、`apps/web/src/lib/v3/`（`WorkspaceScope` 状态机、启动解析、待拍板、重点任务、关键路径、主题模式、通知）、`apps/web/public/avatars/studio-a/`（**36 款风格 A 统一职业正圆头像**，人机通用）、`apps/web/src/lib/themes.ts`（**34 套 Multica OKLCH 主题**）、`apps/web/src/lib/font-catalog.ts`（**38 款开源自宿主字体** + 系统字体）、`apps/web/src/lib/settings-catalog.ts` 与 `StudioSettingsView.tsx`（`5,152 → 423` 轻壳 + `components/settings/sections/` 12 个懒加载分包，**R7 3 组 12 分类设置中心** + 统一 9 插件 `PluginStoreSection`）、`apps/web/src/components/right-dock/RightDockHost.tsx`（方案 A `320..680px` 按需辅助面板 + `36px` 纯 A 类独立工具轨，20 类内置 Pane，与 `MobileHyperlinkSheet` 共享 `lib/right-dock/use-right-dock-host.ts`）、`apps/web/src/styles/{multica-tokens,layout-3plus1,fonts,mobile-v2,work-detail-v5}.css` 与 `apps/web/src/styles/v3/`；Wave 1–2 已完成 33 个孤儿文件清理、Store/设置中心懒拆分与主包瘦身（`index-*.js` **`1,423,206 B` → Wave 1 `728,265 B` → Wave 2 `301,261 B`，累计 `-78.8%`**）
+  - 服务端与插件入口：`apps/server/src/services/studio-overview-service.ts`、`apps/server/src/http/routes/{studio,org,dispatch,orca-dispatcher}.routes.ts` 与 `apps/server/src/http/routes/org/` 8 域（`org.routes.ts` `2,743 → 28`，完整保留 142 路由）、`apps/server/src/plugins/`（统一内置插件宿主与 SQLite `studio_plugins` 持久化）、`apps/server/src/db/migrations/001..049_*.sql`（**共 49 个唯一迁移**，含 `046_model_pool_tag_dispatch.sql`、`047_work_item_lifecycle_stage.sql`、`048_user_role_title.sql`、`049_perf_indexes_and_scope_prep.sql`）、协议 `packages/protocol/src/{studio-overview,user-avatars,org-bus,plugins}.ts`、`packages/browser-cli/`（`gs-browser` CLI）
   - 视觉门禁与验收参考：`scripts/verify-ui-v3-visual.mjs`（`verify:ui-static` 8 项静态 + `verify:ui-selftest`）、`scripts/verify-web-real.mjs`（`verify:ui-real`）、`scripts/seed-ui-v3-demo.mjs`、`docs/qa/ui-v3/screen-coverage.json`、`docs/qa/ui-v3-acceptance.md`、`docs/art/ui-reference/v3/`
-  - 桌面打包入口：**`apps/desktop-electron/`**（Electron `45.8.2`：`src/main.ts`、`src/updater.ts`、`native/build-addon.mjs`、`scripts/package-mac.mjs`、`scripts/package-win.mjs`、`scripts/sign-minisign.mjs`）；旧 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役
+  - 桌面打包入口：**`apps/desktop-electron/`**（Electron `45.8.2`：`src/main.ts`、`src/updater.ts`、`src/browser/` 20 模块拆分［`browser-manager.ts` `2,953 → 683`、`browser-importer.ts` `2,280 → 629`、`password-vault.ts` `1,406 → 254`］、共享表面宿主 `native/surface-host/`、`native/build-addon.mjs`［默认 release 隔离测试导出，`--enable-test-exports` 供测试］、`scripts/package-mac.mjs`、`scripts/package-win.mjs`、`scripts/sign-minisign.mjs`）；旧 Tauri 2.4 遗壳 `apps/desktop/` 已于 Wave 2 正式退役
 - **专项 Skills 与 Gate**：`.agents/skills/gamestudio-{dev-verify,ui-design,desktop-release}/SKILL.md` 与 `.gamestudio/gate.json`
 <!-- manual-notes:end -->

@@ -1,14 +1,17 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
-- **引擎类型**: web | **会话状态**: arch-wave1 | **任务进度**: 97/97 | **基线提交**: `453a1fa`（架构治理 Wave 1 6 路合入 · 基于 `a47e4e1` R7 收官 / v0.8.1 b38）
-- **当前主线目标**: 架构治理 **Wave 1（6 路并行）已全量 `--no-ff` 合入本地 `main`**（基线 `a47e4e1` → 合入提交 `453a1fa`，未推送、`origin/main` 维持 `b21aa04`、版本维持 `0.8.1` / b38 / `minNativeVersion=0.5.0`）：总计 **49 个唯一迁移（`001..049`）**（新增 `049_perf_indexes_and_scope_prep.sql`）；Vitest 基线 **`391` 个测试文件 / `2,253` 个用例**（全量 100% 通过）；Web 主入口 **`index-Dtwkkeq8.js` `728,265 B`**（较 `1,423,206 B` 下降 **`-694,941 B` / `-48.8%`**，`GALLERY_CHUNKS=0`、`DIST_WEBP_COUNT=36`）；桌面主壳为 **`apps/desktop-electron/`（Electron `45.8.2`）**（旧 Tauri 2.4 遗壳 `apps/desktop/` 计划于 Wave 2 正式退役）。
-- **最新进展（架构治理 Wave 1 · 6 路全量合入）**:
-  - **W1-1（`e5f1529` → `b9bd254`）**：修复移动端 `MobileSettingsHome` 36 款风格 A 头像保存丢失与 R6 入口违规；6 处主包静态泄漏懒拆分（主包 `1,423,206 B` → 合入后 `728,265 B` / `-48.8%`）；切断 3 条运行时 `VAL-SCC` 循环依赖；`apps/web/tests/setup.ts` 增加 `beforeAll` 动态预加载。
-  - **W1-2（`d593bbb` → `a06d3e6`）**：清理 33 个不可达前端孤儿文件与死导出（净减 `12,517` LOC）。
-  - **W1-3（`9672d31` → `977875c`）**：`@gamestudio/protocol` 叶子模块解环（0 循环依赖）；增量迁移 `049_perf_indexes_and_scope_prep.sql`（15 条性能索引 + `member_project_runtime_state` + `member_memory_topics` 工作室级部分唯一索引）；P0 `/dispatch/recover` 按项目隔离；清理 `durable-execution-service.ts` 死同步代码；14 条写路由补齐 Zod 与 Format A 错误统一。
-  - **W1-4（`0a11497` → `453a1fa`）**：Org 11 处 IDOR 与权限漏口修复、共享 Bot `ensureHomeThread` 崩溃修复、Browser/Unity Live/Plugin WS/`/sandbox` 安全加固、Unity 64KB 管道死锁与进程泄漏治理、反转关停顺序并增加硬超时兜底。
-  - **W1-5（`cd1e586` → `7636889`）**：macOS GUI 存储默认迁回内盘、移除顶层同步外置盘探测、修复 `trayController` TDZ、`package-mac.mjs` 升级由内而外逐件签名（保留内置 Node 原厂签名）、新增 `scripts/sign-local-dev.mjs` 与净化 `scripts/server-daemon.mjs`。
-  - **W1-6（`26ffe91` → `f94c51f`）**：对齐 13 份权威文档/三账本/Skills、移除 `apps/relay` 未用 `zod`、根 `package.json` 增 `verify:ui-static` / `verify:ui-selftest`。
+- **引擎类型**: web | **会话状态**: arch-wave2 | **任务进度**: 98/98 | **基线提交**: `f0bc4b2`（架构治理 Wave 2 6 路合入 + 对齐提交 · 基于 `ddcd5c1` Wave 1 收官 / v0.8.1 b38）
+- **当前主线目标**: 架构治理 **Wave 2（6 路并行）已全量零冲突 `--no-ff` 合入本地 `main`**（基线 `ddcd5c1` → 合入提交 `f0bc4b2` + 对齐提交，未推送、`origin/main` 维持 `b21aa04`、版本维持 `0.8.1` / b38 / `minNativeVersion=0.5.0`）：总计 **49 个唯一迁移（`001..049`）**；Vitest 基线 **`396` 个测试文件 / `2,298` 个用例**（全量 100% 通过）；Web 主入口 **`index-Ca-YLCV7.js` `301,261 B`**（较基线 `1,423,206 B` 累计下降 **`-1,121,945 B` / `-78.8%`**，较 Wave 1 `728,265 B` 再降 **`-427,004 B` / `-58.6%`**，12 个设置中心懒加载分包，`GALLERY_CHUNKS=0`［dev QA 画廊 0 引用，仅保留合法 `MediaGalleryContext-BjQIb1iW.js`］、`DIST_WEBP_COUNT=36`）；桌面主壳为 **`apps/desktop-electron/`（Electron `45.8.2`）**，**旧 Tauri 2.4 遗壳 `apps/desktop/` 已于 Wave 2 正式退役**。
+- **最新进展（架构治理 Wave 2 · 6 路全量合入）**:
+  - **W2-1（`6c84b86` → `f0bc4b2`）**：`store.tsx` `7,488 → 544` LOC（`-92.7%`），拆为 `apps/web/src/lib/stores/` 6 独立切片与 `query/invalidation-bus.ts` 统一失效总线，新增声明式 `domains/domain-registry.ts` 接线 8 处外壳/移动端组件，运行时 `VAL-SCC=0`、含类型环 `2 → 1`。
+  - **W2-2（`ff1ae42` → `783735d`）**：`StudioSettingsView.tsx` `5,152 → 423` LOC（`-91.8%`）拆为 12 个懒加载设置分包，去重 `RightDockHost`/`MobileHyperlinkSheet`（`use-right-dock-host.ts`）、桌面/移动项目切换器与头像操作 Hook。
+  - **W2-3（`a1514a2` → `3f40f38`）**：`scheduling-orchestrator.ts` `13,116 → 1,065` LOC（`-91.9%`）+ 12 模块、`scheduling-mcp-gateway.ts` `4,293 → 360` LOC（`-91.6%`）+ 8 模块；修复 7 处无界内存泄漏、`merge-queue`/`ticket-control`/`worker-stream-store` SQLite 事务原子性、零 `execFileSync` 异步 git、`transcript-buffer` FIFO 封顶、ACP 异步尾随与 stall watchdog。
+  - **W2-4（`c7c6d8d` → `ace6ddb`）**：`dispatcher-service.ts` `4,784 → 1,066` LOC + 8 模块、`dispatch.routes.ts` `2,495 → 23` LOC + 7 域（102 路由），迁移 `tasks.routes.ts` 原始 SQL 至 `TaskService`，`GET /decisions` 纯只读 + 显式 `POST /decisions/reconcile`，异步知识库 FS，`ws-hub` `discussionRuns` 有界驱逐。
+  - **W2-5（`aa20c34` → `8d1b7b4`）**：`org.routes.ts` `2,743 → 28` LOC 拆为 8 域（完整保留 142 路由与 W1-4 IDOR 守卫），加固 `org-automation`/`org-graph`/`work-item`/`memory-freshness` 事务与 `version` 乐观锁，清除死代码 `updateOrgSettings`/`appendJournalEntry`。
+  - **W2-6（`d264c77` → `802ab16`）**：正式退役 `apps/desktop/` 与 `electron-builder.yml`（迁移共享宿主至 `native/surface-host/`、图标至 `apps/desktop-electron/assets/`），加固 macOS/Windows N-API `napi_add_env_cleanup_hook` 与 `GS_ENABLE_TEST_EXPORTS` 宏隔离，拆分 `browser-manager.ts`（`2,953 → 683`）/`browser-importer.ts`（`2,280 → 629`）/`password-vault.ts`（`1,406 → 254`）为 20 模块并修复 `bindPreloadIpc` 监听器泄漏。
+  - **合入对齐**：移除 `apps/server/src/app.ts` 与 `memory-freshness-service.ts` 中废弃 `onWorkItemClosed` 空调用/桩；以 `--enable-test-exports` 重编新鲜 `gs_unity_surface.node`（`130,808 B`）；清理遗留无追踪 `apps/desktop/` 构建缓存（1.9 GB，`0` 追踪文件），恢复 `github-release-pipeline.test.ts` 全绿。
+- **前序进展（架构治理 Wave 1 · `453a1fa` → `ddcd5c1`）**:
+  - **W1-1..W1-6**：33 个孤儿文件清理（净减 `12,517` LOC）、主包 `1,423,206 B → 728,265 B`、协议解环与迁移 `049`、Org 11 处 IDOR/Browser/Unity/WS 安全加固、macOS 内盘存储与由内而外签名、13 份权威文档对齐；合入后修复活跃 WS `app.close()`/`wsHub.close()` 关停死锁（`ddcd5c1`）。
 - **前序里程碑（R1–R7）**:
   - **R1**：Inbox Zero（移除 working 分组与空分类头，Col 3 原地完整报告/决策）、Orca 会话树（`40×40px` 大头像 + 右侧展开箭头）、看板移除 `needs_you` 列与已完成折叠条、纯化文档（单筛选 + 全组默认折叠）、极简预览 Col 2。
   - **R2**：左上「全部项目」统一 `WorkspaceScope` 全 7 域原地保持全局态、全站正圆头像、账户菜单 `top-start` 紧贴触发器正上方弹出。
@@ -19,6 +22,7 @@
   - **R7（`a47e4e1`）**：设置中心重整为 **3 组 12 分类**（偏好 / AI 与团队 / 扩展与系统）、**统一 9 插件服务端持久化**（SQLite `studio_plugins`，移除旧 `#settings-markdown-plugins-section`）、清除 `proMode` 与 6 个死开关，同步 8 项静态与全量 R1–R7 DOM 门禁；Mobile OTA 维持 `minNativeVersion=0.5.0`。
 
 ## 近期任务记录
+- [Arch Wave 2 Integration · `f0bc4b2`] 全量零冲突 `--no-ff` 合入 6 路 Wave 2 治理提交（`d264c77` / `aa20c34` / `c7c6d8d` / `a1514a2` / `ff1ae42` / `6c84b86`），拆解 10 处前后端/桌面巨石文件并正式退役 `apps/desktop/`；对齐移除 `memoryFreshnessService.onWorkItemClosed` 空调用/桩、以 `--enable-test-exports` 重编 `gs_unity_surface.node`（`130,808 B`）并清理遗留 1.9 GB 无追踪 `apps/desktop/` 构建缓存；Web 主入口 **`index-Ca-YLCV7.js` `301,261 B`**（较基线 `-78.8%`、较 Wave 1 `-58.6%`、`GALLERY_CHUNKS=0`、`DIST_WEBP_COUNT=36`），Vitest 基线升至 `396` 文件 / `2,298` 用例全绿；未推送、未改版本、未重启 `:3900` (done, T1)
 - [Arch Wave 1 Integration · `453a1fa`] 全量 `--no-ff` 合入 6 路 Wave 1 治理提交（`26ffe91` / `cd1e586` / `d593bbb` / `e5f1529` / `9672d31` / `0a11497`，零冲突，176 文件净减 `6,862` LOC）：迁移升至 `49`（`001..049`，含 `049_perf_indexes_and_scope_prep.sql`，线上库只读预检 0 重复行），主包 `1,423,206 B` → `728,265 B`（`-48.8%`），合入后 `verify:ui-selftest` 捕获并 TDD 修复 W1-4 `app.close()`/`wsHub.close()` 活跃 WS 关停死锁（+1 回归单测），Vitest `391/391` 文件（`2,253/2,253` 用例）与 8 项 UI 静态门禁全绿；未推送、未改版本、未重启 `:3900` (done, T1)
 - [R1–R7 UI Consolidation · `a47e4e1`] 完成 Multica UI v2、Style v4、7 域 `3+1`、v8.0 及 R1–R7 试用精修（含 R7 3 组 12 分类设置中心与统一 9 插件 SQLite 持久化）；新增迁移 `046`–`048`（共 48 个唯一迁移 `001..048`），Vitest 基线 `386` 文件 / `2,257` 用例，8 项 UI 静态门禁 `0 hits` (done, T1)
 - [Release & Git Operations Engineer] 发布多端正式版 v0.8.1 (b38)：`--no-ff` 合入 `feat/v081-integration`（`392dc0b` → `e03e000`，零冲突），涵盖 G-13 跨项目全文搜索、G-15 纯 Web 二维码配对、G-14 原生本地通知、G-23 设置项目选择器、盲审尾项（`P1-03`/`P1-05`/`P2`）与真机修复（`0477bfc`）；同步全仓版本至 `0.8.1`（b38，Android `versionCode=38`），保持 45 个唯一迁移与 OTA 门禁 `0.5.0` (done, T1)

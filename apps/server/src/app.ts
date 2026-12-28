@@ -849,7 +849,6 @@ export async function buildServer(
     let subscriptionUsageServiceRef: SubscriptionUsageService | null = null;
     let memberTemplateServiceRef: MemberTemplateService | null = null;
     let memberProfileServiceRef: MemberProfileService | null = null;
-    let memoryFreshnessServiceRef: MemoryFreshnessService | null = null;
     let orgMessageBusRef: OrgMessageBus | null = null;
     let orgGraphServiceRef: OrgGraphService | null = null;
     let botTurnRunnerRef: BotTurnRunner | null = null;
@@ -991,7 +990,6 @@ export async function buildServer(
       memberProfileService,
       orgSettingsService,
     );
-    memoryFreshnessServiceRef = memoryFreshnessService;
     const emitInboxUpdatedForUser = (userId: string) => {
       const user = authService.getUserById(userId);
       if (!user) return;
@@ -1156,11 +1154,6 @@ export async function buildServer(
           }
         },
         onWorkItemClosed: (item) => {
-          try {
-            memoryFreshnessServiceRef?.onWorkItemClosed(item);
-          } catch {
-            // Non-fatal: work item transition already committed
-          }
           try {
             orgAutomationServiceRef?.handleDomainEvent({
               projectId: item.projectId,

@@ -40,7 +40,6 @@ import {
   type MemoryFreshnessSummary,
   type MemoryPolicy,
   type MemorySourceKind,
-  type WorkItem,
 } from "@gamestudio/protocol";
 import {
   assertFound,
@@ -1579,14 +1578,6 @@ export class MemoryFreshnessService {
             .all(memberId, projectId)
     ) as JournalRow[];
     return rows.map(mapJournalRow);
-  }
-
-  /**
-   * @deprecated No-op retained solely for apps/server/src/app.ts:1160 until Wave 2 assembly cleanup.
-   * Persona-only memory never duplicates Work Item closures into journal or mutates facts.
-   */
-  onWorkItemClosed(_item: WorkItem, _nowMs = Date.now()): void {
-    // Work Item history is read live from work_items; never duplicated into bot memory.
   }
 
   // ==================== Audit & Search ====================
