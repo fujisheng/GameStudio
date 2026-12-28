@@ -1,0 +1,2615 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type Database from "better-sqlite3";
+import {
+  COORDINATOR_ROLE_BOUNDARY_RULES,
+  DEPENDENCY_SCHEDULING_PROMPT_RULES,
+  DEFAULT_MODEL_POOL_CONFIG,
+  MANDATE_FIDELITY_PROMPT_RULES,
+  MATRIX_CORE_CAPABILITIES,
+  MAX_HOOK_CHAIN_DEPTH,
+  ManualHandoffRequestSchema,
+  SchedulingInteractionKindSchema,
+  TrustLevelSchema,
+  auditCoordinatorBoundary,
+  buildDefaultSprintContract,
+  buildOutputLanguageDirective,
+  buildOutputLanguageReminder,
+  buildWorkerTaskReportPromptSection,
+  classifyIntentLane,
+  compileExplorePlanRevisionPrompt,
+  composeWorkerDirectMessageWithQuotes,
+  deriveEffectiveTextWithQuotes,
+  detectStandingWorkflowRuleIntent,
+  extractChatQuotesFromPayload,
+  formatChatQuotesForPrompt,
+  formatCoordinatorBoundaryRejection,
+  formatSprintContractPromptSection,
+  groupTasksForExpansion,
+  hasSendableChatQuoteContent,
+  inferBuiltinModelProfile,
+  isExplorePlanConverted,
+  isModelSelectedInPool,
+  isTargetAllowedByPool,
+  modelTierToLegacyTier,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
+  normalizeDispatchDecisionReply,
+  normalizeModelCatalogOverrides,
+  normalizeModelFallbackPolicy,
+  normalizeModelPoolConfig,
+  normalizeOutputLanguage,
+  normalizeProductDecisionCard,
+  normalizeTaskTypeRoutingConfig,
+  resolveLaneExecutionPolicy,
+  resolveModelPoolDispatch,
+  type BlindReviewResult,
+  type ChatInteractionMode,
+  type ChatQuote,
+  type CreativeReportCardPayload,
+  type DependencyBlockedUpstream,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
+  type DispatchPreset,
+  type DispatchRequest,
+  type ExploreOpenQuestion,
+  type ExplorePlan,
+  type ForceReleaseDependenciesRequest,
+  type GlobalCoordCreateProjectArgs,
+  type GlobalCoordReadHistoryArgs,
+  type GlobalCoordStarterGenre,
+  type GlobalRouteDecisionItem,
+  type IntentClassificationResult,
+  type IntentLane,
+  type ManualHandoffRequest,
+  type ModelCapabilityId,
+  type ModelCatalogOverrides,
+  type ModelFallbackPolicy,
+  type ModelPoolConfig,
+  type ModelSwitchMode,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
+  type OutputLanguage,
+  type PendingCoordinatorSwitch,
+  type ProducerUtterance,
+  type ProjectEngineType,
+  type QuotaPoolCooldown,
+  type ResolveDispatchDecisionInput,
+  type SchedulingInteraction,
+  type SchedulingTaskType,
+  SchedulingTaskTypeSchema,
+  type SprintContract,
+  type StandingRuleProposal,
+  type SubscriptionUsageSummary,
+  type TaskDifficulty,
+  type TaskTypeRoutingRule,
+  type TrustLevel,
+  type UpdateTicketDependenciesRequest,
+  type WorkerSessionSummary,
+  type WorkerStreamEntry,
+} from "@gamestudio/protocol";
+import type { ServerConfig } from "../../config.js";
+import {
+  DispatchAttachmentService,
+  formatDispatchAttachmentSummary,
+} from "../../services/dispatch-attachment-service.js";
+import { recordExecutionEvent } from "../../services/execution-trace-service.js";
+import { ServiceError } from "../../services/json-helpers.js";
+import { resolveProjectWorkspaceRoot } from "../../services/project-knowledge-service.js";
+import {
+  resolveLedgerFileCandidates,
+  resolveUnboundProjectScratchDir,
+} from "../../services/gamestudio-paths.js";
+import type { ProjectService } from "../../services/project-service.js";
+import { ReportAnnotationService } from "../../services/report-annotation-service.js";
+import { TaskReportService } from "../../services/task-report-service.js";
+import {
+  materializeAndCompileProgressiveSkills,
+  resolveWorkerRouting,
+  selectSkillsForWorker,
+} from "../../services/routing-and-skills-service.js";
+import type { EvolutionService } from "../../services/evolution-service.js";
+import { runDeterministicPostGateAsync } from "../../services/durable-execution-service.js";
+import type { SkillService } from "../../services/skill-service.js";
+import { SuperAgentHarnessService } from "../../services/super-agent-harness-service.js";
+import { resolveProviderFailoverProfile } from "../acp-provider-registry.js";
+import { AcpProviderStreamError } from "../acp-client.js";
+import { AcpRuntimeDriver } from "../acp-runtime-driver.js";
+import {
+  isParallelResearchTicket,
+  isUnitySafeParallelTicket,
+  requiresUnityEditorExclusiveSerial,
+} from "../concurrency-policy.js";
+import {
+  buildBlindReviewPrompt,
+  buildConsultPrompt,
+  parseBlindReviewResponse,
+  selectConsultPeer,
+  selectDelegateTarget,
+  selectHeterogeneousReviewer,
+} from "../cross-cli-collaboration.js";
+import {
+  extractDecisionTicketId,
+  isDependencyDecisionPayload,
+  isMergeQueueDecisionPayload,
+  reconcileStaleDecisionCards,
+  supersedePendingDecisionCards,
+} from "../decision-card-lifecycle.js";
+import type { DependencyEvalAction } from "../dependency-manager.js";
+import { EffectLaterError, EffectShutdownAbortError, EffectsQueue } from "../effects-queue.js";
+import {
+  RecoveryTracker,
+  classifyFailure,
+  createDefaultConnectivityProbe,
+  evaluateRecoveryDecision,
+  formatActionableProviderError,
+  isFreeModelQuotaError,
+  parseQuotaResetHint,
+  type ConnectivityProbe,
+} from "../failure-recovery.js";
+import {
+  COORDINATOR_INTERACTION_TICKET_ID,
+  buildCoordinatorHandoffContext,
+  buildCoordinatorHistoryContext,
+  collectWorktreeGitSnapshot,
+  attachTargetAssignmentToInteraction,
+  buildHighFidelityHandoffContext,
+  listTicketInteractions,
+  recordSchedulingInteraction,
+  type CoordinatorHandoffMessage,
+} from "../handoff-context.js";
+import {
+  CapabilityDispatchResolver,
+  buildEffectiveModelCatalog,
+  resolveEffectiveDispatchSettings,
+  type EffectiveModelCatalogResult,
+} from "../capability-dispatch.js";
+import {
+  ImageGenCapabilityRegistry,
+  buildImageGenExecutionContractPrompt,
+  buildVideoGenExecutionContractPrompt,
+  type ImageGenCapabilityProvider,
+} from "../image-gen-providers.js";
+import {
+  collectConsultVisualAttachments,
+  collectReviewVisualAttachments,
+} from "../visual-review-attachments.js";
+import {
+  DEFAULT_MAX_HANDOFF_HOPS,
+  ModelFailoverResolver,
+  QuotaCooldownRegistry,
+  resolveModelSwitchMode,
+  type FailoverResolutionResult,
+} from "../model-failover.js";
+import {
+  MergeQueueService,
+  type IntegratorContext,
+  type IntegratorModelInfo,
+  type IntegratorResult,
+  type MergeStageProgressEvent,
+} from "../merge-queue-service.js";
+import { resolveIntegratorTarget } from "../merge-escalation-router.js";
+import { buildMergeConflictBrief } from "../merge-conflict-brief.js";
+import {
+  EXPLORER_SANDBOX_POLICY,
+  INTEGRATOR_SANDBOX_POLICY,
+  PEER_READONLY_SANDBOX_POLICY,
+  STUDIO_GLOBAL_COORD_KEY,
+  WORKER_SANDBOX_POLICY,
+  resolveMcpServerName,
+  type AgentRuntimeDriver,
+  type DiscoveredProviderInfo,
+  type DriverUpdateEvent,
+  type PromptImageInput,
+  type RuntimeStatus,
+} from "../runtime-driver.js";
+import {
+  ensureGlobalThreadRow,
+  insertGlobalDispatchMessage,
+  matchMentionedProjectsInText,
+  maybeSynthesizeGlobalOutcomeCard,
+  mirrorProjectDecisionCardToGlobal,
+  readLedgerExcerptReadOnly,
+  reconcileGlobalDecisionCards,
+  refreshGlobalCapsuleMessage,
+  supersedePendingGlobalDecisionCards,
+  syncGlobalThreadState,
+} from "../global-dispatch-helpers.js";
+import { SchedulingEngine } from "../scheduling-engine.js";
+import {
+  SchedulingMcpGateway,
+  appendPluginMcpPromptHints,
+  type SchedulingMcpCallbacks,
+} from "../scheduling-mcp-gateway.js";
+import type {
+  MergeQueueItem,
+  SchedulingInput,
+  SchedulingTicket,
+  TicketStatus,
+  WorkerLiveActivity,
+  WorkspaceMode,
+} from "../types.js";
+import type {
+  OrgDecisionActor,
+  OrgLifecycleHooks,
+  OrgMessageAuthor,
+} from "../../org/org-hooks.js";
+import { WorkerActivityTracker } from "../worker-activity-tracker.js";
+import { WorkerSlots } from "../worker-slots.js";
+import { WorkerStreamStore } from "../worker-stream-store.js";
+import { WorktreeManager } from "../worktree-manager.js";
+import {
+  cleanupTicketRuntimeState,
+  type OrchestratorHost,
+} from "./state.js";
+import {
+  countChangedFilesForTicketMergeAsync,
+  describeCoordinatorLiveUpdate,
+  extractGlobalDecisionReplyFromRow,
+  formatActionableCoordinatorStartupError,
+  isCoordinatorStartupFailure,
+  isCoordinatorToolErrorUpdate,
+  mapTicketStatusToJobStatus,
+  newId,
+  parseJsonObjectSafe,
+  parseJsonStringArraySafe,
+  pickFallbackCoordinatorProvider,
+  readConstraintsReadOnly,
+  shouldEnableStartupWarmup,
+} from "./git-helpers.js";
+import type {
+  ActiveCoordinatorRunState,
+  CoordinatorHandoffBriefRecord,
+  DispatchMessageReceipt,
+  SettingsUpdateSummary,
+  StudioSettingsSnapshot,
+  WorkerLiveLogEntry,
+} from "./types.js";
+
+
+export async function requestWorkerStatus(
+  host: OrchestratorHost,
+  
+  ticketId: string,
+): Promise<{ asked: boolean; detail: string }> {
+  const ticket = host.engine.getTicket(ticketId);
+  if (!ticket?.activeAssignmentId) {
+    return { asked: false, detail: "No active assignment" };
+  }
+  const asg = host.engine.getAssignment(ticket.activeAssignmentId);
+  if (!asg?.driverSessionId || asg.status !== "running") {
+    return {
+      asked: false,
+      detail: `Assignment status is ${asg?.status ?? "none"}`,
+    };
+  }
+  const outputLanguage = host.readSettingsSnapshot().outputLanguage;
+  await host.driver.sendPrompt(
+    asg.driverSessionId,
+    [
+      "请简短调用 `worker_report(state='progress', summary=...)` 汇报你当前的进度与下一步。",
+      buildOutputLanguageReminder(outputLanguage),
+    ].join("\n"),
+  );
+  return { asked: true, detail: "Status request sent to worker" };
+}
+
+export function getWorkerLiveActivity(
+  host: OrchestratorHost,
+  ticketId: string): WorkerLiveActivity | null {
+  return host.state.activityTracker.get(ticketId);
+}
+
+export function getWorkerSendCapability(
+  host: OrchestratorHost,
+  ticket: SchedulingTicket | null): {
+  canSendMessage: boolean;
+  cannotSendReason: string | null;
+} {
+  if (!ticket) {
+    return {
+      canSendMessage: false,
+      cannotSendReason: "未找到对应的 Worker 工单",
+    };
+  }
+  if (ticket.archivedAt != null) {
+    return {
+      canSendMessage: false,
+      cannotSendReason: "该任务已归档，恢复后可重新启动会话",
+    };
+  }
+  if (ticket.status === "merged") {
+    return {
+      canSendMessage: false,
+      cannotSendReason: "该 Worker 已完成交付并合入主干，当前为只读对话回看",
+    };
+  }
+  if (ticket.status === "stopped") {
+    return {
+      canSendMessage: false,
+      cannotSendReason: "该 Worker 会话已停止，如需继续微调请先续跑或重派",
+    };
+  }
+  if (ticket.status === "failed" || ticket.status === "blocked") {
+    return {
+      canSendMessage: false,
+      cannotSendReason: "该 Worker 已受阻退出，请先点击增量续跑后继续发送会话",
+    };
+  }
+  return { canSendMessage: true, cannotSendReason: null };
+}
+
+export function getWorkerSessionSummaries(
+  host: OrchestratorHost,
+  ticketId: string): WorkerSessionSummary[] {
+  const ticket = host.engine.getTicket(ticketId);
+  if (!ticket) return [];
+  const assignments = host.engine.listAssignments(ticketId);
+  const liveActivity = host.state.activityTracker.get(ticketId);
+  const sendCap = host.getWorkerSendCapability(ticket);
+  const isTicketActive =
+    ticket.archivedAt == null &&
+    ticket.endedAt == null &&
+    [
+      "queued",
+      "running",
+      "waiting_human",
+      "ready_to_merge",
+      "merging",
+      "merge_blocked",
+    ].includes(ticket.status);
+
+  return assignments
+    .map((asg): WorkerSessionSummary => {
+      const isCurrentActive =
+        isTicketActive &&
+        (ticket.activeAssignmentId === asg.id ||
+          asg.status === "running" ||
+          asg.status === "pending");
+      return {
+        assignmentId: asg.id,
+        ticketId: ticket.id,
+        attemptNo: asg.attemptNo,
+        role: asg.role,
+        roleLabel: asg.role === "integrator" ? "合并集成" : ticket.roleLabel,
+        taskTitle: ticket.title,
+        providerId: asg.providerId,
+        modelId: asg.modelId,
+        modelEffort: asg.modelEffort ?? ticket.modelEffort ?? null,
+        effectiveModelLabel: asg.modelId?.trim() || "默认模型",
+        driverSessionId: asg.driverSessionId,
+        status: asg.status,
+        ticketStatus: ticket.status,
+        isActive: isCurrentActive,
+        canSendMessage: isCurrentActive && sendCap.canSendMessage,
+        liveActivity: isCurrentActive ? liveActivity : null,
+        worktreeMode: ticket.worktreePath
+          ? `path:${ticket.worktreePath}`
+          : ticket.workspaceMode,
+        branchName: ticket.branchName,
+        lastError: asg.lastError ?? ticket.retainedReason ?? null,
+        startedAt: asg.startedAt,
+        endedAt: asg.endedAt,
+        createdAt: asg.createdAt,
+      };
+    })
+    .sort((a, b) => {
+      if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+      return b.attemptNo - a.attemptNo;
+    });
+}
+
+export function ensureInputsRecordedInStream(
+  host: OrchestratorHost,
+  
+  projectId: string,
+  ticketId: string,
+  assignmentId: string | null,
+  inputs: readonly SchedulingInput[],
+): void {
+  if (inputs.length === 0) return;
+  const existsStmt = host.deps.db.prepare(
+    `SELECT 1 FROM worker_stream_entries
+     WHERE ticket_id = ? AND trigger_id = ? LIMIT 1`,
+  );
+  for (const inp of inputs) {
+    const found = existsStmt.get(ticketId, inp.triggerId);
+    if (found) continue;
+    if (inp.fromHuman) {
+      host.workerStreams.recordUserMessage({
+        projectId,
+        ticketId,
+        assignmentId,
+        subject: inp.kind,
+        body: inp.text,
+        triggerId: inp.triggerId,
+        deliveryStatus: inp.deliveredAt ? "delivered" : "queued",
+        createdAt: inp.createdAt,
+      });
+    } else {
+      host.workerStreams.recordSystemEvent({
+        projectId,
+        ticketId,
+        assignmentId,
+        subject: inp.kind,
+        body: inp.text,
+        createdAt: inp.createdAt,
+      });
+    }
+  }
+}
+
+export function resolveQuotesFromTrigger(
+  host: OrchestratorHost,
+  
+  scope: "project" | "global",
+  triggerId: string,
+  payloadQuotes?: ChatQuote[],
+): ChatQuote[] {
+  if (Array.isArray(payloadQuotes) && payloadQuotes.length > 0) {
+    const normalized = extractChatQuotesFromPayload({ quotes: payloadQuotes });
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+  const table =
+    scope === "global" ? "studio_dispatch_messages" : "dispatch_messages";
+  const row = host.deps.db
+    .prepare(`SELECT payload_json FROM ${table} WHERE id = ?`)
+    .get(triggerId) as { payload_json?: string } | undefined;
+  if (!row?.payload_json) {
+    return [];
+  }
+  return extractChatQuotesFromPayload(parseJsonObjectSafe(row.payload_json));
+}
+
+export async function sendWorkerDirectMessage(
+  host: OrchestratorHost,
+  
+  projectId: string,
+  ticketId: string,
+  message: string,
+  interrupt = false,
+  quotes: ChatQuote[] = [],
+  attachmentIds: string[] = [],
+): Promise<{ ticket: SchedulingTicket; entry: WorkerStreamEntry }> {
+  const existing = host.engine.getTicket(ticketId);
+  if (!existing || existing.projectId !== projectId) {
+    throw new ServiceError(
+      `Ticket '${ticketId}' not found in project '${projectId}'`,
+      404,
+      "JOB_NOT_FOUND",
+    );
+  }
+  const sendCap = host.getWorkerSendCapability(existing);
+  if (!sendCap.canSendMessage) {
+    throw new ServiceError(
+      sendCap.cannotSendReason || "该 Worker 会话已结束，无法继续发送消息",
+      409,
+      "WORKER_SESSION_ENDED",
+    );
+  }
+  const cleanMessage = message.trim();
+  const validQuotes = extractChatQuotesFromPayload({ quotes });
+  const resolvedAttachments = host.attachments.resolveAttachmentsForSend(
+    projectId,
+    attachmentIds,
+  );
+  if (
+    !hasSendableChatQuoteContent(cleanMessage, validQuotes) &&
+    resolvedAttachments.length === 0
+  ) {
+    throw new ServiceError(
+      "请输入消息内容、附带图片或至少保留一条带批注的引用",
+      400,
+      "VALIDATION_ERROR",
+    );
+  }
+  const triggerId = `steer-${crypto.randomUUID().slice(0, 8)}`;
+  if (resolvedAttachments.length > 0) {
+    host.attachments.bindAttachmentsToWorkerTrigger(
+      projectId,
+      triggerId,
+      resolvedAttachments.map((a) => a.id),
+    );
+  }
+  const entry = host.workerStreams.recordUserMessage({
+    projectId,
+    ticketId,
+    assignmentId: existing.activeAssignmentId,
+    subject: "human_reply",
+    body: cleanMessage,
+    triggerId,
+    deliveryStatus: "queued",
+    ...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
+    ...(resolvedAttachments.length > 0
+      ? { attachments: resolvedAttachments }
+      : {}),
+  });
+
+  const attachmentSummary = formatDispatchAttachmentSummary(resolvedAttachments);
+  const composedText = composeWorkerDirectMessageWithQuotes(
+    cleanMessage,
+    validQuotes,
+  );
+  const deliveredText = composedText || attachmentSummary;
+  const wasMergeBlocked = existing.status === "merge_blocked";
+  const updated = host.engine.deliverHumanReply(
+    ticketId,
+    triggerId,
+    deliveredText,
+  );
+
+  if (wasMergeBlocked) {
+    cleanupTicketRuntimeState(host, ticketId, { reason: "reopen", projectId, clearStreamSeqCounter: false });
+    supersedePendingDecisionCards(host.deps.db, projectId, {
+      ticketId,
+      reason: "制作人已在子会话发送冲突解决指令，工单已重新唤醒",
+    });
+    reconcileGlobalDecisionCards(host.deps.db);
+    host.syncProjectThreadState(projectId);
+    host.syncGlobalThreadState();
+    host.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
+  }
+
+  if (!wasMergeBlocked && interrupt && existing.activeAssignmentId) {
+    const asg = host.engine.getAssignment(existing.activeAssignmentId);
+    if (asg?.driverSessionId) {
+      host.state.interruptedForSteerTickets.add(ticketId);
+      await host.driver.cancelTurn(asg.driverSessionId).catch(() => undefined);
+    }
+  }
+  host.effects.kick();
+  const detailPreview =
+    deriveEffectiveTextWithQuotes(cleanMessage, validQuotes) ||
+    attachmentSummary;
+  recordExecutionEvent(host.deps.db, {
+    projectId,
+    capsuleMessageId: host.getTicketCapsuleId(ticketId),
+    jobId: ticketId,
+    kind: "worker_steer",
+    fromNodeId: "user",
+    toNodeId: `worker:${ticketId}`,
+    actorRole: "创作者",
+    agentId: "human",
+    effectiveModelLabel: "人工纠偏",
+    title: "直接会话微调",
+    detailMd: detailPreview.slice(0, 320),
+    status: "done",
+  });
+  host.projectTicketState(ticketId);
+  return { ticket: updated, entry };
+}
+
+export async function steerTicket(
+  host: OrchestratorHost,
+  
+  projectId: string,
+  ticketId: string,
+  message: string,
+  interrupt = false,
+): Promise<SchedulingTicket> {
+  const res = await host.sendWorkerDirectMessage(
+    projectId,
+    ticketId,
+    message,
+    interrupt,
+  );
+  return res.ticket;
+}
+
+export async function handleLaunchAssignmentEffect(
+  host: OrchestratorHost,
+  payload: {
+  projectId: string;
+  ticketId: string;
+  assignmentId: string;
+  priorityHuman?: boolean;
+  isCrossCliHandoff?: boolean;
+  handoffInteractionId?: string | null;
+  recovery?: boolean;
+}): Promise<void> {
+  if (host.state.closed) {
+    throw new EffectShutdownAbortError("Server shutting down");
+  }
+  if (host.state.drainingForRestart) {
+    throw new EffectLaterError(
+      1_000,
+      "Server is draining for graceful restart; deferring new assignment launch",
+    );
+  }
+  if (!host.state.started) {
+    await host.mcpGateway.start();
+  }
+  const ticket = host.engine.getTicket(payload.ticketId);
+  const assignment = host.engine.getAssignment(payload.assignmentId);
+  if (
+    !ticket ||
+    !assignment ||
+    ticket.archivedAt !== null ||
+    ticket.status !== "queued" ||
+    ticket.endedAt != null ||
+    ticket.activeAssignmentId !== assignment.id
+  ) {
+    return;
+  }
+
+  // 发射前纯事件驱动依赖守卫：绝不再用 3s/30s EffectLaterError 伪轮询空转
+  const depCheck = host.engine.recheckDependenciesBeforeLaunch(ticket.id);
+  if (depCheck.blocked) {
+    return;
+  }
+
+  // Proactive quota & capability avoidance: skip cooled/below-buffer/incapable pools before spawning a doomed CLI process
+  const preLaunchSettings = host.readSettingsSnapshot();
+  const prePendingInputs = host.engine.listPendingInputs(ticket.id);
+  const preLaunchTriggerIds = host.collectTicketTriggerIds(
+    ticket,
+    prePendingInputs.map((inp) => inp.triggerId),
+  );
+  const preLaunchImages = host.attachments.listPromptImagesForTriggers(
+    ticket.projectId,
+    preLaunchTriggerIds,
+  );
+  const hasPreLaunchImages = preLaunchImages.length > 0;
+  const effectiveTicketModel = await host.resolveEffectiveModelId(
+    ticket.providerId,
+    ticket.modelId,
+  );
+  const proactiveCooldown = await host.getPoolCooldownForTarget(
+    ticket.providerId,
+    effectiveTicketModel,
+    preLaunchSettings,
+  );
+  const rawPreLaunchProviders =
+    host.driver.getCachedProviders?.() ??
+    host.state.lastKnownProviders ??
+    (await host.driver.listProviders(false).catch(() => []));
+  if (rawPreLaunchProviders.length > 0) {
+    host.state.lastKnownProviders = rawPreLaunchProviders;
+  }
+  const hasProbedModels = rawPreLaunchProviders.some(
+    (p) => Array.isArray(p.models) && p.models.length > 0,
+  );
+  const needsPreLaunchCapCheck =
+    hasProbedModels &&
+    (hasPreLaunchImages ||
+      Boolean(ticket.requiredCapabilities?.includes("vision")) ||
+      Boolean(ticket.requiredCapabilities?.includes("image_generation")) ||
+      Boolean(ticket.requiredCapabilities?.includes("video_generation"))) ||
+    (rawPreLaunchProviders.length > 0 && ticket.activityId === "image_create");
+  const preLaunchCapCheck = needsPreLaunchCapCheck
+    ? await host.resolveCapabilityDispatch({
+        settings: preLaunchSettings,
+        request: {
+          activity: ticket.activityId ?? "code_build",
+          difficulty: ticket.taskDifficulty ?? "medium",
+          requiredCapabilities: ticket.requiredCapabilities ?? [],
+          phase: "initial",
+          contextHints: {
+            ...(hasPreLaunchImages ? { hasImages: true } : {}),
+            explicitOverride: {
+              providerId: ticket.providerId,
+              modelId: effectiveTicketModel ?? "",
+            },
+          },
+          strictExplicitOverride: true,
+        },
+      })
+    : null;
+  if (preLaunchCapCheck?.resolved && !ticket.dispatchDecision) {
+    host.engine.updateTicketDispatchDecision(ticket.id, preLaunchCapCheck);
+  }
+  if (proactiveCooldown || (preLaunchCapCheck && !preLaunchCapCheck.resolved)) {
+    const { visitedPools, handoffCount } = host.collectTicketVisitedPools(ticket.id);
+    if (proactiveCooldown) {
+      visitedPools.add(proactiveCooldown.quotaPoolKey);
+    }
+    const fo = await host.resolveFailoverForTarget({
+      currentProviderId: ticket.providerId,
+      currentModelId: effectiveTicketModel,
+      currentEffort: ticket.modelEffort ?? null,
+      activity: ticket.activityId,
+      difficulty: ticket.taskDifficulty,
+      requiredCapabilities: ticket.requiredCapabilities,
+      hasImages: hasPreLaunchImages,
+      taskType: ticket.taskType ?? "coding",
+      ticketModelTier: ticket.modelTier,
+      settings: preLaunchSettings,
+      visitedPools,
+      handoffCount,
+    });
+    if (fo.switched) {
+      const reasonTag = proactiveCooldown
+        ? `proactive_cooldown:${proactiveCooldown.quotaPoolKey}`
+        : "capability_reroute";
+      const inter = host.recordAndAnnounceWorkerHandoff({
+        ticket,
+        fromAssignmentId: assignment.id,
+        fromProviderId: ticket.providerId,
+        fromModelId: effectiveTicketModel,
+        toProviderId: fo.providerId,
+        toModelId: fo.modelId,
+        toTier: fo.modelTier,
+        reason: reasonTag,
+        detailText: proactiveCooldown
+          ? `订阅池 ${proactiveCooldown.quotaPoolKey} 处于冷却/余量预警，启动前自动交接：${ticket.providerId}${effectiveTicketModel ? ` / ${effectiveTicketModel}` : ""} → ${fo.providerId} / ${fo.modelId}`
+          : `启动前能力校验自动路由：${ticket.providerId}${effectiveTicketModel ? ` / ${effectiveTicketModel}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+        dispatchDecision: fo.dispatchDecision ?? null,
+      });
+      host.engine.failoverTicket(ticket.id, {
+        providerId: fo.providerId,
+        modelId: fo.modelId,
+        modelEffort: fo.modelEffort ?? null,
+        modelTier: fo.modelTier,
+        dispatchDecision: fo.dispatchDecision ?? null,
+        reason: proactiveCooldown
+          ? proactiveCooldown.lastError || proactiveCooldown.quotaPoolKey
+          : fo.dispatchDecision?.reasonSummary || "capability_reroute",
+        isCrossCliHandoff: fo.providerId !== ticket.providerId,
+        handoffInteractionId: inter.id,
+      });
+      host.effects.kick();
+      host.projectTicketState(ticket.id);
+      return;
+    }
+
+    if (fo.dispatchDecision) {
+      host.engine.updateTicketDispatchDecision(ticket.id, fo.dispatchDecision);
+    }
+    const terminalTicket = host.engine.workerReport(ticket.id, {
+      state: "failed",
+      summary: fo.userMessage,
+    });
+    host.recordTerminalFailureArtifacts(
+      ticket.projectId,
+      ticket.id,
+      terminalTicket,
+      "failed",
+      fo.userMessage,
+      proactiveCooldown ? "quota_exhausted" : "terminal_failure",
+    );
+    host.projectTicketState(ticket.id);
+    return;
+  }
+
+  const project = host.deps.projectService.requireProjectById(ticket.projectId);
+  const projectRoot = host.resolveProjectRoot(ticket.projectId);
+  const unityExclusiveSerial =
+    project.engineType === "unity" && requiresUnityEditorExclusiveSerial(ticket);
+  const explicitSerial = ticket.workspaceMode === "serial_shared" || unityExclusiveSerial;
+  const unitySafeParallel =
+    project.engineType === "unity" ? isUnitySafeParallelTicket(ticket) : true;
+  const allowConcurrentReadOnly =
+    !explicitSerial && isParallelResearchTicket(ticket);
+  let acquiredSerialLease = false;
+  let enteredConcurrentReadOnly = false;
+  if (explicitSerial) {
+    const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
+    if (leaseHolder && leaseHolder !== ticket.id) {
+      throw new EffectLaterError(300, `serial_shared lease held by ${leaseHolder}`);
+    }
+    host.state.serialSharedLeases.set(ticket.projectId, ticket.id);
+    acquiredSerialLease = true;
+  }
+
+  try {
+    const plan = await host.worktrees.planWorkspaceMode(projectRoot, {
+      engineType: project.engineType,
+      forceSerial: explicitSerial,
+      hasExclusiveLock: unityExclusiveSerial && !unitySafeParallel,
+      allowDirtySnapshot: !explicitSerial,
+    });
+
+    const effectiveMode: WorkspaceMode =
+      plan.mode === "serial_shared" ? "serial_shared" : ticket.workspaceMode;
+    const runAsConcurrentReadOnly =
+      effectiveMode === "serial_shared" && allowConcurrentReadOnly;
+
+    if (effectiveMode === "serial_shared" && !runAsConcurrentReadOnly) {
+      const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
+      if (leaseHolder && leaseHolder !== ticket.id) {
+        throw new EffectLaterError(
+          300,
+          `serial_shared lease held by ${leaseHolder}`,
+        );
+      }
+      const otherRunning = host.engine
+        .listTickets(ticket.projectId)
+        .find(
+          (other) =>
+            other.id !== ticket.id &&
+            other.workspaceMode === "serial_shared" &&
+            other.status === "running" &&
+            !host.state.concurrentReadOnlyTickets.has(other.id),
+        );
+      if (otherRunning) {
+        throw new EffectLaterError(
+          300,
+          `serial_shared busy (${otherRunning.id})`,
+        );
+      }
+      host.state.serialSharedLeases.set(ticket.projectId, ticket.id);
+      acquiredSerialLease = true;
+    } else if (acquiredSerialLease) {
+      host.releaseSerialSharedLease(ticket.projectId, ticket.id);
+      acquiredSerialLease = false;
+    }
+
+    if (
+      !host.slots.tryAcquire(ticket.id, {
+        priorityHuman: payload.priorityHuman === true,
+      })
+    ) {
+      throw new EffectLaterError(400, "WorkerSlots capacity reached");
+    }
+
+    if (runAsConcurrentReadOnly) {
+      host.state.concurrentReadOnlyTickets.add(ticket.id);
+      enteredConcurrentReadOnly = true;
+    }
+
+    let workerCwd =
+      projectRoot ??
+      resolveUnboundProjectScratchDir(host.deps.config.dataDir, ticket.projectId);
+    let workerToken = "";
+    let sessionId: string | null = null;
+    let staleLaunchAborted = false;
+
+    try {
+      if (effectiveMode === "isolated_worktree" && projectRoot) {
+        if (ticket.worktreePath && fs.existsSync(ticket.worktreePath)) {
+          workerCwd = ticket.worktreePath;
+        } else {
+          const wt = await host.worktrees.createWorktree({
+            projectRoot,
+            ticketId: ticket.id,
+            slug: ticket.title,
+            targetBranch: plan.targetBranch,
+            baseCommitSha: plan.baseCommitSha,
+            snapshotUsed: plan.snapshotUsed,
+          });
+          workerCwd = wt.worktreePath;
+          host.engine.assignWorkspace(ticket.id, {
+            workspaceMode: "isolated_worktree",
+            worktreePath: wt.worktreePath,
+            branchName: wt.branchName,
+            baseGitRef: wt.baseCommitSha,
+            targetBranch: wt.targetBranch,
+          });
+        }
+      } else {
+        host.engine.assignWorkspace(ticket.id, {
+          workspaceMode: "serial_shared",
+          worktreePath: null,
+          branchName: null,
+          baseGitRef: plan.baseCommitSha,
+          targetBranch: plan.targetBranch,
+        });
+      }
+
+      const pendingInputs = host.engine.listPendingInputs(ticket.id);
+      const pendingIds = pendingInputs.map((i) => i.id);
+      const constraintsExcerpt = readConstraintsReadOnly(workerCwd);
+      const refreshedTicket = host.engine.getTicket(ticket.id)!;
+      const workerTriggerIds = host.collectTicketTriggerIds(
+        refreshedTicket,
+        pendingInputs.map((inp) => inp.triggerId),
+      );
+      const workerImages = host.attachments.listPromptImagesForTriggers(
+        refreshedTicket.projectId,
+        workerTriggerIds,
+      );
+      const workerAttachmentLines =
+        workerImages.length > 0
+          ? [
+              "",
+              "## 附带图片（只读路径，可直接查看或结合上下文处理）",
+              ...workerImages.map(
+                (img) =>
+                  `- ${img.name} (${img.mimeType}, ${Math.max(1, Math.round(img.sizeBytes / 1024))} KB): ${img.absPath}`,
+              ),
+            ]
+          : [];
+      const rawWorkerProvList =
+        host.driver.getCachedProviders?.() ?? host.state.lastKnownProviders ?? [];
+      const workerProvInfo = host.augmentProvidersWithCapabilities(rawWorkerProvList).find(
+        (p) => p.id === refreshedTicket.providerId,
+      );
+      const activeImageGenSources =
+        refreshedTicket.activityId === "image_create" ||
+        refreshedTicket.requiredCapabilities?.includes("image_generation")
+          ? host.imageGenRegistry.listActiveSourcesForProvider(
+              refreshedTicket.providerId,
+              workerProvInfo,
+            )
+          : [];
+      const imageGenHints =
+        activeImageGenSources.length > 0
+          ? host.imageGenRegistry.getExecutionHintsForProvider(
+              refreshedTicket.providerId,
+              effectiveTicketModel ?? refreshedTicket.modelId,
+              workerProvInfo,
+            )
+          : [];
+      const imageGenContractSection = buildImageGenExecutionContractPrompt({
+        activityId: refreshedTicket.activityId,
+        requiredCapabilities: refreshedTicket.requiredCapabilities,
+        providerId: refreshedTicket.providerId,
+        providerDisplayName: workerProvInfo?.displayName,
+        modelId: effectiveTicketModel ?? refreshedTicket.modelId,
+        decision: preLaunchCapCheck?.resolved
+          ? preLaunchCapCheck
+          : refreshedTicket.dispatchDecision ?? null,
+        activeSources: activeImageGenSources,
+        executionHints: imageGenHints,
+      });
+      const videoGenContractSection = buildVideoGenExecutionContractPrompt({
+        requiredCapabilities: refreshedTicket.requiredCapabilities,
+        providerId: refreshedTicket.providerId,
+        providerDisplayName: workerProvInfo?.displayName,
+        modelId: effectiveTicketModel ?? refreshedTicket.modelId,
+        decision: preLaunchCapCheck?.resolved
+          ? preLaunchCapCheck
+          : refreshedTicket.dispatchDecision ?? null,
+      });
+
+      let progressiveSkillsSection = "";
+      if (host.deps.skillService) {
+        try {
+          const availableSkills = host.deps.skillService.listSkillsForProject(
+            refreshedTicket.projectId,
+          );
+          const skillPick = selectSkillsForWorker({
+            skills: availableSkills,
+            engineType: project.engineType,
+            taskType: refreshedTicket.taskType ?? null,
+            roleLabel: refreshedTicket.roleLabel,
+            taskTitle: refreshedTicket.title,
+            query: refreshedTicket.mandate,
+            limit: 4,
+          });
+          if (skillPick.selected.length > 0) {
+            progressiveSkillsSection = materializeAndCompileProgressiveSkills(
+              skillPick.selected,
+              workerCwd,
+            );
+          }
+        } catch {
+          progressiveSkillsSection = "";
+        }
+      }
+
+      const priorAssignments = host.engine.listAssignments(refreshedTicket.id);
+      const previousAttempt = priorAssignments.find(
+        (a) => a.id !== assignment.id && a.attemptNo < assignment.attemptNo,
+      );
+      const effectiveCrossCliHandoff = Boolean(
+        payload.isCrossCliHandoff ||
+          (previousAttempt && previousAttempt.providerId !== refreshedTicket.providerId),
+      );
+      const priorSessionId = effectiveCrossCliHandoff
+        ? null
+        : assignment.attemptNo > 1 ||
+            refreshedTicket.retainedReason?.startsWith("waiting_network:")
+          ? host.engine.getLastDriverSessionId(
+              refreshedTicket.id,
+              refreshedTicket.providerId,
+            )
+          : null;
+
+      const settings = host.readSettingsSnapshot();
+      const sprintContractSection = refreshedTicket.sprintContract
+        ? formatSprintContractPromptSection(refreshedTicket.sprintContract)
+        : "";
+      const tastePromptBlock = host.harness.buildTastePromptBlock(projectRoot);
+      const mergeResumeSection =
+        refreshedTicket.retainedReason === "merge_conflict_user_resume"
+          ? (() => {
+              const mq = host.mergeQueue.getItem(refreshedTicket.id);
+              const prevFiles = mq?.conflictingFiles ?? [];
+              const lastAudit = mq?.resolutionAudit?.slice(-2) ?? [];
+              const lines = [
+                "",
+                "## 合并冲突续解上下文（来自制作人实时指令）",
+                `- 目标主干分支：${refreshedTicket.targetBranch || "main"}`,
+                ...(prevFiles.length > 0
+                  ? [`- 此前冲突文件：${prevFiles.join("、")}`]
+                  : []),
+                ...(mq?.escalationReason
+                  ? [`- 上次阻断原因：${mq.escalationReason}`]
+                  : []),
+                ...(lastAudit.length > 0
+                  ? [
+                      "- 最近自动整合记录：",
+                      ...lastAudit.map(
+                        (rec) =>
+                          `  - [${rec.stage}${rec.escalated ? "·升档" : ""}] ${rec.outcome}: ${rec.summary}`,
+                      ),
+                    ]
+                  : []),
+                "- 执行要求：请先检查当前分支与工作区状态，拉入/合并最新目标主干，严格按下方制作人最新消息解决冲突（非功能冲突保留双方功能）、清理全部冲突标记、跑通测试与 `git commit`，然后重新调用 `worker_request_merge` 提交合入！",
+              ];
+              return lines.join("\n");
+            })()
+          : "";
+      let handoffSection = "";
+      if (payload.handoffInteractionId || assignment.attemptNo > 1) {
+        const handoffCtx = buildHighFidelityHandoffContext({
+          db: host.deps.db,
+          streamStore: host.workerStreams,
+          ticket: {
+            id: refreshedTicket.id,
+            projectId: refreshedTicket.projectId,
+            title: refreshedTicket.title,
+            mandate: refreshedTicket.mandate,
+            roleLabel: refreshedTicket.roleLabel,
+            baseGitRef: refreshedTicket.baseGitRef,
+            worktreePath: refreshedTicket.worktreePath,
+            branchName: refreshedTicket.branchName,
+          },
+          pendingInputs,
+          fromProviderId: previousAttempt?.providerId ?? refreshedTicket.providerId,
+          fromModelId: previousAttempt?.modelId ?? refreshedTicket.modelId,
+          toProviderId: refreshedTicket.providerId,
+          toModelId: refreshedTicket.modelId,
+          reason:
+            refreshedTicket.retainedReason === "quota_failover"
+              ? "前任模型达到订阅上限，由同款/达标备选模型无损接力"
+              : refreshedTicket.retainedReason === "stage_delegate"
+                ? "前一阶段专家完成并主动交棒给当前执行器"
+                : refreshedTicket.retainedReason === "manual_handoff"
+                  ? "制作人手动指定当前执行器接棒"
+                  : "工单重排恢复执行",
+          worktreeCwd: workerCwd,
+          outputLanguage: settings.outputLanguage,
+        });
+        let interPrefix = "";
+        if (payload.handoffInteractionId) {
+          const interRow = listTicketInteractions(host.deps.db, refreshedTicket.id).find(
+            (x) => x.id === payload.handoffInteractionId,
+          );
+          if (interRow) {
+            try {
+              const parsedSummary = JSON.parse(interRow.summaryJson || "{}") as Record<string, unknown>;
+              const extraLines: string[] = [];
+              if (typeof parsedSummary.handoffSummary === "string" && parsedSummary.handoffSummary.trim()) {
+                extraLines.push(`### 上一阶段自述交接清单\n${parsedSummary.handoffSummary.trim()}`);
+              }
+              if (typeof parsedSummary.nextStageMandate === "string" && parsedSummary.nextStageMandate.trim()) {
+                extraLines.push(`### 本阶段专属接棒要求（请务必落实后提交合入）\n${parsedSummary.nextStageMandate.trim()}`);
+              }
+              if (typeof parsedSummary.note === "string" && parsedSummary.note.trim()) {
+                extraLines.push(`### 制作人人工交接补充说明\n${parsedSummary.note.trim()}`);
+              }
+              if (extraLines.length > 0) {
+                interPrefix = `\n\n${extraLines.join("\n\n")}`;
+              }
+            } catch {}
+          }
+          attachTargetAssignmentToInteraction(
+            host.deps.db,
+            payload.handoffInteractionId,
+            {
+              toAssignmentId: assignment.id,
+              toSeq: handoffCtx.toSeq,
+              gitSha: handoffCtx.gitSha,
+            },
+          );
+        }
+        handoffSection = `${interPrefix}\n\n${handoffCtx.markdown}`;
+      }
+
+      const workerPrompt = [
+        `你正在执行 GameStudio 工单 [${refreshedTicket.id}]：${refreshedTicket.title}`,
+        `- 任务活动 / 聚焦方向：${refreshedTicket.roleLabel}`,
+        `- 工作目录：${workerCwd}`,
+        refreshedTicket.branchName
+          ? `- 隔离分支：${refreshedTicket.branchName}（请完成改动与自测并 git commit 在当前分支，**禁止**直接修改主干分支）`
+          : runAsConcurrentReadOnly
+            ? `- 工作模式：并行只读调研工作区（仅读取仓库与输出调研结论/新建独立调研文档，严禁修改任何业务代码或已有文件）`
+            : `- 工作模式：串行共享工作区`,
+        ...(assignment.attemptNo > 1
+          ? [
+              `- 重试续做提示：当前为第 ${assignment.attemptNo} 次尝试，请先检查当前工作区已有文件与进度并在此基础上继续完成，避免重复重写。`,
+            ]
+          : []),
+        "",
+        "## 授权范围（Mandate）",
+        refreshedTicket.mandate,
+        ...(sprintContractSection ? ["", sprintContractSection] : []),
+        ...(imageGenContractSection ? ["", imageGenContractSection] : []),
+        ...(videoGenContractSection ? ["", videoGenContractSection] : []),
+        ...(tastePromptBlock ? ["", tastePromptBlock] : []),
+        ...(mergeResumeSection ? [mergeResumeSection] : []),
+        "",
+        buildOutputLanguageDirective(settings.outputLanguage, "worker"),
+        ...(constraintsExcerpt ? ["", "## 硬约束（不可违背）", constraintsExcerpt] : []),
+        ...(progressiveSkillsSection
+          ? ["", "## 推荐能力包（按引擎与任务类型精准匹配）", progressiveSkillsSection]
+          : []),
+        "",
+        "## 待处理输入",
+        ...pendingInputs.map((inp) =>
+          inp.kind === "origin" &&
+          inp.text.trim() === refreshedTicket.mandate.trim()
+            ? `- [triggerId=${inp.triggerId}] (origin) 见上方「授权范围（Mandate）」中的制作人原话与总控调度理解`
+            : `- [triggerId=${inp.triggerId}] (${inp.kind}) ${inp.text}`,
+        ),
+        ...workerAttachmentLines,
+        "",
+        buildWorkerTaskReportPromptSection({
+          taskType: refreshedTicket.taskType,
+          roleLabel: refreshedTicket.roleLabel,
+          title: refreshedTicket.title,
+          mandate: refreshedTicket.mandate,
+        }),
+        "",
+        "## 必须使用的协作 MCP 工具",
+        "- 进度汇报 / 阻塞提问：`worker_report(state, summary, humanAction?, taskReport?)`",
+        "- 阶段性检查新追加指令：`worker_check_inputs()`（提交结单时系统也会自动校验未读追单）",
+        "- 按需分页/搜索回看历史会话：`worker_read_session(afterSeq?, limit?, scope?)` / `worker_search_session(query, scope?)`",
+        "- 按需跨 CLI 协同（仅遇到瓶颈或需多阶段接力时使用）：`worker_consult_peer(question, ...)`（只读专家会诊）、`worker_request_review(focusAreas?, ...)`（异构模型盲审）、`worker_delegate_stage(handoffSummary, nextStageMandate, ...)`（阶段提交后安全交棒下一专业 CLI）",
+        "- 若后续追加消息超出本工单授权范围：调用 `worker_handback(triggerId, reason)` 原样退回总控",
+        refreshedTicket.branchName
+          ? "- 在当前隔离分支 commit 且通过验证后：调用 `worker_request_merge(summary, verificationEvidence, taskReport?)` 提交本地合入队列"
+          : "- 完成后调用 `worker_report(state='ready', summary=..., taskReport?)`",
+        ...(handoffSection ? [handoffSection] : []),
+        "",
+        buildOutputLanguageReminder(settings.outputLanguage),
+      ].join("\n");
+
+    workerToken = host.mcpGateway.issueToken({
+      role: "worker",
+      projectId: refreshedTicket.projectId,
+      ticketId: refreshedTicket.id,
+      assignmentId: assignment.id,
+      allowedWorkspaceRoot: workerCwd,
+    });
+    const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(workerToken);
+
+    // Fast pre-launch connectivity gate when waking from waiting_network
+    if (refreshedTicket.retainedReason?.startsWith("waiting_network:")) {
+      const probeRes = await host.connectivityProbe.check();
+      if (!probeRes.reachable) {
+        await host.handleWorkerFailure(
+          refreshedTicket.id,
+          null,
+          workerToken,
+          new Error(`network error: ${probeRes.detail ?? "no such host"}`),
+          settings,
+          assignment.id,
+        );
+        workerToken = "";
+        return;
+      }
+    }
+
+    const preStart = host.engine.getTicket(ticket.id);
+    if (
+      !preStart ||
+      preStart.archivedAt !== null ||
+      preStart.endedAt != null ||
+      preStart.status !== "queued" ||
+      preStart.activeAssignmentId !== assignment.id
+    ) {
+      host.slots.release(ticket.id);
+      host.mcpGateway.revokeToken(workerToken);
+      workerToken = "";
+      return;
+    }
+
+    const isNetworkResume = Boolean(
+      refreshedTicket.retainedReason?.startsWith("waiting_network:"),
+    );
+    const isHostRestartResume = Boolean(payload.recovery && !isNetworkResume);
+    const resumeLines = [
+      isNetworkResume
+        ? "此前运行因网络或进程中断暂停，现已恢复。请接着之前的进度继续完成本工单，完成后请调用收尾 MCP 工具汇报。"
+        : isHostRestartResume
+          ? `服务因升级或重启短暂中断，现已恢复执行（工单 [${refreshedTicket.id}]「${refreshedTicket.title}」第 ${assignment.attemptNo} 次尝试）。请先核对当前工作区已有进度，接着中断前的工作继续完成本工单，切勿重头重做；全部完成后请调用收尾 MCP 工具汇报。`
+          : `工单 [${refreshedTicket.id}]（「${refreshedTicket.title}」）已恢复执行（第 ${assignment.attemptNo} 次尝试）。请先检查当前工作区已有变更，结合以下最新输入继续完成本工单。`,
+    ];
+    if (mergeResumeSection) {
+      resumeLines.push(mergeResumeSection);
+    }
+    if (imageGenContractSection) {
+      resumeLines.push("", imageGenContractSection);
+    }
+    if (videoGenContractSection) {
+      resumeLines.push("", videoGenContractSection);
+    }
+    if (pendingInputs.length > 0) {
+      resumeLines.push(
+        "",
+        "## 待处理输入",
+        ...pendingInputs.map(
+          (inp) => `- [triggerId=${inp.triggerId}] (${inp.kind}) ${inp.text}`,
+        ),
+      );
+    }
+    if (workerAttachmentLines.length > 0) {
+      resumeLines.push(...workerAttachmentLines);
+    }
+    resumeLines.push("", buildOutputLanguageReminder(settings.outputLanguage));
+    const resumePrompt = resumeLines.join("\n");
+
+    host.ensureInputsRecordedInStream(
+      refreshedTicket.projectId,
+      refreshedTicket.id,
+      assignment.id,
+      pendingInputs,
+    );
+    host.workerStreams.beginTurn(ticket.id);
+
+    let lastLiveBroadcastAt = 0;
+    const notifyLiveLogUpdate = () => {
+      const now = Date.now();
+      if (now - lastLiveBroadcastAt >= 400) {
+        lastLiveBroadcastAt = now;
+        host.deps.onBroadcastDispatchUpdated?.(ticket.projectId);
+      }
+    };
+
+    const workerPluginServers =
+      host.mcpGateway.listAvailablePluginMcpServersForRole("worker");
+    const finalWorkerPrompt = appendPluginMcpPromptHints(
+      workerPrompt,
+      "worker",
+      workerPluginServers,
+    );
+    const finalResumePrompt = appendPluginMcpPromptHints(
+      resumePrompt,
+      "worker",
+      workerPluginServers,
+    );
+    const handle = await host.driver.startSession({
+      projectId: refreshedTicket.projectId,
+      role: "worker",
+      providerId: refreshedTicket.providerId,
+      modelId: refreshedTicket.modelId,
+      modelEffort: refreshedTicket.modelEffort ?? null,
+      cwd: workerCwd,
+      ticketId: refreshedTicket.id,
+      assignmentId: assignment.id,
+      initialPrompt: finalWorkerPrompt,
+      ...(workerImages.length > 0 ? { images: workerImages } : {}),
+      resumeSessionId: priorSessionId,
+      resumePrompt: finalResumePrompt,
+      mcpToken: workerToken,
+      mcpHttpUrl,
+      sandboxPolicy: {
+        ...WORKER_SANDBOX_POLICY,
+        allowedWorkspaceRoot: workerCwd,
+        ...(workerImages.length > 0
+          ? { allowedReadOnlyPaths: workerImages.map((img) => img.absPath) }
+          : {}),
+      },
+      onModelResolved: (resolvedModel) => {
+        if (!refreshedTicket.modelId && resolvedModel) {
+          host.engine.updateAssignmentModel(
+            ticket.id,
+            assignment.id,
+            resolvedModel,
+            refreshedTicket.modelTier,
+          );
+        }
+      },
+      onSessionCreated: (sid, meta) => {
+        const marked = host.engine.markAssignmentRunning(ticket.id, assignment.id, sid);
+        if (!marked) {
+          staleLaunchAborted = true;
+          host.slots.release(ticket.id);
+          if (workerToken) {
+            host.mcpGateway.revokeToken(workerToken);
+            workerToken = "";
+          }
+          void host.driver.stopSession(sid).catch(() => undefined);
+          return;
+        }
+        sessionId = sid;
+        host.state.activeSessionTokens.set(sid, workerToken);
+        host.state.ticketActiveSessionId.set(ticket.id, sid);
+        host.state.activityTracker.start(ticket.id);
+        host.engine.markInputsDelivered(ticket.id, pendingIds);
+        host.workerStreams.updateDeliveryStatusByTriggers(
+          refreshedTicket.projectId,
+          ticket.id,
+          pendingInputs.map((i) => i.triggerId),
+          "delivered",
+        );
+        host.workerStreams.recordSystemEvent({
+          projectId: refreshedTicket.projectId,
+          ticketId: ticket.id,
+          assignmentId: assignment.id,
+          subject: "session_started",
+          body: `Worker #${assignment.attemptNo} (${refreshedTicket.providerId}${refreshedTicket.modelId ? ` · ${refreshedTicket.modelId}` : ""}) ${meta?.resumed ? "已热恢复原会话" : "已启动会话"}`,
+        });
+        recordExecutionEvent(host.deps.db, {
+          projectId: refreshedTicket.projectId,
+          capsuleMessageId: host.getTicketCapsuleId(ticket.id),
+          jobId: ticket.id,
+          kind: "worker_started",
+          fromNodeId: "coordinator",
+          toNodeId: `worker:${ticket.id}`,
+          actorRole: refreshedTicket.roleLabel,
+          agentId: refreshedTicket.providerId,
+          modelId: refreshedTicket.modelId,
+          effectiveModelLabel: refreshedTicket.modelId || "默认模型",
+          modelTier: refreshedTicket.modelTier ?? "t2",
+          title: `启动 ${refreshedTicket.roleLabel}：${refreshedTicket.title}`,
+          detailMd: `会话 ${sid} @ ${workerCwd}`,
+          status: "running",
+        });
+        host.projectTicketState(ticket.id);
+      },
+      onUpdate: (ev) => {
+        const tracked = host.state.activityTracker.onEvent(ticket.id, ev);
+        host.workerStreams.onAcpEvent(
+          ticket.projectId,
+          ticket.id,
+          assignment.id,
+          ev,
+          tracked.activity,
+        );
+        if (tracked.loopDetected) {
+          const loopTitle =
+            tracked.loopDetected.kind === "file_edit_thrash"
+              ? `单文件反复改写震荡预警 (${tracked.loopDetected.streak}x)`
+              : tracked.loopDetected.kind === "prolonged_no_progress"
+                ? `长时间无工具推进预警 (${tracked.loopDetected.streak}x)`
+                : `工具连续失败预警 (${tracked.loopDetected.streak}x)`;
+          recordExecutionEvent(host.deps.db, {
+            projectId: ticket.projectId,
+            capsuleMessageId: host.getTicketCapsuleId(ticket.id),
+            jobId: ticket.id,
+            kind: "watchdog_probe",
+            fromNodeId: "coordinator",
+            toNodeId: `worker:${ticket.id}`,
+            actorRole: "监督",
+            agentId: refreshedTicket.providerId,
+            modelId: refreshedTicket.modelId,
+            effectiveModelLabel: refreshedTicket.modelId || "默认模型",
+            title: loopTitle,
+            detailMd: tracked.loopDetected.toolTitle,
+            status: "warning",
+          });
+          if (
+            tracked.loopDetected.kind === "file_edit_thrash" &&
+            tracked.loopDetected.targetFile
+          ) {
+            try {
+              host.harness.analyzeTicketReworkAndPropose(ticket.projectId, {
+                ticketId: ticket.id,
+                title: ticket.title,
+                kind: "protected_path",
+                protectedPath: tracked.loopDetected.targetFile,
+                rationale: `工单 [${ticket.id}] 连续 ${tracked.loopDetected.streak} 次修改 \`${tracked.loopDetected.targetFile}\` 引发震荡，建议审核是否将其加入 protected_paths。`,
+              });
+            } catch {}
+          }
+          const loopActionText =
+            tracked.loopDetected.kind === "file_edit_thrash"
+              ? `连续修改震荡 ${tracked.loopDetected.streak} 次`
+              : tracked.loopDetected.kind === "prolonged_no_progress"
+                ? `长时间无推进 (${tracked.loopDetected.streak} 次)`
+                : `已连续失败 ${tracked.loopDetected.streak} 次`;
+          host.insertDispatchMessage(ticket.projectId, {
+            role: "dispatcher",
+            kind: "text",
+            contentMd: `注意：工单 [${ticket.id}]（「${ticket.title}」）的工具 \`${tracked.loopDetected.toolTitle}\` ${loopActionText}。系统未自动终止该 Worker，如需干预可在右侧抽屉发送插话指令或手动停止。`,
+            status: "sent",
+            payload: {
+              ticketId: ticket.id,
+              loopWarning: true,
+              loopKind: tracked.loopDetected.kind,
+              toolTitle: tracked.loopDetected.toolTitle,
+              streak: tracked.loopDetected.streak,
+            },
+          });
+          lastLiveBroadcastAt = Date.now();
+          host.deps.onBroadcastDispatchUpdated?.(ticket.projectId);
+        }
+
+        if (tracked.changed) {
+          notifyLiveLogUpdate();
+        }
+      },
+    });
+    const postTurnTicket = host.engine.getTicket(ticket.id);
+    host.workerStreams.flushActiveTurn(
+      refreshedTicket.projectId,
+      ticket.id,
+      assignment.id,
+      handle.text,
+      host.state.activityTracker.get(ticket.id),
+      {
+        settleRunningToolsAs:
+          postTurnTicket?.status === "failed" ||
+          postTurnTicket?.status === "stopped" ||
+          postTurnTicket?.status === "blocked"
+            ? "failed"
+            : "completed",
+      },
+    );
+
+    const effectiveSessionId = sessionId ?? handle.sessionId;
+    if (host.state.closed) {
+      host.state.activityTracker.clear(ticket.id);
+      host.slots.release(ticket.id);
+      if (effectiveSessionId) {
+        host.state.activeSessionTokens.delete(effectiveSessionId);
+        await host.driver.stopSession(effectiveSessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+      throw new EffectShutdownAbortError("Server shutting down");
+    }
+    if (staleLaunchAborted) {
+      host.state.activityTracker.clear(ticket.id);
+      host.slots.release(ticket.id);
+      if (effectiveSessionId) {
+        host.state.activeSessionTokens.delete(effectiveSessionId);
+        await host.driver.stopSession(effectiveSessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+      return;
+    }
+    if (!sessionId && effectiveSessionId) {
+      const markedFallback = host.engine.markAssignmentRunning(
+        ticket.id,
+        assignment.id,
+        effectiveSessionId,
+      );
+      if (!markedFallback) {
+        host.state.activityTracker.clear(ticket.id);
+        host.slots.release(ticket.id);
+        await host.driver.stopSession(effectiveSessionId).catch(() => undefined);
+        if (workerToken) {
+          host.mcpGateway.revokeToken(workerToken);
+          workerToken = "";
+        }
+        return;
+      }
+      sessionId = effectiveSessionId;
+      host.state.activeSessionTokens.set(sessionId, workerToken);
+      host.state.ticketActiveSessionId.set(ticket.id, sessionId);
+      host.state.activityTracker.start(ticket.id);
+      host.engine.markInputsDelivered(ticket.id, pendingIds);
+      host.workerStreams.updateDeliveryStatusByTriggers(
+        refreshedTicket.projectId,
+        ticket.id,
+        pendingInputs.map((i) => i.triggerId),
+        "delivered",
+      );
+    }
+    if (handle.modelId?.trim()) {
+      host.deps.db
+        .prepare(
+          "UPDATE orca_worker_jobs SET runtime_detected_model = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(handle.modelId.trim(), Date.now(), ticket.id);
+    }
+
+    const currentAfterTurn = host.engine.getTicket(ticket.id);
+    if (
+      currentAfterTurn &&
+      currentAfterTurn.activeAssignmentId !== assignment.id
+    ) {
+      if (effectiveSessionId) {
+        host.state.activeSessionTokens.delete(effectiveSessionId);
+        await host.driver
+          .stopSession(effectiveSessionId)
+          .catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+      return;
+    }
+
+    let after = host.engine.getTicket(ticket.id);
+    const hasPendingHumanFollowUp =
+      host.state.interruptedForSteerTickets.has(ticket.id) ||
+      host.state.activeDeliverInputTickets.has(ticket.id) ||
+      host.engine.listPendingInputs(ticket.id).length > 0;
+    if (after && after.status === "running" && hasPendingHumanFollowUp) {
+      host.state.interruptedForSteerTickets.delete(ticket.id);
+      host.effects.rescheduleDueNow("deliver_input", ticket.id);
+      host.effects.kick();
+      host.projectTicketState(ticket.id);
+      return;
+    }
+
+    if (after && after.status === "running") {
+      // Silent-exit guard: preserve underlying follow-up error instead of swallowing it
+      let followUpErr: unknown = null;
+      try {
+        const liveOutputLanguage = host.readSettingsSnapshot().outputLanguage;
+        await host.driver.sendPrompt(
+          effectiveSessionId,
+          [
+            "注意：你已结束本轮输出但未调用收尾 MCP 工具。请立即提交更改并调用 `worker_request_merge`（隔离分支）或 `worker_report(state='ready'|'failed', summary=...)`。",
+            buildOutputLanguageReminder(liveOutputLanguage),
+          ].join("\n"),
+        );
+      } catch (err) {
+        followUpErr = err;
+      }
+      after = host.engine.getTicket(ticket.id);
+      if (after && after.status === "running") {
+        const failureErr =
+          followUpErr ??
+          new Error(
+            "Silent exit after reminder: Worker exited silently without reporting completion via MCP",
+          );
+        await host.handleWorkerFailure(
+          ticket.id,
+          effectiveSessionId,
+          workerToken,
+          failureErr,
+          settings,
+          assignment.id,
+        );
+        workerToken = "";
+        return;
+      }
+    }
+
+    if (
+      after &&
+      after.status !== "running" &&
+      after.status !== "waiting_human"
+    ) {
+      host.state.activityTracker.clear(ticket.id);
+      if (effectiveSessionId) {
+        host.state.activeSessionTokens.delete(effectiveSessionId);
+        await host.driver.stopSession(effectiveSessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+    } else if (after && after.status === "running") {
+      host.projectTicketState(ticket.id);
+    }
+  } catch (err) {
+    if (err instanceof EffectShutdownAbortError || host.state.closed) {
+      host.workerStreams.flushActiveTurn(
+        ticket.projectId,
+        ticket.id,
+        assignment.id,
+        null,
+        host.state.activityTracker.get(ticket.id),
+        { settleRunningToolsAs: "failed" },
+      );
+      host.state.activityTracker.clear(ticket.id);
+      host.slots.release(ticket.id);
+      if (sessionId) {
+        host.state.activeSessionTokens.delete(sessionId);
+        await host.driver.stopSession(sessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+      throw err instanceof EffectShutdownAbortError
+        ? err
+        : new EffectShutdownAbortError("Server shutting down");
+    }
+    if (err instanceof EffectLaterError) {
+      host.state.activityTracker.clear(ticket.id);
+      host.slots.release(ticket.id);
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+      }
+      throw err;
+    }
+    if (staleLaunchAborted) {
+      host.state.activityTracker.clear(ticket.id);
+      host.slots.release(ticket.id);
+      if (sessionId) {
+        host.state.activeSessionTokens.delete(sessionId);
+        await host.driver.stopSession(sessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+      }
+      return;
+    }
+    const afterErr = host.engine.getTicket(ticket.id);
+    if (afterErr && afterErr.activeAssignmentId !== assignment.id) {
+      if (sessionId) {
+        host.state.activeSessionTokens.delete(sessionId);
+        await host.driver.stopSession(sessionId).catch(() => undefined);
+      }
+      if (workerToken) {
+        host.mcpGateway.revokeToken(workerToken);
+        workerToken = "";
+      }
+      return;
+    }
+    const interruptedForSteer =
+      sessionId &&
+      afterErr &&
+      afterErr.status === "running" &&
+      (host.state.interruptedForSteerTickets.has(ticket.id) ||
+        host.state.activeDeliverInputTickets.has(ticket.id) ||
+        host.engine.listPendingInputs(ticket.id).length > 0);
+    if (interruptedForSteer) {
+      host.state.interruptedForSteerTickets.delete(ticket.id);
+      host.effects.rescheduleDueNow("deliver_input", ticket.id);
+      host.effects.kick();
+      host.projectTicketState(ticket.id);
+      return;
+    }
+    await host.handleWorkerFailure(
+      ticket.id,
+      sessionId,
+      workerToken,
+      err,
+      host.readSettingsSnapshot(),
+      assignment.id,
+    );
+    }
+  } finally {
+    if (enteredConcurrentReadOnly) {
+      host.state.concurrentReadOnlyTickets.delete(ticket.id);
+    }
+    if (acquiredSerialLease) {
+      host.releaseSerialSharedLease(ticket.projectId, ticket.id);
+    }
+  }
+}
+
+export async function handleDeliverInputEffect(
+  host: OrchestratorHost,
+  ticketId: string): Promise<void> {
+  const ticket = host.engine.getTicket(ticketId);
+  if (!ticket || !ticket.activeAssignmentId) return;
+  if (
+    ticket.endedAt != null ||
+    ticket.status === "stopped" ||
+    ticket.status === "merged" ||
+    ticket.status === "ready_to_merge" ||
+    ticket.status === "merging" ||
+    ticket.status === "merge_blocked"
+  ) {
+    return;
+  }
+
+  const pending = host.engine.listPendingInputs(ticketId);
+  if (pending.length === 0) return;
+
+  const asg = host.engine.getAssignment(ticket.activeAssignmentId);
+  if (
+    !asg ||
+    asg.status === "completed" ||
+    asg.status === "stopped" ||
+    asg.status === "failed"
+  ) {
+    return;
+  }
+  if (!asg.driverSessionId) {
+    throw new EffectLaterError(50, "Worker session still initializing");
+  }
+
+  const inputIds = pending.map((i) => i.id);
+  const triggerIds = pending.map((i) => i.triggerId);
+  host.ensureInputsRecordedInStream(ticket.projectId, ticketId, asg.id, pending);
+  const followUpImages = host.attachments.listPromptImagesForTriggers(
+    ticket.projectId,
+    triggerIds,
+  );
+  if (followUpImages.length > 0) {
+    const deliverSettings = host.readSettingsSnapshot();
+    const rawProvList =
+      host.driver.getCachedProviders?.() ??
+      host.state.lastKnownProviders ??
+      (await host.driver.listProviders(false).catch(() => []));
+    const anyHasModels = rawProvList.some(
+      (p) => Array.isArray(p.models) && p.models.length > 0,
+    );
+    if (anyHasModels) {
+      const effModelForVision = await host.resolveEffectiveModelId(
+        ticket.providerId,
+        ticket.modelId,
+      );
+      const visionCheck = await host.resolveCapabilityDispatch({
+        settings: deliverSettings,
+        request: {
+          activity: ticket.activityId ?? "code_build",
+          difficulty: ticket.taskDifficulty ?? "medium",
+          requiredCapabilities: ticket.requiredCapabilities ?? [],
+          phase: "initial",
+          contextHints: {
+            hasImages: true,
+            explicitOverride: {
+              providerId: ticket.providerId,
+              modelId: effModelForVision ?? "",
+            },
+          },
+          strictExplicitOverride: true,
+        },
+      });
+      if (!visionCheck.resolved) {
+        const { visitedPools, handoffCount } = host.collectTicketVisitedPools(ticketId);
+        const fo = await host.resolveFailoverForTarget({
+          currentProviderId: ticket.providerId,
+          currentModelId: effModelForVision,
+          currentEffort: ticket.modelEffort ?? null,
+          activity: ticket.activityId,
+          difficulty: ticket.taskDifficulty,
+          requiredCapabilities: ticket.requiredCapabilities,
+          hasImages: true,
+          taskType: ticket.taskType ?? "coding",
+          ticketModelTier: ticket.modelTier,
+          settings: deliverSettings,
+          visitedPools,
+          handoffCount,
+        });
+        host.clearWaitingHumanTimer(ticketId);
+        host.state.activityTracker.clear(ticketId);
+        if (asg.driverSessionId) {
+          host.state.activeSessionTokens.delete(asg.driverSessionId);
+          await host.driver.stopSession(asg.driverSessionId).catch(() => undefined);
+        }
+        if (fo.switched) {
+          const inter = host.recordAndAnnounceWorkerHandoff({
+            ticket,
+            fromAssignmentId: asg.id,
+            fromProviderId: ticket.providerId,
+            fromModelId: effModelForVision,
+            toProviderId: fo.providerId,
+            toModelId: fo.modelId,
+            toTier: fo.modelTier,
+            reason: "capability_reroute:vision",
+            detailText: `追单附带图片，当前模型不支持视觉能力，自动交接至视觉模型：${ticket.providerId}${effModelForVision ? ` / ${effModelForVision}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+            dispatchDecision: fo.dispatchDecision ?? null,
+          });
+          const nextReqCaps = Array.from(
+            new Set<ModelCapabilityId>([
+              ...(ticket.requiredCapabilities ?? []),
+              "vision",
+            ]),
+          );
+          host.engine.failoverTicket(ticketId, {
+            providerId: fo.providerId,
+            modelId: fo.modelId,
+            modelEffort: fo.modelEffort ?? null,
+            modelTier: fo.modelTier,
+            requiredCapabilities: nextReqCaps,
+            dispatchDecision: fo.dispatchDecision ?? null,
+            reason: "追单附带图片需要 vision 视觉能力，已切换至视觉模型继续处理",
+            isCrossCliHandoff: fo.providerId !== ticket.providerId,
+            handoffInteractionId: inter.id,
+          });
+          host.effects.kick();
+          host.projectTicketState(ticketId);
+          return;
+        }
+        if (fo.dispatchDecision) {
+          host.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
+        }
+        host.slots.release(ticketId);
+        host.engine.workerReport(ticketId, {
+          state: "failed",
+          summary: fo.userMessage,
+        });
+        host.recordTerminalFailureArtifacts(
+          ticket.projectId,
+          ticketId,
+          ticket,
+          "failed",
+          fo.userMessage,
+          "terminal_failure",
+        );
+        cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId: ticket.projectId, sessionId: asg.driverSessionId });
+        host.projectTicketState(ticketId);
+        return;
+      }
+    }
+  }
+  const formattedLines = pending.map(
+    (inp) => `[triggerId=${inp.triggerId}] (${inp.kind}): ${inp.text}`,
+  );
+  if (pending.some((inp) => inp.fromHuman)) {
+    formattedLines.push(
+      "（制作人在实时会话中发来直接消息，请先在对话中清晰回应制作人的提问/要求，然后继续推进并完成本工单；若需要制作人进一步拍板请调用 worker_report(state='blocked', humanAction=...)；全部完成后调用收尾 MCP 工具。）",
+    );
+  }
+  if (followUpImages.length > 0) {
+    formattedLines.push(
+      "附带图片（只读路径）：",
+      ...followUpImages.map(
+        (img) =>
+          `- ${img.name} (${img.mimeType}, ${Math.max(1, Math.round(img.sizeBytes / 1024))} KB): ${img.absPath}`,
+      ),
+    );
+  }
+  formattedLines.push(
+    buildOutputLanguageReminder(host.readSettingsSnapshot().outputLanguage),
+  );
+  const formatted = formattedLines.join("\n\n");
+  const inputIdSet = new Set(inputIds);
+  let dispatched = false;
+  host.state.activeDeliverInputTickets.add(ticketId);
+  host.workerStreams.beginTurn(ticketId);
+  try {
+    const promptRes = await host.driver.sendPrompt(asg.driverSessionId, formatted, {
+      ...(followUpImages.length > 0 ? { images: followUpImages } : {}),
+      shouldSkip: () => {
+        const curTicket = host.engine.getTicket(ticketId);
+        if (
+          !curTicket ||
+          curTicket.endedAt != null ||
+          curTicket.activeAssignmentId !== asg.id ||
+          (curTicket.status !== "running" && curTicket.status !== "waiting_human")
+        ) {
+          return true;
+        }
+        const stillPending = host.engine.listPendingInputs(ticketId);
+        return !stillPending.some((inp) => inputIdSet.has(inp.id));
+      },
+      onDispatched: () => {
+        dispatched = true;
+        host.engine.markInputsDelivered(ticketId, inputIds);
+        host.workerStreams.updateDeliveryStatusByTriggers(
+          ticket.projectId,
+          ticketId,
+          triggerIds,
+          "delivered",
+        );
+      },
+    });
+    if (promptRes?.stopReason === "skipped") {
+      return;
+    }
+    if (host.state.closed) {
+      if (dispatched) {
+        host.engine.markInputsUndelivered(ticketId, inputIds);
+      }
+      host.workerStreams.flushActiveTurn(
+        ticket.projectId,
+        ticketId,
+        asg.id,
+        promptRes?.text ?? null,
+        host.state.activityTracker.get(ticketId),
+        { settleRunningToolsAs: "failed" },
+      );
+      throw new EffectShutdownAbortError("Server shutting down");
+    }
+    if (!dispatched) {
+      host.engine.markInputsDelivered(ticketId, inputIds);
+      host.workerStreams.updateDeliveryStatusByTriggers(
+        ticket.projectId,
+        ticketId,
+        triggerIds,
+        "delivered",
+      );
+    }
+    host.workerStreams.flushActiveTurn(
+      ticket.projectId,
+      ticketId,
+      asg.id,
+      promptRes?.text ?? null,
+      host.state.activityTracker.get(ticketId),
+      { settleRunningToolsAs: "completed" },
+    );
+    const afterSend = host.engine.getTicket(ticketId);
+    if (!afterSend || afterSend.status === "stopped" || afterSend.status === "merged") {
+      return;
+    }
+    host.projectTicketState(ticketId);
+  } catch (err) {
+    if (err instanceof EffectShutdownAbortError || host.state.closed) {
+      if (dispatched) {
+        host.engine.markInputsUndelivered(ticketId, inputIds);
+      }
+      host.workerStreams.flushActiveTurn(
+        ticket.projectId,
+        ticketId,
+        asg.id,
+        null,
+        host.state.activityTracker.get(ticketId),
+        { settleRunningToolsAs: "failed" },
+      );
+      throw err instanceof EffectShutdownAbortError
+        ? err
+        : new EffectShutdownAbortError("Server shutting down");
+    }
+    const latest = host.engine.getTicket(ticketId);
+    const latestAsg = host.engine.getAssignment(asg.id);
+    if (
+      !latest ||
+      latest.endedAt != null ||
+      latest.status === "stopped" ||
+      latest.status === "merged" ||
+      latest.status === "ready_to_merge" ||
+      latest.status === "merging" ||
+      latest.status === "merge_blocked" ||
+      (latest.activeAssignmentId && latest.activeAssignmentId !== asg.id) ||
+      latestAsg?.status === "completed"
+    ) {
+      return;
+    }
+
+    const errMsg = err instanceof Error ? err.message : String(err);
+    host.workerStreams.flushActiveTurn(
+      latest.projectId,
+      ticketId,
+      asg.id,
+      null,
+      host.state.activityTracker.get(ticketId),
+      { settleRunningToolsAs: "failed" },
+    );
+
+    const deliverSettings = host.readSettingsSnapshot();
+    const effectiveWorkerModelForCheck = await host.resolveEffectiveModelId(
+      latest.providerId,
+      latest.modelId,
+    );
+    const deliverPoolId = host.extractPoolIdForTarget(
+      latest.providerId,
+      effectiveWorkerModelForCheck,
+      errMsg,
+    );
+    const deliverRecovery =
+      classifyFailure(errMsg) === "quota_exhausted"
+        ? {
+            action: "failover_quota" as const,
+            resetHint: parseQuotaResetHint(errMsg).resetHint,
+            suggestedCooldownMs: parseQuotaResetHint(errMsg).suggestedCooldownMs,
+          }
+        : await evaluateRecoveryDecision({
+            key: `deliver:${ticketId}`,
+            rateLimitKey: host.quotaCooldowns.buildPoolKey(latest.providerId, deliverPoolId),
+            errorMessage: errMsg,
+            tracker: host.state.recoveryTracker,
+            connectivityProbe: host.connectivityProbe,
+            maxAutoHealRounds: 0,
+            treatRepeatedRateLimitAsCooldown:
+              deliverSettings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
+          });
+    if (deliverRecovery.action === "failover_quota") {
+      const effectiveWorkerModel = effectiveWorkerModelForCheck;
+      const poolId = deliverPoolId;
+      host.quotaCooldowns.markPoolExhausted({
+        providerId: latest.providerId,
+        poolId,
+        lastError: errMsg,
+        resetHint: deliverRecovery.resetHint,
+        cooldownMs: deliverRecovery.suggestedCooldownMs,
+        source: "runtime_error",
+      });
+      const { visitedPools, handoffCount } = host.collectTicketVisitedPools(ticketId);
+      visitedPools.add(host.quotaCooldowns.buildPoolKey(latest.providerId, poolId));
+      const fo = await host.resolveFailoverForTarget({
+        currentProviderId: latest.providerId,
+        currentModelId: effectiveWorkerModel,
+        currentEffort: latest.modelEffort ?? null,
+        activity: latest.activityId,
+        difficulty: latest.taskDifficulty,
+        requiredCapabilities: latest.requiredCapabilities,
+        hasImages: followUpImages.length > 0,
+        taskType: latest.taskType ?? "coding",
+        ticketModelTier: latest.modelTier,
+        settings: deliverSettings,
+        visitedPools,
+        handoffCount,
+      });
+
+      if (fo.switched && fo.mode === "same_cli_hot_switch" && host.driver.switchSessionModel) {
+        const hotSwitched = await host.driver
+          .switchSessionModel(asg.driverSessionId, fo.modelId, fo.modelEffort ?? null)
+          .catch(() => false);
+        if (hotSwitched) {
+          host.engine.updateAssignmentModel(
+            ticketId,
+            asg.id,
+            fo.modelId,
+            fo.modelTier,
+            fo.modelEffort,
+          );
+          if (fo.dispatchDecision) {
+            host.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
+          }
+          const inter = host.recordAndAnnounceWorkerHandoff({
+            ticket: latest,
+            fromAssignmentId: asg.id,
+            fromProviderId: latest.providerId,
+            fromModelId: latest.modelId,
+            toProviderId: fo.providerId,
+            toModelId: fo.modelId,
+            toTier: fo.modelTier,
+            reason: `quota_exhausted:${deliverRecovery.resetHint ?? "limit"}`,
+            detailText: `同 CLI 会话内无损热切换模型：${latest.providerId}${latest.modelId ? ` / ${latest.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+            dispatchDecision: fo.dispatchDecision ?? null,
+          });
+          attachTargetAssignmentToInteraction(host.deps.db, inter.id, {
+            toAssignmentId: asg.id,
+          });
+          try {
+            const retryPromptRes = await host.driver.sendPrompt(
+              asg.driverSessionId,
+              formatted,
+              {
+                ...(followUpImages.length > 0 ? { images: followUpImages } : {}),
+                onDispatched: () => {
+                  dispatched = true;
+                  host.engine.markInputsDelivered(ticketId, inputIds);
+                  host.workerStreams.updateDeliveryStatusByTriggers(
+                    latest.projectId,
+                    ticketId,
+                    triggerIds,
+                    "delivered",
+                  );
+                },
+              },
+            );
+            host.workerStreams.flushActiveTurn(
+              latest.projectId,
+              ticketId,
+              asg.id,
+              retryPromptRes?.text ?? null,
+              host.state.activityTracker.get(ticketId),
+              { settleRunningToolsAs: "completed" },
+            );
+            host.projectTicketState(ticketId);
+            return;
+          } catch {
+            // Fall through to full failover / termination below if secondary model also fails
+          }
+        }
+      }
+
+      if (dispatched) {
+        host.engine.markInputsUndelivered(ticketId, inputIds);
+      }
+      host.clearWaitingHumanTimer(ticketId);
+      host.state.activityTracker.clear(ticketId);
+      if (asg.driverSessionId) {
+        host.state.activeSessionTokens.delete(asg.driverSessionId);
+        await host.driver.stopSession(asg.driverSessionId).catch(() => undefined);
+      }
+
+      if (fo.switched) {
+        const inter = host.recordAndAnnounceWorkerHandoff({
+          ticket: latest,
+          fromAssignmentId: asg.id,
+          fromProviderId: latest.providerId,
+          fromModelId: latest.modelId,
+          toProviderId: fo.providerId,
+          toModelId: fo.modelId,
+          toTier: fo.modelTier,
+          reason: `quota_exhausted:${deliverRecovery.resetHint ?? "limit"}`,
+          detailText: `订阅额度达上限，追单自动交接：${latest.providerId}${latest.modelId ? ` / ${latest.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+          dispatchDecision: fo.dispatchDecision ?? null,
+        });
+        host.engine.failoverTicket(ticketId, {
+          providerId: fo.providerId,
+          modelId: fo.modelId,
+          modelEffort: fo.modelEffort ?? null,
+          modelTier: fo.modelTier,
+          dispatchDecision: fo.dispatchDecision ?? null,
+          reason: errMsg,
+          isCrossCliHandoff: fo.providerId !== latest.providerId,
+          handoffInteractionId: inter.id,
+        });
+        host.projectTicketState(ticketId);
+        return;
+      }
+
+      host.slots.release(ticketId);
+      host.engine.workerReport(ticketId, {
+        state: "failed",
+        summary: fo.userMessage,
+      });
+      host.recordTerminalFailureArtifacts(
+        latest.projectId,
+        ticketId,
+        latest,
+        "failed",
+        fo.userMessage,
+        "quota_exhausted",
+      );
+      cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId: latest.projectId, sessionId: asg.driverSessionId });
+      host.projectTicketState(ticketId);
+      return;
+    }
+
+    if (dispatched) {
+      host.engine.markInputsUndelivered(ticketId, inputIds);
+    }
+    host.clearWaitingHumanTimer(ticketId);
+    host.engine.retryTicket(ticketId, { priorityHuman: true });
+    host.projectTicketState(ticketId);
+  } finally {
+    host.state.activeDeliverInputTickets.delete(ticketId);
+  }
+}
+
+export function recordTerminalFailureArtifacts(
+  host: OrchestratorHost,
+  
+  projectId: string,
+  ticketId: string,
+  ticket: SchedulingTicket | null,
+  statusLabel: string,
+  summary: string,
+  category?: string,
+): void {
+  recordExecutionEvent(host.deps.db, {
+    projectId,
+    capsuleMessageId: host.getTicketCapsuleId(ticketId),
+    jobId: ticketId,
+    kind: "worker_failed",
+    fromNodeId: `worker:${ticketId}`,
+    toNodeId: "coordinator",
+    actorRole: ticket?.roleLabel ?? "开发",
+    agentId: ticket?.providerId ?? "antigravity",
+    modelId: ticket?.modelId ?? null,
+    effectiveModelLabel: ticket?.modelId || "默认模型",
+    title: `工单受阻：${ticket?.title ?? ticketId}`,
+    detailMd: summary.slice(0, 320),
+    status: statusLabel,
+  });
+  host.insertDispatchMessage(projectId, {
+    role: "system",
+    kind: "error",
+    contentMd: `工单 ${ticketId}（${ticket?.title ?? ticketId}）失败：${summary}`,
+    status: "sent",
+    payload: { ticketId, ...(category ? { category } : {}) },
+  });
+}
+
+export function isTicketImmuneToFailure(
+  host: OrchestratorHost,
+  
+  ticket: SchedulingTicket | null,
+  assignmentId?: string | null,
+): boolean {
+  if (!ticket || ticket.endedAt != null) {
+    return true;
+  }
+  if (
+    ticket.status === "stopped" ||
+    ticket.status === "merged" ||
+    ticket.status === "ready_to_merge" ||
+    ticket.status === "merging" ||
+    ticket.status === "merge_blocked" ||
+    ticket.status === "waiting_human"
+  ) {
+    return true;
+  }
+  if (assignmentId) {
+    if (
+      ticket.activeAssignmentId &&
+      ticket.activeAssignmentId !== assignmentId
+    ) {
+      return true;
+    }
+    const asg = host.engine.getAssignment(assignmentId);
+    if (asg && asg.status === "completed") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function handleWorkerFailure(
+  host: OrchestratorHost,
+  
+  ticketId: string,
+  sessionId: string | null,
+  workerToken: string,
+  rawErr: unknown,
+  settings: StudioSettingsSnapshot,
+  assignmentId?: string | null,
+): Promise<void> {
+  host.state.activityTracker.clear(ticketId);
+  host.clearWaitingHumanTimer(ticketId);
+  if (sessionId) {
+    host.state.activeSessionTokens.delete(sessionId);
+    await host.driver.stopSession(sessionId).catch(() => undefined);
+  }
+  if (workerToken) {
+    host.mcpGateway.revokeToken(workerToken);
+  }
+  host.slots.release(ticketId);
+
+  const ticket = host.engine.getTicket(ticketId);
+  if (!ticket || host.isTicketImmuneToFailure(ticket, assignmentId)) {
+    if (ticket) {
+      const settleAs =
+        ticket.status === "merged" ||
+        ticket.status === "ready_to_merge" ||
+        ticket.status === "merging"
+          ? "completed"
+          : "failed";
+      host.workerStreams.flushActiveTurn(
+        ticket.projectId,
+        ticketId,
+        assignmentId ?? ticket.activeAssignmentId ?? null,
+        null,
+        null,
+        { settleRunningToolsAs: settleAs },
+      );
+    }
+    cleanupTicketRuntimeState(host, ticketId, { reason: "complete", projectId: ticket?.projectId });
+    return;
+  }
+
+  host.workerStreams.flushActiveTurn(
+    ticket.projectId,
+    ticketId,
+    assignmentId ?? ticket.activeAssignmentId ?? null,
+    null,
+    null,
+    { settleRunningToolsAs: "failed" },
+  );
+
+  const errorMessage =
+    rawErr instanceof Error ? rawErr.message : String(rawErr);
+  const workerPoolId = host.extractPoolIdForTarget(
+    ticket.providerId,
+    ticket.modelId,
+    errorMessage,
+  );
+  const decision = await evaluateRecoveryDecision({
+    key: ticketId,
+    rateLimitKey: host.quotaCooldowns.buildPoolKey(ticket.providerId, workerPoolId),
+    errorMessage,
+    tracker: host.state.recoveryTracker,
+    connectivityProbe: host.connectivityProbe,
+    maxAutoHealRounds: settings.maxAutoHealRounds,
+    treatRepeatedRateLimitAsCooldown:
+      settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
+    networkBackoffBaseMs: host.deps.networkBackoffBaseMs,
+    networkBackoffMaxMs: host.deps.networkBackoffMaxMs,
+    maxNetworkWaitMs: host.deps.maxNetworkWaitMs,
+    authReprobeDelaysMs: host.deps.authReprobeDelaysMs,
+    autoHealBackoffBaseMs: host.deps.autoHealBackoffBaseMs,
+  });
+
+  if (decision.action === "failover_quota") {
+    host.state.recoveryTracker.clear(ticketId);
+    const effectiveWorkerModel = await host.resolveEffectiveModelId(
+      ticket.providerId,
+      ticket.modelId,
+    );
+    const poolId = host.extractPoolIdForTarget(
+      ticket.providerId,
+      effectiveWorkerModel,
+      errorMessage,
+    );
+    host.quotaCooldowns.markPoolExhausted({
+      providerId: ticket.providerId,
+      poolId,
+      lastError: errorMessage,
+      resetHint: decision.resetHint,
+      cooldownMs: decision.suggestedCooldownMs,
+      source: "runtime_error",
+    });
+
+    const { visitedPools, handoffCount } = host.collectTicketVisitedPools(ticketId);
+    visitedPools.add(host.quotaCooldowns.buildPoolKey(ticket.providerId, poolId));
+    const hasTicketImages =
+      host.attachments.listPromptImagesForTriggers(
+        ticket.projectId,
+        host.collectTicketTriggerIds(ticket),
+      ).length > 0;
+    const fo = await host.resolveFailoverForTarget({
+      currentProviderId: ticket.providerId,
+      currentModelId: effectiveWorkerModel,
+      currentEffort: ticket.modelEffort ?? null,
+      activity: ticket.activityId,
+      difficulty: ticket.taskDifficulty,
+      requiredCapabilities: ticket.requiredCapabilities,
+      hasImages: hasTicketImages,
+      taskType: ticket.taskType ?? "coding",
+      ticketModelTier: ticket.modelTier,
+      settings,
+      visitedPools,
+      handoffCount,
+    });
+
+    if (fo.switched) {
+      const isCrossCli = fo.providerId !== ticket.providerId;
+      const inter = host.recordAndAnnounceWorkerHandoff({
+        ticket,
+        fromAssignmentId: assignmentId ?? ticket.activeAssignmentId ?? null,
+        fromProviderId: ticket.providerId,
+        fromModelId: ticket.modelId,
+        toProviderId: fo.providerId,
+        toModelId: fo.modelId,
+        toTier: fo.modelTier,
+        reason: `quota_exhausted:${decision.resetHint ?? "limit"}`,
+        detailText: `${isCrossCli ? "跨 CLI 同源上下文接力" : "同 CLI 备选池切换"}：${ticket.providerId}${ticket.modelId ? ` / ${ticket.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+        dispatchDecision: fo.dispatchDecision ?? null,
+      });
+      host.engine.failoverTicket(ticketId, {
+        providerId: fo.providerId,
+        modelId: fo.modelId,
+        modelEffort: fo.modelEffort ?? null,
+        modelTier: fo.modelTier,
+        dispatchDecision: fo.dispatchDecision ?? null,
+        reason: decision.userMessage,
+        isCrossCliHandoff: isCrossCli,
+        handoffInteractionId: inter.id,
+      });
+      host.projectTicketState(ticketId);
+      return;
+    }
+
+    if (fo.dispatchDecision) {
+      host.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
+    }
+
+    const latestAfter = host.engine.getTicket(ticketId);
+    if (host.isTicketImmuneToFailure(latestAfter, assignmentId) || !latestAfter) {
+      return;
+    }
+    host.engine.workerReport(ticketId, {
+      state: "failed",
+      summary: fo.userMessage,
+    });
+    host.recordTerminalFailureArtifacts(
+      latestAfter.projectId,
+      ticketId,
+      latestAfter,
+      "failed",
+      fo.userMessage,
+      "quota_exhausted",
+    );
+    cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId: latestAfter.projectId, sessionId });
+    host.projectTicketState(ticketId);
+    return;
+  }
+
+  if (decision.action === "wait_network") {
+    host.engine.markTicketWaitingRecovery(
+      ticketId,
+      `waiting_network:${decision.userMessage}`,
+    );
+    host.projectTicketState(ticketId);
+    throw new EffectLaterError(decision.delayMs, decision.reason);
+  }
+
+  if (decision.action === "retry_auto_heal") {
+    const updated = host.engine.retryTicket(ticketId, {
+      delayMs: decision.delayMs,
+    });
+    recordExecutionEvent(host.deps.db, {
+      projectId: updated.projectId,
+      capsuleMessageId: host.getTicketCapsuleId(ticketId),
+      jobId: ticketId,
+      kind: "worker_retry",
+      fromNodeId: "coordinator",
+      toNodeId: `worker:${ticketId}`,
+      actorRole: updated.roleLabel,
+      agentId: updated.providerId,
+      modelId: updated.modelId,
+      effectiveModelLabel: updated.modelId || "默认模型",
+      title: `自动自愈重排：${updated.title}`,
+      detailMd: decision.userMessage.slice(0, 320),
+      status: "queued",
+    });
+    host.projectTicketState(ticketId);
+    return;
+  }
+
+  host.state.recoveryTracker.clear(ticketId);
+  const latest = host.engine.getTicket(ticketId);
+  if (host.isTicketImmuneToFailure(latest, assignmentId) || !latest) {
+    return;
+  }
+  host.engine.workerReport(ticketId, {
+    state: "failed",
+    summary: decision.userMessage,
+  });
+  host.recordTerminalFailureArtifacts(
+    latest.projectId,
+    ticketId,
+    latest,
+    "failed",
+    decision.userMessage,
+    decision.category,
+  );
+  cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId: latest.projectId, sessionId });
+  host.projectTicketState(ticketId);
+}
+
+export function clearWaitingHumanTimer(
+  host: OrchestratorHost,
+  ticketId: string): void {
+  const timer = host.state.waitingHumanTimers.get(ticketId);
+  if (timer) {
+    clearTimeout(timer);
+    host.state.waitingHumanTimers.delete(ticketId);
+  }
+}
+
+export function scheduleWaitingHumanHibernation(
+  host: OrchestratorHost,
+  ticketId: string): void {
+  host.clearWaitingHumanTimer(ticketId);
+  const timer = setTimeout(() => {
+    host.state.waitingHumanTimers.delete(ticketId);
+    void host.hibernateWaitingWorker(ticketId);
+  }, host.state.waitingHumanHibernateMs);
+  timer.unref?.();
+  host.state.waitingHumanTimers.set(ticketId, timer);
+}
+
+export async function hibernateWaitingWorker(
+  host: OrchestratorHost,
+  ticketId: string): Promise<boolean> {
+  host.clearWaitingHumanTimer(ticketId);
+  const ticket = host.engine.getTicket(ticketId);
+  if (!ticket || ticket.status !== "waiting_human") {
+    return false;
+  }
+  const { sessionId } = host.engine.hibernateWaitingTicket(ticketId);
+  if (sessionId) {
+    host.state.activeSessionTokens.delete(sessionId);
+    await host.driver.stopSession(sessionId).catch(() => undefined);
+  }
+  host.slots.release(ticketId);
+  host.state.concurrentReadOnlyTickets.delete(ticketId);
+  host.releaseSerialSharedLease(ticket.projectId, ticketId);
+  host.projectTicketState(ticketId);
+  return true;
+}
+
+export function releaseSerialSharedLease(
+  host: OrchestratorHost,
+  projectId: string, ticketId: string): void {
+  if (host.state.serialSharedLeases.get(projectId) !== ticketId) {
+    return;
+  }
+  host.state.serialSharedLeases.delete(projectId);
+  host.effects.rescheduleMatchingDueNow(
+    "launch_assignment",
+    (p, meta) =>
+      p.projectId === projectId &&
+      Boolean(meta.lastError?.startsWith("serial_shared")),
+  );
+  host.effects.rescheduleMatchingDueNow(
+    "merge_ticket",
+    (p, meta) =>
+      p.projectId === projectId &&
+      Boolean(meta.lastError?.startsWith("Waiting for active serial_shared")),
+  );
+  host.effects.kick();
+}
+
+function parseWatchdogEnvMs(raw: string | undefined): number | null {
+  if (!raw?.trim()) return null;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.round(parsed);
+}
+
+export function resolveWorkerStallThresholds(host: OrchestratorHost): {
+  warnMs: number;
+  abortMs: number;
+  checkIntervalMs: number;
+} {
+  const warnMs =
+    host.deps.workerStallWarnMs ??
+    parseWatchdogEnvMs(process.env.STUDIO_WORKER_STALL_WARN_MS) ??
+    30 * 60_000;
+  const abortMs =
+    host.deps.workerStallAbortMs ??
+    parseWatchdogEnvMs(process.env.STUDIO_WORKER_STALL_ABORT_MS) ??
+    60 * 60_000;
+  const checkIntervalMs =
+    host.deps.workerStallCheckIntervalMs ??
+    parseWatchdogEnvMs(process.env.STUDIO_WORKER_STALL_CHECK_INTERVAL_MS) ??
+    60_000;
+  return { warnMs, abortMs, checkIntervalMs };
+}
+
+/**
+ * Periodic stall watchdog wired to WorkerActivityTracker.checkStallProgress():
+ * - Soft warn at warnMs (default 30 min): records warning event + dispatch notice without killing.
+ * - Hard silent abort at abortMs (default 60 min): stops completely silent hung sessions so slots/tokens release.
+ */
+export function runWorkerStallWatchdogPass(
+  host: OrchestratorHost,
+  now: number = Date.now(),
+): { warnedTicketIds: string[]; abortedTicketIds: string[] } {
+  const { warnMs, abortMs } = resolveWorkerStallThresholds(host);
+  const warnedTicketIds: string[] = [];
+  const abortedTicketIds: string[] = [];
+
+  for (const ticketId of host.state.activityTracker.listTrackedTicketIds()) {
+    const ticket = host.engine.getTicket(ticketId);
+    if (!ticket || ticket.archivedAt !== null || ticket.status !== "running") {
+      host.state.activityTracker.clear(ticketId);
+      continue;
+    }
+
+    if (warnMs > 0) {
+      const warn = host.state.activityTracker.checkStallProgress(ticketId, now, warnMs);
+      if (warn) {
+        warnedTicketIds.push(ticketId);
+        recordExecutionEvent(host.deps.db, {
+          projectId: ticket.projectId,
+          capsuleMessageId: host.getTicketCapsuleId(ticketId),
+          jobId: ticketId,
+          kind: "watchdog_probe",
+          fromNodeId: "coordinator",
+          toNodeId: `worker:${ticketId}`,
+          actorRole: "监督",
+          agentId: ticket.providerId,
+          modelId: ticket.modelId,
+          effectiveModelLabel: ticket.modelId || "默认模型",
+          title: "长时间无工具推进预警",
+          detailMd: `${warn.toolTitle} (阈值 ${Math.round(warnMs / 60_000)}m)`,
+          status: "warning",
+        });
+        host.insertDispatchMessage(ticket.projectId, {
+          role: "dispatcher",
+          kind: "text",
+          contentMd: `看门狗提示：工单 [${ticketId}]（「${ticket.title}」）已长时间无工具推进（当前阶段：${warn.toolTitle}）。系统暂未终止该 Worker，如需干预可发送插话或手动停止。`,
+          status: "sent",
+          payload: {
+            ticketId,
+            loopWarning: true,
+            loopKind: warn.kind,
+            toolTitle: warn.toolTitle,
+          },
+        });
+        host.deps.onBroadcastDispatchUpdated?.(ticket.projectId);
+      }
+    }
+
+    if (abortMs > 0) {
+      const hard = host.state.activityTracker.checkHardStall(ticketId, now, abortMs);
+      if (hard) {
+        abortedTicketIds.push(ticketId);
+        recordExecutionEvent(host.deps.db, {
+          projectId: ticket.projectId,
+          capsuleMessageId: host.getTicketCapsuleId(ticketId),
+          jobId: ticketId,
+          kind: "watchdog_probe",
+          fromNodeId: "coordinator",
+          toNodeId: `worker:${ticketId}`,
+          actorRole: "监督",
+          agentId: ticket.providerId,
+          modelId: ticket.modelId,
+          effectiveModelLabel: ticket.modelId || "默认模型",
+          title: "静默挂死超时，触发会话中止",
+          detailMd: `静默 ${hard.silentMs}ms (阈值 ${abortMs}ms)，阶段 ${hard.phase}`,
+          status: "failed",
+        });
+        const sid =
+          host.state.ticketActiveSessionId.get(ticketId) ??
+          (ticket.activeAssignmentId
+            ? host.engine.getAssignment(ticket.activeAssignmentId)?.driverSessionId ?? null
+            : null);
+        if (sid) {
+          const tok = host.state.activeSessionTokens.get(sid);
+          if (tok) {
+            host.state.activeSessionTokens.delete(sid);
+            host.mcpGateway.revokeToken(tok);
+          }
+          host.state.ticketActiveSessionId.delete(ticketId);
+          void host.driver.stopSession(sid).catch(() => undefined);
+        }
+        host.state.activityTracker.clear(ticketId);
+      }
+    }
+  }
+
+  return { warnedTicketIds, abortedTicketIds };
+}

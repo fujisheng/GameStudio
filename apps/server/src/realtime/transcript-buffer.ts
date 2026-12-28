@@ -26,6 +26,8 @@ export interface TranscriptFlushStats {
 
 export interface TranscriptCoalescerOptions {
   onFlush?: (stats: TranscriptFlushStats) => void;
+  /** Maximum number of entries retained in writesByRun diagnostic map (FIFO, default 500). */
+  maxWritesByRunEntries?: number;
 }
 
 interface OpenTextSegment {
@@ -68,6 +70,7 @@ const IMMEDIATE_FLUSH_KINDS = new Set<TranscriptEventKind>([
  */
 export class TranscriptCoalescer {
   private readonly flushIntervalMs: number;
+  private readonly maxWritesByRunEntries: number;
   private readonly options: TranscriptCoalescerOptions;
   private readonly states = new Map<string, RunTranscriptState>();
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +85,10 @@ export class TranscriptCoalescer {
     options: TranscriptCoalescerOptions = {},
   ) {
     this.flushIntervalMs = Math.max(20, Math.trunc(flushIntervalMs));
+    this.maxWritesByRunEntries = Math.max(
+      1,
+      Math.trunc(options.maxWritesByRunEntries ?? 500),
+    );
     this.options = options;
   }
 
@@ -134,10 +141,30 @@ export class TranscriptCoalescer {
     }
   }
 
-  /** 清理已进入终态的 Run 内存状态与去重集（保留 writesByRun 指标供诊断） */
+  /** 清理已进入终态的 Run 内存状态与去重集，并按 FIFO 上限（默认 500）裁剪 writesByRun */
   evictRun(runId: string): void {
     this.states.delete(runId);
+    this.trimWritesByRunCap();
     this.clearTimerIfIdle();
+  }
+
+  private trimWritesByRunCap(): void {
+    while (this.writesByRun.size > this.maxWritesByRunEntries) {
+      let victimKey: string | undefined;
+      for (const candidate of this.writesByRun.keys()) {
+        if (!this.states.has(candidate)) {
+          victimKey = candidate;
+          break;
+        }
+      }
+      if (victimKey === undefined) {
+        victimKey = this.writesByRun.keys().next().value;
+      }
+      if (victimKey === undefined) {
+        break;
+      }
+      this.writesByRun.delete(victimKey);
+    }
   }
 
   hasRunState(runId: string): boolean {
@@ -295,6 +322,7 @@ export class TranscriptCoalescer {
             state.runId,
             (this.writesByRun.get(state.runId) ?? 0) + 1,
           );
+          this.trimWritesByRunCap();
         };
 
         const flushAccumulatedChannel = (channel: "assistant" | "thinking") => {

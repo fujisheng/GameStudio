@@ -298,10 +298,16 @@ export function createDefaultConnectivityProbe(
   };
 }
 
+interface RateLimitBucket {
+  timestamps: number[];
+  windowMs: number;
+  updatedAt: number;
+}
+
 /** Tracks transient network wait & auto-heal counters in memory without mutating SQLite enums. */
 export class RecoveryTracker {
   private readonly entries = new Map<string, InternalRecoveryState>();
-  private readonly rateLimitHits = new Map<string, number[]>();
+  private readonly rateLimitHits = new Map<string, RateLimitBucket>();
 
   get(key: string): TicketRecoveryInfo | null {
     return this.entries.get(key)?.info ?? null;
@@ -319,21 +325,66 @@ export class RecoveryTracker {
     this.entries.delete(key);
   }
 
+  /** Clears ticket recovery state plus deliver:/integ: scoped entries and rate-limit buckets. */
+  clearTicket(ticketId: string): void {
+    const keys = [ticketId, `deliver:${ticketId}`, `integ:${ticketId}`];
+    for (const k of keys) {
+      this.entries.delete(k);
+      this.rateLimitHits.delete(k);
+    }
+  }
+
+  pruneExpiredRateLimitHits(
+    now: number = Date.now(),
+    fallbackWindowMs: number = DEFAULT_RATE_LIMIT_WINDOW_MS,
+  ): number {
+    let removed = 0;
+    for (const [key, bucket] of this.rateLimitHits.entries()) {
+      const effectiveWindow = Math.max(1_000, bucket.windowMs || fallbackWindowMs);
+      const cutoff = now - effectiveWindow;
+      const fresh = bucket.timestamps.filter((ts) => ts >= cutoff);
+      if (fresh.length === 0) {
+        this.rateLimitHits.delete(key);
+        removed += 1;
+      } else if (fresh.length !== bucket.timestamps.length) {
+        bucket.timestamps = fresh;
+      }
+    }
+    return removed;
+  }
+
   recordRateLimitHit(
     bucketKey: string,
     now: number = Date.now(),
     windowMs: number = DEFAULT_RATE_LIMIT_WINDOW_MS,
   ): number {
-    const cutoff = now - Math.max(1_000, windowMs);
-    const prev = this.rateLimitHits.get(bucketKey) ?? [];
+    this.pruneExpiredRateLimitHits(now, windowMs);
+    const effectiveWindow = Math.max(1_000, windowMs);
+    const cutoff = now - effectiveWindow;
+    const prev = this.rateLimitHits.get(bucketKey)?.timestamps ?? [];
     const fresh = prev.filter((ts) => ts >= cutoff);
     fresh.push(now);
-    this.rateLimitHits.set(bucketKey, fresh);
+    this.rateLimitHits.set(bucketKey, {
+      timestamps: fresh,
+      windowMs: effectiveWindow,
+      updatedAt: now,
+    });
     return fresh.length;
   }
 
   clearRateLimitHits(bucketKey: string): void {
     this.rateLimitHits.delete(bucketKey);
+  }
+
+  hasRateLimitHits(bucketKey: string): boolean {
+    return this.rateLimitHits.has(bucketKey);
+  }
+
+  getTrackedCounts(): { entries: number; rateLimitBuckets: number } {
+    return {
+      entries: this.entries.size,
+      rateLimitBuckets: this.rateLimitHits.size,
+    };
   }
 }
 
