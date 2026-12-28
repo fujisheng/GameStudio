@@ -235,6 +235,7 @@ import type {
   OrgLifecycleHooks,
   OrgMessageAuthor,
 } from "../../org/org-hooks.js";
+import { upsertStructuredCardMessageInDb } from "../../org/org-message-bus.js";
 import { WorkerActivityTracker } from "../worker-activity-tracker.js";
 import { WorkerSlots } from "../worker-slots.js";
 import { WorkerStreamStore } from "../worker-stream-store.js";
@@ -267,6 +268,59 @@ import type {
   WorkerLiveLogEntry,
 } from "./types.js";
 
+
+function resolveLatestActiveMissionId(
+  db: Database.Database,
+  projectId: string,
+): string | null {
+  try {
+    const row = db
+      .prepare(
+        `SELECT id FROM supervisor_missions
+         WHERE project_id = ? AND status IN ('open', 'in_progress', 'awaiting_summary')
+         ORDER BY updated_at DESC, created_at DESC
+         LIMIT 1`,
+      )
+      .get(projectId) as { id: string } | undefined;
+    return row?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function mirrorExplorePlanCardToOrg(
+  host: OrchestratorHost,
+  projectId: string,
+  plan: ExplorePlan,
+  anchorMessageId?: string | null,
+): void {
+  try {
+    const card = host.buildCreativeReportCardPayload(projectId, plan, true);
+    const bodyMd = isExplorePlanConverted(plan)
+      ? `创意报告已定稿并转为 ${plan.expandedTicketIds.length} 个执行工单：《${plan.title}》`
+      : card.revising
+        ? `正在整理创意报告 v${plan.revision}：《${plan.title}》`
+        : `创意报告 v${plan.revision} 已就绪：《${plan.title}》`;
+    upsertStructuredCardMessageInDb(host.deps.db, {
+      projectId,
+      missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
+      cardKind: "explore_plan_card",
+      subject: plan.title,
+      bodyMd,
+      payload: {
+        planId: plan.id,
+        cardStatus: card.status,
+        exploreTurn: true,
+        creativeReportCard: card,
+      },
+      idempotencyKey: `card:explore_plan_card:${plan.id}`,
+      sourceDispatchMessageId: anchorMessageId ?? null,
+      onDuplicate: "update",
+    });
+  } catch {
+    // Non-fatal: never block scheduling/explorer flow
+  }
+}
 
 export function buildSchedulingMcpCallbacks(host: OrchestratorHost): SchedulingMcpCallbacks {
 return {
@@ -373,6 +427,10 @@ return {
             reason: "已被更新的总控确认替代",
           });
           const normalized = normalizeProductDecisionCard({ question, options });
+          const optionsPayload = normalized.options.map((label, idx) => ({
+            id: `opt_${idx + 1}`,
+            label,
+          }));
           const messageId = host.insertDispatchMessage(projectId, {
             role: "dispatcher",
             kind: "decision_card",
@@ -384,12 +442,32 @@ return {
               ...(normalized.truncatedCount > 0
                 ? { truncatedCount: normalized.truncatedCount }
                 : {}),
-              options: normalized.options.map((label, idx) => ({
-                id: `opt_${idx + 1}`,
-                label,
-              })),
+              options: optionsPayload,
             },
           });
+          try {
+            upsertStructuredCardMessageInDb(host.deps.db, {
+              projectId,
+              missionId: resolveLatestActiveMissionId(host.deps.db, projectId),
+              cardKind: "decision_card",
+              subject: "总控需要你的确认",
+              bodyMd: normalized.question,
+              payload: {
+                title: "总控需要你的确认",
+                question: normalized.question,
+                cardStatus: "pending_decision",
+                ...(normalized.truncatedCount > 0
+                  ? { truncatedCount: normalized.truncatedCount }
+                  : {}),
+                options: optionsPayload,
+              },
+              idempotencyKey: `card:decision_card:${messageId}`,
+              sourceDispatchMessageId: messageId,
+              onDuplicate: "update",
+            });
+          } catch {
+            // Non-fatal: never block coordinator decision flow
+          }
           host.state.turnCreatedDecisionIds.get(projectId)?.add(messageId);
           host.syncProjectThreadState(projectId);
           host.deps.onBroadcastDispatchUpdated?.(projectId);
@@ -469,7 +547,8 @@ return {
             revCtx.updatedPlanId = plan.id;
           }
           host.state.exploreTurnActedProjects.add(projectId);
-          host.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
+          const anchorId = host.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
+          mirrorExplorePlanCardToOrg(host, projectId, plan, anchorId);
           host.deps.onBroadcastDispatchUpdated?.(projectId);
           return { plan };
         },
@@ -523,6 +602,7 @@ return {
             updatedPlan,
             { revising: true },
           );
+          mirrorExplorePlanCardToOrg(host, projectId, updatedPlan, anchorId);
           host.syncProjectThreadState(projectId);
           host.deps.onBroadcastDispatchUpdated?.(projectId);
           return { messageId: anchorId, planId: updatedPlan.id };
@@ -554,7 +634,8 @@ return {
             });
           }
           host.state.activeExplorePlanIdsByProject.set(projectId, plan.id);
-          host.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
+          const anchorId = host.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
+          mirrorExplorePlanCardToOrg(host, projectId, plan, anchorId);
           host.syncProjectThreadState(projectId);
           host.deps.onBroadcastDispatchUpdated?.(projectId);
         },
@@ -1185,6 +1266,10 @@ return {
               question: humanAction.trim(),
               options: ["确认并继续执行", "我补充具体要求"],
             });
+            const decisionOptions = normalizedCard.options.map((label, idx) => ({
+              id: `opt_${idx + 1}`,
+              label,
+            }));
             const projectDecisionMsgId = host.insertDispatchMessage(projectId, {
               role: "dispatcher",
               kind: "decision_card",
@@ -1198,12 +1283,38 @@ return {
                 ...(normalizedCard.truncatedCount > 0
                   ? { truncatedCount: normalizedCard.truncatedCount }
                   : {}),
-                options: normalizedCard.options.map((label, idx) => ({
-                  id: `opt_${idx + 1}`,
-                  label,
-                })),
+                options: decisionOptions,
               },
             });
+            if (t && (t.missionId || t.ownerMemberId)) {
+              try {
+                upsertStructuredCardMessageInDb(host.deps.db, {
+                  projectId,
+                  missionId: t.missionId ?? null,
+                  ownerMemberId: t.ownerMemberId ?? null,
+                  workItemId: t.itemId ?? null,
+                  cardKind: "decision_card",
+                  subject: `工单 ${ticketId} 需要你的决策`,
+                  bodyMd: normalizedCard.question,
+                  payload: {
+                    ticketId,
+                    workerJobId: ticketId,
+                    title: `工单 ${ticketId} 需要你的决策`,
+                    question: normalizedCard.question,
+                    cardStatus: "pending_decision",
+                    ...(normalizedCard.truncatedCount > 0
+                      ? { truncatedCount: normalizedCard.truncatedCount }
+                      : {}),
+                    options: decisionOptions,
+                  },
+                  idempotencyKey: `card:decision_card:${projectDecisionMsgId}`,
+                  sourceDispatchMessageId: projectDecisionMsgId,
+                  onDuplicate: "update",
+                });
+              } catch {
+                // Non-fatal: never block worker_report flow
+              }
+            }
             if (t?.originScope === "studio_global") {
               const projName =
                 host.deps.projectService.getProjectById(projectId)?.name ??

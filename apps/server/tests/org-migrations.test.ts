@@ -171,7 +171,20 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBe(50);
+    expect(migCount).toBe(51);
+
+    // Verify migration 051 additive source_dispatch_message_id column & unique partial index
+    const orgMsgCols = (
+      db.pragma("table_info(org_messages)") as Array<{ name: string; type: string }>
+    ).map((c) => c.name);
+    expect(orgMsgCols).toContain("source_dispatch_message_id");
+    const orgMsgIndexes = (
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'org_messages'")
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(orgMsgIndexes).toContain("idx_org_messages_source_dispatch_msg");
+    expect(orgMsgIndexes).toContain("idx_org_messages_project_thread_created");
   });
 
   it("applies migration 050 additively with missions, resident sessions, checkpoints, configs, and create_group backfill", () => {
