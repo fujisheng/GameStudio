@@ -1,7 +1,5 @@
 import {
   Suspense,
-  createContext,
-  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -11,11 +9,28 @@ import {
 } from "react";
 import type { Project, Skill } from "@gamestudio/protocol";
 import {
+  GLOBAL_TEAM_TOOLS,
+  PROJECT_ENGINE_LABELS,
+  deriveActiveDomainFromRoute,
+  getVisibleGlobalTeamTools,
+  isFullWidthNoCol2Route,
+  isGlobalTeamTab,
+  resolveActiveGlobalTeamTool,
+  resolveRailDomainFromRoute,
+  type ActiveDomainV5,
+  type RailDomainId,
+} from "../../../lib/domains/domain-registry";
+import {
   DEFAULT_COL2_WIDTH,
   MIN_COL2_WIDTH,
-  useOptionalStudio,
   type StudioTab,
 } from "../../../lib/store";
+import {
+  useOptionalStudioAuth,
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioThemeLayout,
+} from "../../../lib/stores/contexts";
 import { CAPABILITY_CATEGORY_LABELS } from "../../../lib/format";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
 import {
@@ -23,11 +38,7 @@ import {
   setStudioCapabilitiesSelectedSkillId,
   useStudioCol2Store,
 } from "../../../lib/v3/studio-col2-store";
-import {
-  deriveActiveDomain,
-  useOptionalWorkspaceV3,
-  type ActiveDomainV5,
-} from "../../../lib/v3/workspace-context";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import {
   resetAllProjectsInlineStateForTests,
   setAllProjectsBoardSubView,
@@ -42,7 +53,7 @@ import {
   type WorkspaceScope,
 } from "../../../lib/v3/workspace-scope";
 import { isMacDesktopPlatform } from "../../../lib/runtime";
-import { StudioIcon, type StudioIconName } from "../../icons";
+import { StudioIcon } from "../../icons";
 import { PanelResizeHandle } from "../../ui/PanelResizeHandle";
 import {
   ContextualMasterListShell,
@@ -118,58 +129,12 @@ export function resetInboxCategoryFilterForTests(): void {
   }
 }
 
-export function resolveRailDomain(
+export const resolveRailDomain: (
   activeDomain: ActiveDomainV5,
   activeTab: StudioTab,
-): Exclude<ActiveDomainV5, "work" | "studio"> {
-  if (activeDomain === "work") return "tasks";
-  if (activeDomain === "studio") {
-    if (activeTab === "global_chat" || activeTab === "discussions") {
-      return "comm";
-    }
-    if (
-      activeTab === "capabilities" ||
-      activeTab === "member_templates" ||
-      activeTab === "nodes" ||
-      activeTab === "users" ||
-      activeTab === "workflows"
-    ) {
-      return "team";
-    }
-    return "board";
-  }
-  return activeDomain;
-}
+) => Exclude<ActiveDomainV5, "work" | "studio"> = resolveRailDomainFromRoute;
 
-const GLOBAL_ENGINE_LABELS: Record<string, string> = {
-  unity: "Unity",
-  godot: "Godot",
-  unreal: "Unreal",
-  web: "Web",
-  custom: "工具",
-};
-
-interface GlobalTeamToolSpec {
-  id: GlobalTeamSubView;
-  label: string;
-  desc: string;
-  icon: StudioIconName;
-  requiresUserManage?: boolean;
-}
-
-const GLOBAL_PLATFORM_TOOLS: ReadonlyArray<GlobalTeamToolSpec> = [
-  { id: "member_templates", label: "角色模板库", desc: "机器人岗位模板", icon: "users" },
-  { id: "capabilities", label: "通用能力库", desc: "全局 Skills 与工具包", icon: "blocks" },
-  { id: "workflows", label: "工作流编排", desc: "自动化研发流程", icon: "git-branch" },
-  { id: "nodes", label: "节点与治理", desc: "Runner 与算力节点", icon: "server" },
-  {
-    id: "users",
-    label: "用户与权限",
-    desc: "RBAC 访问控制",
-    icon: "shield",
-    requiresUserManage: true,
-  },
-];
+export const isFullWidthNoCol2View = isFullWidthNoCol2Route;
 
 function resolveGlobalSkillTitle(
   sk: Pick<Skill, "name" | "slug" | "contentMd">,
@@ -202,7 +167,7 @@ function GlobalBoardCol2Panel({
   projects: ReadonlyArray<Project>;
   onCollapse?: () => void;
 }) {
-  const studio = useOptionalStudio();
+  const nav = useOptionalStudioNavigation();
   const subView = useAllProjectsSubView();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
@@ -224,14 +189,14 @@ function GlobalBoardCol2Panel({
       searchValue={query}
       onSearchChange={setQuery}
       headerActions={
-        studio?.openCreateProjectModal
+        nav?.openCreateProjectModal
           ? [
               {
                 id: "create-project",
                 icon: "folder-plus",
                 label: "新建项目",
                 testId: "col2-studio-create-project",
-                onClick: () => studio.openCreateProjectModal("idea"),
+                onClick: () => nav.openCreateProjectModal("idea"),
               },
             ]
           : []
@@ -251,7 +216,7 @@ function GlobalBoardCol2Panel({
           }
           onClick={() => {
             setAllProjectsBoardSubView("overview");
-            studio?.setActiveTab("global_board", { navigationMode: "peer" });
+            nav?.setActiveTab("global_board", { navigationMode: "peer" });
           }}
         />
         <MasterListRow
@@ -263,7 +228,7 @@ function GlobalBoardCol2Panel({
           onClick={() => {
             setGlobalBoardProjectFilter("all");
             setAllProjectsBoardSubView("cross_board");
-            studio?.setActiveTab("global_board", { navigationMode: "peer" });
+            nav?.setActiveTab("global_board", { navigationMode: "peer" });
           }}
         />
       </MasterListGroup>
@@ -288,11 +253,11 @@ function GlobalBoardCol2Panel({
               </span>
             }
             title={proj.name}
-            meta={GLOBAL_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
+            meta={PROJECT_ENGINE_LABELS[proj.engineType] ?? proj.engineType}
             onClick={() => {
               setGlobalBoardProjectFilter(proj.id);
               setAllProjectsBoardSubView("cross_board");
-              studio?.setActiveTab("global_board", { navigationMode: "peer" });
+              nav?.setActiveTab("global_board", { navigationMode: "peer" });
             }}
           />
         ))}
@@ -306,15 +271,17 @@ function GlobalTeamCol2Panel({
 }: {
   onCollapse?: () => void;
 }) {
-  const studio = useOptionalStudio();
+  const auth = useOptionalStudioAuth();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
   const subView = useAllProjectsSubView();
   const col2State = useStudioCol2Store();
   const [query, setQuery] = useState("");
   const [capDrilledIn, setCapDrilledIn] = useState(
     () => subView.team === "capabilities",
   );
-  const canManageUsers = studio?.can?.("user_manage") ?? false;
-  const allSkills = studio?.skills ?? [];
+  const canManageUsers = auth?.can?.("user_manage") ?? false;
+  const allSkills = data?.skills ?? [];
 
   const needsHost = subView.team === "capabilities" && capDrilledIn;
 
@@ -344,7 +311,7 @@ function GlobalTeamCol2Panel({
   if (subView.team === "capabilities" && capDrilledIn) {
     const activeSkillId =
       col2State.capabilitiesSelectedSkillId ??
-      studio?.selectedCapabilityId ??
+      nav?.selectedCapabilityId ??
       filteredSkills[0]?.id ??
       null;
     return (
@@ -394,7 +361,7 @@ function GlobalTeamCol2Panel({
                 meta={`${CAPABILITY_CATEGORY_LABELS[sk.category ?? "general"]} · ${sk.scope === "studio" ? "通用" : "专属"}`}
                 onClick={() => {
                   setStudioCapabilitiesSelectedSkillId(sk.id);
-                  studio?.setSelectedCapabilityId?.(sk.id);
+                  nav?.setSelectedCapabilityId?.(sk.id);
                 }}
               />
             ))
@@ -404,31 +371,25 @@ function GlobalTeamCol2Panel({
     );
   }
 
-  const visiblePlatform = GLOBAL_PLATFORM_TOOLS.filter((tool) => {
-    if (tool.requiresUserManage && !canManageUsers) return false;
-    return !q || `${tool.label} ${tool.desc}`.toLowerCase().includes(q);
-  });
+  const visiblePlatform = getVisibleGlobalTeamTools(canManageUsers).filter(
+    (tool) => !q || `${tool.label} ${tool.desc}`.toLowerCase().includes(q),
+  );
 
-  const activeTeamTool: GlobalTeamSubView = GLOBAL_PLATFORM_TOOLS.some(
-    (tool) => tool.id === subView.team && (!tool.requiresUserManage || canManageUsers),
-  )
-    ? subView.team
-    : "member_templates";
+  const activeTeamTool: GlobalTeamSubView = resolveActiveGlobalTeamTool(
+    subView.team,
+    canManageUsers,
+  );
 
   const handleSelectTool = (toolId: GlobalTeamSubView) => {
     setQuery("");
     setAllProjectsTeamSubView(toolId);
     setCapDrilledIn(toolId === "capabilities");
-    if (
-      toolId === "member_templates" ||
-      toolId === "capabilities" ||
-      toolId === "workflows" ||
-      toolId === "nodes" ||
-      toolId === "users"
-    ) {
-      studio?.setActiveTab(toolId, { navigationMode: "peer" });
+    if (isGlobalTeamTab(toolId)) {
+      nav?.setActiveTab(toolId, { navigationMode: "peer" });
     }
   };
+
+  void GLOBAL_TEAM_TOOLS;
 
   return (
     <ContextualMasterListShell
@@ -439,14 +400,14 @@ function GlobalTeamCol2Panel({
       searchValue={query}
       onSearchChange={setQuery}
       headerActions={
-        studio?.openCreateProjectModal
+        nav?.openCreateProjectModal
           ? [
               {
                 id: "create-project",
                 icon: "folder-plus",
                 label: "新建项目",
                 testId: "col2-studio-create-project",
-                onClick: () => studio.openCreateProjectModal("idea"),
+                onClick: () => nav.openCreateProjectModal("idea"),
               },
             ]
           : []
@@ -525,75 +486,6 @@ const LazySettingsCol2Panel = lazyWithRetry(() =>
   })),
 );
 
-interface Col2RestoreClaimContextValue {
-  hasInlineRestore: boolean;
-  registerInline: () => () => void;
-}
-
-const Col2RestoreClaimContext = createContext<Col2RestoreClaimContextValue | null>(
-  null,
-);
-
-export function Col2RestoreSlotProvider({ children }: { children: ReactNode }) {
-  const [inlineCount, setInlineCount] = useState(0);
-  const registerInline = useCallback(() => {
-    setInlineCount((c) => c + 1);
-    return () => {
-      setInlineCount((c) => Math.max(0, c - 1));
-    };
-  }, []);
-
-  const value = useMemo<Col2RestoreClaimContextValue>(
-    () => ({ hasInlineRestore: inlineCount > 0, registerInline }),
-    [inlineCount, registerInline],
-  );
-
-  return (
-    <Col2RestoreClaimContext.Provider value={value}>
-      {children}
-    </Col2RestoreClaimContext.Provider>
-  );
-}
-
-export function isFullWidthNoCol2View(params: {
-  creatorStudioOpen: boolean;
-  activeTab: StudioTab;
-  isAllScope: boolean;
-  activeDomain: ActiveDomainV5;
-}): boolean {
-  return (
-    params.creatorStudioOpen ||
-    params.activeTab === "studio" ||
-    (!params.isAllScope && params.activeDomain === "board")
-  );
-}
-
-export function Col2RestoreFallbackMarker({
-  children,
-  className = "",
-}: {
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div data-col2-restore-fallback="false" className={className}>
-      {children}
-    </div>
-  );
-}
-
-export interface Col2RestoreTriggerProps {
-  slotMode?: "inline" | "shell-fallback";
-  className?: string;
-}
-
-/**
- * R5: Col 2 is non-collapsible; restore trigger is permanently disabled.
- */
-export function Col2RestoreTrigger(_props: Col2RestoreTriggerProps) {
-  return null;
-}
-
 export interface Col2DomainHostProps {
   settingsSearchQuery: string;
   onSettingsSearchQueryChange: (next: string) => void;
@@ -606,8 +498,8 @@ export interface Col2DomainHostProps {
 }
 
 /**
- * 3+1 Col 2 Unified Contextual Master List Host (260px default, 220..320px resize, collapsible to 0px).
- * Switches cleanly across the 8 disjoint Wave 2 slot components under ./col2/.
+ * 3+1 Col 2 Unified Contextual Master List Host (260px default, 220..320px resize, R5 non-collapsible).
+ * Declaratively maps the 7 locked RailDomainIds plus studio/settings to ./col2/ slots.
  */
 export function Col2DomainHost({
   settingsSearchQuery,
@@ -619,21 +511,27 @@ export function Col2DomainHost({
   onResizeEnd,
   isResizing = false,
 }: Col2DomainHostProps) {
-  const studio = useOptionalStudio();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const themeLayout = useOptionalStudioThemeLayout();
   const v3 = useOptionalWorkspaceV3();
   const creatorStudioOpen = useCreatorStudioOpen();
   const isMacDesktop = isMacDesktopPlatform();
 
   const activeDomain: ActiveDomainV5 =
     v3?.activeDomain ??
-    deriveActiveDomain(studio?.activeTab ?? "global_board", studio?.projectViewMode ?? "overview");
+    deriveActiveDomainFromRoute(
+      nav?.activeTab ?? "global_board",
+      nav?.projectViewMode ?? "board",
+    );
   const isAllScope = Boolean(v3?.isAllProjectsScope);
 
   if (
-    !studio ||
-    isFullWidthNoCol2View({
+    !nav ||
+    !themeLayout ||
+    isFullWidthNoCol2Route({
       creatorStudioOpen,
-      activeTab: studio.activeTab,
+      activeTab: nav.activeTab,
       isAllScope,
       activeDomain,
     })
@@ -641,8 +539,8 @@ export function Col2DomainHost({
     return null;
   }
 
-  const projects = studio.projects ?? [];
-  const selectedProjectId = studio.selectedProjectId ?? "all";
+  const projects = data?.projects ?? [];
+  const selectedProjectId = nav.selectedProjectId ?? "all";
   const project =
     selectedProjectId !== "all"
       ? projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
@@ -650,7 +548,7 @@ export function Col2DomainHost({
   const projectId = project?.id ?? null;
 
   const effectiveDomain = isAllScope
-    ? resolveRailDomain(activeDomain, studio.activeTab)
+    ? resolveRailDomain(activeDomain, nav.activeTab)
     : activeDomain;
 
   const commonProps = { projectId, project };
@@ -659,64 +557,63 @@ export function Col2DomainHost({
     const scope: WorkspaceScope = isAllScope
       ? { kind: "all" }
       : { kind: "project", projectId: projectId ?? "" };
-    if (isAllScope && effectiveDomain !== "settings" && effectiveDomain !== "inbox") {
-      switch (effectiveDomain) {
-        case "comm":
-          return <LazyGlobalCommCol2Panel projects={projects} />;
-        case "tasks":
-          return <LazyWorkCol2Panel {...commonProps} scope={scope} />;
-        case "board":
-          return <GlobalBoardCol2Panel projects={projects} />;
-        case "docs":
-          return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
-        case "team":
-          return <GlobalTeamCol2Panel />;
-        case "preview":
-          return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
-      }
+
+    const allProjectsRenderers: Partial<Record<RailDomainId, () => ReactNode>> = {
+      comm: () => <LazyGlobalCommCol2Panel projects={projects} />,
+      tasks: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
+      board: () => <GlobalBoardCol2Panel projects={projects} />,
+      docs: () => <LazyDocsCol2Panel {...commonProps} scope={scope} />,
+      team: () => <GlobalTeamCol2Panel />,
+      preview: () => <LazyPreviewCol2Panel {...commonProps} scope={scope} />,
+    };
+
+    if (
+      isAllScope &&
+      effectiveDomain !== "settings" &&
+      effectiveDomain !== "inbox" &&
+      effectiveDomain !== "work" &&
+      effectiveDomain !== "studio"
+    ) {
+      const renderAll = allProjectsRenderers[effectiveDomain];
+      if (renderAll) return renderAll();
     }
-    switch (activeDomain) {
-      case "inbox":
-        return <LazyInboxCol2Panel {...commonProps} />;
-      case "comm":
-        return (
-          <LazyChatCol2Panel
-            {...commonProps}
-            onOpenCreateGroup={onOpenCreateGroup}
-          />
-        );
-      case "work":
-      case "tasks":
-      case "board":
-        return <LazyWorkCol2Panel {...commonProps} scope={scope} />;
-      case "docs":
-        return <LazyDocsCol2Panel {...commonProps} scope={scope} />;
-      case "team":
-        return (
-          <LazyTeamCol2Panel
-            {...commonProps}
-            onOpenAddMember={onOpenAddMember}
-            pendingProposalsCount={pendingProposalsCount}
-          />
-        );
-      case "preview":
-        return <LazyPreviewCol2Panel {...commonProps} scope={scope} />;
-      case "studio":
-        return (
-          <LazyStudioCenterCol2Panel
-            {...commonProps}
-            onCreateProject={() => studio.openCreateProjectModal("idea")}
-          />
-        );
-      case "settings":
-        return (
-          <LazySettingsCol2Panel
-            {...commonProps}
-            searchQuery={settingsSearchQuery}
-            onSearchQueryChange={onSettingsSearchQueryChange}
-          />
-        );
-    }
+
+    const domainRenderers: Record<ActiveDomainV5, () => ReactNode> = {
+      inbox: () => <LazyInboxCol2Panel {...commonProps} />,
+      comm: () => (
+        <LazyChatCol2Panel
+          {...commonProps}
+          onOpenCreateGroup={onOpenCreateGroup}
+        />
+      ),
+      work: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
+      tasks: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
+      board: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
+      docs: () => <LazyDocsCol2Panel {...commonProps} scope={scope} />,
+      team: () => (
+        <LazyTeamCol2Panel
+          {...commonProps}
+          onOpenAddMember={onOpenAddMember}
+          pendingProposalsCount={pendingProposalsCount}
+        />
+      ),
+      preview: () => <LazyPreviewCol2Panel {...commonProps} scope={scope} />,
+      studio: () => (
+        <LazyStudioCenterCol2Panel
+          {...commonProps}
+          onCreateProject={() => nav.openCreateProjectModal("idea")}
+        />
+      ),
+      settings: () => (
+        <LazySettingsCol2Panel
+          {...commonProps}
+          searchQuery={settingsSearchQuery}
+          onSearchQueryChange={onSettingsSearchQueryChange}
+        />
+      ),
+    };
+
+    return domainRenderers[activeDomain]();
   };
 
   return (
@@ -728,7 +625,7 @@ export function Col2DomainHost({
       data-resizing={isResizing ? "true" : "false"}
       data-mac-inset={isMacDesktop ? "true" : "false"}
       aria-label="上下文列表栏"
-      style={{ "--gs-v5-col2-w": `${studio.effectiveCol2Width}px` } as CSSProperties}
+      style={{ "--gs-v5-col2-w": `${themeLayout.effectiveCol2Width}px` } as CSSProperties}
       className="gs-v5-col2 relative flex h-full shrink-0 flex-col min-h-0 overflow-visible"
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -747,12 +644,12 @@ export function Col2DomainHost({
         side="left"
         testId="left-sidebar-resize-handle"
         ariaLabel="调整列表栏宽度"
-        width={studio.effectiveCol2Width}
+        width={themeLayout.effectiveCol2Width}
         minWidth={MIN_COL2_WIDTH}
-        maxWidth={studio.col2MaxAllowed}
+        maxWidth={themeLayout.col2MaxAllowed}
         defaultWidth={DEFAULT_COL2_WIDTH}
-        onWidthChange={studio.setCol2Width}
-        onReset={studio.resetCol2Width}
+        onWidthChange={themeLayout.setCol2Width}
+        onReset={themeLayout.resetCol2Width}
         onResizeStart={onResizeStart}
         onResizeEnd={onResizeEnd}
       />

@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { useOptionalStudio } from "../../../lib/store";
+import { resolveMobileViewLabelFromRoute } from "../../../lib/domains/domain-registry";
+import {
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioRightDock,
+} from "../../../lib/stores/contexts";
 import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview-data";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { MobileAppHeaderProps } from "../../MobileAppHeader";
@@ -20,51 +25,11 @@ export interface MobileShellHeaderProps {
 }
 
 function resolveMobileViewLabel(headerProps: MobileAppHeaderProps): string | null {
-  if (headerProps.mobileMeOpen || headerProps.activeTab === "settings") {
-    return "设置";
-  }
-  if (headerProps.activeTab === "triage" || headerProps.activeTab === "inbox") {
-    return "收件箱";
-  }
-  if (
-    headerProps.activeTab === "global_board" ||
-    headerProps.activeTab === "global_home"
-  ) {
-    return "全部项目";
-  }
-  if (headerProps.activeTab === "chat") {
-    switch (headerProps.projectViewMode) {
-      case "comm":
-      case "chat":
-        return "会话";
-      case "reports":
-        return "工作";
-      case "knowledge":
-        return "Wiki";
-      case "team":
-        return "团队";
-      case "skills":
-        return "能力";
-      case "preview":
-        return "预览";
-      default:
-        return null;
-    }
-  }
-  const tabLabels: Partial<Record<MobileAppHeaderProps["activeTab"], string>> = {
-    global_chat: "全局调度",
-    discussions: "全局调度",
-    workflows: "工作流",
-    studio: "创作",
-    nodes: "节点",
-    member_templates: "模板",
-    capabilities: "能力库",
-    users: "成员",
-    dashboard: "大厅",
-    board: "看板",
-    chats: "会话",
-  };
-  return tabLabels[headerProps.activeTab] ?? null;
+  return resolveMobileViewLabelFromRoute({
+    activeTab: headerProps.activeTab,
+    projectViewMode: headerProps.projectViewMode,
+    mobileMeOpen: headerProps.mobileMeOpen,
+  });
 }
 
 /**
@@ -75,16 +40,20 @@ export function MobileShellHeader({
   headerProps,
   projectHeaderProps = null,
 }: MobileShellHeaderProps) {
-  const studio = useOptionalStudio();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const dock = useOptionalStudioRightDock();
   const v3 = useOptionalWorkspaceV3();
 
-  const activeProject = studio
-    ? (studio.selectedProjectId !== "all"
-        ? studio.projects.find((p) => p.id === studio.selectedProjectId) ?? null
-        : null) ??
-      studio.projects[0] ??
-      null
-    : null;
+  const projects = data?.projects ?? [];
+  const activeProject =
+    nav && data
+      ? (nav.selectedProjectId !== "all"
+          ? projects.find((p) => p.id === nav.selectedProjectId) ?? null
+          : null) ??
+        projects[0] ??
+        null
+      : null;
 
   const projectId = activeProject?.id ?? null;
   const projectName =
@@ -145,19 +114,19 @@ export function MobileShellHeader({
     } else if (isTeamView && headerProps.onOpenAddMember) {
       onCreateWorkItem = headerProps.onOpenAddMember;
       createActionLabel = "添加成员";
-    } else if (isGlobalOverviewView && studio?.openCreateProjectModal) {
-      onCreateWorkItem = () => studio.openCreateProjectModal("idea");
+    } else if (isGlobalOverviewView && nav?.openCreateProjectModal) {
+      onCreateWorkItem = () => nav.openCreateProjectModal("idea");
       createActionLabel = "新建项目";
     }
   }
 
   const dockStackDepth =
-    projectHeaderProps?.dockStackDepth ?? studio?.rightDockTabs?.length ?? 0;
+    projectHeaderProps?.dockStackDepth ?? dock?.rightDockTabs?.length ?? 0;
 
   const onToggleInspector =
     projectHeaderProps?.onToggleInspector ??
-    (dockStackDepth > 0 && studio && !studio.rightDockOpen
-      ? () => studio.openRightDock()
+    (dockStackDepth > 0 && dock && !dock.rightDockOpen
+      ? () => dock.openRightDock()
       : headerProps.activeTab === "global_board" ||
           headerProps.activeTab === "global_home" ||
           (headerProps.activeTab === "chat" && activeProject)
@@ -218,7 +187,7 @@ export function MobileShellOverlays({
   drawerProps,
   exitHintVisible,
 }: MobileShellOverlaysProps) {
-  const studio = useOptionalStudio();
+  const nav = useOptionalStudioNavigation();
   const v3 = useOptionalWorkspaceV3();
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 1024 : false,
@@ -260,8 +229,8 @@ export function MobileShellOverlays({
       drawerProps.activeTab === "chat" &&
       drawerProps.projectViewMode === "preview"
     ) {
-      if (studio) {
-        studio.openProjectView(projectId, "preview", {
+      if (nav) {
+        nav.openProjectView(projectId, "preview", {
           navigationMode: "peer",
         });
       } else {

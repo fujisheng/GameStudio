@@ -1,4 +1,4 @@
-import type { ProjectViewMode, StudioTab } from "../store";
+import type { ProjectViewMode, StudioTab } from "../stores/types";
 
 export type StartupPreference =
   | "last_project_board"

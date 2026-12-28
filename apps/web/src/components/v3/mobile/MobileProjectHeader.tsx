@@ -1,7 +1,12 @@
 import { useMemo } from "react";
 import type { WorkspaceMode } from "../../../lib/v3/workspace-state";
+import { isMobileListOnlyDomainView } from "../../../lib/domains/domain-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
-import { useOptionalStudio } from "../../../lib/store";
+import {
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+  useOptionalStudioRightDock,
+} from "../../../lib/stores/contexts";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
@@ -61,19 +66,21 @@ export function MobileProjectHeader({
   activeWorkersCount = 0,
   wsStatus,
 }: MobileProjectHeaderProps) {
-  const studio = useOptionalStudio();
+  const nav = useOptionalStudioNavigation();
+  const data = useOptionalStudioDataCaches();
+  const dock = useOptionalStudioRightDock();
   const v3 = useOptionalWorkspaceV3();
 
   const resolvedProject = useMemo(() => {
-    if (!studio) return null;
+    if (!data || !nav) return null;
     if (projectId) {
-      return studio.projects.find((p) => p.id === projectId) ?? null;
+      return data.projects.find((p) => p.id === projectId) ?? null;
     }
-    if (studio.selectedProjectId && studio.selectedProjectId !== "all") {
-      return studio.projects.find((p) => p.id === studio.selectedProjectId) ?? null;
+    if (nav.selectedProjectId && nav.selectedProjectId !== "all") {
+      return data.projects.find((p) => p.id === nav.selectedProjectId) ?? null;
     }
-    return studio.projects[0] ?? null;
-  }, [projectId, studio]);
+    return data.projects[0] ?? null;
+  }, [data, nav, projectId]);
 
   const isAllScope =
     Boolean(v3?.isAllProjectsScope) || v3?.activeDomain === "studio";
@@ -90,17 +97,17 @@ export function MobileProjectHeader({
     if (typeof hasOtherProjectPending === "boolean") {
       return hasOtherProjectPending;
     }
-    if (!studio) return false;
+    if (!data) return false;
     const pulseById = new Map(
-      (studio.dispatchOverview?.projects ?? []).map((p) => [p.projectId, p]),
+      (data.dispatchOverview?.projects ?? []).map((p) => [p.projectId, p]),
     );
-    return studio.projects.some((p) => {
+    return data.projects.some((p) => {
       if (effectiveProjectId && p.id === effectiveProjectId) return false;
       const attnCount = v3?.projectAttentionById?.[p.id]?.needsYouCount ?? 0;
       const dispatchCount = pulseById.get(p.id)?.pendingDecisionCount ?? 0;
       return Math.max(attnCount, dispatchCount) > 0;
     });
-  }, [effectiveProjectId, hasOtherProjectPending, isAllScope, studio, v3?.projectAttentionById]);
+  }, [data, effectiveProjectId, hasOtherProjectPending, isAllScope, v3?.projectAttentionById]);
 
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
@@ -108,21 +115,12 @@ export function MobileProjectHeader({
   const resolvedDockStackDepth =
     typeof dockStackDepth === "number"
       ? Math.max(0, dockStackDepth)
-      : (studio?.rightDockTabs?.length ?? 0);
-  const isMobileListOnlyView = Boolean(
-    (studio?.activeTab === "chat" &&
-      (studio.projectViewMode === "knowledge" ||
-        studio.projectViewMode === "board" ||
-        studio.projectViewMode === "team" ||
-        studio.projectViewMode === "skills" ||
-        studio.projectViewMode === "preview")) ||
-      viewLabel === "Wiki" ||
-      viewLabel === "文档" ||
-      viewLabel === "任务" ||
-      viewLabel === "团队" ||
-      viewLabel === "能力" ||
-      viewLabel === "预览",
-  );
+      : (dock?.rightDockTabs?.length ?? 0);
+  const isMobileListOnlyView = isMobileListOnlyDomainView({
+    activeTab: nav?.activeTab,
+    projectViewMode: nav?.projectViewMode,
+    viewLabel,
+  });
   const showInspectorButton = Boolean(
     onToggleInspector &&
       (!isMobileListOnlyView ||
@@ -135,8 +133,8 @@ export function MobileProjectHeader({
     onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
   const isMobileCommListView = Boolean(
     !showBackButton &&
-      ((studio?.activeTab === "chat" &&
-        (studio.projectViewMode === "comm" || studio.projectViewMode === "chat")) ||
+      ((nav?.activeTab === "chat" &&
+        (nav.projectViewMode === "comm" || nav.projectViewMode === "chat")) ||
         viewLabel === "会话"),
   );
   const showSearchButton = Boolean(handleSearch && !isMobileCommListView);

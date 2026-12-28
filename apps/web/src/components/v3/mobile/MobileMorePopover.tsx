@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useBackOverlay } from "../../../lib/back-overlay-registry";
+import { defaultRailDomainRegistry } from "../../../lib/domains/domain-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { setCreatorStudioOpen } from "../shell/ProjectSwitcherPopover";
@@ -37,11 +38,11 @@ const MOBILE_MORE_GROUPS: ReadonlyArray<MobileMoreMenuGroupSpec> = [
   {
     id: "project",
     label: "视图与项目",
-    items: [
-      { id: "board", label: "任务看板", icon: "kanban" },
-      { id: "docs", label: "文档", icon: "book-open" },
-      { id: "team", label: "团队与治理", icon: "users" },
-    ],
+    items: defaultRailDomainRegistry.getMobileMoreProjectDomains().map((spec) => ({
+      id: spec.id as MobileMoreItemId,
+      label: spec.mobileMoreLabel ?? spec.label,
+      icon: spec.icon,
+    })),
   },
   {
     id: "tools",

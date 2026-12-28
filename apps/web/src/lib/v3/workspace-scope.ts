@@ -196,8 +196,7 @@ export type GlobalTeamSubView =
   | "workflows"
   | "studio"
   | "overview"
-  | "global_chat"
-  | "discussions";
+  | "global_chat";
 
 export interface AllProjectsSubViewSnapshot {
   comm: GlobalCommSubView;
