@@ -1,5 +1,9 @@
 import { useMemo } from "react";
-import type { DirectorDailyDigest, ProjectOrgMember } from "@gamestudio/protocol";
+import type {
+  DirectorDailyDigest,
+  ProjectOrgMember,
+  SupervisorMission,
+} from "@gamestudio/protocol";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import {
   StudioContext,
@@ -23,6 +27,7 @@ export interface SupervisorReportViewProps {
   directorMember?: ProjectOrgMember | null;
   initialDigest?: DirectorDailyDigest | null;
   needsYouItems?: NeedsYouItem[];
+  missions?: ReadonlyArray<SupervisorMission>;
   todaySpendUsd?: number | null;
   onBack?: () => void;
   backLabel?: string;
@@ -41,6 +46,7 @@ export function SupervisorReportView({
   directorMember,
   initialDigest,
   needsYouItems,
+  missions,
   todaySpendUsd,
   onBack,
   backLabel,
@@ -92,6 +98,7 @@ export function SupervisorReportView({
       directorMember={effectiveDirector}
       initialDigest={initialDigest}
       needsYouItems={needsYouItems}
+      missions={missions}
       todaySpendUsd={todaySpendUsd}
       defaultCollapsed
     />

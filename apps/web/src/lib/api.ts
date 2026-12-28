@@ -114,6 +114,20 @@ import type {
   OrgTemplate,
   OrgTemplateExportBundle,
   OrgThread,
+  AutoGroupPolicyMode,
+  DelegationPolicyMode,
+  DynamicGroupMeta,
+  DynamicGroupStatus,
+  MemberAgentListQuery,
+  MemberAgentSpawnInput,
+  MemberRuntimeTokenPolicy,
+  OrgConcludeGroupInput,
+  OrgCreateGroupInput,
+  ProjectOrgRuntimeConfig,
+  SummaryCadenceMode,
+  SupervisorMission,
+  SupervisorMissionStatus,
+  TokenEconomyMode,
   AttachStudioMemberToProjectInput,
   CreateExternalChannelBindingInput,
   CreateOrgAutomationInput,
@@ -6074,20 +6088,20 @@ export const api = {
   },
 
   listOrgThreads(projectId: string) {
-    return requestJson<{ threads: OrgThread[] }>(
+    return requestJson<{ threads: DynamicGroupOrgThread[] }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
     );
   },
 
   createOrgThread(projectId: string, input: CreateOrgThreadInput) {
-    return requestJson<{ thread: OrgThread }>(
+    return requestJson<{ thread: DynamicGroupOrgThread }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/threads`,
       { method: "POST", body: JSON.stringify(input) },
     );
   },
 
   listOrgThreadMessages(projectId: string, threadId: string) {
-    return requestJson<{ thread: OrgThread; messages: OrgMessage[] }>(
+    return requestJson<{ thread: DynamicGroupOrgThread; messages: OrgMessage[] }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages`,
     );
   },
@@ -6409,4 +6423,259 @@ export const api = {
       { method: "DELETE" },
     );
   },
+
+  // ==================== Unified Scheduling Phase 3: Member Agents, Dynamic Groups, Missions & Runtime Config ====================
+
+  listMemberAgents(
+    projectId: string,
+    memberId: string,
+    query?: MemberAgentListQuery,
+  ) {
+    const qs = new URLSearchParams();
+    if (query?.status?.trim()) qs.set("status", query.status.trim());
+    if (query?.missionId?.trim()) qs.set("missionId", query.missionId.trim());
+    if (typeof query?.includeArchived === "boolean") {
+      qs.set("includeArchived", query.includeArchived ? "true" : "false");
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{
+      projectId: string;
+      memberId: string;
+      agents: MemberAgentRecord[];
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/agents${suffix}`,
+    );
+  },
+
+  spawnMemberAgents(
+    projectId: string,
+    memberId: string,
+    input: SpawnMemberAgentsInput,
+  ) {
+    return requestJson<SpawnMemberAgentsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(memberId)}/agents`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  createDynamicGroup(projectId: string, input: OrgCreateGroupInput) {
+    return requestJson<CreateDynamicGroupResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/groups/dynamic`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  concludeDynamicGroup(
+    projectId: string,
+    threadId: string,
+    input: ConcludeDynamicGroupInput,
+  ) {
+    return requestJson<ConcludeDynamicGroupResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/conclude`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  listProjectMissions(projectId: string, opts?: ListProjectMissionsOptions) {
+    const qs = new URLSearchParams();
+    if (opts?.status && opts.status !== "all") qs.set("status", opts.status);
+    if (opts?.ownerMemberId?.trim()) {
+      qs.set("ownerMemberId", opts.ownerMemberId.trim());
+    }
+    if (typeof opts?.limit === "number" && Number.isFinite(opts.limit)) {
+      qs.set("limit", String(Math.floor(opts.limit)));
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ missions: SupervisorMission[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/missions${suffix}`,
+    );
+  },
+
+  getProjectMission(projectId: string, missionId: string) {
+    return requestJson<ProjectMissionDetailResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/missions/${encodeURIComponent(missionId)}`,
+    );
+  },
+
+  createProjectMission(projectId: string, input: CreateProjectMissionInput) {
+    return requestJson<{ mission: SupervisorMission }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/missions`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  getProjectRuntimeConfig(projectId: string) {
+    return requestJson<{ runtimeConfig: ResolvedProjectRuntimeConfig }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/runtime-config`,
+    );
+  },
+
+  updateProjectRuntimeConfig(
+    projectId: string,
+    patch: UpdateProjectRuntimeConfigPatch,
+  ) {
+    return requestJson<{ runtimeConfig: ResolvedProjectRuntimeConfig }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/runtime-config`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
 };
+
+export type DynamicGroupOrgThread = OrgThread & Partial<DynamicGroupMeta>;
+
+export type {
+  AutoGroupPolicyMode,
+  DelegationPolicyMode,
+  DynamicGroupMeta,
+  DynamicGroupStatus,
+  MemberAgentListQuery,
+  MemberAgentSpawnInput,
+  MemberRuntimeTokenPolicy,
+  OrgConcludeGroupInput,
+  OrgCreateGroupInput,
+  ProjectOrgRuntimeConfig,
+  SummaryCadenceMode,
+  SupervisorMission,
+  SupervisorMissionStatus,
+  TokenEconomyMode,
+};
+
+export interface MemberAgentRecord {
+  ticketId: string;
+  title: string;
+  status: StudioGlobalTicketStatus;
+  roleLabel: string;
+  taskType: string | null;
+  providerId: string;
+  modelId: string | null;
+  modelEffort: string | null;
+  ownerMemberId: string | null;
+  itemId: string | null;
+  missionId: string | null;
+  batchId: string | null;
+  dependsOnTicketIds: string[];
+  dependencyProgress: TicketDependencyProgress | null;
+  liveActivity: WorkerLiveActivity | null;
+  reportSummary: {
+    reportType: string | null;
+    executiveSummary: string;
+    updatedAt: number;
+  } | null;
+  archivedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+export type SpawnMemberAgentItemInput = MemberAgentSpawnInput & {
+  localKey?: string;
+  dependsOnKeys?: string[];
+  dependencySpec?: Partial<TicketDependencySpec>;
+};
+
+export type SpawnMemberAgentsInput =
+  | SpawnMemberAgentItemInput
+  | {
+      missionId?: string | null;
+      batchId?: string;
+      items: SpawnMemberAgentItemInput[];
+    };
+
+export interface SpawnMemberAgentsResponse {
+  batchId: string;
+  missionId: string | null;
+  memberId: string;
+  ticketId?: string;
+  tickets: Array<{
+    ticketId: string;
+    title: string;
+    status: StudioGlobalTicketStatus;
+    itemId: string | null;
+    dependsOnTicketIds: string[];
+  }>;
+}
+
+export interface CreateDynamicGroupResponse {
+  thread: DynamicGroupOrgThread;
+  initialMessage: OrgMessage | null;
+  deliveries: OrgDelivery[];
+}
+
+export interface ConcludeDynamicGroupInput {
+  summaryMd: OrgConcludeGroupInput["summaryMd"];
+  archive?: OrgConcludeGroupInput["archive"];
+  missionId?: OrgConcludeGroupInput["missionId"];
+}
+
+export interface ConcludeDynamicGroupResponse {
+  thread: DynamicGroupOrgThread;
+  summaryMd: string;
+  parentMessageId: string | null;
+  alreadyConcluded: boolean;
+}
+
+export interface ListProjectMissionsOptions {
+  status?: SupervisorMissionStatus | "all";
+  ownerMemberId?: string;
+  limit?: number;
+}
+
+export interface CreateProjectMissionInput {
+  title: string;
+  originalRequestText?: string;
+  ownerMemberId?: string;
+  originThreadId?: string | null;
+  originMessageId?: string | null;
+  status?: SupervisorMissionStatus;
+  delegationMode?: DelegationPolicyMode;
+  summaryCadence?: SummaryCadenceMode;
+  tokenEconomyMode?: TokenEconomyMode;
+}
+
+export interface ProjectMissionDetailResponse {
+  mission: SupervisorMission;
+  tickets: Array<{
+    id: string;
+    title: string;
+    status: string;
+    ownerMemberId: string | null;
+    itemId: string | null;
+    batchId: string | null;
+    summary: string;
+    updatedAt: number;
+  }>;
+  workItems: Array<{
+    id: string;
+    number: number;
+    title: string;
+    status: string;
+    ownerMemberId: string | null;
+    assigneeMemberId: string | null;
+    updatedAt: number;
+  }>;
+  dynamicGroups: Array<{
+    id: string;
+    title: string;
+    groupStatus: string;
+    concludedAt: number | null;
+    updatedAt: number;
+  }>;
+}
+
+export interface ResolvedProjectRuntimeConfig {
+  projectId: string;
+  tokenEconomyMode: TokenEconomyMode;
+  delegationMode: DelegationPolicyMode;
+  autoGroupMode: AutoGroupPolicyMode;
+  summaryCadence: SummaryCadenceMode;
+  overrides: ProjectOrgRuntimeConfig;
+  policy: MemberRuntimeTokenPolicy;
+  updatedAt: number;
+}
+
+export interface UpdateProjectRuntimeConfigPatch {
+  tokenEconomyMode?: TokenEconomyMode | null;
+  delegationMode?: DelegationPolicyMode | null;
+  autoGroupMode?: AutoGroupPolicyMode | null;
+  summaryCadence?: SummaryCadenceMode | null;
+}
