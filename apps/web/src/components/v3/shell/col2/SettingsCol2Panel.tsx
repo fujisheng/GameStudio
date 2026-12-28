@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTION_BY_ID,
   normalizeSettingsSection,
+  preloadSettingsSection,
   searchSettingsCatalog,
 } from "../../../../lib/settings-catalog";
 import { useOptionalStudio } from "../../../../lib/store";
@@ -48,6 +49,10 @@ export function SettingsCol2Panel({
 
   const activeSection = normalizeSettingsSection(settingsSection);
   const isSearchMode = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    void preloadSettingsSection(activeSection);
+  }, [activeSection]);
 
   const handleBack = () => {
     onSearchQueryChange("");
@@ -175,6 +180,7 @@ export function SettingsCol2Panel({
                     onClick={() => {
                       clearSettingsAnchorId?.();
                       onSearchQueryChange("");
+                      void preloadSettingsSection(item.id);
                       setSettingsSection(item.id);
                     }}
                   />

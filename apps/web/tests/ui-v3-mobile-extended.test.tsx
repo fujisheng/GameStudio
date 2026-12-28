@@ -745,10 +745,16 @@ describe("UI v3 P6-B Extended Mobile (390×844)", () => {
     unmountQuotes();
 
     // Verify CreateProjectModal and MobileHyperlinkSheet (delegated by RightDockHost) cover all fullscreen pane kinds
-    const mobileSheetSrc = fs.readFileSync(
-      path.resolve(__dirname, "../src/components/v3/mobile/MobileHyperlinkSheet.tsx"),
-      "utf8",
-    );
+    const mobileSheetSrc = [
+      fs.readFileSync(
+        path.resolve(__dirname, "../src/components/v3/mobile/MobileHyperlinkSheet.tsx"),
+        "utf8",
+      ),
+      fs.readFileSync(
+        path.resolve(__dirname, "../src/lib/right-dock/use-right-dock-host.ts"),
+        "utf8",
+      ),
+    ].join("\n");
     const rightDockSrc = fs.readFileSync(
       path.resolve(__dirname, "../src/components/right-dock/RightDockHost.tsx"),
       "utf8",

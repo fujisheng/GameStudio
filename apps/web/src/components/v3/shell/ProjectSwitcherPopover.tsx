@@ -1,72 +1,32 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Project } from "@gamestudio/protocol";
 import { StudioIcon } from "../../icons";
 import { StatusDot } from "../../ui/StatusDot";
 import type { ProjectAttentionSummary } from "../../../lib/v3/needs-you";
 import { useOptionalStudio } from "../../../lib/store";
-import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import {
+  formatProjectStatusLabel,
+  getProjectBadgeToneClass,
+  getProjectEngineLabel,
+  getProjectInitial,
+} from "../../../lib/v3/project-presentation";
+import {
+  getCreatorStudioOpenSnapshot,
+  resetCreatorStudioOpenForTests,
+  setCreatorStudioOpen,
+  useCreatorStudioOpen,
+  useProjectSwitcher,
+} from "../../../lib/v3/use-project-switcher";
 
-const ENGINE_LABELS: Record<string, string> = {
-  unity: "Unity",
-  godot: "Godot",
-  unreal: "Unreal",
-  web: "Web",
-  custom: "工具",
+export {
+  getProjectBadgeToneClass,
+  getProjectInitial,
+  getCreatorStudioOpenSnapshot,
+  useCreatorStudioOpen,
+  setCreatorStudioOpen,
+  resetCreatorStudioOpenForTests,
 };
-
-const BADGE_TONE_CLASSES = [
-  "gs-v2-proj-badge-brand",
-  "gs-v2-proj-badge-cat",
-  "gs-v2-proj-badge-ok",
-  "gs-v2-proj-badge-warn",
-] as const;
-
-export function getProjectBadgeToneClass(projectId: string): string {
-  let hash = 0;
-  for (let i = 0; i < projectId.length; i += 1) {
-    hash = (hash * 31 + projectId.charCodeAt(i)) | 0;
-  }
-  return BADGE_TONE_CLASSES[Math.abs(hash) % BADGE_TONE_CLASSES.length]!;
-}
-
-export function getProjectInitial(project: Pick<Project, "name" | "slug">): string {
-  return (project.name.trim()[0] || project.slug[0] || "P").toUpperCase();
-}
-
-let creatorStudioOpenState = false;
-const creatorStudioOpenListeners = new Set<() => void>();
-
-function subscribeCreatorStudioOpen(listener: () => void): () => void {
-  creatorStudioOpenListeners.add(listener);
-  return () => {
-    creatorStudioOpenListeners.delete(listener);
-  };
-}
-
-export function getCreatorStudioOpenSnapshot(): boolean {
-  return creatorStudioOpenState;
-}
-
-export function useCreatorStudioOpen(): boolean {
-  return useSyncExternalStore(
-    subscribeCreatorStudioOpen,
-    getCreatorStudioOpenSnapshot,
-    getCreatorStudioOpenSnapshot,
-  );
-}
-
-export function setCreatorStudioOpen(open: boolean): void {
-  if (creatorStudioOpenState === open) return;
-  creatorStudioOpenState = open;
-  for (const listener of creatorStudioOpenListeners) {
-    listener();
-  }
-}
-
-export function resetCreatorStudioOpenForTests(): void {
-  setCreatorStudioOpen(false);
-}
 
 export interface ProjectSwitcherPopoverProps {
   open: boolean;
@@ -111,10 +71,31 @@ export function ProjectSwitcherPopover({
   anchorRef,
 }: ProjectSwitcherPopoverProps) {
   const studio = useOptionalStudio();
-  const v3 = useOptionalWorkspaceV3();
-  const creatorStudioOpen = useCreatorStudioOpen();
-  const effectiveAllScope = isAllProjectsScope ?? Boolean(v3?.isAllProjectsScope);
-  const [query, setQuery] = useState("");
+  const {
+    v3,
+    creatorStudioOpen,
+    query,
+    setQuery,
+    effectiveAllScope,
+    filteredProjects,
+    showAllProjectsRow,
+    handleSelectAllProjects,
+    handleSelectProject,
+    handleOpenCreatorStudio,
+    handleCreateProject,
+    handleSearchEnter,
+  } = useProjectSwitcher({
+    open,
+    projects,
+    pinnedProjectIds,
+    isAllProjectsScope,
+    onSelectAllProjectsScope,
+    onSelectProject,
+    onOpenAllProjects,
+    onOpenCreatorStudio,
+    onCreateProject,
+    onClose,
+  });
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [popPos, setPopPos] = useState<{ left: number; top: number }>({
@@ -158,7 +139,6 @@ export function ProjectSwitcherPopover({
 
   useEffect(() => {
     if (!open) {
-      setQuery("");
       return;
     }
     const focusTimer = window.setTimeout(() => {
@@ -187,22 +167,6 @@ export function ProjectSwitcherPopover({
     };
   }, [anchorRef, onClose, open]);
 
-  const filteredProjects = useMemo(() => {
-    const pinnedSet = new Set(pinnedProjectIds);
-    const sorted = [...projects].sort((a, b) => {
-      const pa = pinnedSet.has(a.id) ? 0 : 1;
-      const pb = pinnedSet.has(b.id) ? 0 : 1;
-      if (pa !== pb) return pa - pb;
-      return b.priority - a.priority;
-    });
-    const q = query.trim().toLowerCase();
-    if (!q) return sorted;
-    return sorted.filter((proj) => {
-      const haystack = `${proj.name} ${proj.slug} ${proj.description ?? ""} ${proj.engineType}`.toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [pinnedProjectIds, projects, query]);
-
   const totalNeedsYou = useMemo(
     () =>
       Object.values(attentionById).reduce(
@@ -211,33 +175,6 @@ export function ProjectSwitcherPopover({
       ),
     [attentionById],
   );
-
-  const showAllProjectsRow = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return "全部项目 all projects".includes(q);
-  }, [query]);
-
-  const handleSelectAllProjects = () => {
-    setCreatorStudioOpen(false);
-    if (onSelectAllProjectsScope) {
-      onSelectAllProjectsScope();
-    } else if (v3?.selectAllProjectsScope) {
-      v3.selectAllProjectsScope();
-    } else {
-      onOpenAllProjects();
-    }
-    onClose();
-  };
-
-  const handleOpenCreatorStudio = () => {
-    if (onOpenCreatorStudio) {
-      onOpenCreatorStudio();
-    } else {
-      setCreatorStudioOpen(true);
-    }
-    onClose();
-  };
 
   if (!open) return null;
 
@@ -268,16 +205,8 @@ export function ProjectSwitcherPopover({
           value={query}
           onChange={(ev) => setQuery(ev.target.value)}
           onKeyDown={(ev) => {
-            if (ev.key === "Enter") {
-              if (filteredProjects.length > 0) {
-                ev.preventDefault();
-                setCreatorStudioOpen(false);
-                onSelectProject(filteredProjects[0]!.id);
-                onClose();
-              } else if (showAllProjectsRow) {
-                ev.preventDefault();
-                handleSelectAllProjects();
-              }
+            if (ev.key === "Enter" && handleSearchEnter()) {
+              ev.preventDefault();
             }
           }}
         />
@@ -361,12 +290,8 @@ export function ProjectSwitcherPopover({
             const runningCount = runningCountById[proj.id] ?? (attn?.isRunning ? 1 : 0);
             const hasNeedsYou = needsCount > 0;
             const isRunning = runningCount > 0;
-            const engineLabel = ENGINE_LABELS[proj.engineType] ?? proj.engineType;
-            const statusText = isRunning
-              ? `${runningCount} 运行中`
-              : proj.status === "paused"
-                ? "已暂停"
-                : "空闲";
+            const engineLabel = getProjectEngineLabel(proj.engineType);
+            const statusText = formatProjectStatusLabel(runningCount, proj.status);
 
             return (
               <button
@@ -377,11 +302,7 @@ export function ProjectSwitcherPopover({
                 data-active={isSelected ? "true" : "false"}
                 data-status-signal={hasNeedsYou ? "waiting_for_user" : isRunning ? "running" : "idle"}
                 data-needs-you-count={String(needsCount)}
-                onClick={() => {
-                  setCreatorStudioOpen(false);
-                  onSelectProject(proj.id);
-                  onClose();
-                }}
+                onClick={() => handleSelectProject(proj.id)}
                 className="gs-v2-switcher-row"
               >
                 <span
@@ -473,11 +394,7 @@ export function ProjectSwitcherPopover({
         type="button"
         role="menuitem"
         data-testid="project-switcher-create-project"
-        onClick={() => {
-          setCreatorStudioOpen(false);
-          onCreateProject();
-          onClose();
-        }}
+        onClick={handleCreateProject}
         className="gs-v2-switcher-action"
       >
         <StudioIcon name="plus" size="xs" className="shrink-0 text-[var(--muted-foreground)]" />
