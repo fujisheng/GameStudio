@@ -85,6 +85,7 @@ export function formatTemplateCategoryLabel(category: string | null | undefined)
 
 export const ORG_PERMISSION_LABELS: Readonly<Record<keyof OrgProjectPermissionsMap, string>> = {
   message: "发起对话与 @ 提及",
+  create_group: "发起动态协作群聊",
   edit_items: "创建与编辑工作项",
   claim: "认领工作项",
   plan_schedule: "规划排期",

@@ -75,6 +75,7 @@ const PERMS: OrgProjectPermissionsMap = {
   budget: true,
   template_manage: true,
   template_use: true,
+  create_group: true,
 };
 
 const TEST_USER: User = {

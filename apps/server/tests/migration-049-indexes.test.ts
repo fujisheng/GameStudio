@@ -30,9 +30,10 @@ describe("Migration 049: 15 perf indexes, member_project_runtime_state & studio 
   it("replays 001..049 cleanly in node:sqlite with zero FK violations and idempotent 049 re-run", async () => {
     const { db, files } = await replayAllMigrationsInMemory();
     try {
-      expect(files).toHaveLength(49);
+      expect(files).toHaveLength(50);
       expect(files[0]).toBe("001_initial.sql");
-      expect(files[files.length - 1]).toBe("049_perf_indexes_and_scope_prep.sql");
+      expect(files).toContain("049_perf_indexes_and_scope_prep.sql");
+      expect(files[files.length - 1]).toBe("050_unified_member_runtime_and_missions.sql");
 
       const mig049Sql = fs.readFileSync(
         path.join(MIGRATIONS_DIR, "049_perf_indexes_and_scope_prep.sql"),

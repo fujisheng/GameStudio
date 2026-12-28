@@ -96,6 +96,44 @@ export const BOT_HARD_FORBIDDEN_PERMISSIONS: ReadonlyArray<OrgProjectPermission>
   "template_manage",
 ];
 
+/** Default permission maps for the 4 built-in system archetypes (`director` and `manager` grant `create_group`). */
+export const SYSTEM_ARCHETYPE_DEFAULT_PERMISSIONS: Readonly<
+  Record<"director" | "manager" | "specialist" | "observer", OrgProjectPermissionsMap>
+> = {
+  director: makeOrgPermissionsMap({
+    message: true,
+    create_group: true,
+    edit_items: true,
+    claim: true,
+    plan_schedule: true,
+    manage_timeline: true,
+    assign: true,
+    dispatch: true,
+    template_use: true,
+  }),
+  manager: makeOrgPermissionsMap({
+    message: true,
+    create_group: true,
+    edit_items: true,
+    claim: true,
+    plan_schedule: true,
+    manage_timeline: true,
+    assign: true,
+    dispatch: true,
+    template_use: true,
+  }),
+  specialist: makeOrgPermissionsMap({
+    message: true,
+    edit_items: true,
+    claim: true,
+    dispatch: true,
+    template_use: true,
+  }),
+  observer: makeOrgPermissionsMap({
+    message: true,
+  }),
+};
+
 const BOT_HARD_FORBIDDEN_SET = new Set<OrgProjectPermission>(BOT_HARD_FORBIDDEN_PERMISSIONS);
 
 export interface EvaluateBotEffectivePermissionsInput {
@@ -123,9 +161,10 @@ export function evaluateBotEffectivePermissions(
     }
   }
 
-  // Apply autonomy ceiling
+  // Apply autonomy ceiling (read_only strips scheduling, assignment, merge approval, and group creation)
   const autonomy = input.autonomy ?? "key_decisions";
   if (autonomy === "read_only") {
+    map.create_group = false;
     map.assign = false;
     map.plan_schedule = false;
     map.manage_timeline = false;

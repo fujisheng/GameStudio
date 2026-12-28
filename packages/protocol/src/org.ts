@@ -106,6 +106,7 @@ export const DEFAULT_ORG_PERMISSIONS_BY_ROLE: Readonly<
   owner: ALL_TRUE_ORG_PERMISSIONS,
   coordinator: makeOrgPermissionsMap({
     message: true,
+    create_group: true,
     edit_items: true,
     claim: true,
     plan_schedule: true,
@@ -116,6 +117,7 @@ export const DEFAULT_ORG_PERMISSIONS_BY_ROLE: Readonly<
   }),
   manager: makeOrgPermissionsMap({
     message: true,
+    create_group: true,
     edit_items: true,
     claim: true,
     plan_schedule: true,
@@ -175,6 +177,7 @@ export function mapUserPermissionsToOrgPermissions(
   const canGov = has("governance_manage");
   return makeOrgPermissionsMap({
     message: has("view") || has("discuss") || canTask,
+    create_group: canTask || canProject,
     edit_items: canTask || canProject,
     claim: canTask || canProject || has("discuss"),
     plan_schedule: canTask || canProject,

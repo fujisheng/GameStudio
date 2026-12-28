@@ -104,6 +104,7 @@ const SAMPLE_PROJECT_MEMBER: ProjectOrgMember = {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   },
   notifyPrefs: {},
   avatar: {},

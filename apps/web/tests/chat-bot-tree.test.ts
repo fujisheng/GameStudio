@@ -35,6 +35,7 @@ const PERMS: OrgProjectPermissionsMap = {
   budget: false,
   template_manage: false,
   template_use: true,
+  create_group: false,
 };
 
 function makeMember(overrides: Partial<ProjectOrgMember>): ProjectOrgMember {

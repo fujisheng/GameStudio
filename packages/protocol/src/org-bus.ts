@@ -30,6 +30,22 @@ export const OrgDeliveryReasonSchema = z.enum([
 ]);
 export type OrgDeliveryReason = z.infer<typeof OrgDeliveryReasonSchema>;
 
+/**
+ * Canonical 7 delivery reasons counted toward user inbox unread badge totals
+ * (excludes passive `thread_participant`). Phase 2 unifies WS (`countUnreadMentionsForUser`)
+ * and HTTP (`listUserInboxDeliveries`) onto this single constant.
+ */
+export const INBOX_UNREAD_REASONS = [
+  "mention",
+  "role_mention",
+  "all_mention",
+  "direct",
+  "reply",
+  "escalation",
+  "digest",
+] as const satisfies ReadonlyArray<OrgDeliveryReason>;
+export type InboxUnreadReason = (typeof INBOX_UNREAD_REASONS)[number];
+
 export const OrgDeliveryStatusSchema = z.enum([
   "unread",
   "read",

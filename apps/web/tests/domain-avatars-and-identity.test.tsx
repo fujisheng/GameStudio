@@ -54,6 +54,7 @@ describe("[trial-polish-r3-track1]", () => {
     budget: false,
     template_manage: false,
     template_use: true,
+    create_group: false,
   };
 
   const TEST_USER: User = {
@@ -697,6 +698,7 @@ describe("[r6-track2-avatars-settings-identity]", () => {
     budget: true,
     template_manage: true,
     template_use: true,
+    create_group: true,
   };
 
   function makeBotMember(): ProjectOrgMember {

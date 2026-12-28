@@ -171,7 +171,232 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBe(49);
+    expect(migCount).toBe(50);
+  });
+
+  it("applies migration 050 additively with missions, resident sessions, checkpoints, configs, and create_group backfill", () => {
+    const tmp = makeTmp("gs-org-mig-050-");
+    const db = openDatabase(tmp);
+    cleanups.push(() => db.close());
+
+    runMigrations(db);
+    runMigrations(db);
+
+    expect(db.pragma("foreign_key_check")).toEqual([]);
+
+    const tables = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>
+    ).map((t) => t.name);
+    for (const name of [
+      "supervisor_missions",
+      "project_org_configs",
+      "member_resident_sessions",
+      "member_mind_checkpoints",
+    ]) {
+      expect(tables).toContain(name);
+    }
+
+    const colMap = (table: string): Record<string, string> => {
+      const rows = db.pragma(`table_info(${table})`) as Array<{ name: string; type: string }>;
+      return Object.fromEntries(rows.map((r) => [r.name, r.type]));
+    };
+
+    const missionCols = colMap("supervisor_missions");
+    expect(Object.keys(missionCols)).toEqual([
+      "id",
+      "project_id",
+      "scope_kind",
+      "origin_thread_id",
+      "origin_message_id",
+      "owner_member_id",
+      "requested_by_user_id",
+      "title",
+      "original_request_text",
+      "status",
+      "delegation_mode",
+      "summary_cadence",
+      "token_economy_mode",
+      "summary_emitted_at",
+      "summary_message_id",
+      "total_coord_tokens",
+      "total_worker_tokens",
+      "total_cached_tokens",
+      "total_cost_usd",
+      "created_at",
+      "updated_at",
+      "completed_at",
+    ]);
+    for (const tsCol of ["summary_emitted_at", "created_at", "updated_at", "completed_at"]) {
+      expect(missionCols[tsCol]).toBe("INTEGER");
+    }
+
+    const ticketCols = colMap("scheduling_tickets");
+    expect(ticketCols.mission_id).toBe("TEXT");
+    expect(ticketCols.batch_id).toBe("TEXT");
+    expect(ticketCols.worktree_gc_after).toBe("INTEGER");
+
+    const wiCols = colMap("work_items");
+    expect(wiCols.mission_id).toBe("TEXT");
+    expect(wiCols.parent_item_id).toBe("TEXT");
+
+    const turnCols = colMap("bot_turns");
+    expect(turnCols.cached_input_tokens).toBe("INTEGER");
+    expect(turnCols.usage_source).toBe("TEXT");
+    expect(turnCols.model_tier).toBe("TEXT");
+    expect(turnCols.mission_id).toBe("TEXT");
+    expect(turnCols.warm_session_reused).toBe("INTEGER");
+
+    const threadCols = colMap("org_threads");
+    expect(threadCols.is_dynamic_group).toBe("INTEGER");
+    expect(threadCols.group_max_messages).toBe("INTEGER");
+    expect(threadCols.group_max_turns_per_member).toBe("INTEGER");
+    expect(threadCols.group_status).toBe("TEXT");
+    expect(threadCols.mission_id).toBe("TEXT");
+    expect(threadCols.concluded_at).toBe("INTEGER");
+
+    const cfgCols = colMap("project_org_configs");
+    expect(Object.keys(cfgCols)).toEqual([
+      "project_id",
+      "token_economy_mode",
+      "delegation_mode",
+      "auto_group_mode",
+      "summary_cadence",
+      "updated_at",
+    ]);
+    expect(cfgCols.updated_at).toBe("INTEGER");
+
+    const rsCols = colMap("member_resident_sessions");
+    expect(Object.keys(rsCols)).toEqual([
+      "id",
+      "project_id",
+      "member_id",
+      "provider_id",
+      "model_id",
+      "driver_session_id",
+      "status",
+      "last_event_cursor",
+      "last_ledger_hash",
+      "turn_count",
+      "approx_context_tokens",
+      "latest_checkpoint_id",
+      "last_active_at",
+      "hibernated_at",
+      "created_at",
+      "updated_at",
+    ]);
+    for (const tsCol of ["last_active_at", "hibernated_at", "created_at", "updated_at"]) {
+      expect(rsCols[tsCol]).toBe("INTEGER");
+    }
+
+    const cpCols = colMap("member_mind_checkpoints");
+    expect(Object.keys(cpCols)).toEqual([
+      "id",
+      "project_id",
+      "member_id",
+      "resident_session_id",
+      "checkpoint_seq",
+      "summary_md",
+      "covered_until_cursor",
+      "ledger_hash",
+      "approx_tokens",
+      "created_at",
+    ]);
+    expect(cpCols.created_at).toBe("INTEGER");
+
+    const indexes = (
+      db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    for (const idx of [
+      "idx_supervisor_missions_project_status",
+      "idx_supervisor_missions_owner_status",
+      "idx_scheduling_tickets_mission",
+      "idx_scheduling_tickets_batch",
+      "idx_scheduling_tickets_worktree_gc_after",
+      "idx_work_items_mission",
+      "idx_bot_turns_mission",
+      "idx_org_threads_dynamic_group",
+      "idx_member_resident_sessions_status_active",
+      "idx_member_mind_checkpoints_member_seq",
+    ]) {
+      expect(indexes).toContain(idx);
+    }
+
+    // Verify JSON boolean create_group backfill on archetypes & starter director template
+    const arcRows = db
+      .prepare("SELECT id, default_permissions_json FROM archetypes")
+      .all() as Array<{ id: string; default_permissions_json: string }>;
+    const arcPerms = Object.fromEntries(
+      arcRows.map((r) => [r.id, JSON.parse(r.default_permissions_json) as Record<string, unknown>]),
+    );
+    expect(arcPerms.director?.create_group).toBe(true);
+    expect(arcPerms.manager?.create_group).toBe(true);
+    expect(arcPerms.specialist?.create_group).not.toBe(true);
+    expect(arcPerms.observer?.create_group).not.toBe(true);
+
+    const dirTpl = db
+      .prepare("SELECT default_permissions_json FROM member_templates WHERE id = 'tpl-starter-director'")
+      .get() as { default_permissions_json: string };
+    expect((JSON.parse(dirTpl.default_permissions_json) as Record<string, unknown>).create_group).toBe(true);
+
+    const dirTplVer = db
+      .prepare("SELECT spec_json FROM member_template_versions WHERE template_id = 'tpl-starter-director' AND version = 1")
+      .get() as { spec_json: string };
+    expect(
+      ((JSON.parse(dirTplVer.spec_json) as Record<string, unknown>).defaultPermissions as Record<string, unknown>)
+        .create_group,
+    ).toBe(true);
+
+    // Constraints & cascade verification
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO projects (id, slug, name, engine_type, created_at, updated_at)
+       VALUES ('p-50', 'proj-50', 'Proj 50', 'web', ?, ?)`,
+    ).run(now, now);
+    db.prepare(
+      `INSERT INTO members (id, kind, slug, display_name, is_active, created_at, updated_at)
+       VALUES ('m-50', 'bot', 'bot-50', 'Bot 50', 1, ?, ?)`,
+    ).run(now, now);
+
+    db.prepare(
+      `INSERT INTO project_org_configs (project_id, token_economy_mode, delegation_mode, auto_group_mode, summary_cadence, updated_at)
+       VALUES ('p-50', 'balanced', 'smart', 'allow_project_auto', 'batch_closure', ?)`,
+    ).run(now);
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO project_org_configs (project_id, token_economy_mode, updated_at)
+           VALUES ('p-50', 'invalid', ?)`,
+        )
+        .run(now),
+    ).toThrow(/CHECK|UNIQUE|PRIMARY KEY/i);
+
+    db.prepare(
+      `INSERT INTO member_resident_sessions (id, project_id, member_id, last_active_at, created_at, updated_at)
+       VALUES ('rs-50', 'p-50', 'm-50', ?, ?, ?)`,
+    ).run(now, now, now);
+    expect(() =>
+      db
+        .prepare(
+          `INSERT INTO member_resident_sessions (id, project_id, member_id, last_active_at, created_at, updated_at)
+           VALUES ('rs-50-dup', 'p-50', 'm-50', ?, ?, ?)`,
+        )
+        .run(now, now, now),
+    ).toThrow(/UNIQUE/i);
+
+    db.prepare(
+      `INSERT INTO member_mind_checkpoints (id, project_id, member_id, resident_session_id, checkpoint_seq, summary_md, created_at)
+       VALUES ('cp-50', 'p-50', 'm-50', 'rs-50', 1, 'summary', ?)`,
+    ).run(now);
+
+    db.prepare("DELETE FROM member_resident_sessions WHERE id = 'rs-50'").run();
+    expect(
+      db.prepare("SELECT id FROM member_mind_checkpoints WHERE id = 'cp-50'").all(),
+    ).toEqual([]);
+
+    db.prepare("DELETE FROM projects WHERE id = 'p-50'").run();
+    expect(
+      db.prepare("SELECT project_id FROM project_org_configs WHERE project_id = 'p-50'").all(),
+    ).toEqual([]);
   });
 
   it("upgrades an existing pre-039 DB preserving existing FKs and backfilling human members for users", () => {
@@ -248,9 +473,11 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
 
     // Existing non-blank project p-1 received explicit director bot, bot_profile, revision v1, and home thread
     const directorPm = db
-      .prepare("SELECT member_id, org_role FROM project_members WHERE project_id = 'p-1' AND org_role = 'director'")
-      .get() as { member_id: string; org_role: string } | undefined;
-    expect(directorPm).toEqual({ member_id: "bot-director-p-1", org_role: "director" });
+      .prepare("SELECT member_id, org_role, permissions_json FROM project_members WHERE project_id = 'p-1' AND org_role = 'director'")
+      .get() as { member_id: string; org_role: string; permissions_json: string } | undefined;
+    expect(directorPm?.member_id).toBe("bot-director-p-1");
+    expect(directorPm?.org_role).toBe("director");
+    expect((JSON.parse(directorPm?.permissions_json ?? "{}") as Record<string, unknown>).create_group).toBe(true);
 
     const bp = db
       .prepare("SELECT behavior_profile, profile_version FROM bot_profiles WHERE member_id = 'bot-director-p-1'")
