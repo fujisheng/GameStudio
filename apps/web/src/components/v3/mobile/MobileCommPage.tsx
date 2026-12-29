@@ -14,6 +14,10 @@ import {
   mobileNavStackActions,
   useMobileTabScrollRestore,
 } from "../../../lib/mobile-navigation";
+import {
+  useMobileShellHeaderMounted,
+  useRegisterMobileRootHeaderSlot,
+} from "../../../lib/mobile-root-header-bridge";
 import { useOptionalStudio } from "../../../lib/store";
 import { useCommTreeViewModel } from "../../../lib/v3/use-comm-tree-view-model";
 import { AddMemberModal } from "../../team/AddMemberModal";
@@ -89,12 +93,15 @@ export function MobileCommPage({
   const studio = useOptionalStudio();
   const [filter, setFilter] = useState<MobileCommFilterId>("all");
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [inDetail, setInDetail] = useState(false);
   const [subAgentsSheetOpen, setSubAgentsSheetOpen] = useState(false);
   const [activeWorker, setActiveWorker] = useState<ActiveMobileWorker | null>(null);
   const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const attemptedMemberAgentsKeysRef = useRef<Set<string>>(new Set());
+  const shellHeaderMounted = useMobileShellHeaderMounted();
 
   const scope = useMemo(() => ({ kind: "project" as const, projectId }), [projectId]);
   const vm = useCommTreeViewModel(scope, {
@@ -173,6 +180,70 @@ export function MobileCommPage({
     activeWorker ||
       (inDetail && (activeGroup || activeMember || projectSelection.kind === "supervisor")),
   );
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  const commActionsRef = useRef({
+    createGroup: () => vm.handleCreateGroupClick(),
+    spawnAgent: () => vm.myAgentsItem?.onOpenSpawnModal(),
+    addMember: () => vm.setAddMemberOpen(true),
+    clearQuery: () => vm.setQuery(""),
+  });
+  commActionsRef.current = {
+    createGroup: () => vm.handleCreateGroupClick(),
+    spawnAgent: () => vm.myAgentsItem?.onOpenSpawnModal(),
+    addMember: () => vm.setAddMemberOpen(true),
+    clearQuery: () => vm.setQuery(""),
+  };
+
+  const hasMyAgentsForSlot = Boolean(vm.myAgentsItem);
+  const commHeaderSlot = useMemo(() => {
+    if (!shellHeaderMounted || isShowingDetail) return null;
+    const slotMenuItems: MenuItem[] = [
+      {
+        id: "create-group",
+        label: "新建群聊",
+        icon: "message-square-plus",
+        testId: "mobile-comm-create-group-btn",
+        onSelect: () => commActionsRef.current.createGroup(),
+      },
+      ...(hasMyAgentsForSlot
+        ? [
+            {
+              id: "spawn-agent",
+              label: "启动我的 AI 助手",
+              icon: "cpu" as const,
+              testId: "mobile-comm-spawn-agent-btn",
+              onSelect: () => commActionsRef.current.spawnAgent(),
+            },
+          ]
+        : []),
+      {
+        id: "add-member",
+        label: "添加成员",
+        icon: "user-plus",
+        testId: "mobile-comm-add-member-btn",
+        onSelect: () => commActionsRef.current.addMember(),
+      },
+    ];
+    return {
+      tab: "comm" as const,
+      searchOpen,
+      onToggleSearch: () => {
+        setSearchOpen((prev) => {
+          if (prev) commActionsRef.current.clearQuery();
+          return !prev;
+        });
+      },
+      plusMenuItems: slotMenuItems,
+      plusActionLabel: "新建会话或成员",
+    };
+  }, [hasMyAgentsForSlot, isShowingDetail, searchOpen, shellHeaderMounted]);
+  useRegisterMobileRootHeaderSlot(commHeaderSlot);
 
   useMobileTabScrollRestore("comm", scrollRef, !isShowingDetail);
 
@@ -378,6 +449,7 @@ export function MobileCommPage({
                     onClick={() => setSubAgentsSheetOpen(true)}
                     className="gs-mob-comm-touch-pill inline-flex h-[32px] shrink-0 items-center gap-1 rounded-full border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium tabular-nums text-[var(--foreground)]"
                   >
+                    <StudioIcon name="cpu" size="xs" className="opacity-75" />
                     <span>{`AI 助手 (${badgeCount})`}</span>
                   </button>
                 ) : undefined
@@ -446,6 +518,7 @@ export function MobileCommPage({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazySupervisorReportView
+              hideInlineBrief={true}
               scope={scope}
               projectId={projectId}
               directorMember={vm.effectiveDirector}
@@ -462,6 +535,7 @@ export function MobileCommPage({
                   onClick={() => setSubAgentsSheetOpen(true)}
                   className="gs-mob-comm-touch-pill inline-flex h-[32px] shrink-0 items-center gap-1 rounded-full border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium tabular-nums text-[var(--foreground)]"
                 >
+                  <StudioIcon name="cpu" size="xs" className="opacity-75" />
                   <span>{`AI 助手 (${badgeCount})`}</span>
                 </button>
               }
@@ -591,61 +665,107 @@ export function MobileCommPage({
       data-comm-scope={scope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      {/* Compact 40px control band: recessed search + single [+] create menu */}
-      <div
-        data-testid="mobile-comm-control-bar"
-        className="gs-mob-control-bar shrink-0 gap-2"
-      >
-        <div className="gs-v5-master-search relative flex h-[30px] min-w-0 flex-1 items-center rounded-[8px] px-2.5">
-          <StudioIcon
-            name="search"
-            size="xs"
-            className="mr-1.5 shrink-0 text-[var(--muted-foreground)]"
-          />
-          <input
-            type="text"
-            data-testid="mobile-comm-search-input"
-            aria-label="搜索机器人、群聊或 AI 助手"
-            placeholder="搜索机器人、群聊或 AI 助手…"
-            value={vm.query}
-            onChange={(ev) => vm.setQuery(ev.target.value)}
-            className="min-w-0 flex-1 border-0 bg-transparent text-[16px] leading-[22px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] sm:text-[13px]"
-          />
-          {vm.query ? (
-            <button
-              type="button"
-              data-testid="mobile-comm-search-clear"
-              aria-label="清空搜索"
-              onClick={() => vm.setQuery("")}
-              className="ml-1 inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-            >
-              <StudioIcon name="close" size="xs" />
-            </button>
-          ) : null}
-        </div>
-        <button
-          ref={addMenuTriggerRef}
-          type="button"
-          data-testid="mobile-comm-add-menu-trigger"
-          aria-label="新建"
-          aria-expanded={addMenuOpen}
-          title="新建"
-          onClick={() => setAddMenuOpen((v) => !v)}
-          className="gs-mob-icon-btn shrink-0"
+      {!shellHeaderMounted ? (
+        <div
+          data-testid="mobile-comm-control-bar"
+          className="gs-mob-control-bar shrink-0 gap-2"
         >
-          <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
-        </button>
-        <Menu
-          open={addMenuOpen}
-          items={addMenuItems}
-          anchorRef={addMenuTriggerRef}
-          ignoreOutsideRefs={[addMenuTriggerRef]}
-          align="end"
-          ariaLabel="新建会话或成员"
-          testId="mobile-comm-add-menu"
-          onClose={() => setAddMenuOpen(false)}
-        />
-      </div>
+          <div className="gs-v5-master-search relative flex h-[30px] min-w-0 flex-1 items-center rounded-[8px] px-2.5">
+            <StudioIcon
+              name="search"
+              size="xs"
+              className="mr-1.5 shrink-0 text-[var(--muted-foreground)]"
+            />
+            <input
+              type="text"
+              data-testid="mobile-comm-search-input"
+              aria-label="搜索机器人、群聊或 AI 助手"
+              placeholder="搜索机器人、群聊或 AI 助手…"
+              value={vm.query}
+              onChange={(ev) => vm.setQuery(ev.target.value)}
+              className="min-w-0 flex-1 border-0 bg-transparent text-[16px] leading-[22px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] sm:text-[13px]"
+            />
+            {vm.query ? (
+              <button
+                type="button"
+                data-testid="mobile-comm-search-clear"
+                aria-label="清空搜索"
+                onClick={() => vm.setQuery("")}
+                className="ml-1 inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[4px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            ) : null}
+          </div>
+          <button
+            ref={addMenuTriggerRef}
+            type="button"
+            data-testid="mobile-comm-add-menu-trigger"
+            aria-label="新建"
+            aria-expanded={addMenuOpen}
+            title="新建"
+            onClick={() => setAddMenuOpen((v) => !v)}
+            className="gs-mob-icon-btn shrink-0"
+          >
+            <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
+          </button>
+          <Menu
+            open={addMenuOpen}
+            items={addMenuItems}
+            anchorRef={addMenuTriggerRef}
+            ignoreOutsideRefs={[addMenuTriggerRef]}
+            align="end"
+            ariaLabel="新建会话或成员"
+            testId="mobile-comm-add-menu"
+            onClose={() => setAddMenuOpen(false)}
+          />
+        </div>
+      ) : searchOpen || vm.query.length > 0 ? (
+        <div
+          data-testid="mobile-comm-search-bar"
+          className="gs-mob-search-bar"
+        >
+          <div className="gs-v5-master-search relative flex h-[34px] min-w-0 flex-1 items-center rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5">
+            <StudioIcon
+              name="search"
+              size="xs"
+              className="mr-1.5 shrink-0 text-[var(--muted-foreground)]"
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              data-testid="mobile-comm-search-input"
+              aria-label="搜索机器人、群聊或 AI 助手"
+              placeholder="搜索机器人、群聊或 AI 助手…"
+              value={vm.query}
+              onChange={(ev) => vm.setQuery(ev.target.value)}
+              className="min-w-0 flex-1 border-0 bg-transparent text-[16px] leading-[22px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] sm:text-[13px]"
+            />
+            {vm.query ? (
+              <button
+                type="button"
+                data-testid="mobile-comm-search-clear"
+                aria-label="清空搜索"
+                onClick={() => vm.setQuery("")}
+                className="ml-1 inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            data-testid="mobile-comm-search-cancel"
+            onClick={() => {
+              vm.setQuery("");
+              setSearchOpen(false);
+            }}
+            className="inline-flex min-h-[36px] shrink-0 items-center rounded-[8px] border-0 bg-transparent px-2 text-[13px] font-medium text-[var(--muted-foreground)]"
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
 
       <MobileCommFilterTabs active={filter} onChange={setFilter} />
 

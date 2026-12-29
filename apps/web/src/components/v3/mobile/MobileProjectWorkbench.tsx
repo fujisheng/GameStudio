@@ -119,7 +119,7 @@ export function MobileProjectWorkbench({
           <nav
             data-testid="mobile-workbench-subtabs"
             aria-label="项目工作台页签"
-            className="gs-v3-no-scrollbar flex h-[44px] shrink-0 items-stretch gap-1 overflow-x-auto border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3"
+            className="gs-v3-no-scrollbar flex h-[42px] shrink-0 items-stretch gap-1 overflow-x-auto border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3"
           >
             {MOBILE_WORKBENCH_SUBTABS.map((tab) => {
               const active = subTab === tab.id;
@@ -131,7 +131,7 @@ export function MobileProjectWorkbench({
                   data-active={active ? "true" : "false"}
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSubTabChange(tab.id)}
-                  className={`relative inline-flex min-h-[44px] shrink-0 items-center border-0 bg-transparent px-3 text-[13px] transition-colors ${
+                  className={`relative inline-flex min-h-[42px] shrink-0 items-center border-0 bg-transparent px-3 text-[13px] transition-colors ${
                     active
                       ? "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                       : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"

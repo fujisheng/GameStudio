@@ -373,7 +373,7 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
                 <span>未关联报告</span>
                 <span className="font-mono tabular-nums">{unlinkedReports.length}</span>
               </div>
-              <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+              <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
                 {unlinkedReports.map((rep) => (
                   <button
                     key={rep.taskId}
@@ -438,7 +438,7 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
                   <span>{group.label}</span>
                   <span className="font-mono tabular-nums opacity-80">{list.length}</span>
                 </div>
-                <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+                <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
                   {list.map((item) => {
                     const assigneeName = item.assigneeMemberId
                       ? (memberNameById.get(item.assigneeMemberId) ?? "未指派")

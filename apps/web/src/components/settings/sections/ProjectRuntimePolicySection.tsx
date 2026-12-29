@@ -55,6 +55,7 @@ const TOKEN_ECONOMY_OPTIONS: ReadonlyArray<{
 export interface ProjectRuntimePolicySectionProps {
   projectId?: string | null;
   highlighted?: boolean;
+  hideTokenEconomyRow?: boolean;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
@@ -80,6 +81,7 @@ const INITIAL_MODES: PolicyModesState = {
 export function ProjectRuntimePolicySection({
   projectId: fixedProjectId = null,
   highlighted = false,
+  hideTokenEconomyRow = false,
   onNotice,
   onError,
 }: ProjectRuntimePolicySectionProps) {
@@ -277,25 +279,27 @@ export function ProjectRuntimePolicySection({
         />
       </SettingsRow>
 
-      <SettingsRow
-        label="Token 省流档位"
-        hint="联动动态群消息上限、上下文预算、热会话池与汇总模型档位。"
-      >
-        <StudioSelect
-          ariaLabel="Token 省流档位"
-          testId="settings-runtime-token-economy-mode"
-          value={modes.tokenEconomyMode}
-          disabled={disabled}
-          onChange={(val) =>
-            void handlePatch({ tokenEconomyMode: val as TokenEconomyMode })
-          }
-          options={TOKEN_ECONOMY_OPTIONS.map((opt) => ({
-            value: opt.value,
-            label: opt.label,
-          }))}
-          className="w-full sm:w-auto sm:min-w-[168px] sm:max-w-[240px] max-w-full min-w-0"
-        />
-      </SettingsRow>
+      {!hideTokenEconomyRow ? (
+        <SettingsRow
+          label="Token 省流档位"
+          hint="联动动态群消息上限、上下文预算、热会话池与汇总模型档位。"
+        >
+          <StudioSelect
+            ariaLabel="Token 省流档位"
+            testId="settings-runtime-token-economy-mode"
+            value={modes.tokenEconomyMode}
+            disabled={disabled}
+            onChange={(val) =>
+              void handlePatch({ tokenEconomyMode: val as TokenEconomyMode })
+            }
+            options={TOKEN_ECONOMY_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label,
+            }))}
+            className="w-full sm:w-auto sm:min-w-[168px] sm:max-w-[240px] max-w-full min-w-0"
+          />
+        </SettingsRow>
+      ) : null}
 
       {saveError ? (
         <div

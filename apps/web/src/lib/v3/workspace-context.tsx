@@ -16,6 +16,7 @@ import type {
 } from "@gamestudio/protocol";
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
+import { syncInboxRemoteData } from "./inbox-col2-store";
 import {
   deriveActiveDomainFromRoute,
   type ActiveDomainV5,
@@ -510,12 +511,28 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const refreshOrgInbox = useCallback(async () => {
     if (authStatus !== "authenticated") return;
-    if (typeof api.getPersonalOrgInbox !== "function") return;
-    try {
-      const res = await api.getPersonalOrgInbox(false);
-      setOrgInbox(res);
-    } catch {
-      // Optional endpoint; degrade silently when unavailable
+    if (typeof api.getPersonalOrgInbox === "function") {
+      try {
+        const res = await api.getPersonalOrgInbox(false);
+        setOrgInbox(res);
+      } catch {
+        // Optional endpoint; degrade silently when unavailable
+      }
+    }
+    if (typeof api.getGlobalDispatchBoard === "function") {
+      try {
+        const board = await api.getGlobalDispatchBoard();
+        const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
+        const recentReports = Array.isArray(board?.recentReports)
+          ? board.recentReports
+          : [];
+        syncInboxRemoteData({
+          runningJobs: tasks,
+          recentReports,
+        });
+      } catch {
+        // Optional endpoint; keep existing badge state on transient failure
+      }
     }
   }, [authStatus]);
 
@@ -539,7 +556,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (authStatus !== "authenticated") return;
     void refreshOrgInbox();
-  }, [authStatus, orgInboxVersion, refreshOrgInbox]);
+  }, [authStatus, globalBoardVersion, orgInboxVersion, refreshOrgInbox]);
 
   const prevContextProjectIdRef = useRef<string>(currentProjectId);
   useEffect(() => {

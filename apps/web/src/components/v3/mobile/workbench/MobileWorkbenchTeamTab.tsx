@@ -60,9 +60,9 @@ const RUNTIME_TIER_OPTIONS: ReadonlyArray<{
   id: TokenEconomyMode;
   label: string;
 }> = [
+  { id: "ultra_lean", label: "极速省流" },
   { id: "balanced", label: "平衡省流" },
   { id: "quality_first", label: "质量优先" },
-  { id: "ultra_lean", label: "极速省流" },
 ];
 
 function formatCompactTokens(tokens: number): string {
@@ -103,6 +103,7 @@ export function MobileWorkbenchTeamTab({
     DEFAULT_RUNTIME_POLICY_MODES.tokenEconomyMode,
   );
   const [policySyncKey, setPolicySyncKey] = useState(0);
+  const [advancedPolicyOpen, setAdvancedPolicyOpen] = useState(false);
   const [savingTier, setSavingTier] = useState(false);
   const [warmSessionPreferred, setWarmSessionPreferred] = useState(true);
   const [costSummary, setCostSummary] = useState<OrgProjectCostSummary | null>(null);
@@ -361,7 +362,7 @@ export function MobileWorkbenchTeamTab({
             <OrgExternalChannelsPanel projectId={project.id} />
           ) : (
             <div className="flex flex-col gap-4">
-              <section className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4 space-y-3">
+              <section className="gs-mob-elevated-card p-4 space-y-3">
                 <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                   协作模式
                 </h2>
@@ -393,7 +394,7 @@ export function MobileWorkbenchTeamTab({
                 </div>
               </section>
 
-              <section className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
+              <section className="overflow-hidden gs-mob-elevated-card">
                 <ProjectStructureStandardizationPanel
                   projectId={project.id}
                   projectName={project.name}
@@ -421,7 +422,7 @@ export function MobileWorkbenchTeamTab({
               {canManageOrg ||
               studio?.can?.("project_manage") ||
               studio?.can?.("governance_manage") ? (
-                <section className="flex items-center justify-between gap-3 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4">
+                <section className="flex items-center justify-between gap-3 gs-mob-elevated-card p-4">
                   <div className="min-w-0">
                     <div className="text-[13px] font-semibold text-[var(--destructive,var(--gs-danger))]">
                       删除项目
@@ -469,7 +470,7 @@ export function MobileWorkbenchTeamTab({
         data-testid="mobile-team-runtime-policy"
         className="flex flex-col gap-3"
       >
-        <div className="flex flex-col gap-3 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5">
+        <div className="flex flex-col gap-3 gs-mob-elevated-card p-3.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               运行与省流策略
@@ -482,7 +483,7 @@ export function MobileWorkbenchTeamTab({
           {/* 3-tier policy switch */}
           <div
             data-testid="mobile-runtime-tier-switch"
-            className="grid grid-cols-3 gap-1.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-1"
+            className="grid grid-cols-3 gap-0.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-[3px]"
           >
             {RUNTIME_TIER_OPTIONS.map((opt) => {
               const active = tokenEconomyMode === opt.id;
@@ -495,9 +496,9 @@ export function MobileWorkbenchTeamTab({
                   aria-pressed={active}
                   disabled={savingTier}
                   onClick={() => void handleSelectTier(opt.id)}
-                  className={`min-h-[44px] rounded-[8px] border-0 px-2 text-[12px] font-medium transition-colors ${
+                  className={`min-h-[42px] rounded-[8px] border-0 px-2 text-[12px] font-medium transition-colors ${
                     active
-                      ? "bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--foreground,var(--gs-text-strong))] font-semibold"
+                      ? "bg-[var(--surface-raised,var(--gs-surface-elevated))] text-[var(--foreground,var(--gs-text-strong))] font-semibold shadow-[var(--surface-shadow)]"
                       : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))]"
                   }`}
                 >
@@ -528,15 +529,15 @@ export function MobileWorkbenchTeamTab({
             </div>
             <span
               aria-hidden="true"
-              className={`relative inline-flex h-[24px] w-[42px] shrink-0 items-center rounded-full transition-colors ${
+              className={`relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full transition-colors ${
                 warmSessionPreferred
-                  ? "bg-[var(--primary,var(--gs-accent))]"
-                  : "bg-[var(--muted-fill,var(--gs-surface-subtle))]"
+                  ? "bg-[var(--success,var(--gs-success))]"
+                  : "bg-[var(--muted-fill,var(--gs-surface-subtle))] gs-ring-hairline"
               }`}
             >
               <span
-                className={`inline-block h-[18px] w-[18px] rounded-full bg-[var(--primary-foreground,var(--gs-surface))] transition-transform ${
-                  warmSessionPreferred ? "translate-x-[21px]" : "translate-x-[3px]"
+                className={`inline-block h-[20px] w-[20px] rounded-full bg-[var(--surface,var(--gs-surface))] gs-ring-hairline transition-transform ${
+                  warmSessionPreferred ? "translate-x-[23px]" : "translate-x-[3px]"
                 }`}
               />
             </span>
@@ -566,16 +567,33 @@ export function MobileWorkbenchTeamTab({
               />
             </div>
           </div>
+          <button
+            type="button"
+            data-testid="mobile-team-advanced-policy-toggle"
+            aria-expanded={advancedPolicyOpen}
+            onClick={() => setAdvancedPolicyOpen((v) => !v)}
+            className="flex min-h-[42px] w-full items-center justify-between gap-2 border-0 border-t border-[var(--border,var(--gs-border))] bg-transparent px-0 pt-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            <span>高级调度策略</span>
+            <StudioIcon
+              name="chevron-down"
+              size="xs"
+              className={advancedPolicyOpen ? "rotate-180 transition-transform" : "transition-transform"}
+            />
+          </button>
         </div>
 
-        {/* Full v0.9.0 ProjectRuntimePolicySection mounted directly */}
-        <div className="gs-mob-team-policy-wrap">
-          <ProjectRuntimePolicySection
-            key={policySyncKey}
-            projectId={project.id}
-            onNotice={() => void loadRuntimeAndCosts()}
-          />
-        </div>
+        {/* Full v0.9.0 ProjectRuntimePolicySection mounted inside collapsible disclosure */}
+        {advancedPolicyOpen ? (
+          <div className="gs-mob-team-policy-wrap">
+            <ProjectRuntimePolicySection
+              key={policySyncKey}
+              projectId={project.id}
+              hideTokenEconomyRow={true}
+              onNotice={() => void loadRuntimeAndCosts()}
+            />
+          </div>
+        ) : null}
       </section>
 
       {/* Team members roster */}
@@ -598,7 +616,7 @@ export function MobileWorkbenchTeamTab({
           </button>
         </div>
 
-        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
+        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden gs-mob-elevated-card">
           {members.length === 0 ? (
             <div className="px-4 py-6 text-center text-[13px] text-[var(--muted-foreground)]">
               暂无成员记录
@@ -671,7 +689,7 @@ export function MobileWorkbenchTeamTab({
         <h3 className="px-1 text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
           项目治理
         </h3>
-        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
+        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden gs-mob-elevated-card">
           {GOVERNANCE_ENTRIES.map((entry) => (
             <button
               key={entry.id}

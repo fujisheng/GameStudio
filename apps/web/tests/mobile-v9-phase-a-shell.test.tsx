@@ -23,6 +23,7 @@ import {
 import { resolveStartupLocation } from "../src/lib/v3/workspace-state";
 import { useSwipeDismissKeyboard } from "../src/lib/v3/use-swipe-dismiss-keyboard";
 import { MobileTabBar } from "../src/components/v3/mobile/MobileTabBar";
+import { MobileShellHeader } from "../src/components/v3/shell/MobileShell";
 import { MobileSettingsHome } from "../src/components/v3/mobile/MobileSettingsHome";
 import { MobileHyperlinkSheet } from "../src/components/v3/mobile/MobileHyperlinkSheet";
 import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
@@ -35,6 +36,22 @@ import * as lanDiscovery from "../src/lib/lan-discovery";
 import * as runtime from "../src/lib/runtime";
 
 const REPO_ROOT = path.resolve(__dirname, "../../..");
+const BASE_MOBILE_HEADER_PROPS = {
+  settingsSection: "general" as const,
+  connectionChannel: "lan_direct" as const,
+  onOpenSettings: () => {},
+  displayName: "制作人",
+  username: "admin",
+  roleLabel: "Owner",
+  mustChangePassword: false,
+  loadingData: false,
+  topAccountMenuOpen: false,
+  onTopAccountMenuOpenChange: () => {},
+  onOpenAccountModal: () => {},
+  onRefreshAll: () => {},
+  onLogout: () => {},
+};
+
 const NOW = 1_766_500_000_000;
 
 const TEST_PROJECT: Project = {
@@ -586,6 +603,80 @@ describe("Mobile v9.0 Phase A — 4-Tab Shell, Push Stack, Safe Area & Tab 4 「
       );
       expect(screen.getByTestId("mobile-host-health-dot")).toHaveAttribute("data-tone", "success");
       expect(screen.getByTestId("mobile-host-health-card")).not.toHaveTextContent("未连接");
+    });
+
+    it("v9.1: anchors inbox badge on left calc(50% + ...) for 3/13/99+ and renders single comm header without / 沟通 or inspector button at depth 0", () => {
+      const { rerender } = render(
+        <MobileTabBar activeTab="comm" needsYouCount={3} onSelectTab={vi.fn()} />,
+      );
+      expect(screen.getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("3");
+      rerender(<MobileTabBar activeTab="comm" needsYouCount={13} onSelectTab={vi.fn()} />);
+      expect(screen.getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("13");
+      rerender(<MobileTabBar activeTab="comm" needsYouCount={142} onSelectTab={vi.fn()} />);
+      expect(screen.getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("99+");
+
+      const mobCss = fs.readFileSync(
+        path.join(REPO_ROOT, "apps/web/src/styles/mobile-v2.css"),
+        "utf8",
+      );
+      const badgeBlock = mobCss.match(/\.gs-mob-tab-badge\s*\{[\s\S]*?\}/)?.[0] ?? "";
+      expect(badgeBlock).toContain("left: calc(50% + 11px);");
+      expect(badgeBlock).not.toMatch(/\bright\s*:\s*calc\(50%/);
+
+      render(
+        <MobileShellHeader
+          activeMobileRootTab="comm"
+          headerProps={{
+            ...BASE_MOBILE_HEADER_PROPS,
+            activeTab: "chat",
+            projectViewMode: "comm",
+            projectName: "3DBubbleShoter",
+            wsStatus: "connected",
+            triageCount: 13,
+            activeWorkersCount: 1,
+            mobileDrawerOpen: false,
+            executionDrawerOpen: false,
+            onOpenDrawer: vi.fn(),
+            onToggleExecutionDrawer: vi.fn(),
+            onNavigateBack: vi.fn(),
+            canGoBack: false,
+          }}
+        />,
+      );
+      const header = screen.getByTestId("mobile-project-header");
+      expect(within(header).queryByTestId("mobile-header-view-label")).toBeNull();
+      expect(within(header).queryByTestId("mobile-open-inspector-button")).toBeNull();
+      expect(within(header).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubbleShoter");
+    });
+
+    it("v9.1: keeps root tab 我 clean without back arrow, / 我 breadcrumb, search icon, or inspector button even when mobileMeOpen is true", () => {
+      render(
+        <MobileShellHeader
+          activeMobileRootTab="me"
+          headerProps={{
+            ...BASE_MOBILE_HEADER_PROPS,
+            activeTab: "chat",
+            projectViewMode: "comm",
+            projectName: "3DBubbleShoter",
+            mobileMeOpen: true,
+            wsStatus: "connected",
+            triageCount: 13,
+            activeWorkersCount: 0,
+            mobileDrawerOpen: false,
+            executionDrawerOpen: false,
+            onOpenDrawer: vi.fn(),
+            onToggleExecutionDrawer: vi.fn(),
+            onNavigateBack: vi.fn(),
+            canGoBack: true,
+          }}
+        />,
+      );
+      const header = screen.getByTestId("mobile-project-header");
+      expect(within(header).getByTestId("mobile-header-title")).toHaveTextContent("我");
+      expect(within(header).queryByTestId("mobile-header-back")).toBeNull();
+      expect(within(header).queryByTestId("mobile-header-view-label")).toBeNull();
+      expect(within(header).queryByTestId("mobile-header-search-btn")).toBeNull();
+      expect(within(header).queryByTestId("mobile-open-inspector-button")).toBeNull();
     });
   });
 });

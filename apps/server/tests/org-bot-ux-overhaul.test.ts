@@ -95,6 +95,7 @@ describe("Bot UX Overhaul: director backfill, member avatars, last-director safe
     const director = members.find((m) => m.orgRole === "director" && m.kind === "bot");
     expect(director).toBeTruthy();
     expect(director?.avatar?.avatarId).toBe("bot-1");
+    expect(members.some((m) => m.kind === "human")).toBe(true);
     expect(membersRes.json().orgSettings.orgMode).toBe("solo");
 
     // starter-blank MUST NOT auto-create a director

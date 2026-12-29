@@ -598,8 +598,10 @@ describe("@gamestudio/web PWA & Workbench — Trace, Mobile & Inspector (20-29)"
       const projectHeader = await screen.findByTestId("mobile-project-header");
       expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
 
-      // Open mobile hyperlink sheet & dismiss via close button
-      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-open-inspector-button"));
+      // Open mobile hyperlink sheet via root header + menu (no desktop RightDock icon at depth 0)
+      expect(within(projectHeader).queryByTestId("mobile-open-inspector-button")).toBeNull();
+      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-header-create-work-item"));
+      await user.click(await screen.findByTestId("mobile-open-inspector-menu-item"));
       const inspector = await screen.findByTestId("mobile-hyperlink-sheet");
       expect(inspector).toBeInTheDocument();
 

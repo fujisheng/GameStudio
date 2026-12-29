@@ -588,8 +588,9 @@ describe("[ui-v3-mobile-comm]", () => {
       expect(await screen.findByTestId(`comm-member-sessions-${DESIGNER.memberId}`)).toBeInTheDocument();
       expect(getMobileNavStackSnapshot().workerSessionOpen).toBe(false);
 
-      // Open mobile ActionSheet via more button -> single 设置 entry (no split avatar/memory/config items)
-      await user.click(screen.getByTestId(`comm-member-more-${DESIGNER.memberId}`));
+      // Open mobile ActionSheet via long-press / contextMenu -> single 设置 entry (no floating ... button)
+      expect(screen.queryByTestId(`comm-member-more-${DESIGNER.memberId}`)).toBeNull();
+      fireEvent.contextMenu(screen.getByTestId(`comm-member-row-${DESIGNER.memberId}`));
       const sheet = await screen.findByRole("dialog");
       expect(sheet).toBeInTheDocument();
       expect(within(sheet).getByTestId("member-menu-settings")).toHaveTextContent("设置");

@@ -349,8 +349,13 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
         closeRightDock: vi.fn(),
         openExternalLink: vi.fn(),
       };
-      const assertMenu = async (moreBtnTestId: string) => {
-        fireEvent.click(await screen.findByTestId(moreBtnTestId));
+      const assertMenu = async (moreBtnTestId: string, viaContextMenu = false) => {
+        if (viaContextMenu) {
+          expect(screen.queryByTestId(moreBtnTestId)).toBeNull();
+          fireEvent.contextMenu(await screen.findByTestId(`comm-member-row-${KIRO.memberId}`));
+        } else {
+          fireEvent.click(await screen.findByTestId(moreBtnTestId));
+        }
         const menu = await screen.findByTestId(`member-context-menu-${KIRO.memberId}`);
         expect(within(menu).getByTestId("member-menu-settings")).toHaveTextContent("设置");
         expect(within(menu).getByTestId("member-menu-new-session")).toBeInTheDocument();
@@ -459,7 +464,7 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
           </ToastProvider>
         </StudioContext.Provider>,
       );
-      await assertMenu(`comm-member-more-${KIRO.memberId}`);
+      await assertMenu(`comm-member-more-${KIRO.memberId}`, true);
     });
   });
 

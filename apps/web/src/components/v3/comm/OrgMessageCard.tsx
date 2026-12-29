@@ -969,7 +969,11 @@ export function OrgMessageCard({
                   disabled={busyDecisionChoice !== null}
                   loading={busyDecisionChoice === opt.value}
                   testId={`org-msg-decision-opt-${message.id}-${opt.value}`}
-                  className="max-sm:!h-[44px] max-sm:w-full max-sm:justify-center max-sm:text-[13px]"
+                  className={`max-sm:!h-[44px] max-sm:w-full max-sm:justify-center max-sm:text-[13px] max-sm:rounded-[10px] ${
+                    opt.tone === "danger" || (opt.tone === "primary" && idx === 0)
+                      ? ""
+                      : "gs-mob-decision-opt-soft"
+                  }`}
                   onClick={() => void handleDecisionSelect(opt)}
                 >
                   {opt.label}

@@ -642,12 +642,26 @@ img {
   -webkit-user-select: none;
 }
 
+@media (max-width: 1023px) {
+  html,
+  body,
+  #root {
+    background-color: var(--page-canvas, var(--gs-bg));
+  }
+}
+
 .gs-page {
   background-color: var(--gs-bg);
   color: var(--gs-text);
   transition:
     background-color var(--gs-dur-base) var(--gs-ease-standard),
     color var(--gs-dur-base) var(--gs-ease-standard);
+}
+
+@media (max-width: 1023px) {
+  .gs-page {
+    background-color: var(--page-canvas, var(--gs-bg));
+  }
 }
 
 @media (min-width: 1024px) {

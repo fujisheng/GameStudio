@@ -25,6 +25,7 @@ import type { StudioContextValue } from "../src/lib/store";
 import type { NeedsYouItem } from "../src/lib/v3/needs-you";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { MobileNeedsYouPage } from "../src/components/v3/mobile/MobileNeedsYouPage";
+import { MobileShellHeader } from "../src/components/v3/shell/MobileShell";
 import { TurnBasedInboxView } from "../src/components/v3/inbox/TurnBasedInboxView";
 import { MobileProjectsTabView } from "../src/components/v3/mobile/MobileProjectsTabView";
 import { MobileProjectWorkbench } from "../src/components/v3/mobile/MobileProjectWorkbench";
@@ -671,7 +672,8 @@ describe("Mobile v9.0 Phase C — Inbox Zero & Single-Project Mobile Workbench",
       );
 
       expect(screen.getByTestId("mobile-team-runtime-policy")).toBeInTheDocument();
-      expect(screen.getByTestId("settings-scheduling-economy-card")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("mobile-team-advanced-policy-toggle"));
+      expect(await screen.findByTestId("settings-scheduling-economy-card")).toBeInTheDocument();
       expect(await screen.findByTestId("mobile-team-member-m-dev")).toBeInTheDocument();
       expect(screen.getByTestId("mobile-runtime-budget-split")).toHaveTextContent("20%");
 
@@ -778,6 +780,71 @@ describe("Mobile v9.0 Phase C — Inbox Zero & Single-Project Mobile Workbench",
         "utf8",
       );
       expect(boardSrc).toContain('gs-hairline-l flex shrink-0 items-center pl-2');
+    });
+
+    it("v9.1: integrates single 48px Inbox header with filter & mark-all-read inside header and ZERO stacked toolbar", async () => {
+      vi.spyOn(api, "getGlobalDispatchBoard").mockResolvedValue({
+        tasks: [],
+        recentReports: [
+          {
+            taskId: "rep-hdr-1",
+            projectId: PROJECT_A.id,
+            title: "关卡结算交付",
+            executiveSummary: "已完成",
+            status: "done",
+            updatedAt: NOW - 60_000,
+          },
+        ],
+        projects: [],
+        capacity: { used: 0, max: 4 },
+        totals: {},
+      } as never);
+
+      render(
+        <ToastProvider>
+          <div className="flex flex-col">
+            <MobileShellHeader
+              activeMobileRootTab="inbox"
+              headerProps={{
+                settingsSection: "general",
+                connectionChannel: "lan_direct",
+                onOpenSettings: vi.fn(),
+                displayName: "制作人",
+                username: "admin",
+                roleLabel: "Owner",
+                mustChangePassword: false,
+                loadingData: false,
+                topAccountMenuOpen: false,
+                onTopAccountMenuOpenChange: vi.fn(),
+                onOpenAccountModal: vi.fn(),
+                onRefreshAll: vi.fn(),
+                onLogout: vi.fn(),
+                activeTab: "inbox",
+                projectViewMode: "comm",
+                projectName: "3DBubbleShoter",
+                wsStatus: "connected",
+                triageCount: 1,
+                activeWorkersCount: 0,
+                mobileDrawerOpen: false,
+                executionDrawerOpen: false,
+                onOpenDrawer: vi.fn(),
+                onToggleExecutionDrawer: vi.fn(),
+                onNavigateBack: vi.fn(),
+                canGoBack: false,
+              }}
+            />
+            <MobileNeedsYouPage />
+          </div>
+        </ToastProvider>,
+      );
+
+      await screen.findByTestId("inbox-item-report:rep-hdr-1");
+      const header = screen.getByTestId("mobile-project-header");
+      expect(within(header).getByTestId("mobile-header-view-label")).toHaveTextContent(/^收件箱$/);
+      expect(within(header).getByTestId("inbox-filter-trigger")).toBeInTheDocument();
+      expect(within(header).getByTestId("inbox-mark-all-read-btn")).toBeInTheDocument();
+      expect(within(header).queryByTestId("mobile-open-inspector-button")).toBeNull();
+      expect(screen.queryByTestId("mobile-inbox-toolbar")).toBeNull();
     });
   });
 });

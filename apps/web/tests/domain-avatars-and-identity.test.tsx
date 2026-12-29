@@ -1634,14 +1634,8 @@ describe("[ui-v3-avatars]", () => {
 
       const runRing = screen.getByTestId("chat-run-ring");
       expect(runRing.className).toContain("rounded-full");
-      expect(runRing.className).toContain("-right-[2px]");
-      expect(runRing.className).toContain("-bottom-[2px]");
-      expect(runRing.className).toContain("h-[20px]");
-      expect(runRing.className).toContain("w-[20px]");
-      const runInner = runRing.querySelector("span") as HTMLElement;
-      expect(runInner.className).toContain("h-[16px]");
-      expect(runInner.className).toContain("w-[16px]");
-      expect(runInner.className).toContain("rounded-full");
+      expect(runRing.className).toContain("-inset-[2px]");
+      expect(runRing.className).toContain("ring-[1.5px]");
     });
   });
 });

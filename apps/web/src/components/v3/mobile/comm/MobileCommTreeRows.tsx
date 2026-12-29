@@ -20,7 +20,7 @@ const MOBILE_COMM_FILTERS: ReadonlyArray<{ id: MobileCommFilterId; label: string
   { id: "groups", label: "群聊" },
 ];
 
-/** Single-row 36px borderless underline filter strip (`全部 · 未读 · 运行中 · 群聊`). */
+/** Single-row borderless quiet pill filter strip (`全部 · 未读 · 运行中 · 群聊`). */
 export function MobileCommFilterTabs({
   active,
   onChange,
@@ -197,7 +197,7 @@ export function MobileMyAgentsRow({
             else onOpenSpawnModal();
           }
         }}
-        className="gs-comm-member-row-mobile flex min-h-[60px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        className="gs-mob-comm-row cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
       >
         <ChatMemberAvatar
           kind="human"
@@ -212,30 +212,33 @@ export function MobileMyAgentsRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 text-[14px] font-semibold leading-[20px] text-[var(--foreground)]">
+              我的 AI 助手
+            </span>
+            {node.runningWorkerCount > 0 ? (
+              <span
+                data-testid="mobile-comm-my-agents-running-count"
+                className="shrink-0 rounded-full bg-[var(--success-soft,var(--gs-success-soft))] px-1.5 py-0.5 text-[11px] font-medium leading-[14px] tabular-nums text-[var(--success,var(--gs-success))]"
+              >
+                {node.runningWorkerCount} 运行中
+              </span>
+            ) : null}
             <span
               data-testid="mobile-comm-my-agents-name"
-              className="truncate text-[14px] font-medium leading-[20px] text-[var(--foreground)]"
+              className="truncate text-[11px] font-normal leading-[15px] text-[var(--muted-foreground)]"
             >
               {node.displayName}
             </span>
-            {node.roleTitle ? (
+            {node.roleTitle && node.roleTitle !== node.displayName ? (
               <span
                 data-testid="mobile-comm-my-agents-role"
-                className="shrink-0 truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
+                className="hidden shrink-0 truncate rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] leading-[14px] text-[var(--muted-foreground)] sm:inline"
               >
                 {node.roleTitle}
               </span>
             ) : null}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-            {node.runningWorkerCount > 0 ? (
-              <span
-                data-testid="mobile-comm-my-agents-running-count"
-                className="shrink-0 font-medium tabular-nums text-[var(--brand,var(--gs-accent-text))]"
-              >
-                {node.runningWorkerCount} 运行中
-              </span>
-            ) : null}
             <span className="truncate">{node.latestSummary}</span>
           </div>
         </div>
@@ -254,7 +257,7 @@ export function MobileMyAgentsRow({
               ev.stopPropagation();
               onOpenSpawnModal();
             }}
-            className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
           >
             <StudioIcon name="plus" size="sm" strokeWidth={1.8} />
           </button>
@@ -283,12 +286,12 @@ export function MobileMyAgentsRow({
       {isExpanded && workerSlice.visible.length > 0 ? (
         <div
           data-testid="mobile-comm-my-agents-children"
-          className="ml-[20px] space-y-0.5 pl-1 pt-0.5 pb-1.5"
+          className="gs-mob-comm-sublist"
         >
           <div
             data-testid="mobile-comm-my-agents-label"
             data-child-group="agents"
-            className="gs-comm-sublist-label"
+            className="gs-mob-comm-sub-label"
           >
             <span>AI 助手</span>
             <span className="font-mono tabular-nums">
@@ -301,6 +304,11 @@ export function MobileMyAgentsRow({
             const worker = entry.worker;
             const isWorkerActive = activeWorkerId === worker.id;
             const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+            const isFailed =
+              worker.status === "failed" ||
+              worker.status === "error" ||
+              worker.status === "blocked" ||
+              worker.status === "cancelled";
             return (
               <button
                 key={worker.id}
@@ -311,25 +319,35 @@ export function MobileMyAgentsRow({
                 data-worker-running={worker.isRunning ? "true" : "false"}
                 data-active={isWorkerActive ? "true" : "false"}
                 onClick={() => onSelectWorker(worker.id)}
-                className={`flex h-[44px] min-h-[44px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
-                  isWorkerActive
-                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                }`}
+                className="gs-mob-comm-child"
               >
-                <StudioIcon name="cpu" size="sm" className="shrink-0 opacity-75" />
-                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
-                  {worker.title}
-                </span>
                 {worker.isRunning ? (
                   <span
                     data-testid={`mobile-comm-worker-spinner-${worker.id}`}
                     aria-label="运行中"
-                    className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--success,var(--gs-success))]"
                   >
-                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.9} />
                   </span>
-                ) : workerTime ? (
+                ) : isFailed ? (
+                  <span
+                    aria-label="异常"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+                  >
+                    <StatusDot tone="danger" size={7} />
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--faint-foreground)]"
+                  >
+                    <StudioIcon name="check-circle" size="xs" strokeWidth={1.7} />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                  {worker.title}
+                </span>
+                {workerTime ? (
                   <span
                     data-testid={`mobile-comm-worker-time-${worker.id}`}
                     className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]"
@@ -371,7 +389,6 @@ export function MobileBotRowShell({
   focusedWorkerJobId,
   onOpenWorker,
   contextTriggerProps,
-  moreButtonProps,
   menuNode,
 }: MobileBotRowShellProps) {
   const {
@@ -412,11 +429,7 @@ export function MobileBotRowShell({
             onSelectMain();
           }
         }}
-        className={`gs-comm-member-row-mobile flex min-h-[60px] w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))] ${
-          isBotRowHighlighted
-            ? "bg-[var(--surface-selected,var(--gs-sidebar-active))]"
-            : "hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-        }`}
+        className="gs-comm-member-row-mobile gs-mob-comm-row cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
       >
         <ChatMemberAvatar
           kind={node.member?.kind ?? "bot"}
@@ -431,67 +444,52 @@ export function MobileBotRowShell({
         />
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span
-              className={`truncate text-[14px] leading-[20px] text-[var(--foreground)] ${
-                isMainChatActive ? "font-semibold" : "font-medium"
-              }`}
-            >
-              {node.displayName}
-            </span>
-            {node.pinned ? (
-              <StudioIcon
-                name="pin"
-                size="xs"
-                className="shrink-0 text-[var(--brand,var(--gs-accent))]"
-              />
-            ) : null}
-            {node.muted ? (
-              <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
-                静音
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground)]">
+                {node.displayName}
               </span>
-            ) : null}
-            {showPendingDot ? (
-              <StatusDot
-                tone="warning"
-                size={6}
-                testId="mobile-comm-supervisor-pending-dot"
-              />
-            ) : null}
-          </div>
-          <div className="mt-0.5 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-            {node.latestSummary}
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {timeText || showUnreadDot ? (
-            <div className="flex flex-col items-end justify-center gap-1 pr-0.5">
-              {timeText ? (
-                <span className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
-                  {timeText}
+              {node.pinned ? (
+                <StudioIcon
+                  name="pin"
+                  size="xs"
+                  className="shrink-0 text-[var(--brand,var(--gs-accent))]"
+                />
+              ) : null}
+              {node.muted ? (
+                <span className="shrink-0 text-[11px] text-[var(--muted-foreground)]">
+                  静音
                 </span>
               ) : null}
-              {showUnreadDot ? (
+              {showPendingDot ? (
                 <StatusDot
-                  tone="accent"
+                  tone="warning"
                   size={6}
-                  testId={`comm-member-unread-dot-${node.botKey}`}
+                  testId="mobile-comm-supervisor-pending-dot"
                 />
               ) : null}
             </div>
-          ) : null}
-          {moreButtonProps && node.member ? (
-            <button
-              type="button"
-              data-testid={`comm-member-more-${node.member.memberId}`}
-              aria-label={`${node.displayName} 更多操作`}
-              {...moreButtonProps}
-              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-            >
-              <StudioIcon name="more-horizontal" size="sm" />
-            </button>
-          ) : null}
+            {timeText ? (
+              <span className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]">
+                {timeText}
+              </span>
+            ) : null}
+          </div>
+          <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
+            <span className="min-w-0 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
+              {node.latestSummary}
+            </span>
+            {showUnreadDot ? (
+              <StatusDot
+                tone="accent"
+                size={6}
+                testId={`comm-member-unread-dot-${node.botKey}`}
+              />
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center">
           {canExpand ? (
             <button
               type="button"
@@ -506,7 +504,7 @@ export function MobileBotRowShell({
                 ev.stopPropagation();
                 onToggleExpand();
               }}
-              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
               <StudioIcon
                 name={isExpanded ? "chevron-down" : "chevron-right"}
@@ -527,21 +525,17 @@ export function MobileBotRowShell({
               ? "mobile-comm-supervisor-children"
               : `comm-member-sessions-${node.botKey}`
           }
-          className="ml-[20px] space-y-0.5 pl-1 pt-0.5 pb-1.5"
+          className="gs-mob-comm-sublist"
         >
-          {/* Layer 1: 主聊天 (unboxed 44px row — satisfies button:no-long-boxed-l4) */}
+          {/* Layer 1: 主聊天 (flush borderless transparent row — ZERO protruding gray box!) */}
           <button
             type="button"
             data-testid={`mobile-comm-bot-main-${node.botKey}`}
             data-active={isMainChatActive && !selectedThreadId ? "true" : "false"}
             onClick={onSelectMain}
-            className={`flex h-[44px] min-h-[44px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
-              isMainChatActive && !selectedThreadId
-                ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-            }`}
+            className="gs-mob-comm-child gs-mob-comm-child-strong"
           >
-            <StudioIcon name="home" size="sm" className="shrink-0 opacity-75" />
+            <StudioIcon name="home" size="xs" className="shrink-0 opacity-75" />
             <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">主聊天</span>
             {node.isSupervisor && node.homeThread?.updatedAt ? (
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
@@ -552,11 +546,11 @@ export function MobileBotRowShell({
 
           {/* Layer 2: 子会话 */}
           {threadSlice.visible.length > 0 ? (
-            <div className="gs-comm-sublist-section">
+            <div>
               <div
                 data-testid={`mobile-comm-threads-label-${node.botKey}`}
                 data-child-group="threads"
-                className="gs-comm-sublist-label"
+                className="gs-mob-comm-sub-label"
               >
                 <span>子会话</span>
                 <span className="font-mono tabular-nums">{node.sessions.length}</span>
@@ -576,13 +570,9 @@ export function MobileBotRowShell({
                     data-testid={`comm-session-row-${session.id}`}
                     data-active={isSessionActive ? "true" : "false"}
                     onClick={() => item.onSelectSession(session.id)}
-                    className={`flex h-[44px] min-h-[44px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
-                      isSessionActive
-                        ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                        : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                    }`}
+                    className="gs-mob-comm-child"
                   >
-                    <StudioIcon name="message" size="sm" className="shrink-0 opacity-75" />
+                    <StudioIcon name="message" size="xs" className="shrink-0 opacity-75" />
                     <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
                       {session.title || (session.kind === "item" ? "工作项会话" : "1v1 会话")}
                     </span>
@@ -595,7 +585,7 @@ export function MobileBotRowShell({
                     ) : isSessionRunning ? (
                       <span
                         aria-label="运行中"
-                        className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                        className="inline-flex shrink-0 items-center text-[var(--success,var(--gs-success))]"
                       >
                         <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
                       </span>
@@ -613,7 +603,7 @@ export function MobileBotRowShell({
                   data-testid={`mobile-comm-threads-more-${node.botKey}`}
                   data-hidden-count={threadSlice.hiddenCount}
                   onClick={onExpandMoreThreads}
-                  className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  className="gs-mob-comm-child text-[12px] font-medium"
                 >
                   <span>查看更多 ({threadSlice.hiddenCount})</span>
                 </button>
@@ -623,11 +613,11 @@ export function MobileBotRowShell({
 
           {/* Layer 3: AI 助手 */}
           {workerSlice.visible.length > 0 ? (
-            <div className="gs-comm-sublist-section">
+            <div>
               <div
                 data-testid={`mobile-comm-agents-label-${node.botKey}`}
                 data-child-group="agents"
-                className="gs-comm-sublist-label"
+                className="gs-mob-comm-sub-label"
               >
                 <span>AI 助手</span>
                 <span className="font-mono tabular-nums">
@@ -640,6 +630,11 @@ export function MobileBotRowShell({
                 const worker = entry.worker;
                 const isWorkerActive = focusedWorkerJobId === worker.id;
                 const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+                const isFailed =
+                  worker.status === "failed" ||
+                  worker.status === "error" ||
+                  worker.status === "blocked" ||
+                  worker.status === "cancelled";
                 return (
                   <button
                     key={worker.id}
@@ -649,25 +644,35 @@ export function MobileBotRowShell({
                     data-worker-running={worker.isRunning ? "true" : "false"}
                     data-active={isWorkerActive ? "true" : "false"}
                     onClick={() => onOpenWorker(worker.id)}
-                    className={`flex h-[44px] min-h-[44px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
-                      isWorkerActive
-                        ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                        : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                    }`}
+                    className="gs-mob-comm-child"
                   >
-                    <StudioIcon name="cpu" size="sm" className="shrink-0 opacity-75" />
-                    <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
-                      {worker.title}
-                    </span>
                     {worker.isRunning ? (
                       <span
                         data-testid={`mobile-comm-worker-spinner-${worker.id}`}
                         aria-label="运行中"
-                        className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--success,var(--gs-success))]"
                       >
-                        <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                        <StudioIcon name="loader" size="xs" spin strokeWidth={1.9} />
                       </span>
-                    ) : workerTime ? (
+                    ) : isFailed ? (
+                      <span
+                        aria-label="异常"
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+                      >
+                        <StatusDot tone="danger" size={7} />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--faint-foreground)]"
+                      >
+                        <StudioIcon name="check-circle" size="xs" strokeWidth={1.7} />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                      {worker.title}
+                    </span>
+                    {workerTime ? (
                       <span
                         data-testid={`mobile-comm-worker-time-${worker.id}`}
                         className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]"
@@ -684,7 +689,7 @@ export function MobileBotRowShell({
                   data-testid={`mobile-comm-children-more-${node.botKey}`}
                   data-hidden-count={workerSlice.hiddenCount}
                   onClick={onExpandMoreChildren}
-                  className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                  className="gs-mob-comm-child text-[12px] font-medium"
                 >
                   <span>查看更多 ({workerSlice.hiddenCount})</span>
                 </button>

@@ -60,7 +60,7 @@ export function UnifiedMessageStream({
         onScroll={onScroll}
         onClick={onClickBackground}
         className={`gs-scroll-feather min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] ${
-          isCanvas ? "px-3 py-4 sm:px-6 sm:py-5" : "px-3 py-3"
+          isCanvas ? "px-3 pt-4 pb-6 sm:px-6 sm:py-5" : "px-3 py-3"
         }`}
       >
         <div

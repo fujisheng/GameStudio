@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isBotMemberKind,
   type Project,
@@ -147,6 +147,7 @@ export interface CommTreeViewModelOptions {
   includeMembersThreadsFetch?: boolean;
   includeJobsFetch?: boolean;
   mode?: "desktop" | "mobile" | "global";
+  defaultExpandProjectsCount?: number;
   onOpenCreateGroup?: () => void;
   onSelectInlineItem?: () => void;
   onSelectionNavigate?: (selection: UnifiedCommSelection) => void;
@@ -272,6 +273,7 @@ export function useCommTreeViewModel(
   const [extraThreadHistoryByKey, setExtraThreadHistoryByKey] = useState<Record<string, number>>({});
   const [extraPersonalHistoryByKey, setExtraPersonalHistoryByKey] = useState<Record<string, number>>({});
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
+  const autoExpandedProjectsRef = useRef(false);
   const [localSelection, setLocalSelection] = useState<CommSelection>({ kind: "supervisor" });
   const [localPrefs, setLocalPrefs] = useState<Record<string, CommMemberPrefs>>({});
   const [globalPrefsByProject, setGlobalPrefsByProject] = useState<
@@ -286,10 +288,25 @@ export function useCommTreeViewModel(
 
   const qTrimmed = query.trim().toLowerCase();
 
+  const defaultExpandProjectsCount = options.defaultExpandProjectsCount ?? 0;
   const globalProjectIds = useMemo(
     () => (isGlobal ? projects.map((p) => p.id).filter(Boolean) : []),
     [isGlobal, projects],
   );
+
+  useEffect(() => {
+    if (!isGlobal || defaultExpandProjectsCount <= 0 || autoExpandedProjectsRef.current) return;
+    if (globalProjectIds.length === 0) return;
+    autoExpandedProjectsRef.current = true;
+    const toExpand = globalProjectIds.slice(0, defaultExpandProjectsCount);
+    setExpandedProjectIds((prev) => {
+      const next = { ...prev };
+      for (const pid of toExpand) {
+        if (next[pid] === undefined) next[pid] = true;
+      }
+      return next;
+    });
+  }, [defaultExpandProjectsCount, globalProjectIds, isGlobal]);
   const activeGlobalProjectIds = useMemo(() => {
     if (!isGlobal) return [];
     const set = new Set<string>();

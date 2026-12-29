@@ -1,10 +1,14 @@
-import { Suspense, lazy, useRef, useState } from "react";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import type {
   AvatarToneId,
   SubscriptionUsageSummary,
   V3AvatarPresetId,
 } from "@gamestudio/protocol";
 import { useMobileTabScrollRestore } from "../../../lib/mobile-navigation";
+import {
+  useMobileShellHeaderMounted,
+  useRegisterMobileRootHeaderSlot,
+} from "../../../lib/mobile-root-header-bridge";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTION_BY_ID,
@@ -91,6 +95,18 @@ export function MobileSettingsHome({
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   useMobileTabScrollRestore("me", scrollRef);
+  const shellHeaderMounted = useMobileShellHeaderMounted();
+  const refreshAllRef = useRef(onRefreshAll);
+  refreshAllRef.current = onRefreshAll;
+  const meHeaderSlot = useMemo(() => {
+    if (!shellHeaderMounted) return null;
+    return {
+      tab: "me" as const,
+      onMeRefresh: () => refreshAllRef.current?.(),
+      meRefreshing: usageLoading,
+    };
+  }, [shellHeaderMounted, usageLoading]);
+  useRegisterMobileRootHeaderSlot(meHeaderSlot);
 
   const displayName = displayNameProp ?? identity.displayName;
   const username = usernameProp ?? identity.username;
@@ -151,7 +167,7 @@ export function MobileSettingsHome({
     >
       <div data-testid="mobile-settings-home" className="flex min-w-0 flex-col gap-3">
         {/* 1. Top Personal Identity Card (non-clickable circular avatar + explicit button) */}
-        <div className="flex min-w-0 items-center gap-3 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-3 gs-mob-elevated-card px-3.5 py-3">
           <div
             data-testid="mobile-me-header-avatar"
             data-avatar-shape="circle"
@@ -189,7 +205,7 @@ export function MobileSettingsHome({
               clearFeedback();
               setAvatarPickerOpen(true);
             }}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+            className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
           >
             <StudioIcon name="edit" size="xs" tone="muted" />
             <span>头像与资料</span>
@@ -205,7 +221,7 @@ export function MobileSettingsHome({
         />
 
         {/* 3. Quick Access Group (Quota · Creator Studio · Studio Governance) */}
-        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
           {mustChangePassword ? (
             <button
               type="button"
@@ -328,7 +344,7 @@ export function MobileSettingsHome({
             <div className="px-1 text-[11px] font-semibold tracking-wide text-[var(--muted-foreground,var(--gs-text-muted))]">
               {group.label}
             </div>
-            <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+            <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
               {group.sectionIds.map((sectionId) => {
                 const item = SETTINGS_SECTION_BY_ID[sectionId];
                 return (
@@ -362,7 +378,7 @@ export function MobileSettingsHome({
         ))}
 
         {/* 5. Bottom System Actions */}
-        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
           <button
             type="button"
             data-testid="mobile-me-refresh-all"
@@ -380,7 +396,7 @@ export function MobileSettingsHome({
             type="button"
             data-testid="mobile-me-logout-btn"
             onClick={() => setLogoutConfirmOpen(true)}
-            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 px-3.5 py-2 text-center text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
           >
             <span className="flex items-center gap-2.5">
               <StudioIcon name="logout" size="sm" />

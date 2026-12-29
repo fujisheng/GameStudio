@@ -137,23 +137,23 @@ export function MobileProjectsTabView({
       {/* Compact 3-segment hairline-divided pulse strip */}
       <div
         data-testid="mobile-projects-pulse-strip"
-        className="grid grid-cols-3 divide-x divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
+        className="grid grid-cols-3 divide-x divide-[var(--border,var(--gs-border))] overflow-hidden gs-mob-elevated-card"
       >
         {(
           [
             { id: "all" as const, label: "活跃项目", value: metrics.activeProjects, tone: "neutral" },
-            { id: "running" as const, label: "运行中 Agent", value: metrics.runningAgents, tone: "success" },
+            { id: "running" as const, label: "运行中", value: metrics.runningAgents, tone: "success" },
             { id: "needs_you" as const, label: "待我拍板", value: metrics.needsYou, tone: "warning" },
           ] as const
         ).map((seg) => {
-          const active = pulseFilter === seg.id;
+          const active = pulseFilter === seg.id && seg.id !== "all";
           return (
             <button
               key={seg.id}
               type="button"
               data-testid={`mobile-projects-pulse-${seg.id}`}
-              data-active={active ? "true" : "false"}
-              aria-pressed={active}
+              data-active={pulseFilter === seg.id ? "true" : "false"}
+              aria-pressed={pulseFilter === seg.id}
               onClick={() => handleTogglePulse(seg.id)}
               className={`flex min-h-[60px] flex-col items-center justify-center gap-0.5 px-2 py-2.5 text-center transition-colors ${
                 active
@@ -161,17 +161,17 @@ export function MobileProjectsTabView({
                   : "bg-transparent active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               }`}
             >
-              <span className="inline-flex items-center gap-1 text-[16px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
+              <span className="text-[18px] font-bold leading-6 text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
+                {seg.value}
+              </span>
+              <span className="inline-flex max-w-full items-center gap-1 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {seg.value > 0 && seg.tone === "success" ? (
                   <StatusDot tone="success" size={6} />
                 ) : null}
                 {seg.value > 0 && seg.tone === "warning" ? (
                   <StatusDot tone="warning" size={6} />
                 ) : null}
-                <span>{seg.value}</span>
-              </span>
-              <span className="truncate text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {seg.label}
+                <span className="truncate">{seg.label}</span>
               </span>
             </button>
           );
@@ -243,15 +243,15 @@ export function MobileProjectsTabView({
               <div
                 key={proj.id}
                 data-testid={`mobile-project-card-${proj.id}`}
-                className="flex min-w-0 flex-col gap-2 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5"
+                className="flex min-w-0 flex-col gap-2.5 gs-mob-elevated-card p-3.5"
               >
-                <button
-                  type="button"
-                  data-testid={`mobile-project-open-${proj.id}`}
-                  onClick={() => onOpenWorkbench(proj.id)}
-                  className="flex min-h-[44px] min-w-0 w-full flex-col items-stretch overflow-hidden gap-2.5 border-0 bg-transparent p-0 text-left"
-                >
-                  <div className="flex min-w-0 w-full items-center gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-testid={`mobile-project-open-${proj.id}`}
+                    onClick={() => onOpenWorkbench(proj.id)}
+                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 overflow-hidden border-0 bg-transparent p-0 text-left"
+                  >
                     <span
                       aria-hidden="true"
                       data-avatar-shape="circle"
@@ -260,7 +260,7 @@ export function MobileProjectsTabView({
                       {getProjectInitial(proj)}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="flex min-w-0 items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
                           {proj.name}
                         </span>
@@ -284,54 +284,54 @@ export function MobileProjectsTabView({
                         ) : null}
                       </div>
                     </div>
-                    <StudioIcon name="chevron-right" size="sm" tone="muted" className="shrink-0" />
-                  </div>
-
-                  {/* Milestone progress bar + tabular percentage */}
-                  <div
-                    data-testid={`mobile-project-progress-${proj.id}`}
-                    className="flex w-full flex-col gap-1"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      <span className="min-w-0 truncate">{milestoneTitle}</span>
-                      <span className="shrink-0 font-mono tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
-                        {totalCount > 0 ? `${progressPct}% · ${doneCount}/${totalCount}` : `${progressPct}%`}
-                      </span>
-                    </div>
-                    <div
-                      role="progressbar"
-                      aria-label={`${proj.name} 进度`}
-                      aria-valuenow={progressPct}
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      className="gs-mob-proj-progress-track"
-                    >
-                      <div
-                        className="gs-mob-proj-progress-fill"
-                        data-complete={progressPct >= 100 && totalCount > 0 ? "true" : "false"}
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
-                  </div>
-                </button>
-
-                {onSetProjectScope ? (
-                  <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1">
+                  </button>
+                  {onSetProjectScope ? (
                     <button
                       type="button"
                       data-testid={`mobile-project-scope-btn-${proj.id}`}
                       onClick={() => onSetProjectScope(proj.id)}
-                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-[12px] font-medium ${
+                      className={`inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-full border-0 px-3 text-[12px] font-medium transition-colors ${
                         isScoped
-                          ? "text-[var(--foreground,var(--gs-text-strong))]"
-                          : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                          : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       }`}
                     >
                       {isScoped ? <StudioIcon name="check" size="xs" /> : null}
                       <span>{isScoped ? "当前作用域" : "设为作用域"}</span>
                     </button>
+                  ) : (
+                    <StudioIcon name="chevron-right" size="sm" tone="muted" className="shrink-0" />
+                  )}
+                </div>
+
+                {/* Milestone progress bar + tabular percentage */}
+                <button
+                  type="button"
+                  onClick={() => onOpenWorkbench(proj.id)}
+                  data-testid={`mobile-project-progress-${proj.id}`}
+                  className="flex w-full flex-col items-stretch gap-1 overflow-hidden border-0 bg-transparent p-0 text-left"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    <span className="min-w-0 truncate">{milestoneTitle}</span>
+                    <span className="shrink-0 font-mono tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
+                      {`${progressPct}% · ${doneCount}/${totalCount}`}
+                    </span>
                   </div>
-                ) : null}
+                  <div
+                    role="progressbar"
+                    aria-label={`${proj.name} 进度`}
+                    aria-valuenow={progressPct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="gs-mob-proj-progress-track"
+                  >
+                    <div
+                      className="gs-mob-proj-progress-fill"
+                      data-complete={progressPct >= 100 && totalCount > 0 ? "true" : "false"}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </button>
               </div>
             );
           })}
@@ -340,16 +340,18 @@ export function MobileProjectsTabView({
 
       {/* Subtle footer shortcuts for zero-cut discoverability */}
       {onOpenCreatorStudio || onOpenGovernance ? (
-        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
+        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden gs-mob-elevated-card">
           {onOpenCreatorStudio ? (
             <button
               type="button"
               data-testid="mobile-projects-quick-creator-studio"
               onClick={onOpenCreatorStudio}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              className="flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <span className="flex items-center gap-2.5">
-                <StudioIcon name="wand" size="sm" tone="muted" />
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  <StudioIcon name="wand" size="sm" />
+                </span>
                 <span>创意工作室</span>
               </span>
               <StudioIcon name="chevron-right" size="sm" tone="muted" />
@@ -360,10 +362,12 @@ export function MobileProjectsTabView({
               type="button"
               data-testid="mobile-projects-quick-governance"
               onClick={onOpenGovernance}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              className="flex min-h-[50px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <span className="flex items-center gap-2.5">
-                <StudioIcon name="shield" size="sm" tone="muted" />
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  <StudioIcon name="shield" size="sm" />
+                </span>
                 <span>工作室治理</span>
               </span>
               <StudioIcon name="chevron-right" size="sm" tone="muted" />
