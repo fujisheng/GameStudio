@@ -16,7 +16,7 @@ const TEMP_BASE =
     ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
     : "/tmp");
 
-describe("Inbox read state (migration 055, watermarks, overrides & WS broadcast)", () => {
+describe("Inbox read state (migration 054, watermarks, overrides & WS broadcast)", () => {
   const cleanups: Array<() => Promise<void> | void> = [];
 
   afterEach(async () => {
@@ -81,7 +81,7 @@ describe("Inbox read state (migration 055, watermarks, overrides & WS broadcast)
     return { server, adminToken, adminUserId, adminMemberId, createProject };
   }
 
-  it("1. applies migration 055 cleanly with expected tables, indexes, and zero FK violations", async () => {
+  it("1. applies migration 054 cleanly with expected tables, indexes, and zero FK violations", async () => {
     const { server } = await bootServer();
     const db = server.ctx.db;
 
@@ -104,9 +104,9 @@ describe("Inbox read state (migration 055, watermarks, overrides & WS broadcast)
     expect(indexes).toContain("idx_user_inbox_item_reads_user_project");
 
     const applied = db
-      .prepare("SELECT name FROM schema_migrations WHERE name = '055_inbox_read_state.sql'")
+      .prepare("SELECT name FROM schema_migrations WHERE name = '054_inbox_read_state.sql'")
       .get() as { name: string } | undefined;
-    expect(applied?.name).toBe("055_inbox_read_state.sql");
+    expect(applied?.name).toBe("054_inbox_read_state.sql");
   });
 
   it("2. marks all read globally and per project, advances watermarks monotonically, marks org deliveries read, and broadcasts org.inbox.updated even with 0 deliveries", async () => {

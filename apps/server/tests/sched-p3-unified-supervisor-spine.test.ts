@@ -226,7 +226,7 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBeGreaterThanOrEqual(54);
+    expect(migCount).toBeGreaterThanOrEqual(55);
 
     const cols = db.pragma("table_info(org_messages)") as Array<{ name: string; type: string }>;
     const srcCol = cols.find((c) => c.name === "source_dispatch_message_id");

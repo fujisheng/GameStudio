@@ -35,8 +35,8 @@ import {
   MobileBotRowShell,
   MobileBotTreeNodeWithMenu,
   MobileCommFilterTabs,
+  MobileGlobalMySessionsGroup,
   MobileGroupRow,
-  MobileMyAgentsRow,
   type MobileCommFilterId,
 } from "./MobileCommTreeRows";
 import {
@@ -188,6 +188,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
     () => vm.projectGroups.find((pg) => pg.myAgentsItem)?.myAgentsItem ?? null,
     [vm.projectGroups],
   );
+  const spawnMySessions = vm.globalMySessions ?? firstProjectMyAgents;
 
   useEffect(() => {
     if (searchOpen) {
@@ -197,18 +198,18 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
 
   const globalActionsRef = useRef({
     createGroup: () => vm.setCreateGlobalGroupOpen(true),
-    spawnAgent: () => firstProjectMyAgents?.onOpenSpawnModal(),
+    spawnAgent: () => spawnMySessions?.onOpenSpawnModal(),
     addGlobalBot: () => vm.setAddGlobalBotOpen(true),
     clearQuery: () => vm.setQuery(""),
   });
   globalActionsRef.current = {
     createGroup: () => vm.setCreateGlobalGroupOpen(true),
-    spawnAgent: () => firstProjectMyAgents?.onOpenSpawnModal(),
+    spawnAgent: () => spawnMySessions?.onOpenSpawnModal(),
     addGlobalBot: () => vm.setAddGlobalBotOpen(true),
     clearQuery: () => vm.setQuery(""),
   };
 
-  const hasFirstProjectMyAgents = Boolean(firstProjectMyAgents);
+  const hasGlobalMySessionsSpawn = Boolean(spawnMySessions);
   const globalHeaderSlot = useMemo(() => {
     if (!shellHeaderMounted || isShowingDetail) return null;
     const slotMenuItems: MenuItem[] = [
@@ -219,11 +220,11 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
         testId: "mobile-comm-create-group-btn",
         onSelect: () => globalActionsRef.current.createGroup(),
       },
-      ...(hasFirstProjectMyAgents
+      ...(hasGlobalMySessionsSpawn
         ? [
             {
               id: "spawn-agent",
-              label: "启动我的 AI 助手",
+              label: "发起我的会话",
               icon: "cpu" as const,
               testId: "mobile-comm-spawn-agent-btn",
               onSelect: () => globalActionsRef.current.spawnAgent(),
@@ -250,7 +251,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
       plusMenuItems: slotMenuItems,
       plusActionLabel: "新建会话或机器人",
     };
-  }, [hasFirstProjectMyAgents, isShowingDetail, searchOpen, shellHeaderMounted]);
+  }, [hasGlobalMySessionsSpawn, isShowingDetail, searchOpen, shellHeaderMounted]);
   useRegisterMobileRootHeaderSlot(globalHeaderSlot);
 
   if (activeWorker) {
@@ -551,6 +552,10 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
     return true;
   });
 
+  const showGlobalMySessions = Boolean(
+    vm.globalMySessions &&
+      (filter === "all" || (filter === "running" && vm.globalMySessions.runningCount > 0)),
+  );
   const addMenuItems: MenuItem[] = [
     {
       id: "create-global-group",
@@ -562,16 +567,16 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
         vm.setCreateGlobalGroupOpen(true);
       },
     },
-    ...(firstProjectMyAgents
+    ...(spawnMySessions
       ? [
           {
             id: "spawn-agent",
-            label: "启动我的 AI 助手",
+            label: "发起我的会话",
             icon: "cpu" as const,
             testId: "mobile-comm-spawn-agent-btn",
             onSelect: () => {
               setAddMenuOpen(false);
-              firstProjectMyAgents.onOpenSpawnModal();
+              spawnMySessions.onOpenSpawnModal();
             },
           },
         ]
@@ -589,6 +594,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
   ];
 
   const hasAnyVisible =
+    showGlobalMySessions ||
     showGlobalChatRow ||
     filteredGlobalBots.length > 0 ||
     filteredGlobalGroups.length > 0 ||
@@ -709,6 +715,14 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
         data-testid="mobile-comm-scroll-list"
         className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2"
       >
+        {showGlobalMySessions && vm.globalMySessions ? (
+          <MobileGlobalMySessionsGroup
+            item={vm.globalMySessions}
+            activeWorkerId={vm.focusedWorkerJobId ?? null}
+            onSelectWorker={(pid, jobId) => openWorkerFullScreen(pid, jobId, "list")}
+          />
+        ) : null}
+
         {showGlobalChatRow ? (
           <button
             type="button"
@@ -865,15 +879,6 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
                         onSelect={() => pg.onOpenGroup(g.id)}
                       />
                     ))}
-                    {pg.myAgentsItem ? (
-                      <MobileMyAgentsRow
-                        item={pg.myAgentsItem}
-                        activeWorkerId={vm.focusedWorkerJobId ?? null}
-                        onSelectWorker={(jobId) =>
-                          openWorkerFullScreen(pg.project.id, jobId, "list")
-                        }
-                      />
-                    ) : null}
                     {pg.memberItems.map((mItem) =>
                       mItem.member ? (
                         <MobileBotTreeNodeWithMenu
@@ -941,13 +946,17 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
             open={true}
             projectId={vm.spawnAgentTarget.projectId}
             projectName={vm.spawnAgentTarget.projectName}
+            availableProjects={vm.spawnAgentTarget.availableProjects}
             memberId={vm.spawnAgentTarget.memberId}
             memberDisplayName={vm.spawnAgentTarget.memberDisplayName}
             memberRoleTitle={vm.spawnAgentTarget.memberRoleTitle}
             onClose={vm.closeSpawnAgentModal}
             onSpawned={async (result, opts) => {
-              const targetPid = vm.spawnAgentTarget?.projectId ?? activeProjectId ?? "";
-              await vm.handleMemberAgentsSpawned(result, { openFirstAgent: false });
+              const targetPid = opts.projectId || vm.spawnAgentTarget?.projectId || activeProjectId || "";
+              await vm.handleMemberAgentsSpawned(result, {
+                openFirstAgent: false,
+                projectId: targetPid || undefined,
+              });
               const firstTicketId = result.tickets?.[0]?.ticketId ?? result.ticketId;
               if (opts.openFirstAgent && firstTicketId && targetPid) {
                 openWorkerFullScreen(targetPid, firstTicketId, "list");

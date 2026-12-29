@@ -1,5 +1,4 @@
--- Migration 055: Persistent per-user inbox read watermarks and per-item read/unread overrides
--- Prefix 054 is intentionally reserved for parallel Item 100.
+-- Migration 054: Persistent per-user inbox read watermarks and per-item read/unread overrides
 
 CREATE TABLE IF NOT EXISTS user_inbox_watermarks (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

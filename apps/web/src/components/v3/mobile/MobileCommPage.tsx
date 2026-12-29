@@ -216,7 +216,7 @@ export function MobileCommPage({
         ? [
             {
               id: "spawn-agent",
-              label: "启动我的 AI 助手",
+              label: "发起我的会话",
               icon: "cpu" as const,
               testId: "mobile-comm-spawn-agent-btn",
               onSelect: () => commActionsRef.current.spawnAgent(),
@@ -636,7 +636,7 @@ export function MobileCommPage({
       ? [
           {
             id: "spawn-agent",
-            label: "启动我的 AI 助手",
+            label: "发起我的会话",
             icon: "cpu" as const,
             testId: "mobile-comm-spawn-agent-btn",
             onSelect: () => {
@@ -779,11 +779,28 @@ export function MobileCommPage({
         data-testid="mobile-comm-scroll-list"
         className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2"
       >
+        {showMyAgents && vm.myAgentsItem ? (
+          <section
+            data-testid="mobile-comm-my-agents-section"
+            className={`space-y-0.5 ${
+              filteredGroups.length > 0 || filteredBots.length > 0 || filteredHumans.length > 0
+                ? "mb-0.5 pb-1.5 gs-hairline-b"
+                : ""
+            }`}
+          >
+            <MobileMyAgentsRow
+              item={vm.myAgentsItem}
+              activeWorkerId={vm.focusedWorkerJobId}
+              onSelectWorker={(jobId) => openWorkerFullScreen(jobId, "list")}
+            />
+          </section>
+        ) : null}
+
         {filteredGroups.length > 0 ? (
           <section
             data-testid="mobile-comm-group-channels"
             className={`space-y-0.5 ${
-              showMyAgents || filteredBots.length > 0 || filteredHumans.length > 0
+              filteredBots.length > 0 || filteredHumans.length > 0
                 ? "mb-0.5 pb-1.5 gs-hairline-b"
                 : ""
             }`}
@@ -797,16 +814,6 @@ export function MobileCommPage({
                 onSelect={onSelect}
               />
             ))}
-          </section>
-        ) : null}
-
-        {showMyAgents && vm.myAgentsItem ? (
-          <section data-testid="mobile-comm-my-agents-section" className="space-y-0.5">
-            <MobileMyAgentsRow
-              item={vm.myAgentsItem}
-              activeWorkerId={vm.focusedWorkerJobId}
-              onSelectWorker={(jobId) => openWorkerFullScreen(jobId, "list")}
-            />
           </section>
         ) : null}
 
@@ -893,12 +900,16 @@ export function MobileCommPage({
             open={true}
             projectId={vm.spawnAgentTarget.projectId}
             projectName={vm.spawnAgentTarget.projectName}
+            availableProjects={vm.spawnAgentTarget.availableProjects}
             memberId={vm.spawnAgentTarget.memberId}
             memberDisplayName={vm.spawnAgentTarget.memberDisplayName}
             memberRoleTitle={vm.spawnAgentTarget.memberRoleTitle}
             onClose={vm.closeSpawnAgentModal}
             onSpawned={async (result, opts) => {
-              await vm.handleMemberAgentsSpawned(result, { openFirstAgent: false });
+              await vm.handleMemberAgentsSpawned(result, {
+                openFirstAgent: false,
+                projectId: opts.projectId,
+              });
               const firstTicketId = result.tickets?.[0]?.ticketId ?? result.ticketId;
               if (opts.openFirstAgent && firstTicketId) {
                 openWorkerFullScreen(firstTicketId, "list");

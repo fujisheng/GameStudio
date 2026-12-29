@@ -471,7 +471,12 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     const page = await screen.findByTestId("mobile-comm-page");
     expect(page).toHaveAttribute("data-comm-scope", "global");
     expect(screen.getByTestId("mobile-comm-filter-tabs")).toBeInTheDocument();
-    expect(screen.getByTestId("mobile-comm-global-chat-row")).toBeInTheDocument();
+    const globalMySessions = await screen.findByTestId("mobile-comm-global-my-sessions");
+    const globalChatRow = screen.getByTestId("mobile-comm-global-chat-row");
+    expect(globalChatRow).toBeInTheDocument();
+    expect(
+      globalMySessions.compareDocumentPosition(globalChatRow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(await screen.findByTestId(`mobile-comm-global-bot-${GLOBAL_BOT.memberId}`)).toBeInTheDocument();
     expect(await screen.findByTestId("comm-group-row-gg-1")).toBeInTheDocument();
 
@@ -480,6 +485,10 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     expect(projExpand.className).not.toContain("opacity-0");
     expect(projExpand.className).toContain("h-[44px]");
     expect(projExpand.className).toContain("w-[44px]");
+
+    // Default-expanded project must NOT render a per-project 「我的会话」 header
+    expect(projExpand).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByTestId("mobile-comm-my-sessions-header")).toBeNull();
 
     // Entering global chat hides bottom tab bar via commDetailOpen
     await user.click(screen.getByTestId("mobile-comm-global-chat-row"));
@@ -516,6 +525,12 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
       ],
     });
 
+    const singleProjectGroup = makeThread({
+      id: "grp-order-1",
+      kind: "channel",
+      title: "核心研发群",
+      participants: [OWNER_MEMBER.memberId, DIRECTOR.memberId],
+    });
     const openWorkerSpy = vi.fn();
     render(
       <StudioContext.Provider value={makeStudio({ openWorkerLiveSession: openWorkerSpy })}>
@@ -524,7 +539,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
             projectId={PROJ_A.id}
             members={[OWNER_MEMBER, DIRECTOR, DEV_BOT]}
             directorMember={DIRECTOR}
-            threads={[]}
+            threads={[singleProjectGroup]}
             onThreadsChange={vi.fn()}
             onOpenCreateGroup={vi.fn()}
           />
@@ -532,6 +547,11 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
       </StudioContext.Provider>,
     );
 
+    const mySection = await screen.findByTestId("mobile-comm-my-agents-section");
+    const groupsSection = await screen.findByTestId("mobile-comm-group-channels");
+    expect(
+      mySection.compareDocumentPosition(groupsSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     const myHeader = await screen.findByTestId("mobile-comm-my-sessions-header");
     expect(myHeader).toHaveTextContent("我的会话");
     expect(await within(myHeader).findByTestId("mobile-comm-my-sessions-status")).toHaveTextContent("1 运行中");

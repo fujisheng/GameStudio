@@ -1,6 +1,5 @@
--- Migration 056: Idempotently backfill missing authorship on legacy user dispatch_messages,
+-- Migration 055: Idempotently backfill missing authorship on legacy user dispatch_messages,
 -- backfilled org_messages, and director-emitted structured card org_messages.
--- Note: Migration prefixes 054 (Item 100) and 055 (Item 101) are reserved by parallel branches.
 -- 100% additive/idempotent UPDATEs; zero DROP TABLE/COLUMN; no timestamp rewrites.
 
 -- 1. Backfill dispatch_messages (role='user') missing author_member_id / author_user_id.

@@ -101,7 +101,7 @@ describe("Item 104: legacy message authorship backfill, latest-N pagination, def
     };
   }
 
-  it("1. migration 056 backfills legacy dispatch_messages, org_messages user rows, and null-author structured cards idempotently", () => {
+  it("1. migration 055 backfills legacy dispatch_messages, org_messages user rows, and null-author structured cards idempotently", () => {
     const preDir = makeTmp("gs-mig-053-only-");
     const allSqlFiles = fs
       .readdirSync(MIGRATIONS_DIR)
@@ -113,7 +113,7 @@ describe("Item 104: legacy message authorship backfill, latest-N pagination, def
       fs.copyFileSync(path.join(MIGRATIONS_DIR, file), path.join(preDir, file));
     }
 
-    const dataDir = makeTmp("gs-mig-056-test-");
+    const dataDir = makeTmp("gs-mig-055-test-");
     const db = openDatabase(dataDir);
     cleanups.push(() => db.close());
 
@@ -163,14 +163,14 @@ describe("Item 104: legacy message authorship backfill, latest-N pagination, def
               ('om-system-keep-null', 'p-104', 'th-home', 'system', NULL, NULL, '系统提示', '{"legacyRole":"system"}', NULL, ?)`,
     ).run(now + 1, now + 2, now + 3, now + 4);
 
-    // Apply migration 056 using canonical migrations dir
+    // Apply migration 055 using canonical migrations dir
     runMigrations(db, { migrationDirs: [MIGRATIONS_DIR] });
     expect(db.pragma("foreign_key_check")).toEqual([]);
 
-    // Re-run migration 056 SQL directly to verify strict idempotency
-    const mig056Path = path.join(MIGRATIONS_DIR, "056_backfill_legacy_message_authorship.sql");
-    const mig056Sql = fs.readFileSync(mig056Path, "utf8");
-    db.exec(mig056Sql);
+    // Re-run migration 055 SQL directly to verify strict idempotency
+    const mig055Path = path.join(MIGRATIONS_DIR, "055_backfill_legacy_message_authorship.sql");
+    const mig055Sql = fs.readFileSync(mig055Path, "utf8");
+    db.exec(mig055Sql);
     expect(db.pragma("foreign_key_check")).toEqual([]);
 
     const dm1 = db
