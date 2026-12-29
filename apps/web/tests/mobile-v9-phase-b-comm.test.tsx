@@ -268,6 +268,8 @@ function makeStudio(overrides: Partial<StudioContextValue> = {}): StudioContextV
     liveWorkerActivityByTicketId: {},
     focusedWorkerSessionJobId: null,
     focusedWorkerSessionProjectId: null,
+    pendingGlobalMentionProjectIds: [],
+    setPendingGlobalMentionProjectIds: vi.fn(),
     sendShortcut: "enter",
     can: () => true,
     setActiveTab: vi.fn(),
