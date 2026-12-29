@@ -17,6 +17,9 @@ import {
   type ActiveWorkerSessionHeaderActions,
 } from "../lib/store";
 import { useWorkerLiveSession } from "../lib/use-worker-live-session";
+import { clearProjectOverviewCache, useProjectOverviewData } from "../lib/v3/use-project-overview-data";
+import { invalidateScopedWorkItemsCache } from "../lib/v3/use-scoped-work-items";
+import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 
 const EMPTY_WORKER_SESSIONS: WorkerSessionSummary[] = [];
@@ -45,6 +48,7 @@ export function ProjectWorkerLiveSessionView({
 }: ProjectWorkerLiveSessionViewProps) {
   const {
     projects,
+    currentMemberId,
     skills,
     runtimeStatus,
     studioSettings,
@@ -55,15 +59,20 @@ export function ProjectWorkerLiveSessionView({
     openProjectView,
     openWorkerLiveSession,
     closeWorkerLiveSession,
+    openWorkItem,
     openRightDockPane,
     openExecutionDrawer,
     setActiveCapabilityRun,
     bumpProjectDispatchVersion,
+    bumpWorkItemsVersion,
     subscribeWorkerStream,
     setActiveWorkerSessionHeader,
   } = useStudio();
+  const v3 = useOptionalWorkspaceV3();
+  const overviewData = useProjectOverviewData(projectId, { includeSecondary: false });
 
   const [busyAction, setBusyAction] = useState(false);
+  const [linkingBusy, setLinkingBusy] = useState(false);
   const [discoveredProviders, setDiscoveredProviders] = useState<
     DiscoveredProviderInfo[]
   >([]);
@@ -320,6 +329,119 @@ export function ProjectWorkerLiveSessionView({
 
   const taskTitle = activeJob?.taskTitle ?? jobId;
   const roleLabel = activeJob?.roleLabel ?? "Worker";
+  const projectWorkItems = useMemo(
+    () => (overviewData.workItems ?? []).filter((w) => w.archivedAt == null),
+    [overviewData.workItems],
+  );
+  const boundWorkItem = useMemo(
+    () =>
+      activeJob?.itemId
+        ? (projectWorkItems.find((w) => w.id === activeJob.itemId) ?? null)
+        : null,
+    [activeJob?.itemId, projectWorkItems],
+  );
+  const initiatorDisplayName = useMemo(() => {
+    if (activeJob?.initiatorDisplayName?.trim()) {
+      return activeJob.initiatorDisplayName.trim();
+    }
+    const targetId = activeJob?.initiatorMemberId ?? activeJob?.ownerMemberId ?? null;
+    if (!targetId) return null;
+    const matched = (overviewData.members ?? []).find((m) => m.memberId === targetId);
+    return matched?.displayName ?? null;
+  }, [
+    activeJob?.initiatorDisplayName,
+    activeJob?.initiatorMemberId,
+    activeJob?.ownerMemberId,
+    overviewData.members,
+  ]);
+  const isPersonalAdHocSession = Boolean(
+    activeJob &&
+      !activeJob.itemId &&
+      (activeJob.sessionPurpose === "ad_hoc" ||
+        (currentMemberId != null &&
+          activeJob.initiatorMemberId != null &&
+          activeJob.initiatorMemberId === currentMemberId) ||
+        (!activeJob.dispatchMessageId &&
+          currentMemberId != null &&
+          activeJob.ownerMemberId === currentMemberId)),
+  );
+
+  const handleNavigateWorkItem = useCallback(
+    (targetItemId: string) => {
+      closeWorkerLiveSession();
+      if (v3?.enterProjectTasks) {
+        v3.enterProjectTasks(projectId, {
+          itemId: targetItemId,
+          navigationMode: "drill",
+        });
+        return;
+      }
+      if (openWorkItem) {
+        openWorkItem(projectId, targetItemId, { navigationMode: "drill" });
+        return;
+      }
+      openProjectView?.(projectId, "board", { navigationMode: "drill" });
+    },
+    [closeWorkerLiveSession, openProjectView, openWorkItem, projectId, v3],
+  );
+
+  const handleLinkSessionToWorkItem = useCallback(
+    async (targetItemId: string) => {
+      if (linkingBusy) return;
+      setLinkingBusy(true);
+      setError(null);
+      try {
+        await api.linkSessionToWorkItem(projectId, targetItemId, jobId);
+        clearProjectOverviewCache(projectId);
+        invalidateScopedWorkItemsCache(projectId);
+        bumpWorkItemsVersion?.(projectId);
+        bumpProjectDispatchVersion?.(projectId);
+        await Promise.all([loadLogs(), onRefreshDispatch?.()]);
+        handleNavigateWorkItem(targetItemId);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "关联任务失败");
+      } finally {
+        setLinkingBusy(false);
+      }
+    },
+    [
+      bumpProjectDispatchVersion,
+      bumpWorkItemsVersion,
+      handleNavigateWorkItem,
+      jobId,
+      linkingBusy,
+      loadLogs,
+      onRefreshDispatch,
+      projectId,
+    ],
+  );
+
+  const handleConvertSessionToWorkItem = useCallback(async () => {
+    if (linkingBusy) return;
+    setLinkingBusy(true);
+    setError(null);
+    try {
+      const res = await api.convertTicketToWorkItem(projectId, jobId);
+      clearProjectOverviewCache(projectId);
+      invalidateScopedWorkItemsCache(projectId);
+      bumpWorkItemsVersion?.(projectId);
+      bumpProjectDispatchVersion?.(projectId);
+      await onRefreshDispatch?.();
+      handleNavigateWorkItem(res.item.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "转为任务失败");
+    } finally {
+      setLinkingBusy(false);
+    }
+  }, [
+    bumpProjectDispatchVersion,
+    bumpWorkItemsVersion,
+    handleNavigateWorkItem,
+    jobId,
+    linkingBusy,
+    onRefreshDispatch,
+    projectId,
+  ]);
 
   useEffect(() => {
     setActiveWorkerSessionHeader?.({
@@ -335,15 +457,25 @@ export function ProjectWorkerLiveSessionView({
       siblingJobs: activeSiblingJobs,
       workers: effectiveWorkers,
       selectedAssignmentId,
+      itemId: activeJob?.itemId ?? null,
+      workItemNumber: boundWorkItem?.number ?? null,
+      workItemTitle: boundWorkItem?.title ?? null,
+      initiatorDisplayName,
+      sessionPurpose: activeJob?.sessionPurpose ?? null,
       actionsRef: headerActionsRef,
     });
   }, [
+    activeJob?.itemId,
+    activeJob?.sessionPurpose,
     activeSiblingJobs,
+    boundWorkItem?.number,
+    boundWorkItem?.title,
     busyAction,
     canRetry,
     canStop,
     effectiveStatus,
     effectiveWorkers,
+    initiatorDisplayName,
     jobId,
     projectId,
     resolvedProjectName,
@@ -422,6 +554,17 @@ export function ProjectWorkerLiveSessionView({
           siblingJobs={activeSiblingJobs}
           workers={effectiveWorkers}
           selectedAssignmentId={selectedAssignmentId}
+          workItemId={activeJob?.itemId ?? null}
+          workItemNumber={boundWorkItem?.number ?? null}
+          workItemTitle={boundWorkItem?.title ?? null}
+          initiatorDisplayName={initiatorDisplayName}
+          sessionPurpose={activeJob?.sessionPurpose ?? null}
+          isPersonalAdHocSession={isPersonalAdHocSession}
+          availableWorkItems={projectWorkItems}
+          linkingBusy={linkingBusy}
+          onNavigateWorkItem={handleNavigateWorkItem}
+          onLinkWorkItem={(targetId) => void handleLinkSessionToWorkItem(targetId)}
+          onConvertToWorkItem={() => void handleConvertSessionToWorkItem()}
           onNavigateProject={() => {
             if (openProjectView) {
               openProjectView(

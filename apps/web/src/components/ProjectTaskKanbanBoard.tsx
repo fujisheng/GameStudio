@@ -274,7 +274,7 @@ const COLUMNS: ReadonlyArray<{
       : col.key === "executing"
         ? "当前无进行中任务"
         : col.key === "reviewing"
-          ? "暂无验收中任务"
+          ? "暂无待审阅任务"
           : "尚无已完成任务",
   targetWorkItemStatus: col.targetWorkItemStatus,
   targetLifecycleStage: col.targetLifecycleStage,
@@ -2762,7 +2762,7 @@ export function ProjectTaskKanbanBoard({
                 { value: "all", label: "全部", count: totalCount, testId: "kanban-mobile-lane-all" },
                 { value: "backlog", label: "待办", count: queuedCount, testId: "kanban-mobile-lane-backlog" },
                 { value: "executing", label: "进行中", count: runningCount, testId: "kanban-mobile-lane-executing" },
-                { value: "reviewing", label: "验收中", count: reviewingCount, testId: "kanban-mobile-lane-reviewing" },
+                { value: "reviewing", label: "待审阅", count: reviewingCount, testId: "kanban-mobile-lane-reviewing" },
                 ...(completedTotalCount > 0
                   ? [
                       {

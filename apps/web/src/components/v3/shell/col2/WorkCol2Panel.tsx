@@ -54,7 +54,7 @@ const GROUP_META: ReadonlyArray<{
   defaultOpen: boolean;
 }> = [
   { key: "executing", label: "进行中", dotTone: "accent", defaultOpen: true },
-  { key: "reviewing", label: "验收中", dotTone: "info", defaultOpen: true },
+  { key: "reviewing", label: "待审阅", dotTone: "info", defaultOpen: true },
   { key: "backlog", label: "待办", dotTone: "neutral", defaultOpen: true },
   { key: "completed", label: "已完成", dotTone: "success", defaultOpen: false },
 ];
@@ -103,8 +103,8 @@ function getPriorityMeta(priority?: string | null): { label: string; className: 
  * - Slot 1 (44px): title + count + [+] + [◧] (duplicate filter icon removed)
  * - Slot 2 (32px): unique search box (WI-N / #N / title / assignee)
  * - Slot 3 (28px): 1 status dropdown (8 options) + 1 sort dropdown
- * - Slot 4: 4 lifecycle groups (进行中 / 验收中 / 待办 / 折叠已完成) +
- *   bottom collapsible 未关联任务报告 (with [汇总]) & 方案草案 (ExplorePlan).
+ * - Slot 4: 4 lifecycle groups (进行中 / 待审阅 / 待办 / 折叠已完成) +
+ *   bottom collapsible 个人会话产出 (with [汇总]) & 方案草案 (ExplorePlan).
  */
 export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelProps) {
   const studio = useOptionalStudio();
@@ -256,10 +256,10 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     all: "全部任务",
     backlog: "待办与方案",
     executing: "进行中",
-    reviewing: "验收中",
+    reviewing: "待审阅",
     exception: "阻塞与异常",
     completed: "已完成",
-    unlinked_reports: `未关联任务报告 (${unlinkedReports.length})`,
+    unlinked_reports: `个人会话产出 (${unlinkedReports.length})`,
   };
 
   const filteredWorkItems = useMemo(() => {
@@ -880,7 +880,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
           </span>
           <div className="text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
             {statusFilter === "unlinked_reports"
-              ? "暂无未关联任务报告"
+              ? "暂无个人会话产出"
               : activeWorkItems.length === 0
                 ? "暂无任务"
                 : statusFilter === "active" && !hasActiveSearchOrFilters
@@ -889,7 +889,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
           </div>
           <p className="max-w-[200px] text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
             {statusFilter === "unlinked_reports"
-              ? "当前项目没有未关联到工作项的独立报告"
+              ? "通过顶部「我的会话」发起的自由会话报告会汇总于此"
               : activeWorkItems.length === 0
                 ? "新建任务或在对话中下发需求"
                 : "调整筛选条件或清空搜索"}
@@ -1264,7 +1264,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                     size="xs"
                     className="shrink-0 text-[var(--faint-foreground)]"
                   />
-                  <span className="truncate">未关联任务报告</span>
+                  <span className="truncate">个人会话产出</span>
                   <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
                     {filteredUnlinkedReports.length}
                   </span>
@@ -1284,7 +1284,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                 <div className="flex flex-col gap-0.5">
                   {filteredUnlinkedReports.length === 0 ? (
                     <div className="px-2.5 py-1 text-[11px] text-[var(--faint-foreground)]">
-                      暂无未关联任务报告
+                      暂无个人会话产出
                     </div>
                   ) : (
                     filteredUnlinkedReports.map((rep) => {
@@ -1302,6 +1302,9 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                             {rep.title}
                           </span>
                           <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                            {rep.initiatorDisplayName
+                              ? `${rep.initiatorDisplayName} · `
+                              : ""}
                             {rep.roleLabel || "交付报告"}
                           </span>
                         </button>

@@ -92,6 +92,14 @@ export interface PendingWorkRouteTarget {
   creativePlanId?: string | null;
 }
 
+export interface PendingCommRouteTarget {
+  nonce: number;
+  projectId: string;
+  threadId: string;
+  messageId?: string | null;
+  ownerMemberId?: string | null;
+}
+
 export type StudioTab =
   | "chat"
   | "global_home"
@@ -205,6 +213,11 @@ export interface ActiveWorkerSessionHeaderContext {
   }>;
   workers: WorkerSessionSummary[];
   selectedAssignmentId: string | null;
+  itemId?: string | null;
+  workItemNumber?: number | null;
+  workItemTitle?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: string | null;
   actionsRef: { current: ActiveWorkerSessionHeaderActions };
 }
 
@@ -551,10 +564,30 @@ export interface StudioNavigationSlice {
       navigationMode?: NavigationTrigger;
       target?: "center" | "right_dock";
       workItemId?: string | null;
+      report?: { workItemId?: string | null } | null;
     },
   ) => void;
   pendingWorkRouteTarget: PendingWorkRouteTarget | null;
   clearPendingWorkRouteTarget: (nonce?: number) => void;
+  pendingCommRouteTarget?: PendingCommRouteTarget | null;
+  clearPendingCommRouteTarget?: (nonce?: number) => void;
+  openOriginThread?: (
+    projectId: string,
+    threadId: string,
+    options?: {
+      messageId?: string | null;
+      ownerMemberId?: string | null;
+      navigationMode?: NavigationTrigger;
+    },
+  ) => void;
+  openWorkItem?: (
+    projectId: string,
+    itemId: string,
+    options?: {
+      subTab?: WorkDetailTargetSubTabCompat;
+      navigationMode?: NavigationTrigger;
+    },
+  ) => void;
   selectedCapabilityId: string | null;
   setSelectedCapabilityId: (id: string | null) => void;
   capabilitiesMobilePane: MobileSubPane;

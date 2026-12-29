@@ -52,7 +52,7 @@ const STATUS_TONE: Record<string, StatusDotTone> = {
 const STATUS_LABELS: Record<string, string> = {
   planned: "待办",
   in_progress: "进行中",
-  reviewing: "验收中",
+  reviewing: "待审阅",
   needs_you: "待拍板",
   blocked: "阻塞",
   waiting: "等待中",

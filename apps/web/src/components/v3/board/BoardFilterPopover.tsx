@@ -80,7 +80,7 @@ const STAGE_SELECT_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "backlog", label: "需求待办" },
   { value: "planning", label: "方案设计" },
   { value: "executing", label: "执行中" },
-  { value: "reviewing", label: "验收中" },
+  { value: "reviewing", label: "待审阅" },
   { value: "completed", label: "已完成" },
 ];
 

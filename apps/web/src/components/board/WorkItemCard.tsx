@@ -13,6 +13,12 @@ import {
   formatMemberDisplayLabel,
   looksLikeRawMemberId,
 } from "../../lib/member-display";
+import {
+  getPureExecutionStateLabel,
+  getSessionPurposeLabel,
+  getWorkItemSessionProgressSummary,
+  isSessionsDoneAwaitingBotReview,
+} from "../../lib/session-lineage-ui";
 import { formatWorkItemKey, isFocusWorkItem } from "../../lib/v3/key-tasks";
 import { resolveWorkItemAssigneeDisplay } from "../../lib/work-item-assignee";
 import { StudioIcon } from "../icons";
@@ -213,7 +219,7 @@ const STAGE_MENU_OPTIONS: ReadonlyArray<{
 }> = [
   { key: "backlog", label: "待办", status: "planned", stage: "backlog" },
   { key: "executing", label: "进行中", status: "in_progress", stage: "executing" },
-  { key: "reviewing", label: "验收中", status: "in_progress", stage: "reviewing" },
+  { key: "reviewing", label: "待审阅", status: "in_progress", stage: "reviewing" },
 ];
 
 export function WorkItemCard({
@@ -276,9 +282,55 @@ export function WorkItemCard({
       ? null
       : rawSingleChip;
   const focusItem = isFocusWorkItem(item);
-  const activeJobCount = linkedJobs.filter(
-    (j) => j.status === "running" || j.status === "starting",
-  ).length;
+  const sessionProgress = getWorkItemSessionProgressSummary(item, linkedJobs);
+  const awaitingBotReview = isSessionsDoneAwaitingBotReview(item, derived.stage, linkedJobs);
+  const activeJobCount = sessionProgress.running;
+  const displaySessions = (() => {
+    const byId = new Map<
+      string,
+      {
+        id: string;
+        title: string;
+        status: string;
+        ticketStatus?: string | null;
+        roleLabel?: string | null;
+        sessionPurpose?: WorkerJob["sessionPurpose"];
+        job?: WorkerJob;
+      }
+    >();
+    for (const j of linkedJobs) {
+      byId.set(j.id, {
+        id: j.id,
+        title: j.taskTitle,
+        status: j.status,
+        ticketStatus: j.ticketStatus ?? null,
+        roleLabel: j.roleLabel,
+        sessionPurpose: j.sessionPurpose ?? null,
+        job: j,
+      });
+    }
+    for (const t of item.linkedTickets ?? []) {
+      const existing = byId.get(t.id);
+      if (existing) {
+        if (!existing.sessionPurpose && t.sessionPurpose) {
+          existing.sessionPurpose = t.sessionPurpose;
+        }
+        if (!existing.ticketStatus && t.ticketStatus) {
+          existing.ticketStatus = t.ticketStatus;
+        }
+      } else {
+        byId.set(t.id, {
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          ticketStatus: t.ticketStatus ?? null,
+          roleLabel: t.roleLabel,
+          sessionPurpose: t.sessionPurpose ?? null,
+        });
+      }
+    }
+    return Array.from(byId.values());
+  })();
   const checklistTotal = item.checklistTotal ?? 0;
   const checklistDone = item.checklistDone ?? 0;
   const reportCount = item.reportCount ?? 0;
@@ -703,8 +755,8 @@ export function WorkItemCard({
         </div>
       </div>
 
-      {/* L5: Collapsible linked CLI execution tickets */}
-      {linkedJobs.length > 0 ? (
+      {/* L5: Collapsible linked AgentSessions (distinguishes sub-session progress from WorkItem status) */}
+      {displaySessions.length > 0 || sessionProgress.total > 0 ? (
         <div className="gs-hairline-t mt-0.5 pt-1.5">
           <button
             type="button"
@@ -720,9 +772,15 @@ export function WorkItemCard({
                 <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
               ) : null}
               <StudioIcon name="terminal" size="xs" className="shrink-0" aria-hidden />
-              <span className="truncate">
-                {linkedJobs.length} 条执行工单
-                {activeJobCount > 0 ? ` · ${activeJobCount} 运行中` : ""}
+              <span
+                data-testid={`work-item-session-progress-${item.id}`}
+                className="truncate"
+              >
+                {awaitingBotReview
+                  ? `${sessionProgress.completed}/${sessionProgress.total} 子会话已完成 · 待负责机器人复核`
+                  : activeJobCount > 0
+                    ? `${activeJobCount}/${sessionProgress.total} 会话运行中`
+                    : `${sessionProgress.total} 条执行会话`}
               </span>
             </span>
             <StudioIcon
@@ -735,31 +793,43 @@ export function WorkItemCard({
 
           {ticketsExpanded ? (
             <div className="mt-1 space-y-1">
-              {linkedJobs.map((job) => {
-                const isRunning = job.status === "running" || job.status === "starting";
+              {displaySessions.map((sess) => {
+                const execState = getPureExecutionStateLabel(sess.status, sess.ticketStatus);
+                const purposeLabel = getSessionPurposeLabel(sess.sessionPurpose, {
+                  roleLabel: sess.roleLabel,
+                });
                 return (
                   <button
-                    key={job.id}
+                    key={sess.id}
                     type="button"
-                    data-testid={`embedded-ticket-row-${job.id}`}
+                    data-testid={`embedded-ticket-row-${sess.id}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenJob?.(job);
+                      if (sess.job) {
+                        onOpenJob?.(sess.job);
+                      } else {
+                        onOpen(item.id);
+                      }
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                   >
                     <span className="flex min-w-0 items-center gap-1.5">
-                      {isRunning ? (
+                      {execState.pulse ? (
                         <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
                       ) : (
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--faint-foreground,var(--gs-text-muted))]" />
                       )}
+                      {purposeLabel ? (
+                        <span className="shrink-0 font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                          {purposeLabel}
+                        </span>
+                      ) : null}
                       <span className="truncate text-[var(--foreground,var(--gs-text))]">
-                        {job.taskTitle}
+                        {sess.title}
                       </span>
                     </span>
                     <span className="shrink-0 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      {job.status}
+                      {execState.label}
                     </span>
                   </button>
                 );

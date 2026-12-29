@@ -864,7 +864,7 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
       expect(within(header).queryByTestId("work-detail-back-to-board")).toBeNull();
       expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveTextContent(
-        "提交验收",
+        "提交审阅",
       );
       expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveAttribute(
         "data-variant",

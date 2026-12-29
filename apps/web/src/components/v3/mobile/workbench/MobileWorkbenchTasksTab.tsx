@@ -45,11 +45,11 @@ const STATUS_FILTER_OPTIONS: ReadonlyArray<{
 }> = [
   { value: "all", label: "全部" },
   { value: "executing", label: "进行中" },
-  { value: "reviewing", label: "验收中" },
+  { value: "reviewing", label: "待审阅" },
   { value: "backlog", label: "待办" },
   { value: "completed", label: "已完成" },
   { value: "blocked", label: "阻塞" },
-  { value: "unlinked_reports", label: "未关联报告" },
+  { value: "unlinked_reports", label: "个人会话产出" },
 ];
 
 const GROUP_ORDER: ReadonlyArray<{
@@ -57,7 +57,7 @@ const GROUP_ORDER: ReadonlyArray<{
   label: string;
 }> = [
   { key: "executing", label: "进行中" },
-  { key: "reviewing", label: "验收中" },
+  { key: "reviewing", label: "待审阅" },
   { key: "blocked", label: "阻塞" },
   { key: "backlog", label: "待办" },
   { key: "completed", label: "已完成" },
@@ -370,8 +370,8 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
             <EmptyState
               testId="mobile-tasks-empty"
               icon="file-text"
-              title="暂无未关联报告"
-              description="所有交付报告均已关联到对应任务。"
+              title="暂无个人会话产出"
+              description="通过「我的会话」发起的自由会话报告会汇总于此。"
             />
           ) : (
             <section
@@ -379,7 +379,7 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
               className="flex flex-col gap-1.5"
             >
               <div className="flex items-center justify-between px-1 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
-                <span>未关联报告</span>
+                <span>个人会话产出</span>
                 <span className="font-mono tabular-nums">{unlinkedReports.length}</span>
               </div>
               <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">

@@ -50,7 +50,7 @@ export const KANBAN_LIFECYCLE_COLUMNS: ReadonlyArray<KanbanLifecycleColumnDef> =
   },
   {
     key: "reviewing",
-    title: "验收中",
+    title: "待审阅",
     tone: "info",
     targetWorkItemStatus: "in_progress",
     targetLifecycleStage: "reviewing",
@@ -403,7 +403,7 @@ export function BoardKanbanView({
   const mobileLaneLabels: Readonly<Record<KanbanLifecycleColumnKey, string>> = {
     backlog: "待开始",
     executing: "进行中",
-    reviewing: "待验收",
+    reviewing: "待审阅",
     completed: "已完成",
   };
 

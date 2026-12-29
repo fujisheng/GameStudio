@@ -244,6 +244,11 @@ export interface WorkspaceV3ContextValue {
     projectId: string,
     options?: { navigationMode?: "peer" | "drill"; selection?: CommSelection },
   ) => void;
+  openOriginThread?: (
+    projectId: string,
+    threadId: string,
+    options?: { messageId?: string | null; ownerMemberId?: string | null },
+  ) => Promise<void> | void;
   openGlobalOverview: (filter?: GlobalOverviewFilter) => void;
   currentUserIdentity: CurrentUserIdentity;
 }
@@ -963,6 +968,74 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     [nav],
   );
 
+  const openOriginThread = useCallback(
+    async (
+      projectId: string,
+      threadId: string,
+      options?: { messageId?: string | null; ownerMemberId?: string | null },
+    ) => {
+      if (!projectId || !threadId) return;
+      if (projectId === "__studio_global__") {
+        if (options?.ownerMemberId) {
+          setGlobalCommTarget({
+            kind: "global_member",
+            memberId: options.ownerMemberId,
+            threadId,
+          });
+        } else {
+          setGlobalCommTarget({ kind: "global_chat" });
+        }
+        setAllProjectsCommSubView("global_chat");
+        nav?.setActiveTab?.("global_chat", { navigationMode: "drill" });
+        return;
+      }
+      let selection: CommSelection = options?.ownerMemberId
+        ? { kind: "member", memberId: options.ownerMemberId, threadId }
+        : { kind: "supervisor" };
+      if (typeof api.listOrgThreads === "function") {
+        try {
+          const res = await api.listOrgThreads(projectId);
+          const matched = (res?.threads ?? []).find((t) => t.id === threadId);
+          if (matched) {
+            if (matched.kind === "home") {
+              selection = { kind: "supervisor" };
+            } else if (matched.kind === "channel") {
+              selection = { kind: "group", threadId: matched.id };
+            } else if (matched.ownerMemberId) {
+              selection = {
+                kind: "member",
+                memberId: matched.ownerMemberId,
+                threadId: matched.id,
+              };
+            }
+          }
+        } catch {
+          // Keep safe fallback selection on transient lookup error
+        }
+      }
+      enterProjectComm(projectId, { navigationMode: "drill", selection });
+    },
+    [enterProjectComm, nav],
+  );
+
+  const pendingCommRouteTarget = nav?.pendingCommRouteTarget ?? null;
+  const clearPendingCommRouteTarget = nav?.clearPendingCommRouteTarget;
+  const lastAppliedCommRouteNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!pendingCommRouteTarget) return;
+    if (pendingCommRouteTarget.nonce === lastAppliedCommRouteNonceRef.current) return;
+    lastAppliedCommRouteNonceRef.current = pendingCommRouteTarget.nonce;
+    void openOriginThread(
+      pendingCommRouteTarget.projectId,
+      pendingCommRouteTarget.threadId,
+      {
+        messageId: pendingCommRouteTarget.messageId ?? null,
+        ownerMemberId: pendingCommRouteTarget.ownerMemberId ?? null,
+      },
+    );
+    clearPendingCommRouteTarget?.(pendingCommRouteTarget.nonce);
+  }, [clearPendingCommRouteTarget, openOriginThread, pendingCommRouteTarget]);
+
   const openGlobalOverview = useCallback(
     (filter?: GlobalOverviewFilter) => {
       if (filter) {
@@ -1628,6 +1701,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       enterProjectTasks,
       enterProjectBoard,
       enterProjectComm,
+      openOriginThread,
       openGlobalOverview,
     }),
     [
@@ -1663,6 +1737,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       enterProjectTasks,
       enterProjectBoard,
       enterProjectComm,
+      openOriginThread,
       globalFilter,
       needsYouCount,
       scopedInboxBadgeCount,

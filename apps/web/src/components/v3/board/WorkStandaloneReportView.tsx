@@ -414,7 +414,11 @@ export function WorkStandaloneReportView({
     setConverting(true);
     setErrorMsg(null);
     try {
-      await api.addWorkItemLink(project.id, targetItemId, "task_report", standaloneReportId);
+      await api.linkSessionToWorkItem(
+        project.id,
+        targetItemId,
+        report?.sourceSessionId || standaloneReportId,
+      );
       studio?.bumpWorkItemsVersion?.(project.id);
       await onRefreshBoard();
       onOpenWorkItem(targetItemId, "report");
@@ -538,9 +542,20 @@ export function WorkStandaloneReportView({
                 <span aria-hidden="true" className="gs-header-utility-divider" />
               </>
             ) : null}
-            <span className="shrink-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              未关联报告
+            <span
+              data-testid="standalone-report-lineage-label"
+              className="shrink-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            >
+              {report?.isPersonalSessionReport === false ? "独立交付报告" : "个人会话产出"}
             </span>
+            {(report?.initiatorDisplayName || matchedJob?.initiatorDisplayName) ? (
+              <span
+                data-testid="standalone-report-initiator"
+                className="shrink-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+              >
+                · {report?.initiatorDisplayName || matchedJob?.initiatorDisplayName}
+              </span>
+            ) : null}
             <span aria-hidden="true" className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]">
               /
             </span>
