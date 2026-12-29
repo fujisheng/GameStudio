@@ -3599,4 +3599,39 @@ export class OrgMessageBus {
     }
     return totalChanges;
   }
+
+  markThreadDeliveriesRead(
+    projectId: string,
+    threadId: string,
+    recipientMemberId: string | null,
+    userId: string,
+  ): number {
+    const tbl = getOrgScopedTables(projectId).orgDeliveries;
+    const now = Date.now();
+    const res = recipientMemberId
+      ? this.db
+          .prepare(
+            `UPDATE ${tbl} SET
+               status = 'read', read_at = COALESCE(read_at, ?),
+               version = version + 1, updated_at = ?
+             WHERE project_id = ? AND thread_id = ?
+               AND (recipient_member_id = ? OR recipient_user_id = ?)
+               AND status = 'unread'`,
+          )
+          .run(now, now, projectId, threadId, recipientMemberId, userId)
+      : this.db
+          .prepare(
+            `UPDATE ${tbl} SET
+               status = 'read', read_at = COALESCE(read_at, ?),
+               version = version + 1, updated_at = ?
+             WHERE project_id = ? AND thread_id = ?
+               AND recipient_user_id = ?
+               AND status = 'unread'`,
+          )
+          .run(now, now, projectId, threadId, userId);
+    if (res.changes > 0) {
+      this.options.onInboxUpdated?.(userId);
+    }
+    return res.changes;
+  }
 }

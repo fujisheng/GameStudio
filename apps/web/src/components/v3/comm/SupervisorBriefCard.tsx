@@ -10,7 +10,11 @@ import {
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "../../../lib/v3/inbox-sections";
-import type { NeedsYouItem } from "../../../lib/v3/needs-you";
+import {
+  PROJECT_WORK_DECISION_SOURCES,
+  filterProjectNeedsYouItems,
+  type NeedsYouItem,
+} from "../../../lib/v3/needs-you";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import {
   ChatSenderHeaderLine,
@@ -96,6 +100,7 @@ export function selectPrimaryBriefMission(
   const recentCompleted = nonCanceled
     .filter((m) => {
       if (m.status !== "completed") return false;
+      if (!m.summaryMessageId && (m.totalWorkerTokens ?? 0) <= 0) return false;
       const ts = m.completedAt ?? m.updatedAt;
       if (!Number.isFinite(ts) || ts <= 0) return false;
       return (
@@ -127,8 +132,11 @@ export function hasSupervisorBriefEvents(
   needsYouItems: ReadonlyArray<NeedsYouItem> | undefined,
   missions?: ReadonlyArray<SupervisorMission> | null | undefined,
 ): boolean {
+  const workNeedsYouCount = (needsYouItems ?? []).filter((item) =>
+    PROJECT_WORK_DECISION_SOURCES.has(item.source),
+  ).length;
   return (
-    (needsYouItems?.length ?? 0) > 0 ||
+    workNeedsYouCount > 0 ||
     (digest?.needsYou?.length ?? 0) > 0 ||
     (digest?.inProgressCount ?? 0) > 0 ||
     (digest?.risksAndBlocked?.length ?? 0) > 0 ||
@@ -221,12 +229,14 @@ export function SupervisorBriefCard({
 
   const effectiveNeedsYou = useMemo(() => {
     if (needsYouItems !== undefined) {
-      return needsYouItems;
+      return needsYouItems.filter((item) =>
+        PROJECT_WORK_DECISION_SOURCES.has(item.source),
+      );
     }
-    const suppressedSet = new Set<string>([...snoozedIds, ...pendingHiddenIds]);
-    return (v3?.needsYouItems ?? []).filter(
-      (item) => item.projectId === projectId && !suppressedSet.has(item.id),
-    );
+    return filterProjectNeedsYouItems(v3?.needsYouItems ?? [], projectId, {
+      snoozedIds,
+      pendingHiddenIds,
+    });
   }, [needsYouItems, pendingHiddenIds, projectId, snoozedIds, v3?.needsYouItems]);
 
   const handleDeliverDigest = async () => {
@@ -286,6 +296,12 @@ export function SupervisorBriefCard({
     (digest?.inProgressCount ?? 0) > 0 ||
     (digest?.risksAndBlocked?.length ?? 0) > 0 ||
     (digest?.completed?.length ?? 0) > 0;
+  const showDigestSection = Boolean(digest && hasDigestContent);
+  const showPendingBar = !showDigestSection && effectiveNeedsYou.length > 0;
+  const showDecisionsSection = decisionsOpen && effectiveNeedsYou.length > 0;
+  if (!activeMission && !showDigestSection && !showPendingBar && !showDecisionsSection) {
+    return null;
+  }
   const missionCoordTokens = activeMission?.totalCoordTokens ?? 0;
   const missionWorkerTokens = activeMission?.totalWorkerTokens ?? 0;
   const missionCachedTokens = activeMission?.totalCachedTokens ?? 0;
@@ -354,11 +370,11 @@ export function SupervisorBriefCard({
           onClick={openDirectorProfile}
           className="mt-0.5 shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
         >
-          <ChatStreamAvatar identity={directorIdentity} status="running" />
+          <ChatStreamAvatar identity={directorIdentity} status="idle" />
         </button>
       ) : (
         <div className="mt-0.5 shrink-0">
-          <ChatStreamAvatar identity={directorIdentity} status="running" />
+          <ChatStreamAvatar identity={directorIdentity} status="idle" />
         </div>
       )}
 
@@ -565,7 +581,7 @@ export function SupervisorBriefCard({
             </section>
           ) : null}
 
-          {!digest && effectiveNeedsYou.length > 0 ? (
+          {showPendingBar ? (
             <div className="gs-v2-digest-row">
               <button
                 type="button"

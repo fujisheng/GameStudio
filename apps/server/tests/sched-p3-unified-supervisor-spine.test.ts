@@ -51,6 +51,7 @@ class FakeBotDriver implements BotDriver {
     prompt: string;
     modelTier?: string;
   }> = [];
+  onTurn?: (req: BotDriverTurnRequest) => Promise<void> | void;
 
   async executeTurn(req: BotDriverTurnRequest): Promise<BotDriverTurnResult> {
     this.turns.push({
@@ -59,6 +60,7 @@ class FakeBotDriver implements BotDriver {
       prompt: req.prompt,
       modelTier: req.modelTier,
     });
+    await this.onTurn?.(req);
     return {
       outputText: "收到，统一主管单脑已接手处理。",
       driverName: this.driverName,
@@ -668,7 +670,14 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
       },
     ];
 
-    // Opt-in via body.unified === true
+    // Opt-in via body.unified === true (lazy mission materialization on real orchestration)
+    let didOrchestrate = false;
+    fakeBot.onTurn = async (req) => {
+      if (!didOrchestrate && req.memberId === director.memberId) {
+        didOrchestrate = true;
+        await req.callTool("org_item_add", { title: "设计背包界面" });
+      }
+    };
     const unifiedRes = await fetch(
       `${httpBase}/api/projects/${unifiedProjectId}/dispatch/messages`,
       {
@@ -695,24 +704,24 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
       };
     };
     expect(unifiedJson.receipt.routeTarget).toBe("coordinator");
-    expect(unifiedJson.receipt.missionId).toBeTruthy();
     expect(unifiedJson.receipt.orgThreadId).toBeTruthy();
-    expect(unifiedJson.thread.missionId).toBe(unifiedJson.receipt.missionId);
+    expect(unifiedJson.receipt.missionId).toBeUndefined();
 
+    // Wait for single-brain director bot turn & lazy mission materialization
+    await waitUntil(
+      () =>
+        fakeBot.turns.some((t) => t.memberId === director.memberId) &&
+        server.ctx.botTurnRunner.getMissionService().listMissions(unifiedProjectId).length === 1,
+      5000,
+      "director bot turn and lazy mission",
+    );
     const mission = server.ctx.botTurnRunner
       .getMissionService()
-      .getMission(unifiedProjectId, unifiedJson.receipt.missionId!)!;
+      .listMissions(unifiedProjectId)[0]!;
     expect(mission.delegationMode).toBe("team_first");
     expect(mission.summaryCadence).toBe("per_ticket");
     expect(mission.tokenEconomyMode).toBe("ultra_lean");
     expect(mission.originMessageId).toBe(unifiedJson.receipt.messageId);
-
-    // Wait for single-brain director bot turn
-    await waitUntil(
-      () => fakeBot.turns.some((t) => t.memberId === director.memberId),
-      5000,
-      "director bot turn",
-    );
 
     // Verify ZERO dual race: no route_turn effects, no coordinatorTurnCalls, no dispatch-mention: duplicates
     const routeTurnEffects = (
@@ -753,7 +762,8 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     expect(homeMsgs.some((m) => m.source_dispatch_message_id === "dmsg-before-cutover")).toBe(true);
     const postedMsg = homeMsgs.find((m) => m.id === unifiedJson.receipt.messageId)!;
     const postedPayload = JSON.parse(postedMsg.payload_json) as Record<string, unknown>;
-    expect(postedPayload.missionId).toBe(mission.id);
+    expect(postedPayload.skipMissionInherit).toBe(true);
+    expect(postedPayload.missionId).toBeUndefined();
     expect(postedPayload.attachments).toHaveLength(1);
     expect(postedPayload.quotes).toHaveLength(1);
 
@@ -849,7 +859,8 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     const settingOptInJson = (await settingOptInRes.json()) as {
       receipt: { missionId?: string; orgThreadId?: string };
     };
-    expect(settingOptInJson.receipt.missionId).toBeTruthy();
+    expect(settingOptInJson.receipt.orgThreadId).toBeTruthy();
+    expect(settingOptInJson.receipt.missionId).toBeUndefined();
 
     // (e) No-director starter-blank project falls back cleanly to legacy SchedulingOrchestrator
     const blankProjectId = await createProject("p3-blank-fallback", "无主管回退项目", "starter-blank");
@@ -994,7 +1005,7 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     await new Promise((r) => setTimeout(r, 120));
     expect(fakeBot.turns).toHaveLength(0);
 
-    // POST normal executable request creates SupervisorMission + preserves attachments/quotes + idempotent retry
+    // POST normal message preserves attachments/quotes + idempotent retry, without eagerly creating a SupervisorMission
     const att = await uploadImage(projectId, "skill-tree.png");
     const postPayload = {
       msgType: "chat",
@@ -1028,12 +1039,13 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
       missionId?: string;
       message: { id: string; payload: Record<string, unknown> };
     };
-    expect(post1Json.missionId).toBeTruthy();
-    expect(post1Json.message.payload.missionId).toBe(post1Json.missionId);
+    expect(post1Json.missionId).toBeUndefined();
+    expect(post1Json.message.payload.missionId).toBeUndefined();
+    expect(post1Json.message.payload.skipMissionInherit).toBe(true);
     expect(post1Json.message.payload.attachments).toHaveLength(1);
     expect(post1Json.message.payload.quotes).toHaveLength(1);
 
-    // Retry with same idempotencyKey must NOT create a duplicate mission
+    // Retry with same idempotencyKey must remain idempotent with 0 missions
     const post2 = await fetch(
       `${httpBase}/api/projects/${projectId}/org/threads/${homeThread.id}/messages`,
       {
@@ -1052,7 +1064,7 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
         .prepare("SELECT COUNT(*) AS cnt FROM supervisor_missions WHERE project_id = ?")
         .get(projectId) as { cnt: number }
     ).cnt;
-    expect(missionCount).toBe(1);
+    expect(missionCount).toBe(0);
 
     await waitUntil(
       () => fakeBot.turns.length >= 1,
@@ -1066,7 +1078,7 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
          LIMIT 1`,
       )
       .get(projectId, post1Json.message.id) as { mission_id: string | null } | undefined;
-    expect(turnRow?.mission_id).toBe(post1Json.missionId);
+    expect(turnRow?.mission_id ?? null).toBeNull();
   });
 
   it("6. mirrors progress_capsule, decision_card, and outcome_card from mcp-handlers & projections into Org threads idempotently", async () => {

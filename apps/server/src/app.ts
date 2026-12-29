@@ -17,6 +17,7 @@ import {
   redactSensitiveText,
   resolveMemberRuntimePolicy,
   type BotReplyPolicy,
+  type ServerToWebEvent,
 } from "@gamestudio/protocol";
 import { AuthService } from "./auth/auth-service.js";
 import { LocalDesktopAuthManager } from "./auth/local-desktop-auth.js";
@@ -876,35 +877,28 @@ export async function buildServer(
       });
     };
 
-    const broadcastOrgMessageCreated = (
+    const broadcastOrgThreadEvent = (
       projectId: string,
-      payload: {
-        threadId: string;
-        messageId: string;
-        msgType: string;
-        ts: number;
-      },
+      threadId: string | null | undefined,
+      ev: ServerToWebEvent,
     ) => {
       const hub = wsHubRef.current;
       if (!hub) return;
-      const ev = {
-        type: "org.message.created" as const,
-        projectId,
-        threadId: payload.threadId,
-        messageId: payload.messageId,
-        msgType: payload.msgType,
-        ts: Math.floor(payload.ts),
-      };
+      const orgTables = getOrgScopedTables(projectId);
+      const normalizedThreadId = typeof threadId === "string" ? threadId.trim() : "";
+      if (!normalizedThreadId) {
+        hub.broadcastToWeb(orgTables.isGlobal ? null : projectId, ev);
+        return;
+      }
       let isPrivate = false;
       let participantIds: string[] = [];
-      const orgTables = getOrgScopedTables(projectId);
       if (db.open) {
         try {
           const threadRow = db
             .prepare(
               `SELECT kind, is_private, participants_json FROM ${orgTables.orgThreads} WHERE id = ? LIMIT 1`,
             )
-            .get(payload.threadId) as
+            .get(normalizedThreadId) as
             | { kind: string; is_private: number; participants_json: string }
             | undefined;
           if (threadRow && (threadRow.is_private === 1 || threadRow.kind === "dm")) {
@@ -935,6 +929,25 @@ export async function buildServer(
         return;
       }
       hub.broadcastToWeb(orgTables.isGlobal ? null : projectId, ev);
+    };
+
+    const broadcastOrgMessageCreated = (
+      projectId: string,
+      payload: {
+        threadId: string;
+        messageId: string;
+        msgType: string;
+        ts: number;
+      },
+    ) => {
+      broadcastOrgThreadEvent(projectId, payload.threadId, {
+        type: "org.message.created",
+        projectId,
+        threadId: payload.threadId,
+        messageId: payload.messageId,
+        msgType: payload.msgType,
+        ts: Math.floor(payload.ts),
+      });
     };
 
     const enableStartupWarmup = shouldEnableStartupWarmup({
@@ -1701,7 +1714,7 @@ export async function buildServer(
             snap.degradedFrom && typeof snap.degradedFrom === "object"
               ? ModelDegradationNoticeSchema.safeParse(snap.degradedFrom)
               : null;
-          wsHub.broadcastToWeb(isGlobalOrgScopeId(turn.projectId) ? null : turn.projectId, {
+          broadcastOrgThreadEvent(turn.projectId, turn.threadId ?? null, {
             type: "bot_turn.updated",
             projectId: turn.projectId,
             memberId: turn.memberId,
@@ -1718,6 +1731,9 @@ export async function buildServer(
             ...(degradedParsed?.success ? { degradedFrom: degradedParsed.data } : {}),
             ts: Date.now(),
           });
+        },
+        onTurnDelta: (ev) => {
+          broadcastOrgThreadEvent(ev.projectId, ev.threadId ?? null, ev);
         },
         onMemberUpdated: (projectId, memberId) => {
           wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {

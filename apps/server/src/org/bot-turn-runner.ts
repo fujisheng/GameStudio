@@ -20,6 +20,7 @@ import {
   type BotTurn,
   type BotTurnActionRecord,
   type BotTurnContextRef,
+  type BotTurnDeltaEvent,
   type BotTurnOutcome,
   type BotTurnTriggerKind,
   type MemberRuntimeTokenPolicy,
@@ -42,6 +43,7 @@ import { EffectLaterError } from "../scheduling/effects-queue.js";
 import {
   BOT_SANDBOX_POLICY,
   type AgentRuntimeDriver,
+  type DriverUpdateEvent,
 } from "../scheduling/runtime-driver.js";
 import type { SchedulingMcpGateway } from "../scheduling/scheduling-mcp-gateway.js";
 import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
@@ -217,6 +219,7 @@ export interface BotDriverTurnRequest {
   warmSessionMaxIdleMs?: number;
   mcpContext?: BotResidentMcpContext;
   onBeforeEvict?: (info: BotResidentHibernationInfo) => void;
+  onUpdate?: (event: DriverUpdateEvent) => void;
   providerId: string | null;
   modelId: string | null;
   modelEffort: string | null;
@@ -301,6 +304,7 @@ export class AcpBotDriver implements BotDriver {
           readScopeTier: req.readScopeTier,
         },
         onBeforeEvict: req.onBeforeEvict,
+        onUpdate: req.onUpdate,
       });
 
       const actualUsage = res.usage;
@@ -359,6 +363,7 @@ export class AcpBotDriver implements BotDriver {
         sandboxPolicy: BOT_SANDBOX_POLICY,
         mcpToken: req.mcpToken,
         mcpHttpUrl: req.mcpHttpUrl ?? undefined,
+        onUpdate: req.onUpdate,
       })) as Awaited<ReturnType<AgentRuntimeDriver["startSession"]>> & {
         usage?: AcpPromptUsage | null;
       };
@@ -605,6 +610,9 @@ export interface BotTurnRunnerOptions {
   enqueueBotTurnEffect: (turnId: string, projectId: string, memberId: string) => void;
   kickEffects: () => void;
   onTurnUpdated?: (turn: BotTurn) => void;
+  onTurnDelta?: (event: BotTurnDeltaEvent) => void;
+  streamFlushIntervalMs?: number;
+  toolStatusDelayMs?: number;
   onMemberUpdated?: (projectId: string, memberId: string) => void;
   residentSessionService?: MemberResidentSessionService;
   missionService?: SupervisorMissionService;
@@ -797,12 +805,14 @@ export class BotTurnRunner {
       });
       return;
     }
-    if (outcome === "acted" || outcome === "no_reply") {
-      this.missionService.updateMissionStatus(projectId, missionId, "completed", {
-        now: endedAt,
-      });
-    } else if (outcome === "held" || outcome === "failed" || outcome === "empty_turn") {
-      this.missionService.updateMissionStatus(projectId, missionId, "blocked", {
+    if (
+      outcome === "acted" ||
+      outcome === "no_reply" ||
+      outcome === "held" ||
+      outcome === "failed" ||
+      outcome === "empty_turn"
+    ) {
+      this.missionService.updateMissionStatus(projectId, missionId, "canceled", {
         now: endedAt,
       });
     }
@@ -1597,6 +1607,157 @@ export class BotTurnRunner {
     let turnReplyPolicy: BotReplyPolicy | undefined;
     let turnReplyScenario: string | undefined;
     let turnMissionId: string | null = initial.mission_id ?? null;
+    const streamFlushIntervalMs = Math.max(0, this.options.streamFlushIntervalMs ?? 60);
+    const toolStatusDelayMs = Math.max(0, this.options.toolStatusDelayMs ?? 1500);
+    let deltaSeq = 0;
+    let rawDeltaBuffer = "";
+    let streamedPrefixResolved = false;
+    let emittedAnyDeltaText = false;
+    let toolStatusEmitted = false;
+    let deltaDisposed = false;
+    let deltaFlushTimer: ReturnType<typeof setTimeout> | null = null;
+    let toolStatusTimer: ReturnType<typeof setTimeout> | null = null;
+    const emitTurnDelta = (
+      partial: Pick<BotTurnDeltaEvent, "kind" | "textDelta" | "activityPhase" | "toolLabel">,
+    ): void => {
+      if (deltaDisposed || !this.options.onTurnDelta) return;
+      this.options.onTurnDelta({
+        type: "bot_turn.delta",
+        projectId: initial.project_id,
+        memberId: initial.member_id,
+        turnId,
+        threadId: initial.thread_id ?? null,
+        seq: deltaSeq++,
+        ts: Date.now(),
+        ...partial,
+      });
+    };
+    const clearToolStatusTimer = (): void => {
+      if (toolStatusTimer) {
+        clearTimeout(toolStatusTimer);
+        toolStatusTimer = null;
+      }
+    };
+    const emitTextChunks = (rawText: string): void => {
+      if (!rawText) return;
+      const safe = redactSensitiveText(rawText);
+      if (!safe) return;
+      for (let i = 0; i < safe.length; i += 4096) {
+        const piece = safe.slice(i, i + 4096);
+        if (!piece) continue;
+        emittedAnyDeltaText = true;
+        emitTurnDelta({ kind: "text", textDelta: piece });
+      }
+    };
+    const flushDeltaBuffer = (forceRelease = false): void => {
+      if (deltaFlushTimer) {
+        clearTimeout(deltaFlushTimer);
+        deltaFlushTimer = null;
+      }
+      if (!rawDeltaBuffer) return;
+      if (streamedPrefixResolved) {
+        const out = rawDeltaBuffer;
+        rawDeltaBuffer = "";
+        emitTextChunks(out);
+        return;
+      }
+      if (forceRelease) {
+        streamedPrefixResolved = true;
+        const out = rawDeltaBuffer;
+        rawDeltaBuffer = "";
+        if (!isNoReplyResponse(out)) {
+          emitTextChunks(out);
+        }
+        return;
+      }
+      const trimmed = rawDeltaBuffer.trimStart();
+      if (!trimmed) {
+        if (rawDeltaBuffer.length <= 12) return;
+        streamedPrefixResolved = true;
+        const out = rawDeltaBuffer;
+        rawDeltaBuffer = "";
+        emitTextChunks(out);
+        return;
+      }
+      const upper = trimmed.toUpperCase();
+      if (
+        trimmed.length <= 12 &&
+        ("NO_REPLY".startsWith(upper) || upper.startsWith("NO_REPLY"))
+      ) {
+        return;
+      }
+      streamedPrefixResolved = true;
+      const out = rawDeltaBuffer;
+      rawDeltaBuffer = "";
+      if (!isNoReplyResponse(out)) {
+        emitTextChunks(out);
+      }
+    };
+    const resetDeltaStream = (): void => {
+      if (deltaFlushTimer) {
+        clearTimeout(deltaFlushTimer);
+        deltaFlushTimer = null;
+      }
+      clearToolStatusTimer();
+      rawDeltaBuffer = "";
+      streamedPrefixResolved = false;
+      toolStatusEmitted = false;
+      if (emittedAnyDeltaText) {
+        emittedAnyDeltaText = false;
+        emitTurnDelta({ kind: "reset" });
+      }
+    };
+    const disposeDeltaStream = (): void => {
+      deltaDisposed = true;
+      if (deltaFlushTimer) {
+        clearTimeout(deltaFlushTimer);
+        deltaFlushTimer = null;
+      }
+      clearToolStatusTimer();
+    };
+    const handleDriverUpdate = (ev: DriverUpdateEvent): void => {
+      if (deltaDisposed || !ev) return;
+      if (ev.type === "agent_message_chunk" && typeof ev.text === "string" && ev.text.length > 0) {
+        clearToolStatusTimer();
+        rawDeltaBuffer += ev.text;
+        if (!deltaFlushTimer) {
+          deltaFlushTimer = setTimeout(() => {
+            deltaFlushTimer = null;
+            flushDeltaBuffer(false);
+          }, streamFlushIntervalMs);
+        }
+        return;
+      }
+      if (ev.type === "tool_call") {
+        if (!toolStatusEmitted && !toolStatusTimer) {
+          toolStatusTimer = setTimeout(() => {
+            toolStatusTimer = null;
+            if (deltaDisposed || toolStatusEmitted) return;
+            toolStatusEmitted = true;
+            emitTurnDelta({
+              kind: "status",
+              activityPhase: "tool",
+              toolLabel: "正在查阅…",
+            });
+          }, toolStatusDelayMs);
+        }
+        return;
+      }
+      if (ev.type === "tool_call_update") {
+        const rawStatus =
+          ev.raw && typeof ev.raw === "object"
+            ? (ev.raw as Record<string, unknown>).status
+            : undefined;
+        if (
+          rawStatus === "completed" ||
+          rawStatus === "failed" ||
+          rawStatus === "error" ||
+          rawStatus === "cancelled"
+        ) {
+          clearToolStatusTimer();
+        }
+      }
+    };
 
     try {
       // Dynamic group termination guard before executing or consuming any tokens
@@ -1805,6 +1966,10 @@ export class BotTurnRunner {
         this.db
           .prepare(`UPDATE ${t.botTurns} SET mission_id = ?, updated_at = ? WHERE id = ?`)
           .run(created.id, Date.now(), turnId);
+        const updatedTurnRow = this.getTurnRow(turnId);
+        if (updatedTurnRow) {
+          this.options.onTurnUpdated?.(mapBotTurnRow(updatedTurnRow));
+        }
         return created.id;
       };
       const onMissionWorkBound = (missionId: string): void => {
@@ -2062,6 +2227,7 @@ export class BotTurnRunner {
             // Non-fatal: session may belong to a deleted project/member
           }
         },
+        onUpdate: handleDriverUpdate,
         providerId: effectiveProviderId,
         modelId: effectiveModelId,
         modelEffort: effectiveModelEffort,
@@ -2133,6 +2299,7 @@ export class BotTurnRunner {
           .filter(Boolean)
           .join("\n");
         try {
+          resetDeltaStream();
           const repromptRes = await this.botDriver.executeTurn({
             turnId,
             projectId: initial.project_id,
@@ -2156,6 +2323,7 @@ export class BotTurnRunner {
               triggerIsPrivateDm,
               hopCount: initial.hop_count,
             },
+            onUpdate: handleDriverUpdate,
             providerId: result.providerId ?? effectiveProviderId,
             modelId: result.modelId ?? effectiveModelId,
             modelEffort: effectiveModelEffort,
@@ -2377,7 +2545,9 @@ export class BotTurnRunner {
             | undefined;
           if (authoredMsg?.id) {
             summaryMessageId = authoredMsg.id;
+            flushDeltaBuffer(true);
           } else if (outputText && !isNoReply) {
+            flushDeltaBuffer(true);
             try {
               const posted = this.orgMessageBus.postMessage(
                 initial.project_id,
@@ -2409,6 +2579,11 @@ export class BotTurnRunner {
         });
       } else {
         // Plain-text auto-post fix (outside closureMeta): never silently discard visible Bot replies
+        if (isNoReply) {
+          resetDeltaStream();
+        } else {
+          flushDeltaBuffer(true);
+        }
         if (
           initial.thread_id &&
           outputText.length > 0 &&
@@ -2452,6 +2627,7 @@ export class BotTurnRunner {
       this.options.onTurnUpdated?.(doneTurn);
       return doneTurn;
     } catch (err) {
+      resetDeltaStream();
       const endedAt = Date.now();
       const rawMessage = err instanceof Error ? err.message : String(err);
       const redactedMessage = redactSensitiveText(rawMessage).slice(0, 1000);
@@ -2516,6 +2692,7 @@ export class BotTurnRunner {
       this.options.onTurnUpdated?.(failedTurn);
       return failedTurn;
     } finally {
+      disposeDeltaStream();
       this.activeRecorders.delete(turnId);
       if (mcpToken) {
         this.mcpGateway.revokeToken(mcpToken);

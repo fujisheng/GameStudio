@@ -75,6 +75,7 @@ const DROPPABLE_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set([
   "worker.stream",
   "transcript.delta",
   "discussion.delta",
+  "bot_turn.delta",
 ]);
 
 /**

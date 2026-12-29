@@ -6393,6 +6393,13 @@ export const api = {
     });
   },
 
+  markOrgThreadRead(projectId: string, threadId: string) {
+    return requestJson<{ ok: true; updatedCount: number }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/read`,
+      { method: "POST", body: "{}" },
+    );
+  },
+
   getDirectorDailyDigest(projectId: string, windowHours?: number) {
     const qs = windowHours ? `?windowHours=${encodeURIComponent(String(windowHours))}` : "";
     return requestJson<{ digest: DirectorDailyDigest }>(

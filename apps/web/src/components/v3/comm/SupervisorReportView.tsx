@@ -108,6 +108,23 @@ export function SupervisorReportView({
     );
   }, [effectiveDirector, scopedData.threads]);
 
+  const isSupervisorRunning = useMemo(() => {
+    const tid = directorHomeThread?.id;
+    if (!tid) return false;
+    const live = studio?.activeBotTurnsByThreadId?.[tid];
+    if (live) return live.status === "queued" || live.status === "running";
+    const latest = studio?.latestTurnOutcomeByThreadId?.[tid];
+    if (latest?.status) return latest.status === "queued" || latest.status === "running";
+    return (
+      directorHomeThread.activeTurnStatus === "running" ||
+      directorHomeThread.activeTurnStatus === "queued"
+    );
+  }, [
+    directorHomeThread,
+    studio?.activeBotTurnsByThreadId,
+    studio?.latestTurnOutcomeByThreadId,
+  ]);
+
   const useUnifiedSpine = Boolean(
     !chatSlot &&
       resolvedScope.kind === "project" &&
@@ -265,22 +282,72 @@ export function SupervisorReportView({
                 onClick={openDirectorProfile}
                 className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] lg:h-[28px] lg:w-[28px]"
               >
-                <MemberAvatar
-                  kind={effectiveDirector.kind}
-                  avatar={effectiveDirector.avatar}
-                  displayName={directorName}
-                  size="sm"
-                  status="running"
-                />
+                <span className="relative inline-flex shrink-0 items-center justify-center">
+                  <MemberAvatar
+                    kind={effectiveDirector.kind}
+                    avatar={effectiveDirector.avatar}
+                    displayName={directorName}
+                    size="sm"
+                    status={isSupervisorRunning ? "running" : undefined}
+                  />
+                  {isSupervisorRunning ? (
+                    <span
+                      data-testid="supervisor-header-running-ring"
+                      aria-hidden="true"
+                      className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full"
+                    >
+                      <svg
+                        viewBox="0 0 32 32"
+                        className="gs-comm-avatar-running-arc h-full w-full"
+                      >
+                        <circle
+                          cx="16"
+                          cy="16"
+                          r="14.5"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeDasharray="24 68"
+                        />
+                      </svg>
+                    </span>
+                  ) : null}
+                </span>
               </button>
             ) : (
-              <MemberAvatar
-                kind="bot"
-                avatarId="b01"
-                displayName={directorName}
-                size="sm"
-                status="running"
-              />
+              <span className="relative inline-flex shrink-0 items-center justify-center">
+                <MemberAvatar
+                  kind="bot"
+                  avatarId="b01"
+                  displayName={directorName}
+                  size="sm"
+                  status={isSupervisorRunning ? "running" : undefined}
+                />
+                {isSupervisorRunning ? (
+                  <span
+                    data-testid="supervisor-header-running-ring"
+                    aria-hidden="true"
+                    className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full"
+                  >
+                    <svg
+                      viewBox="0 0 32 32"
+                      className="gs-comm-avatar-running-arc h-full w-full"
+                    >
+                      <circle
+                        cx="16"
+                        cy="16"
+                        r="14.5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeDasharray="24 68"
+                      />
+                    </svg>
+                  </span>
+                ) : null}
+              </span>
             )
           }
           actions={

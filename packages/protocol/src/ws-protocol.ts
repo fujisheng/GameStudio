@@ -322,6 +322,27 @@ export const RunnerToServerMessageSchema = z.discriminatedUnion("type", [
 export type RunnerToServerMessage = z.infer<typeof RunnerToServerMessageSchema>;
 
 /** Server -> Web/Mobile PWA 实时广播事件契约 */
+export const BotTurnDeltaKindSchema = z.enum(["text", "status", "reset"]);
+export type BotTurnDeltaKind = z.infer<typeof BotTurnDeltaKindSchema>;
+
+export const BotTurnActivityPhaseSchema = z.enum(["typing", "tool"]);
+export type BotTurnActivityPhase = z.infer<typeof BotTurnActivityPhaseSchema>;
+
+export const BotTurnDeltaEventSchema = z.object({
+  type: z.literal("bot_turn.delta"),
+  projectId: z.string().min(1),
+  memberId: z.string().min(1),
+  turnId: z.string().min(1),
+  threadId: z.string().nullable().optional(),
+  seq: z.number().int().nonnegative(),
+  kind: BotTurnDeltaKindSchema,
+  textDelta: z.string().max(4096).optional(),
+  activityPhase: BotTurnActivityPhaseSchema.optional(),
+  toolLabel: z.string().max(80).optional(),
+  ts: z.number().int(),
+});
+export type BotTurnDeltaEvent = z.infer<typeof BotTurnDeltaEventSchema>;
+
 export const ServerToWebEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("task.updated"),
@@ -524,6 +545,7 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     degradedFrom: ModelDegradationNoticeSchema.nullable().optional(),
     ts: z.number().int(),
   }),
+  BotTurnDeltaEventSchema,
   z.object({
     type: z.literal("org.automation.updated"),
     projectId: z.string().min(1),

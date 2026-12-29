@@ -72,7 +72,9 @@ import { StudioWsClient, type WsConnectionStatus } from "../ws";
 import {
   checkUserPermission,
   summarizeStreamEntrySnippet,
+  type ActiveBotTurnSnapshot,
   type AuthStatus,
+  type BotTurnStreamEvent,
   type LatestBotTurnOutcome,
   type LiveWorkerActivitySnapshot,
   type ProjectDagState,
@@ -271,6 +273,11 @@ export function useConnectionSlice({
   >({});
   const [latestTurnOutcomeByThreadId, setLatestTurnOutcomeByThreadId] =
     useState<Record<string, LatestBotTurnOutcome>>({});
+  const [activeBotTurnsByThreadId, setActiveBotTurnsByThreadId] =
+    useState<Record<string, ActiveBotTurnSnapshot>>({});
+  const botTurnStreamListenersRef = useRef<
+    Map<string, Set<(ev: BotTurnStreamEvent) => void>>
+  >(new Map());
   const workerActivityTrailingTimersRef = useRef<
     Record<string, ReturnType<typeof setTimeout>>
   >({});
@@ -1192,6 +1199,52 @@ export function useConnectionSlice({
               ...prev,
               [threadId]: record,
             }));
+            if (ev.status === "queued" || ev.status === "running") {
+              const snapshot: ActiveBotTurnSnapshot = {
+                projectId: ev.projectId,
+                memberId: ev.memberId,
+                turnId: ev.turnId,
+                threadId,
+                status: ev.status,
+                triggerMessageId: ev.triggerMessageId ?? null,
+                startedAt: ev.ts,
+              };
+              setActiveBotTurnsByThreadId((prev) => {
+                const existing = prev[threadId];
+                if (
+                  existing &&
+                  existing.turnId === snapshot.turnId &&
+                  existing.status === snapshot.status
+                ) {
+                  return prev;
+                }
+                return { ...prev, [threadId]: snapshot };
+              });
+            } else {
+              setActiveBotTurnsByThreadId((prev) => {
+                const existing = prev[threadId];
+                if (!existing) return prev;
+                if (existing.turnId !== ev.turnId && ev.ts < existing.startedAt) {
+                  return prev;
+                }
+                const next = { ...prev };
+                delete next[threadId];
+                return next;
+              });
+            }
+          }
+          break;
+        }
+        case "bot_turn.delta": {
+          const threadId = typeof ev.threadId === "string" ? ev.threadId.trim() : "";
+          if (!threadId) break;
+          const listeners = botTurnStreamListenersRef.current.get(threadId);
+          if (listeners && listeners.size > 0) {
+            for (const fn of listeners) {
+              try {
+                fn(ev);
+              } catch {}
+            }
           }
           break;
         }
@@ -1643,6 +1696,29 @@ export function useConnectionSlice({
     return () => clearInterval(timer);
   }, [authStatus, wsStatus, refreshRuntimeAndDispatch]);
 
+  const subscribeBotTurnStream = useCallback(
+    (threadId: string, listener: (ev: BotTurnStreamEvent) => void) => {
+      const normalized = threadId.trim();
+      if (!normalized) return () => {};
+      const map = botTurnStreamListenersRef.current;
+      let set = map.get(normalized);
+      if (!set) {
+        set = new Set();
+        map.set(normalized, set);
+      }
+      set.add(listener);
+      return () => {
+        const current = map.get(normalized);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          map.delete(normalized);
+        }
+      };
+    },
+    [],
+  );
+
   const subscribeWorkerStream = useCallback(
     (
       ticketId: string,
@@ -1690,6 +1766,8 @@ export function useConnectionSlice({
     executionTelemetryByTicketRef.current = {};
     setExecutionTelemetryByTicketId({});
     setLatestTurnOutcomeByThreadId({});
+    setActiveBotTurnsByThreadId({});
+    botTurnStreamListenersRef.current.clear();
     prevLanPendingCountRef.current = null;
   }, [clearScheduledRefreshes]);
 
@@ -1727,6 +1805,8 @@ export function useConnectionSlice({
       liveWorkerActivityByTicketId,
       executionTelemetryByTicketId,
       latestTurnOutcomeByThreadId,
+      activeBotTurnsByThreadId,
+      subscribeBotTurnStream,
       subscribeWorkerStream,
     }),
     [
@@ -1761,6 +1841,8 @@ export function useConnectionSlice({
       liveWorkerActivityByTicketId,
       executionTelemetryByTicketId,
       latestTurnOutcomeByThreadId,
+      activeBotTurnsByThreadId,
+      subscribeBotTurnStream,
       subscribeWorkerStream,
     ],
   );

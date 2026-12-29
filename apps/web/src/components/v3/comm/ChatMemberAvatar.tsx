@@ -50,9 +50,27 @@ export function ChatMemberAvatar({
       {hasRunningActivity ? (
         <span
           data-testid={runningRingTestId}
+          data-avatar-running-spin="true"
           aria-label="运行中"
-          className="pointer-events-none absolute -inset-[2px] rounded-full ring-[1.5px] ring-[var(--success,var(--gs-success))]"
-        />
+          className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full ring-[1.5px] ring-[color-mix(in_oklab,var(--brand,var(--gs-accent))_28%,transparent)]"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 44 44"
+            className="gs-comm-avatar-running-arc h-full w-full"
+          >
+            <circle
+              cx="22"
+              cy="22"
+              r="20.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeDasharray="34 95"
+            />
+          </svg>
+        </span>
       ) : null}
       {isBot ? (
         <span

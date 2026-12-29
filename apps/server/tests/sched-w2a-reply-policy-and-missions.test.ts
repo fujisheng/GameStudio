@@ -457,7 +457,7 @@ describe("Wave 2A: 5-scenario reply policy, lazy mission, auto closure & extende
     expect(items).toHaveLength(1);
     expect(items[0]!.missionId).toBe(missionsAfterLazy[0]!.id);
 
-    // 2. Actionable request creates open mission; direct text reply with NO bound children auto-closes to completed
+    // 2. Plain Q&A with NO orchestration creates 0 missions and posts direct text reply
     fakeBot.handler = async () => ({
       outputText: "当前项目采用 Fastify + React 分层架构。",
       driverName: fakeBot.driverName,
@@ -473,15 +473,19 @@ describe("Wave 2A: 5-scenario reply policy, lazy mission, auto closure & extende
       payload: { msgType: "question", bodyMd: "请问当前项目架构是什么" },
     });
     expect(qPost.statusCode).toBe(201);
-    const qMissionId = qPost.json().missionId as string;
-    expect(qMissionId).toBeTruthy();
+    expect(qPost.json().missionId).toBeUndefined();
 
     await waitUntil(() => {
-      const m = server.ctx.botTurnRunner.getMissionService().getMission(projectId, qMissionId);
-      return m?.status === "completed";
-    }, 5000, "auto-close unbound open mission");
+      const turn = server.ctx.botTurnRunner
+        .listMemberTurns(projectId, director.memberId)
+        .find((x) => x.triggerMessageId === qPost.json().message.id);
+      return turn?.status === "completed";
+    }, 5000, "plain Q&A turn completed with zero missions");
+    expect(
+      server.ctx.botTurnRunner.getMissionService().listMissions(projectId),
+    ).toHaveLength(1); // Only the mission lazily materialized in step 1
 
-    // 3. Actionable request whose Bot turn fails with embedded secret -> mission blocked, secret redacted, extended WS event
+    // 3. Request whose Bot turn fails with embedded secret -> 0 new missions, secret redacted, extended WS event
     fakeBot.handler = async () => {
       throw new Error("Upstream failed with api_key=sk-live-secret1234567890abcd");
     };
@@ -492,13 +496,17 @@ describe("Wave 2A: 5-scenario reply policy, lazy mission, auto closure & extende
       payload: { msgType: "chat", bodyMd: "帮我检查构建报错原因" },
     });
     expect(failPost.statusCode).toBe(201);
-    const failMissionId = failPost.json().missionId as string;
-    expect(failMissionId).toBeTruthy();
+    expect(failPost.json().missionId).toBeUndefined();
 
     await waitUntil(() => {
-      const m = server.ctx.botTurnRunner.getMissionService().getMission(projectId, failMissionId);
-      return m?.status === "blocked";
-    }, 5000, "failed turn marks open mission blocked");
+      const turn = server.ctx.botTurnRunner
+        .listMemberTurns(projectId, director.memberId)
+        .find((x) => x.triggerMessageId === failPost.json().message.id);
+      return turn?.status === "failed";
+    }, 5000, "failed turn completed with zero new missions");
+    expect(
+      server.ctx.botTurnRunner.getMissionService().listMissions(projectId),
+    ).toHaveLength(1);
 
     const failTurn = server.ctx.botTurnRunner
       .listMemberTurns(projectId, director.memberId)
@@ -512,7 +520,7 @@ describe("Wave 2A: 5-scenario reply policy, lazy mission, auto closure & extende
     expect(failWsEv).toBeTruthy();
     expect(failWsEv!.threadId).toBe(homeThread.id);
     expect(failWsEv!.triggerMessageId).toBe(failPost.json().message.id);
-    expect(failWsEv!.missionId).toBe(failMissionId);
+    expect(failWsEv!.missionId ?? null).toBeNull();
     expect(failWsEv!.outcome).toBe("failed");
     expect(failWsEv!.replyPolicy).toBe("mandatory_reply");
     expect(String(failWsEv!.errorSummary ?? "")).toContain("[REDACTED_API_KEY]");

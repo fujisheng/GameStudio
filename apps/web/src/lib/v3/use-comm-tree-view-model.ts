@@ -21,6 +21,7 @@ import {
 } from "../api-v3/member-agents";
 import { useOptionalRightDockActions } from "../right-dock";
 import { useOptionalStudio } from "../store";
+import { filterProjectNeedsYouItems } from "./needs-you";
 import {
   DEFAULT_USER_DISPLAY_NAME_FALLBACK,
   DEFAULT_USER_ROLE_TITLE,
@@ -610,6 +611,8 @@ export function useCommTreeViewModel(
             supervisorDispatchState: scopedData.dispatchState?.thread ?? null,
             liveActivityByJobId: liveActivityMap,
             telemetryByJobId: telemetryMap,
+            activeBotTurnsByThreadId: studio?.activeBotTurnsByThreadId,
+            latestTurnOutcomeByThreadId: studio?.latestTurnOutcomeByThreadId,
             query,
             filter: mode === "mobile" ? "all" : filter,
             activeOnly: mode === "mobile" ? false : activeOnly,
@@ -638,6 +641,8 @@ export function useCommTreeViewModel(
       query,
       scopedData.dispatchState?.thread,
       sortMode,
+      studio?.activeBotTurnsByThreadId,
+      studio?.latestTurnOutcomeByThreadId,
       threads,
     ],
   );
@@ -653,7 +658,7 @@ export function useCommTreeViewModel(
 
   const projectNeedsYouCount = useMemo(() => {
     if (!projectId) return 0;
-    return (v3?.needsYouItems ?? []).filter((item) => item.projectId === projectId).length;
+    return filterProjectNeedsYouItems(v3?.needsYouItems ?? [], projectId).length;
   }, [projectId, v3?.needsYouItems]);
 
   const ensureGlobalChatTab = useCallback(() => {
@@ -1342,6 +1347,8 @@ export function useCommTreeViewModel(
           supervisorDispatchState: slice?.dispatchState?.thread ?? null,
           liveActivityByJobId: liveActivityMap,
           telemetryByJobId: telemetryMap,
+          activeBotTurnsByThreadId: studio?.activeBotTurnsByThreadId,
+          latestTurnOutcomeByThreadId: studio?.latestTurnOutcomeByThreadId,
           query: "",
           filter: "all",
           activeOnly: false,
@@ -1624,7 +1631,9 @@ export function useCommTreeViewModel(
     projects,
     qTrimmed,
     scopedData,
+    studio?.activeBotTurnsByThreadId,
     studio?.dagByProject,
+    studio?.latestTurnOutcomeByThreadId,
     updateCommMemberPref,
     v3?.projectAttentionById,
   ]);

@@ -300,7 +300,25 @@ describe("Phase 4-1: Full-chain E2E multi-member collaboration stress suite (7 s
     expect(g2Json.messages).toHaveLength(g1Json.messages.length);
     expect(fakeBot.turns.length).toBe(turnsBefore);
 
-    // Send requirement via unified director home thread -> creates SupervisorMission with default modes
+    // Send requirement via unified director home thread -> lazily creates SupervisorMission with default modes
+    fakeBot.setHandler(async (req) => {
+      await req.callTool("org_item_add", { title: "联机大厅架构方案" });
+      return {
+        outputText: "已拆解并创建架构方案任务。",
+        driverName: fakeBot.driverName,
+        providerId: "fake",
+        modelId: "fake-standard",
+        inputTokens: 100,
+        cachedInputTokens: 40,
+        outputTokens: 30,
+        totalTokens: 130,
+        estimatedCostUsd: 0.005,
+        usageSource: "provider_actual",
+        driverSessionId: req.savedDriverSessionId ?? `drv-${req.memberId}`,
+        warmSessionReused: Boolean(req.savedDriverSessionId),
+        modelTier: req.mcpContext?.modelTier,
+      };
+    });
     const pRes = await fetch(
       `${httpBase}/api/projects/${projectId}/org/threads/${homeThread.id}/messages`,
       {
@@ -314,13 +332,18 @@ describe("Phase 4-1: Full-chain E2E multi-member collaboration stress suite (7 s
     );
     expect(pRes.status).toBe(201);
     const pJson = (await pRes.json()) as { missionId?: string };
-    expect(pJson.missionId).toBeTruthy();
+    expect(pJson.missionId).toBeUndefined();
 
-    const mission = server.ctx.botTurnRunner.getMissionService().getMissionById(pJson.missionId!);
+    await waitUntil(
+      () => server.ctx.botTurnRunner.getMissionService().listMissions(projectId).length === 1,
+      5000,
+      "lazy mission from org_item_add",
+    );
+    const mission = server.ctx.botTurnRunner.getMissionService().listMissions(projectId)[0]!;
     expect(mission).toBeTruthy();
-    expect(mission?.delegationMode).toBe("smart");
-    expect(mission?.summaryCadence).toBe("batch_closure");
-    expect(mission?.tokenEconomyMode).toBe("balanced");
+    expect(mission.delegationMode).toBe("smart");
+    expect(mission.summaryCadence).toBe("batch_closure");
+    expect(mission.tokenEconomyMode).toBe("balanced");
   });
 
   it("2. dynamic group hits turn/message caps, requires director closure, archives with <=300 char post-back, and blocks post-conclusion turns at 0 tokens", async () => {
