@@ -461,7 +461,7 @@ function BotTreeNodeWithMenu({
   );
 }
 
-function MyAgentsRow({
+function MySessionsGroup({
   item,
   focusedWorkerJobId,
 }: {
@@ -470,138 +470,59 @@ function MyAgentsRow({
 }) {
   const {
     node,
-    isExpanded,
-    canExpand,
-    timeText,
     workerSlice,
-    onToggleExpand,
     onSelectWorker,
     onExpandMoreWorkers,
     onOpenSpawnModal,
   } = item;
+  const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
+  const totalCount = node.workers.length;
 
   return (
-    <div className="space-y-0.5">
+    <div className="flex flex-col gap-0.5">
       <div
-        data-testid="comm-my-agents-row"
-        data-member-id={node.memberId}
+        data-testid="comm-my-sessions-header"
         data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (canExpand) onToggleExpand();
-          else onOpenSpawnModal();
-        }}
-        onKeyDown={(ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            if (canExpand) onToggleExpand();
-            else onOpenSpawnModal();
-          }
-        }}
-        className="gs-comm-member-row group relative flex h-[56px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        className="flex h-[28px] w-full items-center justify-between gap-1.5 px-2"
       >
-        <ChatMemberAvatar
-          kind="human"
-          avatar={node.avatar}
-          avatarId={node.avatarId ?? undefined}
-          displayName={node.displayName}
-          isBot={false}
-          size="lg"
-          hasRunningActivity={node.hasRunningActivity}
-          runningRingTestId="my-agents-running-ring"
-        />
-
-        <div className="min-w-0 flex-1">
-          <div className="relative flex min-w-0 items-center justify-between gap-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span
-                data-testid="comm-my-agents-name"
-                className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground)]"
-              >
-                {node.displayName}
-              </span>
-              {node.roleTitle ? (
-                <span
-                  data-testid="comm-my-agents-role"
-                  className="shrink-0 truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
-                >
-                  {node.roleTitle}
-                </span>
-              ) : null}
-            </div>
-
-            <div className="relative flex h-[22px] shrink-0 items-center justify-end gap-0.5">
-              {timeText ? (
-                <span className="gs-comm-row-time font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
-                  {timeText}
-                </span>
-              ) : null}
-              <div className="flex items-center gap-0.5">
-                {canExpand ? (
-                  <button
-                    type="button"
-                    data-testid="comm-my-agents-expand"
-                    aria-expanded={isExpanded}
-                    aria-label={isExpanded ? "收起我的 AI Agents" : "展开我的 AI Agents"}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      onToggleExpand();
-                    }}
-                    className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                  >
-                    <StudioIcon
-                      name={isExpanded ? "chevron-down" : "chevron-right"}
-                      size="xs"
-                      aria-hidden
-                    />
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  data-testid="comm-my-agents-spawn-btn"
-                  aria-label="启动个人 AI Agent"
-                  title="启动个人 AI Agent"
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onOpenSpawnModal();
-                  }}
-                  className="gs-comm-my-agents-spawn-btn"
-                >
-                  <StudioIcon name="plus" size="xs" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-0.5 flex min-w-0 items-center justify-between gap-2">
-            <span className="min-w-0 flex-1 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-              {node.latestSummary}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-[12px] font-medium leading-[16px] text-[var(--muted-foreground)]">
+            我的会话
+          </span>
+          {totalCount > 0 ? (
+            <span
+              data-testid="comm-my-sessions-count"
+              className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]"
+            >
+              {totalCount}
             </span>
-          </div>
+          ) : null}
+          {totalCount > 0 && bucketLabel ? (
+            <span
+              data-testid="comm-my-sessions-status"
+              className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
+            >
+              · {bucketLabel.text}
+            </span>
+          ) : null}
         </div>
+        <button
+          type="button"
+          data-testid="comm-my-sessions-spawn-btn"
+          aria-label="在当前工作区发起新会话"
+          title="在当前工作区发起新会话"
+          onClick={onOpenSpawnModal}
+          className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        >
+          <StudioIcon name="plus" size="xs" strokeWidth={1.8} />
+        </button>
       </div>
 
-      {isExpanded && workerSlice.visible.length > 0 ? (
+      {workerSlice.visible.length > 0 ? (
         <div
-          data-testid="comm-my-agents-children"
-          className="ml-[18px] space-y-0.5 pl-1 pt-0.5 pb-1"
+          data-testid="comm-my-sessions-list"
+          className="flex flex-col gap-0.5"
         >
-          <div
-            data-testid="comm-my-agents-label"
-            data-child-group="agents"
-            className="gs-comm-sublist-label"
-          >
-            <span>AI Agents</span>
-            <span className="font-mono tabular-nums">
-              {(() => {
-                const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
-                return bucketLabel
-                  ? `${bucketLabel.text} · ${node.workers.length}`
-                  : `${node.workers.length}`;
-              })()}
-            </span>
-          </div>
           {workerSlice.visible.map((entry) => {
             const worker = entry.worker;
             const isWorkerActive = focusedWorkerJobId === worker.id;
@@ -667,7 +588,7 @@ function MyAgentsRow({
           {workerSlice.hasMore ? (
             <button
               type="button"
-              data-testid="comm-my-agents-more"
+              data-testid="comm-my-sessions-more"
               data-hidden-count={workerSlice.hiddenCount}
               onClick={onExpandMoreWorkers}
               className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
@@ -852,6 +773,24 @@ export function ChatCol2Panel({
           </button>
         }
       >
+        {vm.myAgentsItem ? (
+          <section
+            data-testid="col2-chat-group-my-sessions"
+            className={`flex flex-col gap-0.5 ${
+              vm.sidebarModel.showGroupsSection ||
+              vm.sidebarModel.showBotsSection ||
+              vm.sidebarModel.showHumansSection
+                ? "mb-1 pb-1.5 gs-hairline-b"
+                : ""
+            }`}
+          >
+            <MySessionsGroup
+              item={vm.myAgentsItem}
+              focusedWorkerJobId={vm.focusedWorkerJobId}
+            />
+          </section>
+        ) : null}
+
         {vm.sidebarModel.showGroupsSection ? (
           <section
             data-testid="col2-chat-group-channels"
@@ -975,18 +914,6 @@ export function ChatCol2Panel({
           </section>
         ) : null}
 
-        {vm.myAgentsItem ? (
-          <section
-            data-testid="col2-chat-group-my-agents"
-            className="mt-1 flex flex-col gap-0.5 gs-hairline-t pt-1.5"
-          >
-            <MyAgentsRow
-              item={vm.myAgentsItem}
-              focusedWorkerJobId={vm.focusedWorkerJobId}
-            />
-          </section>
-        ) : null}
-
         {vm.noSearchMatches ? (
           <div
             data-testid="col2-chat-search-empty"
@@ -1028,6 +955,7 @@ export function ChatCol2Panel({
             open={Boolean(vm.spawnAgentTarget)}
             projectId={vm.spawnAgentTarget.projectId}
             projectName={vm.spawnAgentTarget.projectName}
+            availableProjects={vm.spawnAgentTarget.availableProjects}
             memberId={vm.spawnAgentTarget.memberId}
             memberDisplayName={vm.spawnAgentTarget.memberDisplayName}
             memberRoleTitle={vm.spawnAgentTarget.memberRoleTitle}

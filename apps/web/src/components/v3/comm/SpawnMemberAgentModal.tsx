@@ -70,30 +70,33 @@ export interface SpawnMemberAgentModalProps {
   open: boolean;
   projectId: string;
   projectName?: string;
+  availableProjects?: ReadonlyArray<{ id: string; name: string }>;
   memberId: string;
   memberDisplayName: string;
   memberRoleTitle?: string;
   onClose: () => void;
   onSpawned?: (
     result: SpawnMemberAgentsResponse,
-    opts: { openFirstAgent: boolean },
+    opts: { openFirstAgent: boolean; projectId: string },
   ) => Promise<void> | void;
 }
 
 /**
- * Fixed-height internal-scroll modal for launching one or multiple personal AI Agents.
+ * Fixed-height internal-scroll modal for launching one or multiple personal sessions.
  * Mirrors R6 `.gs-modal-fixed-height` conventions so tab switching produces 0px height jump.
  */
 export function SpawnMemberAgentModal({
   open,
   projectId,
   projectName,
+  availableProjects,
   memberId,
   memberDisplayName,
   memberRoleTitle,
   onClose,
   onSpawned,
 }: SpawnMemberAgentModalProps) {
+  const [selectedProjectId, setSelectedProjectId] = useState(projectId);
   const [activeTab, setActiveTab] = useState<"single" | "batch">("single");
   const [drafts, setDrafts] = useState<AgentTaskDraft[]>(() => [createEmptyDraft()]);
   const [openAfterSpawn, setOpenAfterSpawn] = useState(true);
@@ -102,12 +105,19 @@ export function SpawnMemberAgentModal({
 
   useEffect(() => {
     if (!open) return;
+    const resolvedPid =
+      availableProjects && availableProjects.length > 0
+        ? availableProjects.some((p) => p.id === projectId)
+          ? projectId
+          : availableProjects[0]!.id
+        : projectId;
+    setSelectedProjectId(resolvedPid);
     setActiveTab("single");
     setDrafts([createEmptyDraft()]);
     setOpenAfterSpawn(true);
     setSubmitting(false);
     setError(null);
-  }, [open, projectId, memberId]);
+  }, [availableProjects, open, projectId, memberId]);
 
   const primaryDraft = drafts[0] ?? createEmptyDraft();
   const activeDrafts = activeTab === "single" ? [primaryDraft] : drafts;
@@ -138,9 +148,13 @@ export function SpawnMemberAgentModal({
     setDrafts((prev) => (prev.length <= 1 ? prev : prev.filter((_, idx) => idx !== index)));
   };
 
+  const effectiveProjectId = selectedProjectId || projectId;
+  const activeProjectName =
+    availableProjects?.find((p) => p.id === effectiveProjectId)?.name ?? projectName;
+
   const handleSubmit = async () => {
     if (!canSubmit) {
-      setError("请填写每条任务的标题与指令");
+      setError("请填写每条会话的标题与指令");
       return;
     }
     setSubmitting(true);
@@ -150,20 +164,21 @@ export function SpawnMemberAgentModal({
         activeTab === "single"
           ? buildSpawnItem(primaryDraft)
           : { items: drafts.map(buildSpawnItem) };
-      const result = await spawnMemberAgents(projectId, memberId, payload);
-      await onSpawned?.(result, { openFirstAgent: openAfterSpawn });
+      const result = await spawnMemberAgents(effectiveProjectId, memberId, payload);
+      await onSpawned?.(result, { openFirstAgent: openAfterSpawn, projectId: effectiveProjectId });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "启动个人 AI Agent 失败");
+      setError(err instanceof Error ? err.message : "发起会话失败");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const subtitleParts = [
-    memberRoleTitle?.trim() ? `${memberDisplayName} · ${memberRoleTitle.trim()}` : memberDisplayName,
-    projectName?.trim() || null,
-  ].filter(Boolean);
+  const subtitleText = activeProjectName?.trim()
+    ? `当前工作区 · ${activeProjectName.trim()}`
+    : memberRoleTitle?.trim()
+      ? `${memberDisplayName} · ${memberRoleTitle.trim()}`
+      : "在当前工作区发起新会话";
 
   return (
     <Dialog
@@ -171,7 +186,7 @@ export function SpawnMemberAgentModal({
       onClose={() => {
         if (!submitting) onClose();
       }}
-      ariaLabel="启动个人 AI Agent"
+      ariaLabel="发起我的会话"
       size="md"
       testId="spawn-member-agent-modal"
       hideCloseButton
@@ -184,10 +199,10 @@ export function SpawnMemberAgentModal({
       <div className="flex shrink-0 items-center justify-between gap-3 gs-hairline-b px-4 py-3 sm:px-5">
         <div className="min-w-0">
           <h2 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
-            启动个人 AI Agent
+            发起我的会话
           </h2>
           <p className="truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
-            {subtitleParts.join(" · ")}
+            {subtitleText}
           </p>
         </div>
         <IconButton
@@ -223,7 +238,7 @@ export function SpawnMemberAgentModal({
               : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
           }`}
         >
-          <span>单任务</span>
+          <span>单个会话</span>
           {activeTab === "single" ? (
             <span
               aria-hidden="true"
@@ -247,7 +262,7 @@ export function SpawnMemberAgentModal({
               : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
           }`}
         >
-          <span>批量多任务 ({drafts.length})</span>
+          <span>批量发起 ({drafts.length})</span>
           {activeTab === "batch" ? (
             <span
               aria-hidden="true"
@@ -278,11 +293,27 @@ export function SpawnMemberAgentModal({
           void handleSubmit();
         }}
       >
+        {availableProjects && availableProjects.length > 0 ? (
+          <div className="mb-3.5 block space-y-1.5 text-[12px]">
+            <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+              目标项目
+            </span>
+            <StudioSelect
+              testId="spawn-agent-project-select"
+              ariaLabel="目标项目"
+              value={effectiveProjectId}
+              onChange={(nextPid) => setSelectedProjectId(nextPid)}
+              options={availableProjects.map((p) => ({ value: p.id, label: p.name }))}
+              className="w-full"
+            />
+          </div>
+        ) : null}
+
         {activeTab === "single" ? (
           <div className="space-y-3.5 text-[12px]">
             <label className="block space-y-1.5">
               <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                任务标题 <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
+                会话标题 <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
               </span>
               <input
                 type="text"
@@ -351,14 +382,14 @@ export function SpawnMemberAgentModal({
 
             <label className="block space-y-1.5">
               <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                任务指令（mandate） <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
+                会话指令（mandate） <span className="text-[var(--destructive,var(--gs-danger))]">*</span>
               </span>
               <textarea
                 rows={7}
                 data-testid="spawn-agent-mandate-input"
                 value={primaryDraft.mandate}
                 onChange={(ev) => updateDraft(0, { mandate: ev.target.value })}
-                placeholder="描述目标、约束与验收标准，Agent 将以你本人名义独立执行并实时回传进度…"
+                placeholder="描述目标、约束与验收标准，AI 将在当前工作区独立执行并实时回传进度…"
                 className="gs-input w-full resize-none rounded-[7px] px-3 py-2.5 text-[16px] leading-5 text-[var(--foreground,var(--gs-text))] outline-none sm:text-[12px]"
               />
             </label>
@@ -460,7 +491,7 @@ export function SpawnMemberAgentModal({
               className="flex h-[44px] w-full items-center justify-center gap-1.5 rounded-[7px] border-0 bg-transparent text-[13px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-50 sm:h-8 sm:text-[12px]"
             >
               <StudioIcon name="plus" size="xs" />
-              <span>添加一条任务</span>
+              <span>添加一条会话</span>
             </button>
           </div>
         )}
@@ -476,7 +507,7 @@ export function SpawnMemberAgentModal({
             onChange={(ev) => setOpenAfterSpawn(ev.target.checked)}
             className="h-3.5 w-3.5 accent-[var(--brand,var(--gs-accent))]"
           />
-          <span>启动后立即打开会话</span>
+          <span>发起后立即打开会话</span>
         </label>
         <div className="flex items-center gap-2">
           <Button
@@ -495,7 +526,7 @@ export function SpawnMemberAgentModal({
             loading={submitting}
             onClick={() => void handleSubmit()}
           >
-            {activeTab === "single" ? "启动" : "批量启动"}
+            {activeTab === "single" ? "发起会话" : "批量发起"}
           </Button>
         </div>
       </div>

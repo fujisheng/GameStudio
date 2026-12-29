@@ -8,6 +8,7 @@ import {
 import type {
   CommBotTreeItemVM,
   CommPersonalAgentsItemVM,
+  GlobalMySessionsVM,
 } from "../../../../lib/v3/use-comm-tree-view-model";
 import { StudioIcon } from "../../../icons";
 import { StatusDot } from "../../../ui/StatusDot";
@@ -160,7 +161,7 @@ export function MobileGroupRow({
   );
 }
 
-/** Human peer row 「我的 AI 助手」 with always-visible 44×44 `+` spawn & expand triggers. */
+/** Minimal top-level 「我的会话」 group header + 44×44 `+` trigger & direct session list. */
 export function MobileMyAgentsRow({
   item,
   activeWorkerId,
@@ -170,152 +171,55 @@ export function MobileMyAgentsRow({
   activeWorkerId?: string | null;
   onSelectWorker: (workerId: string) => void;
 }) {
-  const {
-    node,
-    isExpanded,
-    canExpand,
-    timeText,
-    workerSlice,
-    onToggleExpand,
-    onExpandMoreWorkers,
-    onOpenSpawnModal,
-  } = item;
+  const { node, workerSlice, onExpandMoreWorkers, onOpenSpawnModal } = item;
+  const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
+  const totalCount = node.workers.length;
 
   return (
     <div className="space-y-0.5">
       <div
-        data-testid="mobile-comm-my-agents-row"
-        data-member-id={node.memberId}
+        data-testid="mobile-comm-my-sessions-header"
         data-has-running-worker={node.runningWorkerCount > 0 ? "true" : "false"}
-        role="button"
-        tabIndex={0}
-        onClick={() => {
-          if (canExpand) onToggleExpand();
-          else onOpenSpawnModal();
-        }}
-        onKeyDown={(ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            if (canExpand) onToggleExpand();
-            else onOpenSpawnModal();
-          }
-        }}
-        className="gs-mob-comm-row cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 pl-3 pr-1"
       >
-        <ChatMemberAvatar
-          kind="human"
-          avatar={node.avatar}
-          avatarId={node.avatarId ?? undefined}
-          displayName={node.displayName}
-          isBot={false}
-          size="lg"
-          hasRunningActivity={node.hasRunningActivity}
-          runningRingTestId="mobile-my-agents-running-ring"
-        />
-
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0 text-[14px] font-semibold leading-[20px] text-[var(--foreground)]">
-              我的 AI 助手
-            </span>
-            {(() => {
-              const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
-              if (!bucketLabel) return null;
-              const toneClass =
-                bucketLabel.tone === "warning"
-                  ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
-                  : bucketLabel.tone === "neutral"
-                    ? "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground)]"
-                    : "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]";
-              return (
-                <span
-                  data-testid="mobile-comm-my-agents-running-count"
-                  className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-medium leading-[14px] tabular-nums ${toneClass}`}
-                >
-                  {bucketLabel.text}
-                </span>
-              );
-            })()}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-[12px] font-medium leading-[16px] text-[var(--muted-foreground)]">
+            我的会话
+          </span>
+          {totalCount > 0 ? (
             <span
-              data-testid="mobile-comm-my-agents-name"
-              className="truncate text-[11px] font-normal leading-[15px] text-[var(--muted-foreground)]"
+              data-testid="mobile-comm-my-sessions-count"
+              className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]"
             >
-              {node.displayName}
-            </span>
-            {node.roleTitle && node.roleTitle !== node.displayName ? (
-              <span
-                data-testid="mobile-comm-my-agents-role"
-                className="hidden shrink-0 truncate rounded-[5px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] leading-[14px] text-[var(--muted-foreground)] sm:inline"
-              >
-                {node.roleTitle}
-              </span>
-            ) : null}
-          </div>
-          <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-            <span className="truncate">{node.latestSummary}</span>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          {timeText ? (
-            <span className="hidden font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)] sm:inline">
-              {timeText}
+              {totalCount}
             </span>
           ) : null}
-          <button
-            type="button"
-            data-testid="mobile-comm-my-agents-spawn-btn"
-            aria-label="启动我的 AI 助手"
-            onClick={(ev) => {
-              ev.stopPropagation();
-              onOpenSpawnModal();
-            }}
-            className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-          >
-            <StudioIcon name="plus" size="sm" strokeWidth={1.8} />
-          </button>
-          {canExpand ? (
-            <button
-              type="button"
-              data-testid="mobile-comm-my-agents-expand"
-              aria-expanded={isExpanded}
-              aria-label={isExpanded ? "收起我的 AI 助手" : "展开我的 AI 助手"}
-              onClick={(ev) => {
-                ev.stopPropagation();
-                onToggleExpand();
-              }}
-              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--faint-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+          {totalCount > 0 && bucketLabel ? (
+            <span
+              data-testid="mobile-comm-my-sessions-status"
+              className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
             >
-              <StudioIcon
-                name={isExpanded ? "chevron-down" : "chevron-right"}
-                size="sm"
-                aria-hidden
-              />
-            </button>
+              · {bucketLabel.text}
+            </span>
           ) : null}
         </div>
+        <button
+          type="button"
+          data-testid="mobile-comm-my-sessions-spawn-btn"
+          aria-label="在当前工作区发起新会话"
+          title="在当前工作区发起新会话"
+          onClick={onOpenSpawnModal}
+          className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        >
+          <StudioIcon name="plus" size="sm" strokeWidth={1.8} />
+        </button>
       </div>
 
-      {isExpanded && workerSlice.visible.length > 0 ? (
+      {workerSlice.visible.length > 0 ? (
         <div
-          data-testid="mobile-comm-my-agents-children"
-          className="gs-mob-comm-sublist"
+          data-testid="mobile-comm-my-sessions-list"
+          className="space-y-0.5 px-1.5"
         >
-          <div
-            data-testid="mobile-comm-my-agents-label"
-            data-child-group="agents"
-            className="gs-mob-comm-sub-label"
-          >
-            <span>AI 助手</span>
-            <span className="font-mono tabular-nums">
-              {(() => {
-                const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
-                return bucketLabel
-                  ? `${bucketLabel.text} · ${node.workers.length}`
-                  : `${node.workers.length}`;
-              })()}
-            </span>
-          </div>
           {workerSlice.visible.map((entry) => {
             const worker = entry.worker;
             const isWorkerActive = activeWorkerId === worker.id;
@@ -391,7 +295,7 @@ export function MobileMyAgentsRow({
           {workerSlice.hasMore ? (
             <button
               type="button"
-              data-testid="mobile-comm-my-agents-more"
+              data-testid="mobile-comm-my-sessions-more"
               data-hidden-count={workerSlice.hiddenCount}
               onClick={onExpandMoreWorkers}
               className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
@@ -402,6 +306,135 @@ export function MobileMyAgentsRow({
         </div>
       ) : null}
     </div>
+  );
+}
+
+export const MobileMySessionsGroup = MobileMyAgentsRow;
+
+/** Cross-project mobile 「我的会话」 group ready for 1-line wiring into `MobileCommGlobalView`. */
+export function MobileGlobalMySessionsGroup({
+  item,
+  activeWorkerId,
+  onSelectWorker,
+}: {
+  item: GlobalMySessionsVM;
+  activeWorkerId?: string | null;
+  onSelectWorker: (projectId: string, workerId: string) => void;
+}) {
+  const { totalCount, runningCount, workerBuckets, sessionSlice, onExpandMore, onOpenSpawnModal } =
+    item;
+  const bucketLabel = formatHonestWorkerBucketLabel(workerBuckets);
+
+  return (
+    <section data-testid="mobile-comm-global-my-sessions" className="space-y-0.5 pb-1.5 gs-hairline-b">
+      <div
+        data-testid="mobile-comm-global-my-sessions-header"
+        data-has-running-worker={runningCount > 0 ? "true" : "false"}
+        className="flex min-h-[44px] w-full items-center justify-between gap-2 pl-3 pr-1"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-[12px] font-medium leading-[16px] text-[var(--muted-foreground)]">
+            我的会话
+          </span>
+          {totalCount > 0 ? (
+            <span
+              data-testid="mobile-comm-global-my-sessions-count"
+              className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]"
+            >
+              {totalCount}
+            </span>
+          ) : null}
+          {totalCount > 0 && bucketLabel ? (
+            <span className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+              · {bucketLabel.text}
+            </span>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          data-testid="mobile-comm-global-my-sessions-spawn-btn"
+          aria-label="在当前工作区发起新会话"
+          title="在当前工作区发起新会话"
+          onClick={onOpenSpawnModal}
+          className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        >
+          <StudioIcon name="plus" size="sm" strokeWidth={1.8} />
+        </button>
+      </div>
+
+      {sessionSlice.visible.length > 0 ? (
+        <div data-testid="mobile-comm-global-my-sessions-list" className="space-y-0.5 px-1.5">
+          {sessionSlice.visible.map((entry) => {
+            const worker = entry.worker;
+            const isWorkerActive = activeWorkerId === worker.id;
+            const workerTime = formatRelativeCommTime(worker.activityTimestamp);
+            return (
+              <button
+                key={`${entry.projectId}:${worker.id}`}
+                type="button"
+                data-testid={`mobile-comm-global-worker-${entry.projectId}-${worker.id}`}
+                data-personal-agent="true"
+                data-active={isWorkerActive ? "true" : "false"}
+                onClick={() => onSelectWorker(entry.projectId, worker.id)}
+                className="gs-mob-comm-child"
+              >
+                {worker.isRunning ? (
+                  <span
+                    aria-label={worker.isPreparing ? "准备中" : "运行中"}
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--success,var(--gs-success))]"
+                  >
+                    <StudioIcon name="loader" size="xs" spin strokeWidth={1.9} />
+                  </span>
+                ) : worker.isWaitingAuth || worker.isWaitingApproval ? (
+                  <span
+                    aria-label={worker.isWaitingAuth ? "待恢复认证" : "待确认"}
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center"
+                  >
+                    <StatusDot tone="warning" size={7} />
+                  </span>
+                ) : worker.isQueued || worker.isRetrying ? (
+                  <span
+                    aria-label={worker.isRetrying ? "等待重试" : "排队中"}
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--faint-foreground)]"
+                  >
+                    <StudioIcon name="clock" size="xs" strokeWidth={1.7} />
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-[var(--faint-foreground)]"
+                  >
+                    <StudioIcon name="check-circle" size="xs" strokeWidth={1.7} />
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-[13px] leading-[18px]">
+                  {worker.title}
+                </span>
+                <span className="max-w-[76px] shrink-0 truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
+                  {entry.projectName}
+                </span>
+                {workerTime ? (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
+                    {workerTime}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+          {sessionSlice.hasMore ? (
+            <button
+              type="button"
+              data-testid="mobile-comm-global-my-sessions-more"
+              data-hidden-count={sessionSlice.hiddenCount}
+              onClick={onExpandMore}
+              className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+            >
+              <span>查看更多 ({sessionSlice.hiddenCount})</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 

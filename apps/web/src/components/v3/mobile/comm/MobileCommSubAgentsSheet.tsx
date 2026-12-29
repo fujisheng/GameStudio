@@ -277,7 +277,7 @@ export function MobileCommSubAgentsSheet({
             className="gs-btn-primary mt-1 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13px] font-medium"
           >
             <StudioIcon name="plus" size="sm" />
-            <span>启动新 AI 助手</span>
+            <span>发起我的会话</span>
           </button>
         ) : null}
       </div>
