@@ -1,6 +1,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type ProjectDispatchThread } from "../../../lib/api";
+import { api, artifactRawUrl, type ProjectDispatchThread } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
+import {
+  mobileNavStackActions,
+  useMobileNavStack,
+  useMobileTabScrollRestore,
+} from "../../../lib/mobile-navigation";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
@@ -54,6 +59,7 @@ import {
   type InboxCategoryFilter,
 } from "../shell/Col2DomainHost";
 import "../../../styles/v3/inbox.css";
+import "../../../styles/v3/mobile-workbench.css";
 
 const LazyInboxInlineReportPane = lazyWithRetry(() =>
   import("./InboxInlineReportPane").then((m) => ({
@@ -82,6 +88,7 @@ const INBOX_CATEGORY_OPTIONS: ReadonlyArray<{
 export interface TurnBasedInboxViewProps {
   fromInboxAlias?: boolean;
   undoWindowMs?: number;
+  mobileMode?: boolean;
 }
 
 function normalizeWorkItemKey(raw?: string | null): string | null {
@@ -196,12 +203,17 @@ function matchesSearchAndSource(
 export function TurnBasedInboxView({
   fromInboxAlias = false,
   undoWindowMs = INBOX_UNDO_WINDOW_MS,
+  mobileMode = false,
 }: TurnBasedInboxViewProps = {}) {
   const studio = useOptionalStudio();
   const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
   const inboxStore = useInboxCol2Store();
   const categoryFilter = useInboxCategoryFilter();
+  const mobileNavStack = useMobileNavStack();
+  const mobileScrollRef = useRef<HTMLDivElement | null>(null);
+  const pushedInboxDetailRef = useRef(false);
+  const observedInboxDetailTrueRef = useRef(false);
 
   const projects = studio?.projects ?? [];
   const selectedProjectId = studio?.selectedProjectId ?? "all";
@@ -750,6 +762,56 @@ export function TurnBasedInboxView({
     setSelectedInboxItemId(null);
   }, [selectedItem, selectedItemId]);
 
+  useMobileTabScrollRestore("inbox", mobileScrollRef, mobileMode && !selectedItem);
+
+  // Sync mobile full-screen inbox detail state bidirectionally with Phase A push stack
+  useEffect(() => {
+    if (!mobileMode) return;
+    if (selectedItem) {
+      pushedInboxDetailRef.current = true;
+      mobileNavStackActions.setInboxDetailOpen(true);
+    } else if (pushedInboxDetailRef.current) {
+      pushedInboxDetailRef.current = false;
+      observedInboxDetailTrueRef.current = false;
+      mobileNavStackActions.setInboxDetailOpen(false);
+    }
+  }, [mobileMode, selectedItem]);
+
+  useEffect(() => {
+    if (!mobileMode) return;
+    if (mobileNavStack.inboxDetailOpen) {
+      observedInboxDetailTrueRef.current = true;
+      return;
+    }
+    if (
+      pushedInboxDetailRef.current &&
+      observedInboxDetailTrueRef.current &&
+      selectedItemId != null
+    ) {
+      pushedInboxDetailRef.current = false;
+      observedInboxDetailTrueRef.current = false;
+      setSelectedInboxItemId(null);
+    }
+  }, [mobileMode, mobileNavStack.inboxDetailOpen, selectedItemId]);
+
+  useEffect(() => {
+    if (!mobileMode) return;
+    return () => {
+      if (pushedInboxDetailRef.current) {
+        pushedInboxDetailRef.current = false;
+        observedInboxDetailTrueRef.current = false;
+        mobileNavStackActions.setInboxDetailOpen(false);
+      }
+    };
+  }, [mobileMode]);
+
+  const handleCloseMobileDetail = useCallback(() => {
+    pushedInboxDetailRef.current = false;
+    observedInboxDetailTrueRef.current = false;
+    setSelectedInboxItemId(null);
+    mobileNavStackActions.setInboxDetailOpen(false);
+  }, []);
+
   const advanceSelectionAfterRemoval = (removedId: string) => {
     if (selectedItemId !== removedId) return;
     const nextId = computeNextSelectedInboxId(
@@ -968,19 +1030,27 @@ export function TurnBasedInboxView({
         role="status"
         aria-live="polite"
         data-testid="inbox-undo-toast"
-        className="gs-v2-ib-toast"
+        className={mobileMode ? "gs-mob-inbox-toast" : "gs-v2-ib-toast"}
       >
         <span className="truncate">{renderToastText()}</span>
         <button
           type="button"
           data-testid="inbox-undo-button"
           onClick={() => undoInboxAction()}
-          className="gs-v2-ib-toast-undo"
+          className={mobileMode ? "gs-mob-inbox-toast-undo" : "gs-v2-ib-toast-undo"}
         >
           撤销
         </button>
       </div>
     ) : null;
+
+  const otherProjectsUnreadCount =
+    allSections.needs_me.length +
+    allSections.updates.length +
+    allSections.alerts.length -
+    (scopedSections.needs_me.length +
+      scopedSections.updates.length +
+      scopedSections.alerts.length);
 
   if (selectedItem) {
     const gateRecord =
@@ -1004,85 +1074,757 @@ export function TurnBasedInboxView({
           ) ?? null
         : null;
 
+    const detailBackHandler = mobileMode
+      ? handleCloseMobileDetail
+      : () => setSelectedInboxItemId(null);
+
+    const detailNode = (
+      <Suspense
+        fallback={
+          <div
+            data-testid="turn-based-inbox-view"
+            className="gs-v2-inbox-page items-center justify-center text-[12px] text-[var(--muted-foreground)]"
+          >
+            正在加载详情…
+          </div>
+        }
+      >
+        {selectedItem.section === "updates" ? (
+          <LazyInboxInlineReportPane
+            item={selectedItem}
+            error={error}
+            onBack={detailBackHandler}
+            onMarkRead={(it) => handleMarkItemRead(it, "已读")}
+            onMarkUnread={handleMarkItemUnread}
+            onOpenInTasks={handleOpenInTasks}
+            onOpenContext={handleOpenContext}
+            onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
+            onOpenImageLightbox={(imgItem, gallery) => {
+              rightDock?.openRightDockPane({
+                kind: "image_viewer",
+                singletonKey: `image:${imgItem.sourcePath ?? imgItem.id}`,
+                title: imgItem.title || imgItem.alt || "图片预览",
+                payload: {
+                  src: imgItem.src,
+                  rawSrc: imgItem.src,
+                  alt: imgItem.alt,
+                  title: imgItem.title,
+                  sourcePath: imgItem.sourcePath,
+                  sourceLabel: imgItem.sourceLabel,
+                  gallery,
+                },
+              });
+            }}
+            onOpenExternalPreview={(href, pid) => {
+              if (!rightDock?.openExternalLink?.(href, "report")) {
+                handleOpenContext({
+                  kind: "game_preview",
+                  projectId: pid,
+                  title: `预览 · ${selectedItem.projectName}`,
+                });
+              }
+            }}
+          />
+        ) : (
+          <LazyInboxInlineDecisionPane
+            item={selectedItem}
+            error={error}
+            draft={replyDrafts[selectedItem.id] ?? ""}
+            onDraftChange={(next) =>
+              setReplyDrafts((prev) => ({
+                ...prev,
+                [selectedItem.id]: next,
+              }))
+            }
+            gateRecord={gateRecord}
+            blockerRecord={blockerRecord}
+            evolutionRecord={evolutionRecord}
+            memberProposalRecord={memberProposalRecord}
+            producerMemberId={studio?.producerMemberId ?? null}
+            onBack={detailBackHandler}
+            onTriggerAction={handleTriggerAction}
+            onSnooze={handleSnooze}
+            onRestoreSnoozed={handleRestoreSnoozed}
+            onMarkRead={handleMarkItemRead}
+            onMarkUnread={handleMarkItemUnread}
+            onResolveBlocker={handleResolveBlocker}
+            onOpenContext={handleOpenContext}
+            onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
+            onOpenInTasks={handleOpenInTasks}
+          />
+        )}
+      </Suspense>
+    );
+
+    if (mobileMode) {
+      const isAlertDetail = selectedItem.section === "alerts";
+      return (
+        <div
+          data-testid="mobile-inbox-detail-view"
+          className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
+        >
+          <header
+            data-testid="mobile-inbox-detail-header"
+            data-mobile-pushed-header="true"
+            className="gs-mob-pushed-head"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="inbox-detail-back-btn"
+                aria-label="返回收件箱"
+                onClick={handleCloseMobileDetail}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 border-0 bg-transparent px-1 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <StudioIcon name="arrow-left" size="sm" strokeWidth={1.8} />
+                <span>收件箱</span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              >
+                ·
+              </span>
+              <h1 className="min-w-0 truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                {selectedItem.title}
+              </h1>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {selectedItem.isRead ? (
+                <button
+                  type="button"
+                  data-testid="inbox-detail-mark-unread-btn"
+                  onClick={() => handleMarkItemUnread(selectedItem)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border-0 bg-transparent px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="undo" size="xs" />
+                  <span>未读</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="inbox-detail-mark-read-btn"
+                  onClick={() =>
+                    handleMarkItemRead(selectedItem, isAlertDetail ? "已知晓" : "已读")
+                  }
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="check" size="xs" />
+                  <span>{isAlertDetail ? "已知晓" : "已读"}</span>
+                </button>
+              )}
+            </div>
+          </header>
+          <div className="gs-mob-suppress-inner-header flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]">
+            {detailNode}
+          </div>
+          {renderUndoToast()}
+        </div>
+      );
+    }
+
     return (
       <>
-        <Suspense
-          fallback={
-            <div
-              data-testid="turn-based-inbox-view"
-              className="gs-v2-inbox-page items-center justify-center text-[12px] text-[var(--muted-foreground)]"
-            >
-              正在加载详情…
-            </div>
-          }
-        >
-          {selectedItem.section === "updates" ? (
-            <LazyInboxInlineReportPane
-              item={selectedItem}
-              error={error}
-              onBack={() => setSelectedInboxItemId(null)}
-              onMarkRead={(it) => handleMarkItemRead(it, "已读")}
-              onMarkUnread={handleMarkItemUnread}
-              onOpenInTasks={handleOpenInTasks}
-              onOpenContext={handleOpenContext}
-              onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
-              onOpenImageLightbox={(imgItem, gallery) => {
-                rightDock?.openRightDockPane({
-                  kind: "image_viewer",
-                  singletonKey: `image:${imgItem.sourcePath ?? imgItem.id}`,
-                  title: imgItem.title || imgItem.alt || "图片预览",
-                  payload: {
-                    src: imgItem.src,
-                    rawSrc: imgItem.src,
-                    alt: imgItem.alt,
-                    title: imgItem.title,
-                    sourcePath: imgItem.sourcePath,
-                    sourceLabel: imgItem.sourceLabel,
-                    gallery,
-                  },
-                });
-              }}
-              onOpenExternalPreview={(href, pid) => {
-                if (!rightDock?.openExternalLink?.(href, "report")) {
-                  handleOpenContext({
-                    kind: "game_preview",
-                    projectId: pid,
-                    title: `预览 · ${selectedItem.projectName}`,
-                  });
-                }
-              }}
-            />
-          ) : (
-            <LazyInboxInlineDecisionPane
-              item={selectedItem}
-              error={error}
-              draft={replyDrafts[selectedItem.id] ?? ""}
-              onDraftChange={(next) =>
-                setReplyDrafts((prev) => ({
-                  ...prev,
-                  [selectedItem.id]: next,
-                }))
-              }
-              gateRecord={gateRecord}
-              blockerRecord={blockerRecord}
-              evolutionRecord={evolutionRecord}
-              memberProposalRecord={memberProposalRecord}
-              producerMemberId={studio?.producerMemberId ?? null}
-              onBack={() => setSelectedInboxItemId(null)}
-              onTriggerAction={handleTriggerAction}
-              onSnooze={handleSnooze}
-              onRestoreSnoozed={handleRestoreSnoozed}
-              onMarkRead={handleMarkItemRead}
-              onMarkUnread={handleMarkItemUnread}
-              onResolveBlocker={handleResolveBlocker}
-              onOpenContext={handleOpenContext}
-              onOpenKnowledgeDoc={handleOpenKnowledgeDoc}
-              onOpenInTasks={handleOpenInTasks}
-            />
-          )}
-        </Suspense>
+        {detailNode}
         {renderUndoToast()}
       </>
+    );
+  }
+
+  if (mobileMode) {
+    return (
+      <div
+        data-testid="turn-based-inbox-view"
+        data-mobile-inbox="true"
+        className="gs-v2-inbox-page"
+      >
+        <div
+          data-testid="mobile-inbox-toolbar"
+          className="gs-mob-inbox-toolbar"
+        >
+          <InlineMenu
+            align="start"
+            testId="inbox-filter-menu"
+            trigger={(tp) => (
+              <button
+                {...tp}
+                type="button"
+                data-testid="inbox-filter-trigger"
+                className="gs-mob-inbox-filter-btn"
+              >
+                <span className="truncate">
+                  {activeCategoryShortLabel} · {sortMode === "newest" ? "最新" : "优先级"}
+                </span>
+                <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" />
+              </button>
+            )}
+            items={[
+              ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
+                id: `cat-${opt.id}`,
+                label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
+                testId: `inbox-category-${opt.id}`,
+                onSelect: () => setInboxCategoryFilter(opt.id),
+              })),
+              {
+                id: "sort-newest",
+                label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
+                dividerBefore: true,
+                onSelect: () => setInboxSortMode("newest"),
+              },
+              {
+                id: "sort-priority",
+                label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
+                onSelect: () => setInboxSortMode("priority"),
+              },
+            ]}
+          />
+
+          <div className="flex shrink-0 items-center gap-1">
+            {allScopedActiveItems.length > 0 && !showReadHistory ? (
+              <button
+                type="button"
+                data-testid="inbox-mark-all-read-btn"
+                aria-label="全部已读"
+                title="全部已读"
+                onClick={handleMarkAllRead}
+                className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+              >
+                <StudioIcon name="check-check" size="sm" strokeWidth={1.7} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              data-testid="inbox-refresh-btn"
+              aria-label="刷新收件箱"
+              title="刷新收件箱"
+              onClick={handleRefresh}
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="refresh" size="sm" spin={loading} strokeWidth={1.6} />
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={mobileScrollRef}
+          data-mobile-scroll-root="true"
+          className="gs-v2-inbox-scroll"
+        >
+          <div
+            className={`flex w-full flex-col gap-4 px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]${
+              totalVisibleInSectionView === 0 ? " min-h-full justify-center" : ""
+            }`}
+          >
+            {error ? (
+              <div
+                role="alert"
+                data-testid="inbox-error-banner"
+                className="gs-callout gs-callout-danger rounded-[10px] px-3 py-2 text-[12px]"
+              >
+                {error}
+              </div>
+            ) : null}
+
+            {totalVisibleInSectionView === 0 ? (
+              <div
+                data-testid="triage-empty-state"
+                className="flex flex-col items-center justify-center gap-3 py-10 text-center"
+              >
+                <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <StudioIcon
+                    name={showReadHistory ? "history" : "check-circle"}
+                    size="md"
+                  />
+                </span>
+                <div className="space-y-1">
+                  <div className="text-[15px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                    {effectiveScope === "current_project" && !currentProjectId
+                      ? "请先选择项目"
+                      : showReadHistory
+                        ? "暂无已读历史"
+                        : "收件箱已清空"}
+                  </div>
+                  <p className="m-0 max-w-[300px] text-[13px] leading-[19px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {effectiveScope === "current_project" && !currentProjectId
+                      ? "点击左上角切换项目，或切换到全部项目查看待办。"
+                      : showReadHistory
+                        ? "已处理的拍板与交付报告会自动归档至此。"
+                        : effectiveScope === "current_project" && otherProjectsUnreadCount > 0
+                          ? `其余项目仍有 ${otherProjectsUnreadCount} 项未读消息`
+                          : "待我拍板、已完成交付与异常提醒会按优先级汇集于此。"}
+                  </p>
+                </div>
+                <div className="mt-1 flex w-full max-w-[280px] flex-col gap-2">
+                  {!showReadHistory &&
+                  effectiveScope === "current_project" &&
+                  otherProjectsUnreadCount > 0 &&
+                  v3?.selectAllProjectsScope ? (
+                    <button
+                      type="button"
+                      data-testid="inbox-empty-view-all-btn"
+                      onClick={() => v3.selectAllProjectsScope()}
+                      className="gs-mob-inbox-opt-btn gs-mob-inbox-opt-btn-pri"
+                    >
+                      切换到全部项目
+                    </button>
+                  ) : null}
+                  {!showReadHistory ? (
+                    <button
+                      type="button"
+                      data-testid="inbox-empty-view-history-btn"
+                      onClick={() => setInboxCategoryFilter("read_history")}
+                      className="gs-mob-inbox-opt-btn"
+                    >
+                      <StudioIcon name="history" size="xs" />
+                      <span>查看已读历史</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : showReadHistory ? (
+              <section data-testid="inbox-section-read-history" aria-label="已读历史">
+                <div className="gs-v2-ib-sec-head">
+                  <span className="gs-v2-ib-sec-title">
+                    <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
+                    <span>已读历史</span>
+                    <span className="tabular-nums" data-testid="inbox-count-read-history">
+                      {readHistoryItems.length}
+                    </span>
+                  </span>
+                </div>
+                <div className="gs-v2-ib-list-box rounded-[12px]">
+                  {readHistoryItems.map((item) => (
+                    <div
+                      key={item.id}
+                      data-testid={`inbox-read-item-${item.id}`}
+                      className="gs-mob-inbox-row"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInboxItemId(item.id)}
+                        className="gs-mob-inbox-row-main"
+                      >
+                        <span className="gs-v2-ib-dot gs-v2-ib-dot-faint" aria-hidden="true" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[14px] font-medium leading-5 text-[var(--muted-foreground)]">
+                            {item.title}
+                          </div>
+                          <div className="truncate text-[12px] leading-4 text-[var(--muted-foreground)] tabular-nums">
+                            {item.projectName} · {item.readActionLabel ?? "已读"}
+                            {item.readAt ? ` · ${formatRelativeClock(item.readAt)}` : ""}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`inbox-mark-unread-${item.id}`}
+                        aria-label="标为未读"
+                        onClick={() => handleMarkItemUnread(item)}
+                        className="gs-mob-inbox-check-btn"
+                      >
+                        <StudioIcon name="undo" size="sm" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : (
+              <>
+                {showNeedsMe && (visibleNeedsMeItems.length > 0 || hasRichGateCards) ? (
+                  <section
+                    data-testid="inbox-section-needs-me"
+                    aria-label="待我拍板"
+                    className="flex flex-col gap-2.5"
+                  >
+                    <div className="gs-v2-ib-sec-head mb-0">
+                      <span className="gs-v2-ib-sec-title">
+                        <span className="gs-v2-ib-dot gs-v2-ib-dot-warn" aria-hidden="true" />
+                        <span>待我拍板</span>
+                        <span className="tabular-nums" data-testid="inbox-count-needs-me">
+                          {scopedCounts.needsMe}
+                        </span>
+                      </span>
+                    </div>
+
+                    {hasRichGateCards ? (
+                      <div
+                        data-testid="inbox-rich-cards-slot"
+                        className="flex flex-col gap-2.5"
+                      >
+                        <InboxCardsView
+                          compact
+                          only="gates"
+                          hiddenIds={hiddenOrReadSet}
+                          projectIdOverride={richProjectFilter}
+                        />
+                      </div>
+                    ) : null}
+
+                    {visibleNeedsMeItems.map((item, idx) => {
+                      const options = item.options ?? [];
+                      const primaryOpt = options[0] ?? {
+                        label: getDefaultPrimaryLabel(item),
+                        value: "confirm",
+                        tone: "primary" as const,
+                      };
+                      const extraOptions = options.slice(1);
+                      const isDispatch = item.sourceKind === "dispatch_decision";
+                      const isWorkItem = item.sourceKind === "work_item";
+                      const replyVisible = Boolean(expandedReplyIds[item.id]);
+                      const draft = replyDrafts[item.id] ?? "";
+                      const firstArtifactId = item.artifactIds?.[0] ?? null;
+
+                      return (
+                        <article
+                          key={item.id}
+                          data-testid={`inbox-item-${item.id}`}
+                          data-source={item.sourceKind}
+                          className="gs-mob-inbox-card"
+                        >
+                          <div
+                            data-testid={
+                              isDispatch
+                                ? `triage-decision-${item.rawEntityId}`
+                                : isWorkItem
+                                  ? `triage-work-item-${item.rawEntityId}`
+                                  : undefined
+                            }
+                            className="flex min-w-0 flex-col gap-2"
+                          >
+                            <div className="gs-v2-ib-meta tabular-nums">
+                              <StatusDot tone="warning" size={6} />
+                              <span className="font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                                {item.projectName}
+                              </span>
+                              {item.itemKey ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span className="font-mono">
+                                    {normalizeWorkItemKey(item.itemKey)}
+                                  </span>
+                                </>
+                              ) : null}
+                              {item.authorName ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span>{item.authorName}</span>
+                                </>
+                              ) : null}
+                              {item.timestamp > 0 ? (
+                                <>
+                                  <span aria-hidden="true" className="opacity-50">·</span>
+                                  <span>{formatRelativeClock(item.timestamp)}</span>
+                                </>
+                              ) : null}
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid={`inbox-open-context-${item.id}`}
+                              onClick={() => setSelectedInboxItemId(item.id)}
+                              className="border-0 bg-transparent p-0 text-left text-[15px] font-semibold leading-[21px] text-[var(--foreground,var(--gs-text-strong))]"
+                            >
+                              {item.title}
+                            </button>
+
+                            {item.summary ? (
+                              <p className="m-0 line-clamp-2 text-[13px] leading-[19px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {stripInlineMarkdownPreview(item.summary)}
+                              </p>
+                            ) : null}
+
+                            {firstArtifactId ? (
+                              <div className="overflow-hidden rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))]">
+                                <img
+                                  src={artifactRawUrl(firstArtifactId)}
+                                  alt={item.title}
+                                  loading="lazy"
+                                  className="max-h-[140px] w-full object-cover"
+                                  onError={(ev) => {
+                                    ev.currentTarget.style.display = "none";
+                                  }}
+                                />
+                              </div>
+                            ) : null}
+
+                            <div className="flex flex-col gap-2 pt-1">
+                              <button
+                                type="button"
+                                data-testid={`inbox-action-primary-${item.id}`}
+                                onClick={() =>
+                                  handleTriggerAction(item, primaryOpt.value, primaryOpt.label)
+                                }
+                                className={`gs-mob-inbox-opt-btn ${
+                                  primaryOpt.tone === "danger"
+                                    ? "gs-mob-inbox-opt-btn-danger"
+                                    : idx === 0
+                                      ? "gs-mob-inbox-opt-btn-pri"
+                                      : ""
+                                }`}
+                              >
+                                {primaryOpt.label}
+                              </button>
+                              {extraOptions.length > 0 ? (
+                                <div
+                                  className={
+                                    extraOptions.length === 2
+                                      ? "grid grid-cols-2 gap-2"
+                                      : "flex flex-col gap-2"
+                                  }
+                                >
+                                  {extraOptions.map((opt, optIdx) => (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      data-testid={
+                                        optIdx === 0
+                                          ? `inbox-action-secondary-${item.id}`
+                                          : `inbox-action-extra-${item.id}-${optIdx}`
+                                      }
+                                      onClick={() =>
+                                        handleTriggerAction(item, opt.value, opt.label)
+                                      }
+                                      className={`gs-mob-inbox-opt-btn ${
+                                        opt.tone === "danger" ? "gs-mob-inbox-opt-btn-danger" : ""
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+
+                            {replyVisible ? (
+                              <form
+                                className="flex items-center gap-2 pt-1"
+                                onSubmit={(ev) => {
+                                  ev.preventDefault();
+                                  if (!draft.trim()) return;
+                                  handleTriggerAction(item, "", "已发送回复", draft);
+                                }}
+                              >
+                                <input
+                                  type="text"
+                                  data-testid={
+                                    isDispatch
+                                      ? `decision-input-${item.rawEntityId}`
+                                      : `inbox-reply-input-${item.id}`
+                                  }
+                                  value={draft}
+                                  onChange={(ev) =>
+                                    setReplyDrafts((prev) => ({
+                                      ...prev,
+                                      [item.id]: ev.target.value,
+                                    }))
+                                  }
+                                  placeholder="补充说明或直接回复…"
+                                  className="h-[44px] min-w-0 flex-1 rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[16px] text-[var(--foreground,var(--gs-text))] outline-none shadow-[inset_0_0_0_1px_var(--input-border,var(--gs-border))]"
+                                />
+                                <button
+                                  type="submit"
+                                  data-testid={
+                                    isDispatch
+                                      ? `decision-submit-${item.rawEntityId}`
+                                      : `inbox-reply-submit-${item.id}`
+                                  }
+                                  disabled={!draft.trim()}
+                                  className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[10px] border-0 bg-[var(--primary,var(--gs-accent))] px-4 text-[13px] font-semibold text-[var(--primary-foreground,var(--gs-accent-fg))] disabled:opacity-45"
+                                >
+                                  发送
+                                </button>
+                              </form>
+                            ) : null}
+
+                            <div className="flex items-center justify-between border-t border-[var(--border,var(--gs-border))] pt-1">
+                              <button
+                                type="button"
+                                data-testid={`inbox-expand-reply-${item.id}`}
+                                onClick={() =>
+                                  setExpandedReplyIds((prev) => ({
+                                    ...prev,
+                                    [item.id]: !prev[item.id],
+                                  }))
+                                }
+                                className="gs-mob-inbox-micro-btn"
+                              >
+                                <StudioIcon name="message" size="xs" />
+                                <span>{replyVisible ? "收起回复" : "补充回复"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`inbox-snooze-${item.id}`}
+                                onClick={() => handleSnooze(item)}
+                                className="gs-mob-inbox-micro-btn"
+                              >
+                                <StudioIcon name="clock" size="xs" />
+                                <span>稍后</span>
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </section>
+                ) : null}
+
+                {showUpdates && filteredScopedSections.updates.length > 0 ? (
+                  <section data-testid="inbox-section-updates" aria-label="已完成交付">
+                    <div className="gs-v2-ib-sec-head">
+                      <span className="gs-v2-ib-sec-title">
+                        <span className="gs-v2-ib-dot gs-v2-ib-dot-success" aria-hidden="true" />
+                        <span>已完成交付</span>
+                        <span className="tabular-nums" data-testid="inbox-count-updates">
+                          {scopedCounts.updates}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="gs-v2-ib-list-box rounded-[12px]">
+                      {filteredScopedSections.updates.map((item) => (
+                        <div
+                          key={item.id}
+                          data-testid={`inbox-item-${item.id}`}
+                          className="gs-mob-inbox-row"
+                        >
+                          <button
+                            type="button"
+                            data-testid={`inbox-open-update-${item.id}`}
+                            onClick={() => setSelectedInboxItemId(item.id)}
+                            className="gs-mob-inbox-row-main"
+                          >
+                            <span className="gs-v2-ib-dot gs-v2-ib-dot-success" aria-hidden="true" />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                                {item.title}
+                              </div>
+                              <div className="mt-0.5 truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                                {item.projectName}
+                                {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
+                                {item.timestamp > 0 ? ` · ${formatRelativeClock(item.timestamp)}` : ""}
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`inbox-mark-read-${item.id}`}
+                            aria-label="标为已读"
+                            onClick={() => handleMarkItemRead(item, "已读")}
+                            className="gs-mob-inbox-check-btn"
+                          >
+                            <StudioIcon name="check" size="sm" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                {showAlerts && (visibleAlertItems.length > 0 || hasRichBlockerCards) ? (
+                  <section
+                    data-testid="inbox-section-alerts"
+                    aria-label="异常提醒"
+                    className="flex flex-col gap-2"
+                  >
+                    <div className="gs-v2-ib-sec-head mb-0">
+                      <span className="gs-v2-ib-sec-title">
+                        <span className="gs-v2-ib-dot gs-v2-ib-dot-danger" aria-hidden="true" />
+                        <span>异常提醒</span>
+                        <span className="tabular-nums" data-testid="inbox-count-alerts">
+                          {scopedCounts.alerts}
+                        </span>
+                      </span>
+                    </div>
+
+                    {hasRichBlockerCards ? (
+                      <div
+                        data-testid="inbox-rich-blockers-slot"
+                        className="flex flex-col gap-2.5"
+                      >
+                        <InboxCardsView
+                          compact
+                          only="blockers"
+                          hiddenIds={hiddenOrReadSet}
+                          projectIdOverride={richProjectFilter}
+                        />
+                      </div>
+                    ) : null}
+
+                    {visibleAlertItems.length > 0 ? (
+                      <div className="gs-v2-ib-list-box rounded-[12px]">
+                        {visibleAlertItems.map((item) => (
+                          <div
+                            key={item.id}
+                            data-testid={`inbox-item-${item.id}`}
+                            className="flex flex-col gap-2 border-b border-[var(--border,var(--gs-border))] p-3 last:border-b-0"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setSelectedInboxItemId(item.id)}
+                              className="gs-mob-inbox-row-main"
+                            >
+                              <span
+                                className={`gs-v2-ib-dot ${
+                                  item.isSnoozed ? "gs-v2-ib-dot-faint" : "gs-v2-ib-dot-danger"
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                                  {item.title}
+                                </div>
+                                <div className="mt-0.5 line-clamp-2 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                  {item.projectName} · {item.isSnoozed ? "已暂缓" : item.sourceLabel}
+                                  {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
+                                </div>
+                              </div>
+                            </button>
+                            <div className="flex items-center gap-2">
+                              {item.isSnoozed ? (
+                                <button
+                                  type="button"
+                                  data-testid={`inbox-restore-${item.id}`}
+                                  onClick={() => handleRestoreSnoozed(item.id)}
+                                  className="gs-mob-inbox-opt-btn flex-1"
+                                >
+                                  <StudioIcon name="undo" size="xs" />
+                                  <span>恢复</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid={`inbox-mark-read-${item.id}`}
+                                    onClick={() => handleMarkItemRead(item, "已知晓")}
+                                    className="gs-mob-inbox-opt-btn flex-1"
+                                  >
+                                    <StudioIcon name="check" size="xs" />
+                                    <span>已知晓</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid={`inbox-retry-${item.id}`}
+                                    onClick={() => setSelectedInboxItemId(item.id)}
+                                    className="gs-mob-inbox-opt-btn flex-1"
+                                  >
+                                    <StudioIcon name="retry" size="xs" />
+                                    <span>重试</span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </section>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+
+        {renderUndoToast()}
+      </div>
     );
   }
 

@@ -454,3 +454,11 @@
   box-shadow: 0 0 0 2px var(--brand, var(--gs-accent));
   transition: box-shadow 180ms ease;
 }
+
+@media (max-width: 1023px) {
+  .gs-v2-board-column[data-mobile-single-lane="true"] {
+    min-height: 0;
+    background: transparent;
+    padding: 0;
+  }
+}

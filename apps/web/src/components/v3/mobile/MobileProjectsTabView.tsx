@@ -1,5 +1,10 @@
 import { useMemo, useRef, useState } from "react";
-import type { Project } from "@gamestudio/protocol";
+import {
+  clampProgressPct,
+  computeProjectProgressSummary,
+  resolveProjectMilestoneSummary,
+  type Project,
+} from "@gamestudio/protocol";
 import { PROJECT_ENGINE_LABELS } from "../../../lib/domains/domain-registry";
 import { useMobileTabScrollRestore } from "../../../lib/mobile-navigation";
 import {
@@ -10,11 +15,12 @@ import {
   getMobileProjectBadgeTone,
   getProjectInitial,
 } from "../../../lib/v3/project-presentation";
+import { useScopedWorkItems } from "../../../lib/v3/use-scoped-work-items";
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../icons";
-import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { StatusDot } from "../../ui/StatusDot";
+import "../../../styles/v3/mobile-workbench.css";
 
 export interface MobileProjectsTabViewProps {
   projects?: ReadonlyArray<Project>;
@@ -29,9 +35,10 @@ export interface MobileProjectsTabViewProps {
 type PulseFilter = "all" | "running" | "needs_you";
 
 /**
- * Mobile v9.0 Tab 3 — `项目` Root Overview (Phase A mount contract for Phase C).
- * Displays a compact 3-segment pulse strip and circular-badge project cards.
- * Tapping a card pushes `MobileProjectWorkbench` (hiding the bottom tab bar).
+ * Mobile v9.0 Tab 3 — 「项目」总览页。
+ * 提供 3 段单容器脉搏条（活跃项目 / 运行中 Agent / 待我拍板，支持一键筛选与二次点击清除）、
+ * 正圆徽标项目卡（含里程碑进度条与百分比、运行态点、条件琥珀待拍板徽标、设为作用域），
+ * 点击卡片本体压栈进入单项目移动工作台（隐藏底部 Tab Bar）。
  */
 export function MobileProjectsTabView({
   projects: projectsProp,
@@ -51,6 +58,13 @@ export function MobileProjectsTabView({
   useMobileTabScrollRestore("projects", scrollRef);
 
   const projects = projectsProp ?? data?.projects ?? [];
+  const allScope = useMemo(() => ({ kind: "all" as const }), []);
+  const scopedWork = useScopedWorkItems(allScope, projects, {
+    enabled: projects.length > 0,
+    includeDispatch: false,
+    includeMembers: false,
+  });
+
   const currentScopeProjectId =
     activeScopeProjectId !== undefined
       ? activeScopeProjectId
@@ -68,20 +82,27 @@ export function MobileProjectsTabView({
     [data?.dispatchOverview?.projects],
   );
 
+  const getRunningCount = (projectId: string) => {
+    const ov = overviewByProjectId.get(projectId);
+    const attn = v3?.projectAttentionById?.[projectId];
+    return Math.max(
+      ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
+      attn?.runningCount ?? 0,
+    );
+  };
+
+  const getNeedsCount = (projectId: string) => {
+    const ov = overviewByProjectId.get(projectId);
+    const attn = v3?.projectAttentionById?.[projectId];
+    return Math.max(ov?.pendingDecisionCount ?? 0, attn?.needsYouCount ?? 0);
+  };
+
   const metrics = useMemo(() => {
     let runningAgents = 0;
     let needsYou = 0;
     for (const proj of projects) {
-      const ov = overviewByProjectId.get(proj.id);
-      const attn = v3?.projectAttentionById?.[proj.id];
-      runningAgents += Math.max(
-        ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
-        attn?.runningCount ?? 0,
-      );
-      needsYou += Math.max(
-        ov?.pendingDecisionCount ?? 0,
-        attn?.needsYouCount ?? 0,
-      );
+      runningAgents += getRunningCount(proj.id);
+      needsYou += getNeedsCount(proj.id);
     }
     return {
       activeProjects: projects.filter((p) => p.status !== "archived").length,
@@ -93,14 +114,18 @@ export function MobileProjectsTabView({
   const filteredProjects = useMemo(() => {
     if (pulseFilter === "all") return projects;
     return projects.filter((proj) => {
-      const ov = overviewByProjectId.get(proj.id);
-      const attn = v3?.projectAttentionById?.[proj.id];
-      if (pulseFilter === "running") {
-        return Math.max(ov?.runningCount ?? ov?.activeWorkersCount ?? 0, attn?.runningCount ?? 0) > 0;
-      }
-      return Math.max(ov?.pendingDecisionCount ?? 0, attn?.needsYouCount ?? 0) > 0;
+      if (pulseFilter === "running") return getRunningCount(proj.id) > 0;
+      return getNeedsCount(proj.id) > 0;
     });
   }, [overviewByProjectId, projects, pulseFilter, v3?.projectAttentionById]);
+
+  const handleTogglePulse = (segId: PulseFilter) => {
+    if (segId === "all") {
+      setPulseFilter("all");
+      return;
+    }
+    setPulseFilter((prev) => (prev === segId ? "all" : segId));
+  };
 
   return (
     <div
@@ -109,7 +134,7 @@ export function MobileProjectsTabView({
       data-mobile-scroll-root="true"
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3 pb-[max(16px,env(safe-area-inset-bottom,0px))]"
     >
-      {/* Compact 3-segment pulse strip */}
+      {/* Compact 3-segment hairline-divided pulse strip */}
       <div
         data-testid="mobile-projects-pulse-strip"
         className="grid grid-cols-3 divide-x divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
@@ -128,16 +153,21 @@ export function MobileProjectsTabView({
               type="button"
               data-testid={`mobile-projects-pulse-${seg.id}`}
               data-active={active ? "true" : "false"}
-              onClick={() => setPulseFilter(seg.id)}
+              aria-pressed={active}
+              onClick={() => handleTogglePulse(seg.id)}
               className={`flex min-h-[60px] flex-col items-center justify-center gap-0.5 px-2 py-2.5 text-center transition-colors ${
                 active
                   ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
-                  : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  : "bg-transparent active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               }`}
             >
               <span className="inline-flex items-center gap-1 text-[16px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
-                {seg.value > 0 && seg.tone === "success" ? <StatusDot tone="success" size={6} /> : null}
-                {seg.value > 0 && seg.tone === "warning" ? <StatusDot tone="warning" size={6} /> : null}
+                {seg.value > 0 && seg.tone === "success" ? (
+                  <StatusDot tone="success" size={6} />
+                ) : null}
+                {seg.value > 0 && seg.tone === "warning" ? (
+                  <StatusDot tone="warning" size={6} />
+                ) : null}
                 <span>{seg.value}</span>
               </span>
               <span className="truncate text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
@@ -148,7 +178,24 @@ export function MobileProjectsTabView({
         })}
       </div>
 
-      {/* Project list */}
+      {pulseFilter !== "all" ? (
+        <div className="flex items-center justify-between px-0.5 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <span>
+            已筛选：{pulseFilter === "running" ? "运行中 Agent" : "待我拍板"}（{filteredProjects.length}）
+          </span>
+          <button
+            type="button"
+            data-testid="mobile-projects-clear-filter"
+            onClick={() => setPulseFilter("all")}
+            className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name="close" size="xs" />
+            <span>清除筛选</span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Project cards */}
       {filteredProjects.length === 0 ? (
         <div className="flex flex-1 flex-col items-center justify-center py-10">
           <EmptyState
@@ -158,7 +205,7 @@ export function MobileProjectsTabView({
             description={
               projects.length === 0
                 ? "创建第一个游戏项目，或前往创意工作室快速启动。"
-                : "切换上方筛选条件查看全部项目。"
+                : "点击上方脉搏指标或清除筛选查看全部项目。"
             }
             primaryAction={
               projects.length === 0 && onOpenCreateProject
@@ -172,18 +219,25 @@ export function MobileProjectsTabView({
       ) : (
         <div data-testid="mobile-projects-list" className="flex flex-col gap-2.5">
           {filteredProjects.map((proj) => {
-            const ov = overviewByProjectId.get(proj.id);
-            const attn = v3?.projectAttentionById?.[proj.id];
-            const runningCount = Math.max(
-              ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
-              attn?.runningCount ?? 0,
-            );
-            const needsCount = Math.max(
-              ov?.pendingDecisionCount ?? 0,
-              attn?.needsYouCount ?? 0,
-            );
+            const runningCount = getRunningCount(proj.id);
+            const needsCount = getNeedsCount(proj.id);
             const isScoped = currentScopeProjectId === proj.id;
             const engineLabel = PROJECT_ENGINE_LABELS[proj.engineType] ?? proj.engineType;
+            const projItems = (scopedWork.workItemsByProject.get(proj.id) ?? []).filter(
+              (item) => item.archivedAt == null,
+            );
+            const milestone = resolveProjectMilestoneSummary(projItems);
+            const progressSummary = computeProjectProgressSummary(projItems);
+            const milestoneTitle = milestone ? milestone.item.title : "总进度";
+            const doneCount = milestone ? milestone.doneCount : progressSummary.doneCount;
+            const totalCount = milestone ? milestone.totalCount : progressSummary.totalCount;
+            const progressPct = clampProgressPct(
+              milestone
+                ? milestone.progressPct
+                : totalCount > 0
+                  ? (doneCount / totalCount) * 100
+                  : 0,
+            );
 
             return (
               <div
@@ -191,13 +245,13 @@ export function MobileProjectsTabView({
                 data-testid={`mobile-project-card-${proj.id}`}
                 className="flex min-w-0 flex-col gap-2 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5"
               >
-                <div className="flex items-start gap-3">
-                  <button
-                    type="button"
-                    data-testid={`mobile-project-open-${proj.id}`}
-                    onClick={() => onOpenWorkbench(proj.id)}
-                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left"
-                  >
+                <button
+                  type="button"
+                  data-testid={`mobile-project-open-${proj.id}`}
+                  onClick={() => onOpenWorkbench(proj.id)}
+                  className="flex min-h-[44px] min-w-0 w-full flex-col items-stretch overflow-hidden gap-2.5 border-0 bg-transparent p-0 text-left"
+                >
+                  <div className="flex min-w-0 w-full items-center gap-3">
                     <span
                       aria-hidden="true"
                       data-avatar-shape="circle"
@@ -210,17 +264,20 @@ export function MobileProjectsTabView({
                         <span className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
                           {proj.name}
                         </span>
-                        <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span className="shrink-0 rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] font-medium leading-[14px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {engineLabel}
                         </span>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                         <span className="inline-flex items-center gap-1">
                           <StatusDot tone={runningCount > 0 ? "success" : "neutral"} size={6} />
                           <span>{runningCount > 0 ? `${runningCount} 运行中` : "空闲"}</span>
                         </span>
                         {needsCount > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
+                          <span
+                            data-testid={`mobile-project-needs-pill-${proj.id}`}
+                            className="gs-mob-proj-needs-pill"
+                          >
                             <StatusDot tone="warning" size={6} />
                             <span>{needsCount} 待拍板</span>
                           </span>
@@ -228,20 +285,51 @@ export function MobileProjectsTabView({
                       </div>
                     </div>
                     <StudioIcon name="chevron-right" size="sm" tone="muted" className="shrink-0" />
-                  </button>
-                </div>
+                  </div>
+
+                  {/* Milestone progress bar + tabular percentage */}
+                  <div
+                    data-testid={`mobile-project-progress-${proj.id}`}
+                    className="flex w-full flex-col gap-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      <span className="min-w-0 truncate">{milestoneTitle}</span>
+                      <span className="shrink-0 font-mono tabular-nums text-[var(--foreground,var(--gs-text-strong))]">
+                        {totalCount > 0 ? `${progressPct}% · ${doneCount}/${totalCount}` : `${progressPct}%`}
+                      </span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-label={`${proj.name} 进度`}
+                      aria-valuenow={progressPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      className="gs-mob-proj-progress-track"
+                    >
+                      <div
+                        className="gs-mob-proj-progress-fill"
+                        data-complete={progressPct >= 100 && totalCount > 0 ? "true" : "false"}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </button>
 
                 {onSetProjectScope ? (
-                  <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      testId={`mobile-project-scope-btn-${proj.id}`}
-                      className="min-h-[44px] px-2 text-[12px]"
+                  <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1">
+                    <button
+                      type="button"
+                      data-testid={`mobile-project-scope-btn-${proj.id}`}
                       onClick={() => onSetProjectScope(proj.id)}
+                      className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-[12px] font-medium ${
+                        isScoped
+                          ? "text-[var(--foreground,var(--gs-text-strong))]"
+                          : "text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      }`}
                     >
-                      {isScoped ? "当前作用域" : "设为作用域"}
-                    </Button>
+                      {isScoped ? <StudioIcon name="check" size="xs" /> : null}
+                      <span>{isScoped ? "当前作用域" : "设为作用域"}</span>
+                    </button>
                   </div>
                 ) : null}
               </div>
@@ -252,13 +340,13 @@ export function MobileProjectsTabView({
 
       {/* Subtle footer shortcuts for zero-cut discoverability */}
       {onOpenCreatorStudio || onOpenGovernance ? (
-        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
           {onOpenCreatorStudio ? (
             <button
               type="button"
               data-testid="mobile-projects-quick-creator-studio"
               onClick={onOpenCreatorStudio}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <span className="flex items-center gap-2.5">
                 <StudioIcon name="wand" size="sm" tone="muted" />
@@ -272,7 +360,7 @@ export function MobileProjectsTabView({
               type="button"
               data-testid="mobile-projects-quick-governance"
               onClick={onOpenGovernance}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <span className="flex items-center gap-2.5">
                 <StudioIcon name="shield" size="sm" tone="muted" />
