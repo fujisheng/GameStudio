@@ -746,8 +746,8 @@ describe("Wave 4-3: Complete per-project pause isolation, plugin appCtx detachme
     );
     expect(gradleSrc).toContain('project.findProperty("versionName")');
     expect(gradleSrc).toContain('project.findProperty("versionCode")');
-    expect(gradleSrc).toContain('?: "0.9.0"');
-    expect(gradleSrc).toContain("?: 39)");
+    expect(gradleSrc).toContain('?: "0.9.1"');
+    expect(gradleSrc).toContain("?: 40)");
 
     const capCfg = fs.readFileSync(
       path.join(REPO_ROOT, "apps/mobile/capacitor.config.ts"),
