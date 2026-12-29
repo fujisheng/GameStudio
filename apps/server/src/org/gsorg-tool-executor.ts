@@ -1,4 +1,6 @@
 import {
+  FileAccessModeSchema,
+  FullCheckoutReasonCodeSchema,
   OrgAgentDispatchBatchInputSchema,
   OrgAgentDispatchDecisionSchema,
   OrgConcludeGroupInputSchema,
@@ -9,13 +11,19 @@ import {
   OrgRetryTicketInputSchema,
   OrgStopTicketInputSchema,
   TicketDependencySpecSchema,
+  WorkspaceModeV2Schema,
   auditCoordinatorBoundary,
   formatCoordinatorBoundaryRejection,
   getAllowedGsorgToolNames,
+  isReadOnlyAnalysisRequest,
+  type BotReplyPolicy,
   type BotTurnActionRecord,
+  type FileAccessMode,
+  type FullCheckoutReasonCode,
   type OrgProjectPermission,
   type ReadScopeTier,
   type TicketDependencySpec,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../services/json-helpers.js";
 import type { MemberOrgAclService } from "./member-org-acl.js";
@@ -39,6 +47,10 @@ export interface GsorgToolCallContext {
   triggerIsPrivateDm?: boolean;
   hopCount: number;
   callIndex: number;
+  missionId?: string | null;
+  replyPolicy?: BotReplyPolicy;
+  ensureActiveMission?: (titleHint: string) => string | null;
+  onMissionWorkBound?: (missionId: string) => void;
   onActionRecorded?: (record: BotTurnActionRecord) => void;
   onContextRefRead?: (kind: string, id: string, label?: string) => void;
 }
@@ -58,6 +70,10 @@ export interface GsorgDispatchBridge {
     missionId?: string | null;
     batchId?: string | null;
     ownerMemberId: string;
+    workspaceMode?: WorkspaceModeV2;
+    accessMode?: FileAccessMode;
+    targetPaths?: string[];
+    fullCheckoutReason?: FullCheckoutReasonCode;
   }) => {
     ticketId: string;
     title?: string;
@@ -86,6 +102,10 @@ export interface GsorgDispatchBridge {
       dependencySpec?: Partial<TicketDependencySpec>;
       summaryRef?: string;
       artifactIds?: string[];
+      workspaceMode?: WorkspaceModeV2;
+      accessMode?: FileAccessMode;
+      targetPaths?: string[];
+      fullCheckoutReason?: FullCheckoutReasonCode;
     }>;
   }) => {
     batchId: string;
@@ -175,6 +195,57 @@ const READ_ONLY_AUTONOMY_ALLOWED_TASK_TYPES = new Set([
   "playtest",
   "audit",
 ]);
+
+function resolveWorkspaceDispatchOptions(input: {
+  title: string;
+  mandate: string;
+  workspaceMode?: unknown;
+  accessMode?: unknown;
+  targetPaths?: unknown;
+  fullCheckoutReason?: unknown;
+}): {
+  workspaceMode?: WorkspaceModeV2;
+  accessMode?: FileAccessMode;
+  targetPaths?: string[];
+  fullCheckoutReason?: FullCheckoutReasonCode;
+} {
+  const wsParsed =
+    input.workspaceMode !== undefined
+      ? WorkspaceModeV2Schema.safeParse(input.workspaceMode)
+      : null;
+  const accParsed =
+    input.accessMode !== undefined
+      ? FileAccessModeSchema.safeParse(input.accessMode)
+      : null;
+  const reasonParsed =
+    input.fullCheckoutReason !== undefined
+      ? FullCheckoutReasonCodeSchema.safeParse(input.fullCheckoutReason)
+      : null;
+  const targetPaths = Array.isArray(input.targetPaths)
+    ? input.targetPaths
+        .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+        .map((v) => v.trim())
+        .slice(0, 64)
+    : undefined;
+
+  let workspaceMode = wsParsed?.success ? wsParsed.data : undefined;
+  let accessMode = accParsed?.success ? accParsed.data : undefined;
+  if (
+    !workspaceMode &&
+    !accessMode &&
+    isReadOnlyAnalysisRequest(`${input.title}\n${input.mandate}`)
+  ) {
+    workspaceMode = "shared_readonly";
+    accessMode = "readonly";
+  }
+
+  return {
+    ...(workspaceMode ? { workspaceMode } : {}),
+    ...(accessMode ? { accessMode } : {}),
+    ...(targetPaths && targetPaths.length > 0 ? { targetPaths } : {}),
+    ...(reasonParsed?.success ? { fullCheckoutReason: reasonParsed.data } : {}),
+  };
+}
 
 function summarizeForAudit(val: unknown): string {
   try {
@@ -495,6 +566,7 @@ export class GsorgToolExecutor {
               ...(typeof args.payload === "object" && args.payload ? (args.payload as Record<string, unknown>) : {}),
               botTurnId: ctx.botTurnId,
               triggerHopCount: ctx.hopCount,
+              ...(ctx.replyPolicy ? { replyPolicy: ctx.replyPolicy } : {}),
             },
             idempotencyKey,
           },
@@ -519,7 +591,11 @@ export class GsorgToolExecutor {
             subject: "",
             bodyMd,
             replyToMessageId: replyToMessageId || undefined,
-            payload: { botTurnId: ctx.botTurnId, triggerHopCount: ctx.hopCount },
+            payload: {
+              botTurnId: ctx.botTurnId,
+              triggerHopCount: ctx.hopCount,
+              ...(ctx.replyPolicy ? { replyPolicy: ctx.replyPolicy } : {}),
+            },
             idempotencyKey: `${ctx.botTurnId}:${ctx.callIndex}:org_reply`,
           },
           { memberId: ctx.memberId, isBot: true },
@@ -578,21 +654,30 @@ export class GsorgToolExecutor {
         this.assertPermission(ctx, "edit_items", toolName);
         const descriptionMd = String(args.descriptionMd ?? "");
         this.assertBoundary("org_item_description", descriptionMd);
+        const itemTitle = String(args.title ?? "");
+        const resolvedMissionId =
+          typeof args.missionId === "string" && args.missionId.trim()
+            ? args.missionId.trim()
+            : (ctx.missionId ?? ctx.ensureActiveMission?.(itemTitle) ?? undefined);
         const created = this.workItemService.createWorkItem(
           ctx.projectId,
           {
-            title: String(args.title ?? ""),
+            title: itemTitle,
             descriptionMd,
             doneMeans: String(args.doneMeans ?? ""),
             itemType: typeof args.itemType === "string" ? args.itemType : "task",
             priority: typeof args.priority === "string" ? args.priority : "p2",
             parentItemId: typeof args.parentItemId === "string" ? args.parentItemId : undefined,
+            ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
             ownerMemberId: ctx.memberId,
             assigneeMemberId:
               typeof args.assigneeMemberId === "string" ? args.assigneeMemberId : undefined,
           },
           { memberId: ctx.memberId },
         );
+        if (resolvedMissionId) {
+          ctx.onMissionWorkBound?.(resolvedMissionId);
+        }
         return { item: created };
       }
       case "org_item_set": {
@@ -741,16 +826,32 @@ export class GsorgToolExecutor {
               this.assertCircuitBreakerClear(ctx, item.itemId);
             }
           }
+          const batchMissionId =
+            parsedBatch.data.missionId ??
+            ctx.missionId ??
+            ctx.ensureActiveMission?.(parsedBatch.data.items[0]?.title ?? "批量派单任务") ??
+            null;
           const created = this.dispatchBridge.createBatchTicketsForMember({
             projectId: ctx.projectId,
             ownerMemberId: ctx.memberId,
-            missionId: parsedBatch.data.missionId ?? null,
+            missionId: batchMissionId,
             batchId: parsedBatch.data.batchId,
             items: parsedBatch.data.items.map((item) => ({
               ...item,
               taskType: item.taskType ?? defaultTaskType,
+              ...resolveWorkspaceDispatchOptions({
+                title: item.title,
+                mandate: item.mandate,
+                workspaceMode: item.workspaceMode,
+                accessMode: item.accessMode,
+                targetPaths: item.targetPaths,
+                fullCheckoutReason: item.fullCheckoutReason,
+              }),
             })),
           });
+          if (created.missionId ?? batchMissionId) {
+            ctx.onMissionWorkBound?.((created.missionId ?? batchMissionId)!);
+          }
           for (const ticket of created.tickets) {
             if (ticket.itemId && this.workItemService.getWorkItem(ctx.projectId, ticket.itemId)) {
               this.workItemService.addLink(
@@ -801,7 +902,9 @@ export class GsorgToolExecutor {
         }
 
         const missionId =
-          typeof args.missionId === "string" && args.missionId.trim() ? args.missionId.trim() : null;
+          typeof args.missionId === "string" && args.missionId.trim()
+            ? args.missionId.trim()
+            : (ctx.missionId ?? ctx.ensureActiveMission?.(title) ?? null);
         const batchId =
           typeof args.batchId === "string" && args.batchId.trim() ? args.batchId.trim() : null;
         const dependsOnTicketIds = Array.isArray(args.dependsOnTicketIds)
@@ -809,6 +912,14 @@ export class GsorgToolExecutor {
               .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
               .map((v) => v.trim())
           : undefined;
+        const wsOpts = resolveWorkspaceDispatchOptions({
+          title,
+          mandate,
+          workspaceMode: args.workspaceMode,
+          accessMode: args.accessMode,
+          targetPaths: args.targetPaths,
+          fullCheckoutReason: args.fullCheckoutReason,
+        });
 
         const ticket = this.dispatchBridge.createDirectTicketForWorkItem({
           projectId: ctx.projectId,
@@ -824,7 +935,11 @@ export class GsorgToolExecutor {
           missionId,
           batchId,
           ownerMemberId: ctx.memberId,
+          ...wsOpts,
         });
+        if (ticket.missionId ?? missionId) {
+          ctx.onMissionWorkBound?.((ticket.missionId ?? missionId)!);
+        }
         if (itemId && this.workItemService.getWorkItem(ctx.projectId, itemId)) {
           this.workItemService.addLink(
             ctx.projectId,

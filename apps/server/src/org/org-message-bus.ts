@@ -30,8 +30,10 @@ import {
   formatCoordinatorBoundaryRejection,
   isBotMemberKind,
   isOffsetInsideRanges,
+  resolveBotReplyPolicy,
   resolveMemberRuntimePolicy,
   type AutoGroupPolicyMode,
+  type BotReplyPolicy,
   type BotTurnStatus,
   type DelegationPolicyMode,
   type DynamicGroupMeta,
@@ -675,6 +677,8 @@ export interface OrgMessageBusPhase2Hooks {
     msgType: OrgMessage["msgType"];
     bodyMd: string;
     hopCount: number;
+    replyPolicy?: BotReplyPolicy | null;
+    threadKind?: string | null;
   }) => {
     action: "allow" | "suppress_ack" | "hold_and_escalate";
     heldReason: string | null;
@@ -1886,10 +1890,21 @@ export class OrgMessageBus {
     const replyParent = data.replyToMessageId
       ? (this.db
           .prepare(
-            `SELECT author_member_id, hop_count FROM ${t.orgMessages} WHERE id = ? AND project_id = ? LIMIT 1`,
+            `SELECT om.author_member_id, om.author_user_id, om.msg_type, om.hop_count,
+                    m.kind AS author_member_kind
+             FROM ${t.orgMessages} om
+             LEFT JOIN members m ON m.id = om.author_member_id
+             WHERE om.id = ? AND om.project_id = ?
+             LIMIT 1`,
           )
           .get(data.replyToMessageId, projectId) as
-          | { author_member_id: string | null; hop_count: number }
+          | {
+              author_member_id: string | null;
+              author_user_id: string | null;
+              msg_type: string;
+              hop_count: number;
+              author_member_kind: string | null;
+            }
           | undefined)
       : undefined;
     const triggerHopFromPayload =
@@ -1905,6 +1920,79 @@ export class OrgMessageBus {
             ? triggerHopFromPayload + 1
             : (this.phase2Hooks?.getLatestBotHopInThread?.(projectId, threadId) ?? 0) + 1;
 
+    let effectiveReplyPolicy: BotReplyPolicy | undefined;
+    if (isBotMemberKind(senderKind)) {
+      const payloadPolicy = data.payload?.replyPolicy;
+      if (payloadPolicy === "mandatory_reply" || payloadPolicy === "optional_no_reply") {
+        effectiveReplyPolicy = payloadPolicy;
+      } else if (replyParent) {
+        const parentAuthorKind =
+          !replyParent.author_member_id && !replyParent.author_user_id
+            ? "system"
+            : replyParent.author_member_kind === "pipeline"
+              ? "system"
+              : replyParent.author_member_kind
+                ? replyParent.author_member_kind
+                : replyParent.author_user_id
+                  ? "human"
+                  : "system";
+        if (parentAuthorKind === "human") {
+          const parentMentionRows = this.db
+            .prepare(
+              `SELECT resolved_member_id FROM ${t.orgMentions}
+               WHERE message_id = ? AND resolved_member_id IS NOT NULL`,
+            )
+            .all(data.replyToMessageId!) as Array<{ resolved_member_id: string }>;
+          effectiveReplyPolicy = resolveBotReplyPolicy({
+            authorKind: "human",
+            threadKind: thread.kind,
+            msgType: replyParent.msg_type,
+            mentionedMemberIds: parentMentionRows.map((r) => r.resolved_member_id),
+            targetMemberId: actor.memberId ?? null,
+          }).replyPolicy;
+        }
+      } else if (thread.kind === "dm" || thread.kind === "home") {
+        const lastOther = this.db
+          .prepare(
+            `SELECT om.author_member_id, om.author_user_id, om.msg_type,
+                    m.kind AS author_member_kind
+             FROM ${t.orgMessages} om
+             LEFT JOIN members m ON m.id = om.author_member_id
+             WHERE om.project_id = ? AND om.thread_id = ?
+               AND (? IS NULL OR om.author_member_id IS NULL OR om.author_member_id <> ?)
+             ORDER BY om.created_at DESC, om.rowid DESC
+             LIMIT 1`,
+          )
+          .get(projectId, threadId, actor.memberId ?? null, actor.memberId ?? null) as
+          | {
+              author_member_id: string | null;
+              author_user_id: string | null;
+              msg_type: string;
+              author_member_kind: string | null;
+            }
+          | undefined;
+        if (lastOther) {
+          const lastKind =
+            !lastOther.author_member_id && !lastOther.author_user_id
+              ? "system"
+              : lastOther.author_member_kind === "pipeline"
+                ? "system"
+                : lastOther.author_member_kind
+                  ? lastOther.author_member_kind
+                  : lastOther.author_user_id
+                    ? "human"
+                    : "system";
+          if (lastKind === "human") {
+            effectiveReplyPolicy = resolveBotReplyPolicy({
+              authorKind: "human",
+              threadKind: thread.kind,
+              msgType: lastOther.msg_type,
+            }).replyPolicy;
+          }
+        }
+      }
+    }
+
     const guardrailDecision =
       !actor.isSystem && this.phase2Hooks?.checkMessageGuardrails
         ? this.phase2Hooks.checkMessageGuardrails({
@@ -1914,6 +2002,8 @@ export class OrgMessageBus {
             msgType: data.msgType,
             bodyMd: data.bodyMd,
             hopCount,
+            replyPolicy: effectiveReplyPolicy,
+            threadKind: thread.kind,
           })
         : { action: "allow" as const, heldReason: null };
 

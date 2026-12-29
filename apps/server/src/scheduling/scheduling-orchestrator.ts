@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import {
   MAX_HOOK_CHAIN_DEPTH,
+  isExplorePlanConverted,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   type ChatInteractionMode,
   type ChatQuote,
@@ -26,6 +28,8 @@ import {
   type WorkerStreamEntry,
 } from "@gamestudio/protocol";
 import type { OrgDecisionActor, OrgLifecycleHooks, OrgMessageAuthor } from "../org/org-hooks.js";
+import { upsertStructuredCardMessageInDb } from "../org/org-message-bus.js";
+import { isGlobalOrgScopeId } from "../org/org-scope.js";
 import { DispatchAttachmentService } from "../services/dispatch-attachment-service.js";
 import type { EvolutionService } from "../services/evolution-service.js";
 import { ReportAnnotationService } from "../services/report-annotation-service.js";
@@ -36,7 +40,11 @@ import { AcpRuntimeDriver } from "./acp-runtime-driver.js";
 import { CapabilityDispatchResolver, type EffectiveModelCatalogResult } from "./capability-dispatch.js";
 import { reconcileStaleDecisionCards } from "./decision-card-lifecycle.js";
 import type { DependencyEvalAction } from "./dependency-manager.js";
-import { EffectsQueue, type EffectRecord } from "./effects-queue.js";
+import {
+  EffectPermanentFailureError,
+  EffectsQueue,
+  type EffectRecord,
+} from "./effects-queue.js";
 import {
   RecoveryTracker,
   createDefaultConnectivityProbe,
@@ -131,6 +139,9 @@ export class SchedulingOrchestrator {
   readonly imageGenRegistry = new ImageGenCapabilityRegistry();
   readonly connectivityProbe: ConnectivityProbe;
   readonly state: OrchestratorRuntimeState;
+  private botTurnDeadLetterHandler:
+    | ((input: { turnId: string; projectId: string | null; errorMessage: string }) => void)
+    | null = null;
 
   constructor(readonly deps: SchedulingOrchestratorDeps) {
     this.connectivityProbe = deps.connectivityProbe ?? createDefaultConnectivityProbe();
@@ -164,6 +175,9 @@ export class SchedulingOrchestrator {
       sweepIntervalMs: 2000,
       baseBackoffMs: 1000,
       maxBackoffMs: 60_000,
+      onDeadLetter: (item, error) => {
+        this.handleEffectDeadLetter(item, error);
+      },
     });
     this.slots = new WorkerSlots(initialSettings.maxConcurrentWorkers, () => {
       this.effects.rescheduleMatchingDueNow(
@@ -252,6 +266,186 @@ export class SchedulingOrchestrator {
 
   setOrgLifecycleHooks(hooks: OrgLifecycleHooks | null): void {
     this.state.orgHooks = hooks;
+  }
+
+  setBotTurnDeadLetterHandler(
+    handler:
+      | ((input: { turnId: string; projectId: string | null; errorMessage: string }) => void)
+      | null,
+  ): void {
+    this.botTurnDeadLetterHandler = handler;
+  }
+
+  private handleEffectDeadLetter(item: EffectRecord, error: unknown): void {
+    const now = Date.now();
+    const rawMsg = error instanceof Error ? error.message : String(error ?? item.lastError ?? "Unknown error");
+    const redactedReason = redactSensitiveText(rawMsg).slice(0, 500);
+    const errorCategory =
+      error instanceof EffectPermanentFailureError ? error.category : null;
+
+    if (item.kind === "explore_turn") {
+      const payload = item.payload as { projectId?: string; planId?: string };
+      const projectId = typeof payload.projectId === "string" ? payload.projectId : null;
+      if (!projectId) return;
+      const planId =
+        typeof payload.planId === "string" && payload.planId.trim()
+          ? payload.planId.trim()
+          : (this.state.activeExplorePlanIdsByProject.get(projectId) ?? null);
+      this.state.activeExploreTurns.delete(projectId);
+      this.state.exploreTurnActedProjects.delete(projectId);
+      this.state.activeExplorePlanIdsByProject.delete(projectId);
+      this.state.activeExploreRevisionContext.delete(projectId);
+
+      if (planId) {
+        const existingPlan = this.harness.getPlan(planId);
+        if (existingPlan && !isExplorePlanConverted(existingPlan)) {
+          const failedPlan: ExplorePlan = {
+            ...existingPlan,
+            status: "failed",
+            revising: false,
+            failureReason: redactedReason,
+            failedAt: now,
+            latestExplorerNote: redactedReason,
+            updatedAt: now,
+          };
+          this.deps.db
+            .prepare(
+              `UPDATE explore_plans
+               SET status = 'failed', failure_reason = ?, failed_at = ?, plan_json = ?, updated_at = ?
+               WHERE id = ? AND status != 'expanded'`,
+            )
+            .run(redactedReason, now, JSON.stringify(failedPlan), now, planId);
+          this.upsertCreativeReportAnchorMessage(projectId, failedPlan, {
+            revising: false,
+          });
+          try {
+            const cardPayload = this.buildCreativeReportCardPayload(
+              projectId,
+              failedPlan,
+              false,
+            );
+            upsertStructuredCardMessageInDb(
+              this.deps.db,
+              {
+                projectId,
+                cardKind: "explore_plan_card",
+                subject: `方案探索失败 · ${existingPlan.title}`.slice(0, 160),
+                bodyMd: `方案探索无法继续：${redactedReason}`,
+                payload: {
+                  planId,
+                  cardStatus: "failed",
+                  exploreTurn: true,
+                  ...(errorCategory ? { errorCategory } : {}),
+                  failureReason: redactedReason,
+                  failedAt: now,
+                  creativeReportCard: cardPayload,
+                },
+                idempotencyKey: `card:explore_plan_card:${planId}`,
+                onDuplicate: "update",
+              },
+              {
+                onCardPersisted: (ev) => {
+                  this.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+                    threadId: ev.threadId,
+                    messageId: ev.messageId,
+                    msgType: ev.msgType,
+                    ts: ev.ts,
+                  });
+                },
+              },
+            );
+          } catch {
+            // Non-fatal: plan status and anchor card already updated
+          }
+        }
+      }
+      this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+      return;
+    }
+
+    if (item.kind === "launch_assignment") {
+      const payload = item.payload as { ticketId?: string; projectId?: string };
+      const ticketId =
+        typeof payload.ticketId === "string" && payload.ticketId.trim()
+          ? payload.ticketId.trim()
+          : item.effectKey;
+      const ticket = this.engine.getTicket(ticketId);
+      if (!ticket || ticket.status !== "queued") return;
+      const reportJson = JSON.stringify({ state: "failed", summary: redactedReason });
+      const res = this.deps.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'failed',
+               error_category = COALESCE(?, error_category),
+               requires_user_action = 1,
+               execution_phase = 'failed',
+               retained_reason = ?,
+               latest_report_json = ?,
+               updated_at = ?
+           WHERE id = ? AND status = 'queued'`,
+        )
+        .run(
+          errorCategory,
+          `failed:${redactedReason.slice(0, 120)}`,
+          reportJson,
+          now,
+          ticketId,
+        );
+      if (res.changes > 0) {
+        this.deps.db
+          .prepare(
+            `UPDATE scheduling_assignments
+             SET status = 'failed',
+                 error_category = COALESCE(?, error_category),
+                 last_error = ?,
+                 ended_at = COALESCE(ended_at, ?)
+             WHERE ticket_id = ? AND status IN ('pending', 'running')`,
+          )
+          .run(errorCategory, redactedReason, now, ticketId);
+        this.syncTicketProjection(ticketId);
+        this.state.orgHooks?.onTicketChanged?.(ticketId);
+        this.syncProjectThreadState(ticket.projectId);
+        this.deps.onBroadcastDispatchUpdated?.(ticket.projectId);
+      }
+      return;
+    }
+
+    if (item.kind === "bot_turn") {
+      const payload = item.payload as { turnId?: string; projectId?: string };
+      const turnId =
+        typeof payload.turnId === "string" && payload.turnId.trim()
+          ? payload.turnId.trim()
+          : null;
+      const projectId =
+        typeof payload.projectId === "string" && payload.projectId.trim()
+          ? payload.projectId.trim()
+          : null;
+      if (!turnId) return;
+      if (this.botTurnDeadLetterHandler) {
+        this.botTurnDeadLetterHandler({
+          turnId,
+          projectId,
+          errorMessage: redactedReason,
+        });
+        return;
+      }
+      const turnTable =
+        projectId && isGlobalOrgScopeId(projectId)
+          ? "studio_global_bot_turns"
+          : "bot_turns";
+      this.deps.db
+        .prepare(
+          `UPDATE ${turnTable}
+           SET status = 'failed',
+               outcome = 'failed',
+               error_message = ?,
+               ended_at = COALESCE(ended_at, ?),
+               updated_at = ?
+           WHERE id = ? AND status IN ('queued', 'running')`,
+        )
+        .run(redactedReason, now, now, turnId);
+    }
   }
 
   private get orgHooks(): OrgLifecycleHooks | null {

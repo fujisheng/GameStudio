@@ -7,6 +7,7 @@ import {
   isBotAckOnlyMessage,
   isBotMemberKind,
   resolveMemberRuntimePolicy,
+  type BotReplyPolicy,
   type BotTurnOutcome,
   type MemberRuntimeTokenPolicy,
   type OrgGuardrailConfig,
@@ -399,14 +400,17 @@ export class OrgGuardrailService {
     msgType: OrgMessageType;
     bodyMd: string;
     hopCount: number;
+    replyPolicy?: BotReplyPolicy | null;
+    threadKind?: string | null;
   }): MessageGuardrailDecision {
     if (!isBotMemberKind(input.senderKind)) {
       return { action: "allow", heldReason: null };
     }
     const cfg = this.getEffectiveConfig(input.projectId);
 
-    // Ack-only courtesy suppression
+    // Ack-only courtesy suppression (exempt mandatory direct human replies & @mentions)
     if (
+      input.replyPolicy !== "mandatory_reply" &&
       cfg.suppressBotAckOnlyMessages &&
       (input.msgType === "chat" ||
         input.msgType === "answer" ||
