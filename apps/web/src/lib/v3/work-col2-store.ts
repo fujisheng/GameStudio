@@ -46,7 +46,7 @@ const BOOKMARK_STORAGE_PREFIX = "gamestudio_work_bookmarks_v5:";
 
 const EMPTY_STATE: WorkCol2ProjectState = Object.freeze({
   sortBy: "updated" as const,
-  statusFilter: "active" as const,
+  statusFilter: "all" as const,
   selectedItemId: null,
   activeSubTabByItemId: Object.freeze({}) as Record<string, WorkDetailSubTab>,
   bookmarkedItemIds: Object.freeze([]) as unknown as string[],
@@ -89,7 +89,7 @@ function ensureProjectState(projectId: string): WorkCol2ProjectState {
   if (!existing) {
     existing = {
       sortBy: "updated",
-      statusFilter: "active",
+      statusFilter: "all",
       selectedItemId: null,
       activeSubTabByItemId: {},
       bookmarkedItemIds: readBookmarksFromStorage(projectId),

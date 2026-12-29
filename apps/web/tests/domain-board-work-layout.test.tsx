@@ -667,17 +667,22 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(screen.queryByTestId("col2-work-focus-all")).toBeNull();
       expect(screen.getByTestId("col2-work-status-filter")).toBeInTheDocument();
 
-      // 4 lifecycle groups: default "active" hides completed; switching to "all" reveals completed
+      // 4 lifecycle groups: default "all" shows completed (collapsed when active items exist); switching to "active" hides completed
       const executingGroup = screen.getByTestId("col2-work-group-executing");
       expect(executingGroup.textContent).toContain("进行中");
+      const completedGroup = screen.getByTestId("col2-work-group-completed");
+      const completedToggle = within(completedGroup).getByRole("button", { expanded: false });
+      expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
+      await user.click(completedToggle);
+      expect(within(completedGroup).getByTestId("col2-work-item-wi-1190")).toBeInTheDocument();
+      await user.click(within(completedGroup).getByRole("button", { expanded: true }));
+      expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
+      await user.click(screen.getByTestId("col2-work-status-filter"));
+      await user.click(await screen.findByRole("menuitem", { name: "全部进行中" }));
       expect(screen.queryByTestId("col2-work-group-completed")).toBeNull();
       await user.click(screen.getByTestId("col2-work-status-filter"));
       await user.click(await screen.findByRole("menuitem", { name: "全部任务" }));
-      const completedGroup = screen.getByTestId("col2-work-group-completed");
-      const completedToggle = within(completedGroup).getByRole("button", { expanded: true });
-      expect(within(completedGroup).getByTestId("col2-work-item-wi-1190")).toBeInTheDocument();
-      await user.click(completedToggle);
-      expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
+      expect(screen.getByTestId("col2-work-group-completed")).toBeInTheDocument();
 
       // Row anatomy: P1 monospace, WI-1215, Kiro, compact ticket + checklist progress
       const row = screen.getByTestId("col2-work-item-wi-1215");
@@ -762,6 +767,26 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(screen.queryByTestId("col2-work-group-executing")).toBeNull();
       await user.click(screen.getByTestId("col2-work-empty-reset-btn"));
       expect(await screen.findByTestId("col2-work-item-wi-1215")).toBeInTheDocument();
+    });
+
+    it("auto-expands completed group when project has only completed tasks and still allows manual collapse", async () => {
+      const user = userEvent.setup();
+      clearProjectOverviewCache(PROJECT.id);
+      const completedOnly = ITEMS.find((item) => item.id === "wi-1190")!;
+      vi.spyOn(api, "listWorkItems").mockResolvedValue({ items: [completedOnly] } as never);
+      vi.spyOn(api, "listProjectTaskReports").mockResolvedValue({ reports: [] } as never);
+      vi.spyOn(api, "getProjectHarnessState").mockResolvedValue({ plans: [] } as never);
+
+      renderWithProviders(
+        <WorkCol2Panel projectId={PROJECT.id} project={PROJECT} onCollapse={vi.fn()} />,
+      );
+
+      const completedGroup = await screen.findByTestId("col2-work-group-completed");
+      const toggleBtn = within(completedGroup).getByRole("button", { expanded: true });
+      expect(within(completedGroup).getByTestId("col2-work-item-wi-1190")).toBeInTheDocument();
+      await user.click(toggleBtn);
+      expect(within(completedGroup).getByRole("button", { expanded: false })).toBeInTheDocument();
+      expect(within(completedGroup).queryByTestId("col2-work-item-wi-1190")).toBeNull();
     });
 
     it("nests child WorkItems under parent row with compact progress and auto-expands on child selection", async () => {

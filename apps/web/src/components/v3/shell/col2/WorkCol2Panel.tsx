@@ -130,7 +130,10 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
-  const [doneGroupOpen, setDoneGroupOpen] = useState(false);
+  const [doneGroupOpenOverride, setDoneGroupOpenOverride] = useState<boolean | null>(null);
+  useEffect(() => {
+    setDoneGroupOpenOverride(null);
+  }, [isAllScope, safeProjectId]);
   const [unlinkedOpen, setUnlinkedOpen] = useState(false);
   const [plansOpen, setPlansOpen] = useState(false);
   const [expandedParentIds, setExpandedParentIds] = useState<Record<string, boolean>>({});
@@ -473,6 +476,16 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     return buckets;
   }, [filteredWorkItems, linkedJobsByItemId, resolvedParentById]);
 
+  const hasActiveGroupedItems =
+    grouped.executing.length > 0 ||
+    grouped.reviewing.length > 0 ||
+    grouped.backlog.length > 0;
+  const effectiveDoneGroupOpen =
+    doneGroupOpenOverride !== null
+      ? doneGroupOpenOverride
+      : statusFilter === "completed" ||
+        (!hasActiveGroupedItems && grouped.completed.length > 0);
+
   const filteredUnlinkedReports = useMemo(() => {
     const q = filterState.searchQuery.trim().toLowerCase();
     if (!q) return unlinkedReports;
@@ -531,8 +544,8 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     isAllScope
       ? (["all", "active", "backlog", "executing", "reviewing", "exception", "completed"] as const)
       : ([
-          "active",
           "all",
+          "active",
           "backlog",
           "executing",
           "reviewing",
@@ -549,12 +562,12 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     onSelect: () => {
       if (isAllScope) {
         setGlobalStatusFilter(key);
-        if (key === "completed" || key === "all") setDoneGroupOpen(true);
+        if (key === "completed" || key === "all") setDoneGroupOpenOverride(true);
         return;
       }
       if (!safeProjectId) return;
       setWorkCol2StatusFilter(safeProjectId, key);
-      if (key === "completed" || key === "all") setDoneGroupOpen(true);
+      if (key === "completed" || key === "all") setDoneGroupOpenOverride(true);
       if (key === "unlinked_reports") setUnlinkedOpen(true);
     },
   }));
@@ -695,6 +708,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
   const hasActiveSearchOrFilters = isAllScope
     ? Boolean(effectiveSearchQuery.trim()) || activeProjectFilter !== "all" || statusFilter !== "all"
     : Boolean(filterState.searchQuery.trim()) ||
+      statusFilter !== "all" ||
       filterState.lifecycleFilter !== "all" ||
       filterState.stageFilter !== "all" ||
       filterState.priorityFilter !== "all" ||
@@ -712,17 +726,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
     if (!safeProjectId) return;
     setBoardSearchQuery(safeProjectId, "");
     clearAllBoardFilters(safeProjectId);
-    const hasNonCompleted = activeWorkItems.some(
-      (item) =>
-        deriveWorkItemLifecycle(item, linkedJobsByItemId.get(item.id)).stage !==
-        "completed",
-    );
-    setWorkCol2StatusFilter(
-      safeProjectId,
-      statusFilter !== "unlinked_reports" && !hasNonCompleted && activeWorkItems.length > 0
-        ? "all"
-        : "active",
-    );
+    setWorkCol2StatusFilter(safeProjectId, "all");
   };
 
   const createTargetProjectId = isAllScope
@@ -1195,12 +1199,12 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
               <div className="gs-v5-master-group-head flex h-[28px] items-center justify-between gap-1 px-1.5">
                 <button
                   type="button"
-                  aria-expanded={doneGroupOpen}
-                  onClick={() => setDoneGroupOpen((v) => !v)}
+                  aria-expanded={effectiveDoneGroupOpen}
+                  onClick={() => setDoneGroupOpenOverride(!effectiveDoneGroupOpen)}
                   className="inline-flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
                 >
                   <StudioIcon
-                    name={doneGroupOpen ? "chevron-down" : "chevron-right"}
+                    name={effectiveDoneGroupOpen ? "chevron-down" : "chevron-right"}
                     size="xs"
                     className="shrink-0 text-[var(--faint-foreground)]"
                   />
@@ -1216,7 +1220,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                   </span>
                 </button>
               </div>
-              {doneGroupOpen ? <div className="flex flex-col gap-0.5">{renderItems()}</div> : null}
+              {effectiveDoneGroupOpen ? <div className="flex flex-col gap-0.5">{renderItems()}</div> : null}
             </section>
           );
         }
