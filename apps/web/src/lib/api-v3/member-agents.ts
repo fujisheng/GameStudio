@@ -3,6 +3,7 @@ import type {
   MemberAgentListQuery,
   MemberAgentSpawnInput,
   SchedulingErrorCategory,
+  SessionPurpose,
   TicketDependencyProgress,
   WorkspaceModeV2,
 } from "@gamestudio/protocol";
@@ -26,6 +27,9 @@ export interface MemberAgentRecord {
   modelEffort: string | null;
   ownerMemberId: string | null;
   itemId: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
   missionId: string | null;
   batchId: string | null;
   dependsOnTicketIds: string[];

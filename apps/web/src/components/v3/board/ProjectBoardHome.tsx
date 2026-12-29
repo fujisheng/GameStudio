@@ -1897,7 +1897,7 @@ export function ProjectBoardHome({
       backlog: "需求待办",
       planning: "方案设计",
       executing: "执行中",
-      reviewing: "验收中",
+      reviewing: "待审阅",
       completed: "已完成",
     };
     activeChipList.push({

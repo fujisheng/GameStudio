@@ -21,7 +21,7 @@ const STEPS: ReadonlyArray<{
   { stage: "backlog", label: "需求待办", targetSubTab: "overview" },
   { stage: "planning", label: "方案设计", targetSubTab: "plan" },
   { stage: "executing", label: "执行中", targetSubTab: "execution" },
-  { stage: "reviewing", label: "验收中", targetSubTab: "report" },
+  { stage: "reviewing", label: "待审阅", targetSubTab: "report" },
   { stage: "completed", label: "已完成", targetSubTab: "report" },
 ];
 

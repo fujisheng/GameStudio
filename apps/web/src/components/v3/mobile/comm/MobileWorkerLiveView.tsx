@@ -2,18 +2,28 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   EXECUTION_PHASE_META,
   deriveExecutionPhaseFromLegacy,
+  type WorkItem,
 } from "@gamestudio/protocol";
 import { api, type WorkerJob } from "../../../../lib/api";
 import type { MemberAgentRecord } from "../../../../lib/api-v3/member-agents";
 import { formatElapsedCompact } from "../../../../lib/dispatch-turn-status";
 import { mobileNavStackActions } from "../../../../lib/mobile-navigation";
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
+import { getSessionPurposeLabel } from "../../../../lib/session-lineage-ui";
 import { useOptionalStudio } from "../../../../lib/store";
 import { useWorkerLiveSession } from "../../../../lib/use-worker-live-session";
+import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
+import {
+  clearProjectOverviewCache,
+  useProjectOverviewData,
+} from "../../../../lib/v3/use-project-overview-data";
+import { invalidateScopedWorkItemsCache } from "../../../../lib/v3/use-scoped-work-items";
 import { useSwipeDismissKeyboard } from "../../../../lib/v3/use-swipe-dismiss-keyboard";
+import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import { StudioIcon } from "../../../icons";
 import { WorkerLiveChatPanel } from "../../../WorkerLiveChatPanel";
 import { UnifiedChatHeader } from "../../../chat/UnifiedChatHeader";
+import { ActionSheet } from "../../../ui/ActionSheet";
 import { useMenuTrigger, type MenuItem } from "../../../ui/Menu";
 import { StatusDot } from "../../../ui/StatusDot";
 
@@ -44,6 +54,10 @@ export function mergeWorkerJobsWithMemberAgents(
         specMd: "",
         status: agent.status,
         ownerMemberId: agent.ownerMemberId,
+        itemId: agent.itemId ?? null,
+        initiatorMemberId: agent.initiatorMemberId ?? agent.ownerMemberId ?? null,
+        initiatorDisplayName: agent.initiatorDisplayName ?? null,
+        sessionPurpose: agent.sessionPurpose ?? null,
         liveActivity: agent.liveActivity,
         recovery: agent.recovery ?? null,
         telemetry: agent.telemetry ?? null,
@@ -65,7 +79,9 @@ export interface MobileWorkerLiveViewProps {
   projectName?: string;
   jobId: string;
   jobs: WorkerJob[];
+  workItems?: ReadonlyArray<WorkItem>;
   onBack: () => void;
+  onOpenWorkItem?: (itemId: string) => void;
   backLabel?: string;
   onRefresh?: () => Promise<void> | void;
 }
@@ -79,13 +95,21 @@ export function MobileWorkerLiveView({
   projectName,
   jobId,
   jobs,
+  workItems: propWorkItems,
   onBack,
+  onOpenWorkItem,
   backLabel = "返回",
   onRefresh,
 }: MobileWorkerLiveViewProps) {
   const studio = useOptionalStudio();
+  const v3 = useOptionalWorkspaceV3();
   const rightDock = useOptionalRightDockActions();
+  const overviewData = useProjectOverviewData(projectId, {
+    includeSecondary: false,
+  });
   const [busyAction, setBusyAction] = useState(false);
+  const [linkingBusy, setLinkingBusy] = useState(false);
+  const [linkSheetOpen, setLinkSheetOpen] = useState(false);
   const [showRawLogs, setShowRawLogs] = useState(false);
   const streamWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -260,6 +284,79 @@ export function MobileWorkerLiveView({
     ? `${activeJob.agentId ?? "acp"} · ${activeJob.effectiveModelLabel ?? activeJob.modelId ?? "默认模型"}`
     : null;
 
+  const availableWorkItems = useMemo(
+    () => (propWorkItems ?? overviewData.workItems ?? []).filter((w) => w.archivedAt == null),
+    [overviewData.workItems, propWorkItems],
+  );
+  const boundWorkItem = useMemo(
+    () =>
+      activeJob?.itemId
+        ? (availableWorkItems.find((w) => w.id === activeJob.itemId) ?? null)
+        : null,
+    [activeJob?.itemId, availableWorkItems],
+  );
+  const purposeLabel = getSessionPurposeLabel(activeJob?.sessionPurpose);
+  const currentMemberId = studio?.currentMemberId ?? null;
+  const isPersonalAdHoc = Boolean(
+    activeJob &&
+      !activeJob.itemId &&
+      (activeJob.sessionPurpose === "ad_hoc" ||
+        (currentMemberId != null &&
+          activeJob.initiatorMemberId != null &&
+          activeJob.initiatorMemberId === currentMemberId) ||
+        (!activeJob.dispatchMessageId &&
+          currentMemberId != null &&
+          activeJob.ownerMemberId === currentMemberId)),
+  );
+
+  const navigateToWorkItem = (itemId: string) => {
+    if (onOpenWorkItem) {
+      onOpenWorkItem(itemId);
+      return;
+    }
+    if (v3?.enterProjectTasks) {
+      v3.enterProjectTasks(projectId, { itemId, navigationMode: "drill" });
+      return;
+    }
+    studio?.openWorkItem?.(projectId, itemId, { navigationMode: "drill" });
+  };
+
+  const handleLinkToWorkItem = async (targetItemId: string) => {
+    if (linkingBusy) return;
+    setLinkingBusy(true);
+    setError(null);
+    try {
+      await api.linkSessionToWorkItem(projectId, targetItemId, jobId);
+      clearProjectOverviewCache(projectId);
+      invalidateScopedWorkItemsCache(projectId);
+      studio?.bumpWorkItemsVersion?.(projectId);
+      await Promise.all([loadLogs(), onRefresh?.()]);
+      navigateToWorkItem(targetItemId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "关联任务失败");
+    } finally {
+      setLinkingBusy(false);
+    }
+  };
+
+  const handleConvertToWorkItem = async () => {
+    if (linkingBusy) return;
+    setLinkingBusy(true);
+    setError(null);
+    try {
+      const res = await api.convertTicketToWorkItem(projectId, jobId);
+      clearProjectOverviewCache(projectId);
+      invalidateScopedWorkItemsCache(projectId);
+      studio?.bumpWorkItemsVersion?.(projectId);
+      await onRefresh?.();
+      navigateToWorkItem(res.item.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "转为任务失败");
+    } finally {
+      setLinkingBusy(false);
+    }
+  };
+
   return (
     <section
       data-testid="mobile-worker-live-view"
@@ -286,6 +383,68 @@ export function MobileWorkerLiveView({
           </button>
         }
       />
+
+      {activeJob && (activeJob.itemId || isPersonalAdHoc) ? (
+        <div
+          data-testid="mobile-worker-lineage-bar"
+          className="gs-hairline-b flex h-[34px] shrink-0 items-center justify-between gap-2 bg-[var(--surface,var(--gs-surface-subtle))] px-3 text-[12px]"
+        >
+          {activeJob.itemId ? (
+            <button
+              type="button"
+              data-testid="mobile-worker-lineage-work-item"
+              onClick={() => navigateToWorkItem(activeJob.itemId!)}
+              className="flex min-w-0 flex-1 items-center gap-1.5 border-0 bg-transparent p-0 text-left text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="link" size="xs" className="shrink-0 opacity-70" aria-hidden />
+              <span className="truncate">
+                {boundWorkItem
+                  ? `${formatWorkItemKey(boundWorkItem)} · ${boundWorkItem.title}`
+                  : activeJob.itemId}
+              </span>
+              {purposeLabel ? (
+                <span className="shrink-0 text-[11px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  · {purposeLabel}
+                </span>
+              ) : null}
+            </button>
+          ) : (
+            <>
+              <span
+                data-testid="mobile-worker-personal-badge"
+                className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                个人会话
+                {activeJob.initiatorDisplayName ? ` · ${activeJob.initiatorDisplayName}` : ""}
+              </span>
+              {isPersonalAdHoc ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  {availableWorkItems.length > 0 ? (
+                    <button
+                      type="button"
+                      data-testid="mobile-worker-link-work-item-btn"
+                      disabled={linkingBusy}
+                      onClick={() => setLinkSheetOpen(true)}
+                      className="inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                    >
+                      关联任务
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    data-testid="mobile-worker-convert-work-item-btn"
+                    disabled={linkingBusy}
+                    onClick={() => void handleConvertToWorkItem()}
+                    className="inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))]"
+                  >
+                    转为任务
+                  </button>
+                </div>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
 
       {error ? (
         <div className="shrink-0 px-3 pt-2">
@@ -384,6 +543,21 @@ export function MobileWorkerLiveView({
       </div>
 
       {overflowMenu.menu}
+      <ActionSheet
+        open={linkSheetOpen}
+        onClose={() => setLinkSheetOpen(false)}
+        title="关联已有任务"
+        testId="mobile-worker-link-work-item-sheet"
+        items={availableWorkItems.slice(0, 20).map((wi) => ({
+          id: wi.id,
+          label: `${formatWorkItemKey(wi)} · ${wi.title}`,
+          testId: `mobile-worker-link-option-${wi.id}`,
+          onSelect: () => {
+            setLinkSheetOpen(false);
+            void handleLinkToWorkItem(wi.id);
+          },
+        }))}
+      />
     </section>
   );
 }

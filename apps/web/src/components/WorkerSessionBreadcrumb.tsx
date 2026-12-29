@@ -7,11 +7,15 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import type { SessionPurpose, WorkItem } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import { Menu, type MenuItem } from "./ui/Menu";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import type { WorkerSessionSummary } from "../lib/api";
 import { getWorkerJobStatusMeta } from "../lib/dispatch-turn-status";
+import { getSessionPurposeLabel } from "../lib/session-lineage-ui";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
+import { formatWorkItemKey } from "../lib/v3/key-tasks";
 import type { ProjectViewMode } from "../lib/store";
 import {
   buildWorkerSessionBreadcrumb,
@@ -41,6 +45,17 @@ export interface WorkerSessionBreadcrumbProps {
   onSwitchSiblingJob?: (jobId: string) => void;
   onSelectAssignment?: (assignmentId: string | null) => void;
   testIdPrefix?: string;
+  workItemId?: string | null;
+  workItemNumber?: number | null;
+  workItemTitle?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
+  isPersonalAdHocSession?: boolean;
+  availableWorkItems?: ReadonlyArray<Pick<WorkItem, "id" | "number" | "title" | "archivedAt">>;
+  linkingBusy?: boolean;
+  onNavigateWorkItem?: (itemId: string) => void;
+  onLinkWorkItem?: (targetItemId: string) => void;
+  onConvertToWorkItem?: () => void;
 }
 
 export function WorkerSessionBreadcrumb({
@@ -59,11 +74,24 @@ export function WorkerSessionBreadcrumb({
   onSwitchSiblingJob,
   onSelectAssignment,
   testIdPrefix = "worker-breadcrumb",
+  workItemId = null,
+  workItemNumber = null,
+  workItemTitle = null,
+  initiatorDisplayName = null,
+  sessionPurpose = null,
+  isPersonalAdHocSession = false,
+  availableWorkItems = [],
+  linkingBusy = false,
+  onNavigateWorkItem,
+  onLinkWorkItem,
+  onConvertToWorkItem,
 }: WorkerSessionBreadcrumbProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [linkMenuOpen, setLinkMenuOpen] = useState(false);
   const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const linkBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const segments = useMemo(
     () =>
@@ -148,6 +176,29 @@ export function WorkerSessionBreadcrumb({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [switcherOpen]);
+
+  const isAdHoc = !workItemId && (isPersonalAdHocSession || sessionPurpose === "ad_hoc");
+  const purposeLabel = getSessionPurposeLabel(sessionPurpose);
+  const boundTaskDisplay = workItemId
+    ? `${workItemNumber ? `WI-${workItemNumber} ` : ""}${workItemTitle?.trim() || taskSeg.label}`
+    : taskSeg.label;
+  const workerDisplayLabel =
+    purposeLabel &&
+    sessionPurpose !== "ad_hoc" &&
+    !workerSeg.label.includes(purposeLabel)
+      ? `${purposeLabel} · ${workerSeg.label}`
+      : workerSeg.label;
+  const linkMenuItems: MenuItem[] = availableWorkItems
+    .filter((wi) => wi.archivedAt == null)
+    .slice(0, 20)
+    .map((wi) => ({
+      id: wi.id,
+      label: `${formatWorkItemKey(wi)} ${wi.title}`,
+      onSelect: () => {
+        setLinkMenuOpen(false);
+        onLinkWorkItem?.(wi.id);
+      },
+    }));
 
   const navTestId =
     testIdPrefix === "worker-breadcrumb"
@@ -312,6 +363,23 @@ export function WorkerSessionBreadcrumb({
         <span className="min-w-0 truncate">{projectSeg.label}</span>
       </button>
 
+      {initiatorDisplayName?.trim() ? (
+        <>
+          <StudioIcon
+            name="chevron-right"
+            size="xs"
+            tone="muted"
+            className="shrink-0 opacity-45"
+          />
+          <span
+            data-testid={`${testIdPrefix}-initiator`}
+            className="shrink-0 truncate max-w-[110px] px-1 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]"
+          >
+            {initiatorDisplayName.trim()}
+          </span>
+        </>
+      ) : null}
+
       <StudioIcon
         name="chevron-right"
         size="xs"
@@ -319,16 +387,42 @@ export function WorkerSessionBreadcrumb({
         className="shrink-0 opacity-45"
       />
 
-      <button
-        type="button"
-        data-tauri-drag-region="false"
-        data-testid={`${testIdPrefix}-task`}
-        title={taskSeg.tooltip}
-        onClick={onNavigateTask}
-        className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center overflow-hidden rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-      >
-        <span className="min-w-0 truncate">{taskSeg.label}</span>
-      </button>
+      {workItemId ? (
+        <button
+          type="button"
+          data-tauri-drag-region="false"
+          data-testid={`${testIdPrefix}-task`}
+          title={`打开任务详情 · ${boundTaskDisplay}`}
+          onClick={() => {
+            if (onNavigateWorkItem) {
+              onNavigateWorkItem(workItemId);
+            } else {
+              onNavigateTask();
+            }
+          }}
+          className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center overflow-hidden rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        >
+          <span className="min-w-0 truncate">{boundTaskDisplay}</span>
+        </button>
+      ) : isAdHoc ? (
+        <span
+          data-testid={`${testIdPrefix}-personal-badge`}
+          className="inline-flex h-[24px] shrink-0 items-center px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+        >
+          个人会话
+        </span>
+      ) : (
+        <button
+          type="button"
+          data-tauri-drag-region="false"
+          data-testid={`${testIdPrefix}-task`}
+          title={taskSeg.tooltip}
+          onClick={onNavigateTask}
+          className="inline-flex h-[24px] min-w-[48px] max-w-[260px] flex-initial items-center overflow-hidden rounded-md px-1.5 text-[13px] font-medium tracking-[-0.01em] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+        >
+          <span className="min-w-0 truncate">{taskSeg.label}</span>
+        </button>
+      )}
 
       <StudioIcon
         name="chevron-right"
@@ -351,7 +445,7 @@ export function WorkerSessionBreadcrumb({
             switcherOpen ? "bg-[var(--gs-surface-hover)]" : ""
           }`}
         >
-          <span className="truncate">{workerSeg.label}</span>
+          <span className="truncate">{workerDisplayLabel}</span>
           {siblingJobs.length > 1 && (
             <span className="shrink-0 font-mono text-[11px] font-normal gs-text-muted tabular-nums">
               ({siblingJobs.length})
@@ -370,9 +464,9 @@ export function WorkerSessionBreadcrumb({
           data-tauri-drag-region
           data-testid={`${testIdPrefix}-worker`}
           title={workerSeg.tooltip}
-          className="min-w-[100px] max-w-[240px] shrink truncate px-1 py-0.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)]"
+          className="min-w-[80px] max-w-[240px] shrink truncate px-1 py-0.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)]"
         >
-          {workerSeg.label}
+          {workerDisplayLabel}
         </span>
       )}
 
@@ -384,6 +478,49 @@ export function WorkerSessionBreadcrumb({
         <StatusSignalIndicator signal={signal} showQuietIcon />
         <span className={statusMeta.textClass}>{statusMeta.label}</span>
       </span>
+
+      {isAdHoc && (onLinkWorkItem || onConvertToWorkItem) ? (
+        <span className="ml-1 inline-flex shrink-0 items-center gap-1">
+          {onLinkWorkItem && linkMenuItems.length > 0 ? (
+            <>
+              <button
+                ref={linkBtnRef}
+                type="button"
+                data-tauri-drag-region="false"
+                data-testid="worker-session-link-work-item-btn"
+                disabled={linkingBusy}
+                onClick={() => setLinkMenuOpen((v) => !v)}
+                className="inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] disabled:opacity-50"
+              >
+                关联任务
+              </button>
+              <Menu
+                open={linkMenuOpen}
+                items={linkMenuItems}
+                onClose={() => setLinkMenuOpen(false)}
+                anchorRef={linkBtnRef}
+                ignoreOutsideRefs={[linkBtnRef]}
+                align="start"
+                minWidth={240}
+                ariaLabel="选择要关联的任务"
+                testId="worker-session-link-work-item-menu"
+              />
+            </>
+          ) : null}
+          {onConvertToWorkItem ? (
+            <button
+              type="button"
+              data-tauri-drag-region="false"
+              data-testid="worker-session-convert-work-item-btn"
+              disabled={linkingBusy}
+              onClick={onConvertToWorkItem}
+              className="inline-flex h-[24px] shrink-0 items-center rounded-[5px] border-0 bg-transparent px-1.5 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] disabled:opacity-50"
+            >
+              转为任务
+            </button>
+          ) : null}
+        </span>
+      ) : null}
 
       {switcherMenu &&
         (typeof document !== "undefined"

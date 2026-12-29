@@ -152,6 +152,11 @@ import type {
   ProjectOrgMember,
   ProjectOrgSettings,
   TemplateFieldDiff,
+  ConvertSessionToWorkItemInput,
+  LinkSessionToWorkItemInput,
+  SessionPurpose,
+  WorkItemReviewPolicy,
+  WorkItemSessionStats,
   TaskExceptionState,
   TaskLifecycleStage,
   DerivedTaskLifecycle,
@@ -946,6 +951,11 @@ export interface SchedulingTicket {
   errorCategory?: SchedulingErrorCategory | null;
   errorSummary?: string | null;
   requestedWorkspaceMode?: WorkspaceModeV2 | null;
+  ownerMemberId?: string | null;
+  itemId?: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
@@ -1175,6 +1185,9 @@ export interface WorkerJob {
   dependsOnJobIds: string[];
   ownerMemberId?: string | null;
   itemId?: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
   ticketStatus?: SchedulingTicket["status"] | null;
   dependencySpec?: TicketDependencySpec | null;
   dependencyBlocked?: TicketDependencyBlockedState | null;
@@ -1413,6 +1426,11 @@ export interface TaskReportRecord {
   workItemNumber?: number | null;
   workItemTitle?: string | null;
   explorePlanId?: string | null;
+  sourceSessionId?: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
+  isPersonalSessionReport?: boolean;
 }
 
 export interface ProjectRollupDecisionItem {
@@ -6002,10 +6020,32 @@ export const api = {
     );
   },
 
-  convertTicketToWorkItem(projectId: string, jobId: string) {
+  linkSessionToWorkItem(
+    projectId: string,
+    itemId: string,
+    sessionId: string,
+    options?: Omit<LinkSessionToWorkItemInput, "sessionId">,
+  ) {
+    return requestJson<{ item: WorkItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/link-session`,
+      {
+        method: "POST",
+        body: JSON.stringify({ sessionId, ...(options ?? {}) }),
+      },
+    );
+  },
+
+  convertTicketToWorkItem(
+    projectId: string,
+    jobId: string,
+    input?: ConvertSessionToWorkItemInput,
+  ) {
+    const hasInput = input !== undefined && Object.keys(input).length > 0;
     return requestJson<{ item: WorkItem }>(
       `/api/projects/${encodeURIComponent(projectId)}/work-items/from-ticket/${encodeURIComponent(jobId)}`,
-      { method: "POST" },
+      hasInput
+        ? { method: "POST", body: JSON.stringify(input) }
+        : { method: "POST" },
     );
   },
 
@@ -6756,6 +6796,11 @@ export type {
   SupervisorMission,
   SupervisorMissionStatus,
   TokenEconomyMode,
+  ConvertSessionToWorkItemInput,
+  LinkSessionToWorkItemInput,
+  SessionPurpose,
+  WorkItemReviewPolicy,
+  WorkItemSessionStats,
 };
 
 export interface MemberAgentRecord {
@@ -6769,6 +6814,9 @@ export interface MemberAgentRecord {
   modelEffort: string | null;
   ownerMemberId: string | null;
   itemId: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
   missionId: string | null;
   batchId: string | null;
   dependsOnTicketIds: string[];

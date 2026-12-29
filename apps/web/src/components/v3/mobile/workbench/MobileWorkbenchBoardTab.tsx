@@ -13,6 +13,10 @@ import {
   useMobileNavStack,
 } from "../../../../lib/mobile-navigation";
 import { useOptionalStudio } from "../../../../lib/store";
+import {
+  getWorkItemSessionProgressSummary,
+  isSessionsDoneAwaitingBotReview,
+} from "../../../../lib/session-lineage-ui";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
 import { resolveWorkItemAssigneeDisplay } from "../../../../lib/work-item-assignee";
 import { clearProjectOverviewCache } from "../../../../lib/v3/use-project-overview-data";
@@ -45,7 +49,7 @@ const MOBILE_BOARD_LANES: ReadonlyArray<{
 }> = [
   { key: "backlog", label: "待开始", targetStatus: "planned", targetStage: "backlog" },
   { key: "executing", label: "进行中", targetStatus: "in_progress", targetStage: "executing" },
-  { key: "reviewing", label: "待验收", targetStatus: "in_progress", targetStage: "reviewing" },
+  { key: "reviewing", label: "待审阅", targetStatus: "in_progress", targetStage: "reviewing" },
   { key: "completed", label: "已完成", targetStatus: "done", targetStage: "completed" },
 ];
 
@@ -478,8 +482,19 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                   item.status === "blocked" ||
                   derived.exception === "blocked" ||
                   derived.exception === "failed";
+                const sessionProgress = getWorkItemSessionProgressSummary(
+                  item,
+                  linkedJobsByWorkItemId.get(item.id),
+                );
+                const awaitingBotReview = isSessionsDoneAwaitingBotReview(
+                  item,
+                  derived.stage,
+                  linkedJobsByWorkItemId.get(item.id),
+                );
                 const isRunning =
-                  derived.stage === "executing" && derived.exception === "none";
+                  derived.stage === "executing" &&
+                  derived.exception === "none" &&
+                  !awaitingBotReview;
                 const priLabel = (item.priority || "p2").toUpperCase();
                 const priClass =
                   priLabel === "P0"
@@ -566,6 +581,27 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                         <p className="m-0 line-clamp-2 text-[12px] leading-[17px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                           {item.descriptionMd.trim()}
                         </p>
+                      ) : null}
+                      {awaitingBotReview ? (
+                        <div
+                          data-testid={`mobile-board-session-progress-${item.id}`}
+                          className="inline-flex items-center gap-1 pt-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                        >
+                          <StudioIcon name="terminal" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                          <span className="truncate">
+                            {sessionProgress.completed}/{sessionProgress.total} 子会话已完成 · 待负责机器人复核
+                          </span>
+                        </div>
+                      ) : sessionProgress.running > 0 ? (
+                        <div
+                          data-testid={`mobile-board-session-progress-${item.id}`}
+                          className="inline-flex items-center gap-1 pt-0.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                        >
+                          <StudioIcon name="terminal" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                          <span className="truncate">
+                            {sessionProgress.running}/{sessionProgress.total} 会话运行中
+                          </span>
+                        </div>
                       ) : null}
                     </button>
 

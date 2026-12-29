@@ -58,10 +58,12 @@ import type {
   LaunchWorkflowModalState,
   MobileSubPane,
   NavigationTrigger,
+  PendingCommRouteTarget,
   PendingWorkRouteTarget,
   ProjectViewMode,
   StudioNavigationSlice,
   StudioTab,
+  WorkDetailTargetSubTabCompat,
 } from "./types";
 
 export interface UseNavigationSliceOptions {
@@ -346,6 +348,24 @@ export function useNavigationSlice({
   );
   const clearPendingWorkRouteTarget = useCallback((nonce?: number) => {
     setPendingWorkRouteTarget((prev) => {
+      if (!prev) return prev;
+      if (nonce !== undefined && prev.nonce !== nonce) return prev;
+      return null;
+    });
+  }, []);
+
+  const [pendingCommRouteTarget, setPendingCommRouteTarget] =
+    useState<PendingCommRouteTarget | null>(null);
+  const commRouteNonceRef = useRef(0);
+  const emitCommRouteTarget = useCallback(
+    (target: Omit<PendingCommRouteTarget, "nonce">) => {
+      commRouteNonceRef.current += 1;
+      setPendingCommRouteTarget({ ...target, nonce: commRouteNonceRef.current });
+    },
+    [],
+  );
+  const clearPendingCommRouteTarget = useCallback((nonce?: number) => {
+    setPendingCommRouteTarget((prev) => {
       if (!prev) return prev;
       if (nonce !== undefined && prev.nonce !== nonce) return prev;
       return null;
@@ -943,6 +963,7 @@ export function useNavigationSlice({
         navigationMode?: NavigationTrigger;
         target?: "center" | "right_dock";
         workItemId?: string | null;
+        report?: { workItemId?: string | null } | null;
       },
     ) => {
       const targetPid = projectId ?? selectedProjectIdRef.current;
@@ -1006,12 +1027,14 @@ export function useNavigationSlice({
         }
         return;
       }
-      if (options?.workItemId && resolvedPid) {
-        setWorkCol2SelectedItemId(resolvedPid, options.workItemId);
-        setWorkDetailSubTab(resolvedPid, options.workItemId, "report");
+      const knownWorkItemId =
+        options?.workItemId ?? options?.report?.workItemId ?? null;
+      if (knownWorkItemId && resolvedPid) {
+        setWorkCol2SelectedItemId(resolvedPid, knownWorkItemId);
+        setWorkDetailSubTab(resolvedPid, knownWorkItemId, "report");
         emitWorkRouteTarget({
           projectId: resolvedPid,
-          workItemId: options.workItemId,
+          workItemId: knownWorkItemId,
           subTab: "report",
           standaloneReportId: null,
           standaloneWorkView: null,
@@ -1020,15 +1043,6 @@ export function useNavigationSlice({
         return;
       }
       if (resolvedPid) {
-        setWorkCol2SelectedItemId(resolvedPid, null);
-        emitWorkRouteTarget({
-          projectId: resolvedPid,
-          workItemId: null,
-          subTab: null,
-          standaloneReportId: taskId,
-          standaloneWorkView: null,
-          creativePlanId: null,
-        });
         if (typeof api.getProjectTaskReport === "function") {
           void api
             .getProjectTaskReport(resolvedPid, taskId)
@@ -1046,10 +1060,41 @@ export function useNavigationSlice({
                   standaloneWorkView: null,
                   creativePlanId: null,
                 });
+              } else {
+                setWorkCol2SelectedItemId(resolvedPid, null);
+                emitWorkRouteTarget({
+                  projectId: resolvedPid,
+                  workItemId: null,
+                  subTab: null,
+                  standaloneReportId: taskId,
+                  standaloneWorkView: null,
+                  creativePlanId: null,
+                });
               }
             })
-            .catch(() => undefined);
+            .catch(() => {
+              if (smartRouteLookupSeqRef.current !== lookupSeq) return;
+              setWorkCol2SelectedItemId(resolvedPid, null);
+              emitWorkRouteTarget({
+                projectId: resolvedPid,
+                workItemId: null,
+                subTab: null,
+                standaloneReportId: taskId,
+                standaloneWorkView: null,
+                creativePlanId: null,
+              });
+            });
+          return;
         }
+        setWorkCol2SelectedItemId(resolvedPid, null);
+        emitWorkRouteTarget({
+          projectId: resolvedPid,
+          workItemId: null,
+          subTab: null,
+          standaloneReportId: taskId,
+          standaloneWorkView: null,
+          creativePlanId: null,
+        });
       }
     },
     [
@@ -1499,6 +1544,102 @@ export function useNavigationSlice({
     ],
   );
 
+  const openWorkItem = useCallback(
+    (
+      projectId: string,
+      itemId: string,
+      options?: {
+        subTab?: WorkDetailTargetSubTabCompat;
+        navigationMode?: NavigationTrigger;
+      },
+    ) => {
+      if (!projectId || !itemId) return;
+      const subTab = options?.subTab ?? "overview";
+      recordNavigationBeforeJump(
+        {
+          activeTab: "chat",
+          projectId,
+          projectViewMode: "board",
+        },
+        { navigationMode: options?.navigationMode ?? "drill" },
+      );
+      clearWorkerSessionFocus();
+      applySelectedProjectIdOnly(projectId);
+      setWorkCol2SelectedItemId(projectId, itemId);
+      setWorkDetailSubTab(projectId, itemId, subTab);
+      setProjectViewMode("board");
+      setActiveTabState("chat");
+      emitWorkRouteTarget({
+        projectId,
+        workItemId: itemId,
+        subTab,
+        standaloneReportId: null,
+        standaloneWorkView: null,
+        creativePlanId: null,
+      });
+    },
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      emitWorkRouteTarget,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setProjectViewMode,
+    ],
+  );
+
+  const openOriginThread = useCallback(
+    (
+      projectId: string,
+      threadId: string,
+      options?: {
+        messageId?: string | null;
+        ownerMemberId?: string | null;
+        navigationMode?: NavigationTrigger;
+      },
+    ) => {
+      if (!projectId || !threadId) return;
+      clearWorkerSessionFocus();
+      emitCommRouteTarget({
+        projectId,
+        threadId,
+        messageId: options?.messageId ?? null,
+        ownerMemberId: options?.ownerMemberId ?? null,
+      });
+      if (projectId === "__studio_global__") {
+        recordNavigationBeforeJump(
+          {
+            activeTab: "global_chat",
+            projectId: "all",
+            projectViewMode: "comm",
+          },
+          { navigationMode: options?.navigationMode ?? "drill" },
+        );
+        setActiveTabState("global_chat");
+        return;
+      }
+      recordNavigationBeforeJump(
+        {
+          activeTab: "chat",
+          projectId,
+          projectViewMode: "comm",
+        },
+        { navigationMode: options?.navigationMode ?? "drill" },
+      );
+      applySelectedProjectIdOnly(projectId);
+      setProjectViewMode("comm");
+      setActiveTabState("chat");
+    },
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      emitCommRouteTarget,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setProjectViewMode,
+    ],
+  );
+
   const stageQuoteToProjectChat = useCallback(
     (
       projectId: string,
@@ -1872,6 +2013,10 @@ export function useNavigationSlice({
       openTaskReport,
       pendingWorkRouteTarget,
       clearPendingWorkRouteTarget,
+      pendingCommRouteTarget,
+      clearPendingCommRouteTarget,
+      openOriginThread,
+      openWorkItem,
       selectedCapabilityId,
       setSelectedCapabilityId,
       capabilitiesMobilePane,
@@ -1945,6 +2090,10 @@ export function useNavigationSlice({
       openTaskReport,
       pendingWorkRouteTarget,
       clearPendingWorkRouteTarget,
+      pendingCommRouteTarget,
+      clearPendingCommRouteTarget,
+      openOriginThread,
+      openWorkItem,
       selectedCapabilityId,
       setSelectedCapabilityId,
       capabilitiesMobilePane,

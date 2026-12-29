@@ -169,7 +169,7 @@ export function MilestonePopover({
             <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               {progressSummary.reviewingCount}
             </div>
-            <div className="text-[var(--faint-foreground,var(--gs-text-subtle))]">验收中</div>
+            <div className="text-[var(--faint-foreground,var(--gs-text-subtle))]">待审阅</div>
           </div>
           <div className="rounded-[6px] bg-[var(--muted-fill,var(--gs-surface-subtle))] py-1.5">
             <div className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">

@@ -54,7 +54,7 @@ const STAGE_GROUPS: ReadonlyArray<{
   },
   {
     key: "reviewing",
-    label: "验收中",
+    label: "待审阅",
     dotClass: "bg-[var(--info,var(--gs-accent))]",
   },
   {
@@ -72,7 +72,7 @@ const STAGE_GROUPS: ReadonlyArray<{
 const STATUS_OPTIONS = [
   { value: "planned", label: "待办" },
   { value: "in_progress", label: "进行中" },
-  { value: "reviewing", label: "验收中" },
+  { value: "reviewing", label: "待审阅" },
   { value: "waiting", label: "等待外部" },
   { value: "needs_you", label: "待我拍板" },
   { value: "blocked", label: "阻塞" },

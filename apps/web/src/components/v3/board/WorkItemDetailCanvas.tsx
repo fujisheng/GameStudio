@@ -8,7 +8,6 @@ import {
   type CSSProperties,
 } from "react";
 import {
-  EXECUTION_PHASE_META,
   deriveExecutionPhaseFromLegacy,
   deriveTaskLifecycleStage,
   type BotTurn,
@@ -20,11 +19,13 @@ import {
   type ProjectExecutionTrace,
   type ProjectOrgMember,
   type SchedulingErrorCategory,
+  type SessionPurpose,
   type TaskLifecycleStage,
   type TaskReportDiffFileSummary,
   type WorkItem,
   type WorkItemDetail,
   type WorkItemPriority,
+  type WorkItemReviewPolicy,
   type WorkItemStatus,
   type WorkspaceModeV2,
 } from "@gamestudio/protocol";
@@ -62,6 +63,11 @@ import { clearProjectOverviewCache } from "../../../lib/v3/use-project-overview-
 import { invalidateScopedWorkItemsCache } from "../../../lib/v3/use-scoped-work-items";
 import { setGlobalPreviewProjectId } from "../../../lib/v3/workspace-scope";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
+import {
+  WORK_ITEM_REVIEW_POLICY_LABELS,
+  getPureExecutionStateLabel,
+  getSessionPurposeLabel,
+} from "../../../lib/session-lineage-ui";
 import { resolveWorkItemAssigneeDisplay } from "../../../lib/work-item-assignee";
 import { MemberMicroBadge, PriorityMicroText } from "../../board/WorkItemCard";
 import { ExecutionTelemetryStrip } from "../../execution/ExecutionTelemetryStrip";
@@ -128,13 +134,25 @@ const SUB_TABS: ReadonlyArray<{
 const STATUS_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "planned", label: "待办" },
   { value: "in_progress", label: "进行中" },
-  { value: "reviewing", label: "验收中" },
+  { value: "reviewing", label: "待审阅" },
   { value: "waiting", label: "等待外部" },
   { value: "needs_you", label: "待我拍板" },
   { value: "blocked", label: "阻塞" },
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
 ];
+
+const REVIEW_POLICY_OPTIONS: ReadonlyArray<{ value: WorkItemReviewPolicy; label: string }> = [
+  { value: "require_review", label: WORK_ITEM_REVIEW_POLICY_LABELS.require_review },
+  { value: "auto_complete", label: WORK_ITEM_REVIEW_POLICY_LABELS.auto_complete },
+];
+
+function getEventKindLabel(ev: { kind: string; payload?: Record<string, unknown> | null }): string {
+  if (ev.payload && ev.payload.action === "submit_for_review") {
+    return "提交待审阅";
+  }
+  return EVENT_KIND_LABEL[ev.kind] ?? ev.kind;
+}
 
 const PRIORITY_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: "p0", label: "P0 · 紧急" },
@@ -379,6 +397,7 @@ export function WorkItemDetailCanvas({
 
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [reviewPanelOpen, setReviewPanelOpen] = useState(false);
+  const [requestChangesOpen, setRequestChangesOpen] = useState(false);
   const [reviewComment, setReviewComment] = useState("");
   const [copiedLink, setCopiedLink] = useState(false);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
@@ -485,6 +504,7 @@ export function WorkItemDetailCanvas({
       setExpandedPlanTickets([]);
       setPreviewArtifactPath(null);
       setReviewPanelOpen(false);
+      setRequestChangesOpen(false);
       setPendingStatus(null);
     }
     void loadDetail();
@@ -503,6 +523,10 @@ export function WorkItemDetailCanvas({
         roleLabel: string;
         agentId: string;
         modelLabel: string;
+        initiatorMemberId?: string | null;
+        initiator?: OrgMemberSummary | null;
+        initiatorDisplayName?: string | null;
+        sessionPurpose?: SessionPurpose | null;
         explorePlanId?: string | null;
         branchName?: string | null;
         mergeCommitSha?: string | null;
@@ -552,6 +576,11 @@ export function WorkItemDetailCanvas({
         roleLabel: t.roleLabel || "执行工单",
         agentId: t.agentId || matchedJob?.agentId || "",
         modelLabel: t.effectiveModelLabel || t.modelId || t.agentId || "",
+        initiatorMemberId: t.initiatorMemberId ?? matchedJob?.initiatorMemberId ?? null,
+        initiator: t.initiator ?? null,
+        initiatorDisplayName:
+          t.initiator?.displayName ?? matchedJob?.initiatorDisplayName ?? null,
+        sessionPurpose: t.sessionPurpose ?? matchedJob?.sessionPurpose ?? null,
         explorePlanId: t.explorePlanId ?? null,
         branchName: t.branchName ?? null,
         mergeCommitSha: t.mergeCommitSha ?? null,
@@ -601,6 +630,10 @@ export function WorkItemDetailCanvas({
           roleLabel: j.roleLabel || "执行工单",
           agentId: j.agentId || "",
           modelLabel: j.modelId || j.agentId || "",
+          initiatorMemberId: j.initiatorMemberId ?? null,
+          initiator: null,
+          initiatorDisplayName: j.initiatorDisplayName ?? null,
+          sessionPurpose: j.sessionPurpose ?? null,
           telemetry,
           errorCategory,
           errorSummary: j.errorSummary ?? null,
@@ -652,15 +685,29 @@ export function WorkItemDetailCanvas({
         gateStatus?: string | null;
         executiveSummary?: string | null;
         openAnnotationCount?: number;
+        sourceSessionId?: string | null;
+        initiatorMemberId?: string | null;
+        initiator?: OrgMemberSummary | null;
+        initiatorDisplayName?: string | null;
+        sessionPurpose?: SessionPurpose | null;
       }
     >();
     for (const rep of detail?.linkedReports ?? []) {
+      const matchedTicket = traceTicketList.find(
+        (t) => t.id === (rep.sourceSessionId ?? rep.taskId),
+      );
       map.set(rep.taskId, {
         taskId: rep.taskId,
         title: rep.title,
         previewUrl: rep.previewUrl ?? null,
         executiveSummary: rep.executiveSummary ?? null,
         openAnnotationCount: rep.openAnnotationCount,
+        sourceSessionId: rep.sourceSessionId ?? null,
+        initiatorMemberId: rep.initiatorMemberId ?? matchedTicket?.initiatorMemberId ?? null,
+        initiator: rep.initiator ?? matchedTicket?.initiator ?? null,
+        initiatorDisplayName:
+          rep.initiator?.displayName ?? matchedTicket?.initiatorDisplayName ?? null,
+        sessionPurpose: rep.sessionPurpose ?? matchedTicket?.sessionPurpose ?? null,
       });
     }
     for (const link of detail?.links ?? []) {
@@ -669,12 +716,23 @@ export function WorkItemDetailCanvas({
         map.set(link.ref, {
           taskId: link.ref,
           title: matchedTicket?.title ?? "任务报告",
+          initiatorMemberId: matchedTicket?.initiatorMemberId ?? null,
+          initiator: matchedTicket?.initiator ?? null,
+          initiatorDisplayName: matchedTicket?.initiatorDisplayName ?? null,
+          sessionPurpose: matchedTicket?.sessionPurpose ?? null,
         });
       }
     }
     for (const t of traceTicketList) {
       if (t.hasReport && !map.has(t.id)) {
-        map.set(t.id, { taskId: t.id, title: t.title });
+        map.set(t.id, {
+          taskId: t.id,
+          title: t.title,
+          initiatorMemberId: t.initiatorMemberId ?? null,
+          initiator: t.initiator ?? null,
+          initiatorDisplayName: t.initiatorDisplayName ?? null,
+          sessionPurpose: t.sessionPurpose ?? null,
+        });
       }
     }
     if (currentItem?.latestReportId && !map.has(currentItem.latestReportId)) {
@@ -1079,6 +1137,9 @@ export function WorkItemDetailCanvas({
           currentItem?.assignee,
           currentItem?.requester,
           currentItem?.reviewer,
+          currentItem?.reviewSubmittedBy,
+          ...(detail?.linkedTickets ?? []).map((t) => t.initiator),
+          ...(detail?.linkedReports ?? []).map((r) => r.initiator),
           ...watchers,
         ],
         memberCtx,
@@ -1087,7 +1148,10 @@ export function WorkItemDetailCanvas({
       currentItem?.assignee,
       currentItem?.owner,
       currentItem?.requester,
+      currentItem?.reviewSubmittedBy,
       currentItem?.reviewer,
+      detail?.linkedReports,
+      detail?.linkedTickets,
       memberCtx,
       projectMembers,
       studio?.members,
@@ -1369,6 +1433,7 @@ export function WorkItemDetailCanvas({
       });
       setReviewComment("");
       setReviewPanelOpen(false);
+      setRequestChangesOpen(false);
       notifyChanged();
       await loadDetail();
     } catch (err) {
@@ -1680,6 +1745,24 @@ export function WorkItemDetailCanvas({
       ? reconciledDiffFiles.length
       : (detail?.diffSummaries?.length ?? 0);
 
+  const openOriginThread = useCallback(() => {
+    if (!currentItem?.originThreadId) return;
+    const opts = { messageId: currentItem.originMessageId ?? null };
+    if (v3?.openOriginThread) {
+      void v3.openOriginThread(project.id, currentItem.originThreadId, opts);
+      return;
+    }
+    if (studio?.openOriginThread) {
+      studio.openOriginThread(project.id, currentItem.originThreadId, opts);
+      return;
+    }
+    v3?.enterProjectComm?.(project.id, { navigationMode: "drill" });
+  }, [currentItem?.originMessageId, currentItem?.originThreadId, project.id, studio, v3]);
+
+  const isPendingReview = Boolean(
+    currentItem && (currentItem.isPendingReview || derivedLifecycle?.stage === "reviewing"),
+  );
+
   const hasNeedsYouCard =
     activeSubTab === "overview" &&
     Boolean(derivedLifecycle?.needsYou) &&
@@ -1689,7 +1772,9 @@ export function WorkItemDetailCanvas({
     (!loading && !currentItem) || (activeSubTab === "report" && !activeReportTaskId);
   const hasReportConvertCta =
     activeSubTab === "report" && openAnnotationCount > 0 && !annotationsOpen;
+  const hasOwnerReviewBar = activeSubTab === "overview" && isPendingReview && Boolean(detail?.item);
   const hasInlinePrimaryCta =
+    hasOwnerReviewBar ||
     (reviewPanelOpen && Boolean(detail?.item)) ||
     hasNeedsYouCard ||
     hasPendingReasonBar ||
@@ -1706,13 +1791,13 @@ export function WorkItemDetailCanvas({
     }
     if (stage === "reviewing") {
       return {
-        label: "批准通过",
-        onClick: () => void handleReviewDecision("done", "审阅批准通过", "completed"),
+        label: "确认完成",
+        onClick: () => void handleReviewDecision("done", "Owner 确认验收完成", "completed"),
       };
     }
     if (stage === "executing") {
       return {
-        label: "提交验收",
+        label: "提交审阅",
         onClick: () => void handleTransition("in_progress", undefined, "reviewing"),
       };
     }
@@ -2041,13 +2126,23 @@ export function WorkItemDetailCanvas({
                     >
                       {availableReports.map((rep) => {
                         const isSel = rep.taskId === activeReportTaskId;
+                        const purposeLabel = getSessionPurposeLabel(rep.sessionPurpose);
+                        const initiatorName =
+                          rep.initiator?.displayName ??
+                          rep.initiatorDisplayName ??
+                          (rep.initiatorMemberId
+                            ? resolveMemberDisplay(rep.initiatorMemberId, memberMap, {
+                                fallbackLabel: "",
+                                currentMemberId: studio?.currentMemberId ?? null,
+                              }).displayName
+                            : "");
                         return (
                           <button
                             key={rep.taskId}
                             type="button"
                             data-active={isSel ? "true" : "false"}
                             onClick={() => setSelectedReportId(rep.taskId)}
-                            className={`inline-flex h-[26px] max-w-[240px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] transition-colors ${
+                            className={`inline-flex h-[26px] max-w-[320px] items-center gap-1.5 rounded-[6px] border-0 px-2.5 text-[12px] transition-colors ${
                               isSel
                                 ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-medium text-[var(--foreground,var(--gs-text-strong))]"
                                 : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
@@ -2055,6 +2150,16 @@ export function WorkItemDetailCanvas({
                           >
                             <StudioIcon name="clipboard-check" size="xs" aria-hidden />
                             <span className="truncate">{rep.title}</span>
+                            {purposeLabel ? (
+                              <span className="shrink-0 text-[11px] font-normal text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {purposeLabel}
+                              </span>
+                            ) : null}
+                            {initiatorName ? (
+                              <span className="shrink-0 text-[11px] font-normal text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                                · {initiatorName}
+                              </span>
+                            ) : null}
                           </button>
                         );
                       })}
@@ -2339,7 +2444,105 @@ export function WorkItemDetailCanvas({
                   />
                 ) : null}
 
-                {/* Needs-You inline decision block */}
+                  {isPendingReview && detail?.item ? (
+                    <section
+                      data-testid="work-detail-owner-review-bar"
+                      className="gs-ring-hairline flex flex-col gap-2.5 rounded-[10px] bg-[var(--info-soft,var(--gs-surface-subtle))] p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px]">
+                          <StatusDot tone="info" size={7} />
+                          <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                            待审阅
+                          </span>
+                          <span className="text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                            提交人：
+                            {resolveMemberDisplay(
+                              currentItem.reviewSubmittedByMemberId ?? currentItem.ownerMemberId,
+                              memberMap,
+                              {
+                                preferredName:
+                                  currentItem.reviewSubmittedBy?.displayName ??
+                                  currentItem.owner?.displayName,
+                                fallbackLabel: "负责机器人",
+                                currentMemberId: studio?.currentMemberId ?? null,
+                              },
+                            ).displayName}
+                          </span>
+                          {currentItem.reviewSubmittedAt ? (
+                            <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              · {formatDateTimeShort(currentItem.reviewSubmittedAt)}
+                            </span>
+                          ) : null}
+                          {availableReports.length > 0 ? (
+                            <button
+                              type="button"
+                              data-testid="work-detail-owner-review-report-link"
+                              onClick={() => selectSubTab("report")}
+                              className="inline-flex h-[24px] items-center gap-1 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                            >
+                              <span>查看最新报告 →</span>
+                            </button>
+                          ) : null}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            variant="ghost"
+                            size="md"
+                            disabled={busy}
+                            testId="work-detail-request-changes-btn"
+                            onClick={() => setRequestChangesOpen((v) => !v)}
+                          >
+                            退回修改
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="md"
+                            disabled={busy}
+                            testId="work-detail-approve-done-btn"
+                            onClick={() =>
+                              void handleReviewDecision("done", "Owner 确认验收完成", "completed")
+                            }
+                          >
+                            确认完成
+                          </Button>
+                        </div>
+                      </div>
+                      {requestChangesOpen ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <input
+                            type="text"
+                            data-testid="work-detail-request-changes-input"
+                            value={reviewComment}
+                            onChange={(e) => setReviewComment(e.target.value)}
+                            placeholder="填写退回修改意见…"
+                            className="h-[28px] min-w-[200px] flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))]"
+                          />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy}
+                            testId="work-detail-request-changes-submit"
+                            className="gs-work-detail-inline-submit gs-work-detail-send-active"
+                            onClick={() =>
+                              void handleReviewDecision("in_progress", "退回修改", "executing")
+                            }
+                          >
+                            提交退回
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setRequestChangesOpen(false)}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      ) : null}
+                    </section>
+                  ) : null}
+
+                  {/* Needs-You inline decision block */}
                 {derivedLifecycle?.needsYou && currentItem.needsYouPayload ? (
                   <section
                     ref={needsYouCardRef}
@@ -2615,6 +2818,74 @@ export function WorkItemDetailCanvas({
                       className="gs-work-progress-range h-[28px] w-full"
                     />
                   </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      需求方
+                    </div>
+                    <div
+                      data-testid="work-detail-requester"
+                      className="flex h-[28px] items-center text-[12px] text-[var(--foreground,var(--gs-text))]"
+                    >
+                      <span className="truncate">
+                        {currentItem.requesterMemberId || currentItem.requester
+                          ? resolveMemberDisplay(currentItem.requesterMemberId, memberMap, {
+                              preferredName: currentItem.requester?.displayName,
+                              fallbackLabel: "未记录",
+                              currentMemberId: studio?.currentMemberId ?? null,
+                            }).displayName
+                          : "未记录"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      看板负责人
+                    </div>
+                    <div
+                      data-testid="work-detail-owner"
+                      className="flex h-[28px] items-center text-[12px] text-[var(--foreground,var(--gs-text))]"
+                    >
+                      <span className="truncate">
+                        {resolveMemberDisplay(currentItem.ownerMemberId, memberMap, {
+                          preferredName: currentItem.owner?.displayName,
+                          fallbackLabel: "未指派",
+                          currentMemberId: studio?.currentMemberId ?? null,
+                        }).displayName}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-1" data-testid="work-detail-review-policy">
+                    <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      验收策略
+                    </div>
+                    <StudioSelect
+                      ariaLabel="验收策略"
+                      testId="work-detail-review-policy-select"
+                      value={currentItem.reviewPolicy ?? "require_review"}
+                      onChange={(v) =>
+                        void handlePatch({ reviewPolicy: v as WorkItemReviewPolicy })
+                      }
+                      options={[...REVIEW_POLICY_OPTIONS]}
+                      size="sm"
+                      disabled={busy || !detail?.item}
+                    />
+                  </div>
+                  {currentItem.originThreadId ? (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                        需求来源
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="work-detail-origin-thread-link"
+                        onClick={openOriginThread}
+                        className="inline-flex h-[28px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-0 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:underline"
+                      >
+                        <StudioIcon name="message" size="xs" aria-hidden />
+                        <span>来源对话 →</span>
+                      </button>
+                    </div>
+                  ) : null}
                 </section>
 
                 {pendingStatus ? (
@@ -2783,11 +3054,11 @@ export function WorkItemDetailCanvas({
                   </div>
                 </section>
 
-                {/* Linked tickets & dependencies (strict C4) */}
+                {/* Linked execution sessions & dependencies */}
                 <section className="gs-hairline-t space-y-2.5 pt-4">
                   <div className="flex items-center justify-between">
                     <h2 className="text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                      关联执行工单 ({traceTicketList.length})
+                      关联执行会话 ({traceTicketList.length})
                     </h2>
                     <Button
                       variant="ghost"
@@ -2801,45 +3072,91 @@ export function WorkItemDetailCanvas({
                   </div>
                   {traceTicketList.length === 0 ? (
                     <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                      暂无关联执行工单，点击右上角「派发」可创建 CLI 执行任务。
+                      暂无关联执行会话，点击「派发」可创建 CLI 执行任务。
                     </p>
                   ) : (
                     <div className="divide-y divide-[var(--border,var(--gs-hairline))]">
-                      {traceTicketList.map((ticket) => (
-                        <button
-                          key={ticket.id}
-                          type="button"
-                          data-testid={`work-detail-linked-ticket-${ticket.id}`}
-                          onClick={() => openWorkerInCol4(ticket.id)}
-                          className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <StudioIcon
-                              name="terminal"
-                              size="xs"
-                              className="shrink-0 text-[var(--muted-foreground)]"
-                              aria-hidden
-                            />
-                            <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                              {ticket.title}
+                      {traceTicketList.map((ticket) => {
+                        const purposeLabel = getSessionPurposeLabel(ticket.sessionPurpose, {
+                          roleLabel: ticket.roleLabel,
+                        });
+                        const execState = getPureExecutionStateLabel(
+                          ticket.status,
+                          ticket.ticketStatus,
+                        );
+                        const initiatorName =
+                          ticket.initiator?.displayName ??
+                          ticket.initiatorDisplayName ??
+                          (ticket.initiatorMemberId
+                            ? resolveMemberDisplay(ticket.initiatorMemberId, memberMap, {
+                                fallbackLabel: "",
+                                currentMemberId: studio?.currentMemberId ?? null,
+                              }).displayName
+                            : "");
+                        return (
+                          <button
+                            key={ticket.id}
+                            type="button"
+                            data-testid={`work-detail-linked-ticket-${ticket.id}`}
+                            onClick={() => {
+                              if (rightDockActions?.openRightDockPane) {
+                                openWorkerInCol4(ticket.id);
+                              } else {
+                                studio?.openWorkerLiveSession?.(ticket.id, {
+                                  projectId: project.id,
+                                  target: "center",
+                                });
+                              }
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                          >
+                            <span className="flex min-w-0 flex-col gap-0.5">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <StudioIcon
+                                  name="terminal"
+                                  size="xs"
+                                  className="shrink-0 text-[var(--muted-foreground)]"
+                                  aria-hidden
+                                />
+                                <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                                  {ticket.title}
+                                </span>
+                                {purposeLabel ? (
+                                  <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                                    {purposeLabel}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="flex min-w-0 items-center gap-1.5 pl-5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                {initiatorName ? <span>发起：{initiatorName}</span> : null}
+                                {initiatorName ? <span aria-hidden="true">·</span> : null}
+                                <span className="inline-flex items-center gap-1">
+                                  <StatusDot
+                                    tone={execState.tone}
+                                    size={5}
+                                    pulse={execState.pulse}
+                                  />
+                                  <span>{execState.label}</span>
+                                </span>
+                              </span>
                             </span>
-                          </span>
-                          <ExecutionTelemetryStrip
-                            variant="compact"
-                            projectId={project.id}
-                            ticketId={ticket.id}
-                            telemetry={ticket.telemetry}
-                            ticketStatus={ticket.ticketStatus}
-                            jobStatus={ticket.status}
-                            recoveryState={ticket.recoveryState}
-                            retainedReason={ticket.retainedReason}
-                            lastError={ticket.lastError}
-                            errorCategory={ticket.errorCategory}
-                            workspaceMode={ticket.workspaceMode}
-                            className="shrink-0"
-                          />
-                        </button>
-                      ))}
+                            <ExecutionTelemetryStrip
+                              variant="compact"
+                              projectId={project.id}
+                              ticketId={ticket.id}
+                              telemetry={ticket.telemetry}
+                              ticketStatus={ticket.ticketStatus}
+                              jobStatus={ticket.status}
+                              recoveryState={ticket.recoveryState}
+                              retainedReason={ticket.retainedReason}
+                              lastError={ticket.lastError}
+                              errorCategory={ticket.errorCategory}
+                              workspaceMode={ticket.workspaceMode}
+                              className="shrink-0"
+                            />
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
 
@@ -2982,7 +3299,7 @@ export function WorkItemDetailCanvas({
                                   currentMemberId: studio?.currentMemberId ?? null,
                                 }).displayName}
                               </span>
-                              <span>{EVENT_KIND_LABEL[ev.kind] ?? ev.kind}</span>
+                              <span>{getEventKindLabel(ev)}</span>
                             </span>
                             <span className="tabular-nums">{formatDateTimeShort(ev.createdAt)}</span>
                           </div>
@@ -3317,6 +3634,15 @@ export function WorkItemDetailCanvas({
                                 pulse={isRunning}
                               />
                               <span className="truncate">{ticket.title}</span>
+                              {getSessionPurposeLabel(ticket.sessionPurpose, {
+                                roleLabel: ticket.roleLabel,
+                              }) ? (
+                                <span className="shrink-0 text-[11px] font-normal text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                                  {getSessionPurposeLabel(ticket.sessionPurpose, {
+                                    roleLabel: ticket.roleLabel,
+                                  })}
+                                </span>
+                              ) : null}
                             </button>
                           );
                         })}
@@ -3343,9 +3669,22 @@ export function WorkItemDetailCanvas({
                               {activeTicket.title}
                             </div>
                             <div className="truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              {getSessionPurposeLabel(activeTicket.sessionPurpose, {
+                                roleLabel: activeTicket.roleLabel,
+                              })
+                                ? `${getSessionPurposeLabel(activeTicket.sessionPurpose, {
+                                    roleLabel: activeTicket.roleLabel,
+                                  })} · `
+                                : ""}
+                              {activeTicket.initiatorDisplayName
+                                ? `发起：${activeTicket.initiatorDisplayName} · `
+                                : ""}
                               {activeTicket.roleLabel}
                               {activeTicket.modelLabel ? ` · ${activeTicket.modelLabel}` : ""} ·{" "}
-                              {EXECUTION_PHASE_META[activeTicket.phase].labelZh}
+                              {getPureExecutionStateLabel(
+                                activeTicket.status,
+                                activeTicket.ticketStatus,
+                              ).label}
                               {activeTicket.branchName ? ` · ${activeTicket.branchName}` : ""}
                               {activeTicket.mergeCommitSha
                                 ? ` @ ${activeTicket.mergeCommitSha.slice(0, 7)}`
@@ -3357,9 +3696,10 @@ export function WorkItemDetailCanvas({
                               variant="ghost"
                               size="sm"
                               leadingIcon="terminal"
+                              testId="work-detail-open-worker-session-btn"
                               onClick={() => openWorkerInCol4(activeTicket.id)}
                             >
-                              会话
+                              查看会话
                             </Button>
                             <Button
                               variant="ghost"
@@ -3654,7 +3994,7 @@ export function WorkItemDetailCanvas({
                                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                                     <span>{actor}</span>
                                     <span>·</span>
-                                    <span>{EVENT_KIND_LABEL[ev.kind] ?? ev.kind}</span>
+                                    <span>{getEventKindLabel(ev)}</span>
                                   </div>
                                 </div>
                               </div>
