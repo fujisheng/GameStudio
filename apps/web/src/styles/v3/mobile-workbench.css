@@ -1,0 +1,456 @@
+/* Mobile v9.0 Phase C · Tab 2 收件箱 Inbox Zero + Tab 3 项目总览与单项目工作台专属样式
+ * 仅消费 Multica OKLCH 语义令牌（附 --gs-* 回退）；零硬编码 hex、零毛玻璃滤镜、零左竖条、字号均为 >=11px 整数。
+ */
+
+/* ---------------- Tab 2: 收件箱 Inbox Zero ---------------- */
+
+.gs-mob-inbox-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-mob-inbox-filter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 110ms ease;
+}
+
+.gs-mob-inbox-filter-btn::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+  min-height: 44px;
+}
+
+.gs-mob-inbox-filter-btn:active {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-mob-inbox-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+}
+
+.gs-mob-inbox-opt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 110ms ease, opacity 110ms ease;
+}
+
+.gs-mob-inbox-opt-btn:active:not(:disabled) {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+}
+
+.gs-mob-inbox-opt-btn-pri {
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+}
+
+.gs-mob-inbox-opt-btn-pri:active:not(:disabled) {
+  opacity: 0.88;
+}
+
+.gs-mob-inbox-opt-btn-danger {
+  background-color: var(--destructive-soft, var(--gs-danger-soft));
+  color: var(--destructive, var(--gs-danger));
+}
+
+.gs-mob-inbox-opt-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.gs-mob-inbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 8px 6px 8px 12px;
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-mob-inbox-row:last-child {
+  border-bottom: 0;
+}
+
+.gs-mob-inbox-row-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gs-mob-inbox-check-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-mob-inbox-check-btn:active {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-inbox-micro-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gs-mob-inbox-micro-btn:active {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-inbox-toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  z-index: var(--gs-z-toast);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  background-color: var(--primary, var(--gs-accent));
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  font-size: 13px;
+  line-height: 18px;
+  box-shadow: var(--floating-shadow, none);
+}
+
+.gs-mob-inbox-toast-undo {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 52px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background-color: color-mix(in oklab, var(--primary-foreground, var(--gs-accent-fg)) 18%, transparent);
+  color: var(--primary-foreground, var(--gs-accent-fg));
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gs-mob-inbox-toast-undo::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  min-height: 44px;
+}
+
+/* ---------------- Tab 3: 项目总览 ---------------- */
+
+.gs-mob-proj-progress-track {
+  height: 5px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(
+    --gs-progress-track-bg,
+    color-mix(in oklab, var(--foreground, var(--gs-text)) 12%, transparent)
+  );
+}
+
+.gs-mob-proj-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--foreground, var(--gs-text-strong));
+  transition: width 180ms ease;
+}
+
+.gs-mob-proj-progress-fill[data-complete="true"] {
+  background-color: var(--success, var(--gs-success));
+}
+
+.gs-mob-proj-needs-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background-color: var(--warning-soft, var(--gs-warning-soft));
+  color: var(--warning, var(--gs-warning));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+/* ---------------- 单项目移动工作台 ---------------- */
+
+.gs-mob-wb-detail-host {
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--page-canvas, var(--gs-bg));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.gs-mob-wb-detail-host [data-testid="work-detail-header"],
+.gs-mob-wb-detail-host [data-testid="reports-page-header"] {
+  box-sizing: border-box;
+  height: calc(48px + env(safe-area-inset-top, 0px));
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.gs-mob-wb-lane-tab {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-mob-wb-lane-tab::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+  min-height: 44px;
+}
+
+.gs-mob-wb-lane-tab[data-active="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+  font-weight: 600;
+}
+
+.gs-mob-wb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background-color: var(--surface, var(--gs-surface-elevated));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+}
+
+.gs-mob-wb-move-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gs-mob-wb-move-btn:active {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
+}
+
+.gs-mob-wb-doc-prose {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--foreground, var(--gs-text));
+  overflow-wrap: anywhere;
+}
+
+/* ---------------- 全屏可交互预览覆盖层（无毛玻璃滤镜） ---------------- */
+
+.gs-mob-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--gs-z-modal);
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--app-shell, var(--gs-bg));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-preview-pill {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--gs-z-popover);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100vw - 20px);
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: color-mix(in oklab, var(--surface-raised, var(--gs-surface-elevated)) 94%, transparent);
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--floating-shadow, none);
+}
+
+.gs-mob-preview-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--foreground, var(--gs-text-strong));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.gs-mob-preview-pill-btn:active:not(:disabled) {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-mob-preview-pill-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* ---------------- 团队运行时策略 compact 覆盖 ---------------- */
+
+.gs-mob-team-policy-wrap {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gs-mob-team-policy-wrap > section {
+  margin: 0;
+  border-radius: 12px;
+}
+
+.gs-mob-budget-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--muted-fill, var(--gs-surface-subtle));
+}
+
+.gs-mob-budget-seg-coord {
+  height: 100%;
+  background-color: var(--brand, var(--gs-accent));
+  transition: width 180ms ease;
+}
+
+.gs-mob-budget-seg-exec {
+  height: 100%;
+  background-color: var(--foreground, var(--gs-text-strong));
+  transition: width 180ms ease;
+}

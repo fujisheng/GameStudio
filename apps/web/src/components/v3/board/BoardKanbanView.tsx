@@ -9,9 +9,12 @@ import {
 } from "@gamestudio/protocol";
 import type { WorkerJob } from "../../../lib/api";
 import { StudioIcon } from "../../icons";
+import { ActionSheet } from "../../ui/ActionSheet";
 import { QuietTabs } from "../../ui/QuietTabs";
-import type { StatusDotTone } from "../../ui/StatusDot";
+import { useIsCompactViewport } from "../../ui/Sheet";
+import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 import { WorkItemCard } from "../../board/WorkItemCard";
+import "../../../styles/v3/mobile-workbench.css";
 
 export type KanbanLifecycleColumnKey =
   | "backlog"
@@ -283,10 +286,13 @@ export function BoardKanbanView({
   onRequestCreateInColumn,
   isJobCompletionUnread,
 }: BoardKanbanViewProps) {
+  const isCompactViewport = useIsCompactViewport();
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanLifecycleColumnKey | null>(null);
   const [doneExpanded, setDoneExpanded] = useState(false);
-  const [mobileLane, setMobileLane] = useState<"all" | KanbanLifecycleColumnKey>("all");
+  const [mobileLane, setMobileLane] = useState<KanbanLifecycleColumnKey | null>(null);
+  const [mobileBoardMode, setMobileBoardMode] = useState<"kanban" | "timeline">("kanban");
+  const [mobileMoveItem, setMobileMoveItem] = useState<WorkItem | null>(null);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
   const scrollTrackRef = useRef<HTMLDivElement | null>(null);
   const [scrollEdges, setScrollEdges] = useState<{ left: boolean; right: boolean }>({
@@ -374,8 +380,43 @@ export function BoardKanbanView({
         : KANBAN_LIFECYCLE_COLUMNS.filter((col) => col.key !== "completed"),
     [completedTotalCount],
   );
-  const effectiveMobileLane: "all" | KanbanLifecycleColumnKey =
-    mobileLane === "completed" && completedTotalCount === 0 ? "all" : mobileLane;
+  const defaultMobileLane = useMemo<KanbanLifecycleColumnKey>(() => {
+    const execCount =
+      columns.executing.workItems.length +
+      columns.executing.jobs.length +
+      columns.executing.dagTasks.length;
+    if (execCount > 0) return "executing";
+    for (const col of KANBAN_LIFECYCLE_COLUMNS) {
+      const cnt =
+        columns[col.key].workItems.length +
+        columns[col.key].jobs.length +
+        columns[col.key].dagTasks.length;
+      if (cnt > 0) return col.key;
+    }
+    return "executing";
+  }, [columns]);
+  const effectiveMobileLane: KanbanLifecycleColumnKey =
+    mobileLane && (mobileLane !== "completed" || completedTotalCount > 0)
+      ? mobileLane
+      : defaultMobileLane;
+
+  const mobileLaneLabels: Readonly<Record<KanbanLifecycleColumnKey, string>> = {
+    backlog: "待开始",
+    executing: "进行中",
+    reviewing: "待验收",
+    completed: "已完成",
+  };
+
+  const handleMobileMove = (item: WorkItem, targetCol: KanbanLifecycleColumnDef) => {
+    if (mapWorkItemToLifecycleColumn(item, linkedJobsByWorkItemId?.get(item.id)) === targetCol.key) {
+      return;
+    }
+    if (onMoveWorkItemStage) {
+      onMoveWorkItemStage(item, targetCol.targetWorkItemStatus, targetCol.targetLifecycleStage);
+    } else if (onMoveWorkItemStatus) {
+      onMoveWorkItemStatus(item, targetCol.targetWorkItemStatus);
+    }
+  };
 
   const handleDrop = (col: KanbanLifecycleColumnDef) => {
     setDragOverCol(null);
@@ -393,9 +434,279 @@ export function BoardKanbanView({
     }
   };
 
+  if (isCompactViewport) {
+    const activeColDef =
+      KANBAN_LIFECYCLE_COLUMNS.find((c) => c.key === effectiveMobileLane) ??
+      KANBAN_LIFECYCLE_COLUMNS[1]!;
+    const activeBucket = columns[activeColDef.key];
+    const activeTotalCount =
+      activeBucket.workItems.length +
+      activeBucket.jobs.length +
+      activeBucket.dagTasks.length;
+    const timelineItems = workItems
+      .filter((w) => w.archivedAt == null)
+      .slice()
+      .sort((a, b) => (a.startAt ?? a.dueAt ?? Number.MAX_SAFE_INTEGER) - (b.startAt ?? b.dueAt ?? Number.MAX_SAFE_INTEGER));
+    const timelineGroups = Array.from(
+      timelineItems.reduce((acc, wi) => {
+        const key = wi.phaseName?.trim() || "未排期任务";
+        const list = acc.get(key) ?? [];
+        list.push(wi);
+        acc.set(key, list);
+        return acc;
+      }, new Map<string, WorkItem[]>()),
+    );
+    const moveCurrentKey = mobileMoveItem
+      ? mapWorkItemToLifecycleColumn(
+          mobileMoveItem,
+          linkedJobsByWorkItemId?.get(mobileMoveItem.id),
+        )
+      : null;
+
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border,var(--gs-border))] pb-1.5">
+          <div
+            data-testid="kanban-mobile-lane-filter"
+            aria-label="移动端看板列筛选"
+            className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          >
+            {KANBAN_LIFECYCLE_COLUMNS.map((col) => {
+              const cnt =
+                columns[col.key].workItems.length +
+                columns[col.key].jobs.length +
+                columns[col.key].dagTasks.length;
+              const active = mobileBoardMode === "kanban" && effectiveMobileLane === col.key;
+              return (
+                <button
+                  key={col.key}
+                  type="button"
+                  data-testid={`kanban-mobile-lane-${col.key}`}
+                  data-active={active ? "true" : "false"}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setMobileBoardMode("kanban");
+                    setMobileLane(col.key);
+                  }}
+                  className="gs-mob-wb-lane-tab"
+                >
+                  <span>{mobileLaneLabels[col.key]}</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">
+                    {cnt}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            data-testid="kanban-mobile-view-toggle"
+            data-view-mode={mobileBoardMode}
+            onClick={() =>
+              setMobileBoardMode((prev) => (prev === "kanban" ? "timeline" : "kanban"))
+            }
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name={mobileBoardMode === "kanban" ? "gantt-chart" : "kanban"} size="xs" />
+            <span>{mobileBoardMode === "kanban" ? "时间轴" : "看板"}</span>
+          </button>
+        </div>
+
+        {mobileBoardMode === "timeline" ? (
+          <div
+            data-testid="kanban-mobile-timeline-view"
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-4"
+          >
+            {timelineGroups.length === 0 ? (
+              <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-4 py-8 text-center text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                暂无日程任务
+              </div>
+            ) : (
+              timelineGroups.map(([phaseName, items]) => {
+                const doneCount = items.filter((i) => i.status === "done").length;
+                const pct = Math.round((doneCount / Math.max(1, items.length)) * 100);
+                return (
+                  <section
+                    key={phaseName}
+                    className="flex flex-col gap-2 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+                        {phaseName}
+                      </h3>
+                      <span className="font-mono text-[12px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {pct}% · {doneCount}/{items.length}
+                      </span>
+                    </div>
+                    <div className="gs-mob-proj-progress-track">
+                      <div
+                        className="gs-mob-proj-progress-fill"
+                        data-complete={pct >= 100 ? "true" : "false"}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <div className="divide-y divide-[var(--border,var(--gs-border))]">
+                      {items.map((wi) => (
+                        <button
+                          key={wi.id}
+                          type="button"
+                          onClick={() => onOpenWorkItem(wi.id)}
+                          className="flex min-h-[56px] w-full items-center gap-3 border-0 bg-transparent py-2 text-left"
+                        >
+                          <StatusDot
+                            tone={wi.status === "done" ? "success" : wi.status === "blocked" ? "danger" : "accent"}
+                            size={6}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                              {wi.title}
+                            </div>
+                            <div className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              WI-{wi.number}
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })
+            )}
+          </div>
+        ) : (
+          <section
+            data-testid={`kanban-column-${activeColDef.key}`}
+            data-mobile-single-lane="true"
+            className="gs-v2-board-column flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-4"
+          >
+            {activeTotalCount === 0 ? (
+              <div className="rounded-[12px] border border-dashed border-[var(--border,var(--gs-border))] px-4 py-8 text-center text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                暂无卡片
+              </div>
+            ) : null}
+
+            {activeBucket.workItems.map((wi) => {
+              const derived = deriveWorkItemLifecycle(wi, linkedJobsByWorkItemId?.get(wi.id));
+              const isBlocked =
+                wi.status === "blocked" ||
+                derived.exception === "blocked" ||
+                derived.exception === "failed";
+              return (
+                <article
+                  key={wi.id}
+                  data-testid={`kanban-work-item-card-${wi.id}`}
+                  className="gs-mob-wb-card"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onOpenWorkItem(wi.id)}
+                    className="flex w-full flex-col items-stretch overflow-hidden gap-1.5 border-0 bg-transparent p-0 text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                      <StatusDot
+                        tone={isBlocked ? "danger" : derived.needsYou ? "warning" : activeColDef.tone}
+                        size={6}
+                      />
+                      <span className="font-mono">WI-{wi.number}</span>
+                      {projectNameById?.get(wi.projectId) ? (
+                        <>
+                          <span aria-hidden="true" className="opacity-50">·</span>
+                          <span className="truncate">{projectNameById.get(wi.projectId)}</span>
+                        </>
+                      ) : null}
+                      {isBlocked ? (
+                        <span className="rounded-[6px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                          阻塞
+                        </span>
+                      ) : null}
+                    </div>
+                    <h3 className="m-0 text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                      {wi.title}
+                    </h3>
+                  </button>
+                  {onMoveWorkItemStage || onMoveWorkItemStatus ? (
+                    <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1.5">
+                      <button
+                        type="button"
+                        data-testid={`kanban-mobile-move-${wi.id}`}
+                        onClick={() => setMobileMoveItem(wi)}
+                        className="gs-mob-wb-move-btn"
+                      >
+                        <StudioIcon name="arrow-up-down" size="xs" />
+                        <span>流转状态</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+
+            {activeBucket.jobs.map((job) => (
+              <button
+                key={job.id}
+                type="button"
+                data-testid={`kanban-job-card-${job.id}`}
+                onClick={() => onOpenJob(job.id)}
+                className="gs-mob-wb-card border-0 text-left"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <StudioIcon name="terminal" size="xs" />
+                  <span className="truncate">{job.roleLabel || "执行工单"}</span>
+                </div>
+                <div className="text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                  {job.taskTitle}
+                </div>
+              </button>
+            ))}
+
+            {activeBucket.dagTasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                data-testid={`kanban-dag-card-${task.id}`}
+                onClick={() => onOpenDagTask(task.id)}
+                className="gs-mob-wb-card border-0 text-left"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <StudioIcon name="git-branch" size="xs" />
+                  <span className="truncate">DAG 任务</span>
+                </div>
+                <div className="text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                  {task.title}
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
+
+        <ActionSheet
+          open={mobileMoveItem != null}
+          onClose={() => setMobileMoveItem(null)}
+          title={mobileMoveItem ? `流转「${mobileMoveItem.title}」` : "流转状态"}
+          testId="kanban-mobile-move-sheet"
+          items={KANBAN_LIFECYCLE_COLUMNS.map((col) => {
+            const isCurrent = moveCurrentKey === col.key;
+            return {
+              id: col.key,
+              label: isCurrent
+                ? `${mobileLaneLabels[col.key]}（当前）`
+                : `移至${mobileLaneLabels[col.key]}`,
+              testId: `kanban-mobile-move-option-${col.key}`,
+              disabled: isCurrent,
+              onSelect: () => {
+                if (!mobileMoveItem || isCurrent) return;
+                handleMobileMove(mobileMoveItem, col);
+              },
+            };
+          })}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5">
-      {/* Mobile lane selector */}
+      {/* Mobile lane selector (kept for md/sm CSS fallback on desktop-sized narrow containers) */}
       <QuietTabs
         variant="underline"
         height="compact"
@@ -403,18 +714,15 @@ export function BoardKanbanView({
         ariaLabel="移动端看板列筛选"
         className="overflow-x-auto pb-0.5 md:hidden"
         value={effectiveMobileLane}
-        onChange={setMobileLane}
-        items={[
-          { value: "all", label: "全部列" },
-          ...visibleColumns.map((col) => ({
-            value: col.key,
-            label: col.title,
-            count:
-              columns[col.key].workItems.length +
-              columns[col.key].jobs.length +
-              columns[col.key].dagTasks.length,
-          })),
-        ]}
+        onChange={(next) => setMobileLane(next as KanbanLifecycleColumnKey)}
+        items={visibleColumns.map((col) => ({
+          value: col.key,
+          label: col.title,
+          count:
+            columns[col.key].workItems.length +
+            columns[col.key].jobs.length +
+            columns[col.key].dagTasks.length,
+        }))}
       />
 
       <div
@@ -430,7 +738,6 @@ export function BoardKanbanView({
         className="gs-v2-board-scroll min-h-0 flex-1"
       >
         {visibleColumns.map((col) => {
-          if (effectiveMobileLane !== "all" && effectiveMobileLane !== col.key) return null;
           const bucket = columns[col.key];
           const totalCount =
             bucket.workItems.length + bucket.jobs.length + bucket.dagTasks.length;
