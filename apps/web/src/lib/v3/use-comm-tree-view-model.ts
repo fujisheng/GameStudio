@@ -32,6 +32,7 @@ import {
   type ChatSortMode,
   type PersonalAgentsTreeNode,
   type VisibleChildSessionsSlice,
+  type WorkerJobLike,
 } from "./chat-bot-tree";
 import { getProjectEngineLabel } from "./project-presentation";
 import {
@@ -383,10 +384,10 @@ export function useCommTreeViewModel(
     return out;
   }, [isGlobal, projectId, scopedData.memberAgentsByMemberId, selfHumanMember]);
 
-  const jobsForSidebar = useMemo(() => {
+  const jobsForSidebar = useMemo<ReadonlyArray<WorkerJobLike>>(() => {
     if (botMemberAgentJobs.length === 0) return jobs;
     const seen = new Set(jobs.map((j) => j.id));
-    const merged = [...jobs];
+    const merged: WorkerJobLike[] = [...jobs];
     for (const botJob of botMemberAgentJobs) {
       if (!seen.has(botJob.id)) {
         seen.add(botJob.id);

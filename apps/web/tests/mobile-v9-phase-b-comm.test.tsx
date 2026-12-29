@@ -862,9 +862,11 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
       jobs: [],
       skills: [],
     });
-    vi.spyOn(api, "listMemberAgents").mockImplementation(async (_pid, mid) => {
+    vi.spyOn(api, "listMemberAgents").mockImplementation(async (pid, mid) => {
       if (mid === DEV_BOT.memberId) {
         return {
+          projectId: pid,
+          memberId: mid,
           agents: [
             {
               ticketId: "tkt-bot-run-9",
@@ -879,7 +881,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
           ],
         };
       }
-      return { agents: [] };
+      return { projectId: pid, memberId: mid, agents: [] };
     });
 
     render(

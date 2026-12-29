@@ -568,7 +568,7 @@ describe("Mobile v9.0 Phase A — 4-Tab Shell, Push Stack, Safe Area & Tab 4 「
           connectionLabel="内网直连"
           serverVersion="0.9.0"
           wsStatus="disconnected"
-          connectionChannel="lan"
+          connectionChannel="lan_direct"
           onOpenNetworkSettings={vi.fn()}
         />,
       );
@@ -580,7 +580,7 @@ describe("Mobile v9.0 Phase A — 4-Tab Shell, Push Stack, Safe Area & Tab 4 「
           connectionLabel="内网直连"
           serverVersion="0.9.0"
           wsStatus="connected"
-          connectionChannel="lan"
+          connectionChannel="lan_direct"
           onOpenNetworkSettings={vi.fn()}
         />,
       );
