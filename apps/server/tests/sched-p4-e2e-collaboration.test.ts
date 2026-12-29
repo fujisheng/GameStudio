@@ -690,6 +690,7 @@ describe("Phase 4-1: Full-chain E2E multi-member collaboration stress suite (7 s
         title: "匹配服务核心",
         descriptionMd: "实现房间匹配",
         doneMeans: "双工单收口",
+        ownerMemberId: coder.memberId,
         assigneeMemberId: coder.memberId,
         missionId: mission.id,
       },

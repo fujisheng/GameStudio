@@ -430,11 +430,29 @@ export const ALL_GSORG_TOOL_NAMES: ReadonlyArray<string> = [
   ...GSORG_COORD_TOOLS,
 ];
 
+/**
+ * First-class work-item review & lineage bot tools (Wave B-1 schema contract).
+ * Opted in via `includeWorkItemReviewTools: true` or `ALL_GSORG_TOOL_NAMES_WITH_REVIEW`
+ * so Wave B-2 can register them in `BOT_TOOLS` atomically without breaking prompt↔MCP parity.
+ */
+export const GSORG_WORK_ITEM_REVIEW_TOOLS: ReadonlyArray<string> = [
+  "org_update_work_item",
+  "org_submit_work_item_for_review",
+  "org_complete_work_item",
+];
+
+export const ALL_GSORG_TOOL_NAMES_WITH_REVIEW: ReadonlyArray<string> = [
+  ...ALL_GSORG_TOOL_NAMES,
+  ...GSORG_WORK_ITEM_REVIEW_TOOLS,
+];
+
 export interface GsorgToolFilterOptions {
   autonomy?: BotAutonomyLevel | null;
   permissions?: Partial<OrgProjectPermissionsMap> | null;
   /** Explicit create_group capability override; falls back to permissions.create_group when omitted. */
   canCreateGroup?: boolean;
+  /** Opt in to the 3 Wave B work-item review & lineage tools (28 / 30 / 31 tools). */
+  includeWorkItemReviewTools?: boolean;
 }
 
 export function getAllowedGsorgToolNames(
@@ -461,6 +479,9 @@ export function getAllowedGsorgToolNames(
       continue;
     }
     out.push(tool);
+  }
+  if (options?.includeWorkItemReviewTools === true) {
+    out.push(...GSORG_WORK_ITEM_REVIEW_TOOLS);
   }
   return out;
 }

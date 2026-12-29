@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  ALL_GSORG_TOOL_NAMES_WITH_REVIEW,
   ALL_TRUE_ORG_PERMISSIONS,
   BOT_HARD_FORBIDDEN_PERMISSIONS,
   BotReplyPolicySchema,
   BotReplyScenarioSchema,
   BotTurnSchema,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
+  GSORG_WORK_ITEM_REVIEW_TOOLS,
+  OrgAgentDispatchDecisionSchema,
+  OrgCompleteWorkItemInputSchema,
+  OrgSubmitWorkItemForReviewInputSchema,
+  OrgUpdateWorkItemInputSchema,
   assertBotToolSurfaceReadOnlyAndCoordination,
   auditCoordinatorBoundary,
   evaluateBotEffectivePermissions,
@@ -181,6 +187,67 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
       valid: false,
       forbiddenTools: ["write_file", "create_member", "org_memory_note"],
     });
+
+    // Wave B-1 opt-in review & lineage tools (28 / 30 / 31)
+    expect(GSORG_WORK_ITEM_REVIEW_TOOLS).toEqual([
+      "org_update_work_item",
+      "org_submit_work_item_for_review",
+      "org_complete_work_item",
+    ]);
+    expect(ALL_GSORG_TOOL_NAMES_WITH_REVIEW).toHaveLength(31);
+    const r0Rev = getAllowedGsorgToolNames("R0", { includeWorkItemReviewTools: true });
+    const r1Rev = getAllowedGsorgToolNames("R1", { includeWorkItemReviewTools: true });
+    const r2Rev = getAllowedGsorgToolNames("R2", { includeWorkItemReviewTools: true });
+    expect(r0Rev).toHaveLength(28);
+    expect(r1Rev).toHaveLength(30);
+    expect(r2Rev).toHaveLength(31);
+    for (const tool of GSORG_WORK_ITEM_REVIEW_TOOLS) {
+      expect(r0Rev).toContain(tool);
+      expect(r1Rev).toContain(tool);
+      expect(r2Rev).toContain(tool);
+    }
+    expect(assertBotToolSurfaceReadOnlyAndCoordination(r2Rev)).toEqual({
+      valid: true,
+      forbiddenTools: [],
+    });
+    const roRev = getAllowedGsorgToolNames("R1", {
+      autonomy: "read_only",
+      includeWorkItemReviewTools: true,
+    });
+    expect(roRev).not.toContain("org_create_group");
+    expect(roRev).not.toContain("org_conclude_group");
+    expect(roRev).toContain("org_submit_work_item_for_review");
+
+    // Wave B-1 review tool input schemas & dispatch sessionPurpose
+    expect(
+      OrgAgentDispatchDecisionSchema.parse({
+        title: "盲审检查",
+        mandate: "执行独立盲审",
+        sessionPurpose: "review",
+      }).sessionPurpose,
+    ).toBe("review");
+    expect(
+      OrgUpdateWorkItemInputSchema.parse({
+        itemId: "wi-1",
+        expectedVersion: 1,
+        status: "in_review",
+        reviewPolicy: "require_review",
+      }),
+    ).toMatchObject({ itemId: "wi-1", status: "in_review", reviewPolicy: "require_review" });
+    expect(
+      OrgSubmitWorkItemForReviewInputSchema.parse({
+        itemId: "wi-1",
+        expectedVersion: 1,
+        summary: "请验收",
+      }),
+    ).toMatchObject({ itemId: "wi-1", summary: "请验收", notifyRequester: true });
+    expect(
+      OrgCompleteWorkItemInputSchema.parse({
+        itemId: "wi-1",
+        expectedVersion: 2,
+        summary: "免审结项",
+      }),
+    ).toMatchObject({ itemId: "wi-1", expectedVersion: 2 });
   });
 
   it("audits coordinator boundary across all 4 org_* channels", () => {

@@ -5,8 +5,11 @@ import {
   AnswerWorkItemInputSchema,
   AskHumanWorkItemInputSchema,
   ClaimWorkItemInputSchema,
+  ConvertSessionToWorkItemInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
+  LinkSessionToWorkItemInputSchema,
+  SessionPurposeSchema,
   TaskLifecycleStageSchema,
   TransitionWorkItemInputSchema,
   UpdateWorkItemChecklistInputSchema,
@@ -282,6 +285,7 @@ export function registerOrgWorkItemRoutes(
           mandate: z.string().trim().min(1).max(8000).optional(),
           roleLabel: z.string().trim().max(40).optional(),
           taskType: z.string().trim().max(40).optional(),
+          sessionPurpose: SessionPurposeSchema.optional(),
           providerId: z.string().trim().max(80).optional(),
           modelId: z.string().trim().max(160).nullable().optional(),
         }),
@@ -476,16 +480,39 @@ export function registerOrgWorkItemRoutes(
   );
 
   app.post(
+    "/api/projects/:projectId/work-items/:itemId/link-session",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, itemId } = req.params as { projectId: string; itemId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
+      const body = validateInput(LinkSessionToWorkItemInputSchema, req.body);
+      return ctx.workItemService.linkSessionToWorkItem(
+        projectId,
+        itemId,
+        body,
+        actorFromRequest(ctx, req),
+      );
+    },
+  );
+
+  app.post(
     "/api/projects/:projectId/work-items/from-ticket/:jobId",
     { preHandler: userGuard },
     async (req, reply) => {
       const { projectId, jobId } = req.params as { projectId: string; jobId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
+      const body = validateInput(
+        ConvertSessionToWorkItemInputSchema,
+        req.body ?? {},
+        "INVALID_CONVERT_SESSION_INPUT",
+      );
       const item = ctx.workItemService.convertStandaloneTicketToWorkItem(
         projectId,
         jobId,
         actorFromRequest(ctx, req),
+        body,
       );
       return reply.status(201).send({ item });
     },

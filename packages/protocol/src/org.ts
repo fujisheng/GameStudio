@@ -41,7 +41,7 @@ export const DEFAULT_ORG_FEATURE_FLAGS: OrgFeatureFlags = {
 export const OrgSettingsSchema = z.object({
   featureFlags: OrgFeatureFlagsSchema.default(DEFAULT_ORG_FEATURE_FLAGS),
   defaultNewProjectOrgTemplateSlug: z.string().trim().min(1).max(80).default("starter-solo"),
-  autoCreateItemForL1Tickets: z.boolean().default(false),
+  autoCreateItemForL1Tickets: z.boolean().default(true),
   maxOrgDepth: z.number().int().min(1).max(4).default(2),
   maxBots: z.number().int().min(1).max(32).default(6),
   directorDailyDigestEnabled: z.boolean().default(true),

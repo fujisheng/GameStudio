@@ -64,7 +64,11 @@ describe("member runtime policy contracts & presets", () => {
       (m) => m[1],
     );
     for (const imp of localImports) {
-      expect(["org-primitives.js", "workspace-policy.js"]).toContain(imp);
+      expect([
+        "org-primitives.js",
+        "workspace-policy.js",
+        "session-lineage.js",
+      ]).toContain(imp);
     }
   });
 

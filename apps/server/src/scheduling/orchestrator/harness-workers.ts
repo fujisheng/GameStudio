@@ -1,9 +1,11 @@
 import {
   SchedulingTaskTypeSchema,
+  inferSessionPurposeFromDispatch,
   mapLegacyWorkspaceMode,
   redactSensitiveText,
   type ExecutionTelemetry,
   type SchedulingErrorCategory,
+  type SessionPurpose,
   type TicketDependencyProgress,
   type TicketDependencySpec,
   type WorkerSendMode,
@@ -72,6 +74,8 @@ function truncateText(raw: string, maxChars: number): string {
 export interface CreateDirectTicketForMemberInput {
   projectId: string;
   ownerMemberId: string;
+  initiatorMemberId?: string | null;
+  sessionPurpose?: SessionPurpose;
   itemId?: string | null;
   title: string;
   mandate: string;
@@ -120,6 +124,8 @@ export function createDirectTicketForMember(
     batchId: input.batchId ?? null,
     worktreeGcAfter: input.worktreeGcAfter ?? null,
     ownerMemberId: input.ownerMemberId,
+    initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
+    sessionPurpose: input.sessionPurpose,
   });
   orchestrator.syncTicketProjection(created.ticketId);
   orchestrator.syncProjectThreadState(input.projectId);
@@ -142,6 +148,7 @@ export interface BatchTicketsForMemberRequestItem {
   mandate: string;
   roleLabel?: string;
   taskType?: string;
+  sessionPurpose?: SessionPurpose;
   providerId?: string;
   modelId?: string | null;
   modelEffort?: string | null;
@@ -157,6 +164,7 @@ export interface BatchTicketsForMemberRequestItem {
 export interface CreateBatchTicketsForMemberRequest {
   projectId: string;
   ownerMemberId: string;
+  initiatorMemberId?: string | null;
   missionId?: string | null;
   batchId?: string | null;
   items: BatchTicketsForMemberRequestItem[];
@@ -184,6 +192,7 @@ export function createBatchTicketsForMember(
       mandate: item.mandate,
       roleLabel: item.roleLabel,
       taskType: parsedTaskType?.success ? parsedTaskType.data : undefined,
+      sessionPurpose: item.sessionPurpose,
       providerId: item.providerId,
       modelId: item.modelId,
       modelEffort: item.modelEffort,
@@ -199,6 +208,7 @@ export function createBatchTicketsForMember(
   const created = orchestrator.engine.createBatchTicketsForMember({
     projectId: input.projectId,
     ownerMemberId: input.ownerMemberId,
+    initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
     missionId: input.missionId ?? null,
     batchId: input.batchId ?? null,
     items: normalizedItems,
@@ -334,6 +344,8 @@ export interface MemberAgentRecord {
   modelId: string | null;
   modelEffort: string | null;
   ownerMemberId: string | null;
+  initiatorMemberId?: string | null;
+  sessionPurpose?: SessionPurpose;
   itemId: string | null;
   missionId: string | null;
   batchId: string | null;
@@ -438,6 +450,8 @@ export function listMemberAgents(
       modelId: t.modelId,
       modelEffort: t.modelEffort ?? null,
       ownerMemberId: t.ownerMemberId ?? null,
+      initiatorMemberId: t.initiatorMemberId ?? t.ownerMemberId ?? null,
+      sessionPurpose: t.sessionPurpose ?? "implement",
       itemId: t.itemId ?? null,
       missionId: t.missionId ?? null,
       batchId: t.batchId ?? null,
@@ -473,18 +487,41 @@ export function spawnMemberAgents(
   input: {
     projectId: string;
     memberId: string;
+    initiatorMemberId?: string | null;
     missionId?: string | null;
     batchId?: string | null;
     items: BatchTicketsForMemberRequestItem[];
     isHumanActor?: boolean;
   },
 ): CreateBatchTicketsForMemberResult {
+  const normalizedItems = input.items.map((item) => {
+    const hasItemId = Boolean(item.itemId?.trim());
+    if (input.isHumanActor === true && !hasItemId) {
+      return {
+        ...item,
+        itemId: null,
+        sessionPurpose: "ad_hoc" as SessionPurpose,
+      };
+    }
+    return {
+      ...item,
+      sessionPurpose:
+        item.sessionPurpose ??
+        inferSessionPurposeFromDispatch({
+          isHumanInitiator: input.isHumanActor === true,
+          hasItemId,
+          taskType: item.taskType,
+          roleLabel: item.roleLabel,
+        }),
+    };
+  });
   return createBatchTicketsForMember(orchestrator, {
     projectId: input.projectId,
     ownerMemberId: input.memberId,
+    initiatorMemberId: input.initiatorMemberId ?? input.memberId,
     missionId: input.missionId ?? null,
     batchId: input.batchId ?? null,
-    items: input.items,
+    items: normalizedItems,
     isHumanActor: input.isHumanActor,
   });
 }

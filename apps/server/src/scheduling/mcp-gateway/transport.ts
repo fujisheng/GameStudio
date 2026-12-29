@@ -717,6 +717,7 @@ async function handleJsonRpcMessage(
           ? new Set(
               getAllowedGsorgToolNames(session.readScopeTier ?? "R0", {
                 autonomy: session.botAutonomy ?? null,
+                includeWorkItemReviewTools: true,
                 ...(typeof session.canCreateGroup === "boolean"
                   ? { canCreateGroup: session.canCreateGroup }
                   : {}),
@@ -739,6 +740,17 @@ async function handleJsonRpcMessage(
     if (method === "tools/call") {
       const toolName = String(req.params?.name ?? "");
       const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      if (session.role !== "bot" && toolName.startsWith("org_")) {
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32601,
+            message: `WORKER_FORBIDDEN_WORK_ITEM_MUTATION: Role '${session.role}' is forbidden from calling org tool '${toolName}'`,
+            data: { code: "WORKER_FORBIDDEN_WORK_ITEM_MUTATION" },
+          },
+        };
+      }
       if (!TOOL_NAMES_BY_ROLE[session.role].has(toolName)) {
         return {
           jsonrpc: "2.0",

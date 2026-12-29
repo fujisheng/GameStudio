@@ -5,10 +5,15 @@ import {
   AskHumanWorkItemInputSchema,
   AnswerWorkItemInputSchema,
   ClaimWorkItemInputSchema,
+  ConvertSessionToWorkItemInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
   ExecutionTelemetrySchema,
+  LinkSessionToWorkItemInputSchema,
+  OrgCompleteWorkItemInputSchema,
+  OrgSubmitWorkItemForReviewInputSchema,
   SchedulingErrorCategorySchema,
+  SessionPurposeSchema,
   TransitionWorkItemInputSchema,
   UpdateWorkItemChecklistInputSchema,
   UpdateWorkItemInputSchema,
@@ -20,11 +25,14 @@ import {
   WorkItemLinkedReportSummarySchema,
   WorkItemLinkedTicketSummarySchema,
   WorkItemNeedsYouPayloadSchema,
+  WorkItemReviewPolicySchema,
   WorkItemSchema,
+  WorkItemSessionStatsSchema,
   WorkItemTraceSummarySchema,
   deriveTaskLifecycleStage,
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
+  inferSessionPurposeFromDispatch,
   isActiveLinkedTicketStatus,
   isActivelyExecutingPhase,
   isBotMemberKind,
@@ -37,9 +45,12 @@ import {
   type AnswerWorkItemInput,
   type AskHumanWorkItemInput,
   type ClaimWorkItemInput,
+  type ConvertSessionToWorkItemInput,
   type ExecutionAssigneeDisplay,
   type ExecutionPhase,
+  type LinkSessionToWorkItemInput,
   type OrgMemberSummary,
+  type SessionPurpose,
   type TaskLifecycleStage,
   type TaskReportDiffFilesResponse,
   type TransitionWorkItemInput,
@@ -56,11 +67,14 @@ import {
   type WorkItemLinkedTicketSummary,
   type WorkItemPriority,
   type WorkItemProgressMode,
+  type WorkItemReviewPolicy,
+  type WorkItemSessionStats,
   type WorkItemStatus,
   type WorkItemTraceSummary,
   type WorkItemType,
 } from "@gamestudio/protocol";
 import type { AuthUser } from "../auth/auth-service.js";
+import { AUTO_WORKER_MEMBER_ID } from "../services/seed-presets.js";
 import {
   ServiceError,
   assertFound,
@@ -86,6 +100,7 @@ interface WorkItemRow {
   parent_item_id: string | null;
   mission_id?: string | null;
   milestone_id: string | null;
+  origin_thread_id?: string | null;
   origin_message_id: string | null;
   legacy_task_id: string | null;
   title: string;
@@ -117,6 +132,9 @@ interface WorkItemRow {
   checkback_at: number | null;
   blocked_reason: string | null;
   lifecycle_stage?: string | null;
+  review_policy?: string | null;
+  review_submitted_at?: number | null;
+  review_submitted_by_member_id?: string | null;
   version: number;
   archived_at: number | null;
   archived_reason: string | null;
@@ -173,6 +191,8 @@ interface LinkedTicketJobRow {
   model_id: string | null;
   role_label: string;
   owner_member_id: string | null;
+  initiator_member_id?: string | null;
+  session_purpose?: string | null;
   explore_plan_id: string | null;
   branch_name: string | null;
   merge_commit_sha: string | null;
@@ -192,6 +212,9 @@ interface LinkedTicketJobRow {
 export interface WorkItemActor {
   userId?: string | null;
   memberId?: string | null;
+  actorKind?: "human" | "bot" | "worker" | "pipeline" | "system";
+  isBot?: boolean;
+  isSystem?: boolean;
 }
 
 export interface WorkItemListFilter {
@@ -240,6 +263,8 @@ export interface WorkItemServiceOptions {
     providerId?: string;
     modelId?: string | null;
     ownerMemberId: string;
+    initiatorMemberId?: string | null;
+    sessionPurpose?: SessionPurpose;
     actor: WorkItemActor;
   }) => { ticketId: string } | Promise<{ ticketId: string }>;
   resolveDecisionCard?: (input: {
@@ -344,6 +369,8 @@ export class WorkItemService {
            j.id, j.task_title, j.status, t.status AS ticket_status,
            j.agent_id, j.model_id, j.role_label,
            COALESCE(t.owner_member_id, j.owner_member_id) AS owner_member_id,
+           COALESCE(t.initiator_member_id, j.initiator_member_id) AS initiator_member_id,
+           COALESCE(t.session_purpose, j.session_purpose, 'implement') AS session_purpose,
            t.explore_plan_id, t.branch_name, t.merge_commit_sha,
            j.started_at, j.created_at, j.updated_at, j.finished_at,
            COALESCE(t.item_id, j.item_id) AS item_id,
@@ -366,7 +393,9 @@ export class WorkItemService {
              id, title AS task_title, status, status AS ticket_status,
              COALESCE(provider_id, '') AS agent_id, model_id,
              COALESCE(role_label, '') AS role_label,
-             owner_member_id, explore_plan_id, branch_name, merge_commit_sha,
+             owner_member_id, initiator_member_id,
+             COALESCE(session_purpose, 'implement') AS session_purpose,
+             explore_plan_id, branch_name, merge_commit_sha,
              created_at AS started_at, created_at, updated_at, ended_at AS finished_at,
              item_id, execution_phase, execution_telemetry_json,
              error_category, retained_reason,
@@ -377,6 +406,8 @@ export class WorkItemService {
         .all(projectId, ...missingIds) as LinkedTicketJobRow[];
       rows.push(...directRows);
     }
+
+    const initiatorMap = this.buildMemberSummaryMap(rows.map((r) => r.initiator_member_id ?? null));
 
     const reportedTicketIds = new Set<string>();
     try {
@@ -414,6 +445,9 @@ export class WorkItemService {
       const workspaceMode = mapLegacyWorkspaceMode(
         r.requested_workspace_mode ?? parsedTelemetry?.workspaceMode ?? r.workspace_mode,
       );
+      const parsedPurpose = r.session_purpose
+        ? SessionPurposeSchema.safeParse(r.session_purpose)
+        : null;
       byTicketId.set(
         r.id,
         WorkItemLinkedTicketSummarySchema.parse({
@@ -425,6 +459,9 @@ export class WorkItemService {
           modelId: r.model_id ?? null,
           roleLabel: r.role_label,
           ownerMemberId: r.owner_member_id ?? null,
+          initiatorMemberId: r.initiator_member_id ?? null,
+          initiator: r.initiator_member_id ? (initiatorMap.get(r.initiator_member_id) ?? null) : null,
+          sessionPurpose: parsedPurpose?.success ? parsedPurpose.data : "implement",
           explorePlanId: r.explore_plan_id ?? null,
           branchName: r.branch_name ?? null,
           mergeCommitSha: r.merge_commit_sha ?? null,
@@ -465,7 +502,13 @@ export class WorkItemService {
 
     const memberIds: (string | null)[] = [];
     for (const r of rows) {
-      memberIds.push(r.owner_member_id, r.assignee_member_id, r.requester_member_id, r.reviewer_member_id);
+      memberIds.push(
+        r.owner_member_id,
+        r.assignee_member_id,
+        r.requester_member_id,
+        r.reviewer_member_id,
+        r.review_submitted_by_member_id ?? null,
+      );
     }
     for (const tickets of linkedTicketsByItem.values()) {
       for (const t of tickets) {
@@ -564,6 +607,22 @@ export class WorkItemService {
         pSet.add(lr.ref);
         planIdsByItem.set(lr.item_id, pSet);
       }
+    }
+
+    try {
+      const boundRepRows = this.db
+        .prepare(
+          `SELECT task_id, work_item_id FROM task_reports
+           WHERE project_id = ? AND work_item_id IN (${placeholders})`,
+        )
+        .all(projectId, ...itemIds) as Array<{ task_id: string; work_item_id: string }>;
+      for (const br of boundRepRows) {
+        const rSet = reportIdsByItem.get(br.work_item_id) ?? new Set<string>();
+        rSet.add(br.task_id);
+        reportIdsByItem.set(br.work_item_id, rSet);
+      }
+    } catch {
+      // ignore stripped schemas missing task_reports.work_item_id
     }
 
     // Batch 2: task_reports metadata for all candidate report/ticket ids
@@ -756,6 +815,13 @@ export class WorkItemService {
           executorLabel: null,
         };
       }
+      const sessionStats: WorkItemSessionStats = WorkItemSessionStatsSchema.parse(
+        this.computeSessionStats(linkedTickets),
+      );
+      const reviewPolicy: WorkItemReviewPolicy =
+        row.review_policy === "auto_complete" ? "auto_complete" : "require_review";
+      const isPendingReview =
+        row.status === "in_progress" && derivedLifecycle.stage === "reviewing";
       const itemBase = {
         id: row.id,
         projectId: row.project_id,
@@ -763,6 +829,7 @@ export class WorkItemService {
         parentItemId: row.parent_item_id,
         missionId: row.mission_id ?? null,
         milestoneId: row.milestone_id,
+        originThreadId: row.origin_thread_id ?? null,
         originMessageId: row.origin_message_id,
         legacyTaskId: row.legacy_task_id,
         title: row.title,
@@ -829,9 +896,234 @@ export class WorkItemService {
         hasPlan: explorePlanIds.length > 0,
         explorePlanIds,
         openAnnotationCount,
+        reviewPolicy,
+        reviewSubmittedAt: row.review_submitted_at ?? null,
+        reviewSubmittedByMemberId: row.review_submitted_by_member_id ?? null,
+        reviewSubmittedBy: row.review_submitted_by_member_id
+          ? (memberMap.get(row.review_submitted_by_member_id) ?? null)
+          : null,
+        sessionStats,
+        isPendingReview,
       };
       return WorkItemSchema.parse(itemBase);
     });
+  }
+
+  private computeSessionStats(
+    linkedTickets: readonly WorkItemLinkedTicketSummary[],
+  ): WorkItemSessionStats {
+    let runningSessions = 0;
+    let completedSessions = 0;
+    let failedSessions = 0;
+    let waitingHumanSessions = 0;
+    const nonActivePhases = new Set([
+      "waiting_schedule",
+      "waiting_executor",
+      "waiting_auth_recovery",
+      "waiting_auto_retry",
+      "waiting_user_approval",
+      "failed",
+      "completed",
+      "canceled",
+    ]);
+    for (const t of linkedTickets) {
+      const s = (t.ticketStatus ?? t.status ?? "").trim().toLowerCase();
+      const phase = String(t.telemetry?.phase ?? "").trim().toLowerCase();
+      if (s === "merged" || s === "done") {
+        completedSessions += 1;
+      } else if (
+        phase === "waiting_auth_recovery" ||
+        phase === "waiting_user_approval" ||
+        s === "waiting_human" ||
+        s === "needs_input" ||
+        s === "merge_blocked"
+      ) {
+        waitingHumanSessions += 1;
+      } else if (s === "failed" || s === "blocked" || phase === "failed") {
+        failedSessions += 1;
+      } else if (
+        phase &&
+        !nonActivePhases.has(phase) &&
+        isActivelyExecutingPhase(phase as ExecutionPhase)
+      ) {
+        runningSessions += 1;
+      } else if (s === "running" || s === "starting" || s === "merging") {
+        runningSessions += 1;
+      }
+    }
+    return {
+      totalSessions: linkedTickets.length,
+      runningSessions,
+      completedSessions,
+      failedSessions,
+      waitingHumanSessions,
+    };
+  }
+
+  private assertCanMutateWorkItemStatus(
+    actor: WorkItemActor,
+    actionLabel: string,
+  ): { isBot: boolean; isHuman: boolean } {
+    if (
+      actor.actorKind === "worker" ||
+      actor.actorKind === "pipeline" ||
+      actor.memberId === AUTO_WORKER_MEMBER_ID
+    ) {
+      throw new ServiceError(
+        `Worker 或自动化流水线无权修改任务状态（${actionLabel}）`,
+        403,
+        "WORKER_CANNOT_MUTATE_WORK_ITEM_STATUS",
+      );
+    }
+    const member = actor.memberId
+      ? this.memberIdentityService.getMemberById(actor.memberId)
+      : null;
+    if (member?.kind === "pipeline") {
+      throw new ServiceError(
+        `流水线成员无权修改任务状态（${actionLabel}）`,
+        403,
+        "WORKER_CANNOT_MUTATE_WORK_ITEM_STATUS",
+      );
+    }
+    const isBot =
+      actor.actorKind === "bot" ||
+      actor.isBot === true ||
+      (Boolean(member && isBotMemberKind(member.kind)) &&
+        !actor.userId &&
+        actor.actorKind !== "human");
+    return { isBot, isHuman: !isBot && Boolean(actor.userId || member?.kind === "human") };
+  }
+
+  private normalizeLifecycleStageForStatus(
+    status: WorkItemStatus,
+    explicitStage?: TaskLifecycleStage | null,
+  ): TaskLifecycleStage {
+    if (status === "done" || status === "canceled") return "completed";
+    if (explicitStage) return explicitStage;
+    if (status === "in_progress") return "executing";
+    if (status === "waiting" || status === "blocked") return "executing";
+    return "backlog";
+  }
+
+  private resolveHumanRequester(
+    projectId: string,
+    preferredMemberId?: string | null,
+    originMessageId?: string | null,
+  ): string | null {
+    const isExistingHuman = (id: string | null | undefined): string | null => {
+      if (!id?.trim()) return null;
+      const row = this.db
+        .prepare("SELECT id, kind FROM members WHERE id = ? LIMIT 1")
+        .get(id.trim()) as { id: string; kind: string } | undefined;
+      return row && row.kind === "human" ? row.id : null;
+    };
+    if (originMessageId?.trim()) {
+      for (const tbl of ["org_messages", "studio_global_org_messages"]) {
+        try {
+          const msg = this.db
+            .prepare(
+              `SELECT author_member_id FROM ${tbl}
+               WHERE id = ? ${tbl === "org_messages" ? "OR source_dispatch_message_id = ?" : ""}
+               LIMIT 1`,
+            )
+            .get(
+              ...(tbl === "org_messages"
+                ? [originMessageId.trim(), originMessageId.trim()]
+                : [originMessageId.trim()]),
+            ) as { author_member_id?: string | null } | undefined;
+          const hit = isExistingHuman(msg?.author_member_id);
+          if (hit) return hit;
+        } catch {
+          // ignore stripped schemas
+        }
+      }
+    }
+    const pref = isExistingHuman(preferredMemberId);
+    if (pref) return pref;
+    const ownerRow = this.db
+      .prepare(
+        `SELECT pm.member_id FROM project_members pm
+         JOIN members m ON m.id = pm.member_id
+         WHERE pm.project_id = ? AND m.kind = 'human'
+         ORDER BY CASE WHEN pm.org_role = 'owner' THEN 0 ELSE 1 END, pm.joined_at ASC, pm.id ASC
+         LIMIT 1`,
+      )
+      .get(projectId) as { member_id?: string } | undefined;
+    if (ownerRow?.member_id) return ownerRow.member_id;
+    const fallback = this.db
+      .prepare("SELECT id FROM members WHERE kind = 'human' ORDER BY created_at ASC, id ASC LIMIT 1")
+      .get() as { id?: string } | undefined;
+    return fallback?.id ?? null;
+  }
+
+  private resolveOriginThread(
+    projectId: string,
+    explicitThreadId?: string | null,
+    originMessageId?: string | null,
+    missionId?: string | null,
+    ownerMemberId?: string | null,
+  ): string | null {
+    if (explicitThreadId?.trim()) return explicitThreadId.trim();
+    if (originMessageId?.trim()) {
+      try {
+        const msg = this.db
+          .prepare(
+            `SELECT thread_id FROM org_messages
+             WHERE project_id = ? AND (id = ? OR source_dispatch_message_id = ?)
+             LIMIT 1`,
+          )
+          .get(projectId, originMessageId.trim(), originMessageId.trim()) as
+          | { thread_id?: string | null }
+          | undefined;
+        if (msg?.thread_id) return msg.thread_id;
+      } catch {
+        // ignore stripped schemas
+      }
+      try {
+        const gMsg = this.db
+          .prepare("SELECT thread_id FROM studio_global_org_messages WHERE id = ? LIMIT 1")
+          .get(originMessageId.trim()) as { thread_id?: string | null } | undefined;
+        if (gMsg?.thread_id) return gMsg.thread_id;
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+    if (missionId?.trim()) {
+      try {
+        const mRow = this.db
+          .prepare("SELECT origin_thread_id FROM supervisor_missions WHERE id = ? LIMIT 1")
+          .get(missionId.trim()) as { origin_thread_id?: string | null } | undefined;
+        if (mRow?.origin_thread_id) return mRow.origin_thread_id;
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+    if (ownerMemberId?.trim()) {
+      try {
+        const home = this.db
+          .prepare(
+            `SELECT id FROM org_threads
+             WHERE project_id = ? AND kind = 'home' AND owner_member_id = ?
+             ORDER BY created_at ASC LIMIT 1`,
+          )
+          .get(projectId, ownerMemberId.trim()) as { id?: string } | undefined;
+        if (home?.id) return home.id;
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+    try {
+      const anyHome = this.db
+        .prepare(
+          `SELECT id FROM org_threads
+           WHERE project_id = ? AND kind = 'home'
+           ORDER BY created_at ASC LIMIT 1`,
+        )
+        .get(projectId) as { id?: string } | undefined;
+      return anyHome?.id ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private getRow(projectId: string, itemId: string): WorkItemRow | undefined {
@@ -1205,56 +1497,80 @@ export class WorkItemService {
     }
 
     const linkedReports: WorkItemLinkedReportSummary[] = [];
-    if (candidateReportIds.length > 0) {
-      try {
-        const rPh = candidateReportIds.map(() => "?").join(", ");
-        const rRows = this.db
-          .prepare(
-            `SELECT
-               tr.task_id, tr.title, tr.report_type, tr.source, tr.executive_summary,
-               tr.created_at, tr.updated_at,
-               j.status AS job_status, j.preview_url,
-               t.branch_name, t.merge_commit_sha
-             FROM task_reports tr
-             LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id AND j.project_id = tr.project_id
-             LEFT JOIN scheduling_tickets t ON t.id = tr.task_id AND t.project_id = tr.project_id
-             WHERE tr.project_id = ? AND tr.task_id IN (${rPh})
-             ORDER BY tr.updated_at DESC`,
-          )
-          .all(projectId, ...candidateReportIds) as Array<{
-          task_id: string;
-          title: string;
-          report_type: string | null;
-          source: string;
-          executive_summary: string;
-          created_at: number;
-          updated_at: number;
-          job_status: string | null;
-          preview_url: string | null;
-          branch_name: string | null;
-          merge_commit_sha: string | null;
-        }>;
-        for (const rr of rRows) {
-          linkedReports.push(
-            WorkItemLinkedReportSummarySchema.parse({
-              taskId: rr.task_id,
-              title: rr.title,
-              reportType: rr.report_type ? normalizeTaskReportType(rr.report_type) : null,
-              source: rr.source,
-              status: rr.job_status ?? "done",
-              executiveSummary: rr.executive_summary ?? "",
-              branchName: rr.branch_name ?? null,
-              mergeCommitSha: rr.merge_commit_sha ?? null,
-              previewUrl: rr.preview_url ?? null,
-              openAnnotationCount: openAnnotByReport.get(rr.task_id) ?? 0,
-              createdAt: rr.created_at,
-              updatedAt: rr.updated_at,
-            }),
-          );
-        }
-      } catch {
-        // ignore stripped schemas
+    try {
+      const rWhereClause =
+        candidateReportIds.length > 0
+          ? `(tr.work_item_id = ? OR tr.task_id IN (${candidateReportIds.map(() => "?").join(", ")}))`
+          : `tr.work_item_id = ?`;
+      const rParams =
+        candidateReportIds.length > 0
+          ? [projectId, itemId, ...candidateReportIds]
+          : [projectId, itemId];
+      const rRows = this.db
+        .prepare(
+          `SELECT
+             tr.task_id, tr.title, tr.report_type, tr.source, tr.executive_summary,
+             tr.source_session_id, tr.initiator_member_id, tr.work_item_id,
+             tr.created_at, tr.updated_at,
+             j.status AS job_status, j.preview_url,
+             t.branch_name, t.merge_commit_sha,
+             COALESCE(t.session_purpose, j.session_purpose) AS session_purpose
+           FROM task_reports tr
+           LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id AND j.project_id = tr.project_id
+           LEFT JOIN scheduling_tickets t ON t.id = tr.task_id AND t.project_id = tr.project_id
+           WHERE tr.project_id = ? AND ${rWhereClause}
+           ORDER BY tr.updated_at DESC`,
+        )
+        .all(...rParams) as Array<{
+        task_id: string;
+        title: string;
+        report_type: string | null;
+        source: string;
+        executive_summary: string;
+        source_session_id?: string | null;
+        initiator_member_id?: string | null;
+        work_item_id?: string | null;
+        created_at: number;
+        updated_at: number;
+        job_status: string | null;
+        preview_url: string | null;
+        branch_name: string | null;
+        merge_commit_sha: string | null;
+        session_purpose?: string | null;
+      }>;
+      const repInitiators = this.buildMemberSummaryMap(
+        rRows.map((rr) => rr.initiator_member_id ?? null),
+      );
+      for (const rr of rRows) {
+        const parsedPurpose = rr.session_purpose
+          ? SessionPurposeSchema.safeParse(rr.session_purpose)
+          : null;
+        linkedReports.push(
+          WorkItemLinkedReportSummarySchema.parse({
+            taskId: rr.task_id,
+            title: rr.title,
+            reportType: rr.report_type ? normalizeTaskReportType(rr.report_type) : null,
+            source: rr.source,
+            status: rr.job_status ?? "done",
+            executiveSummary: rr.executive_summary ?? "",
+            branchName: rr.branch_name ?? null,
+            mergeCommitSha: rr.merge_commit_sha ?? null,
+            previewUrl: rr.preview_url ?? null,
+            openAnnotationCount: openAnnotByReport.get(rr.task_id) ?? 0,
+            sourceSessionId: rr.source_session_id ?? rr.task_id,
+            initiatorMemberId: rr.initiator_member_id ?? null,
+            initiator: rr.initiator_member_id
+              ? (repInitiators.get(rr.initiator_member_id) ?? null)
+              : null,
+            workItemId: rr.work_item_id ?? itemId,
+            sessionPurpose: parsedPurpose?.success ? parsedPurpose.data : null,
+            createdAt: rr.created_at,
+            updatedAt: rr.updated_at,
+          }),
+        );
       }
+    } catch {
+      // ignore stripped schemas
     }
 
     const linkedExplorePlans: WorkItemLinkedExplorePlanSummary[] = [];
@@ -1456,7 +1772,18 @@ export class WorkItemService {
     projectId: string,
     input: unknown,
     actor: WorkItemActor = {},
-    extraMeta?: { originMessageId?: string | null; legacyTaskId?: string | null; notifyAssignee?: boolean },
+    extraMeta?: {
+      originThreadId?: string | null;
+      originMessageId?: string | null;
+      legacyTaskId?: string | null;
+      notifyAssignee?: boolean;
+      initialStatus?: WorkItemStatus;
+      initialLifecycleStage?: TaskLifecycleStage;
+      actualStartAt?: number | null;
+      completedAt?: number | null;
+      reviewSubmittedAt?: number | null;
+      reviewSubmittedByMemberId?: string | null;
+    },
   ): WorkItem {
     const rawNotify =
       extraMeta?.notifyAssignee !== undefined
@@ -1483,6 +1810,44 @@ export class WorkItemService {
 
     const id = newId("wi");
     const now = Date.now();
+    const initialStatus: WorkItemStatus = extraMeta?.initialStatus ?? "planned";
+    const initialLifecycleStage = this.normalizeLifecycleStageForStatus(
+      initialStatus,
+      extraMeta?.initialLifecycleStage ?? null,
+    );
+    const originThreadId = extraMeta?.originThreadId ?? data.originThreadId ?? null;
+    const originMessageId = extraMeta?.originMessageId ?? data.originMessageId ?? null;
+    const reviewPolicy: WorkItemReviewPolicy = data.reviewPolicy ?? "require_review";
+    const actualStartAt =
+      extraMeta?.actualStartAt !== undefined
+        ? extraMeta.actualStartAt
+        : initialStatus === "in_progress"
+          ? now
+          : null;
+    const completedAt =
+      extraMeta?.completedAt !== undefined
+        ? extraMeta.completedAt
+        : initialStatus === "done"
+          ? now
+          : null;
+    const reviewSubmittedAt =
+      extraMeta?.reviewSubmittedAt !== undefined
+        ? extraMeta.reviewSubmittedAt
+        : initialLifecycleStage === "reviewing"
+          ? now
+          : null;
+    const reviewSubmittedByMemberId =
+      extraMeta?.reviewSubmittedByMemberId !== undefined
+        ? extraMeta.reviewSubmittedByMemberId
+        : initialLifecycleStage === "reviewing"
+          ? (actor.memberId ?? null)
+          : null;
+    const progressPct = initialStatus === "done" ? 100 : data.progressPct;
+    const requesterMemberId =
+      data.requesterMemberId ??
+      actor.memberId ??
+      this.resolveHumanRequester(projectId, null, originMessageId);
+
     this.db.transaction(() => {
       const nextNumRow = this.db
         .prepare("SELECT COALESCE(MAX(number), 0) + 1 AS next_num FROM work_items WHERE project_id = ?")
@@ -1492,16 +1857,22 @@ export class WorkItemService {
       this.db
         .prepare(
           `INSERT INTO work_items (
-             id, project_id, number, parent_item_id, mission_id, milestone_id, origin_message_id, legacy_task_id,
-             title, description_md, done_means, item_type, status, priority, labels_json, phase_name,
+             id, project_id, number, parent_item_id, mission_id, milestone_id,
+             origin_thread_id, origin_message_id, legacy_task_id,
+             title, description_md, done_means, item_type, status, lifecycle_stage, review_policy,
+             review_submitted_at, review_submitted_by_member_id,
+             priority, labels_json, phase_name,
              owner_member_id, assignee_member_id, claimed_at, requester_member_id, reviewer_member_id,
-             start_at, due_at, estimate_hours, is_milestone, progress_pct, progress_mode,
+             start_at, due_at, actual_start_at, completed_at, estimate_hours, is_milestone, progress_pct, progress_mode,
              version, created_at, updated_at
            ) VALUES (
-             ?, ?, ?, ?, ?, ?, ?, ?,
-             ?, ?, ?, ?, 'planned', ?, ?, ?,
-             ?, ?, ?, ?, ?,
              ?, ?, ?, ?, ?, ?,
+             ?, ?, ?,
+             ?, ?, ?, ?, ?, ?, ?,
+             ?, ?,
+             ?, ?, ?,
+             ?, ?, ?, ?, ?,
+             ?, ?, ?, ?, ?, ?, ?, ?,
              1, ?, ?
            )`,
         )
@@ -1512,29 +1883,46 @@ export class WorkItemService {
           data.parentItemId ?? null,
           data.missionId ?? null,
           data.milestoneId ?? null,
-          extraMeta?.originMessageId ?? null,
+          originThreadId,
+          originMessageId,
           extraMeta?.legacyTaskId ?? null,
           data.title,
           data.descriptionMd,
           data.doneMeans,
           data.itemType,
+          initialStatus,
+          initialLifecycleStage,
+          reviewPolicy,
+          reviewSubmittedAt,
+          reviewSubmittedByMemberId,
           data.priority,
           stringifyJson(data.labels),
           data.phaseName,
           ownerMemberId,
           data.assigneeMemberId ?? null,
           data.assigneeMemberId ? now : null,
-          data.requesterMemberId ?? actor.memberId ?? null,
+          requesterMemberId,
           data.reviewerMemberId ?? null,
           data.startAt ?? null,
           data.dueAt ?? null,
+          actualStartAt,
+          completedAt,
           data.estimateHours ?? null,
           data.isMilestone ? 1 : 0,
-          data.progressPct,
+          progressPct,
           data.progressMode,
           now,
           now,
         );
+
+      if (originThreadId) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+             VALUES (?, ?, 'thread', ?, ?, ?)`,
+          )
+          .run(newId("wil"), id, originThreadId, stringifyJson({ source: "create_work_item" }), now);
+      }
 
       for (const depId of data.dependsOnItemIds) {
         if (depId === id) continue;
@@ -1552,8 +1940,13 @@ export class WorkItemService {
       this.recordEvent(id, "created", actor, data.title, {
         itemType: data.itemType,
         priority: data.priority,
+        status: initialStatus,
+        lifecycleStage: initialLifecycleStage,
+        reviewPolicy,
         ownerMemberId,
         assigneeMemberId: data.assigneeMemberId ?? null,
+        requesterMemberId,
+        originThreadId,
         missionId: data.missionId ?? null,
       });
     })();
@@ -1607,7 +2000,7 @@ export class WorkItemService {
              labels_json = ?, phase_name = ?, parent_item_id = ?, mission_id = ?, milestone_id = ?,
              owner_member_id = ?, assignee_member_id = ?, reviewer_member_id = ?,
              start_at = ?, due_at = ?, estimate_hours = ?, actual_hours = ?,
-             is_milestone = ?, progress_pct = ?, progress_mode = ?,
+             is_milestone = ?, progress_pct = ?, progress_mode = ?, review_policy = ?,
              version = version + 1, updated_at = ?
            WHERE id = ? AND project_id = ? AND version = ?`,
         )
@@ -1632,6 +2025,7 @@ export class WorkItemService {
           data.isMilestone !== undefined ? (data.isMilestone ? 1 : 0) : existing.is_milestone,
           data.progressPct !== undefined ? data.progressPct : existing.progress_pct,
           data.progressMode ?? existing.progress_mode,
+          data.reviewPolicy ?? existing.review_policy ?? "require_review",
           now,
           itemId,
           projectId,
@@ -1706,6 +2100,7 @@ export class WorkItemService {
           `UPDATE work_items
            SET assignee_member_id = ?, claimed_at = ?,
                status = CASE WHEN status = 'planned' THEN 'in_progress' ELSE status END,
+               lifecycle_stage = CASE WHEN status = 'planned' THEN 'executing' ELSE COALESCE(lifecycle_stage, 'executing') END,
                actual_start_at = COALESCE(actual_start_at, ?),
                version = version + 1, updated_at = ?
            WHERE id = ? AND project_id = ? AND version = ? AND archived_at IS NULL
@@ -1816,6 +2211,7 @@ export class WorkItemService {
     input: TransitionWorkItemInput,
     actor: WorkItemActor = {},
   ): WorkItem {
+    this.assertCanMutateWorkItemStatus(actor, "transitionWorkItem");
     const data = parseWithSchema(
       TransitionWorkItemInputSchema,
       input,
@@ -1829,6 +2225,19 @@ export class WorkItemService {
       );
       if (existing.version !== data.expectedVersion) {
         throw new ServiceError("状态切换冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      const reviewPolicy: WorkItemReviewPolicy =
+        existing.review_policy === "auto_complete" ? "auto_complete" : "require_review";
+      if (
+        actor.actorKind === "bot" &&
+        data.toStatus === "done" &&
+        reviewPolicy === "require_review"
+      ) {
+        throw new ServiceError(
+          "当前任务要求人工审阅（review_policy='require_review'），请改用 org_submit_work_item_for_review 提请 Owner 审阅",
+          403,
+          "REVIEW_REQUIRED_USE_SUBMIT_FOR_REVIEW",
+        );
       }
       const hasActiveTickets = this.hasActiveLinkedTickets(projectId, itemId);
       const check = validateWorkItemTransition({
@@ -1867,21 +2276,43 @@ export class WorkItemService {
       const completedAt = data.toStatus === "done" ? now : null;
       const progressPct = data.toStatus === "done" ? 100 : existing.progress_pct;
       const nextAssignee = data.unclaim ? null : existing.assignee_member_id;
-      const nextLifecycleStage: string | null =
+      const nextLifecycleStage: TaskLifecycleStage =
         data.toStatus === "done" || data.toStatus === "canceled"
           ? "completed"
-          : data.lifecycleStage !== undefined
+          : data.lifecycleStage !== undefined && data.lifecycleStage !== null
             ? data.lifecycleStage
             : data.toStatus === "planned"
               ? "backlog"
               : data.toStatus === "in_progress"
                 ? "executing"
-                : existing.lifecycle_stage ?? null;
+                : this.normalizeLifecycleStageForStatus(
+                    data.toStatus,
+                    existing.lifecycle_stage === "backlog" ||
+                      existing.lifecycle_stage === "planning" ||
+                      existing.lifecycle_stage === "executing" ||
+                      existing.lifecycle_stage === "reviewing" ||
+                      existing.lifecycle_stage === "completed"
+                      ? existing.lifecycle_stage
+                      : null,
+                  );
+      const nextReviewSubmittedAt =
+        nextLifecycleStage === "reviewing"
+          ? now
+          : data.toStatus === "done"
+            ? (existing.review_submitted_at ?? null)
+            : null;
+      const nextReviewSubmittedBy =
+        nextLifecycleStage === "reviewing"
+          ? (actor.memberId ?? existing.review_submitted_by_member_id ?? null)
+          : data.toStatus === "done"
+            ? (existing.review_submitted_by_member_id ?? null)
+            : null;
 
       const res = this.db
         .prepare(
           `UPDATE work_items SET
              status = ?, lifecycle_stage = ?, assignee_member_id = ?,
+             review_submitted_at = ?, review_submitted_by_member_id = ?,
              waiting_note = ?, waiting_wake_ref = ?, checkback_at = ?,
              blocked_reason = ?,
              needs_you_member_id = CASE WHEN ? = 'needs_you' THEN needs_you_member_id ELSE NULL END,
@@ -1894,6 +2325,8 @@ export class WorkItemService {
           data.toStatus,
           nextLifecycleStage,
           nextAssignee,
+          nextReviewSubmittedAt,
+          nextReviewSubmittedBy,
           waitingNote,
           waitingWakeRef,
           checkbackAt,
@@ -1916,6 +2349,7 @@ export class WorkItemService {
         from: existing.status,
         to: data.toStatus,
         lifecycleStage: nextLifecycleStage,
+        ...(nextLifecycleStage === "reviewing" ? { action: "submit_for_review" } : {}),
         force: data.force === true,
       });
     })();
@@ -1930,6 +2364,203 @@ export class WorkItemService {
     ) {
       this.maybeTriggerWorkItemSettled(updated, actor);
     }
+    return updated;
+  }
+
+  submitWorkItemForReview(
+    projectId: string,
+    itemId: string,
+    input: {
+      itemId?: string;
+      expectedVersion: number;
+      summary: string;
+      reportTaskId?: string | null;
+      notifyRequester?: boolean;
+    },
+    actor: WorkItemActor = {},
+  ): WorkItem {
+    this.assertCanMutateWorkItemStatus(actor, "submitWorkItemForReview");
+    if (!actor.memberId && !actor.userId) {
+      throw new ServiceError(
+        "提交待审阅必须携带真实操作者身份",
+        403,
+        "WORKER_CANNOT_MUTATE_WORK_ITEM_STATUS",
+      );
+    }
+    const data = parseWithSchema(
+      OrgSubmitWorkItemForReviewInputSchema,
+      { ...input, itemId: input.itemId ?? itemId },
+      "INVALID_SUBMIT_REVIEW_INPUT",
+    );
+    this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
+      );
+      if (existing.version !== data.expectedVersion) {
+        throw new ServiceError("提交审阅冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      if (existing.status === "done" || existing.status === "canceled") {
+        throw new ServiceError(
+          `终态任务（${existing.status}）不可再提交待审阅`,
+          400,
+          "ITEM_INVALID_TRANSITION",
+        );
+      }
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             status = 'in_progress',
+             lifecycle_stage = 'reviewing',
+             review_submitted_at = ?,
+             review_submitted_by_member_id = ?,
+             actual_start_at = COALESCE(actual_start_at, ?),
+             progress_pct = CASE WHEN progress_mode = 'auto_tickets' AND progress_pct < 95 THEN 95 ELSE progress_pct END,
+             waiting_note = NULL,
+             waiting_wake_ref = NULL,
+             checkback_at = NULL,
+             blocked_reason = NULL,
+             needs_you_member_id = NULL,
+             needs_you_payload_json = NULL,
+             version = version + 1,
+             updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(now, actor.memberId ?? null, now, now, itemId, projectId, data.expectedVersion);
+      if (res.changes === 0) {
+        throw new ServiceError("提交审阅冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      if (data.reportTaskId) {
+        try {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+               VALUES (?, ?, 'task_report', ?, ?, ?)`,
+            )
+            .run(newId("wil"), itemId, data.reportTaskId, stringifyJson({ source: "submit_for_review" }), now);
+          this.db
+            .prepare(
+              `UPDATE task_reports SET work_item_id = ?, updated_at = ?
+               WHERE project_id = ? AND task_id = ?`,
+            )
+            .run(itemId, now, projectId, data.reportTaskId);
+        } catch {
+          // ignore stripped schemas missing task_reports
+        }
+      }
+      this.recordEvent(itemId, "status", actor, data.summary, {
+        action: "submit_for_review",
+        from: existing.status,
+        to: "in_progress",
+        lifecycleStage: "reviewing",
+        reportTaskId: data.reportTaskId ?? null,
+      });
+    })();
+    const updated = this.emitUpdated(projectId, itemId);
+    if (data.notifyRequester !== false) {
+      this.notifyMemberInbox(updated.requesterMemberId);
+      if (updated.reviewerMemberId && updated.reviewerMemberId !== updated.requesterMemberId) {
+        this.notifyMemberInbox(updated.reviewerMemberId);
+      }
+    }
+    return updated;
+  }
+
+  completeWorkItem(
+    projectId: string,
+    itemId: string,
+    input: {
+      itemId?: string;
+      expectedVersion: number;
+      summary?: string;
+      reason?: string;
+      force?: boolean;
+    },
+    actor: WorkItemActor = {},
+  ): WorkItem {
+    const actorInfo = this.assertCanMutateWorkItemStatus(actor, "completeWorkItem");
+    if (!actor.memberId && !actor.userId) {
+      throw new ServiceError(
+        "完成任务必须携带真实操作者身份",
+        403,
+        "WORKER_CANNOT_MUTATE_WORK_ITEM_STATUS",
+      );
+    }
+    const data = parseWithSchema(
+      OrgCompleteWorkItemInputSchema,
+      { ...input, itemId: input.itemId ?? itemId },
+      "INVALID_COMPLETE_WORK_ITEM_INPUT",
+    );
+    this.db.transaction(() => {
+      const existing = assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
+      );
+      if (existing.version !== data.expectedVersion) {
+        throw new ServiceError("完成任务冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      const reviewPolicy: WorkItemReviewPolicy =
+        existing.review_policy === "auto_complete" ? "auto_complete" : "require_review";
+      if (actorInfo.isBot && reviewPolicy === "require_review") {
+        throw new ServiceError(
+          "当前任务要求人工审阅（review_policy='require_review'），机器人无权直接标为完成，请调用 org_submit_work_item_for_review",
+          403,
+          "REVIEW_REQUIRED_USE_SUBMIT_FOR_REVIEW",
+        );
+      }
+      const hasActiveTickets = this.hasActiveLinkedTickets(projectId, itemId);
+      const check = validateWorkItemTransition({
+        from: existing.status,
+        to: "done",
+        hasActiveTickets,
+        reason: data.reason ?? data.summary,
+        force: data.force,
+      });
+      if (!check.allowed) {
+        throw new ServiceError(
+          check.error ?? "完成任务被拒绝",
+          check.code === "ITEM_ACTIVE_TICKETS_BLOCK_CLOSE" ? 409 : 400,
+          check.code ?? "ITEM_INVALID_TRANSITION",
+        );
+      }
+      const now = Date.now();
+      const res = this.db
+        .prepare(
+          `UPDATE work_items SET
+             status = 'done',
+             lifecycle_stage = 'completed',
+             progress_pct = 100,
+             actual_start_at = COALESCE(actual_start_at, ?),
+             completed_at = ?,
+             waiting_note = NULL,
+             waiting_wake_ref = NULL,
+             checkback_at = NULL,
+             blocked_reason = NULL,
+             needs_you_member_id = NULL,
+             needs_you_payload_json = NULL,
+             version = version + 1,
+             updated_at = ?
+           WHERE id = ? AND project_id = ? AND version = ?`,
+        )
+        .run(now, now, now, itemId, projectId, data.expectedVersion);
+      if (res.changes === 0) {
+        throw new ServiceError("完成任务冲突：任务版本已更新", 409, "ITEM_VERSION_CONFLICT");
+      }
+      this.recordEvent(itemId, "status", actor, data.summary ?? data.reason ?? "", {
+        action: "complete",
+        from: existing.status,
+        to: "done",
+        lifecycleStage: "completed",
+        reviewPolicy,
+        force: data.force === true,
+      });
+    })();
+    const updated = this.emitUpdated(projectId, itemId);
+    this.options.onWorkItemClosed?.(updated);
+    this.maybeTriggerWorkItemSettled(updated, actor);
     return updated;
   }
 
@@ -1970,6 +2601,7 @@ export class WorkItemService {
     itemId: string,
     input: AskHumanWorkItemInput,
     actor: WorkItemActor = {},
+    meta?: { guardrailFallback?: boolean },
   ): WorkItem {
     const data = parseWithSchema(AskHumanWorkItemInputSchema, input, "INVALID_ASK_INPUT");
     const targetMemberId = this.db.transaction(() => {
@@ -2018,6 +2650,7 @@ export class WorkItemService {
       this.recordEvent(itemId, "ask", actor, data.question, {
         needsYouMemberId: nextTargetMemberId,
         options: data.options,
+        ...(meta?.guardrailFallback ? { guardrailFallback: true } : {}),
       });
       return nextTargetMemberId;
     })();
@@ -2067,7 +2700,9 @@ export class WorkItemService {
       const res = this.db
         .prepare(
           `UPDATE work_items SET
-             status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
+             status = 'in_progress',
+             lifecycle_stage = COALESCE(NULLIF(lifecycle_stage, 'backlog'), 'executing'),
+             needs_you_member_id = NULL, needs_you_payload_json = NULL,
              actual_start_at = COALESCE(actual_start_at, ?),
              version = version + 1, updated_at = ?
            WHERE id = ? AND project_id = ? AND status = 'needs_you'`,
@@ -2308,16 +2943,112 @@ export class WorkItemService {
     assertFound(this.getRow(projectId, itemId), `Work item '${itemId}' not found`, "WORK_ITEM_NOT_FOUND");
     const id = newId("wil");
     const now = Date.now();
-    this.db
-      .prepare(
-        `INSERT INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(item_id, kind, ref) DO UPDATE SET meta_json = excluded.meta_json`,
-      )
-      .run(id, itemId, kind, ref, stringifyJson(meta), now);
-    this.recordEvent(itemId, "link", actor, ref, { kind, ref });
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(item_id, kind, ref) DO UPDATE SET meta_json = excluded.meta_json`,
+        )
+        .run(id, itemId, kind, ref, stringifyJson(meta), now);
+      if (kind === "ticket" || kind === "task_report") {
+        this.syncSessionAndReportLinksTx(projectId, itemId, ref, meta, now);
+      }
+      this.recordEvent(itemId, "link", actor, ref, { kind, ref });
+    })();
     this.emitUpdated(projectId, itemId);
     return WorkItemLinkSchema.parse({ id, itemId, kind, ref, meta, createdAt: now });
+  }
+
+  private syncSessionAndReportLinksTx(
+    projectId: string,
+    itemId: string,
+    sessionOrReportId: string,
+    meta: Record<string, unknown>,
+    now: number,
+    updateSessionPurpose?: SessionPurpose,
+  ): { touchedTicket: boolean; touchedJob: boolean; touchedReports: number } {
+    let touchedTicket = false;
+    let touchedJob = false;
+    let touchedReports = 0;
+
+    try {
+      const tRes = updateSessionPurpose
+        ? this.db
+            .prepare(
+              `UPDATE scheduling_tickets SET item_id = ?, session_purpose = ?, updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(itemId, updateSessionPurpose, now, sessionOrReportId, projectId)
+        : this.db
+            .prepare(
+              `UPDATE scheduling_tickets SET item_id = ?, updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(itemId, now, sessionOrReportId, projectId);
+      touchedTicket = tRes.changes > 0;
+    } catch {
+      // ignore stripped schemas
+    }
+
+    try {
+      const jRes = updateSessionPurpose
+        ? this.db
+            .prepare(
+              `UPDATE orca_worker_jobs SET item_id = ?, session_purpose = ?, updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(itemId, updateSessionPurpose, now, sessionOrReportId, projectId)
+        : this.db
+            .prepare(
+              `UPDATE orca_worker_jobs SET item_id = ?, updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(itemId, now, sessionOrReportId, projectId);
+      touchedJob = jRes.changes > 0;
+    } catch {
+      // ignore stripped schemas
+    }
+
+    if (touchedTicket || touchedJob) {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+           VALUES (?, ?, 'ticket', ?, ?, ?)`,
+        )
+        .run(newId("wil"), itemId, sessionOrReportId, stringifyJson(meta), now);
+    }
+
+    try {
+      const repRows = this.db
+        .prepare(
+          `SELECT task_id FROM task_reports
+           WHERE project_id = ? AND (task_id = ? OR source_session_id = ?)`,
+        )
+        .all(projectId, sessionOrReportId, sessionOrReportId) as Array<{ task_id: string }>;
+      if (repRows.length > 0) {
+        const updRep = this.db.prepare(
+          `UPDATE task_reports
+           SET work_item_id = ?,
+               source_session_id = COALESCE(source_session_id, task_id),
+               updated_at = ?
+           WHERE project_id = ? AND task_id = ?`,
+        );
+        const insRepLink = this.db.prepare(
+          `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+           VALUES (?, ?, 'task_report', ?, ?, ?)`,
+        );
+        for (const rr of repRows) {
+          updRep.run(itemId, now, projectId, rr.task_id);
+          insRepLink.run(newId("wil"), itemId, rr.task_id, stringifyJson(meta), now);
+        }
+        touchedReports = repRows.length;
+      }
+    } catch {
+      // ignore stripped schemas missing task_reports
+    }
+
+    return { touchedTicket, touchedJob, touchedReports };
   }
 
   // ==================== Archive / Restore / Delete ====================
@@ -2375,6 +3106,7 @@ export class WorkItemService {
       mandate?: string;
       roleLabel?: string;
       taskType?: string;
+      sessionPurpose?: SessionPurpose;
       providerId?: string;
       modelId?: string | null;
     },
@@ -2395,9 +3127,17 @@ export class WorkItemService {
       mandate: input.mandate?.trim() || item.descriptionMd || item.title,
       roleLabel: input.roleLabel?.trim() || "开发",
       taskType: input.taskType,
+      sessionPurpose:
+        input.sessionPurpose ??
+        inferSessionPurposeFromDispatch({
+          hasItemId: true,
+          taskType: input.taskType,
+          roleLabel: input.roleLabel?.trim() || "开发",
+        }),
       providerId: input.providerId,
       modelId: input.modelId,
       ownerMemberId: item.ownerMemberId,
+      initiatorMemberId: actor.memberId ?? item.ownerMemberId,
       actor,
     });
     this.addLink(projectId, itemId, "ticket", ticketId, { source: "dispatch" }, actor);
@@ -2412,13 +3152,254 @@ export class WorkItemService {
     return { item: this.emitUpdated(projectId, itemId), ticketId };
   }
 
+  /**
+   * Idempotently ensures a Bot-dispatched ticket is bound to a WorkItem,
+   * preserving full origin thread/message/requester lineage and authoritative lifecycle_stage.
+   */
+  ensureWorkItemForBotDispatch(input: {
+    projectId: string;
+    ticketId: string;
+    title: string;
+    mandate: string;
+    ownerMemberId?: string | null;
+    initiatorMemberId?: string | null;
+    requesterMemberId?: string | null;
+    originThreadId?: string | null;
+    originMessageId?: string | null;
+    missionId?: string | null;
+    explorePlanId?: string | null;
+    itemId?: string | null;
+    taskType?: string | null;
+    reviewPolicy?: WorkItemReviewPolicy;
+    source?: string;
+  }): WorkItem {
+    const resolvedOwner =
+      input.ownerMemberId?.trim() ||
+      this.memberTemplateService.resolveDefaultOwnerMemberId(input.projectId) ||
+      (() => {
+        throw new ServiceError("无法确定任务负责人", 400, "MISSING_OWNER_MEMBER");
+      })();
+    this.ensureMemberExists(resolvedOwner);
+    const resolvedInitiator = input.initiatorMemberId?.trim() || resolvedOwner;
+    const resolvedRequester = this.resolveHumanRequester(
+      input.projectId,
+      input.requesterMemberId,
+      input.originMessageId,
+    );
+    const resolvedOriginThreadId = this.resolveOriginThread(
+      input.projectId,
+      input.originThreadId,
+      input.originMessageId,
+      input.missionId,
+      resolvedOwner,
+    );
+    const validMissionId = (() => {
+      if (!input.missionId?.trim()) return null;
+      try {
+        const mRow = this.db
+          .prepare("SELECT id, project_id FROM supervisor_missions WHERE id = ? LIMIT 1")
+          .get(input.missionId.trim()) as { id: string; project_id: string | null } | undefined;
+        return mRow && (!mRow.project_id || mRow.project_id === input.projectId) ? mRow.id : null;
+      } catch {
+        return null;
+      }
+    })();
+    const itemType: WorkItemType =
+      input.taskType === "qa_verify"
+        ? "qa"
+        : input.taskType === "design"
+          ? "design"
+          : input.taskType === "art_audio"
+            ? "art"
+            : input.taskType === "docs_ops"
+              ? "ops"
+              : "task";
+    const sourceMeta = { source: input.source ?? "bot_dispatch" };
+
+    const targetItemId = this.db.transaction(() => {
+      const now = Date.now();
+      let existingItem: WorkItemRow | undefined;
+
+      if (input.itemId?.trim()) {
+        existingItem = this.getRow(input.projectId, input.itemId.trim());
+      }
+      if (!existingItem) {
+        const tRow = this.db
+          .prepare("SELECT item_id FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
+          .get(input.ticketId, input.projectId) as { item_id?: string | null } | undefined;
+        if (tRow?.item_id) {
+          existingItem = this.getRow(input.projectId, tRow.item_id);
+        }
+      }
+      if (!existingItem) {
+        const linkRow = this.db
+          .prepare(
+            `SELECT l.item_id FROM work_item_links l
+             JOIN work_items w ON w.id = l.item_id
+             WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ?
+             LIMIT 1`,
+          )
+          .get(input.projectId, input.ticketId) as { item_id?: string } | undefined;
+        if (linkRow?.item_id) {
+          existingItem = this.getRow(input.projectId, linkRow.item_id);
+        }
+      }
+
+      if (existingItem) {
+        this.syncSessionAndReportLinksTx(input.projectId, existingItem.id, input.ticketId, sourceMeta, now);
+        if (input.explorePlanId) {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+               VALUES (?, ?, 'explore_plan', ?, ?, ?)`,
+            )
+            .run(newId("wil"), existingItem.id, input.explorePlanId, stringifyJson(sourceMeta), now);
+        }
+        if (resolvedOriginThreadId) {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+               VALUES (?, ?, 'thread', ?, ?, ?)`,
+            )
+            .run(newId("wil"), existingItem.id, resolvedOriginThreadId, stringifyJson(sourceMeta), now);
+        }
+        if (existingItem.status === "planned" || existingItem.lifecycle_stage === "backlog") {
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET status = 'in_progress',
+                   lifecycle_stage = 'executing',
+                   actual_start_at = COALESCE(actual_start_at, ?),
+                   origin_thread_id = COALESCE(origin_thread_id, ?),
+                   origin_message_id = COALESCE(origin_message_id, ?),
+                   requester_member_id = COALESCE(requester_member_id, ?),
+                   version = version + 1,
+                   updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(
+              now,
+              resolvedOriginThreadId,
+              input.originMessageId ?? null,
+              resolvedRequester,
+              now,
+              existingItem.id,
+              input.projectId,
+            );
+          this.recordEvent(
+            existingItem.id,
+            "status",
+            { memberId: resolvedInitiator },
+            "派单开始执行",
+            {
+              action: "bot_dispatch_start",
+              from: existingItem.status,
+              to: "in_progress",
+              lifecycleStage: "executing",
+              ticketId: input.ticketId,
+            },
+          );
+        }
+        return existingItem.id;
+      }
+
+      const id = newId("wi");
+      const nextNumRow = this.db
+        .prepare("SELECT COALESCE(MAX(number), 0) + 1 AS next_num FROM work_items WHERE project_id = ?")
+        .get(input.projectId) as { next_num: number };
+      const reviewPolicy: WorkItemReviewPolicy = input.reviewPolicy ?? "require_review";
+
+      this.db
+        .prepare(
+          `INSERT INTO work_items (
+             id, project_id, number, parent_item_id, mission_id, milestone_id,
+             origin_thread_id, origin_message_id, legacy_task_id,
+             title, description_md, done_means, item_type,
+             status, lifecycle_stage, review_policy,
+             priority, labels_json, phase_name,
+             owner_member_id, assignee_member_id, claimed_at,
+             requester_member_id, reviewer_member_id,
+             actual_start_at, is_milestone, progress_pct, progress_mode,
+             version, created_at, updated_at
+           ) VALUES (
+             ?, ?, ?, NULL, ?, NULL,
+             ?, ?, NULL,
+             ?, ?, '', ?,
+             'in_progress', 'executing', ?,
+             'p2', '[]', '',
+             ?, NULL, NULL,
+             ?, NULL,
+             ?, 0, 10, 'auto_tickets',
+             1, ?, ?
+           )`,
+        )
+        .run(
+          id,
+          input.projectId,
+          nextNumRow.next_num,
+          validMissionId,
+          resolvedOriginThreadId,
+          input.originMessageId ?? null,
+          input.title.trim() || input.ticketId,
+          input.mandate ?? "",
+          itemType,
+          reviewPolicy,
+          resolvedOwner,
+          resolvedRequester,
+          now,
+          now,
+          now,
+        );
+
+      this.syncSessionAndReportLinksTx(input.projectId, id, input.ticketId, sourceMeta, now);
+      if (input.explorePlanId) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+             VALUES (?, ?, 'explore_plan', ?, ?, ?)`,
+          )
+          .run(newId("wil"), id, input.explorePlanId, stringifyJson(sourceMeta), now);
+      }
+      if (resolvedOriginThreadId) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+             VALUES (?, ?, 'thread', ?, ?, ?)`,
+          )
+          .run(newId("wil"), id, resolvedOriginThreadId, stringifyJson(sourceMeta), now);
+      }
+      this.recordEvent(id, "created", { memberId: resolvedInitiator }, input.title, {
+        source: input.source ?? "bot_dispatch",
+        ticketId: input.ticketId,
+        itemType,
+        status: "in_progress",
+        lifecycleStage: "executing",
+        reviewPolicy,
+        ownerMemberId: resolvedOwner,
+        requesterMemberId: resolvedRequester,
+        originThreadId: resolvedOriginThreadId,
+      });
+      return id;
+    })();
+
+    return this.emitUpdated(input.projectId, targetItemId);
+  }
+
   convertStandaloneTicketToWorkItem(
     projectId: string,
     jobId: string,
     actor: WorkItemActor,
+    rawOptions: ConvertSessionToWorkItemInput = {},
   ): WorkItem {
-    const job = assertFound(
-      this.db
+    this.assertCanMutateWorkItemStatus(actor, "convertStandaloneTicketToWorkItem");
+    const options = parseWithSchema(
+      ConvertSessionToWorkItemInputSchema,
+      rawOptions ?? {},
+      "INVALID_CONVERT_SESSION_INPUT",
+    );
+
+    const itemId = this.db.transaction(() => {
+      const job = this.db
         .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ? LIMIT 1")
         .get(jobId, projectId) as
         | {
@@ -2427,56 +3408,266 @@ export class WorkItemService {
             spec_md: string;
             status: string;
             owner_member_id: string | null;
+            initiator_member_id?: string | null;
             item_id: string | null;
           }
-        | undefined,
-      `Worker job '${jobId}' not found`,
-      "JOB_NOT_FOUND",
-    );
-    if (job.item_id) {
-      const existing = this.getWorkItem(projectId, job.item_id);
-      if (existing) return existing;
-    }
-    const existingLink = this.db
-      .prepare(
-        `SELECT l.item_id FROM work_item_links l
-         JOIN work_items w ON w.id = l.item_id
-         WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ? LIMIT 1`,
-      )
-      .get(projectId, jobId) as { item_id: string } | undefined;
-    if (existingLink) {
-      const existing = this.getWorkItem(projectId, existingLink.item_id);
-      if (existing) return existing;
-    }
+        | undefined;
+      const ticket = this.db
+        .prepare("SELECT * FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
+        .get(jobId, projectId) as
+        | {
+            id: string;
+            title: string;
+            mandate: string;
+            status: string;
+            owner_member_id: string | null;
+            initiator_member_id?: string | null;
+            item_id: string | null;
+            explore_plan_id?: string | null;
+          }
+        | undefined;
+      const reports = (() => {
+        try {
+          return this.db
+            .prepare(
+              `SELECT task_id, title, work_item_id FROM task_reports
+               WHERE project_id = ? AND (task_id = ? OR source_session_id = ?)`,
+            )
+            .all(projectId, jobId, jobId) as Array<{
+            task_id: string;
+            title: string;
+            work_item_id: string | null;
+          }>;
+        } catch {
+          return [];
+        }
+      })();
 
-    const item = this.createWorkItem(
-      projectId,
-      {
-        title: job.task_title,
-        descriptionMd: job.spec_md ?? "",
-        itemType: "task",
-        priority: "p2",
-        ownerMemberId: job.owner_member_id ?? undefined,
-        progressMode: "auto_tickets",
-      },
-      actor,
+      if (!job && !ticket && reports.length === 0) {
+        throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+      }
+
+      const now = Date.now();
+      const existingItemId =
+        ticket?.item_id ||
+        job?.item_id ||
+        reports.find((r) => r.work_item_id)?.work_item_id ||
+        (
+          this.db
+            .prepare(
+              `SELECT l.item_id FROM work_item_links l
+               JOIN work_items w ON w.id = l.item_id
+               WHERE w.project_id = ? AND l.kind IN ('ticket', 'task_report') AND l.ref = ?
+               LIMIT 1`,
+            )
+            .get(projectId, jobId) as { item_id?: string } | undefined
+        )?.item_id ||
+        null;
+
+      if (existingItemId && this.getRow(projectId, existingItemId)) {
+        this.syncSessionAndReportLinksTx(
+          projectId,
+          existingItemId,
+          jobId,
+          { source: "converted" },
+          now,
+        );
+        return existingItemId;
+      }
+
+      const rawStatus = ticket?.status ?? job?.status ?? "done";
+      let initialStatus: WorkItemStatus;
+      let initialStage: TaskLifecycleStage;
+      let progressPct = 0;
+      let reviewSubmittedAt: number | null = null;
+      let reviewSubmittedByMemberId: string | null = null;
+      let completedAt: number | null = null;
+      let actualStartAt: number | null = null;
+
+      if (options.initialStatus === "in_review") {
+        initialStatus = "in_progress";
+        initialStage = "reviewing";
+        progressPct = 95;
+        reviewSubmittedAt = now;
+        reviewSubmittedByMemberId = actor.memberId ?? null;
+        actualStartAt = now;
+      } else if (options.initialStatus === "done") {
+        initialStatus = "done";
+        initialStage = "completed";
+        progressPct = 100;
+        completedAt = now;
+        actualStartAt = now;
+      } else if (options.initialStatus === "in_progress") {
+        initialStatus = "in_progress";
+        initialStage = "executing";
+        progressPct = 50;
+        actualStartAt = now;
+      } else if (options.initialStatus === "planned") {
+        initialStatus = "planned";
+        initialStage = "backlog";
+        progressPct = 0;
+      } else if (rawStatus === "merged" || rawStatus === "done" || rawStatus === "stopped") {
+        initialStatus = "in_progress";
+        initialStage = "reviewing";
+        progressPct = 95;
+        reviewSubmittedAt = now;
+        reviewSubmittedByMemberId = actor.memberId ?? null;
+        actualStartAt = now;
+      } else if (rawStatus === "running" || rawStatus === "starting") {
+        initialStatus = "in_progress";
+        initialStage = "executing";
+        progressPct = 50;
+        actualStartAt = now;
+      } else {
+        initialStatus = "planned";
+        initialStage = "backlog";
+        progressPct = 0;
+      }
+
+      const ownerMemberId =
+        options.ownerMemberId ??
+        ticket?.owner_member_id ??
+        job?.owner_member_id ??
+        this.memberTemplateService.resolveDefaultOwnerMemberId(projectId) ??
+        actor.memberId;
+      if (!ownerMemberId) {
+        throw new ServiceError("无法确定任务负责人", 400, "MISSING_OWNER_MEMBER");
+      }
+      this.ensureMemberExists(ownerMemberId);
+
+      const requesterMemberId =
+        actor.memberId ?? this.resolveHumanRequester(projectId, null, null);
+      const id = newId("wi");
+      const nextNumRow = this.db
+        .prepare("SELECT COALESCE(MAX(number), 0) + 1 AS next_num FROM work_items WHERE project_id = ?")
+        .get(projectId) as { next_num: number };
+      const title =
+        options.title?.trim() ||
+        ticket?.title?.trim() ||
+        job?.task_title?.trim() ||
+        reports[0]?.title?.trim() ||
+        jobId;
+      const descriptionMd = ticket?.mandate ?? job?.spec_md ?? "";
+      const reviewPolicy: WorkItemReviewPolicy = options.reviewPolicy ?? "require_review";
+
+      this.db
+        .prepare(
+          `INSERT INTO work_items (
+             id, project_id, number, parent_item_id, mission_id, milestone_id,
+             origin_thread_id, origin_message_id, legacy_task_id,
+             title, description_md, done_means, item_type,
+             status, lifecycle_stage, review_policy,
+             review_submitted_at, review_submitted_by_member_id,
+             priority, labels_json, phase_name,
+             owner_member_id, assignee_member_id, claimed_at,
+             requester_member_id, reviewer_member_id,
+             actual_start_at, completed_at, is_milestone,
+             progress_pct, progress_mode, version, created_at, updated_at
+           ) VALUES (
+             ?, ?, ?, NULL, NULL, NULL,
+             NULL, NULL, NULL,
+             ?, ?, '', 'task',
+             ?, ?, ?,
+             ?, ?,
+             'p2', '[]', '',
+             ?, NULL, NULL,
+             ?, NULL,
+             ?, ?, 0,
+             ?, 'auto_tickets', 1, ?, ?
+           )`,
+        )
+        .run(
+          id,
+          projectId,
+          nextNumRow.next_num,
+          title,
+          descriptionMd,
+          initialStatus,
+          initialStage,
+          reviewPolicy,
+          reviewSubmittedAt,
+          reviewSubmittedByMemberId,
+          ownerMemberId,
+          requesterMemberId,
+          actualStartAt,
+          completedAt,
+          progressPct,
+          now,
+          now,
+        );
+
+      this.syncSessionAndReportLinksTx(projectId, id, jobId, { source: "converted" }, now);
+      if (ticket?.explore_plan_id) {
+        this.db
+          .prepare(
+            `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+             VALUES (?, ?, 'explore_plan', ?, ?, ?)`,
+          )
+          .run(newId("wil"), id, ticket.explore_plan_id, stringifyJson({ source: "converted" }), now);
+      }
+
+      this.recordEvent(id, "created", actor, title, {
+        source: "convert_session",
+        sessionId: jobId,
+        status: initialStatus,
+        lifecycleStage: initialStage,
+        reviewPolicy,
+      });
+      this.recordEvent(id, "link", actor, jobId, {
+        kind: "ticket",
+        ref: jobId,
+        source: "convert_session",
+      });
+      return id;
+    })();
+
+    return this.emitUpdated(projectId, itemId);
+  }
+
+  linkSessionToWorkItem(
+    projectId: string,
+    itemId: string,
+    rawInput: LinkSessionToWorkItemInput,
+    actor: WorkItemActor,
+  ): { item: WorkItem; sessionId: string } {
+    this.assertCanMutateWorkItemStatus(actor, "linkSessionToWorkItem");
+    const data = parseWithSchema(
+      LinkSessionToWorkItemInputSchema,
+      rawInput,
+      "INVALID_LINK_SESSION_INPUT",
     );
     this.db.transaction(() => {
-      this.db.prepare("UPDATE orca_worker_jobs SET item_id = ? WHERE id = ?").run(item.id, jobId);
-      this.db.prepare("UPDATE scheduling_tickets SET item_id = ? WHERE id = ?").run(item.id, jobId);
+      assertFound(
+        this.getRow(projectId, itemId),
+        `Work item '${itemId}' not found`,
+        "WORK_ITEM_NOT_FOUND",
+      );
+      const now = Date.now();
+      const synced = this.syncSessionAndReportLinksTx(
+        projectId,
+        itemId,
+        data.sessionId,
+        { source: "link_session" },
+        now,
+        data.updateSessionPurpose,
+      );
+      if (!synced.touchedTicket && !synced.touchedJob && synced.touchedReports === 0) {
+        throw new ServiceError(
+          `Session or report '${data.sessionId}' not found in project '${projectId}'`,
+          404,
+          "SESSION_NOT_FOUND",
+        );
+      }
+      this.recomputeAutoProgress(projectId, itemId, false);
+      this.recordEvent(itemId, "link", actor, data.sessionId, {
+        kind: "ticket",
+        ref: data.sessionId,
+        source: "link_session",
+        touchedReports: synced.touchedReports,
+        ...(data.updateSessionPurpose ? { sessionPurpose: data.updateSessionPurpose } : {}),
+      });
     })();
-    this.addLink(projectId, item.id, "ticket", jobId, { source: "converted" }, actor);
-    this.recomputeAutoProgress(projectId, item.id);
-    if (job.status === "done") {
-      this.db
-        .prepare("UPDATE work_items SET status = 'done', progress_pct = 100, completed_at = ? WHERE id = ?")
-        .run(Date.now(), item.id);
-    } else if (job.status === "running" || job.status === "starting") {
-      this.db
-        .prepare("UPDATE work_items SET status = 'in_progress', actual_start_at = ? WHERE id = ?")
-        .run(Date.now(), item.id);
-    }
-    return this.emitUpdated(projectId, item.id);
+    return { item: this.emitUpdated(projectId, itemId), sessionId: data.sessionId };
   }
 
   convertLegacyDagTaskToWorkItem(
@@ -2528,36 +3719,25 @@ export class WorkItemService {
 
   // ==================== Orchestrator Seam Listeners ====================
 
-  private shouldAutoCloseMergedWorkItem(
-    projectId: string,
-    reviewerMemberId: string | null,
-  ): boolean {
-    if (reviewerMemberId) return false;
-    try {
-      const pRow = this.db
-        .prepare("SELECT settings_json FROM projects WHERE id = ? LIMIT 1")
-        .get(projectId) as { settings_json?: string | null } | undefined;
-      const settings = parseJson<Record<string, unknown>>(pRow?.settings_json ?? "{}", {});
-      const org =
-        settings.org && typeof settings.org === "object"
-          ? (settings.org as Record<string, unknown>)
-          : {};
-      if (org.autoCloseWorkItemOnAllTicketsMerged === true) {
-        return true;
-      }
-      const sRow = this.db
-        .prepare("SELECT trust_level FROM studio_settings WHERE id = 'default' LIMIT 1")
-        .get() as { trust_level?: string | null } | undefined;
-      return sRow?.trust_level === "full_auto";
-    } catch {
-      return false;
-    }
-  }
-
+  /**
+   * Separation-of-duties observer (Wave B-2, cut points C1-C7):
+   * Child tickets NEVER mutate work_items.status, lifecycle_stage, or version.
+   * Only records actual_start_at once when active work begins, recomputes capped
+   * auto progress without bumping version, and broadcasts refreshed sessionStats.
+   */
   onTicketChanged(ticketId: string): void {
     const tRow = this.db
-      .prepare("SELECT project_id, item_id, status FROM scheduling_tickets WHERE id = ? LIMIT 1")
-      .get(ticketId) as { project_id: string; item_id: string | null; status: string } | undefined;
+      .prepare(
+        "SELECT project_id, item_id, status, execution_phase FROM scheduling_tickets WHERE id = ? LIMIT 1",
+      )
+      .get(ticketId) as
+      | {
+          project_id: string;
+          item_id: string | null;
+          status: string;
+          execution_phase: string | null;
+        }
+      | undefined;
     if (!tRow) return;
 
     const itemIds = new Set<string>();
@@ -2567,185 +3747,36 @@ export class WorkItemService {
       .all(ticketId) as Array<{ item_id: string }>;
     for (const l of links) itemIds.add(l.item_id);
 
+    const isActivelyWorking =
+      tRow.status === "running" ||
+      tRow.status === "starting" ||
+      Boolean(
+        tRow.execution_phase &&
+          isActivelyExecutingPhase(tRow.execution_phase as ExecutionPhase),
+      );
     const now = Date.now();
+
     for (const itemId of itemIds) {
-      const outcome = this.db.transaction(() => {
+      this.db.transaction(() => {
         const row = this.getRow(tRow.project_id, itemId);
-        let autoClosed = false;
-        let bumpedVersion = false;
-        if (row && row.archived_at === null && row.status !== "done" && row.status !== "canceled") {
-          const linkedIds = this.collectLinkedTicketIdsByItem(tRow.project_id, [itemId]).get(itemId) ?? [];
-          const statusRows =
-            linkedIds.length > 0
-              ? (this.db
-                  .prepare(
-                    `SELECT status, execution_phase, error_category, retained_reason
-                     FROM scheduling_tickets
-                     WHERE project_id = ? AND id IN (${linkedIds.map(() => "?").join(", ")})
-                       AND archived_at IS NULL`,
-                  )
-                  .all(tRow.project_id, ...linkedIds) as Array<{
-                  status: string;
-                  execution_phase: string | null;
-                  error_category: string | null;
-                  retained_reason: string | null;
-                }>)
-              : [];
-          const statuses = statusRows.map((s) => s.status);
-          const hasReviewTicket = statuses.some(
-            (s) => s === "ready_to_merge" || s === "merging" || s === "merge_blocked",
-          );
-          const hasActivelyWorkingTicket = statusRows.some((s) => {
-            if (s.execution_phase && isActivelyExecutingPhase(s.execution_phase as ExecutionPhase)) {
-              return true;
-            }
-            return s.status === "running" || s.status === "starting";
-          });
-          const allMerged =
-            statuses.length > 0 && statuses.every((s) => s === "merged");
-          const nonTerminalRows = statusRows.filter(
-            (s) => s.status !== "merged" && s.status !== "stopped" && s.status !== "done",
-          );
-          const attentionRows = nonTerminalRows.filter(
-            (s) =>
-              s.status === "failed" ||
-              s.status === "blocked" ||
-              s.execution_phase === "waiting_auth_recovery" ||
-              s.execution_phase === "failed",
-          );
-          const allNonTerminalAreFailedOrBlocked =
-            nonTerminalRows.length > 0 && attentionRows.length === nonTerminalRows.length;
-
-          if (hasReviewTicket) {
-            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
-            if (
-              row.lifecycle_stage !== "reviewing" ||
-              nextStatus !== row.status ||
-              row.actual_start_at === null
-            ) {
-              this.db
-                .prepare(
-                  `UPDATE work_items
-                   SET lifecycle_stage = 'reviewing',
-                       status = ?,
-                       actual_start_at = COALESCE(actual_start_at, ?),
-                       version = version + 1,
-                       updated_at = ?
-                   WHERE id = ? AND project_id = ?`,
-                )
-                .run(nextStatus, now, now, itemId, tRow.project_id);
-              bumpedVersion = true;
-            }
-          } else if (allMerged && row.progress_mode === "auto_tickets") {
-            if (this.shouldAutoCloseMergedWorkItem(tRow.project_id, row.reviewer_member_id)) {
-              this.db
-                .prepare(
-                  `UPDATE work_items
-                   SET status = 'done',
-                       lifecycle_stage = 'completed',
-                       progress_pct = 100,
-                       completed_at = COALESCE(completed_at, ?),
-                       version = version + 1,
-                       updated_at = ?
-                   WHERE id = ? AND project_id = ?`,
-                )
-                .run(now, now, itemId, tRow.project_id);
-              this.recordEvent(itemId, "status", {}, "全部关联工单已合入，自动完成", {
-                from: row.status,
-                to: "done",
-                lifecycleStage: "completed",
-                source: "auto_tickets",
-              });
-              autoClosed = true;
-              return { autoClosed };
-            }
-            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
-            if (
-              row.lifecycle_stage !== "reviewing" ||
-              nextStatus !== row.status ||
-              row.progress_pct !== 95 ||
-              row.actual_start_at === null
-            ) {
-              this.db
-                .prepare(
-                  `UPDATE work_items
-                   SET lifecycle_stage = 'reviewing',
-                       status = ?,
-                       actual_start_at = COALESCE(actual_start_at, ?),
-                       progress_pct = 95,
-                       version = version + 1,
-                       updated_at = ?
-                   WHERE id = ? AND project_id = ?`,
-                )
-                .run(nextStatus, now, now, itemId, tRow.project_id);
-              bumpedVersion = true;
-            }
-          } else if (hasActivelyWorkingTicket) {
-            const nextStatus =
-              row.status === "planned" || row.status === "blocked" ? "in_progress" : row.status;
-            const nextStage =
-              row.lifecycle_stage === "reviewing" || row.lifecycle_stage === "backlog" || !row.lifecycle_stage
-                ? "executing"
-                : row.lifecycle_stage;
-            if (nextStatus !== row.status || nextStage !== row.lifecycle_stage) {
-              this.db
-                .prepare(
-                  `UPDATE work_items
-                   SET status = ?,
-                       lifecycle_stage = ?,
-                       blocked_reason = CASE WHEN ? = 'in_progress' THEN NULL ELSE blocked_reason END,
-                       actual_start_at = COALESCE(actual_start_at, ?),
-                       version = version + 1,
-                       updated_at = ?
-                   WHERE id = ? AND project_id = ?`,
-                )
-                .run(nextStatus, nextStage, nextStatus, now, now, itemId, tRow.project_id);
-              bumpedVersion = true;
-            }
-          } else if (
-            allNonTerminalAreFailedOrBlocked &&
-            (row.status === "in_progress" || row.status === "planned" || row.status === "waiting")
-          ) {
-            const hasWaitingAuth = attentionRows.some(
-              (s) =>
-                s.execution_phase === "waiting_auth_recovery" ||
-                (s.status === "blocked" &&
-                  (s.error_category === "auth_failed" || s.error_category === "credential_expired")),
-            );
-            const firstDetail = attentionRows.find((s) => s.retained_reason)?.retained_reason ?? "";
-            const redactedDetail = redactSensitiveText(firstDetail).slice(0, 240);
-            const blockedReason = hasWaitingAuth
-              ? `关联工单等待认证恢复${redactedDetail ? `：${redactedDetail}` : ""}`
-              : `关联工单执行受阻/失败${redactedDetail ? `：${redactedDetail}` : ""}`;
-            this.db
-              .prepare(
-                `UPDATE work_items
-                 SET status = 'blocked',
-                     lifecycle_stage = 'executing',
-                     blocked_reason = ?,
-                     version = version + 1,
-                     updated_at = ?
-                 WHERE id = ? AND project_id = ?`,
-              )
-              .run(blockedReason, now, itemId, tRow.project_id);
-            this.recordEvent(itemId, "status", {}, blockedReason, {
-              from: row.status,
-              to: "blocked",
-              source: hasWaitingAuth ? "ticket_waiting_auth" : "ticket_failed_or_blocked",
-            });
-            bumpedVersion = true;
-          }
+        if (!row || row.archived_at !== null) return;
+        if (
+          isActivelyWorking &&
+          row.actual_start_at === null &&
+          row.status !== "done" &&
+          row.status !== "canceled"
+        ) {
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET actual_start_at = COALESCE(actual_start_at, ?)
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(now, itemId, tRow.project_id);
         }
-        this.recomputeAutoProgress(tRow.project_id, itemId, !bumpedVersion);
-        return { autoClosed };
+        // bumpVersion=false prevents child worker progress ticks from causing 409 conflicts on owning bot
+        this.recomputeAutoProgress(tRow.project_id, itemId, false);
       })();
-
-      if (outcome.autoClosed) {
-        const closed = this.emitUpdated(tRow.project_id, itemId);
-        this.options.onWorkItemClosed?.(closed);
-        this.maybeTriggerWorkItemSettled(closed);
-        continue;
-      }
       this.emitUpdated(tRow.project_id, itemId);
     }
   }
@@ -2808,7 +3839,9 @@ export class WorkItemService {
         const res = this.db
           .prepare(
             `UPDATE work_items SET
-               status = 'in_progress', needs_you_member_id = NULL, needs_you_payload_json = NULL,
+               status = 'in_progress',
+               lifecycle_stage = COALESCE(NULLIF(lifecycle_stage, 'backlog'), 'executing'),
+               needs_you_member_id = NULL, needs_you_payload_json = NULL,
                actual_start_at = COALESCE(actual_start_at, ?),
                version = version + 1, updated_at = ?
              WHERE id = ? AND status = 'needs_you'`,

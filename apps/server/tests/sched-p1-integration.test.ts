@@ -298,6 +298,9 @@ describe("Unified Scheduling Phase 1 Integration: P1-2 runtime x P1-3 tools & dy
       "org_message_ticket",
       "org_create_group",
       "org_conclude_group",
+      "org_update_work_item",
+      "org_submit_work_item_for_review",
+      "org_complete_work_item",
     ]) {
       expect(dirCtx.allowedTools).toContain(expected);
       expect(dirCtx.prompt).toContain(expected);

@@ -247,13 +247,16 @@ export function upsertProjectTaskReport(
   const project = ctx.projectService.requireProjectById(projectId);
   const thread = ensureThread(ctx, projectId);
   const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
-  const { title, ...payload } = input;
+  const { title, sourceSessionId, initiatorMemberId, workItemId, ...payload } = input;
   const report = ctx.taskReportService.upsertTaskReport({
     projectId,
     taskId,
     payload,
     source: "manual",
     title,
+    sourceSessionId: sourceSessionId ?? taskId,
+    initiatorMemberId: initiatorMemberId ?? null,
+    workItemId: workItemId ?? null,
     workspaceRoot,
   });
   ctx.broadcastUpdate(projectId);

@@ -6,6 +6,7 @@ import {
   mapWorkItemToKanbanColumn,
   projectBoardWorkEntries,
   rollupWorkItemProgress,
+  TransitionWorkItemInputSchema,
   validateWorkItemTransition,
   type WorkItem,
 } from "../src/work-items.js";
@@ -301,5 +302,31 @@ describe("work-items protocol pure helpers", () => {
         linkedTickets: [{ status: "merged" }],
       }),
     ).toBe(95);
+    expect(
+      rollupWorkItemProgress({
+        status: "in_progress",
+        progressMode: "auto_tickets",
+        progressPct: 0,
+        lifecycleStage: "executing",
+        linkedTickets: [{ status: "merged" }],
+      }),
+    ).toBe(90);
+    expect(
+      deriveTaskLifecycleStage({
+        status: "in_progress",
+        lifecycleStage: "executing",
+        linkedTickets: [{ status: "done", ticketStatus: "merged", hasReport: true }],
+      }),
+    ).toMatchObject({ stage: "executing", completedStepIndex: 2 });
+    expect(
+      TransitionWorkItemInputSchema.parse({
+        expectedVersion: 1,
+        toStatus: "in_review",
+      }),
+    ).toEqual({
+      expectedVersion: 1,
+      toStatus: "in_progress",
+      lifecycleStage: "reviewing",
+    });
   });
 });

@@ -3,6 +3,7 @@ import {
   FullCheckoutReasonCodeSchema,
   OrgAgentDispatchBatchInputSchema,
   OrgAgentDispatchDecisionSchema,
+  OrgCompleteWorkItemInputSchema,
   OrgConcludeGroupInputSchema,
   OrgCreateGroupInputSchema,
   OrgExploreInputSchema,
@@ -10,11 +11,15 @@ import {
   OrgMessageTypeSchema,
   OrgRetryTicketInputSchema,
   OrgStopTicketInputSchema,
+  OrgSubmitWorkItemForReviewInputSchema,
+  OrgUpdateWorkItemInputSchema,
+  SessionPurposeSchema,
   TicketDependencySpecSchema,
   WorkspaceModeV2Schema,
   auditCoordinatorBoundary,
   formatCoordinatorBoundaryRejection,
   getAllowedGsorgToolNames,
+  inferSessionPurposeFromDispatch,
   isReadOnlyAnalysisRequest,
   type BotReplyPolicy,
   type BotTurnActionRecord,
@@ -22,6 +27,7 @@ import {
   type FullCheckoutReasonCode,
   type OrgProjectPermission,
   type ReadScopeTier,
+  type SessionPurpose,
   type TicketDependencySpec,
   type WorkspaceModeV2,
 } from "@gamestudio/protocol";
@@ -63,6 +69,7 @@ export interface GsorgDispatchBridge {
     mandate: string;
     roleLabel?: string;
     taskType?: string;
+    sessionPurpose?: SessionPurpose;
     providerId?: string;
     modelId?: string | null;
     modelEffort?: string | null;
@@ -70,6 +77,7 @@ export interface GsorgDispatchBridge {
     missionId?: string | null;
     batchId?: string | null;
     ownerMemberId: string;
+    initiatorMemberId?: string | null;
     workspaceMode?: WorkspaceModeV2;
     accessMode?: FileAccessMode;
     targetPaths?: string[];
@@ -85,6 +93,7 @@ export interface GsorgDispatchBridge {
   createBatchTicketsForMember?: (input: {
     projectId: string;
     ownerMemberId: string;
+    initiatorMemberId?: string | null;
     missionId?: string | null;
     batchId?: string | null;
     items: Array<{
@@ -93,6 +102,7 @@ export interface GsorgDispatchBridge {
       mandate: string;
       roleLabel?: string;
       taskType?: string;
+      sessionPurpose?: SessionPurpose;
       providerId?: string;
       modelId?: string | null;
       modelEffort?: string | null;
@@ -399,13 +409,58 @@ export class GsorgToolExecutor {
     }
   }
 
+  private isDirectorBot(projectId: string, memberId: string): boolean {
+    const member = this.orgGraphService
+      .getProjectOrgGraph(projectId)
+      .nodes.find((n) => n.memberId === memberId);
+    return member?.orgRole === "director";
+  }
+
+  private assertBotCanMutateWorkItem(
+    ctx: GsorgToolCallContext,
+    itemId: string,
+    toolName: string,
+  ) {
+    this.assertPermission(ctx, "edit_items", toolName);
+    const existing = this.workItemService.getWorkItem(ctx.projectId, itemId);
+    if (!existing) {
+      throw new ServiceError(`Work item '${itemId}' not found`, 404, "WORK_ITEM_NOT_FOUND");
+    }
+    const isOwnerOrAssignee =
+      existing.ownerMemberId === ctx.memberId || existing.assigneeMemberId === ctx.memberId;
+    if (isOwnerOrAssignee || this.isDirectorBot(ctx.projectId, ctx.memberId)) {
+      return existing;
+    }
+    const perms = this.memberOrgAclService.getEffectivePermissionsForMember(
+      ctx.projectId,
+      ctx.memberId,
+      {
+        onBehalfOfMemberId: ctx.onBehalfOfMemberId,
+        onBehalfOfUserId: ctx.onBehalfOfUserId,
+      },
+    ).effective;
+    if (
+      perms.manage_org === true ||
+      this.orgGraphService.isSubordinate(ctx.projectId, ctx.memberId, existing.ownerMemberId)
+    ) {
+      return existing;
+    }
+    throw new ServiceError(
+      `仅任务负责人（${existing.ownerMemberId}）、被指派成员或项目主管可操作该任务状态`,
+      403,
+      "WORK_ITEM_OWNER_REQUIRED",
+    );
+  }
+
   async execute(
     ctx: GsorgToolCallContext,
     toolName: string,
     rawArgs: Record<string, unknown>,
   ): Promise<unknown> {
     const startMs = Date.now();
-    const allowed = new Set(getAllowedGsorgToolNames(ctx.readScopeTier));
+    const allowed = new Set(
+      getAllowedGsorgToolNames(ctx.readScopeTier, { includeWorkItemReviewTools: true }),
+    );
     try {
       if (!allowed.has(toolName)) {
         throw new ServiceError(
@@ -669,61 +724,128 @@ export class GsorgToolExecutor {
             priority: typeof args.priority === "string" ? args.priority : "p2",
             parentItemId: typeof args.parentItemId === "string" ? args.parentItemId : undefined,
             ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
+            ...(ctx.triggerThreadId ? { originThreadId: ctx.triggerThreadId } : {}),
+            ...(ctx.triggerMessageId ? { originMessageId: ctx.triggerMessageId } : {}),
             ownerMemberId: ctx.memberId,
             assigneeMemberId:
               typeof args.assigneeMemberId === "string" ? args.assigneeMemberId : undefined,
           },
-          { memberId: ctx.memberId },
+          { memberId: ctx.memberId, actorKind: "bot" },
         );
         if (resolvedMissionId) {
           ctx.onMissionWorkBound?.(resolvedMissionId);
         }
         return { item: created };
       }
-      case "org_item_set": {
-        this.assertPermission(ctx, "edit_items", toolName);
-        const itemId = String(args.itemId ?? "");
-        const expectedVersion = Number(args.expectedVersion ?? 1);
-        if (typeof args.descriptionMd === "string") {
-          this.assertBoundary("org_item_description", args.descriptionMd);
+      case "org_item_set":
+      case "org_update_work_item": {
+        const parsed = OrgUpdateWorkItemInputSchema.parse(args);
+        const existing = this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        if (typeof parsed.descriptionMd === "string") {
+          this.assertBoundary("org_item_description", parsed.descriptionMd);
         }
-        if (typeof args.status === "string") {
+        if (
+          parsed.reviewPolicy !== undefined &&
+          parsed.reviewPolicy !== (existing.reviewPolicy ?? "require_review") &&
+          !this.isDirectorBot(ctx.projectId, ctx.memberId)
+        ) {
+          throw new ServiceError(
+            "仅项目主管（director）或人类成员可修改 reviewPolicy 验收策略",
+            403,
+            "REVIEW_POLICY_DIRECTOR_ONLY",
+          );
+        }
+        if (parsed.reviewPolicy !== undefined || parsed.title !== undefined || parsed.descriptionMd !== undefined || parsed.doneMeans !== undefined || parsed.progressPct !== undefined) {
+          this.workItemService.updateWorkItem(
+            ctx.projectId,
+            parsed.itemId,
+            {
+              expectedVersion: parsed.expectedVersion,
+              title: parsed.title,
+              descriptionMd: parsed.descriptionMd,
+              doneMeans: parsed.doneMeans,
+              progressPct: parsed.progressPct,
+              reviewPolicy: parsed.reviewPolicy,
+            },
+            { memberId: ctx.memberId, actorKind: "bot" },
+          );
+        }
+        const refreshedVersion =
+          parsed.reviewPolicy !== undefined || parsed.title !== undefined || parsed.descriptionMd !== undefined || parsed.doneMeans !== undefined || parsed.progressPct !== undefined
+            ? (this.workItemService.getWorkItem(ctx.projectId, parsed.itemId)?.version ?? parsed.expectedVersion)
+            : parsed.expectedVersion;
+        if (parsed.status === "in_review") {
+          return {
+            item: this.workItemService.submitWorkItemForReview(
+              ctx.projectId,
+              parsed.itemId,
+              {
+                itemId: parsed.itemId,
+                expectedVersion: refreshedVersion,
+                summary: parsed.reason?.trim() || "提请人类 Owner 审阅",
+              },
+              { memberId: ctx.memberId, actorKind: "bot" },
+            ),
+          };
+        }
+        if (parsed.status === "done") {
+          return {
+            item: this.workItemService.completeWorkItem(
+              ctx.projectId,
+              parsed.itemId,
+              {
+                itemId: parsed.itemId,
+                expectedVersion: refreshedVersion,
+                summary: parsed.reason,
+                reason: parsed.reason,
+              },
+              { memberId: ctx.memberId, actorKind: "bot" },
+            ),
+          };
+        }
+        if (parsed.status !== undefined) {
           return {
             item: this.workItemService.transitionWorkItem(
               ctx.projectId,
-              itemId,
+              parsed.itemId,
               {
-                expectedVersion,
-                toStatus: args.status as
-                  | "planned"
-                  | "in_progress"
-                  | "waiting"
-                  | "needs_you"
-                  | "blocked"
-                  | "done"
-                  | "canceled",
-                waitingNote: typeof args.waitingNote === "string" ? args.waitingNote : undefined,
-                blockedReason:
-                  typeof args.blockedReason === "string" ? args.blockedReason : undefined,
-                reason: typeof args.reason === "string" ? args.reason : undefined,
+                expectedVersion: refreshedVersion,
+                toStatus: parsed.status,
+                lifecycleStage: parsed.lifecycleStage,
+                waitingNote: parsed.waitingNote,
+                blockedReason: parsed.blockedReason,
+                reason: parsed.reason,
               },
-              { memberId: ctx.memberId },
+              { memberId: ctx.memberId, actorKind: "bot" },
             ),
           };
         }
         return {
-          item: this.workItemService.updateWorkItem(
+          item: this.workItemService.getWorkItem(ctx.projectId, parsed.itemId),
+        };
+      }
+      case "org_submit_work_item_for_review": {
+        const parsed = OrgSubmitWorkItemForReviewInputSchema.parse(args);
+        this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        return {
+          item: this.workItemService.submitWorkItemForReview(
             ctx.projectId,
-            itemId,
-            {
-              expectedVersion,
-              title: typeof args.title === "string" ? args.title : undefined,
-              descriptionMd:
-                typeof args.descriptionMd === "string" ? args.descriptionMd : undefined,
-              doneMeans: typeof args.doneMeans === "string" ? args.doneMeans : undefined,
-              progressPct: typeof args.progressPct === "number" ? args.progressPct : undefined,
-            },
-            { memberId: ctx.memberId },
+            parsed.itemId,
+            parsed,
+            { memberId: ctx.memberId, actorKind: "bot" },
+          ),
+        };
+      }
+      case "org_complete_work_item":
+      case "org_item_done": {
+        const parsed = OrgCompleteWorkItemInputSchema.parse(args);
+        this.assertBotCanMutateWorkItem(ctx, parsed.itemId, toolName);
+        return {
+          item: this.workItemService.completeWorkItem(
+            ctx.projectId,
+            parsed.itemId,
+            parsed,
+            { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };
       }
@@ -737,7 +859,7 @@ export class GsorgToolExecutor {
             ctx.projectId,
             itemId,
             bodyMd,
-            { memberId: ctx.memberId },
+            { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };
       }
@@ -750,23 +872,7 @@ export class GsorgToolExecutor {
             String(args.kind ?? "url") as "ticket" | "explore_plan" | "message" | "artifact" | "task_report" | "url" | "effect" | "thread",
             String(args.ref ?? ""),
             {},
-            { memberId: ctx.memberId },
-          ),
-        };
-      }
-      case "org_item_done": {
-        this.assertPermission(ctx, "edit_items", toolName);
-        return {
-          item: this.workItemService.transitionWorkItem(
-            ctx.projectId,
-            String(args.itemId ?? ""),
-            {
-              expectedVersion: Number(args.expectedVersion ?? 1),
-              toStatus: "done",
-              force: Boolean(args.force),
-              reason: typeof args.reason === "string" ? args.reason : undefined,
-            },
-            { memberId: ctx.memberId },
+            { memberId: ctx.memberId, actorKind: "bot" },
           ),
         };
       }
@@ -834,11 +940,19 @@ export class GsorgToolExecutor {
           const created = this.dispatchBridge.createBatchTicketsForMember({
             projectId: ctx.projectId,
             ownerMemberId: ctx.memberId,
+            initiatorMemberId: ctx.memberId,
             missionId: batchMissionId,
             batchId: parsedBatch.data.batchId,
             items: parsedBatch.data.items.map((item) => ({
               ...item,
               taskType: item.taskType ?? defaultTaskType,
+              sessionPurpose:
+                item.sessionPurpose ??
+                inferSessionPurposeFromDispatch({
+                  hasItemId: true,
+                  taskType: item.taskType ?? defaultTaskType,
+                  roleLabel: item.roleLabel,
+                }),
               ...resolveWorkspaceDispatchOptions({
                 title: item.title,
                 mandate: item.mandate,
@@ -852,28 +966,35 @@ export class GsorgToolExecutor {
           if (created.missionId ?? batchMissionId) {
             ctx.onMissionWorkBound?.((created.missionId ?? batchMissionId)!);
           }
-          for (const ticket of created.tickets) {
-            if (ticket.itemId && this.workItemService.getWorkItem(ctx.projectId, ticket.itemId)) {
-              this.workItemService.addLink(
-                ctx.projectId,
-                ticket.itemId,
-                "ticket",
-                ticket.ticketId,
-                { dispatchedByTurnId: ctx.botTurnId, batchId: created.batchId },
-                { memberId: ctx.memberId },
-              );
-            }
-          }
+          const boundTickets = created.tickets.map((ticket, idx) => {
+            const reqItem = parsedBatch.data.items[idx];
+            const ensured = this.workItemService.ensureWorkItemForBotDispatch({
+              projectId: ctx.projectId,
+              ticketId: ticket.ticketId,
+              title: ticket.title,
+              mandate: reqItem?.mandate ?? ticket.title,
+              ownerMemberId: ctx.memberId,
+              initiatorMemberId: ctx.memberId,
+              requesterMemberId: ctx.onBehalfOfMemberId ?? null,
+              originThreadId: ctx.triggerThreadId ?? null,
+              originMessageId: ctx.triggerMessageId ?? null,
+              missionId: created.missionId ?? batchMissionId,
+              itemId: ticket.itemId ?? reqItem?.itemId ?? null,
+              taskType: reqItem?.taskType ?? defaultTaskType ?? null,
+              source: "org_route_ticket_batch",
+            });
+            return {
+              ticketId: ticket.ticketId,
+              title: truncateRef(ticket.title, 120),
+              status: ticket.status,
+              itemId: ensured.id,
+              dependsOnTicketIds: ticket.dependsOnTicketIds,
+            };
+          });
           return {
             batchId: created.batchId,
             missionId: created.missionId,
-            tickets: created.tickets.map((t) => ({
-              ticketId: t.ticketId,
-              title: truncateRef(t.title, 120),
-              status: t.status,
-              itemId: t.itemId,
-              dependsOnTicketIds: t.dependsOnTicketIds,
-            })),
+            tickets: boundTickets,
           };
         }
 
@@ -921,6 +1042,17 @@ export class GsorgToolExecutor {
           fullCheckoutReason: args.fullCheckoutReason,
         });
 
+        const explicitPurposeParsed =
+          typeof args.sessionPurpose === "string"
+            ? SessionPurposeSchema.safeParse(args.sessionPurpose)
+            : null;
+        const resolvedSessionPurpose: SessionPurpose = inferSessionPurposeFromDispatch({
+          explicitPurpose: explicitPurposeParsed?.success ? explicitPurposeParsed.data : undefined,
+          hasItemId: true,
+          taskType: taskType ?? defaultTaskType,
+          roleLabel: typeof args.roleLabel === "string" ? args.roleLabel : undefined,
+        });
+
         const ticket = this.dispatchBridge.createDirectTicketForWorkItem({
           projectId: ctx.projectId,
           itemId,
@@ -928,6 +1060,7 @@ export class GsorgToolExecutor {
           mandate,
           roleLabel: typeof args.roleLabel === "string" ? args.roleLabel : undefined,
           taskType: taskType ?? defaultTaskType,
+          sessionPurpose: resolvedSessionPurpose,
           providerId: typeof args.providerId === "string" ? args.providerId : undefined,
           modelId: typeof args.modelId === "string" ? args.modelId : undefined,
           modelEffort: typeof args.modelEffort === "string" ? args.modelEffort : undefined,
@@ -935,23 +1068,30 @@ export class GsorgToolExecutor {
           missionId,
           batchId,
           ownerMemberId: ctx.memberId,
+          initiatorMemberId: ctx.memberId,
           ...wsOpts,
         });
         if (ticket.missionId ?? missionId) {
           ctx.onMissionWorkBound?.((ticket.missionId ?? missionId)!);
         }
-        if (itemId && this.workItemService.getWorkItem(ctx.projectId, itemId)) {
-          this.workItemService.addLink(
-            ctx.projectId,
-            itemId,
-            "ticket",
-            ticket.ticketId,
-            { dispatchedByTurnId: ctx.botTurnId, ...(ticket.batchId ? { batchId: ticket.batchId } : {}) },
-            { memberId: ctx.memberId },
-          );
-        }
+        const ensured = this.workItemService.ensureWorkItemForBotDispatch({
+          projectId: ctx.projectId,
+          ticketId: ticket.ticketId,
+          title: ticket.title ?? title,
+          mandate,
+          ownerMemberId: ctx.memberId,
+          initiatorMemberId: ctx.memberId,
+          requesterMemberId: ctx.onBehalfOfMemberId ?? null,
+          originThreadId: ctx.triggerThreadId ?? null,
+          originMessageId: ctx.triggerMessageId ?? null,
+          missionId: ticket.missionId ?? missionId,
+          itemId,
+          taskType: taskType ?? defaultTaskType ?? null,
+          source: "org_route_ticket",
+        });
         return {
           ticketId: ticket.ticketId,
+          itemId: ensured.id,
           title: truncateRef(ticket.title ?? title, 120),
           status: ticket.status ?? "queued",
           batchId: ticket.batchId ?? batchId,

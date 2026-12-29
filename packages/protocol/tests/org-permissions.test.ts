@@ -7,9 +7,9 @@ import {
 } from "../src/org.js";
 
 describe("org permissions & settings defaults", () => {
-  it("defaults OD-2 starter-solo, OD-10 false, and Phase 1A feature flags enabled", () => {
+  it("defaults OD-2 starter-solo, autoCreateItemForL1Tickets true, and Phase 1A feature flags enabled", () => {
     expect(DEFAULT_ORG_SETTINGS.defaultNewProjectOrgTemplateSlug).toBe("starter-solo");
-    expect(DEFAULT_ORG_SETTINGS.autoCreateItemForL1Tickets).toBe(false);
+    expect(DEFAULT_ORG_SETTINGS.autoCreateItemForL1Tickets).toBe(true);
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_member_templates_v1).toBe(true);
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_work_items_board_v1).toBe(true);
     expect(DEFAULT_ORG_SETTINGS.featureFlags.org_gantt_view_v1).toBe(true);

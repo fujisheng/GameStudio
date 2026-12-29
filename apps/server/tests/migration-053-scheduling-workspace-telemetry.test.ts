@@ -43,7 +43,7 @@ describe("Migration 053: scheduling error taxonomy, telemetry, workspace leases,
         cnt: number;
       }
     ).cnt;
-    expect(migCount).toBeGreaterThanOrEqual(55);
+    expect(migCount).toBeGreaterThanOrEqual(56);
 
     // Tables exist
     for (const tbl of ["workspace_leases", "workspace_upgrade_events"]) {

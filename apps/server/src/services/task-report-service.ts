@@ -4,6 +4,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   SchedulingTaskTypeSchema,
+  SessionPurposeSchema,
   TASK_REPORT_TYPES,
   TaskReportPayloadSchema,
   classifySchedulingTaskType,
@@ -15,6 +16,7 @@ import {
   resolveTaskReportType,
   type ListTaskReportsQuery,
   type SchedulingTaskType,
+  type SessionPurpose,
   type TaskReportArchitecture,
   type TaskReportCompleteness,
   type TaskReportDecisionItem,
@@ -56,6 +58,9 @@ interface TaskReportRow {
   process_artifacts_json: string;
   wiki_docs_updated_json: string;
   report_md_path: string | null;
+  source_session_id?: string | null;
+  initiator_member_id?: string | null;
+  work_item_id?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -76,6 +81,9 @@ interface WorkerJobRecordRow {
   gate_status: string | null;
   gate_report_json: string | null;
   attempt_no: number;
+  owner_member_id?: string | null;
+  initiator_member_id?: string | null;
+  session_purpose?: string | null;
   item_id?: string | null;
   created_at: number;
   started_at: number | null;
@@ -87,6 +95,9 @@ interface WorkerJobRecordRow {
 interface TicketMetaRow {
   id: string;
   item_id: string | null;
+  owner_member_id?: string | null;
+  initiator_member_id?: string | null;
+  session_purpose?: string | null;
   explore_plan_id: string | null;
   branch_name: string | null;
   merge_commit_sha: string | null;
@@ -149,6 +160,11 @@ export interface TaskReportRecord {
   workItemNumber?: number | null;
   workItemTitle?: string | null;
   explorePlanId?: string | null;
+  sourceSessionId?: string | null;
+  initiatorMemberId?: string | null;
+  initiatorDisplayName?: string | null;
+  sessionPurpose?: SessionPurpose | null;
+  isPersonalSessionReport?: boolean;
 }
 
 export interface ProjectRollupDecisionItem {
@@ -1302,6 +1318,9 @@ export class TaskReportService {
     title?: string;
     roleLabel?: string;
     taskType?: SchedulingTaskType;
+    sourceSessionId?: string | null;
+    initiatorMemberId?: string | null;
+    workItemId?: string | null;
     workspaceRoot?: string | null;
     reportsDirOverride?: string | null;
   }): TaskReportRecord {
@@ -1339,6 +1358,84 @@ export class TaskReportService {
         ? (normalizeTaskReportType(existingRow.report_type) ?? "")
         : "";
 
+    const ticketItemRow = (() => {
+      try {
+        return this.db
+          .prepare(
+            `SELECT item_id, owner_member_id, initiator_member_id, session_purpose
+             FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1`,
+          )
+          .get(input.taskId, input.projectId) as
+          | {
+              item_id?: string | null;
+              owner_member_id?: string | null;
+              initiator_member_id?: string | null;
+              session_purpose?: string | null;
+            }
+          | undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+
+    const candidateSourceSessionId =
+      input.sourceSessionId?.trim() ||
+      existingRow?.source_session_id ||
+      input.taskId;
+    const rawInitiatorId =
+      input.initiatorMemberId?.trim() ||
+      existingRow?.initiator_member_id ||
+      ticketItemRow?.initiator_member_id ||
+      jobRow?.initiator_member_id ||
+      ticketItemRow?.owner_member_id ||
+      jobRow?.owner_member_id ||
+      null;
+    const validInitiatorId = rawInitiatorId
+      ? ((
+          this.db
+            .prepare("SELECT id FROM members WHERE id = ? LIMIT 1")
+            .get(rawInitiatorId) as { id?: string } | undefined
+        )?.id ?? null)
+      : null;
+
+    const candidateItemIds = new Set<string>();
+    if (input.workItemId?.trim()) candidateItemIds.add(input.workItemId.trim());
+    if (existingRow?.work_item_id) candidateItemIds.add(existingRow.work_item_id);
+    if (ticketItemRow?.item_id) candidateItemIds.add(ticketItemRow.item_id);
+    if (jobRow?.item_id) candidateItemIds.add(jobRow.item_id);
+    try {
+      const linkRows = this.db
+        .prepare(
+          `SELECT l.item_id FROM work_item_links l
+           JOIN work_items w ON w.id = l.item_id
+           WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ?`,
+        )
+        .all(input.projectId, input.taskId) as Array<{ item_id: string }>;
+      for (const lr of linkRows) candidateItemIds.add(lr.item_id);
+    } catch {
+      // ignore stripped schemas
+    }
+
+    let validWorkItemId: string | null = null;
+    const validItemIds: string[] = [];
+    if (candidateItemIds.size > 0) {
+      try {
+        const idsArr = Array.from(candidateItemIds);
+        const validRows = this.db
+          .prepare(
+            `SELECT id FROM work_items WHERE project_id = ? AND id IN (${idsArr.map(() => "?").join(", ")})`,
+          )
+          .all(input.projectId, ...idsArr) as Array<{ id: string }>;
+        const validSet = new Set(validRows.map((r) => r.id));
+        for (const id of idsArr) {
+          if (validSet.has(id)) validItemIds.push(id);
+        }
+        validWorkItemId = validItemIds[0] ?? null;
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
     this.db
       .prepare(
         `INSERT INTO task_reports (
@@ -1346,8 +1443,9 @@ export class TaskReportService {
            executive_summary, decisions_json, technical_choices_json,
            architecture_json, implementation_json, outcome_json, typed_data_json,
            process_artifacts_json, wiki_docs_updated_json, report_md_path,
+           source_session_id, initiator_member_id, work_item_id,
            created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id) DO UPDATE SET
            title = excluded.title,
            role_label = excluded.role_label,
@@ -1362,6 +1460,9 @@ export class TaskReportService {
            typed_data_json = excluded.typed_data_json,
            process_artifacts_json = excluded.process_artifacts_json,
            wiki_docs_updated_json = excluded.wiki_docs_updated_json,
+           source_session_id = COALESCE(excluded.source_session_id, task_reports.source_session_id),
+           initiator_member_id = COALESCE(excluded.initiator_member_id, task_reports.initiator_member_id),
+           work_item_id = COALESCE(excluded.work_item_id, task_reports.work_item_id),
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -1381,6 +1482,9 @@ export class TaskReportService {
         stringifyJson(parsed.processArtifactPaths),
         stringifyJson(parsed.wikiDocsUpdated),
         existingRow?.report_md_path ?? null,
+        candidateSourceSessionId,
+        validInitiatorId,
+        validWorkItemId,
         existingRow?.created_at ?? now,
         now,
       );
@@ -1404,45 +1508,24 @@ export class TaskReportService {
     }
 
     // Automatically and idempotently link task_report to owning work_item(s)
-    try {
-      const candidateItemIds = new Set<string>();
-      const ticketItemRow = this.db
-        .prepare("SELECT item_id FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1")
-        .get(input.taskId, input.projectId) as { item_id?: string | null } | undefined;
-      if (ticketItemRow?.item_id) candidateItemIds.add(ticketItemRow.item_id);
-      if (jobRow?.item_id) candidateItemIds.add(jobRow.item_id);
-      const linkRows = this.db
-        .prepare(
-          `SELECT l.item_id FROM work_item_links l
-           JOIN work_items w ON w.id = l.item_id
-           WHERE w.project_id = ? AND l.kind = 'ticket' AND l.ref = ?`,
-        )
-        .all(input.projectId, input.taskId) as Array<{ item_id: string }>;
-      for (const lr of linkRows) candidateItemIds.add(lr.item_id);
-
-      if (candidateItemIds.size > 0) {
-        const idsArr = Array.from(candidateItemIds);
-        const validRows = this.db
-          .prepare(
-            `SELECT id FROM work_items WHERE project_id = ? AND id IN (${idsArr.map(() => "?").join(", ")})`,
-          )
-          .all(input.projectId, ...idsArr) as Array<{ id: string }>;
+    if (validItemIds.length > 0) {
+      try {
         const insertLink = this.db.prepare(
           `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
            VALUES (?, ?, 'task_report', ?, ?, ?)`,
         );
-        for (const vr of validRows) {
+        for (const wid of validItemIds) {
           insertLink.run(
             `wil-${crypto.randomUUID().slice(0, 12)}`,
-            vr.id,
+            wid,
             input.taskId,
             stringifyJson({ source: "upsert_task_report", reportType: hydrated.reportType }),
             now,
           );
         }
+      } catch {
+        // ignore stripped schemas missing work_items/work_item_links
       }
-    } catch {
-      // ignore stripped schemas missing work_items/work_item_links
     }
 
     return this.getTaskReport(
@@ -1457,6 +1540,7 @@ export class TaskReportService {
     taskIds: readonly string[],
     ticketById: ReadonlyMap<string, TicketMetaRow>,
     jobById: ReadonlyMap<string, WorkerJobRecordRow>,
+    reportByTaskId?: ReadonlyMap<string, TaskReportRow>,
   ): Map<
     string,
     {
@@ -1465,6 +1549,11 @@ export class TaskReportService {
       workItemNumber: number | null;
       workItemTitle: string | null;
       explorePlanId: string | null;
+      sourceSessionId: string | null;
+      initiatorMemberId: string | null;
+      initiatorDisplayName: string | null;
+      sessionPurpose: SessionPurpose | null;
+      isPersonalSessionReport: boolean;
     }
   > {
     const out = new Map<
@@ -1475,6 +1564,11 @@ export class TaskReportService {
         workItemNumber: number | null;
         workItemTitle: string | null;
         explorePlanId: string | null;
+        sourceSessionId: string | null;
+        initiatorMemberId: string | null;
+        initiatorDisplayName: string | null;
+        sessionPurpose: SessionPurpose | null;
+        isPersonalSessionReport: boolean;
       }
     >();
     if (taskIds.length === 0) return out;
@@ -1490,6 +1584,7 @@ export class TaskReportService {
     };
 
     for (const tid of taskIds) {
+      addAssoc(tid, reportByTaskId?.get(tid)?.work_item_id);
       addAssoc(tid, ticketById.get(tid)?.item_id);
       addAssoc(tid, jobById.get(tid)?.item_id);
     }
@@ -1530,17 +1625,65 @@ export class TaskReportService {
       }
     }
 
+    const initiatorIdByTask = new Map<string, string | null>();
+    const allInitiatorIds = new Set<string>();
+    for (const tid of taskIds) {
+      const rep = reportByTaskId?.get(tid);
+      const tkt = ticketById.get(tid);
+      const job = jobById.get(tid);
+      const initId =
+        rep?.initiator_member_id ??
+        tkt?.initiator_member_id ??
+        job?.initiator_member_id ??
+        tkt?.owner_member_id ??
+        job?.owner_member_id ??
+        null;
+      initiatorIdByTask.set(tid, initId);
+      if (initId) allInitiatorIds.add(initId);
+    }
+
+    const memberMeta = new Map<string, { displayName: string; kind: string }>();
+    if (allInitiatorIds.size > 0) {
+      try {
+        const mIds = Array.from(allInitiatorIds);
+        const mPh = mIds.map(() => "?").join(", ");
+        const mRows = this.db
+          .prepare(`SELECT id, display_name, kind FROM members WHERE id IN (${mPh})`)
+          .all(...mIds) as Array<{ id: string; display_name: string; kind: string }>;
+        for (const mr of mRows) {
+          memberMeta.set(mr.id, { displayName: mr.display_name, kind: mr.kind });
+        }
+      } catch {
+        // ignore stripped schemas
+      }
+    }
+
     for (const tid of taskIds) {
       const validIds = Array.from(itemIdsByTask.get(tid) ?? []).filter((id) =>
         workItemMeta.has(id),
       );
       const primary = validIds.length > 0 ? workItemMeta.get(validIds[0]!) ?? null : null;
+      const rep = reportByTaskId?.get(tid);
+      const tkt = ticketById.get(tid);
+      const job = jobById.get(tid);
+      const initiatorMemberId = initiatorIdByTask.get(tid) ?? null;
+      const initInfo = initiatorMemberId ? memberMeta.get(initiatorMemberId) ?? null : null;
+      const rawPurpose = tkt?.session_purpose ?? job?.session_purpose ?? null;
+      const parsedPurpose = rawPurpose ? SessionPurposeSchema.safeParse(rawPurpose) : null;
+      const sessionPurpose = parsedPurpose?.success ? parsedPurpose.data : null;
+      const isPersonalSessionReport =
+        !primary && (sessionPurpose === "ad_hoc" || initInfo?.kind === "human");
       out.set(tid, {
         workItemId: primary?.id ?? null,
         workItemIds: validIds,
         workItemNumber: primary?.number ?? null,
         workItemTitle: primary?.title ?? null,
-        explorePlanId: ticketById.get(tid)?.explore_plan_id ?? null,
+        explorePlanId: tkt?.explore_plan_id ?? null,
+        sourceSessionId: rep?.source_session_id ?? tid,
+        initiatorMemberId,
+        initiatorDisplayName: initInfo?.displayName ?? null,
+        sessionPurpose,
+        isPersonalSessionReport,
       });
     }
     return out;
@@ -1789,7 +1932,8 @@ export class TaskReportService {
     const ticketMeta =
       (this.db
         .prepare(
-          `SELECT id, item_id, explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
+          `SELECT id, item_id, owner_member_id, initiator_member_id, session_purpose,
+                  explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
            FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1`,
         )
         .get(taskId, projectId) as TicketMetaRow | undefined) ?? null;
@@ -1851,7 +1995,15 @@ export class TaskReportService {
     if (ticketMeta) ticketById.set(ticketMeta.id, ticketMeta);
     const jobById = new Map<string, WorkerJobRecordRow>();
     if (job) jobById.set(job.id, job);
-    const assoc = this.hydrateWorkItemAssociations(projectId, [taskId], ticketById, jobById).get(taskId);
+    const reportByTaskId = new Map<string, TaskReportRow>();
+    if (persisted) reportByTaskId.set(persisted.task_id, persisted);
+    const assoc = this.hydrateWorkItemAssociations(
+      projectId,
+      [taskId],
+      ticketById,
+      jobById,
+      reportByTaskId,
+    ).get(taskId);
     return {
       ...record,
       workItemId: assoc?.workItemId ?? null,
@@ -1859,6 +2011,11 @@ export class TaskReportService {
       workItemNumber: assoc?.workItemNumber ?? null,
       workItemTitle: assoc?.workItemTitle ?? null,
       explorePlanId: assoc?.explorePlanId ?? null,
+      sourceSessionId: assoc?.sourceSessionId ?? taskId,
+      initiatorMemberId: assoc?.initiatorMemberId ?? null,
+      initiatorDisplayName: assoc?.initiatorDisplayName ?? null,
+      sessionPurpose: assoc?.sessionPurpose ?? null,
+      isPersonalSessionReport: assoc?.isPersonalSessionReport ?? false,
     };
   }
 
@@ -1884,7 +2041,8 @@ export class TaskReportService {
 
     const ticketRows = this.db
       .prepare(
-        `SELECT id, item_id, explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
+        `SELECT id, item_id, owner_member_id, initiator_member_id, session_purpose,
+                explore_plan_id, branch_name, merge_commit_sha, latest_report_json, status
          FROM scheduling_tickets WHERE project_id = ?`,
       )
       .all(projectId) as TicketMetaRow[];
@@ -1956,6 +2114,7 @@ export class TaskReportService {
       allTaskIds,
       ticketById,
       jobById,
+      reportByTaskId,
     );
 
     const allReports: TaskReportRecord[] = [];
@@ -1982,6 +2141,11 @@ export class TaskReportService {
           workItemNumber: assoc?.workItemNumber ?? null,
           workItemTitle: assoc?.workItemTitle ?? null,
           explorePlanId: assoc?.explorePlanId ?? null,
+          sourceSessionId: assoc?.sourceSessionId ?? taskId,
+          initiatorMemberId: assoc?.initiatorMemberId ?? null,
+          initiatorDisplayName: assoc?.initiatorDisplayName ?? null,
+          sessionPurpose: assoc?.sessionPurpose ?? null,
+          isPersonalSessionReport: assoc?.isPersonalSessionReport ?? false,
         });
       }
     }
@@ -2232,6 +2396,19 @@ export class TaskReportService {
       if (query?.unlinkedOnly === true) {
         const ids = rep.workItemIds ?? (rep.workItemId ? [rep.workItemId] : []);
         if (ids.length > 0) return false;
+      }
+      if (query?.personalOnly === true && rep.isPersonalSessionReport !== true) {
+        return false;
+      }
+      if (query?.initiatorMemberId && rep.initiatorMemberId !== query.initiatorMemberId) {
+        return false;
+      }
+      if (
+        query?.sessionPurpose &&
+        query.sessionPurpose !== "all" &&
+        rep.sessionPurpose !== query.sessionPurpose
+      ) {
+        return false;
       }
       if (q) {
         const hay = [

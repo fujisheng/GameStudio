@@ -304,6 +304,7 @@ describe("Studio Global Dispatcher & Global Board Integration (TDD)", () => {
             id: string;
             projectId: string;
             originScope: string;
+            entryKind?: string;
             status: string;
             hasReport: boolean;
             reportSummary: string | null;
@@ -315,10 +316,16 @@ describe("Studio Global Dispatcher & Global Board Integration (TDD)", () => {
           }>;
         };
         expect(board.projects).toHaveLength(2);
+        const alphaPulse = board.projects.find((p) => p.projectId === projectA.id);
         const alphaTask = board.tasks.find((t) => t.projectId === projectA.id);
         const betaTask = board.tasks.find((t) => t.projectId === projectB.id);
-        expect(alphaTask?.status).toBe("needs_input");
-        expect(betaTask?.status).toBe("done");
+        // Wave B-2: global_coord_route creates authoritative WorkItems; child worker
+        // blocked/merged events MUST NOT mutate WorkItem status (stays running).
+        expect(alphaPulse?.status).toBe("needs_you");
+        expect(alphaTask?.entryKind).toBe("work_item");
+        expect(alphaTask?.status).toBe("running");
+        expect(betaTask?.entryKind).toBe("work_item");
+        expect(betaTask?.status).toBe("running");
         expect(betaTask?.hasReport).toBe(true);
         expect(betaTask?.reportSummary).toContain("Beta 已完成关卡校验");
         expect(board.recentReports.some((r) => r.projectId === projectB.id)).toBe(
@@ -378,6 +385,7 @@ describe("Studio Global Dispatcher & Global Board Integration (TDD)", () => {
     };
     expect(alphaDispatch.jobs).toHaveLength(1);
     expect(alphaDispatch.jobs[0]!.taskTitle).toBe("Alpha 增加连击音效");
+    expect(alphaDispatch.jobs[0]!.status).toBe("needs_input");
     expect(
       alphaDispatch.messages.some(
         (m) =>
@@ -393,10 +401,22 @@ describe("Studio Global Dispatcher & Global Board Integration (TDD)", () => {
     ).toBe(false);
 
     // 5. Query filtering on GET /api/dispatch/global/board
-    const filteredRes = await fetch(
+    // Alpha's WorkItem remains running (in_progress) until owner bot/human explicitly escalates.
+    const filteredAttentionRes = await fetch(
       `${httpBase}/api/dispatch/global/board?projectId=${encodeURIComponent(projectA.id)}&status=attention`,
       { headers: { Cookie: cookie } },
     );
+    expect(filteredAttentionRes.status).toBe(200);
+    const filteredAttention = (await filteredAttentionRes.json()) as {
+      tasks: Array<{ projectId: string }>;
+    };
+    expect(filteredAttention.tasks).toHaveLength(0);
+
+    const filteredRes = await fetch(
+      `${httpBase}/api/dispatch/global/board?projectId=${encodeURIComponent(projectA.id)}&status=active`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(filteredRes.status).toBe(200);
     const filtered = (await filteredRes.json()) as {
       tasks: Array<{ projectId: string }>;
     };
