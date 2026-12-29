@@ -467,9 +467,9 @@ export function useNavigationSlice({
         if (saved) {
           return normalizeLegacyProjectViewMode(saved);
         }
-        return "board";
+        return isMobileLandingContext() ? "comm" : "board";
       } catch {
-        return "board";
+        return isMobileLandingContext() ? "comm" : "board";
       }
     },
   );

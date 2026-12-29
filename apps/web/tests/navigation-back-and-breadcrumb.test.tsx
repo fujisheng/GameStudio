@@ -836,23 +836,21 @@ describe("Navigation History Model, Overlay Registry & Mobile Back Resolution (U
   it("resolves mobile back priority: overlay -> popovers/drawers -> diff -> inspector -> history -> worker -> sub-pane -> view -> global_home", () => {
     const base = {
       hasActiveOverlay: false,
-      mobileQuotaPopoverOpen: false,
-      mobileTopAccountMenuOpen: false,
-      mobileDrawerAccountMenuOpen: false,
       mobileDrawerOpen: false,
-      quotaPopoverOpen: false,
-      accountMenuOpen: false,
-      executionDrawerOpen: false,
-      executionDiffOpen: false,
-      activeInspectorTaskId: null as string | null,
-      createProjectModalOpen: false,
-      accountModalOpen: false,
-      launchWorkflowModalOpen: false,
+      hyperlinkSheetOpen: false,
+      workerSessionOpen: false,
       focusedWorkerSessionJobId: null as string | null,
+      projectDetailOpen: false,
       activeMobileSubPane: "list" as const,
-      canGoBackNavigation: false,
-      activeTab: "global_home" as const,
-      projectViewMode: "chat" as const,
+      commDetailOpen: false,
+      inboxDetailOpen: false,
+      meSettingsSection: null,
+      meStudioPage: null,
+      meGovernanceListOpen: false,
+      projectWorkbenchId: null as string | null,
+      activeMobileTab: "comm" as const,
+      activeTab: "global_chat" as const,
+      projectViewMode: "comm" as const,
     };
 
     expect(resolveMobileBackAction({ ...base, hasActiveOverlay: true, mobileDrawerOpen: true })).toBe(
@@ -861,18 +859,17 @@ describe("Navigation History Model, Overlay Registry & Mobile Back Resolution (U
     expect(
       resolveMobileBackAction({
         ...base,
-        executionDrawerOpen: true,
-        executionDiffOpen: true,
-        canGoBackNavigation: true,
+        hyperlinkSheetOpen: true,
+        commDetailOpen: true,
       }),
-    ).toBe("close_execution_diff");
+    ).toBe("close_hyperlink_sheet");
     expect(
       resolveMobileBackAction({
         ...base,
-        canGoBackNavigation: true,
+        meSettingsSection: "general",
         activeTab: "settings",
       }),
-    ).toBe("navigate_history_back");
+    ).toBe("exit_me_settings");
     expect(
       resolveMobileBackAction({
         ...base,
@@ -887,7 +884,7 @@ describe("Navigation History Model, Overlay Registry & Mobile Back Resolution (U
         projectViewMode: "knowledge",
         activeMobileSubPane: "reader",
       }),
-    ).toBe("exit_mobile_sub_pane");
+    ).toBe("exit_project_detail");
 
     const workerMobileHeader = getMobileHeaderContext({
       activeTab: "chat",
@@ -1043,43 +1040,38 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     const user = userEvent.setup();
     render(<App />);
 
-    // Mobile lands on global overview; no header back button initially
-    await screen.findByTestId("global-overview-view");
+    // Mobile v9.0 cold-start lands on Tab 1 沟通; no header back button initially
+    await screen.findByTestId("mobile-tab-bar");
+    expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByTestId("mobile-header-back")).toBeNull();
 
-    // Open Sheet -> enter StarRunner overview -> switch to Comm -> Open Settings -> Back returns to StarRunner Chat (NOT global_home!)
-    await user.click(screen.getByTestId("mobile-project-pill"));
-    await user.click(await screen.findByTestId("mobile-project-sheet-item-proj-alpha"));
-    await user.click(await screen.findByTestId("mobile-tab-comm"));
-    await user.click(await screen.findByTestId("mobile-comm-supervisor-row"));
-    await screen.findByTestId("dispatch-chat-input");
-
-    await user.click(screen.getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-settings"));
+    // Open Tab 4 我 -> General Settings -> Back returns cleanly to 我
+    await user.click(screen.getByTestId("mobile-tab-me"));
     expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
     await user.click(screen.getByTestId("mobile-me-settings-general"));
     await screen.findByTestId("studio-settings-view");
+    expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
 
-    const mobileBackBtn = await screen.findByTestId("mobile-header-back");
-    await user.click(mobileBackBtn);
-    await screen.findByTestId("mobile-comm-supervisor-row");
+    await user.click(await screen.findByTestId("mobile-settings-back-btn"));
+    expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
 
-    // Enter Tasks -> More -> Docs (pure Wiki) -> hardware back unwinds cleanly to global_home
-    await user.click(await screen.findByTestId("mobile-tab-tasks"));
-    await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-overview-home|project-task-kanban-board/);
-
-    await user.click(screen.getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-docs"));
+    // Enter Tab 3 项目 -> open project workbench -> Docs tab -> hardware back unwinds cleanly
+    await user.click(screen.getByTestId("mobile-tab-projects"));
+    expect(await screen.findByTestId("mobile-projects-tab-view")).toBeInTheDocument();
+    await user.click(await screen.findByTestId("mobile-project-open-proj-alpha"));
+    expect(await screen.findByTestId("mobile-project-workbench")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
+    await user.click(screen.getByTestId("mobile-workbench-tab-docs"));
     await screen.findByTestId("project-knowledge-base-view");
 
-    // Trigger Android hardware back button step by step until global_overview_view
+    // Trigger Android hardware back button step by step until root 沟通
     expect(backListeners.length).toBeGreaterThan(0);
     fireEvent(window, new Event("focus"));
     await waitFor(() => {
-      if (!screen.queryByTestId("global-overview-view")) {
+      if (!screen.queryByTestId("mobile-tab-comm") || screen.getByTestId("mobile-tab-comm").getAttribute("aria-current") !== "page") {
         backListeners[backListeners.length - 1]!();
       }
-      expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
+      expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
     });
 
     // Root double-back hint then minimize
@@ -1114,12 +1106,14 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     };
 
     window.localStorage.clear();
+    window.localStorage.setItem("gamestudio_v8_all_projects_scope", "true");
     installNavigationTestBackend();
     const user = userEvent.setup();
     render(<App />);
 
-    await screen.findByTestId("global-overview-view");
-    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await screen.findByTestId("mobile-tab-bar");
+    expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
+    await user.click(await screen.findByTestId("mobile-open-inspector-button"));
     await screen.findByTestId("mobile-hyperlink-sheet");
     await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
@@ -1152,7 +1146,7 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
       }
       expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
     });
-    expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
 
     // Reopen drawer -> click task card to push task_report -> promote task_report to center -> back returns to global overview
     await user.click(screen.getByTestId("mobile-open-inspector-button"));
@@ -1168,10 +1162,10 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     fireEvent(window, new Event("focus"));
     await waitFor(() => {
-      if (!screen.queryByTestId("global-overview-view")) {
+      if (!screen.queryByTestId("mobile-tab-bar")) {
         backListeners[backListeners.length - 1]!();
       }
-      expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
+      expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
     });
   });
 });

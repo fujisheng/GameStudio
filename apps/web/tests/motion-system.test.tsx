@@ -677,6 +677,7 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
         });
         window.dispatchEvent(new Event("resize"));
       });
+      await user.click(await screen.findByTestId("mobile-tab-comm"));
       await user.click(await screen.findByTestId("mobile-project-pill"));
       const navDrawer = await screen.findByTestId("mobile-project-sheet");
       const scrim = screen.getByTestId("mobile-project-sheet-scrim");
@@ -730,6 +731,7 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
         });
         window.dispatchEvent(new Event("resize"));
       });
+      await user.click(await screen.findByTestId("mobile-tab-comm"));
       await user.click(await screen.findByTestId("mobile-project-pill"));
       const navDrawer = await screen.findByTestId("mobile-project-sheet");
       expect(navDrawer).toHaveAttribute("data-motion-state", "entered");

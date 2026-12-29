@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import type { SubscriptionUsageSummary } from "@gamestudio/protocol";
 import { resolveMobileViewLabelFromRoute } from "../../../lib/domains/domain-registry";
+import type { MobileRootTab } from "../../../lib/mobile-navigation";
 import {
   useOptionalStudioDataCaches,
   useOptionalStudioNavigation,
@@ -9,6 +11,8 @@ import { requestBoardCreateWorkItem } from "../../../lib/v3/use-project-overview
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { MobileAppHeaderProps } from "../../MobileAppHeader";
 import type { MobileNavDrawerProps } from "../../MobileNavDrawer";
+import { SubscriptionQuotaEntry } from "../../SubscriptionQuotaEntry";
+import type { MenuItem } from "../../ui/Menu";
 import { MobileHyperlinkSheet } from "../mobile/MobileHyperlinkSheet";
 import {
   MobileProjectHeader,
@@ -20,6 +24,8 @@ import "../../../styles/mobile-v2.css";
 export { MobileTabBar, type MobileTabBarProps } from "../mobile/MobileTabBar";
 
 export interface MobileShellHeaderProps {
+  activeMobileRootTab?: MobileRootTab;
+  projectsPlusMenuItems?: ReadonlyArray<MenuItem>;
   headerProps: MobileAppHeaderProps;
   projectHeaderProps?: MobileProjectHeaderProps | null;
 }
@@ -37,6 +43,8 @@ function resolveMobileViewLabel(headerProps: MobileAppHeaderProps): string | nul
  * 保持 AppShellProps 零改动，全站移动视图统一呈现 `[◈ <项目名> ▾]` 项目切换胶囊。
  */
 export function MobileShellHeader({
+  activeMobileRootTab,
+  projectsPlusMenuItems,
   headerProps,
   projectHeaderProps = null,
 }: MobileShellHeaderProps) {
@@ -129,15 +137,23 @@ export function MobileShellHeader({
       ? () => dock.openRightDock()
       : headerProps.activeTab === "global_board" ||
           headerProps.activeTab === "global_home" ||
+          headerProps.activeTab === "global_chat" ||
           (headerProps.activeTab === "chat" && activeProject)
         ? headerProps.onToggleExecutionDrawer
         : undefined);
+
+  const isProjectsRoot = activeMobileRootTab === "projects";
+  const isMeRoot = activeMobileRootTab === "me";
+  const showTitleMode = isProjectsRoot || isMeRoot;
 
   return (
     <MobileProjectHeader
       projectId={projectId}
       projectName={projectName}
-      viewLabel={viewLabel}
+      viewLabel={showTitleMode ? null : viewLabel}
+      headerMode={showTitleMode ? "title" : "scope"}
+      headerTitle={isMeRoot ? "我" : isProjectsRoot ? "项目" : null}
+      plusMenuItems={isProjectsRoot ? projectsPlusMenuItems : undefined}
       mode={mode}
       onModeChange={
         projectHeaderProps?.onModeChange ??
@@ -151,12 +167,18 @@ export function MobileShellHeader({
         })
       }
       onOpenDrawer={projectHeaderProps?.onOpenDrawer ?? headerProps.onOpenDrawer}
-      onCreateWorkItem={onCreateWorkItem}
-      createActionLabel={createActionLabel}
+      onCreateWorkItem={isMeRoot || isProjectsRoot ? undefined : onCreateWorkItem}
+      createActionLabel={isProjectsRoot ? "新建与工具" : createActionLabel}
       dockStackDepth={dockStackDepth}
-      onToggleInspector={onToggleInspector}
-      onOpenSearch={v3 ? () => v3.setCommandPaletteOpen(true) : undefined}
-      canGoBack={showBack}
+      onToggleInspector={showTitleMode ? undefined : onToggleInspector}
+      onOpenSearch={
+        isMeRoot
+          ? undefined
+          : v3
+            ? () => v3.setCommandPaletteOpen(true)
+            : undefined
+      }
+      canGoBack={showTitleMode ? false : showBack}
       backLabel={headerProps.backLabel}
       onNavigateBack={headerProps.onNavigateBack}
       mobileDrawerOpen={
@@ -178,14 +200,29 @@ export function MobileShellHeader({
 export interface MobileShellOverlaysProps {
   drawerProps: MobileNavDrawerProps;
   exitHintVisible: boolean;
+  onOpenCreatorStudio?: () => void;
+  quotaProps?: {
+    usage: SubscriptionUsageSummary | null;
+    loading: boolean;
+    error: string | null;
+    open: boolean;
+    suppressHover?: boolean;
+    onOpenChange: (open: boolean) => void;
+    onRefresh: (forceRefresh?: boolean) => Promise<void> | void;
+    onClearCooldown?: (poolKey: string) => Promise<void> | void;
+    onOpenQuotaSettings: () => void;
+  };
 }
 
 /**
- * Multica UI v2 移动端外壳覆盖层（退出提示 + Bottom-Sheet 项目切换面板）。
+ * Mobile v9.0 shell overlays: HyperlinkSheet LIFO stack, quota bottom sheet host,
+ * exit toast, and Bottom-Sheet project switcher.
  */
 export function MobileShellOverlays({
   drawerProps,
   exitHintVisible,
+  onOpenCreatorStudio,
+  quotaProps,
 }: MobileShellOverlaysProps) {
   const nav = useOptionalStudioNavigation();
   const v3 = useOptionalWorkspaceV3();
@@ -258,6 +295,24 @@ export function MobileShellOverlays({
         </div>
       ) : null}
 
+      {isMobileViewport && quotaProps?.open ? (
+        <div className="gs-mob-sr-quota" aria-hidden="true">
+          <SubscriptionQuotaEntry
+            variant="statusbar"
+            testIdPrefix="subscription-quota"
+            usage={quotaProps.usage}
+            loading={quotaProps.loading}
+            error={quotaProps.error}
+            open={quotaProps.open}
+            suppressHover={quotaProps.suppressHover}
+            onOpenChange={quotaProps.onOpenChange}
+            onRefresh={quotaProps.onRefresh}
+            onClearCooldown={quotaProps.onClearCooldown}
+            onOpenQuotaSettings={quotaProps.onOpenQuotaSettings}
+          />
+        </div>
+      ) : null}
+
       <MobileProjectSwitcherSheet
         open={drawerProps.open}
         onClose={drawerProps.onClose}
@@ -274,6 +329,7 @@ export function MobileShellOverlays({
             drawerProps.onOpenGlobalHome();
           }
         }}
+        onOpenCreatorStudio={onOpenCreatorStudio}
         onCreateProject={drawerProps.onCreateProject}
       />
     </>

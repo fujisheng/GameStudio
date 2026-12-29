@@ -1110,10 +1110,11 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         installFullRoutingMock();
         const user = userEvent.setup();
         window.localStorage.clear();
+        window.localStorage.setItem("gamestudio_v8_all_projects_scope", "true");
         window.localStorage.setItem("gamestudio_active_tab", "global_home");
         render(<App />);
 
-        await screen.findByTestId("global-overview-view");
+        await screen.findByTestId("mobile-open-inspector-button");
         await user.click(screen.getByTestId("mobile-open-inspector-button"));
         const drawer = await screen.findByTestId("mobile-hyperlink-sheet");
         await user.click(

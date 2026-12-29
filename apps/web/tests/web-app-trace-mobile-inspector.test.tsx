@@ -588,17 +588,15 @@ describe("@gamestudio/web PWA & Workbench — Trace, Mobile & Inspector (20-29)"
       expect(sheet).toHaveAttribute("role", "dialog");
       expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
 
-      // Switch to 3DBubble project via Bottom-Sheet switcher, then navigate to comm via 4-Tab bar
+      // Switch to 3DBubble project via Bottom-Sheet switcher, verify 4-Tab bar stays on comm
       await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-bubble"));
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
-      expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
-      const projectHeader = await screen.findByTestId("mobile-project-header");
-      expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
-
       await user.click(screen.getByTestId("mobile-tab-comm"));
       expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
+      const projectHeader = await screen.findByTestId("mobile-project-header");
+      expect(within(projectHeader).getByTestId("mobile-project-pill")).toHaveTextContent("3DBubble");
 
       // Open mobile hyperlink sheet & dismiss via close button
       await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-open-inspector-button"));
@@ -611,13 +609,9 @@ describe("@gamestudio/web PWA & Workbench — Trace, Mobile & Inspector (20-29)"
         expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
       });
 
-      // Return to Global Overview via Bottom-Sheet switcher (preserves activeDomain; open Board via More popover)
-      await user.click(within(await screen.findByTestId("mobile-project-header")).getByTestId("mobile-project-pill"));
-      const sheet2 = await screen.findByTestId("mobile-project-sheet");
-      await user.click(within(sheet2).getByTestId("mobile-project-sheet-all-projects"));
-      await user.click(screen.getByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-board"));
-      expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+      // Return to Tab 3 项目 overview
+      await user.click(screen.getByTestId("mobile-tab-projects"));
+      expect(await screen.findByTestId("mobile-projects-tab-view")).toBeInTheDocument();
       expect(screen.getByTestId("mobile-tab-bar")).toBeInTheDocument();
     } finally {
       Object.defineProperty(window, "innerWidth", {

@@ -1,5 +1,6 @@
-import type { MouseEventHandler, ReactNode, RefObject, UIEventHandler } from "react";
+import { useRef, type MouseEventHandler, type ReactNode, type RefObject, type UIEventHandler } from "react";
 import "../../styles/v3/comm.css";
+import { useSwipeDismissKeyboard } from "../../lib/v3/use-swipe-dismiss-keyboard";
 import { ChatScrollToBottomButton } from "../ui/ChatScrollToBottomButton";
 import type { ChatSurfaceVariant } from "./UnifiedChatComposer";
 
@@ -43,11 +44,16 @@ export function UnifiedMessageStream({
   columnClassName = "space-y-5",
 }: UnifiedMessageStreamProps) {
   const isCanvas = variant === "canvas";
+  const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const resolvedScrollRef = scrollRef ?? internalScrollRef;
+  useSwipeDismissKeyboard(resolvedScrollRef, {
+    enabled: typeof window !== "undefined" && window.innerWidth < 1024,
+  });
 
   return (
     <div className="gs-message-stream-host relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <div
-        ref={scrollRef}
+        ref={resolvedScrollRef}
         data-testid={testId}
         onScroll={onScroll}
         onClick={onClickBackground}

@@ -1035,16 +1035,30 @@ describe("[mobile-pages-layout-redesign]", () => {
       void rerender;
     });
 
-    it("6. StudioSettingsView & index.css: keeps mobile category nav as a single horizontal scrollable rail and uses text-base search", () => {
+    it("6. StudioSettingsView & index.css: preserves desktop inline sidebar and hides it on mobile with pushed single header", () => {
       const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
       expect(indexCss).toMatch(
         /@media\s*\(max-width:\s*767px\)\s*\{[\s\S]*\.gs-settings-nav\s*\{[\s\S]*flex-wrap:\s*nowrap;[\s\S]*overflow-x:\s*auto;/,
       );
 
-      render(<StudioSettingsView />);
-      const view = screen.getByTestId("studio-settings-view");
-      expect(within(view).getByTestId("settings-search-input").className).toContain("text-base");
-      expect(within(view).getByTestId("settings-section-title")).toBeInTheDocument();
+      const originalWidth = window.innerWidth;
+      try {
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
+        const { unmount } = render(<StudioSettingsView />);
+        const desktopView = screen.getByTestId("studio-settings-view");
+        expect(within(desktopView).getByTestId("settings-search-input").className).toContain("text-base");
+        expect(within(desktopView).getByTestId("settings-section-title")).toBeInTheDocument();
+        unmount();
+
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+        render(<StudioSettingsView />);
+        const mobileView = screen.getByTestId("studio-settings-view");
+        expect(mobileView.querySelector(".gs-settings-sidebar")).toBeNull();
+        expect(within(mobileView).getByTestId("mobile-settings-detail-header")).toBeInTheDocument();
+        expect(within(mobileView).getByTestId("mobile-settings-back-btn")).toHaveTextContent("我");
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: originalWidth });
+      }
     });
 
     it("7. ProjectPreviewView & QuickTriageView: clean mobile headers, hidden desktop viewport switcher, and non-duplicated empty state", () => {

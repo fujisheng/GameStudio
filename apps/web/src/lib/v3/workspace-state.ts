@@ -283,7 +283,7 @@ export function resolveStartupLocation(
       return {
         activeTab: "global_chat",
         projectId: "all",
-        viewMode: "overview",
+        viewMode: input.isMobile ? "comm" : "overview",
       };
     }
     if (savedTab === "capabilities") {
@@ -300,14 +300,46 @@ export function resolveStartupLocation(
         viewMode: normalizeLegacyProjectViewMode(input.savedProjectView),
       };
     }
+    return input.isMobile
+      ? {
+          activeTab: "global_chat",
+          projectId: "all",
+          viewMode: "comm",
+        }
+      : {
+          activeTab: "global_board",
+          projectId: "all",
+          viewMode: "overview",
+        };
+  }
+
+  // Mobile v9.0 cold-start default: land on Tab 1 沟通 (comm)
+  if (input.isMobile) {
+    if (canOpenLastProject) {
+      return {
+        activeTab: "chat",
+        projectId: input.lastProjectId!,
+        viewMode: "comm",
+      };
+    }
+    const firstUsable = input.projects.find((p) =>
+      isProjectUsable(p.id, input.projects, accessibleSet, archivedSet),
+    );
+    if (firstUsable) {
+      return {
+        activeTab: "chat",
+        projectId: firstUsable.id,
+        viewMode: "comm",
+      };
+    }
     return {
-      activeTab: "global_board",
+      activeTab: "global_chat",
       projectId: "all",
-      viewMode: "overview",
+      viewMode: "comm",
     };
   }
 
-  // Default: last_project_board (same rule for desktop and mobile)
+  // Default: last_project_board (desktop)
   if (canOpenLastProject) {
     return {
       activeTab: "chat",

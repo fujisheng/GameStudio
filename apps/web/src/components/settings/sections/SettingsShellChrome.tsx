@@ -1,5 +1,6 @@
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
+import type { ReactNode } from "react";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTION_BY_ID,
@@ -7,6 +8,46 @@ import {
   type SettingsSearchMatch,
   type SettingsSection,
 } from "../../../lib/settings-catalog";
+
+export interface MobileSettingsDetailHeaderProps {
+  title: string;
+  onBack: () => void;
+  statusNode?: ReactNode;
+}
+
+export function MobileSettingsDetailHeader({
+  title,
+  onBack,
+  statusNode,
+}: MobileSettingsDetailHeaderProps) {
+  return (
+    <header
+      data-testid="mobile-settings-detail-header"
+      data-mobile-pushed-header="true"
+      className="gs-mob-pushed-head lg:hidden"
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="mobile-settings-back-btn"
+          aria-label="返回 我"
+          onClick={onBack}
+          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+        >
+          <StudioIcon name="arrow-left" size="sm" strokeWidth={1.8} />
+          <span>我</span>
+        </button>
+        <h1
+          data-testid="mobile-settings-detail-title"
+          className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]"
+        >
+          {title}
+        </h1>
+      </div>
+      {statusNode}
+    </header>
+  );
+}
 
 export interface SettingsInlineSidebarProps {
   section: SettingsSection;

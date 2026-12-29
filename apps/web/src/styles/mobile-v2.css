@@ -4,9 +4,23 @@
 
 .gs-mob-head {
   box-sizing: border-box;
-  height: calc(44px + env(safe-area-inset-top, 0px));
-  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  height: calc(48px + env(safe-area-inset-top, 0px));
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-mob-pushed-head {
+  box-sizing: border-box;
+  height: calc(48px + env(safe-area-inset-top, 0px));
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
   background-color: var(--page-canvas, var(--gs-surface));
   border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
@@ -166,7 +180,7 @@
   color: var(--foreground, var(--gs-text-strong));
 }
 
-/* Bottom 4-Tab + More Bar */
+/* Bottom 4-Tab Bar (v9.0: 沟通 · 收件箱 · 项目 · 我) */
 .gs-mob-tabbar {
   position: relative;
   z-index: var(--gs-z-tabbar);
@@ -177,9 +191,9 @@
 
 .gs-mob-tabbar-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   height: 56px;
-  padding: 4px 4px 6px;
+  padding: 4px 6px 6px;
   align-items: stretch;
 }
 
@@ -261,6 +275,17 @@
     display: none;
   }
 
+  .gs-mob-suppress-inner-header [data-v2-page-header="true"]:not(.gs-unified-chat-header):not([data-mobile-pushed-header="true"]),
+  .gs-mob-suppress-inner-header > * > header.gs-v2-page-header:not([data-mobile-pushed-header="true"]),
+  .gs-mob-suppress-inner-header [data-testid="inbox-page-header"],
+  .gs-mob-suppress-inner-header [data-testid="global-page-header"],
+  .gs-mob-suppress-inner-header [data-testid="board-page-header"],
+  .gs-mob-suppress-inner-header [data-testid="wiki-page-header"],
+  .gs-mob-suppress-inner-header [data-testid="team-page-header"],
+  .gs-mob-suppress-inner-header [data-testid="reports-page-header"] {
+    display: none !important;
+  }
+
   html[data-mobile-hyperlink-sheet-open="true"] [data-testid="execution-drawer-backdrop"],
   html[data-mobile-hyperlink-sheet-open="true"]
     [data-testid="execution-inspector-drawer"]:not([data-mobile-hyperlink-sheet="true"]) {
@@ -291,7 +316,7 @@ html[data-theme="dark"] .gs-mob-scrim {
   transition: opacity var(--gs-dur-base, 180ms) var(--gs-ease-standard, ease);
 }
 
-/* Anchored More Popover (3 groups, 224px width) */
+/* Shared menu surface styling (reused by MobileHyperlinkSheet overflow menu) */
 .gs-mob-more-pop {
   position: fixed;
   right: 10px;
@@ -328,19 +353,6 @@ html[data-theme="dark"] .gs-mob-scrim {
   border-radius: 9999px;
   flex-shrink: 0;
   background-color: var(--brand, var(--gs-accent));
-}
-
-.gs-mob-studio-overlay {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: calc(44px + env(safe-area-inset-top, 0px));
-  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
-  z-index: var(--gs-z-overlay);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background-color: var(--page-canvas, var(--gs-bg));
 }
 
 .gs-mob-more-item {
@@ -535,8 +547,8 @@ html[data-theme="dark"] .gs-mob-scrim {
 
 .gs-mob-hyperlink-head {
   box-sizing: border-box;
-  height: calc(44px + env(safe-area-inset-top, 0px));
-  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  height: calc(48px + env(safe-area-inset-top, 0px));
+  min-height: calc(48px + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
   flex-shrink: 0;
   background-color: var(--page-canvas, var(--gs-surface));
@@ -601,6 +613,8 @@ html[data-theme="dark"] .gs-mob-scrim {
 }
 
 @media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
+  textarea,
   .gs-mob-bsheet-search input,
   .gs-mob-hyperlink-sheet input[type="text"],
   .gs-mob-hyperlink-sheet input[type="search"],

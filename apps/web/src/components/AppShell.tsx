@@ -15,8 +15,11 @@ import {
 } from "../lib/back-overlay-registry";
 import {
   formatMobileConnectionLabel,
+  mobileNavStackActions,
   resolveMobileBackAction,
   resolveMobileRootTab,
+  shouldHideMobileTabBar,
+  useMobileNavStack,
   type MobileRootTab,
 } from "../lib/mobile-navigation";
 import {
@@ -59,6 +62,7 @@ import {
   getVisibleGlobalTeamTools,
   isGlobalTeamTab,
   resolveActiveGlobalTeamTool,
+  type GlobalTeamToolId,
 } from "../lib/domains/domain-registry";
 import {
   subscribeStudioWindowEvent,
@@ -94,6 +98,7 @@ import {
 } from "../lib/v3/native-notifications";
 import { ConnectionBanner } from "./v3/shell/ConnectionBanner";
 import { IconActionButton } from "./ui/IconActionButton";
+import type { MenuItem } from "./ui/Menu";
 import { ToastStackPortal } from "./ui/Toast";
 
 const CommandPalette = lazy(() =>
@@ -218,9 +223,19 @@ const MobileNeedsYouPage = lazyWithRetry(() =>
     default: m.MobileNeedsYouPage,
   })),
 );
-const MobileStudioPagesList = lazyWithRetry(() =>
-  import("./v3/mobile/MobileStudioPagesList").then((m) => ({
-    default: m.MobileStudioPagesList,
+const MobileProjectsTabView = lazyWithRetry(() =>
+  import("./v3/mobile/MobileProjectsTabView").then((m) => ({
+    default: m.MobileProjectsTabView,
+  })),
+);
+const MobileProjectWorkbench = lazyWithRetry(() =>
+  import("./v3/mobile/MobileProjectWorkbench").then((m) => ({
+    default: m.MobileProjectWorkbench,
+  })),
+);
+const MobileGovernanceHubView = lazyWithRetry(() =>
+  import("./v3/mobile/MobileGovernanceHubView").then((m) => ({
+    default: m.MobileGovernanceHubView,
   })),
 );
 const CreateProjectModal = lazyWithRetry(() =>
@@ -323,6 +338,8 @@ export function AppShell() {
     setProjectViewMode,
     knowledgeMobilePane,
     capabilitiesMobilePane,
+    reportsMobilePane = "list",
+    selectedTaskReportId = null,
     exitMobileSubPane,
     focusedWorkerSessionJobId,
     workerSessionReturnView,
@@ -342,17 +359,10 @@ export function AppShell() {
     closeRightDock,
     toggleRightDock,
     popRightDockEscape,
-    selectedExecutionDiffFilePath,
-    clearReportFileDiff,
-    activeInspectorTaskId,
-    setActiveInspectorTaskId,
     createProjectModalOpen,
-    setCreateProjectModalOpen,
     accountModalOpen,
     setAccountModalOpen,
     onboardingOpen = false,
-    launchWorkflowModalState,
-    setLaunchWorkflowModalState,
     loadingData,
     syncStatus,
     syncError,
@@ -401,9 +411,10 @@ export function AppShell() {
   const [mobileDrawerQuotaPopoverOpen, setMobileDrawerQuotaPopoverOpen] = useState(false);
   const [mobileTopAccountMenuOpen, setMobileTopAccountMenuOpen] = useState(false);
   const [mobileMeOpen, setMobileMeOpen] = useState(false);
-  const [mobileStudioPagesOpen, setMobileStudioPagesOpen] = useState(false);
+  const [mobileKeyboardOpen, setMobileKeyboardOpen] = useState(false);
   const [mobileExitHintVisible, setMobileExitHintVisible] = useState(false);
   const [mobileCommInDetail, setMobileCommInDetail] = useState(false);
+  const mobileNavStack = useMobileNavStack();
   const lastRootBackAtRef = useRef<number>(0);
   const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mobileEdgeTouchRef = useRef<{ x: number; y: number } | null>(null);
@@ -494,6 +505,8 @@ export function AppShell() {
       setRebuildingBackendServer(false);
     }
   };
+
+  useEffect(() => () => mobileNavStackActions.resetAll(), []);
 
   useEffect(() => {
     if (!isDesktopRuntime()) return;
@@ -590,7 +603,9 @@ export function AppShell() {
   const effectiveProjectId = effectiveProject?.id ?? null;
 
   useEffect(() => {
-    return subscribeMobileKeyboard(() => undefined);
+    return subscribeMobileKeyboard((state) => {
+      setMobileKeyboardOpen(state.open);
+    });
   }, []);
 
   const activeMobileSubPane: "list" | "reader" =
@@ -599,50 +614,36 @@ export function AppShell() {
         ? knowledgeMobilePane
         : projectViewMode === "skills"
           ? capabilitiesMobilePane
-          : "list"
+          : (projectViewMode === "board" || projectViewMode === "reports") &&
+              reportsMobilePane === "reader" &&
+              Boolean(selectedTaskReportId)
+            ? "reader"
+            : "list"
       : activeTab === "capabilities"
         ? capabilitiesMobilePane
         : "list";
 
   const backStateRef = useRef({
-    mobileQuotaPopoverOpen,
-    mobileTopAccountMenuOpen,
-    mobileDrawerAccountMenuOpen,
     mobileDrawerOpen,
-    quotaPopoverOpen,
-    accountMenuOpen,
     executionDrawerOpen: rightDockOpen,
-    executionDiffOpen: Boolean(rightDockOpen && selectedExecutionDiffFilePath),
-    activeInspectorTaskId,
-    createProjectModalOpen,
-    accountModalOpen,
-    launchWorkflowModalOpen: launchWorkflowModalState.open,
     focusedWorkerSessionJobId,
     activeMobileSubPane,
+    mobileCommInDetail,
     mobileMeOpen,
-    canGoBackNavigation,
+    mobileNavStack,
     activeTab,
     projectViewMode,
     isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
     creatorStudioOpen,
   });
   backStateRef.current = {
-    mobileQuotaPopoverOpen,
-    mobileTopAccountMenuOpen,
-    mobileDrawerAccountMenuOpen,
     mobileDrawerOpen,
-    quotaPopoverOpen,
-    accountMenuOpen,
     executionDrawerOpen: rightDockOpen,
-    executionDiffOpen: Boolean(rightDockOpen && selectedExecutionDiffFilePath),
-    activeInspectorTaskId,
-    createProjectModalOpen,
-    accountModalOpen,
-    launchWorkflowModalOpen: launchWorkflowModalState.open,
     focusedWorkerSessionJobId,
     activeMobileSubPane,
+    mobileCommInDetail,
     mobileMeOpen,
-    canGoBackNavigation,
+    mobileNavStack,
     activeTab,
     projectViewMode,
     isAllProjectsScope: Boolean(v3?.isAllProjectsScope),
@@ -690,87 +691,96 @@ export function AppShell() {
 
   const handleUnifiedMobileBack = useCallback(() => {
     const cur = backStateRef.current;
+    const navStack = cur.mobileNavStack;
     const action = resolveMobileBackAction({
-      ...cur,
       hasActiveOverlay: hasActiveBackOverlay(),
+      mobileDrawerOpen: cur.mobileDrawerOpen,
+      hyperlinkSheetOpen: cur.executionDrawerOpen,
+      workerSessionOpen: Boolean(cur.focusedWorkerSessionJobId),
+      focusedWorkerSessionJobId: cur.focusedWorkerSessionJobId,
+      projectDetailOpen:
+        navStack.projectDetailOpen || cur.activeMobileSubPane === "reader",
+      activeMobileSubPane: cur.activeMobileSubPane,
+      commDetailOpen: navStack.commDetailOpen || cur.mobileCommInDetail,
+      mobileCommInDetail: cur.mobileCommInDetail,
+      inboxDetailOpen: navStack.inboxDetailOpen,
+      meSettingsSection:
+        cur.activeTab === "settings" ? settingsSection : navStack.meSettingsSection,
+      meStudioPage: cur.creatorStudioOpen ? "creator_studio" : navStack.meStudioPage,
+      meGovernanceListOpen: navStack.meGovernanceListOpen,
+      projectWorkbenchId: navStack.projectWorkbenchId,
+      activeMobileTab: resolveMobileRootTab(
+        cur.activeTab,
+        cur.mobileMeOpen,
+        navStack,
+        cur.projectViewMode,
+      ),
+      activeTab: cur.activeTab,
+      projectViewMode: cur.projectViewMode,
     });
-    if (
-      cur.creatorStudioOpen &&
-      (action === "none" ||
-        action === "return_global_home" ||
-        action === "navigate_history_back" ||
-        action === "return_chat_view")
-    ) {
-      setCreatorStudioOpen(false);
-      return;
-    }
     switch (action) {
       case "close_active_overlay":
         consumeTopBackOverlay();
-        break;
-      case "close_mobile_quota_popover":
-        setMobileQuotaPopoverOpen(false);
-        break;
-      case "close_mobile_top_account_menu":
-        setMobileTopAccountMenuOpen(false);
-        break;
-      case "close_mobile_drawer_account_menu":
-        setMobileDrawerAccountMenuOpen(false);
         break;
       case "close_mobile_drawer":
         setMobileDrawerAccountMenuOpen(false);
         setMobileDrawerOpen(false);
         break;
-      case "close_quota_popover":
-        setQuotaPopoverOpen(false);
-        break;
-      case "close_account_menu":
-        setAccountMenuOpen(false);
-        break;
-      case "close_execution_diff":
-        clearReportFileDiff();
-        break;
-      case "close_execution_drawer":
+      case "close_hyperlink_sheet":
         closeRightDock();
         break;
-      case "close_task_inspector":
-        setActiveInspectorTaskId(null);
-        break;
-      case "close_create_project_modal":
-        setCreateProjectModalOpen(false);
-        break;
-      case "close_account_modal":
-        setAccountModalOpen(false);
-        break;
-      case "close_launch_workflow_modal":
-        setLaunchWorkflowModalState({ open: false });
-        break;
-      case "navigate_history_back":
-        goBackNavigation();
-        break;
       case "close_worker_live_session":
+        mobileNavStackActions.setWorkerSessionOpen(false);
         closeWorkerLiveSession();
         break;
-      case "exit_mobile_sub_pane":
+      case "exit_project_detail":
+        mobileNavStackActions.setProjectDetailOpen(false);
         if (cur.activeTab === "capabilities" || cur.projectViewMode === "skills") {
           exitMobileSubPane("capabilities");
         } else if (cur.projectViewMode === "knowledge") {
           exitMobileSubPane("knowledge");
+        } else if (cur.projectViewMode === "board") {
+          exitMobileSubPane("reports");
+          goBackNavigation();
         } else if (cur.projectViewMode === "reports") {
           exitMobileSubPane("reports");
         }
         break;
-      case "return_chat_view":
-        setProjectViewMode("overview");
+      case "exit_comm_detail":
+        setMobileCommInDetail(false);
+        mobileNavStackActions.setCommDetailOpen(false);
         break;
-      case "close_mobile_me":
-        setMobileMeOpen(false);
-        setMobileStudioPagesOpen(false);
+      case "exit_inbox_detail":
+        mobileNavStackActions.setInboxDetailOpen(false);
         break;
-      case "return_global_home":
+      case "exit_me_settings":
+        mobileNavStackActions.closeMeSettingsSection();
+        setMobileMeOpen(true);
+        break;
+      case "exit_me_studio_page": {
+        const wasCreator = cur.creatorStudioOpen || navStack.meStudioPage === "creator_studio";
+        mobileNavStackActions.closeMeStudioPage();
+        if (wasCreator) {
+          setCreatorStudioOpen(false);
+        }
+        if (navStack.meGovernanceListOpen) {
+          setMobileMeOpen(false);
+        } else {
+          setMobileMeOpen(true);
+        }
+        break;
+      }
+      case "exit_me_governance":
+        mobileNavStackActions.closeMeGovernanceList();
+        setMobileMeOpen(true);
+        break;
+      case "exit_project_workbench":
+        mobileNavStackActions.closeProjectWorkbench();
+        break;
+      case "return_comm_root":
         setMobileMeOpen(false);
-        setMobileStudioPagesOpen(false);
-        setActiveTab("global_board", { navigationMode: "peer" });
+        mobileNavStackActions.selectRootTab("comm");
+        setActiveTab("global_chat", { navigationMode: "peer" });
         clearNavigationBackTarget();
         break;
       case "none": {
@@ -801,17 +811,11 @@ export function AppShell() {
     }
   }, [
     clearNavigationBackTarget,
-    clearReportFileDiff,
     closeRightDock,
     closeWorkerLiveSession,
     exitMobileSubPane,
-    goBackNavigation,
-    setAccountModalOpen,
-    setActiveInspectorTaskId,
     setActiveTab,
-    setCreateProjectModalOpen,
-    setLaunchWorkflowModalState,
-    setProjectViewMode,
+    settingsSection,
   ]);
 
   useEffect(() => {
@@ -953,13 +957,13 @@ export function AppShell() {
         const sc = shortcutStateRef.current;
         const localChromeOpen =
           cur.mobileDrawerOpen ||
-          cur.mobileTopAccountMenuOpen ||
-          cur.mobileDrawerAccountMenuOpen ||
-          cur.accountMenuOpen ||
-          cur.quotaPopoverOpen ||
-          cur.mobileQuotaPopoverOpen ||
-          cur.createProjectModalOpen ||
-          cur.accountModalOpen ||
+          mobileTopAccountMenuOpen ||
+          mobileDrawerAccountMenuOpen ||
+          accountMenuOpen ||
+          quotaPopoverOpen ||
+          mobileQuotaPopoverOpen ||
+          createProjectModalOpen ||
+          accountModalOpen ||
           sc.notificationCenterOpen ||
           commandPaletteOpen;
         if (!localChromeOpen) {
@@ -1070,7 +1074,6 @@ export function AppShell() {
     teamSub: string;
     commSub: string;
     mobileMeOpen: boolean;
-    mobileStudioPagesOpen: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -1083,7 +1086,6 @@ export function AppShell() {
       teamSub: allProjectsSubView.team,
       commSub: allProjectsSubView.comm,
       mobileMeOpen,
-      mobileStudioPagesOpen,
     };
     if (!creatorStudioOpen) {
       creatorStudioNavSnapshotRef.current = null;
@@ -1102,8 +1104,7 @@ export function AppShell() {
       prev.boardSub !== nextSnapshot.boardSub ||
       prev.teamSub !== nextSnapshot.teamSub ||
       prev.commSub !== nextSnapshot.commSub ||
-      prev.mobileMeOpen !== nextSnapshot.mobileMeOpen ||
-      prev.mobileStudioPagesOpen !== nextSnapshot.mobileStudioPagesOpen
+      prev.mobileMeOpen !== nextSnapshot.mobileMeOpen
     ) {
       creatorStudioNavSnapshotRef.current = null;
       setCreatorStudioOpen(false);
@@ -1115,7 +1116,6 @@ export function AppShell() {
     allProjectsSubView.team,
     creatorStudioOpen,
     mobileMeOpen,
-    mobileStudioPagesOpen,
     projectViewMode,
     v3?.activeDomain,
     v3?.isAllProjectsScope,
@@ -1134,10 +1134,10 @@ export function AppShell() {
       const tid = btn.getAttribute("data-testid") ?? "";
       if (
         tid === "nav-settings" ||
-        tid === "mobile-tab-inbox" ||
         tid === "mobile-tab-comm" ||
-        tid === "mobile-tab-tasks" ||
-        tid === "mobile-tab-preview"
+        tid === "mobile-tab-inbox" ||
+        tid === "mobile-tab-projects" ||
+        tid === "mobile-tab-me"
       ) {
         setCreatorStudioOpen(false);
       }
@@ -1438,71 +1438,201 @@ export function AppShell() {
     );
   };
 
+  const renderMobilePushedFrame = (title: string, onBack: () => void, content: React.ReactNode) => (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]">
+      <header
+        data-testid="mobile-pushed-tool-header"
+        data-mobile-pushed-header="true"
+        className="gs-mob-pushed-head lg:hidden"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            data-testid="mobile-pushed-tool-back"
+            aria-label="返回"
+            onClick={onBack}
+            className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name="arrow-left" size="sm" strokeWidth={1.8} />
+          </button>
+          <h1 className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+            {title}
+          </h1>
+        </div>
+      </header>
+      <div className="gs-mob-suppress-inner-header flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom,0px)]">
+        {content}
+      </div>
+    </div>
+  );
+
+  const MOBILE_TOOL_TITLES: Record<GlobalTeamToolId | "creator_studio", string> = {
+    member_templates: "角色模板库",
+    capabilities: "通用能力库",
+    workflows: "工作流编排",
+    nodes: "节点与治理",
+    users: "用户与权限",
+    creator_studio: "创意工作室",
+  };
+
   const renderMainView = () => {
-    if (isMobileViewport && mobileStudioPagesOpen) {
-      return (
-        <MobileStudioPagesList
-          needsYouCount={v3?.needsYouCount ?? triageCount}
-          onBack={() => {
-            setMobileStudioPagesOpen(false);
-            setMobileMeOpen(true);
-          }}
-          onNavigate={(tab) => {
-            setMobileStudioPagesOpen(false);
-            setMobileMeOpen(false);
-            setActiveTab(tab, { navigationMode: "peer" });
-            clearNavigationBackTarget();
-          }}
-        />
-      );
-    }
-    if (isMobileViewport && mobileMeOpen) {
-      return (
-        <MobileMePage
-          displayName={user?.displayName || user?.username || "制作人"}
-          username={user?.username || "producer"}
-          roleLabel={roleLabel}
-          avatarId={user?.avatarId}
-          avatarUrl={user?.avatarUrl}
-          mustChangePassword={Boolean(user?.mustChangePassword)}
-          connectionLabel={mobileConnectionLabel}
-          serverVersion={healthz?.serverVersion ?? null}
-          usage={subscriptionUsage}
-          usageLoading={subscriptionUsageLoading}
-          usageError={subscriptionUsageError}
-          showMemberTemplates
-          unreadNotificationsCount={v3?.needsYouCount ?? triageCount}
-          onOpenQuota={() => {
-            if (!subscriptionUsage && !subscriptionUsageLoading) {
-              void refreshSubscriptionUsage(false);
+    if (isMobileViewport) {
+      if (mobileNavStack.meSettingsSection != null) {
+        return (
+          <StudioSettingsView
+            externalSidebarNav={false}
+            searchQuery={settingsSearchQuery}
+            onSearchQueryChange={setSettingsSearchQuery}
+            onBackToSettingsHome={() => {
+              mobileNavStackActions.closeMeSettingsSection();
+              setMobileMeOpen(true);
+            }}
+          />
+        );
+      }
+      if (mobileNavStack.meStudioPage != null) {
+        const pageId = mobileNavStack.meStudioPage;
+        const pageTitle = MOBILE_TOOL_TITLES[pageId];
+        return renderMobilePushedFrame(
+          pageTitle,
+          () => {
+            mobileNavStackActions.closeMeStudioPage();
+            if (pageId === "creator_studio") {
+              setCreatorStudioOpen(false);
             }
-            setQuotaPopoverOpen(true);
-          }}
-          onOpenSettings={(section) => {
-            setMobileMeOpen(false);
-            setMobileStudioPagesOpen(false);
-            openSettings(section);
-          }}
-          onOpenStudioPages={() => {
-            setMobileMeOpen(false);
-            setMobileStudioPagesOpen(true);
-          }}
-          onOpenNotifications={() => {
-            setQuotaPopoverOpen(false);
-            setNotificationCenterOpen(true);
-          }}
-          onOpenSearch={() => setCommandPaletteOpen(true)}
-          onOpenMemberTemplates={() => {
-            setMobileMeOpen(false);
-            setMobileStudioPagesOpen(false);
-            setActiveTab("member_templates", { navigationMode: "peer" });
-            clearNavigationBackTarget();
-          }}
-          onOpenAccountModal={() => setAccountModalOpen(true)}
-          onRefreshAll={() => void refreshAll()}
-          onLogout={() => void logout()}
-        />
-      );
+            if (!mobileNavStack.meGovernanceListOpen) {
+              setMobileMeOpen(true);
+            }
+          },
+          pageId === "creator_studio" ? (
+            <GameCreatorStudioView />
+          ) : (
+            renderGlobalTeamTargetView(pageId)
+          ),
+        );
+      }
+      if (mobileNavStack.meGovernanceListOpen) {
+        return (
+          <MobileGovernanceHubView
+            canManageUsers={can("user_manage")}
+            onBack={() => {
+              mobileNavStackActions.closeMeGovernanceList();
+              setMobileMeOpen(true);
+            }}
+            onSelectTool={(toolId) => {
+              mobileNavStackActions.openMeStudioPage(toolId);
+            }}
+          />
+        );
+      }
+      if (mobileNavStack.projectWorkbenchId != null) {
+        const wbProj =
+          projects.find((p) => p.id === mobileNavStack.projectWorkbenchId) ??
+          effectiveProject;
+        if (wbProj) {
+          return (
+            <MobileProjectWorkbench
+              project={wbProj}
+              subTab={mobileNavStack.projectWorkbenchSubTab}
+              onSubTabChange={(nextSub) =>
+                mobileNavStackActions.setProjectWorkbenchSubTab(nextSub)
+              }
+              onBack={() => mobileNavStackActions.closeProjectWorkbench()}
+              onOpenSupervisorChat={(pid) => {
+                mobileNavStackActions.selectRootTab("comm");
+                setMobileMeOpen(false);
+                if (v3) {
+                  v3.enterProjectComm(pid, {
+                    navigationMode: "peer",
+                    selection: { kind: "supervisor" },
+                  });
+                } else {
+                  openProjectView(pid, "comm", { navigationMode: "peer" });
+                }
+                mobileNavStackActions.setCommDetailOpen(true);
+              }}
+              onOpenSearch={() => setCommandPaletteOpen(true)}
+            />
+          );
+        }
+      }
+      if (mobileMeOpen) {
+        return (
+          <MobileMePage
+            displayName={user?.displayName || user?.username || "制作人"}
+            username={user?.username || "producer"}
+            roleLabel={roleLabel}
+            avatarId={user?.avatarId}
+            avatarUrl={user?.avatarUrl}
+            mustChangePassword={Boolean(user?.mustChangePassword)}
+            connectionLabel={mobileConnectionLabel}
+            serverVersion={healthz?.serverVersion ?? null}
+            usage={subscriptionUsage}
+            usageLoading={subscriptionUsageLoading}
+            usageError={subscriptionUsageError}
+            onOpenQuota={() => {
+              if (!subscriptionUsage && !subscriptionUsageLoading) {
+                void refreshSubscriptionUsage(false);
+              }
+              setQuotaPopoverOpen(true);
+            }}
+            onOpenSettings={(section) => {
+              setMobileMeOpen(true);
+              openSettings(section);
+              mobileNavStackActions.openMeSettingsSection(section);
+            }}
+            onOpenGovernance={() => {
+              setMobileMeOpen(false);
+              mobileNavStackActions.openMeGovernanceList();
+            }}
+            onOpenCreatorStudio={() => {
+              setMobileMeOpen(false);
+              mobileNavStackActions.openMeStudioPage("creator_studio");
+            }}
+            onOpenSearch={() => setCommandPaletteOpen(true)}
+            onOpenAccountModal={() => setAccountModalOpen(true)}
+            onRefreshAll={() => void refreshAll()}
+            onLogout={() => void logout()}
+          />
+        );
+      }
+      if (inWorkerLiveSession) {
+        return <ProjectDispatcherChatView />;
+      }
+      if (creatorStudioOpen) {
+        return renderMobilePushedFrame(
+          "创意工作室",
+          () => setCreatorStudioOpen(false),
+          <GameCreatorStudioView />,
+        );
+      }
+      if (activeMobileRootTab === "projects" && activeMobileSubPane !== "reader") {
+        return (
+          <MobileProjectsTabView
+            projects={projects}
+            onOpenWorkbench={(pid) =>
+              mobileNavStackActions.openProjectWorkbench(pid, "tasks")
+            }
+            onSetProjectScope={(pid) => {
+              if (v3?.selectSingleProjectScope) {
+                v3.selectSingleProjectScope(pid);
+              } else {
+                openProjectView(pid, "comm", { navigationMode: "peer" });
+              }
+            }}
+            onOpenCreateProject={() => openCreateProjectModal("idea")}
+            onOpenCreatorStudio={() =>
+              mobileNavStackActions.openMeStudioPage("creator_studio")
+            }
+            onOpenGovernance={() =>
+              mobileNavStackActions.openMeGovernanceList()
+            }
+          />
+        );
+      }
+      if (activeMobileRootTab === "inbox") {
+        return <MobileNeedsYouPage />;
+      }
     }
     if (inWorkerLiveSession) {
       return <ProjectDispatcherChatView />;
@@ -1630,7 +1760,14 @@ export function AppShell() {
             externalSidebarNav={!isMobileViewport}
             searchQuery={settingsSearchQuery}
             onSearchQueryChange={setSettingsSearchQuery}
-            onBackToSettingsHome={isMobileViewport ? () => setMobileMeOpen(true) : undefined}
+            onBackToSettingsHome={
+              isMobileViewport
+                ? () => {
+                    mobileNavStackActions.closeMeSettingsSection();
+                    setMobileMeOpen(true);
+                  }
+                : undefined
+            }
           />
         );
       case "dashboard":
@@ -1665,6 +1802,7 @@ export function AppShell() {
   const inGlobalView =
     activeTab === "global_board" || activeTab === "global_chat";
   const inStudioGlobalScope =
+    isAllProjectsMode ||
     inGlobalView ||
     activeTab === "capabilities" ||
     activeTab === "member_templates";
@@ -1804,10 +1942,22 @@ export function AppShell() {
     };
   })();
 
+  const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(
+    activeTab,
+    mobileMeOpen,
+    mobileNavStack,
+    projectViewMode,
+  );
   const isEdgeToEdgeMain =
     creatorStudioOpen ||
     isAllProjectsMode ||
-    (isMobileViewport && (mobileMeOpen || mobileStudioPagesOpen)) ||
+    (isMobileViewport &&
+      (mobileMeOpen ||
+        mobileNavStack.meGovernanceListOpen ||
+        mobileNavStack.meSettingsSection != null ||
+        mobileNavStack.meStudioPage != null ||
+        mobileNavStack.projectWorkbenchId != null ||
+        activeMobileRootTab === "projects")) ||
     activeTab === "global_home" ||
     activeTab === "global_board" ||
     activeTab === "chat" ||
@@ -1821,36 +1971,80 @@ export function AppShell() {
     activeTab === "nodes" ||
     activeTab === "users" ||
     (!isMobileViewport && activeTab === "settings");
-
-  const activeMobileRootTab: MobileRootTab = resolveMobileRootTab(activeTab, mobileMeOpen);
+  const mobileNavBarHidden = shouldHideMobileTabBar({
+    activeMobileTab: activeMobileRootTab,
+    commDetailOpen: mobileNavStack.commDetailOpen || mobileCommInDetail,
+    workerSessionOpen: inWorkerLiveSession,
+    inboxDetailOpen: mobileNavStack.inboxDetailOpen,
+    projectWorkbenchId: mobileNavStack.projectWorkbenchId,
+    projectWorkbenchSubTab: mobileNavStack.projectWorkbenchSubTab,
+    projectDetailOpen:
+      mobileNavStack.projectDetailOpen || activeMobileSubPane === "reader",
+    meSettingsSection:
+      mobileNavStack.meSettingsSection ??
+      (!mobileMeOpen && activeTab === "settings" ? settingsSection : null),
+    meGovernanceListOpen: mobileNavStack.meGovernanceListOpen,
+    meStudioPage: creatorStudioOpen ? "creator_studio" : mobileNavStack.meStudioPage,
+    hyperlinkSheetOpen: rightDockOpen,
+    keyboardOpen: mobileKeyboardOpen,
+  });
   const handleSelectMobileRootTab = (next: MobileRootTab) => {
     setMobileDrawerOpen(false);
     setMobileTopAccountMenuOpen(false);
     setMobileQuotaPopoverOpen(false);
-    setMobileStudioPagesOpen(false);
+    setMobileCommInDetail(false);
+    mobileNavStackActions.selectRootTab(next);
     if (next === "me") {
       setMobileMeOpen(true);
       return;
     }
     setMobileMeOpen(false);
-    if (next === "overview") {
-      setActiveTab("global_board", { navigationMode: "peer" });
-      clearNavigationBackTarget();
-      return;
-    }
-    if (next === "triage") {
+    if (next === "inbox") {
       setActiveTab("triage", { navigationMode: "peer" });
       clearNavigationBackTarget();
       return;
     }
-    if (effectiveProject) {
-      openProjectView(effectiveProject.id, projectViewMode === "comm" || projectViewMode === "chat" ? "comm" : "overview", {
-        navigationMode: "peer",
-      });
-    } else {
+    if (next === "projects") {
       setActiveTab("global_board", { navigationMode: "peer" });
+      clearNavigationBackTarget();
+      return;
     }
+    // Tab 1: 沟通 (comm)
+    if (v3?.isAllProjectsScope) {
+      setActiveTab("global_chat", { navigationMode: "peer" });
+    } else if (effectiveProject) {
+      openProjectView(effectiveProject.id, "comm", { navigationMode: "peer" });
+    } else {
+      setActiveTab("global_chat", { navigationMode: "peer" });
+    }
+    clearNavigationBackTarget();
   };
+  const projectsPlusMenuItems = useMemo<MenuItem[]>(
+    () => [
+      {
+        id: "new-project",
+        label: "新建项目",
+        icon: "plus",
+        testId: "mobile-projects-menu-new",
+        onSelect: () => openCreateProjectModal("idea"),
+      },
+      {
+        id: "creator-studio",
+        label: "创意工作室",
+        icon: "wand",
+        testId: "mobile-projects-menu-creator-studio",
+        onSelect: () => mobileNavStackActions.openMeStudioPage("creator_studio"),
+      },
+      {
+        id: "governance",
+        label: "工作室治理",
+        icon: "shield",
+        testId: "mobile-projects-menu-governance",
+        onSelect: () => mobileNavStackActions.openMeGovernanceList(),
+      },
+    ],
+    [openCreateProjectModal],
+  );
   const mergedNotifications = useMemo(
     () =>
       mergeNotificationEntries({
@@ -1892,7 +2086,7 @@ export function AppShell() {
     }
     if (payload.category === "needs_you") {
       if (isMobileViewport) {
-        handleSelectMobileRootTab("triage");
+        handleSelectMobileRootTab("inbox");
       } else {
         openRightDockPane?.({
           kind: "needs_you_queue",
@@ -1904,13 +2098,14 @@ export function AppShell() {
     }
     if (payload.category === "pairing") {
       setMobileMeOpen(false);
-      setMobileStudioPagesOpen(false);
       openSettings("network");
+      if (isMobileViewport) {
+        mobileNavStackActions.openMeSettingsSection("network");
+      }
       return;
     }
     if (payload.projectId) {
       setMobileMeOpen(false);
-      setMobileStudioPagesOpen(false);
       openProjectView(
         payload.projectId,
         payload.category === "mention" ? "comm" : "overview",
@@ -1932,10 +2127,10 @@ export function AppShell() {
 
   const showMobileProjectHeader = Boolean(
     isMobileViewport &&
+      !mobileNavBarHidden &&
       !creatorStudioOpen &&
       !isAllProjectsMode &&
       !mobileMeOpen &&
-      !mobileStudioPagesOpen &&
       activeTab === "chat" &&
       (projectViewMode === "overview" || projectViewMode === "comm") &&
       !inWorkerLiveSession &&
@@ -1946,7 +2141,9 @@ export function AppShell() {
     return subscribeStudioWindowEvent(
       "gs:mobile-comm-detail-change",
       (detail) => {
-        setMobileCommInDetail(Boolean(detail?.inDetail));
+        const open = Boolean(detail?.inDetail);
+        setMobileCommInDetail(open);
+        mobileNavStackActions.setCommDetailOpen(open);
       },
     );
   }, []);
@@ -1954,13 +2151,13 @@ export function AppShell() {
   useEffect(() => {
     if (!(activeTab === "chat" && (projectViewMode === "comm" || projectViewMode === "chat"))) {
       setMobileCommInDetail(false);
+      mobileNavStackActions.setCommDetailOpen(false);
     }
   }, [activeTab, projectViewMode]);
 
   const hideMobileShellHeaderForReportReader = Boolean(
     isMobileViewport &&
       !mobileMeOpen &&
-      !mobileStudioPagesOpen &&
       activeTab === "chat" &&
       projectViewMode === "knowledge" &&
       knowledgeMobilePane === "reader" &&
@@ -1969,7 +2166,6 @@ export function AppShell() {
   const hideMobileShellHeaderForCommDetail = Boolean(
     isMobileViewport &&
       !mobileMeOpen &&
-      !mobileStudioPagesOpen &&
       activeTab === "chat" &&
       (projectViewMode === "comm" || projectViewMode === "chat") &&
       mobileCommInDetail &&
@@ -2077,28 +2273,17 @@ export function AppShell() {
         if (!t) return;
         const dx = t.clientX - start.x;
         const dy = Math.abs(t.clientY - start.y);
+        // Mobile v9.0: left-edge swipe ONLY pops pushed detail screens; NEVER hijacks root tabs into a drawer.
         if (
-          !mobileDrawerOpen &&
+          mobileNavBarHidden &&
+          !rightDockOpen &&
           !hasActiveBackOverlay() &&
-          start.x <= 36 &&
-          dx > 52 &&
-          dy < 48
+          start.x <= 28 &&
+          dx > 60 &&
+          dx > dy * 1.4
         ) {
-          const isDeepMobileView =
-            inWorkerLiveSession ||
-            activeMobileSubPane === "reader" ||
-            activeTab === "settings" ||
-            (activeTab !== "global_home" &&
-              activeTab !== "global_board" &&
-              anyNavigationBackTarget?.trigger === "drill");
-          if (isDeepMobileView) {
-            void triggerHapticFeedback("light");
-            handleUnifiedMobileBack();
-          } else {
-            setMobileQuotaPopoverOpen(false);
-            setMobileTopAccountMenuOpen(false);
-            setMobileDrawerOpen(true);
-          }
+          void triggerHapticFeedback("light");
+          handleUnifiedMobileBack();
         }
       }}
       className="gs-page h-dvh w-full overflow-hidden flex flex-col"
@@ -2220,8 +2405,10 @@ export function AppShell() {
         {isMobileViewport ? (
         <>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {!hideMobileShellHeaderForReportReader && !hideMobileShellHeaderForCommDetail && (
+          {!hideMobileShellHeaderForReportReader && !hideMobileShellHeaderForCommDetail && !mobileNavBarHidden && (
           <MobileShellHeader
+            activeMobileRootTab={activeMobileRootTab}
+            projectsPlusMenuItems={projectsPlusMenuItems}
             projectHeaderProps={
               showMobileProjectHeader && effectiveProject
                 ? {
@@ -2771,35 +2958,12 @@ export function AppShell() {
       {isMobileViewport ? (
         <MobileTabBar
           activeTab={activeMobileRootTab}
+          hidden={mobileNavBarHidden}
           needsYouCount={v3?.needsYouCount ?? triageCount}
           runningAgentsCount={mobileGlobalRunningCount}
           serverVersion={healthz?.serverVersion ?? null}
           wsStatus={wsStatus}
           onSelectTab={handleSelectMobileRootTab}
-          usage={subscriptionUsage}
-          usageLoading={subscriptionUsageLoading}
-          usageError={subscriptionUsageError}
-          quotaOpen={quotaPopoverOpen}
-          suppressHover={accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen}
-          onQuotaOpenChange={(nextOpen) => {
-            if (nextOpen) {
-              setAccountMenuOpen(false);
-              setMobileTopAccountMenuOpen(false);
-              if (!subscriptionUsage && !subscriptionUsageLoading) {
-                void refreshSubscriptionUsage(false);
-              }
-            }
-            setQuotaPopoverOpen(nextOpen);
-          }}
-          onRefreshUsage={refreshSubscriptionUsage}
-          onClearCooldown={async (poolKey) => {
-            await api.clearQuotaCooldown(poolKey);
-            await refreshSubscriptionUsage(true);
-          }}
-          onOpenQuotaSettings={() => {
-            setMobileMeOpen(false);
-            openSettings("quotas", "subscription-quota-config");
-          }}
         />
       ) : null}
 
@@ -2946,6 +3110,42 @@ export function AppShell() {
 
       <MobileShellOverlays
         exitHintVisible={mobileExitHintVisible}
+        onOpenCreatorStudio={() => {
+          if (isMobileViewport) {
+            mobileNavStackActions.openMeStudioPage("creator_studio");
+          } else {
+            setCreatorStudioOpen(true);
+          }
+        }}
+        quotaProps={{
+          usage: subscriptionUsage,
+          loading: subscriptionUsageLoading,
+          error: subscriptionUsageError,
+          open: quotaPopoverOpen,
+          suppressHover: accountMenuOpen || mobileTopAccountMenuOpen || mobileDrawerOpen,
+          onOpenChange: (nextOpen) => {
+            if (nextOpen) {
+              setAccountMenuOpen(false);
+              setMobileTopAccountMenuOpen(false);
+              if (!subscriptionUsage && !subscriptionUsageLoading) {
+                void refreshSubscriptionUsage(false);
+              }
+            }
+            setQuotaPopoverOpen(nextOpen);
+          },
+          onRefresh: refreshSubscriptionUsage,
+          onClearCooldown: async (poolKey) => {
+            await api.clearQuotaCooldown(poolKey);
+            await refreshSubscriptionUsage(true);
+          },
+          onOpenQuotaSettings: () => {
+            setMobileMeOpen(true);
+            openSettings("quotas", "subscription-quota-config");
+            if (isMobileViewport) {
+              mobileNavStackActions.openMeSettingsSection("quotas");
+            }
+          },
+        }}
         drawerProps={{
           open: mobileDrawerOpen,
           onClose: () => {

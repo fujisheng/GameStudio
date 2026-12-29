@@ -1219,7 +1219,7 @@ describe("[mobile-settings-avatar-r6]", () => {
 
       const headerAvatar = screen.getByTestId("mobile-me-header-avatar");
       const explicitBtn = screen.getByTestId("mobile-me-avatar-btn");
-      expect(explicitBtn.textContent).toContain("头像设置");
+      expect(explicitBtn.textContent).toContain("头像与资料");
       expect(explicitBtn.contains(headerAvatar)).toBe(false);
       expect(explicitBtn.className).not.toContain("gs-ring-hairline");
       expect(explicitBtn.className).not.toMatch(/\bborder\b/);

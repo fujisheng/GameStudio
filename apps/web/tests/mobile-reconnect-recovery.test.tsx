@@ -504,6 +504,8 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       expect(
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
+      await user.click(await screen.findByTestId("unified-chat-header-back"));
 
       // Switch to mobile Inbox tab via Bottom-Sheet -> All Projects -> 收件箱 tab (scope preserves activeDomain)
       await user.click(await screen.findByTestId("mobile-tab-inbox"));
@@ -795,6 +797,8 @@ describe("Mobile App Background/Foreground & Disconnect/Reconnect Recovery (tkt-
       expect(
         await screen.findByText("已完成首版战斗节奏评估，核心循环流畅。"),
       ).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
+      await user.click(await screen.findByTestId("unified-chat-header-back"));
 
       // Switch to second project via mobile Bottom-Sheet project switcher and stay on comm
       await user.click(await screen.findByTestId("mobile-tab-inbox"));

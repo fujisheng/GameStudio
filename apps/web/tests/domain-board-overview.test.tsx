@@ -18,11 +18,12 @@ import userEvent from "@testing-library/user-event";
 import { App } from "../src/App";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { resetAllProjectsSubViewForTests, resetInboxCategoryFilterForTests } from "../src/components/v3/shell/Col2DomainHost";
-import { MobileMorePopover } from "../src/components/v3/mobile/MobileMorePopover";
+import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
 import { MobileProjectSwitcherSheet } from "../src/components/v3/mobile/MobileProjectSwitcherSheet";
 import { ProjectSwitcherPopover } from "../src/components/v3/shell/ProjectSwitcherPopover";
 import { resetScopedWorkItemsCacheForTests } from "../src/lib/v3/use-scoped-work-items";
 import { resetAllProjectsInlineStateForTests } from "../src/lib/v3/workspace-scope";
+import { resetMobileNavStackForTests } from "../src/lib/mobile-navigation";
 
 describe("[ui-v3-board-overview]", () => {
   const NOW = 1_766_500_000_000;
@@ -970,6 +971,7 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       resetAllProjectsInlineStateForTests();
       resetInboxCategoryFilterForTests();
       resetScopedWorkItemsCacheForTests();
+      resetMobileNavStackForTests();
     });
 
     afterEach(() => {
@@ -1022,12 +1024,15 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       resetAllProjectsSubViewForTests();
       renderApp();
 
+      const projectsTabBtn = await screen.findByTestId("mobile-tab-projects");
+      await user.click(projectsTabBtn);
       await waitFor(() => {
-        expect(screen.getByTestId("global-overview-view")).toBeInTheDocument();
+        expect(screen.getByTestId("mobile-projects-tab-view")).toBeInTheDocument();
       });
-      expect(screen.queryByRole("button", { name: "工作流编排" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "创作工作室" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "创意工作室" })).toBeNull();
+      const projectsList = screen.getByTestId("mobile-projects-list");
+      expect(within(projectsList).queryByRole("button", { name: "工作流编排" })).toBeNull();
+      expect(within(projectsList).queryByRole("button", { name: "创作工作室" })).toBeNull();
+      expect(within(projectsList).queryByRole("button", { name: "创意工作室" })).toBeNull();
     });
 
     it("removes duplicate collab group from Global Team and makes Workflows uniquely belong to Team (desktop & mobile)", async () => {
@@ -1079,7 +1084,7 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       expect(limitedPlatform.querySelectorAll("button[data-testid^='col2-studio-tool-']")).toHaveLength(4);
       expect(within(limitedTeamCol2).queryByTestId("col2-studio-tool-users")).toBeNull();
 
-      // Mobile viewport Team strip check
+      // Mobile viewport Team check via pushed 工作室治理 hub
       cleanup();
       resetAllProjectsSubViewForTests();
       vi.restoreAllMocks();
@@ -1088,13 +1093,14 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       window.localStorage.setItem("gamestudio_v8_all_projects_scope", "true");
       installFetch(ADMIN_USER);
       renderApp();
-      await user.click(await screen.findByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-team"));
+      await user.click(await screen.findByTestId("mobile-tab-me"));
+      await user.click(await screen.findByTestId("mobile-me-governance"));
+      expect(await screen.findByTestId("mobile-governance-hub-view")).toBeInTheDocument();
+      await user.click(await screen.findByTestId("mobile-governance-tool-workflows"));
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: "工作流编排" })).toBeInTheDocument();
+        expect(screen.getByTestId("mobile-pushed-tool-header")).toHaveTextContent("工作流编排");
       });
       expect(screen.queryByRole("button", { name: "创作工作室" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "创意工作室" })).toBeNull();
       expect(screen.queryByRole("button", { name: "项目总览" })).toBeNull();
       expect(screen.queryByRole("button", { name: "全局调度" })).toBeNull();
       expect(screen.queryByRole("button", { name: "讨论室" })).toBeNull();
@@ -1235,24 +1241,20 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       await user.click(mobCreator);
       expect(onClose).toHaveBeenCalledTimes(1);
 
-      // MobileMorePopover stays deduplicated and clicking a nav item closes Creator Studio
+      // MobileGovernanceHubView stays deduplicated with 5 global tools
       render(
-        <MobileMorePopover
-          open={true}
-          onClose={vi.fn()}
-          hasProject={true}
-          onSelectItem={vi.fn()}
+        <MobileGovernanceHubView
+          canManageUsers={true}
+          onBack={vi.fn()}
+          onSelectTool={vi.fn()}
         />,
       );
-      const morePop = screen.getByTestId("mobile-more-popover");
-      expect(within(morePop).queryByTestId("mobile-more-item-studio_pages")).toBeNull();
-      expect(within(morePop).queryByTestId("mobile-more-item-overview")).toBeNull();
-      expect(morePop.textContent ?? "").not.toMatch(/创意工作室|创作工作室|工作流编排/);
-
-      fireEvent.click(within(morePop).getByTestId("mobile-more-item-board"));
+      const govHub = screen.getByTestId("mobile-governance-hub-view");
+      expect(govHub.textContent ?? "").not.toMatch(/创意工作室|创作工作室/);
+      expect(within(govHub).getByTestId("mobile-governance-tool-workflows")).toBeInTheDocument();
     });
 
-    it("opens and exits Creator Studio cleanly on mobile via MobileProjectSwitcherSheet and MobileMorePopover", async () => {
+    it("opens and exits Creator Studio cleanly on mobile via MobileProjectSwitcherSheet and pushed header", async () => {
       Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
       Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 844 });
       window.localStorage.setItem("gamestudio_v8_all_projects_scope", "false");
@@ -1266,8 +1268,7 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
       await user.click(within(sheet).getByTestId("mobile-project-sheet-creator-studio"));
       expect(await screen.findByTestId("game-creator-studio")).toBeInTheDocument();
 
-      await user.click(screen.getByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-docs"));
+      await user.click(screen.getByTestId("mobile-pushed-tool-back"));
       await waitFor(() => {
         expect(screen.queryByTestId("game-creator-studio")).toBeNull();
       });

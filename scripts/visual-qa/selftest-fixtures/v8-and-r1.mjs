@@ -154,10 +154,10 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
 @media (max-width:1023px){
   .gs-shell{display:none}
   .mob{display:flex;flex-direction:column;height:100vh}
-  [data-testid=mobile-project-header]{height:44px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
+  [data-testid=mobile-project-header]{height:48px;flex:none;background:var(--app-shell);display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-bottom:1px solid var(--border)}
   .mob-pill{height:32px;border:0;border-radius:9999px;background:var(--muted-fill);color:var(--foreground);padding:0 10px;font-size:13px}
   .mob .content{flex:1;background:var(--page-canvas);padding:16px}
-  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch}
+  [data-testid=mobile-tab-bar]{position:fixed;left:0;right:0;bottom:0;height:52px;background:var(--sidebar);border-top:1px solid var(--sidebar-border);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:stretch}
   [data-testid=mobile-tab-bar] button{position:relative;border:0;background:transparent;color:var(--muted-foreground);font:inherit;min-height:44px;padding:0}
 }
 `;
@@ -239,11 +239,10 @@ body{background:var(--app-shell);color:var(--foreground);font:13px/1.4 -apple-sy
   </header>
   <div class="content">v8 移动端视图</div>
   <nav data-testid="mobile-tab-bar">
+    <button type="button" data-testid="mobile-tab-comm">沟通</button>
     <button type="button" data-testid="mobile-tab-inbox">收件箱<span class="inbox-badge" data-testid="mobile-tab-inbox-badge" style="position:static;margin-left:4px">2</span></button>
-    <button type="button" data-testid="mobile-tab-comm">会话</button>
-    <button type="button" data-testid="mobile-tab-tasks">任务</button>
-    <button type="button" data-testid="mobile-tab-preview">预览</button>
-    <button type="button" data-testid="mobile-tab-more">更多</button>
+    <button type="button" data-testid="mobile-tab-projects">项目</button>
+    <button type="button" data-testid="mobile-tab-me">我</button>
   </nav>
 </div>
 ${script}

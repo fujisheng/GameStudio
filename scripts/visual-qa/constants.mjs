@@ -206,7 +206,7 @@ export const GEOMETRY_SPEC = Object.freeze({
       id: "geometry:mobile-header",
       selector: '[data-testid="mobile-project-header"], [data-testid="mobile-app-header"], [data-testid="mobile-top-bar"]',
       prop: "height",
-      expect: 44,
+      expect: 48,
       tol: 2,
     },
     {
@@ -224,7 +224,7 @@ export const GEOMETRY_SPEC = Object.freeze({
       id: "geometry:mobile-tab-bar-items",
       selector: '[data-testid="mobile-tab-bar"]',
       kind: "mobile-tabs-v2",
-      expectCount: 5,
+      expectCount: 4,
       minHeight: 44,
       maxWidthDiff: 4,
     },

@@ -3,6 +3,7 @@ import { StudioIcon } from "./icons";
 import { SystemThemeSync } from "./v3/settings/SystemThemeSync";
 import "../styles/v3/settings-global-v2.css";
 import { Button } from "./ui/Button";
+import { useIsCompactViewport } from "./ui/Sheet";
 import { Skeleton } from "./ui/Skeleton";
 import {
   setPendingSettingsAnchorId,
@@ -24,6 +25,7 @@ import {
 import { useStudio } from "../lib/store";
 import { RightDockUtilityCluster } from "./right-dock";
 import {
+  MobileSettingsDetailHeader,
   SettingsInlineSidebar,
   SettingsSearchResults,
 } from "./settings/sections/SettingsShellChrome";
@@ -158,6 +160,7 @@ export function StudioSettingsView({
   );
 
   const canManage = can("governance_manage");
+  const isMobileCompact = useIsCompactViewport();
   const activeSectionMeta = SETTINGS_SECTION_BY_ID[section];
   const activeGroupMeta = SETTINGS_GROUP_BY_ID[activeSectionMeta.groupId];
   const isSearchMode = searchQuery.trim().length > 0;
@@ -237,12 +240,31 @@ export function StudioSettingsView({
       data-testid="studio-settings-view"
       data-v3-settings="true"
       className={`gs-settings-shell gs-v3-settings w-full min-w-0 ${
-        externalSidebarNav
+        externalSidebarNav || isMobileCompact
           ? "flex flex-1 min-h-0 flex-col overflow-hidden"
           : "mx-auto max-w-[1040px]"
       }`}
     >
       <SystemThemeSync />
+      {isMobileCompact ? (
+        <MobileSettingsDetailHeader
+          title={isSearchMode ? "搜索结果" : activeSectionMeta.label}
+          onBack={() => {
+            if (onBackToSettingsHome) {
+              onBackToSettingsHome();
+            } else if (canGoBackNavigation && goBackNavigation) {
+              goBackNavigation();
+            } else {
+              setActiveTab("chat");
+            }
+          }}
+          statusNode={
+            section === "general" || SERVER_CONFIG_SETTINGS_SECTIONS.has(section)
+              ? renderAutoSaveStatus()
+              : null
+          }
+        />
+      ) : null}
       {externalSidebarNav ? (
         <header
           data-testid="settings-section-header"
@@ -269,7 +291,7 @@ export function StudioSettingsView({
       ) : null}
       <div
         className={
-          externalSidebarNav
+          externalSidebarNav || isMobileCompact
             ? "relative flex flex-1 min-h-0 flex-col overflow-hidden"
             : "contents"
         }
@@ -279,11 +301,13 @@ export function StudioSettingsView({
           className={
             externalSidebarNav
               ? "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-6 pt-6 pb-10"
-              : ""
+              : isMobileCompact
+                ? "relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]"
+                : ""
           }
         >
           <div className={`gs-settings-layout ${externalSidebarNav ? "mx-auto w-full max-w-[840px]" : ""}`}>
-            {!externalSidebarNav ? (
+            {!externalSidebarNav && !isMobileCompact ? (
               <SettingsInlineSidebar
                 section={section}
                 isSearchMode={isSearchMode}

@@ -100,6 +100,7 @@ interface CapacitorGlobal {
       setStyle?: (options: {
         style: "DARK" | "LIGHT" | "DEFAULT";
       }) => Promise<void>;
+      hide?: () => Promise<void>;
       addListener?: (
         eventName:
           | "keyboardWillShow"
@@ -1403,6 +1404,24 @@ export async function triggerHapticFeedback(
     }
   } catch {
     // 忽略设备不支持触感反馈的异常
+  }
+}
+
+export function dismissMobileKeyboard(): void {
+  if (typeof document !== "undefined") {
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT" ||
+        active.isContentEditable)
+    ) {
+      active.blur();
+    }
+  }
+  if (isCapacitorRuntime()) {
+    void getCapacitorGlobal()?.Plugins?.Keyboard?.hide?.()?.catch?.(() => undefined);
   }
 }
 

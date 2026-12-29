@@ -1,0 +1,288 @@
+import { useMemo, useRef, useState } from "react";
+import type { Project } from "@gamestudio/protocol";
+import { PROJECT_ENGINE_LABELS } from "../../../lib/domains/domain-registry";
+import { useMobileTabScrollRestore } from "../../../lib/mobile-navigation";
+import {
+  useOptionalStudioDataCaches,
+  useOptionalStudioNavigation,
+} from "../../../lib/stores/contexts";
+import {
+  getMobileProjectBadgeTone,
+  getProjectInitial,
+} from "../../../lib/v3/project-presentation";
+import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
+import { StudioIcon } from "../../icons";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
+import { StatusDot } from "../../ui/StatusDot";
+
+export interface MobileProjectsTabViewProps {
+  projects?: ReadonlyArray<Project>;
+  activeScopeProjectId?: string | null;
+  onOpenWorkbench: (projectId: string) => void;
+  onSetProjectScope?: (projectId: string) => void;
+  onOpenCreateProject?: () => void;
+  onOpenCreatorStudio?: () => void;
+  onOpenGovernance?: () => void;
+}
+
+type PulseFilter = "all" | "running" | "needs_you";
+
+/**
+ * Mobile v9.0 Tab 3 — `项目` Root Overview (Phase A mount contract for Phase C).
+ * Displays a compact 3-segment pulse strip and circular-badge project cards.
+ * Tapping a card pushes `MobileProjectWorkbench` (hiding the bottom tab bar).
+ */
+export function MobileProjectsTabView({
+  projects: projectsProp,
+  activeScopeProjectId,
+  onOpenWorkbench,
+  onSetProjectScope,
+  onOpenCreateProject,
+  onOpenCreatorStudio,
+  onOpenGovernance,
+}: MobileProjectsTabViewProps) {
+  const data = useOptionalStudioDataCaches();
+  const nav = useOptionalStudioNavigation();
+  const v3 = useOptionalWorkspaceV3();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [pulseFilter, setPulseFilter] = useState<PulseFilter>("all");
+
+  useMobileTabScrollRestore("projects", scrollRef);
+
+  const projects = projectsProp ?? data?.projects ?? [];
+  const currentScopeProjectId =
+    activeScopeProjectId !== undefined
+      ? activeScopeProjectId
+      : v3?.isAllProjectsScope
+        ? null
+        : nav?.selectedProjectId && nav.selectedProjectId !== "all"
+          ? nav.selectedProjectId
+          : null;
+
+  const overviewByProjectId = useMemo(
+    () =>
+      new Map(
+        (data?.dispatchOverview?.projects ?? []).map((item) => [item.projectId, item]),
+      ),
+    [data?.dispatchOverview?.projects],
+  );
+
+  const metrics = useMemo(() => {
+    let runningAgents = 0;
+    let needsYou = 0;
+    for (const proj of projects) {
+      const ov = overviewByProjectId.get(proj.id);
+      const attn = v3?.projectAttentionById?.[proj.id];
+      runningAgents += Math.max(
+        ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
+        attn?.runningCount ?? 0,
+      );
+      needsYou += Math.max(
+        ov?.pendingDecisionCount ?? 0,
+        attn?.needsYouCount ?? 0,
+      );
+    }
+    return {
+      activeProjects: projects.filter((p) => p.status !== "archived").length,
+      runningAgents,
+      needsYou,
+    };
+  }, [overviewByProjectId, projects, v3?.projectAttentionById]);
+
+  const filteredProjects = useMemo(() => {
+    if (pulseFilter === "all") return projects;
+    return projects.filter((proj) => {
+      const ov = overviewByProjectId.get(proj.id);
+      const attn = v3?.projectAttentionById?.[proj.id];
+      if (pulseFilter === "running") {
+        return Math.max(ov?.runningCount ?? ov?.activeWorkersCount ?? 0, attn?.runningCount ?? 0) > 0;
+      }
+      return Math.max(ov?.pendingDecisionCount ?? 0, attn?.needsYouCount ?? 0) > 0;
+    });
+  }, [overviewByProjectId, projects, pulseFilter, v3?.projectAttentionById]);
+
+  return (
+    <div
+      ref={scrollRef}
+      data-testid="mobile-projects-tab-view"
+      data-mobile-scroll-root="true"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3 pb-[max(16px,env(safe-area-inset-bottom,0px))]"
+    >
+      {/* Compact 3-segment pulse strip */}
+      <div
+        data-testid="mobile-projects-pulse-strip"
+        className="grid grid-cols-3 divide-x divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
+      >
+        {(
+          [
+            { id: "all" as const, label: "活跃项目", value: metrics.activeProjects, tone: "neutral" },
+            { id: "running" as const, label: "运行中 Agent", value: metrics.runningAgents, tone: "success" },
+            { id: "needs_you" as const, label: "待我拍板", value: metrics.needsYou, tone: "warning" },
+          ] as const
+        ).map((seg) => {
+          const active = pulseFilter === seg.id;
+          return (
+            <button
+              key={seg.id}
+              type="button"
+              data-testid={`mobile-projects-pulse-${seg.id}`}
+              data-active={active ? "true" : "false"}
+              onClick={() => setPulseFilter(seg.id)}
+              className={`flex min-h-[60px] flex-col items-center justify-center gap-0.5 px-2 py-2.5 text-center transition-colors ${
+                active
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))]"
+                  : "bg-transparent hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1 text-[16px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))] tabular-nums">
+                {seg.value > 0 && seg.tone === "success" ? <StatusDot tone="success" size={6} /> : null}
+                {seg.value > 0 && seg.tone === "warning" ? <StatusDot tone="warning" size={6} /> : null}
+                <span>{seg.value}</span>
+              </span>
+              <span className="truncate text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {seg.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Project list */}
+      {filteredProjects.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center py-10">
+          <EmptyState
+            testId="mobile-projects-empty"
+            icon="folder-kanban"
+            title={projects.length === 0 ? "暂无项目" : "当前筛选下暂无项目"}
+            description={
+              projects.length === 0
+                ? "创建第一个游戏项目，或前往创意工作室快速启动。"
+                : "切换上方筛选条件查看全部项目。"
+            }
+            primaryAction={
+              projects.length === 0 && onOpenCreateProject
+                ? { label: "新建项目", icon: "plus", onClick: onOpenCreateProject }
+                : pulseFilter !== "all"
+                  ? { label: "显示全部", onClick: () => setPulseFilter("all") }
+                  : undefined
+            }
+          />
+        </div>
+      ) : (
+        <div data-testid="mobile-projects-list" className="flex flex-col gap-2.5">
+          {filteredProjects.map((proj) => {
+            const ov = overviewByProjectId.get(proj.id);
+            const attn = v3?.projectAttentionById?.[proj.id];
+            const runningCount = Math.max(
+              ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
+              attn?.runningCount ?? 0,
+            );
+            const needsCount = Math.max(
+              ov?.pendingDecisionCount ?? 0,
+              attn?.needsYouCount ?? 0,
+            );
+            const isScoped = currentScopeProjectId === proj.id;
+            const engineLabel = PROJECT_ENGINE_LABELS[proj.engineType] ?? proj.engineType;
+
+            return (
+              <div
+                key={proj.id}
+                data-testid={`mobile-project-card-${proj.id}`}
+                className="flex min-w-0 flex-col gap-2 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5"
+              >
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    data-testid={`mobile-project-open-${proj.id}`}
+                    onClick={() => onOpenWorkbench(proj.id)}
+                    className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left"
+                  >
+                    <span
+                      aria-hidden="true"
+                      data-avatar-shape="circle"
+                      className={`inline-flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full text-[14px] font-semibold ${getMobileProjectBadgeTone(proj.id)}`}
+                    >
+                      {getProjectInitial(proj)}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                          {proj.name}
+                        </span>
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {engineLabel}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <StatusDot tone={runningCount > 0 ? "success" : "neutral"} size={6} />
+                          <span>{runningCount > 0 ? `${runningCount} 运行中` : "空闲"}</span>
+                        </span>
+                        {needsCount > 0 ? (
+                          <span className="inline-flex items-center gap-1 text-[var(--warning,var(--gs-warning))]">
+                            <StatusDot tone="warning" size={6} />
+                            <span>{needsCount} 待拍板</span>
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    <StudioIcon name="chevron-right" size="sm" tone="muted" className="shrink-0" />
+                  </button>
+                </div>
+
+                {onSetProjectScope ? (
+                  <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      testId={`mobile-project-scope-btn-${proj.id}`}
+                      className="min-h-[44px] px-2 text-[12px]"
+                      onClick={() => onSetProjectScope(proj.id)}
+                    >
+                      {isScoped ? "当前作用域" : "设为作用域"}
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Subtle footer shortcuts for zero-cut discoverability */}
+      {onOpenCreatorStudio || onOpenGovernance ? (
+        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+          {onOpenCreatorStudio ? (
+            <button
+              type="button"
+              data-testid="mobile-projects-quick-creator-studio"
+              onClick={onOpenCreatorStudio}
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <span className="flex items-center gap-2.5">
+                <StudioIcon name="wand" size="sm" tone="muted" />
+                <span>创意工作室</span>
+              </span>
+              <StudioIcon name="chevron-right" size="sm" tone="muted" />
+            </button>
+          ) : null}
+          {onOpenGovernance ? (
+            <button
+              type="button"
+              data-testid="mobile-projects-quick-governance"
+              onClick={onOpenGovernance}
+              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <span className="flex items-center gap-2.5">
+                <StudioIcon name="shield" size="sm" tone="muted" />
+                <span>工作室治理</span>
+              </span>
+              <StudioIcon name="chevron-right" size="sm" tone="muted" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

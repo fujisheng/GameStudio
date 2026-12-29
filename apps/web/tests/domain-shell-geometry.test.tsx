@@ -23,7 +23,7 @@ import { GroupChatView } from "../src/components/v3/comm/GroupChatView";
 import { AllProjectsCommView } from "../src/components/v3/global/AllProjectsCommView";
 import { GlobalCommCol2Panel } from "../src/components/v3/global/GlobalCommCol2Panel";
 import { CommandPalette } from "../src/components/v3/overlays/CommandPalette";
-import { MobileStudioPagesList } from "../src/components/v3/mobile/MobileStudioPagesList";
+import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
 import { StudioCenterCol2Panel } from "../src/components/v3/shell/col2/StudioCenterCol2Panel";
 import { api } from "../src/lib/api";
 import * as threadsApi from "../src/lib/api-v3/threads";
@@ -1576,12 +1576,14 @@ describe("[trial-polish-r5-shell]", () => {
       u5();
 
       const { unmount: u6 } = render(
-        <StudioContext.Provider value={studio}>
-          <MobileStudioPagesList />
-        </StudioContext.Provider>,
+        <MobileGovernanceHubView
+          canManageUsers={true}
+          onBack={vi.fn()}
+          onSelectTool={vi.fn()}
+        />,
       );
       expect(screen.queryByText("方案讨论室")).toBeNull();
-      expect(screen.getByText("全局调度")).toBeInTheDocument();
+      expect(screen.getByText("工作流编排")).toBeInTheDocument();
       u6();
 
       // Graceful fallbacks for stale saved tabs/targets

@@ -53,7 +53,7 @@ describe("[mobile-app-redesign]", () => {
           isMobile: true,
           mobileHomeMigrated: false,
         }),
-      ).toBe("global_board");
+      ).toBe("global_chat");
 
       expect(
         resolveInitialStudioTab({
@@ -126,7 +126,7 @@ describe("[mobile-app-redesign]", () => {
         wsStatus: "connected",
       });
       expect(homeCtx.primary).toBe("GameStudio");
-      expect(homeCtx.secondary).toBe("全局中心");
+      expect(homeCtx.secondary).toBe("项目");
       expect(homeCtx.isGlobalHome).toBe(true);
       expect(homeCtx.showTopAccountTrigger).toBe(true);
       expect(homeCtx.showInspectorTrigger).toBe(false);
@@ -155,9 +155,9 @@ describe("[mobile-app-redesign]", () => {
         connectionChannel: "local",
         wsStatus: "connecting",
       });
-      expect(settingsCtx.primary).toBe("设置中心");
+      expect(settingsCtx.primary).toBe("设置");
       expect(settingsCtx.secondary).toBe("额度与预算");
-      expect(settingsCtx.showTopAccountTrigger).toBe(true);
+      expect(settingsCtx.showTopAccountTrigger).toBe(false);
       expect(settingsCtx.showInspectorTrigger).toBe(false);
       expect(settingsCtx.connectionLabel).toBe("重连中");
 
@@ -185,44 +185,37 @@ describe("[mobile-app-redesign]", () => {
 
     it("unwinds Android hardware back button strictly by overlay/drawer/view priority back to global_home", () => {
       const base = {
-        mobileQuotaPopoverOpen: false,
-        mobileTopAccountMenuOpen: false,
-        mobileDrawerAccountMenuOpen: false,
+        hasActiveOverlay: false,
         mobileDrawerOpen: false,
-        quotaPopoverOpen: false,
-        accountMenuOpen: false,
-        executionDrawerOpen: false,
-        activeInspectorTaskId: null as string | null,
-        createProjectModalOpen: false,
-        accountModalOpen: false,
-        activeTab: "global_home" as const,
-        projectViewMode: "chat" as const,
+        hyperlinkSheetOpen: false,
+        workerSessionOpen: false,
+        projectDetailOpen: false,
+        commDetailOpen: false,
+        inboxDetailOpen: false,
+        meSettingsSection: null,
+        meStudioPage: null,
+        meGovernanceListOpen: false,
+        projectWorkbenchId: null,
+        activeMobileTab: "comm" as const,
+        activeTab: "global_chat" as const,
+        projectViewMode: "comm" as const,
       };
 
-      expect(resolveMobileBackAction({ ...base, mobileQuotaPopoverOpen: true })).toBe(
-        "close_mobile_quota_popover",
-      );
-      expect(resolveMobileBackAction({ ...base, mobileTopAccountMenuOpen: true })).toBe(
-        "close_mobile_top_account_menu",
-      );
-      expect(resolveMobileBackAction({ ...base, mobileDrawerAccountMenuOpen: true })).toBe(
-        "close_mobile_drawer_account_menu",
+      expect(resolveMobileBackAction({ ...base, hasActiveOverlay: true })).toBe(
+        "close_active_overlay",
       );
       expect(resolveMobileBackAction({ ...base, mobileDrawerOpen: true })).toBe(
         "close_mobile_drawer",
       );
-      expect(resolveMobileBackAction({ ...base, executionDrawerOpen: true })).toBe(
-        "close_execution_drawer",
+      expect(resolveMobileBackAction({ ...base, hyperlinkSheetOpen: true })).toBe(
+        "close_hyperlink_sheet",
       );
       expect(
-        resolveMobileBackAction({ ...base, activeTab: "chat", projectViewMode: "board" }),
-      ).toBe("return_chat_view");
+        resolveMobileBackAction({ ...base, projectWorkbenchId: "p-1" }),
+      ).toBe("exit_project_workbench");
       expect(
-        resolveMobileBackAction({ ...base, activeTab: "chat", projectViewMode: "chat" }),
-      ).toBe("return_global_home");
-      expect(resolveMobileBackAction({ ...base, activeTab: "settings" })).toBe(
-        "return_global_home",
-      );
+        resolveMobileBackAction({ ...base, activeTab: "settings" }),
+      ).toBe("exit_me_settings");
       expect(resolveMobileBackAction(base)).toBe("none");
     });
   });
@@ -669,55 +662,42 @@ describe("[mobile-app-redesign]", () => {
       const user = userEvent.setup();
       render(<App />);
 
-      // 1. Lands on global_board -> GlobalOverviewView on mobile viewport with v4 migration key
-      const home = await screen.findByTestId("global-overview-view");
-      expect(home).toBeInTheDocument();
+      // 1. Lands on Tab 1 沟通 on mobile viewport with v9 migration key
+      const mobileTabBar = await screen.findByTestId("mobile-tab-bar");
       expect(window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY)).toBe("1");
 
-      // 2. Multica v2 bottom 4-Tab + More bar replaces legacy mobile-bottom-nav & quota strip
+      // 2. Mobile v9.0 bottom 4-Tab bar replaces legacy mobile-bottom-nav & quota strip
       expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
       expect(screen.queryByTestId("mobile-project-switcher-trigger")).toBeNull();
-      const mobileTabBar = screen.getByTestId("mobile-tab-bar");
-      expect(mobileTabBar).toHaveAttribute("data-multica-v2", "true");
+      expect(mobileTabBar).toHaveAttribute("data-mobile-v9", "true");
       expect(within(mobileTabBar).queryByTestId("mobile-tab-bar-quota-strip")).toBeNull();
+      expect(within(mobileTabBar).getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
 
-      // 3. 44px Multica v2 topbar shows clickable project pill with zero mode switcher
+      // 3. 48px Mobile v9.0 topbar shows clickable project pill with zero mode switcher
       const mobileHeader = screen.getByTestId("mobile-project-header");
       expect(mobileHeader).toHaveAttribute("data-multica-v2", "true");
       expect(within(mobileHeader).queryByTestId("workspace-mode-switcher")).toBeNull();
       const pill = within(mobileHeader).getByTestId("mobile-project-pill");
-      expect(pill).toHaveTextContent("全部项目");
 
-      // 4. Open Bottom-Sheet project switcher -> click FrostTD -> closes sheet & loads overview
+      // 4. Open Bottom-Sheet project switcher -> click FrostTD -> closes sheet
       await user.click(pill);
       const sheet = await screen.findByTestId("mobile-project-sheet");
       expect(within(sheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();
       await user.click(within(sheet).getByTestId("mobile-project-sheet-item-proj-1"));
-      expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
       await waitFor(() => {
         expect(screen.queryByTestId("mobile-project-sheet")).toBeNull();
       });
 
-      // Switching via bottom tasks tab keeps Multica v2 header intact
-      await user.click(within(mobileTabBar).getByTestId("mobile-tab-tasks"));
-      const projectHeader = await screen.findByTestId("mobile-project-header");
-      expect(within(projectHeader).getByTestId("mobile-header-context")).toHaveTextContent("FrostTD");
-      expect(screen.queryByTestId("workspace-mode-switcher")).toBeNull();
+      // 5. Switch to Tab 3 项目 -> open project workbench -> back to root
+      await user.click(within(mobileTabBar).getByTestId("mobile-tab-projects"));
+      expect(await screen.findByTestId("mobile-projects-tab-view")).toBeInTheDocument();
 
-      // 5. Return to Global Overview via Bottom-Sheet (preserves activeDomain; navigate to Board via More) and open Settings via More popover (verify desktop ProMode stays hidden on mobile)
-      await user.click(within(projectHeader).getByTestId("mobile-project-pill"));
-      const reopenedSheet = await screen.findByTestId("mobile-project-sheet");
-      await user.click(within(reopenedSheet).getByTestId("mobile-project-sheet-all-projects"));
-      await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-board"));
-      await screen.findByTestId("global-overview-view");
-
-      await user.click(within(mobileTabBar).getByTestId("mobile-tab-more"));
-      const morePopover = await screen.findByTestId("mobile-more-popover");
-      await user.click(within(morePopover).getByTestId("mobile-more-item-settings"));
+      // 6. Switch to Tab 4 我 -> open General settings detail (verify desktop ProMode stays hidden on mobile & bottom bar hidden)
+      await user.click(within(mobileTabBar).getByTestId("mobile-tab-me"));
       expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
       await user.click(screen.getByTestId("mobile-me-settings-general"));
       const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
+      expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
       expect(within(settingsView).queryByTestId("pro-mode-toggle")).toBeNull();
       const railDefaultRow = within(settingsView).getByTestId("settings-row-rail-default-mode");
       expect(railDefaultRow.className).toContain("hidden");
@@ -1067,17 +1047,10 @@ describe("[mobile-tasks-master-detail]", () => {
             </div>
             {includeMobileTabBar ? (
               <MobileTabBar
-                activeTab="project"
+                activeTab="projects"
                 needsYouCount={0}
                 runningAgentsCount={0}
                 onSelectTab={() => undefined}
-                usage={null}
-                usageLoading={false}
-                usageError={null}
-                quotaOpen={false}
-                onQuotaOpenChange={() => undefined}
-                onRefreshUsage={() => undefined}
-                onOpenQuotaSettings={() => undefined}
               />
             ) : null}
           </div>
@@ -1141,10 +1114,12 @@ describe("[mobile-tasks-master-detail]", () => {
       await screen.findByTestId("mobile-tasks-list-view");
       expect(screen.queryByTestId("work-item-detail-canvas")).toBeNull();
 
-      // 4. Re-enter detail, then re-tap bottom 任务 tab -> returns to mobile task list
+      // 4. Re-enter detail, verify 4-Tab bar exposes mobile-tab-projects (no retired mobile-tab-tasks), and back returns to list
       await user.click(await screen.findByTestId("col2-work-item-wi-mob-2"));
       await screen.findByTestId("work-item-detail-canvas");
-      await user.click(screen.getByTestId("mobile-tab-tasks"));
+      expect(screen.queryByTestId("mobile-tab-tasks")).toBeNull();
+      expect(screen.getByTestId("mobile-tab-projects")).toBeInTheDocument();
+      await user.click(await screen.findByTestId("mobile-task-detail-back"));
       await waitFor(() => {
         expect(screen.getByTestId("mobile-tasks-list-view")).toBeInTheDocument();
         expect(screen.queryByTestId("work-item-detail-canvas")).toBeNull();
