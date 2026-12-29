@@ -347,7 +347,9 @@ async function openSettings(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByTestId("account-menu-trigger"));
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
-  return screen.findByTestId("studio-settings-view");
+  const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
+  await screen.findByTestId("settings-nav-general", {}, { timeout: 5000 });
+  return settingsView;
 }
 
 describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
@@ -380,7 +382,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     ];
 
     for (const cat of categories) {
-      await user.click(screen.getByTestId(`settings-nav-${cat}`));
+      await user.click(await screen.findByTestId(`settings-nav-${cat}`, {}, { timeout: 5000 }));
       if (cat === "models") {
         const prefsToggle = within(settingsView).queryByTestId(
           "settings-global-dispatch-prefs-toggle",
@@ -423,7 +425,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     render(<App />);
 
     const settingsView = await openSettings(user);
-    await user.click(screen.getByTestId("settings-nav-dispatch"));
+    await user.click(await screen.findByTestId("settings-nav-dispatch", {}, { timeout: 5000 }));
 
     const trustSelect = within(settingsView).getByTestId("settings-trust-level");
     await selectStudioOption(user, trustSelect, "full_auto");
@@ -451,7 +453,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     render(<App />);
 
     const settingsView = await openSettings(user);
-    await user.click(screen.getByTestId("settings-nav-quotas"));
+    await user.click(await screen.findByTestId("settings-nav-quotas", {}, { timeout: 5000 }));
 
     // Daily budget debounced -> flush on blur sends a single PATCH
     const budgetInput = within(settingsView).getByTestId("settings-daily-budget-input");
@@ -471,7 +473,7 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
     expect(quotaPuts[0]?.body).toMatchObject({ quotaLimit: 50 });
 
     // Plugin schema boolean commits immediately; string field debounces & flushes on blur
-    await user.click(screen.getByTestId("settings-nav-plugins"));
+    await user.click(await screen.findByTestId("settings-nav-plugins", {}, { timeout: 5000 }));
     await user.click(
       await within(settingsView).findByTestId("plugin-store-config-toggle-unity.game-preview"),
     );

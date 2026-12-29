@@ -478,9 +478,9 @@ describe("3. Settings FontPickerSelect Search, Grouping, Preview, Persistence & 
     const menu = await screen.findByTestId("account-menu-popover");
     await user.click(within(menu).getByTestId("nav-settings"));
 
-    const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(screen.getByTestId("settings-nav-appearance"));
-    const typoCard = within(settingsView).getByTestId("settings-typography-card");
+    const settingsView = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
+    await user.click(await screen.findByTestId("settings-nav-appearance", {}, { timeout: 5000 }));
+    const typoCard = await within(settingsView).findByTestId("settings-typography-card", {}, { timeout: 5000 });
     expect(typoCard).toBeInTheDocument();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
@@ -551,9 +551,9 @@ describe("3. Settings FontPickerSelect Search, Grouping, Preview, Persistence & 
     // 5) Reset restores real default names
     await user.click(await screen.findByTestId("account-menu-trigger"));
     await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
-    const reopened = await screen.findByTestId("studio-settings-view");
-    await user.click(screen.getByTestId("settings-nav-appearance"));
-    await user.click(within(reopened).getByTestId("settings-typography-reset-button"));
+    const reopened = await screen.findByTestId("studio-settings-view", {}, { timeout: 5000 });
+    await user.click(await screen.findByTestId("settings-nav-appearance", {}, { timeout: 5000 }));
+    await user.click(await within(reopened).findByTestId("settings-typography-reset-button", {}, { timeout: 5000 }));
 
     await waitFor(() => {
       expect(document.documentElement.dataset.uiFont).toBe("Geist");

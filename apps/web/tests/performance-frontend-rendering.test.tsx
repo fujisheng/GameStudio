@@ -377,7 +377,7 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
   });
 
   it("backs off global background polling when WebSocket is connected and restores fast fallback on disconnect", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     const { counts } = installBaseFetchMock();
 
     function StatusProbe() {
@@ -391,14 +391,18 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
       </StudioProvider>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId("ws-probe").textContent).toBe("connected");
-    });
+    for (let i = 0; i < 4; i += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+    }
+    expect(screen.getByTestId("ws-probe").textContent).toBe("connected");
+    expect(counts.overview).toBeGreaterThanOrEqual(1);
     const overviewBefore = counts.overview;
 
     // While WS is connected, advancing 20s must NOT fire the old unconditional 10s poll
     await act(async () => {
-      vi.advanceTimersByTime(20_000);
+      await vi.advanceTimersByTimeAsync(20_000);
     });
     expect(counts.overview).toBe(overviewBefore);
 
@@ -406,10 +410,11 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
     const ws = MockWebSocket.instances[MockWebSocket.instances.length - 1]!;
     await act(async () => {
       ws.onclose?.(new CloseEvent("close"));
+      await vi.advanceTimersByTimeAsync(0);
     });
     const overviewAfterClose = counts.overview;
     await act(async () => {
-      vi.advanceTimersByTime(10_500);
+      await vi.advanceTimersByTimeAsync(10_500);
     });
     expect(counts.overview).toBeGreaterThan(overviewAfterClose);
   });
