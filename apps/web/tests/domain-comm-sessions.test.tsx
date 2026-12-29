@@ -887,11 +887,13 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
         </StudioContext.Provider>,
       );
       const workerUser = screen.getByTestId("worker-user-msg-w-u-1");
-      expect(workerUser.querySelector("[data-chat-sender-name]")).toHaveTextContent("叶凡");
-      expect(workerUser.querySelector("[data-chat-sender-title]")).toHaveTextContent("制作人");
-      expect(workerUser.querySelector("[data-chat-stream-avatar='true']")).toHaveClass("gs-chat-stream-avatar");
+      expect(workerUser.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
+      expect(workerUser.querySelector("[data-chat-sender-name]")).toBeNull();
+      expect(workerUser.querySelector("[data-chat-sender-title]")).toBeNull();
       const workerAst = screen.getByTestId("worker-assistant-msg-w-a-1");
-      expect(workerAst.querySelector("[data-chat-stream-avatar='true']")).toHaveClass("gs-chat-stream-avatar");
+      expect(workerAst.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
+      expect(workerAst.querySelector("[data-chat-sender-name]")).toBeNull();
+      expect(workerAst).not.toHaveTextContent("执行代理");
       expect(workerAst).not.toHaveTextContent("UI Worker");
       uWorker.unmount();
 
@@ -936,11 +938,11 @@ describe("[r6-track3-chat-brief-sessions-menu]", () => {
       );
       await screen.findByText("补充测试用例");
       const taskUserEl = document.querySelector('[data-task-message-id="tm-1"]')!;
-      expect(taskUserEl.querySelector("[data-chat-sender-name]")).toHaveTextContent("叶凡");
-      expect(taskUserEl.querySelector("[data-chat-sender-title]")).toHaveTextContent("制作人");
-      expect(taskUserEl.querySelector("[data-chat-stream-avatar='true']")).toHaveClass("gs-chat-stream-avatar");
+      expect(taskUserEl.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
+      expect(taskUserEl.querySelector("[data-chat-sender-name]")).toBeNull();
       const taskAgentEl = document.querySelector('[data-task-message-id="tm-2"]')!;
-      expect(taskAgentEl.querySelector("[data-chat-stream-avatar='true']")).toHaveClass("gs-chat-stream-avatar");
+      expect(taskAgentEl.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
+      expect(taskAgentEl).not.toHaveTextContent("执行代理");
       uTask.unmount();
 
       // 6. ProjectDispatcherChatView

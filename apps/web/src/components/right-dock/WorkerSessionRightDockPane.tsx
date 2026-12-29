@@ -606,6 +606,7 @@ export function WorkerSessionRightDockPane({
                   >
                     <WorkerLiveChatPanel
                       session={{
+                        sessionKey: `${projectId}:${jobId}:${ws.assignmentId}`,
                         projectId,
                         taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
                         roleLabel: ws.roleLabel,
@@ -657,6 +658,7 @@ export function WorkerSessionRightDockPane({
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
           <WorkerLiveChatPanel
             session={{
+              sessionKey: `${projectId}:${jobId}:single`,
               projectId,
               taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
               roleLabel: job?.roleLabel ?? "Worker",
@@ -694,7 +696,7 @@ export function WorkerSessionRightDockPane({
               fallbackEmptySummary: job?.resultSummary ?? null,
             }}
             ui={{
-              compact: true,
+              compact: false,
               embedded: true,
               hideHeaderContext: true,
               variant: "drawer",

@@ -268,6 +268,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
       >
         <MobileWorkerLiveView
+          key={`mgwrk:${activeWorker.projectId}:${activeWorker.jobId}`}
           projectId={activeWorker.projectId}
           projectName={proj?.name}
           jobId={activeWorker.jobId}
@@ -301,6 +302,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
         >
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazySupervisorReportView
+              key={`mgsup:${pid}`}
               hideInlineBrief={true}
               scope={sel.scope}
               projectId={pid}
@@ -381,6 +383,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
           >
             <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
               <LazyMemberChatView
+                key={`mgdm:${pid}:${targetMember.memberId}:${sel.threadId ?? homeThreads[0]?.id ?? "default"}`}
                 scope={sel.scope}
                 projectId={pid}
                 member={targetMember}
@@ -461,6 +464,7 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
           >
             <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
               <LazyGroupChatView
+                key={`mggrp:${pid}:${groupThread.id}`}
                 projectId={pid}
                 thread={groupThread}
                 members={detailScopedData.enabledMembers}

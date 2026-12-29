@@ -221,6 +221,7 @@ export function CommunicationHome() {
       if (groupThread) {
         body = (
           <LazyGroupChatView
+            key={`grp:${activeProjectId}:${groupThread.id}`}
             projectId={activeProjectId}
             thread={groupThread}
             members={enabledMembers}
@@ -238,6 +239,7 @@ export function CommunicationHome() {
       } else {
         body = (
           <LazySupervisorReportView
+            key={`sup:${activeProjectId}`}
             scope={scope}
             projectId={activeProjectId}
             directorMember={directorMember}
@@ -257,6 +259,7 @@ export function CommunicationHome() {
     ) {
       body = (
         <LazySupervisorReportView
+          key={`sup:${activeProjectId}`}
           scope={scope}
           projectId={activeProjectId}
           directorMember={directorMember}
@@ -266,6 +269,7 @@ export function CommunicationHome() {
       const memberSessions = getMemberDmSessions(threads, member.memberId);
       body = (
         <LazyMemberChatView
+          key={`dm:${activeProjectId}:${member.memberId}:${commSelection.threadId ?? "default"}`}
           scope={scope}
           projectId={activeProjectId}
           member={member}
@@ -284,6 +288,7 @@ export function CommunicationHome() {
     } else {
       body = (
         <LazySupervisorReportView
+          key={`sup:${activeProjectId}`}
           scope={scope}
           projectId={activeProjectId}
           directorMember={directorMember}
@@ -293,6 +298,7 @@ export function CommunicationHome() {
   } else {
     body = (
       <LazySupervisorReportView
+        key={`sup:${activeProjectId}`}
         scope={scope}
         projectId={activeProjectId}
         directorMember={directorMember}

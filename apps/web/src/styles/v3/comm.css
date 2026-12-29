@@ -663,8 +663,9 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
 /* Mobile v9.1 · inset rounded compact composer, soft decision button, filter pills, touch targets */
 @media (max-width: 1023px) {
   .gs-unified-composer[data-chat-composer-shell="true"] {
-    width: calc(100% - 20px);
-    margin: 6px 10px max(8px, env(safe-area-inset-bottom, 0px));
+    width: 100%;
+    margin-top: 0;
+    margin-bottom: 0;
     padding: 8px 10px;
     border-radius: 16px;
     background-color: var(--surface, var(--gs-surface));

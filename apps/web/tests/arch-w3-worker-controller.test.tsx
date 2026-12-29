@@ -310,7 +310,11 @@ describe("Arch W3-2: Shared Worker Controller & Grouped WorkerLiveChatPanel", ()
 
     const panel = screen.getByTestId("worker-live-chat-panel");
     expect(panel).toHaveAttribute("data-send-mode", "reopen_session");
-    expect(screen.getByTestId("worker-composer-reopen-hint")).toBeInTheDocument();
+    expect(screen.queryByTestId("worker-composer-reopen-hint")).toBeNull();
+    expect(screen.getByTestId("drawer-steer-input")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("自动唤醒"),
+    );
     expect(subscribeSpy).toHaveBeenCalledTimes(1);
 
     // Terminal job before wake should NOT poll every 3s
@@ -613,7 +617,11 @@ describe("Arch W3-2: Shared Worker Controller & Grouped WorkerLiveChatPanel", ()
     expect(panel).toHaveAttribute("data-panel-variant", "canvas");
     expect(panel).toHaveAttribute("data-send-mode", "reopen_session");
     expect(panel).toHaveTextContent("已完成第一轮调整并合入主干。");
-    expect(screen.getByTestId("worker-composer-reopen-hint")).toBeInTheDocument();
+    expect(screen.queryByTestId("worker-composer-reopen-hint")).toBeNull();
+    expect(screen.getByTestId("drawer-steer-input")).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("自动唤醒"),
+    );
 
     rerender(
       <WorkerLiveChatPanel

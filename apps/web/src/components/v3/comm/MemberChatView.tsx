@@ -28,6 +28,7 @@ import {
   upsertScopedCommThread,
   type CommScope,
 } from "../../../lib/v3/use-scoped-comm-data";
+import { useChatAutoScroll } from "../../../lib/use-chat-auto-scroll";
 import {
   DISPATCH_IMAGE_ACCEPT,
   useComposerImages,
@@ -139,6 +140,7 @@ export function MemberChatView({
 
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => readCommDraft(resolvedScope, draftScope));
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
@@ -153,7 +155,10 @@ export function MemberChatView({
     missions ? [...missions] : [],
   );
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const lastSessionKeyRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionKey = `${projectId}:${member.memberId}:${activeThread?.id ?? "new"}`;
 
   useEffect(() => {
     return () => {
@@ -197,10 +202,12 @@ export function MemberChatView({
 
   const reqSeqRef = useRef(0);
   const loadMessages = useCallback(async () => {
+    const reqSessionKey = sessionKey;
     if (!activeThread) {
       reqSeqRef.current += 1;
       setMessages([]);
       setLoading(false);
+      setLoadedSessionKey(reqSessionKey);
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -209,22 +216,29 @@ export function MemberChatView({
       const res = await api.listOrgThreadMessages(projectId, activeThread.id);
       if (reqSeqRef.current !== seq) return;
       setMessages(res.messages ?? []);
+      setLoadedSessionKey(reqSessionKey);
     } catch (err) {
       if (reqSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "加载会话消息失败");
+      setLoadedSessionKey(reqSessionKey);
     } finally {
       if (reqSeqRef.current === seq) {
         setLoading(false);
       }
     }
-  }, [activeThread, projectId]);
+  }, [activeThread, projectId, sessionKey]);
 
   useEffect(() => {
-    if (activeThread) {
-      setLoading(true);
+    if (lastSessionKeyRef.current !== sessionKey) {
+      lastSessionKeyRef.current = sessionKey;
+      setMessages([]);
+      setLoadedSessionKey(null);
+      if (activeThread) {
+        setLoading(true);
+      }
     }
     void loadMessages();
-  }, [activeThread, loadMessages, messagesVersion]);
+  }, [activeThread, loadMessages, messagesVersion, sessionKey]);
 
   useEffect(() => {
     return subscribeCommThreadsChanged((changedId) => {
@@ -377,6 +391,7 @@ export function MemberChatView({
       updateDraft("");
       setPendingLinks([]);
       clearPendingAttachments();
+      notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       studio?.bumpOrgMessagesVersion?.(projectId);
       if (reqSeqRef.current !== sendSeq) return;
@@ -431,9 +446,27 @@ export function MemberChatView({
     enabled: outlineTurnItems.length >= 2,
     pinnedId: highlightedMsgId,
   });
+  const lastVisibleMsg = visibleMessages[visibleMessages.length - 1];
+  const {
+    handleScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+    pauseAutoFollow,
+  } = useChatAutoScroll({
+    scrollRef,
+    innerRef,
+    sessionKey,
+    dataReady: !loading && loadedSessionKey === sessionKey,
+    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}`,
+    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}`,
+  });
+
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
     const container = scrollRef.current;
     if (!container) return;
+    pauseAutoFollow();
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
         ? CSS.escape(turnId)
@@ -449,7 +482,7 @@ export function MemberChatView({
     highlightTimerRef.current = setTimeout(() => {
       setHighlightedMsgId((cur) => (cur === turnId ? null : cur));
     }, 1800);
-  }, []);
+  }, [pauseAutoFollow]);
 
   const titleMenuItems: MenuItem[] = [
     {
@@ -631,6 +664,13 @@ export function MemberChatView({
       <UnifiedMessageStream
         variant="canvas"
         scrollRef={scrollRef}
+        innerRef={innerRef}
+        onScroll={handleScroll}
+        showScrollToBottom={showScrollToBottom}
+        hasNewMessages={hasNewMessages}
+        onScrollToBottom={() => scrollToBottom("smooth")}
+        scrollToBottomTestId="member-scroll-to-bottom"
+        featherDeps={[visibleMessages.length, loading]}
         overlays={
           <ChatTurnMinimapOutline
             items={outlineTurnItems}

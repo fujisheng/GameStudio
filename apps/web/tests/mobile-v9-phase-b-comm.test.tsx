@@ -550,7 +550,12 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     const workerBtn = await screen.findByTestId("mobile-comm-worker-tkt-ma-1");
     expect(workerBtn.className).toContain("gs-mob-comm-child");
     await user.click(workerBtn);
-    expect(await screen.findByTestId("mobile-worker-live-view")).toBeInTheDocument();
+    const liveView = await screen.findByTestId("mobile-worker-live-view");
+    expect(liveView).toBeInTheDocument();
+    const livePanel = within(liveView).getByTestId("worker-live-chat-panel");
+    expect(livePanel.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
+    expect(livePanel.className.split(/\s+/)).not.toContain("bg-[var(--gs-bg)]");
+    expect(livePanel.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
     expect(openWorkerSpy).not.toHaveBeenCalled();
     expect(getMobileNavStackSnapshot().workerSessionOpen).toBe(true);
 

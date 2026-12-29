@@ -15,6 +15,7 @@ import {
   useAllProjectsSubView,
 } from "../../../lib/v3/workspace-scope";
 import { EmptyState } from "../../ui/EmptyState";
+import { mergeWorkerJobsWithMemberAgents } from "../mobile/comm/MobileWorkerLiveView";
 
 const StudioGlobalDispatcherChatView = lazyWithRetry(() =>
   import("../../StudioGlobalDispatcherChatView").then((m) => ({
@@ -82,7 +83,7 @@ export function AllProjectsCommView({
   });
 
   const loadedProjectId = scopedData.loadedMembersThreads ? activeProjectId : null;
-  const { enabledMembers, directorMember, threads, jobs } = scopedData;
+  const { enabledMembers, directorMember, threads, jobs, memberAgentsByMemberId } = scopedData;
 
   useEffect(() => {
     if (commTarget.kind === "discussions") {
@@ -109,13 +110,17 @@ export function AllProjectsCommView({
     if (activeSelection.kind === "worker" && activeSelection.scope.kind === "project") {
       const pid = activeSelection.scope.projectId;
       const targetProj = projects.find((p) => p.id === pid);
+      const mergedJobs =
+        scopedData.loadedJobs && activeProjectId === pid
+          ? mergeWorkerJobsWithMemberAgents(pid, jobs, memberAgentsByMemberId)
+          : mergeWorkerJobsWithMemberAgents(pid, [], activeProjectId === pid ? memberAgentsByMemberId : {});
       return (
         <ProjectWorkerLiveSessionView
           key={`wrk:${pid}:${activeSelection.jobId}`}
           projectId={pid}
           projectName={targetProj?.name}
           jobId={activeSelection.jobId}
-          jobs={scopedData.loadedJobs && activeProjectId === pid ? jobs : []}
+          jobs={mergedJobs}
           onRefreshDispatch={() => void scopedData.refresh(pid)}
         />
       );
@@ -165,7 +170,7 @@ export function AllProjectsCommView({
       const memberSessions = getMemberDmSessions(threads, targetMember.memberId);
       return (
         <MemberChatView
-          key={`dm:${pid}:${targetMember.memberId}`}
+          key={`dm:${pid}:${targetMember.memberId}:${activeSelection.threadId ?? "default"}`}
           scope={activeSelection.scope}
           projectId={pid}
           member={targetMember}
@@ -277,7 +282,7 @@ export function AllProjectsCommView({
       const memberSessions = [...homeThreads, ...dmThreads];
       return (
         <MemberChatView
-          key={`gdm:${targetMember.memberId}`}
+          key={`gdm:${targetMember.memberId}:${activeSelection.threadId ?? "default"}`}
           scope={GLOBAL_COMM_SCOPE}
           projectId={STUDIO_GLOBAL_SCOPE_ID}
           member={targetMember}

@@ -348,6 +348,7 @@ export function MobileCommPage({
         className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
       >
         <MobileWorkerLiveView
+          key={`mwrk:${activeWorker.projectId}:${activeWorker.jobId}`}
           projectId={activeWorker.projectId}
           projectName={activeProjectName}
           jobId={activeWorker.jobId}
@@ -376,6 +377,7 @@ export function MobileCommPage({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazyGroupChatView
+              key={`mgrp:${projectId}:${activeGroup.id}`}
               projectId={projectId}
               thread={activeGroup}
               members={vm.enabledMembers}
@@ -423,6 +425,7 @@ export function MobileCommPage({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazyMemberChatView
+              key={`mdm:${projectId}:${activeMember.memberId}:${activeThreadId ?? "default"}`}
               scope={scope}
               projectId={projectId}
               member={activeMember}
@@ -519,6 +522,7 @@ export function MobileCommPage({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <Suspense fallback={<div className="flex-1" aria-busy="true" />}>
             <LazySupervisorReportView
+              key={`msup:${projectId}`}
               hideInlineBrief={true}
               scope={scope}
               projectId={projectId}

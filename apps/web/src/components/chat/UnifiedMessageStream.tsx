@@ -1,5 +1,6 @@
 import { useRef, type MouseEventHandler, type ReactNode, type RefObject, type UIEventHandler } from "react";
 import "../../styles/v3/comm.css";
+import { useScrollFeather } from "../../lib/use-scroll-feather";
 import { useSwipeDismissKeyboard } from "../../lib/v3/use-swipe-dismiss-keyboard";
 import { ChatScrollToBottomButton } from "../ui/ChatScrollToBottomButton";
 import { useIsCompactViewport } from "../ui/Sheet";
@@ -18,12 +19,18 @@ export interface UnifiedMessageStreamProps {
   onScroll?: UIEventHandler<HTMLDivElement>;
   onClickBackground?: MouseEventHandler<HTMLDivElement>;
   showScrollToBottom?: boolean;
+  hasNewMessages?: boolean;
   onScrollToBottom?: () => void;
   scrollToBottomTestId?: string;
+  scrollToBottomAriaLabel?: string;
+  scrollToBottomTitle?: string;
   aboveContent?: ReactNode;
   overlays?: ReactNode;
   testId?: string;
   columnClassName?: string;
+  hostClassName?: string;
+  scrollClassName?: string;
+  featherDeps?: ReadonlyArray<unknown>;
 }
 
 /**
@@ -37,34 +44,48 @@ export function UnifiedMessageStream({
   onScroll,
   onClickBackground,
   showScrollToBottom = false,
+  hasNewMessages = false,
   onScrollToBottom,
   scrollToBottomTestId,
+  scrollToBottomAriaLabel = "回到底部",
+  scrollToBottomTitle,
   aboveContent,
   overlays,
   testId,
   columnClassName = "space-y-5",
+  hostClassName = "min-h-0 flex-1",
+  scrollClassName = "min-h-0 flex-1",
+  featherDeps = [],
 }: UnifiedMessageStreamProps) {
   const isCanvas = variant === "canvas";
   const isCompact = useIsCompactViewport();
   const internalScrollRef = useRef<HTMLDivElement | null>(null);
+  const internalInnerRef = useRef<HTMLDivElement | null>(null);
   const resolvedScrollRef = scrollRef ?? internalScrollRef;
+  const resolvedInnerRef = innerRef ?? internalInnerRef;
+  const { scrollRef: featherScrollRef } = useScrollFeather(
+    resolvedScrollRef,
+    featherDeps,
+  );
   useSwipeDismissKeyboard(resolvedScrollRef, {
     enabled: isCompact,
   });
 
   return (
-    <div className="gs-message-stream-host relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={`gs-message-stream-host relative flex flex-col overflow-hidden ${hostClassName}`.trim()}
+    >
       <div
-        ref={resolvedScrollRef}
+        ref={featherScrollRef}
         data-testid={testId}
         onScroll={onScroll}
         onClick={onClickBackground}
-        className={`gs-scroll-feather min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] ${
+        className={`gs-scroll-feather min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] ${scrollClassName} ${
           isCanvas ? "px-3 pt-4 pb-6 sm:px-6 sm:py-5" : "px-3 py-3"
-        }`}
+        }`.trim()}
       >
         <div
-          ref={innerRef}
+          ref={resolvedInnerRef}
           className={
             isCanvas
               ? `${UNIFIED_MESSAGE_COLUMN_CLASS} ${columnClassName}`
@@ -81,9 +102,10 @@ export function UnifiedMessageStream({
       {onScrollToBottom ? (
         <ChatScrollToBottomButton
           visible={showScrollToBottom}
+          hasNewMessages={hasNewMessages}
           testId={scrollToBottomTestId}
-          ariaLabel="回到底部"
-          title="回到底部"
+          ariaLabel={scrollToBottomAriaLabel}
+          title={scrollToBottomTitle}
           onClick={onScrollToBottom}
         />
       ) : null}

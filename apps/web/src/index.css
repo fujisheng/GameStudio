@@ -1013,6 +1013,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-chat-scroll-bottom-btn {
+  background-color: var(--surface-raised, var(--gs-surface-elevated));
+  color: var(--muted-foreground, var(--gs-text-muted));
   transition:
     background-color var(--gs-dur-fast) var(--gs-ease-standard),
     border-color var(--gs-dur-fast) var(--gs-ease-standard),
@@ -1020,12 +1022,24 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-chat-scroll-bottom-btn:hover {
-  background-color: var(--gs-surface-elevated, var(--gs-surface));
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text));
 }
 
 .gs-chat-scroll-bottom-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px var(--gs-ring), var(--gs-shadow-floating);
+  box-shadow: 0 0 0 2px var(--brand, var(--gs-ring)), var(--menu-shadow, var(--gs-shadow-floating));
+}
+
+@media (max-width: 1023px) {
+  .gs-chat-scroll-bottom-btn::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    min-width: 44px;
+    min-height: 44px;
+    transform: translate(-50%, -50%);
+  }
 }
 
 .gs-text-strong {
