@@ -1063,7 +1063,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     const user = userEvent.setup();
     window.localStorage.clear();
     render(<App />);
-    await screen.findByTestId("global-overview-view");
+    await screen.findByTestId("mobile-tab-bar");
 
     const pillBtn = screen.getByTestId("mobile-project-pill");
     await user.click(pillBtn);
@@ -1074,15 +1074,14 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     expect(within(sheet).getByTestId("mobile-project-sheet-create-project")).toBeInTheDocument();
 
     await user.click(within(sheet).getByTestId("mobile-project-sheet-item-p-mob"));
-    expect(await screen.findByTestId(/mobile-tasks-list-view|work-item-detail-canvas|v3-tasks-empty-shell|project-task-kanban-board/)).toBeInTheDocument();
-
-    await user.click(screen.getByTestId("mobile-tab-more"));
-    const morePopover = await screen.findByTestId("mobile-more-popover");
-    expect(within(morePopover).getByTestId("mobile-more-item-board")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-docs")).toBeInTheDocument();
-    expect(within(morePopover).getByTestId("mobile-more-item-team")).toBeInTheDocument();
-    expect(within(morePopover).queryByTestId("mobile-more-item-studio_pages")).toBeNull();
-    expect(within(morePopover).getByTestId("mobile-more-item-settings")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-tab-projects"));
+    expect(await screen.findByTestId("mobile-projects-tab-view")).toBeInTheDocument();
+    await user.click(await screen.findByTestId("mobile-project-open-p-mob"));
+    const wb = await screen.findByTestId("mobile-project-workbench");
+    expect(within(wb).getByTestId("mobile-workbench-tab-board")).toBeInTheDocument();
+    expect(within(wb).getByTestId("mobile-workbench-tab-docs")).toBeInTheDocument();
+    expect(within(wb).getByTestId("mobile-workbench-tab-team")).toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-tab-more")).toBeNull();
   });
 
   it("P2-2: removes noisy auto-refresh polling switch & clock on Kanban and compacts empty columns when all tasks are done", () => {

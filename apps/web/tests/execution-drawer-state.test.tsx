@@ -565,8 +565,12 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
       });
       window.dispatchEvent(new Event("resize"));
     });
-    await user.click(await screen.findByTestId("mobile-open-inspector-button"));
-    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    await user.click(await screen.findByTestId("mobile-hyperlink-sheet-more"));
+    await user.click(await screen.findByTestId("mobile-hyperlink-more-collapse"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+      expect(screen.queryByTestId("mobile-hyperlink-sheet")).toBeNull();
+    });
     act(() => {
       Object.defineProperty(window, "innerWidth", {
         configurable: true,

@@ -2,10 +2,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Project, ProjectOrgMember, SubscriptionUsageSummary } from "@gamestudio/protocol";
+import type { Project, ProjectOrgMember } from "@gamestudio/protocol";
 import {
   consumeTopBackOverlay,
   hasActiveBackOverlay,
@@ -26,7 +26,7 @@ import {
   MobileHyperlinkSheet,
   isMobileHyperlinkSheetActive,
 } from "../src/components/v3/mobile/MobileHyperlinkSheet";
-import { MobileMorePopover } from "../src/components/v3/mobile/MobileMorePopover";
+import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
 import { MobileProjectHeader } from "../src/components/v3/mobile/MobileProjectHeader";
 import { MobileTabBar } from "../src/components/v3/mobile/MobileTabBar";
 
@@ -118,27 +118,6 @@ const PROJECT_STAR: Project = {
   settings: {},
   createdAt: NOW,
   updatedAt: NOW,
-};
-
-const SAMPLE_USAGE: SubscriptionUsageSummary = {
-  generatedAt: NOW,
-  dailyBudgetUsd: 10,
-  overall: {
-    level: "plenty",
-    label: "充裕",
-    ratio: 0.2,
-    percent: 20,
-    enabledCount: 1,
-    measurableCount: 1,
-    unavailableCount: 0,
-    bottleneckId: null,
-    bottleneckName: null,
-    totalTodayRuns: 1,
-    totalActiveRuns: 1,
-    totalTodayTokens: 4000,
-    totalTodayCostUsd: 1.0,
-  },
-  items: [],
 };
 
 const DIRECTOR: ProjectOrgMember = {
@@ -246,45 +225,30 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     }
   });
 
-  it("renders 3-group MobileMorePopover (8 items) with 6px notification dot and zero extra numeric badge", async () => {
+  it("renders MobileGovernanceHubView with 5 global tools", async () => {
     const user = userEvent.setup();
-    const onSelectItem = vi.fn();
-    const onClose = vi.fn();
+    const onSelectTool = vi.fn();
+    const onBack = vi.fn();
 
     render(
-      <MobileMorePopover
-        open={true}
-        onClose={onClose}
-        hasProject={true}
-        hasUnreadNotifications={true}
-        onSelectItem={onSelectItem}
+      <MobileGovernanceHubView
+        canManageUsers={true}
+        onBack={onBack}
+        onSelectTool={onSelectTool}
       />,
     );
 
-    const pop = screen.getByTestId("mobile-more-popover");
-    expect(within(pop).getByTestId("mobile-more-group-project")).toBeInTheDocument();
-    expect(within(pop).getByTestId("mobile-more-group-tools")).toBeInTheDocument();
-    expect(within(pop).getByTestId("mobile-more-group-global")).toBeInTheDocument();
+    const hub = screen.getByTestId("mobile-governance-hub-view");
+    expect(within(hub).getByTestId("mobile-governance-tool-member_templates")).toBeInTheDocument();
+    expect(within(hub).getByTestId("mobile-governance-tool-capabilities")).toBeInTheDocument();
+    expect(within(hub).getByTestId("mobile-governance-tool-workflows")).toBeInTheDocument();
+    expect(within(hub).getByTestId("mobile-governance-tool-nodes")).toBeInTheDocument();
+    expect(within(hub).getByTestId("mobile-governance-tool-users")).toBeInTheDocument();
 
-    const items = within(pop).getAllByRole("menuitem");
-    expect(items.map((el) => el.textContent?.trim())).toEqual([
-      "任务看板",
-      "文档",
-      "团队与治理",
-      "内置浏览器",
-      "执行轨迹与队列",
-      "连接器",
-      "通知中心",
-      "设置与模型矩阵",
-    ]);
-
-    const notifItem = within(pop).getByTestId("mobile-more-item-notifications");
-    expect(within(notifItem).getByTestId("mobile-more-notifications-dot")).toBeInTheDocument();
-    expect(notifItem.textContent?.trim()).toBe("通知中心");
-
-    await user.click(within(pop).getByTestId("mobile-more-item-browser"));
-    expect(onSelectItem).toHaveBeenCalledWith("browser");
-    expect(onClose).toHaveBeenCalledTimes(1);
+    await user.click(within(hub).getByTestId("mobile-governance-tool-workflows"));
+    expect(onSelectTool).toHaveBeenCalledWith("workflows");
+    await user.click(within(hub).getByTestId("mobile-governance-back"));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 
   it("hides inspector/collapse icon on mobile list-only views (W3 fix) unless dock stack is open", () => {
@@ -317,38 +281,26 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
     expect(screen.getByTestId("mobile-open-inspector-button")).toBeInTheDocument();
   });
 
-  it("keeps MobileTabBar 5 equal items with unique inbox numeric badge and opens 任务看板 from More", async () => {
+  it("keeps MobileTabBar 4 equal items (沟通/收件箱/项目/我) with unique inbox numeric badge", async () => {
     const user = userEvent.setup();
     const onSelectTab = vi.fn();
-    const onSelectMoreItem = vi.fn();
 
     render(
       <MobileTabBar
-        activeTab="project"
+        activeTab="projects"
         needsYouCount={5}
         runningAgentsCount={1}
         onSelectTab={onSelectTab}
-        onSelectMoreItem={onSelectMoreItem}
-        usage={SAMPLE_USAGE}
-        usageLoading={false}
-        usageError={null}
-        quotaOpen={false}
-        onQuotaOpenChange={vi.fn()}
-        onRefreshUsage={vi.fn()}
-        onOpenQuotaSettings={vi.fn()}
       />,
     );
 
     const bar = screen.getByTestId("mobile-tab-bar");
-    expect(within(bar).getAllByRole("button")).toHaveLength(5);
+    expect(within(bar).getAllByRole("button")).toHaveLength(4);
     expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("5");
+    expect(within(bar).queryByTestId("mobile-tab-more")).toBeNull();
 
-    await user.click(within(bar).getByTestId("mobile-tab-more"));
-    await user.click(await screen.findByTestId("mobile-more-item-board"));
-    expect(onSelectMoreItem).toHaveBeenCalledWith("board");
-    await waitFor(() => {
-      expect(screen.queryByTestId("mobile-more-popover")).toBeNull();
-    });
+    await user.click(within(bar).getByTestId("mobile-tab-comm"));
+    expect(onSelectTab).toHaveBeenCalledWith("comm");
   });
 
   it("resolves LIFO MobileHyperlinkSheet stack (2/2 -> 1/1 -> closed), supports stack jump, refresh, overflow menu, and close-all", async () => {
@@ -463,8 +415,8 @@ describe("Unified UI v3 Track 6 — mobile 390×844, MobileHyperlinkSheet & 6 ga
         onCollapse={collapseSpy}
       />,
     );
-    expect(screen.getByTestId("mobile-hyperlink-sheet-stack-pill")).toHaveTextContent("(1/1)");
-    // Verify 44x44 touch targets and <=3 header triggers (back, stack-pill, more); refresh & close-all live inside More menu
+    expect(screen.queryByTestId("mobile-hyperlink-sheet-stack-pill")).toBeNull();
+    // Verify 44x44 touch targets and <=3 header triggers (back, more); refresh & close-all live inside More menu
     const header = screen.getByTestId("mobile-hyperlink-sheet-header");
     expect(within(header).getAllByRole("button").length).toBeLessThanOrEqual(3);
     expect(screen.getByTestId("mobile-hyperlink-sheet-back").className).toContain("!h-[44px]");

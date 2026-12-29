@@ -1980,7 +1980,7 @@ describe("[ui-v3-workspace-startup]", () => {
     });
 
     it("8. applies the same startup preference on mobile without forcing global_home", () => {
-      expect(MOBILE_HOME_MIGRATION_KEY).toBe("gamestudio_mobile_home_v4_init");
+      expect(MOBILE_HOME_MIGRATION_KEY).toBe("gamestudio_mobile_home_v9_init");
       expect(
         resolveStartupLocation({
           pref: "last_project_board",
@@ -1991,7 +1991,7 @@ describe("[ui-v3-workspace-startup]", () => {
       ).toEqual({
         activeTab: "chat",
         projectId: "p-star",
-        viewMode: "overview",
+        viewMode: "comm",
       });
     });
 

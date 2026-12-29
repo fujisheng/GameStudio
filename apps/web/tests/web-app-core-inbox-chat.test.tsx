@@ -50,6 +50,12 @@ describe("@gamestudio/web PWA & Workbench — Core, Inbox & Chat (1-8)", () => {
         });
         window.dispatchEvent(new Event("resize"));
       });
+      const tabBar = await screen.findByTestId("mobile-tab-bar");
+      expect(within(tabBar).getByTestId("mobile-tab-comm")).toBeInTheDocument();
+      expect(within(tabBar).getByTestId("mobile-tab-inbox")).toBeInTheDocument();
+      expect(within(tabBar).getByTestId("mobile-tab-projects")).toBeInTheDocument();
+      expect(within(tabBar).getByTestId("mobile-tab-me")).toBeInTheDocument();
+      await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
       await user.click(await screen.findByTestId("mobile-project-pill"));
       const mobileSheet = await screen.findByTestId("mobile-project-sheet");
       expect(within(mobileSheet).getByTestId("mobile-project-sheet-all-projects")).toBeInTheDocument();

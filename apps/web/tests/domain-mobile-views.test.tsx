@@ -13,7 +13,7 @@ import { StudioContext, type StudioContextValue, StudioProvider } from "../src/l
 import { ToastProvider } from "../src/components/ui/Toast";
 import { MobileCommPage } from "../src/components/v3/mobile/MobileCommPage";
 import { MobileSettingsHome } from "../src/components/v3/mobile/MobileSettingsHome";
-import { MobileStudioPagesList } from "../src/components/v3/mobile/MobileStudioPagesList";
+import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
 import { MobileNeedsYouPage } from "../src/components/v3/mobile/MobileNeedsYouPage";
 import { FontPickerSelect } from "../src/components/settings/FontPickerSelect";
 import { ConnectionBanner } from "../src/components/v3/shell/ConnectionBanner";
@@ -856,10 +856,9 @@ describe("[ui-v3-mobile-extended]", () => {
       window.matchMedia = originalMatchMedia;
     });
 
-    it("renders MobileSettingsHome with all 4 groups, 12 categories, quota, notifications, studio pages, and avatar picker trigger", async () => {
+    it("renders MobileSettingsHome with all 3 groups, 12 categories, host health card, quota, governance, and avatar picker trigger", async () => {
       const onOpenSettings = vi.fn();
-      const onOpenStudioPages = vi.fn();
-      const onOpenNotifications = vi.fn();
+      const onOpenGovernance = vi.fn();
       const onOpenQuota = vi.fn();
       const onLogout = vi.fn();
       const onOpenSearch = vi.fn();
@@ -870,13 +869,11 @@ describe("[ui-v3-mobile-extended]", () => {
           username="producer"
           roleLabel="管理员"
           connectionLabel="已连接"
-          serverVersion="0.7.0"
+          serverVersion="0.9.0"
           usage={SAMPLE_USAGE}
-          unreadNotificationsCount={3}
           onOpenQuota={onOpenQuota}
           onOpenSettings={onOpenSettings}
-          onOpenStudioPages={onOpenStudioPages}
-          onOpenNotifications={onOpenNotifications}
+          onOpenGovernance={onOpenGovernance}
           onOpenSearch={onOpenSearch}
           onOpenAccountModal={vi.fn()}
           onRefreshAll={vi.fn()}
@@ -886,6 +883,7 @@ describe("[ui-v3-mobile-extended]", () => {
 
       expect(screen.getByTestId("mobile-me-page")).toBeTruthy();
       expect(screen.getByTestId("mobile-settings-home")).toBeTruthy();
+      expect(screen.getByTestId("mobile-host-health-card")).toBeTruthy();
       for (const group of SETTINGS_GROUPS) {
         expect(screen.getByTestId(`mobile-settings-group-${group.id}`)).toBeTruthy();
       }
@@ -897,10 +895,9 @@ describe("[ui-v3-mobile-extended]", () => {
       expect(onOpenSettings).toHaveBeenCalledWith("network");
       fireEvent.click(screen.getByTestId("mobile-me-settings-channels"));
       expect(onOpenSettings).toHaveBeenCalledWith("channels");
-      fireEvent.click(screen.getByTestId("mobile-me-studio-pages"));
-      expect(onOpenStudioPages).toHaveBeenCalledTimes(1);
-      fireEvent.click(screen.getByTestId("mobile-me-notifications"));
-      expect(onOpenNotifications).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("mobile-me-governance"));
+      expect(onOpenGovernance).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("mobile-me-notifications")).toBeNull();
       const searchBtn = screen.getByTestId("mobile-me-search-btn");
       expect(searchBtn.className).not.toContain("gs-ring-hairline");
       expect(searchBtn.className).not.toMatch(/\bborder\b/);
@@ -915,42 +912,37 @@ describe("[ui-v3-mobile-extended]", () => {
       expect(logoutBtn.className).not.toContain("gs-ring-hairline");
       expect(logoutBtn.className).not.toMatch(/\bborder\b/);
       fireEvent.click(logoutBtn);
+      expect(onLogout).not.toHaveBeenCalled();
+      const dialog = await screen.findByTestId("mobile-me-logout-confirm");
+      fireEvent.click(within(dialog).getByTestId("mobile-me-logout-confirm-confirm"));
       expect(onLogout).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId("mobile-me-avatar-btn")).toBeTruthy();
     });
 
-    it("renders MobileStudioPagesList with all 9 studio pages including capabilities and handles navigation", () => {
-      const onNavigate = vi.fn();
+    it("renders MobileGovernanceHubView with all 5 global governance tools and handles navigation", () => {
+      const onSelectTool = vi.fn();
       const onBack = vi.fn();
       render(
-        <MobileStudioPagesList
+        <MobileGovernanceHubView
           canManageUsers={true}
-          needsYouCount={4}
-          discussionsCount={2}
-          workflowsCount={1}
-          nodesOnlineCount={2}
-          onNavigate={onNavigate}
+          onSelectTool={onSelectTool}
           onBack={onBack}
         />,
       );
 
-      expect(screen.getByTestId("mobile-studio-pages-list")).toBeTruthy();
+      expect(screen.getByTestId("mobile-governance-hub-view")).toBeTruthy();
       for (const id of [
-        "global_board",
-        "global_chat",
-        "studio",
         "workflows",
         "capabilities",
         "member_templates",
         "nodes",
         "users",
       ]) {
-        expect(screen.getByTestId(`mobile-studio-page-${id}`)).toBeTruthy();
+        expect(screen.getByTestId(`mobile-governance-tool-${id}`)).toBeTruthy();
       }
-      expect(screen.queryByTestId("mobile-studio-page-discussions")).toBeNull();
-      fireEvent.click(screen.getByTestId("mobile-studio-page-capabilities"));
-      expect(onNavigate).toHaveBeenCalledWith("capabilities");
-      fireEvent.click(screen.getByTestId("mobile-studio-pages-back"));
+      fireEvent.click(screen.getByTestId("mobile-governance-tool-capabilities"));
+      expect(onSelectTool).toHaveBeenCalledWith("capabilities");
+      fireEvent.click(screen.getByTestId("mobile-governance-back"));
       expect(onBack).toHaveBeenCalledTimes(1);
     });
 
@@ -1768,63 +1760,46 @@ describe("[ui-v3-mobile-tabs]", () => {
       vi.restoreAllMocks();
     });
 
-    it("renders Multica v2 bottom 4-Tab + More bar (收件箱/工作/会话/预览/更多) with single badge on Inbox and zero quota strip", async () => {
+    it("renders Mobile v9.0 bottom 4-Tab bar (沟通/收件箱/项目/我) with single badge on Inbox", async () => {
       const user = userEvent.setup();
       const onSelectTab = vi.fn();
-      const onSelectMulticaTab = vi.fn();
-      const onSelectMoreItem = vi.fn();
 
       render(
         <MobileTabBar
-          activeTab="overview"
+          activeTab="projects"
           needsYouCount={3}
           runningAgentsCount={2}
-          serverVersion="0.7.0"
+          serverVersion="0.9.0"
           wsStatus="connected"
           onSelectTab={onSelectTab}
-          onSelectMulticaTab={onSelectMulticaTab}
-          onSelectMoreItem={onSelectMoreItem}
-          usage={SAMPLE_USAGE}
-          usageLoading={false}
-          usageError={null}
-          quotaOpen={false}
-          onQuotaOpenChange={vi.fn()}
-          onRefreshUsage={vi.fn()}
-          onOpenQuotaSettings={vi.fn()}
         />,
       );
 
       const bar = screen.getByTestId("mobile-tab-bar");
-      expect(bar).toHaveAttribute("data-multica-v2", "true");
+      expect(bar).toHaveAttribute("data-mobile-v9", "true");
       expect(within(bar).queryByTestId("mobile-tab-bar-quota-strip")).toBeNull();
 
       const tabs = within(bar).getAllByRole("button");
       expect(tabs.map((el) => el.textContent?.replace(/\d+/g, "").trim())).toEqual([
+        "沟通",
         "收件箱",
-        "会话",
-        "任务",
-        "预览",
-        "更多",
+        "项目",
+        "我",
       ]);
       expect(within(bar).getByTestId("mobile-tab-inbox-badge")).toHaveTextContent("3");
-      expect(within(bar).getByTestId("mobile-tab-more")).toHaveAttribute("data-active", "true");
+      expect(within(bar).getByTestId("mobile-tab-projects")).toHaveAttribute("data-active", "true");
 
-      await user.click(within(bar).getByTestId("mobile-tab-tasks"));
-      expect(onSelectTab).toHaveBeenCalledWith("project");
-      expect(onSelectMulticaTab).toHaveBeenCalledWith("tasks");
+      await user.click(within(bar).getByTestId("mobile-tab-projects"));
+      expect(onSelectTab).toHaveBeenCalledWith("projects");
 
       await user.click(within(bar).getByTestId("mobile-tab-inbox"));
-      expect(onSelectTab).toHaveBeenCalledWith("triage");
-      expect(onSelectMulticaTab).toHaveBeenCalledWith("inbox");
+      expect(onSelectTab).toHaveBeenCalledWith("inbox");
 
-      await user.click(within(bar).getByTestId("mobile-tab-more"));
-      const pop = await screen.findByTestId("mobile-more-popover");
-      await user.click(within(pop).getByTestId("mobile-more-item-settings"));
-      expect(onSelectMoreItem).toHaveBeenCalledWith("settings");
+      await user.click(within(bar).getByTestId("mobile-tab-me"));
       expect(onSelectTab).toHaveBeenCalledWith("me");
     });
 
-    it("switches across Multica v2 tabs and More popover inside AppShell at 390px and opens quota bottom sheet", async () => {
+    it("switches across Mobile v9.0 tabs inside AppShell at 390px and opens settings detail without bottom bar", async () => {
       window.localStorage.setItem("gamestudio_selected_project_id", TEST_PROJECT.id);
       installMobileFetchMock();
       const user = userEvent.setup();
@@ -1836,39 +1811,26 @@ describe("[ui-v3-mobile-tabs]", () => {
       );
 
       const tabBar = await screen.findByTestId("mobile-tab-bar");
-      expect(within(tabBar).getByTestId("mobile-tab-tasks")).toHaveAttribute("aria-current", "page");
-
-      // Global overview via top-left switcher -> All Projects + More -> 任务看板
-      await user.click(within(tabBar).getByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-board"));
-      await user.click(screen.getByTestId("mobile-project-pill"));
-      await user.click(await screen.findByTestId("mobile-project-sheet-all-projects"));
-      expect(await screen.findByTestId("global-overview-view")).toBeInTheDocument();
+      expect(within(tabBar).getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
 
       // Inbox tab
       await user.click(within(tabBar).getByTestId("mobile-tab-inbox"));
       expect(await screen.findByTestId("mobile-needs-you-page")).toBeInTheDocument();
 
+      // Projects tab -> workbench
+      await user.click(within(tabBar).getByTestId("mobile-tab-projects"));
+      expect(await screen.findByTestId("mobile-projects-tab-view")).toBeInTheDocument();
+
       // Comm tab
       await user.click(within(tabBar).getByTestId("mobile-tab-comm"));
-      expect(await screen.findByTestId("col2-global-comm-panel").catch(() => screen.findByTestId("studio-global-dispatcher-chat"))).toBeInTheDocument();
+      expect(await screen.findByTestId("v3-communication-home")).toBeInTheDocument();
 
-      // Preview tab
-      await user.click(within(tabBar).getByTestId("mobile-tab-preview"));
-      expect(await screen.findByTestId("all-projects-preview-view")).toBeInTheDocument();
-
-      // Back to single project tasks tab
-      await user.click(screen.getByTestId("mobile-project-pill"));
-      await user.click(await screen.findByTestId(`mobile-project-sheet-item-${TEST_PROJECT.id}`));
-      await user.click(within(tabBar).getByTestId("mobile-tab-tasks"));
-      expect(await screen.findByTestId("mobile-project-header")).toBeInTheDocument();
-
-      // Open settings home -> general settings via More popover
-      await user.click(within(tabBar).getByTestId("mobile-tab-more"));
-      await user.click(await screen.findByTestId("mobile-more-item-settings"));
+      // Me tab -> general settings detail push
+      await user.click(within(tabBar).getByTestId("mobile-tab-me"));
       expect(await screen.findByTestId("mobile-settings-home")).toBeInTheDocument();
       await user.click(screen.getByTestId("mobile-me-settings-general"));
       expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
+      expect(screen.queryByTestId("mobile-tab-bar")).toBeNull();
     });
 
     it("renders SubscriptionQuotaEntry as a bottom Sheet on compact viewports", () => {
@@ -1944,6 +1906,9 @@ describe("[ui-v3-mobile-tabs]", () => {
 
       expect(screen.getByTestId("mobile-me-page")).toHaveTextContent("v0.7.0");
       await user.click(screen.getByTestId("mobile-me-logout-btn"));
+      expect(onLogout).not.toHaveBeenCalled();
+      const logoutDlg = await screen.findByTestId("mobile-me-logout-confirm");
+      await user.click(within(logoutDlg).getByTestId("mobile-me-logout-confirm-confirm"));
       expect(onLogout).toHaveBeenCalledTimes(1);
     });
 
@@ -1963,54 +1928,53 @@ describe("[ui-v3-mobile-tabs]", () => {
           mobileHomeMigrated: false,
           hasSavedProject: false,
         }),
-      ).toBe("global_board");
+      ).toBe("global_chat");
 
-      expect(resolveMobileRootTab("global_board", false)).toBe("overview");
-      expect(resolveMobileRootTab("chat", false)).toBe("project");
-      expect(resolveMobileRootTab("triage", false)).toBe("triage");
+      expect(resolveMobileRootTab("global_board", false)).toBe("projects");
+      expect(resolveMobileRootTab("chat", false)).toBe("comm");
+      expect(resolveMobileRootTab("triage", false)).toBe("inbox");
       expect(resolveMobileRootTab("settings", false)).toBe("me");
       expect(resolveMobileRootTab("chat", true)).toBe("me");
 
       const base = {
         hasActiveOverlay: false,
-        mobileQuotaPopoverOpen: false,
-        mobileTopAccountMenuOpen: false,
-        mobileDrawerAccountMenuOpen: false,
         mobileDrawerOpen: false,
-        quotaPopoverOpen: false,
-        accountMenuOpen: false,
-        executionDrawerOpen: false,
-        activeInspectorTaskId: null,
-        createProjectModalOpen: false,
-        accountModalOpen: false,
-        mobileMeOpen: false,
-        mobileCommInDetail: false,
-        activeTab: "global_board" as const,
-        projectViewMode: "overview" as const,
+        hyperlinkSheetOpen: false,
+        workerSessionOpen: false,
+        projectDetailOpen: false,
+        commDetailOpen: false,
+        inboxDetailOpen: false,
+        meSettingsSection: null,
+        meStudioPage: null,
+        meGovernanceListOpen: false,
+        projectWorkbenchId: null,
+        activeMobileTab: "comm" as const,
+        activeTab: "global_chat" as const,
+        projectViewMode: "comm" as const,
       };
 
       expect(resolveMobileBackAction({ ...base, hasActiveOverlay: true, mobileDrawerOpen: true })).toBe(
         "close_active_overlay",
       );
       expect(
-        resolveMobileBackAction({ ...base, mobileDrawerOpen: true, executionDrawerOpen: true }),
+        resolveMobileBackAction({ ...base, mobileDrawerOpen: true, hyperlinkSheetOpen: true }),
       ).toBe("close_mobile_drawer");
       expect(
-        resolveMobileBackAction({ ...base, executionDrawerOpen: true, mobileCommInDetail: true }),
-      ).toBe("close_execution_drawer");
+        resolveMobileBackAction({ ...base, hyperlinkSheetOpen: true, commDetailOpen: true }),
+      ).toBe("close_hyperlink_sheet");
       expect(
         resolveMobileBackAction({
           ...base,
           activeTab: "chat",
           projectViewMode: "comm",
-          mobileCommInDetail: true,
+          commDetailOpen: true,
         }),
-      ).toBe("exit_mobile_comm_detail");
+      ).toBe("exit_comm_detail");
       expect(
-        resolveMobileBackAction({ ...base, activeTab: "chat", projectViewMode: "board" }),
-      ).toBe("return_chat_view");
-      expect(resolveMobileBackAction({ ...base, mobileMeOpen: true })).toBe("close_mobile_me");
-      expect(resolveMobileBackAction({ ...base, activeTab: "triage" })).toBe("return_global_home");
+        resolveMobileBackAction({ ...base, projectWorkbenchId: "p-1" }),
+      ).toBe("exit_project_workbench");
+      expect(resolveMobileBackAction({ ...base, meGovernanceListOpen: true })).toBe("exit_me_governance");
+      expect(resolveMobileBackAction({ ...base, activeMobileTab: "inbox" })).toBe("return_comm_root");
       expect(resolveMobileBackAction(base)).toBe("none");
     });
   });

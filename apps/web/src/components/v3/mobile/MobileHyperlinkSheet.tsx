@@ -179,6 +179,33 @@ export function MobileHyperlinkSheet({
   const edgeTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
   const closedByOpenMainRef = useRef(false);
+  const savedUnderlyingScrollRef = useRef<Array<{ el: HTMLElement; top: number }>>([]);
+  const wasSheetOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (isOpen && !wasSheetOpenRef.current) {
+      const nodes = document.querySelectorAll<HTMLElement>(
+        '[data-mobile-scroll-root="true"], main.gs-main-canvas, .gs-scroll-pane',
+      );
+      savedUnderlyingScrollRef.current = Array.from(nodes)
+        .filter((el) => !el.closest('[data-testid="mobile-hyperlink-sheet"]'))
+        .map((el) => ({ el, top: el.scrollTop }));
+    } else if (!isOpen && wasSheetOpenRef.current) {
+      const snapshot = savedUnderlyingScrollRef.current;
+      savedUnderlyingScrollRef.current = [];
+      if (snapshot.length > 0 && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          for (const entry of snapshot) {
+            if (entry.el.isConnected) {
+              entry.el.scrollTop = entry.top;
+            }
+          }
+        });
+      }
+    }
+    wasSheetOpenRef.current = isOpen;
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -514,7 +541,7 @@ export function MobileHyperlinkSheet({
               {headerTitle}
             </span>
 
-            {stack.depth > 0 ? (
+            {stack.depth >= 2 ? (
               <div className="relative shrink-0">
                 <button
                   type="button"

@@ -174,11 +174,54 @@ export const RAIL_DOMAIN_MAP: Readonly<Record<RailDomainId, RailDomainSpec>> =
     ),
   );
 
+export type MobilePrimaryTabId = "comm" | "inbox" | "projects" | "me";
+
+export interface MobilePrimaryTabSpec {
+  id: MobilePrimaryTabId;
+  label: string;
+  icon: StudioIconName;
+  testId: string;
+  badgeTestId?: string;
+  isDefault?: boolean;
+}
+
+export const DEFAULT_MOBILE_PRIMARY_TAB: MobilePrimaryTabId = "comm";
+
+export const MOBILE_PRIMARY_TABS: ReadonlyArray<MobilePrimaryTabSpec> = Object.freeze([
+  {
+    id: "comm",
+    label: "沟通",
+    icon: "message",
+    testId: "mobile-tab-comm",
+    isDefault: true,
+  },
+  {
+    id: "inbox",
+    label: "收件箱",
+    icon: "inbox",
+    testId: "mobile-tab-inbox",
+    badgeTestId: "mobile-tab-inbox-badge",
+  },
+  {
+    id: "projects",
+    label: "项目",
+    icon: "folder-kanban",
+    testId: "mobile-tab-projects",
+  },
+  {
+    id: "me",
+    label: "我",
+    icon: "user",
+    testId: "mobile-tab-me",
+  },
+]);
+
 export interface RailDomainRegistry {
   list: () => ReadonlyArray<RailDomainSpec>;
   get: (id: RailDomainId) => RailDomainSpec;
   getMobilePrimaryDomains: () => ReadonlyArray<RailDomainSpec>;
   getMobileMoreProjectDomains: () => ReadonlyArray<RailDomainSpec>;
+  getMobilePrimaryTabs: () => ReadonlyArray<MobilePrimaryTabSpec>;
 }
 
 export function createRailDomainRegistry(
@@ -195,6 +238,7 @@ export function createRailDomainRegistry(
     get: (id: RailDomainId) => map.get(id) ?? RAIL_DOMAIN_MAP[id],
     getMobilePrimaryDomains: () => primary,
     getMobileMoreProjectDomains: () => moreProject,
+    getMobilePrimaryTabs: () => MOBILE_PRIMARY_TABS,
   };
 }
 
@@ -509,7 +553,7 @@ export function resolveMobileViewLabelFromRoute(params: {
   mobileMeOpen?: boolean;
 }): string | null {
   if (params.mobileMeOpen || params.activeTab === "settings") {
-    return "设置";
+    return "我";
   }
   if (params.activeTab === "triage" || params.activeTab === "inbox") {
     return "收件箱";
@@ -518,13 +562,13 @@ export function resolveMobileViewLabelFromRoute(params: {
     params.activeTab === "global_board" ||
     params.activeTab === "global_home"
   ) {
-    return "全部项目";
+    return "项目";
   }
   if (params.activeTab === "chat") {
     switch (params.projectViewMode) {
       case "comm":
       case "chat":
-        return "会话";
+        return "沟通";
       case "reports":
         return "工作";
       case "knowledge":
@@ -540,7 +584,7 @@ export function resolveMobileViewLabelFromRoute(params: {
     }
   }
   const tabLabels: Partial<Record<StudioTab, string>> = {
-    global_chat: "全局调度",
+    global_chat: "沟通",
     workflows: "工作流",
     studio: "创意",
     nodes: "节点",
@@ -549,7 +593,7 @@ export function resolveMobileViewLabelFromRoute(params: {
     users: "成员",
     dashboard: "大厅",
     board: "看板",
-    chats: "会话",
+    chats: "沟通",
   };
   return tabLabels[params.activeTab] ?? null;
 }

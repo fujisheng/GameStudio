@@ -1,9 +1,10 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import type {
   AvatarToneId,
   SubscriptionUsageSummary,
   V3AvatarPresetId,
 } from "@gamestudio/protocol";
+import { useMobileTabScrollRestore } from "../../../lib/mobile-navigation";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTION_BY_ID,
@@ -11,10 +12,12 @@ import {
 import type { SettingsSection } from "../../../lib/store";
 import { useOptionalStudio } from "../../../lib/store";
 import { getIndicatorSummaryText } from "../../../lib/subscription-usage-ui";
+import { useCurrentUserIdentity } from "../../../lib/user-identity";
 import { useCurrentUserAvatarActions } from "../../../lib/v3/use-current-user-avatar-actions";
 import { StudioIcon } from "../../icons";
 import { UserAvatar } from "../../UserAvatar";
-import { StatusDot } from "../../ui/StatusDot";
+import { ConfirmDialog } from "../../ui/ConfirmDialog";
+import { MobileHostConnectionCard } from "./MobileHostConnectionCard";
 
 const LazyAvatarPickerModal = lazy(() =>
   import("../avatar/AvatarPickerModal").then((m) => ({
@@ -23,9 +26,9 @@ const LazyAvatarPickerModal = lazy(() =>
 );
 
 export interface MobileSettingsHomeProps {
-  displayName: string;
-  username: string;
-  roleLabel: string;
+  displayName?: string;
+  username?: string;
+  roleLabel?: string;
   avatarId?: string | null;
   avatarUrl?: string | null;
   mustChangePassword?: boolean;
@@ -41,6 +44,8 @@ export interface MobileSettingsHomeProps {
   onOpenSettings: (section: SettingsSection) => void;
   onOpenMemberTemplates?: () => void;
   onOpenStudioPages?: () => void;
+  onOpenGovernance?: () => void;
+  onOpenCreatorStudio?: () => void;
   onOpenNotifications?: () => void;
   onOpenSearch?: () => void;
   onOpenAccountModal: () => void;
@@ -49,35 +54,50 @@ export interface MobileSettingsHomeProps {
 }
 
 /**
- * UI v3 移动端「我的 / 设置首页」（R7：3 组 12 分类），同时兼容 P4 `mobile-me-*` testid。
+ * GameStudio Mobile v9.0 Tab 4 — `我`:
+ * 1. Top circular personal identity card (non-clickable avatar + explicit `头像与资料` button)
+ * 2. Top-level Host Connection Health card (`扫码配对` / `局域网发现` / `切换中转`)
+ * 3. Quick Access (`订阅额度与用量` / `创意工作室` / `工作室治理`)
+ * 4. R7 unified 3-group × 12-section settings list (direct single-column push)
+ * 5. System actions (`刷新全部数据` + `退出登录` with `ConfirmDialog`)
  */
 export function MobileSettingsHome({
-  displayName,
-  username,
-  roleLabel,
-  avatarId,
-  avatarUrl,
+  displayName: displayNameProp,
+  username: usernameProp,
+  roleLabel: roleLabelProp,
+  avatarId: avatarIdProp,
+  avatarUrl: avatarUrlProp,
   mustChangePassword = false,
   connectionLabel,
   serverVersion = null,
   usage,
   usageLoading = false,
   usageError = null,
-  showMemberTemplates: _showMemberTemplates = true,
-  unreadNotificationsCount = 0,
   initialAvatarPickerOpen = false,
   onOpenQuota,
   onOpenSettings,
-  onOpenMemberTemplates: _onOpenMemberTemplates,
   onOpenStudioPages,
-  onOpenNotifications,
+  onOpenGovernance,
+  onOpenCreatorStudio,
   onOpenSearch,
   onOpenAccountModal,
   onRefreshAll,
   onLogout,
 }: MobileSettingsHomeProps) {
   const studio = useOptionalStudio();
+  const identity = useCurrentUserIdentity();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(initialAvatarPickerOpen);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+
+  useMobileTabScrollRestore("me", scrollRef);
+
+  const displayName = displayNameProp ?? identity.displayName;
+  const username = usernameProp ?? identity.username;
+  const roleLabel = roleLabelProp ?? identity.roleTitle;
+  const avatarId = avatarIdProp !== undefined ? avatarIdProp : identity.avatarId;
+  const avatarUrl = avatarUrlProp !== undefined ? avatarUrlProp : identity.avatarUrl;
+
   const {
     savingAvatar: avatarBusy,
     error: avatarError,
@@ -119,59 +139,44 @@ export function MobileSettingsHome({
     }
   };
 
+  const handleGovernanceClick = onOpenGovernance ?? onOpenStudioPages;
+
   return (
     <div
+      ref={scrollRef}
       data-testid="mobile-me-page"
       data-mobile-settings-home="true"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3"
+      data-mobile-scroll-root="true"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]"
     >
-      <div data-testid="mobile-settings-home" className="flex flex-col gap-3 min-w-0">
-        {/* Profile Card */}
-        <div className="flex min-w-0 items-center gap-3 rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
+      <div data-testid="mobile-settings-home" className="flex min-w-0 flex-col gap-3">
+        {/* 1. Top Personal Identity Card (non-clickable circular avatar + explicit button) */}
+        <div className="flex min-w-0 items-center gap-3 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] px-3.5 py-3">
           <div
             data-testid="mobile-me-header-avatar"
-            className="relative shrink-0 rounded-full"
+            data-avatar-shape="circle"
+            className="relative h-[48px] w-[48px] shrink-0 overflow-hidden rounded-full"
           >
             <UserAvatar
               avatarId={avatarId}
               avatarUrl={avatarUrl}
               displayName={displayName}
               size="lg"
+              className="!h-[48px] !w-[48px]"
             />
           </div>
 
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="truncate text-[15px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-[15px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
                 {displayName}
               </span>
               <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                 {roleLabel}
               </span>
             </div>
-            <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            <div className="mt-0.5 truncate font-mono text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))]">
               @{username}
-            </div>
-            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] min-w-0">
-              <StatusDot
-                tone={
-                  connectionLabel.includes("断开")
-                    ? "danger"
-                    : connectionLabel.includes("重连")
-                      ? "warning"
-                      : "success"
-                }
-                size={6}
-              />
-              <span className="truncate">{connectionLabel}</span>
-              {serverVersion ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono shrink-0">
-                    v{serverVersion.replace(/^v/, "")}
-                  </span>
-                </>
-              ) : null}
             </div>
           </div>
 
@@ -179,20 +184,28 @@ export function MobileSettingsHome({
             type="button"
             data-testid="mobile-me-avatar-btn"
             data-avatar-settings-entry="explicit"
-            aria-label="头像设置"
+            aria-label="头像与资料"
             onClick={() => {
               clearFeedback();
               setAvatarPickerOpen(true);
             }}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
           >
             <StudioIcon name="edit" size="xs" tone="muted" />
-            <span>头像设置</span>
+            <span>头像与资料</span>
           </button>
         </div>
 
-        {/* Grouped Quick Status, Search, Quota, Notifications & Studio Pages */}
-        <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        {/* 2. Top-Level Host Connection Health Card (no logout required) */}
+        <MobileHostConnectionCard
+          connectionLabel={connectionLabel}
+          serverVersion={serverVersion}
+          onOpenNetworkSettings={() => onOpenSettings("network")}
+          onRefreshAll={onRefreshAll}
+        />
+
+        {/* 3. Quick Access Group (Quota · Creator Studio · Studio Governance) */}
+        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
           {mustChangePassword ? (
             <button
               type="button"
@@ -220,7 +233,7 @@ export function MobileSettingsHome({
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   <StudioIcon name="search" size="sm" />
                 </span>
-                <span className="truncate">搜索项目、工作项、文档与设置…</span>
+                <span className="truncate">搜索项目、任务、文档与设置…</span>
               </span>
               <StudioIcon name="chevron-right" size="sm" tone="muted" />
             </button>
@@ -255,49 +268,47 @@ export function MobileSettingsHome({
             <StudioIcon name="chevron-right" size="sm" tone="muted" />
           </button>
 
-          {onOpenNotifications ? (
+          {onOpenCreatorStudio ? (
             <button
               type="button"
-              data-testid="mobile-me-notifications"
-              onClick={onOpenNotifications}
-              className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-            >
-              <span className="flex min-w-0 items-center gap-2.5 text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <StudioIcon name="bell" size="sm" />
-                </span>
-                <span className="truncate">通知中心</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-2">
-                {unreadNotificationsCount > 0 ? (
-                  <span
-                    data-testid="mobile-me-notifications-dot"
-                    aria-label="有未读通知"
-                    className="gs-mob-more-dot"
-                  />
-                ) : null}
-                <StudioIcon name="chevron-right" size="sm" tone="muted" />
-              </span>
-            </button>
-          ) : null}
-
-          {onOpenStudioPages ? (
-            <button
-              type="button"
-              data-testid="mobile-me-studio-pages"
-              onClick={onOpenStudioPages}
+              data-testid="mobile-me-creator-studio"
+              onClick={onOpenCreatorStudio}
               className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
             >
               <div className="flex min-w-0 items-center gap-2.5">
                 <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                  <StudioIcon name="grid-overview" size="sm" />
+                  <StudioIcon name="wand" size="sm" />
                 </span>
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                    全部项目与工作室
+                    创意工作室
                   </div>
                   <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    全部项目 · 全局调度 · 通用能力库 · 角色模板 · 节点
+                    从灵感到玩法蓝图与试玩制作流程
+                  </div>
+                </div>
+              </div>
+              <StudioIcon name="chevron-right" size="sm" tone="muted" />
+            </button>
+          ) : null}
+
+          {handleGovernanceClick ? (
+            <button
+              type="button"
+              data-testid="mobile-me-governance"
+              onClick={handleGovernanceClick}
+              className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                  <StudioIcon name="shield" size="sm" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                    工作室治理
+                  </div>
+                  <div className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    角色模板 · 通用能力库 · 工作流 · 节点 · 权限
                   </div>
                 </div>
               </div>
@@ -306,18 +317,18 @@ export function MobileSettingsHome({
           ) : null}
         </div>
 
-        {/* 3 Groups × 12 Settings Categories */}
+        {/* 4. R7 Unified 3 Groups × 12 Settings Categories */}
         {SETTINGS_GROUPS.map((group) => (
           <section
             key={group.id}
             data-testid={`mobile-settings-group-${group.id}`}
             aria-label={group.label}
-            className="space-y-1.5 min-w-0"
+            className="min-w-0 space-y-1.5"
           >
             <div className="px-1 text-[11px] font-semibold tracking-wide text-[var(--muted-foreground,var(--gs-text-muted))]">
               {group.label}
             </div>
-            <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+            <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
               {group.sectionIds.map((sectionId) => {
                 const item = SETTINGS_SECTION_BY_ID[sectionId];
                 return (
@@ -350,8 +361,8 @@ export function MobileSettingsHome({
           </section>
         ))}
 
-        {/* System Actions & Sign Out */}
-        <div className="overflow-hidden rounded-[10px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
+        {/* 5. Bottom System Actions */}
+        <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
           <button
             type="button"
             data-testid="mobile-me-refresh-all"
@@ -368,7 +379,7 @@ export function MobileSettingsHome({
           <button
             type="button"
             data-testid="mobile-me-logout-btn"
-            onClick={onLogout}
+            onClick={() => setLogoutConfirmOpen(true)}
             className="flex min-h-[48px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-[13px] font-medium text-[var(--destructive,var(--gs-danger))] transition-colors hover:bg-[var(--destructive-soft,var(--gs-danger-soft))]"
           >
             <span className="flex items-center gap-2.5">
@@ -403,6 +414,21 @@ export function MobileSettingsHome({
           />
         </Suspense>
       ) : null}
+
+      <ConfirmDialog
+        open={logoutConfirmOpen}
+        testId="mobile-me-logout-confirm"
+        tone="danger"
+        title="退出登录"
+        description="确定要退出当前账号吗？"
+        confirmLabel="退出登录"
+        cancelLabel="取消"
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          onLogout();
+        }}
+        onCancel={() => setLogoutConfirmOpen(false)}
+      />
     </div>
   );
 }

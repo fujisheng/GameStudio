@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { WorkspaceMode } from "../../../lib/v3/workspace-state";
 import { isMobileListOnlyDomainView } from "../../../lib/domains/domain-registry";
 import { triggerHapticFeedback } from "../../../lib/runtime";
@@ -10,6 +10,7 @@ import {
 import { useOptionalWorkspaceV3 } from "../../../lib/v3/workspace-context";
 import type { WsConnectionStatus } from "../../../lib/ws";
 import { StudioIcon } from "../../icons";
+import { Menu, type MenuItem } from "../../ui/Menu";
 import {
   getMobileProjectBadgeTone,
   getMobileProjectInitial,
@@ -21,6 +22,9 @@ export interface MobileProjectHeaderProps {
   projectName: string;
   subtitle?: string;
   viewLabel?: string | null;
+  headerMode?: "scope" | "title";
+  headerTitle?: string | null;
+  plusMenuItems?: ReadonlyArray<MenuItem>;
   mode: WorkspaceMode;
   onModeChange: (next: WorkspaceMode) => void;
   onOpenDrawer: () => void;
@@ -43,14 +47,17 @@ export interface MobileProjectHeaderProps {
 }
 
 /**
- * Multica UI v2 移动端 44px 单行顶栏：
- * 左侧可点击 `[◈ <项目名> ▾]` 胶囊（其他项目有待拍板事项时亮克制琥珀小点）弹出 Bottom-Sheet 项目切换器；
- * 右侧仅保留必要快捷动作（连接降级点 / 新建任务 / 搜索 / 运行态详情），不再渲染旧 P-B 分段器。
+ * Mobile v9.0 48px single-line root header:
+ * - `headerMode="scope"` (`沟通` / `收件箱`): circular-badge scope pill `[全部项目 / 项目名 ▾]`
+ * - `headerMode="title"` (`项目` / `我`): clean root title + optional search / `+` action menu
  */
 export function MobileProjectHeader({
   projectId = null,
   projectName,
   viewLabel = null,
+  headerMode = "scope",
+  headerTitle = null,
+  plusMenuItems,
   onOpenDrawer,
   onCreateWorkItem,
   createActionLabel = "新建任务",
@@ -70,6 +77,8 @@ export function MobileProjectHeader({
   const data = useOptionalStudioDataCaches();
   const dock = useOptionalStudioRightDock();
   const v3 = useOptionalWorkspaceV3();
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const plusTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const resolvedProject = useMemo(() => {
     if (!data || !nav) return null;
@@ -166,65 +175,76 @@ export function MobileProjectHeader({
             </button>
           ) : null}
 
-          <button
-            type="button"
-            data-testid="mobile-project-pill"
-            aria-label={`切换项目，当前为 ${displayProjectName}`}
-            aria-haspopup="dialog"
-            aria-expanded={mobileDrawerOpen}
-            onClick={() => {
-              void triggerHapticFeedback("light");
-              onOpenDrawer();
-            }}
-            className="gs-mob-proj-pill"
-          >
-            <span
-              data-testid="mobile-project-pill-badge"
-              data-avatar-shape="circle"
-              aria-hidden="true"
-              className={`gs-mob-proj-badge rounded-full ${
-                effectiveProjectId
-                  ? getMobileProjectBadgeTone(effectiveProjectId)
-                  : "gs-mob-badge-brand"
-              }`}
+          {headerMode === "title" ? (
+            <h1
+              data-testid="mobile-header-title"
+              className="truncate text-[16px] font-semibold leading-6 text-[var(--foreground,var(--gs-text-strong))]"
             >
-              {isAllScope ? (
-                <StudioIcon name="layers" size={14} weight="bold" />
-              ) : effectiveProjectId ? (
-                badgeInitial
-              ) : (
-                <StudioIcon name="brand-mark" size={14} weight="bold" />
-              )}
-            </span>
-            <span
-              data-testid="mobile-header-context"
-              title={displayProjectName}
-              className="min-w-0 truncate"
-            >
-              {displayProjectName}
-            </span>
-            {resolvedOtherProjectPending ? (
-              <span
-                data-testid="mobile-project-other-pending-dot"
-                aria-label="其他项目有待处理事项"
-                className="gs-mob-other-dot"
-              />
-            ) : null}
-            <StudioIcon
-              name="chevron-down"
-              size="xs"
-              className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-            />
-          </button>
+              {headerTitle || displayProjectName}
+            </h1>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-testid="mobile-project-pill"
+                aria-label={`切换项目，当前为 ${displayProjectName}`}
+                aria-haspopup="dialog"
+                aria-expanded={mobileDrawerOpen}
+                onClick={() => {
+                  void triggerHapticFeedback("light");
+                  onOpenDrawer();
+                }}
+                className="gs-mob-proj-pill"
+              >
+                <span
+                  data-testid="mobile-project-pill-badge"
+                  data-avatar-shape="circle"
+                  aria-hidden="true"
+                  className={`gs-mob-proj-badge rounded-full ${
+                    effectiveProjectId
+                      ? getMobileProjectBadgeTone(effectiveProjectId)
+                      : "gs-mob-badge-brand"
+                  }`}
+                >
+                  {isAllScope ? (
+                    <StudioIcon name="layers" size={14} weight="bold" />
+                  ) : effectiveProjectId ? (
+                    badgeInitial
+                  ) : (
+                    <StudioIcon name="brand-mark" size={14} weight="bold" />
+                  )}
+                </span>
+                <span
+                  data-testid="mobile-header-context"
+                  title={displayProjectName}
+                  className="min-w-0 truncate"
+                >
+                  {displayProjectName}
+                </span>
+                {resolvedOtherProjectPending ? (
+                  <span
+                    data-testid="mobile-project-other-pending-dot"
+                    aria-label="其他项目有待处理事项"
+                    className="gs-mob-other-dot"
+                  />
+                ) : null}
+                <StudioIcon
+                  name="chevron-down"
+                  size="xs"
+                  className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                />
+              </button>
 
-          {effectiveViewLabel ? (
-            <span
-              data-testid="mobile-header-view-label"
-              className="gs-mob-view-label truncate"
-            >
-              / {effectiveViewLabel}
-            </span>
-          ) : null}
+              {effectiveViewLabel ? (
+                <span
+                  data-testid="mobile-header-view-label"
+                  className="gs-mob-view-label truncate"
+                >
+                  / {effectiveViewLabel}
+                </span>
+              ) : null}
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -257,7 +277,36 @@ export function MobileProjectHeader({
             </button>
           ) : null}
 
-          {onCreateWorkItem ? (
+          {plusMenuItems && plusMenuItems.length > 0 ? (
+            <>
+              <button
+                ref={plusTriggerRef}
+                type="button"
+                data-testid="mobile-header-create-work-item"
+                aria-label={createActionLabel}
+                aria-haspopup="menu"
+                aria-expanded={plusMenuOpen}
+                title={createActionLabel}
+                onClick={() => {
+                  void triggerHapticFeedback("light");
+                  setPlusMenuOpen((prev) => !prev);
+                }}
+                className="gs-mob-icon-btn"
+              >
+                <StudioIcon name="plus" size="sm" strokeWidth={1.6} />
+              </button>
+              <Menu
+                open={plusMenuOpen}
+                items={plusMenuItems}
+                anchorRef={plusTriggerRef}
+                ignoreOutsideRefs={[plusTriggerRef]}
+                align="end"
+                ariaLabel={createActionLabel}
+                testId="mobile-header-plus-menu"
+                onClose={() => setPlusMenuOpen(false)}
+              />
+            </>
+          ) : onCreateWorkItem ? (
             <button
               type="button"
               data-testid="mobile-header-create-work-item"

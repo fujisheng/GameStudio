@@ -713,7 +713,7 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
       wsStatus: "connected",
     });
     expect(globalHomeCtx.primary).toBe("GameStudio");
-    expect(globalHomeCtx.secondary).toBe("全局中心");
+    expect(globalHomeCtx.secondary).toBe("项目");
     expect(globalHomeCtx.showInspectorTrigger).toBe(false);
 
     const globalBoardCtx = getMobileHeaderContext({
@@ -725,7 +725,7 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
       wsStatus: "connected",
     });
     expect(globalBoardCtx.primary).toBe("GameStudio");
-    expect(globalBoardCtx.secondary).toBe("全局任务总览");
+    expect(globalBoardCtx.secondary).toBe("项目");
     expect(globalBoardCtx.showInspectorTrigger).toBe(true);
   });
 });

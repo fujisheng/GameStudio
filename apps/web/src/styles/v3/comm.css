@@ -336,8 +336,10 @@ html[data-theme="dark"] .gs-v2-digest-key {
 
 @media (max-width: 1023px) {
   .gs-unified-chat-header {
-    height: 44px;
-    padding: 0 12px;
+    box-sizing: border-box;
+    height: calc(48px + env(safe-area-inset-top, 0px));
+    min-height: calc(48px + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) 12px 0;
     gap: 8px;
   }
 }
