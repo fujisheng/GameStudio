@@ -472,7 +472,7 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
     const supNode = model.botNodes.find((n) => n.isSupervisor)!;
     expect(supNode.hasRunningActivity).toBe(true);
     expect(supNode.unreadCount).toBe(2);
-    expect(supNode.latestSummary).toContain("正在统筹战斗冲刺任务");
+    expect(supNode.latestSummary).toBe("正在输入…");
     expect(supNode.workers.some((w) => w.id === "tkt-own-99")).toBe(false);
     expect(model.myAgentsNode?.workers.map((w) => w.id)).toEqual(["tkt-own-99"]);
     expect(model.myAgentsNode?.displayName).toBe("叶凡");
