@@ -131,9 +131,11 @@ export async function runDesktopServerSmoke(options = {}) {
   }
 
   const dataDir = path.join(workDir, "studio-data");
+  const localAuthMirrorDir = path.join(workDir, "local-auth-mirror");
   const runtimeTmpDir = path.join(workDir, "runtime-tmp");
   const isolatedCwd = path.join(workDir, "isolated-cwd");
   fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(localAuthMirrorDir, { recursive: true });
   fs.mkdirSync(runtimeTmpDir, { recursive: true });
   fs.mkdirSync(isolatedCwd, { recursive: true });
 
@@ -150,6 +152,7 @@ export async function runDesktopServerSmoke(options = {}) {
       TEMP: runtimeTmpDir,
       TMP: runtimeTmpDir,
       STUDIO_DATA_DIR: dataDir,
+      STUDIO_LOCAL_AUTH_DIR: localAuthMirrorDir,
       STUDIO_HOST: "127.0.0.1",
       STUDIO_PORT: String(port),
       STUDIO_WEB_DIST_DIR: webDistDir,
@@ -242,6 +245,71 @@ export async function runDesktopServerSmoke(options = {}) {
       throw new Error(`受保护项目列表接口校验失败: status=${projectsRes.status}`);
     }
 
+    const secretFileName = `local-desktop-auth-${port}.json`;
+    const primarySecretPath = path.join(dataDir, "run", secretFileName);
+    const mirrorSecretPath = path.join(localAuthMirrorDir, secretFileName);
+    if (!fs.existsSync(primarySecretPath) || !fs.existsSync(mirrorSecretPath)) {
+      throw new Error("未生成本机桌面免登录主/镜像握手密钥文件");
+    }
+    const primarySecretPayload = JSON.parse(fs.readFileSync(primarySecretPath, "utf8"));
+    const mirrorSecretPayload = JSON.parse(fs.readFileSync(mirrorSecretPath, "utf8"));
+    if (
+      primarySecretPayload?.pid !== child.pid ||
+      primarySecretPayload?.port !== port ||
+      typeof primarySecretPayload?.secret !== "string" ||
+      primarySecretPayload.secret.length < 32 ||
+      mirrorSecretPayload?.secret !== primarySecretPayload.secret
+    ) {
+      throw new Error("本机桌面免登录握手密钥文件内容不一致");
+    }
+
+    const bootstrapOkRes = await fetch(
+      `http://127.0.0.1:${port}/api/auth/local-desktop-bootstrap`,
+      {
+        method: "POST",
+        headers: {
+          "X-GameStudio-Local-Bootstrap-Secret": primarySecretPayload.secret,
+        },
+      },
+    );
+    if (bootstrapOkRes.status !== 200) {
+      throw new Error(`本机桌面免登录正向校验失败: status=${bootstrapOkRes.status}`);
+    }
+    const bootstrapBody = await bootstrapOkRes.json();
+    const bootstrapToken =
+      typeof bootstrapBody?.sessionToken === "string" ? bootstrapBody.sessionToken : "";
+    if (
+      bootstrapBody?.authMode !== "local_desktop_auto" ||
+      bootstrapBody?.sessionKind !== "local_desktop_auto" ||
+      bootstrapToken.length <= 10
+    ) {
+      throw new Error("本机桌面免登录返回契约字段不完整");
+    }
+
+    const meRes = await fetch(`http://127.0.0.1:${port}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${bootstrapToken}` },
+    });
+    const meBody = meRes.ok ? await meRes.json() : null;
+    if (!meRes.ok || meBody?.sessionKind !== "local_desktop_auto") {
+      throw new Error(`本机桌面免登录会话 /api/auth/me sessionKind 校验失败: status=${meRes.status}`);
+    }
+
+    const bootstrapOriginBlockedRes = await fetch(
+      `http://127.0.0.1:${port}/api/auth/local-desktop-bootstrap`,
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://evil.example",
+          "X-GameStudio-Local-Bootstrap-Secret": primarySecretPayload.secret,
+        },
+      },
+    );
+    if (bootstrapOriginBlockedRes.status !== 403) {
+      throw new Error(
+        `本机桌面免登录带 Origin 负向拦截失败: status=${bootstrapOriginBlockedRes.status}`,
+      );
+    }
+
     return {
       ok: true,
       platform: process.platform,
@@ -254,6 +322,7 @@ export async function runDesktopServerSmoke(options = {}) {
       webHtmlOk,
       loginOk,
       projectsOk,
+      localDesktopBootstrapOk: true,
     };
   } finally {
     await stopChildProcess(child);

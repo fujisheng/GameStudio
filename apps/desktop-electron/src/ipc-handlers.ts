@@ -23,6 +23,8 @@ import {
   type ElectronVaultOriginHint,
   type ElectronVaultStatusResult,
   type ElectronVaultUpsertArgs,
+  type LocalDesktopBootstrapArgs,
+  type LocalDesktopBootstrapResult,
   type NativeSurfaceAttachResult,
   type NativeSurfaceCapabilities,
   type NativeSurfaceRect,
@@ -36,6 +38,9 @@ export interface DesktopCommandHandlers {
   restartLocalServer: () => Promise<DesktopRuntimeInfo>;
   stopStaleServerAndRetry?: (args?: { pid?: number | null }) => Promise<DesktopRuntimeInfo>;
   relaunchClientOnly: () => Promise<void>;
+  bootstrapLocalDesktopSession?: (
+    args: LocalDesktopBootstrapArgs,
+  ) => Promise<LocalDesktopBootstrapResult>;
   getDesktopDiagnostics?: () => Promise<DesktopDiagnosticsInfo>;
   openLogDirectory?: () => Promise<{ ok: boolean; path: string; error?: string | null }>;
   pickDirectory?: (args: PickDirectoryArgs) => Promise<PickDirectoryResult>;
@@ -113,6 +118,39 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+export function isTrustedMainUiIpcSender(
+  sender: { isDestroyed?: () => boolean; getURL?: () => string } | null | undefined,
+  mainUiWebContents:
+    | { isDestroyed?: () => boolean; getURL?: () => string }
+    | null
+    | undefined,
+  allowedDevUrl?: string | null,
+): boolean {
+  if (!sender || !mainUiWebContents || sender !== mainUiWebContents) {
+    return false;
+  }
+  if (mainUiWebContents.isDestroyed?.()) {
+    return false;
+  }
+  if (typeof mainUiWebContents.getURL === "function") {
+    const currentUrl = mainUiWebContents.getURL();
+    if (currentUrl.startsWith("gamestudio://localhost")) {
+      return true;
+    }
+    if (allowedDevUrl) {
+      try {
+        const expectedOrigin = new URL(allowedDevUrl).origin;
+        const actualOrigin = new URL(currentUrl).origin;
+        return actualOrigin === expectedOrigin;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
 export function createDesktopCommandDispatcher(
   handlers: DesktopCommandHandlers,
 ): (command: string, args?: unknown) => Promise<unknown> {
@@ -146,6 +184,23 @@ export function createDesktopCommandDispatcher(
       case "relaunch_client_only":
         await handlers.relaunchClientOnly();
         return undefined;
+
+      case "bootstrap_local_desktop_session": {
+        if (!handlers.bootstrapLocalDesktopSession) {
+          return {
+            ok: false,
+            code: "BOOTSTRAP_FAILED",
+            message: "Local desktop bootstrap handler unavailable",
+          } satisfies LocalDesktopBootstrapResult;
+        }
+        const serverUrl =
+          typeof args.serverUrl === "string" && args.serverUrl.trim()
+            ? args.serverUrl.trim()
+            : undefined;
+        return handlers.bootstrapLocalDesktopSession(
+          serverUrl ? { serverUrl } : {},
+        );
+      }
 
       case "get_desktop_diagnostics":
         if (!handlers.getDesktopDiagnostics) {

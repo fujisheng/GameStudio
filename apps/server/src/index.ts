@@ -194,6 +194,7 @@ async function startMain(): Promise<void> {
         `[gamestudio-server] 优雅关闭超时 (${shutdownHardTimeoutMs}ms)，强制退出以释放端口`,
       );
       removePidFile();
+      server.localDesktopAuth.cleanup();
       dataDirLock.release();
       process.exit(1);
     }, shutdownHardTimeoutMs);
@@ -202,12 +203,14 @@ async function startMain(): Promise<void> {
       await server.close();
       clearTimeout(hardTimer);
       removePidFile();
+      server.localDesktopAuth.cleanup();
       dataDirLock.release();
       process.exit(0);
     } catch (err) {
       clearTimeout(hardTimer);
       console.error("[gamestudio-server] 关闭过程发生异常:", err);
       removePidFile();
+      server.localDesktopAuth.cleanup();
       dataDirLock.release();
       process.exit(1);
     }
@@ -218,6 +221,7 @@ async function startMain(): Promise<void> {
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("exit", () => {
     removePidFile();
+    server.localDesktopAuth.cleanup();
     dataDirLock.release();
   });
 

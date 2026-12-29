@@ -6,6 +6,7 @@ import {
   USER_AVATAR_MAX_BYTES,
   UserAvatarPresetIdSchema,
 } from "@gamestudio/protocol";
+import { isLoopbackRemoteAddress } from "../../auth/local-desktop-auth.js";
 import { collectLanUrls } from "../../services/lan-discovery-service.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import {
@@ -32,7 +33,7 @@ const UpdateMeBodySchema = z.object({
 });
 
 const ChangePasswordBodySchema = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().optional().default(""),
   newPassword: z.string().min(6),
 });
 
@@ -89,6 +90,60 @@ export async function registerAuthRoutes(
     });
   });
 
+  app.post("/api/auth/local-desktop-bootstrap", async (req, reply) => {
+    const localAuth = ctx.localDesktopAuth;
+    if (!localAuth || !localAuth.isEnabled()) {
+      return reply.status(403).send({
+        error: "Local desktop auto-auth is disabled",
+        code: "LOCAL_AUTO_AUTH_DISABLED",
+      });
+    }
+    if (!isLoopbackRemoteAddress(req.socket.remoteAddress)) {
+      return reply.status(403).send({
+        error: "Local desktop auto-auth is only allowed from loopback",
+        code: "LOCAL_AUTO_AUTH_FORBIDDEN",
+      });
+    }
+    if (
+      req.headers.origin !== undefined ||
+      req.headers["sec-fetch-site"] !== undefined ||
+      req.headers["x-gamestudio-via-relay"] !== undefined ||
+      req.headers["x-relay-token"] !== undefined
+    ) {
+      return reply.status(403).send({
+        error: "Browser or relayed local desktop auto-auth requests are forbidden",
+        code: "LOCAL_AUTO_AUTH_FORBIDDEN",
+      });
+    }
+    const rl = localAuth.consumeRateLimit();
+    if (!rl.allowed) {
+      reply.header("Retry-After", String(rl.retryAfterSec));
+      return reply.status(429).send({
+        error: "Too many local desktop auto-auth requests",
+        code: "LOCAL_AUTO_AUTH_RATE_LIMITED",
+      });
+    }
+    const secretHeader = req.headers["x-gamestudio-local-bootstrap-secret"];
+    if (typeof secretHeader !== "string" || !localAuth.verifySecret(secretHeader)) {
+      return reply.status(401).send({
+        error: "Invalid local desktop bootstrap secret",
+        code: "LOCAL_AUTO_AUTH_INVALID_SECRET",
+      });
+    }
+    const { sessionToken, user } = ctx.authService.createLocalDesktopSession();
+    return reply.status(200).send({
+      user,
+      memberId: ctx.memberIdentityService.resolveMemberIdForUser(
+        user,
+        ctx.producerMemberId,
+      ),
+      producerMemberId: ctx.producerMemberId,
+      sessionToken,
+      authMode: "local_desktop_auto",
+      sessionKind: "local_desktop_auto",
+    });
+  });
+
   app.post("/api/auth/logout", async (req, reply) => {
     const rawToken = extractUserSessionToken(ctx, req);
     if (rawToken) {
@@ -122,6 +177,7 @@ export async function registerAuthRoutes(
         ctx.producerMemberId,
       ),
       producerMemberId: ctx.producerMemberId,
+      sessionKind: req.authSessionKind ?? "standard",
     };
   });
 
@@ -249,11 +305,17 @@ export async function registerAuthRoutes(
       "INVALID_PASSWORD_INPUT",
     );
     const rawToken = extractUserSessionToken(ctx, req);
+    const sessionKind = req.authSessionKind ?? "standard";
     const updated = ctx.authService.changeOwnPassword(
       req.authUser!.id,
       body.currentPassword,
       body.newPassword,
       rawToken || undefined,
+      {
+        allowDefaultPasswordBypassForLocalDesktop:
+          sessionKind === "local_desktop_auto",
+        currentSessionKind: sessionKind,
+      },
     );
     return {
       ok: true,
