@@ -1537,6 +1537,16 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     expect(res2).toEqual({ removedPidFile: false, removedLockFile: false });
     expect(fs.existsSync(pidFile)).toBe(true);
     expect(fs.existsSync(lockFile)).toBe(true);
+
+    // Confirmed stopped PID -> cleaned even if OS transiently reports PID alive (Windows PID reuse)
+    const res3 = cleanupStaleServerPidAndLockFiles(dir, {
+      expectedPort: 3900,
+      stoppedPids: new Set([55555]),
+      isPidAliveFn: (pid) => pid === 55555,
+    });
+    expect(res3).toEqual({ removedPidFile: true, removedLockFile: true });
+    expect(fs.existsSync(pidFile)).toBe(false);
+    expect(fs.existsSync(lockFile)).toBe(false);
   });
 
   it("rejects generic /healthz without GameStudio fields as port_occupied_by_other", async () => {

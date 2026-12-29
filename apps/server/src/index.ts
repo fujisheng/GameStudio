@@ -221,18 +221,6 @@ async function startMain(): Promise<void> {
     dataDirLock.release();
   });
 
-  let listenUrl: string;
-  try {
-    listenUrl = await server.app.listen({
-      port: config.port,
-      host: config.host,
-    });
-  } catch (err) {
-    await server.close().catch(() => undefined);
-    removePidFile();
-    dataDirLock.release();
-    throw err;
-  }
   try {
     fs.mkdirSync(config.dataDir, { recursive: true });
     fs.writeFileSync(
@@ -247,6 +235,18 @@ async function startMain(): Promise<void> {
       "utf8",
     );
   } catch {}
+  let listenUrl: string;
+  try {
+    listenUrl = await server.app.listen({
+      port: config.port,
+      host: config.host,
+    });
+  } catch (err) {
+    await server.close().catch(() => undefined);
+    removePidFile();
+    dataDirLock.release();
+    throw err;
+  }
   await server.startBackgroundServices();
   await server.startLanDiscovery();
   server.relayService.startIfConfigured();

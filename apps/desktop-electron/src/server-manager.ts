@@ -798,7 +798,7 @@ export function cleanupStaleServerPidAndLockFiles(
       !parsed.parsed ||
       !parsed.pid ||
       !isPidAliveFn(parsed.pid) ||
-      Boolean(stoppedPids?.has(parsed.pid) && !isPidAliveFn(parsed.pid));
+      Boolean(stoppedPids?.has(parsed.pid));
     if (!shouldRemove) {
       return false;
     }
