@@ -1533,7 +1533,7 @@ describe("[trial-polish-r5-shell]", () => {
       });
     });
 
-    it("Req 2: removes 方案讨论室 across visible surfaces, keeps 全局调度, and falls back legacy routes safely", () => {
+    it("Req 2: removes 方案讨论室 across visible surfaces, keeps 全局调度, and falls back legacy routes safely", async () => {
       const studio = makePartialStudio();
 
       const { unmount: u1 } = render(
@@ -1552,8 +1552,9 @@ describe("[trial-polish-r5-shell]", () => {
         </StudioContext.Provider>,
       );
       expect(screen.queryByTestId("mobile-global-comm-tab-discussions")).toBeNull();
+      expect(screen.queryByTestId("mobile-global-comm-tab-global_chat")).toBeNull();
       expect(screen.queryByText("方案讨论室")).toBeNull();
-      expect(screen.getByTestId("mobile-global-comm-tab-global_chat")).toBeInTheDocument();
+      expect(await screen.findByTestId("mobile-comm-global-chat-row")).toBeInTheDocument();
       u2();
 
       const { unmount: u3 } = render(

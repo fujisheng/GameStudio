@@ -438,7 +438,7 @@ function MemberRowItem({
               data-testid={`comm-member-more-${member.memberId}`}
               aria-label={`${member.displayName} 更多操作`}
               {...menuTrigger.moreButtonProps}
-              className="inline-flex h-[32px] w-[28px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name="more-horizontal" size="sm" />
             </button>
@@ -452,7 +452,7 @@ function MemberRowItem({
                   ev.stopPropagation();
                   onToggleExpand(member.memberId, !isExpanded);
                 }}
-                className="inline-flex h-[36px] w-[32px] shrink-0 items-center justify-center rounded-[6px] border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--faint-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
               >
                 <StudioIcon
                   name={isExpanded ? "chevron-down" : "chevron-right"}
@@ -461,7 +461,7 @@ function MemberRowItem({
                 />
               </button>
             ) : (
-              <span aria-hidden="true" className="inline-block h-[36px] w-[32px] shrink-0" />
+              <span aria-hidden="true" className="inline-block h-[44px] w-[44px] shrink-0" />
             )}
           </div>
         </div>
@@ -489,7 +489,7 @@ function MemberRowItem({
                     data-testid={`comm-session-row-${session.id}`}
                     data-active={isSessionActive ? "true" : undefined}
                     onClick={() => onSelectMember(member.memberId, session.id)}
-                    className={`flex h-[36px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
+                    className={`flex h-[44px] min-h-[44px] w-full items-center gap-2 rounded-[8px] border-0 px-2.5 text-left transition-colors ${
                       isSessionActive
                         ? "bg-[var(--surface-selected,var(--gs-surface-hover))] font-semibold text-[var(--foreground,var(--gs-text-strong))]"
                         : "bg-transparent text-[var(--muted-foreground,var(--gs-text-secondary))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -536,7 +536,7 @@ function MemberRowItem({
                 data-testid={`comm-member-sessions-more-${member.memberId}`}
                 data-hidden-count={sessionSlice.hiddenCount}
                 onClick={() => setExtraHistoryCount((prev) => prev + CHILD_SESSION_PAGE_STEP)}
-                className="flex h-[32px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
               >
                 <span>查看更多 ({sessionSlice.hiddenCount})</span>
               </button>
@@ -545,7 +545,7 @@ function MemberRowItem({
               type="button"
               data-testid={`comm-member-new-session-${member.memberId}`}
               onClick={() => onNewSession(member)}
-              className="flex h-[32px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+              className="flex h-[44px] min-h-[44px] w-full items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2.5 text-left text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
             >
               <StudioIcon name="plus" size="xs" />
               <span>新建会话</span>

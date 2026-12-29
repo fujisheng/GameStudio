@@ -65,6 +65,13 @@ export interface UnifiedSupervisorChatBodyProps {
   members: ReadonlyArray<ProjectOrgMember>;
   missions?: ReadonlyArray<SupervisorMission>;
   inlineBriefSlot?: ReactNode;
+  onOpenReport?: (taskId: string) => void;
+  onOpenPreview?: () => void;
+  onOpenAgentSession?: (jobId: string) => void;
+  onOpenExplorePlan?: (planId: string) => void;
+  searchQuery?: string;
+  mobileOutlineOpen?: boolean;
+  onMobileOutlineOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -78,6 +85,13 @@ export function UnifiedSupervisorChatBody({
   members,
   missions,
   inlineBriefSlot,
+  onOpenReport,
+  onOpenPreview,
+  onOpenAgentSession,
+  onOpenExplorePlan,
+  searchQuery = "",
+  mobileOutlineOpen: controlledMobileOutlineOpen,
+  onMobileOutlineOpenChange,
 }: UnifiedSupervisorChatBodyProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
@@ -93,7 +107,9 @@ export function UnifiedSupervisorChatBody({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
-  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+  const [internalMobileOutlineOpen, setInternalMobileOutlineOpen] = useState(false);
+  const mobileOutlineOpen = controlledMobileOutlineOpen ?? internalMobileOutlineOpen;
+  const setMobileOutlineOpen = onMobileOutlineOpenChange ?? setInternalMobileOutlineOpen;
   const [loadedMissions, setLoadedMissions] = useState<SupervisorMission[]>(
     missions ? [...missions] : [],
   );
@@ -217,10 +233,13 @@ export function UnifiedSupervisorChatBody({
   const missionWorkerPct =
     missionTotalTokens > 0 ? Math.max(0, 100 - missionCoordPct) : 0;
 
-  const visibleMessages = useMemo(
-    () => [...messages].sort((a, b) => a.createdAt - b.createdAt),
-    [messages],
-  );
+  const visibleMessages = useMemo(() => {
+    const needle = searchQuery.trim().toLowerCase();
+    const sorted = [...messages].sort((a, b) => a.createdAt - b.createdAt);
+    return needle
+      ? sorted.filter((m) => m.bodyMd.toLowerCase().includes(needle))
+      : sorted;
+  }, [messages, searchQuery]);
 
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
@@ -352,7 +371,7 @@ export function UnifiedSupervisorChatBody({
       {activeMission ? (
         <div
           data-testid="supervisor-mission-strip"
-          className="gs-hairline-b flex min-h-[32px] shrink-0 flex-wrap items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 py-1 text-[11px]"
+          className="gs-hairline-b flex shrink-0 flex-col gap-1 bg-[var(--page-canvas,var(--gs-surface))] px-3 py-2 text-[11px] sm:min-h-[32px] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-1"
         >
           <span className="flex min-w-0 items-center gap-1.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
             <StatusDot tone={missionStatusToTone(activeMission.status)} size={6} />
@@ -366,7 +385,7 @@ export function UnifiedSupervisorChatBody({
           {missionTotalTokens > 0 || activeMission.totalCostUsd > 0 ? (
             <span
               data-testid="member-chat-mission-tokens"
-              className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+              className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] whitespace-normal sm:shrink-0 sm:whitespace-nowrap"
             >
               {`协调 ${formatCompactTokens(missionCoordTokens)} (${missionCoordPct}%) · 执行 ${formatCompactTokens(missionWorkerTokens)} (${missionWorkerPct}%)`}
               {missionCachedTokens > 0 ? ` · 缓存 ${formatCompactTokens(missionCachedTokens)}` : ""}
@@ -458,6 +477,10 @@ export function UnifiedSupervisorChatBody({
                         projectId={projectId}
                         message={msg}
                         members={members}
+                        onOpenReport={onOpenReport}
+                        onOpenPreview={onOpenPreview}
+                        onOpenAgentSession={onOpenAgentSession}
+                        onOpenExplorePlan={onOpenExplorePlan}
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
@@ -526,6 +549,10 @@ export function UnifiedSupervisorChatBody({
                     projectId={projectId}
                     message={msg}
                     members={members}
+                    onOpenReport={onOpenReport}
+                    onOpenPreview={onOpenPreview}
+                    onOpenAgentSession={onOpenAgentSession}
+                    onOpenExplorePlan={onOpenExplorePlan}
                     onActionDone={() => void loadMessages()}
                   />
                 </div>

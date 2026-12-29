@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   isBotMemberKind,
   type DirectorDailyDigest,
@@ -18,9 +18,13 @@ import {
   useScopedCommData,
   type CommScope,
 } from "../../../lib/v3/use-scoped-comm-data";
+import { StudioIcon } from "../../icons";
 import { MemberAvatar } from "../../MemberAvatar";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
+import { IconActionButton } from "../../ui/IconActionButton";
+import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { SupervisorBriefCard } from "./SupervisorBriefCard";
 import { UnifiedSupervisorChatBody } from "./UnifiedSupervisorChatBody";
 
@@ -32,6 +36,12 @@ export interface SupervisorReportViewProps {
   needsYouItems?: NeedsYouItem[];
   missions?: ReadonlyArray<SupervisorMission>;
   todaySpendUsd?: number | null;
+  headerActions?: ReactNode;
+  mobileStatusSubtitle?: string | null;
+  onOpenReport?: (taskId: string) => void;
+  onOpenPreview?: () => void;
+  onOpenAgentSession?: (jobId: string) => void;
+  onOpenExplorePlan?: (planId: string) => void;
   onBack?: () => void;
   backLabel?: string;
   /** 移动端沟通页内嵌模式：隐藏重复顶栏，把简报条收敛到滚动容器顶部 */
@@ -41,7 +51,7 @@ export interface SupervisorReportViewProps {
 }
 
 /**
- * UI v3 沟通模式「主管汇报」视图（统一 48px/44px UnifiedChatHeader + 1 行折叠简报条 + 统一输入浮卡）。
+ * UI v3 沟通模式「主管汇报」视图（统一 48px/48px+safe-area UnifiedChatHeader + 1 行折叠简报条 + 统一输入浮卡）。
  */
 export function SupervisorReportView({
   scope,
@@ -51,6 +61,12 @@ export function SupervisorReportView({
   needsYouItems,
   missions,
   todaySpendUsd,
+  headerActions,
+  mobileStatusSubtitle,
+  onOpenReport,
+  onOpenPreview,
+  onOpenAgentSession,
+  onOpenExplorePlan,
   onBack,
   backLabel,
   compactMobile = false,
@@ -58,6 +74,10 @@ export function SupervisorReportView({
 }: SupervisorReportViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
+  const isCompact = useIsCompactViewport();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
   const resolvedScope = useMemo(
     () => scope ?? toCommScope(projectId),
     [projectId, scope],
@@ -120,6 +140,57 @@ export function SupervisorReportView({
     [projectId, studio?.projects],
   );
 
+  const openDirectorProfile = () => {
+    if (!effectiveDirector) return;
+    rightDock?.openRightDockPane({
+      kind: "member_profile",
+      title: `${effectiveDirector.displayName} · 档案与设置`,
+      payload: {
+        projectId,
+        memberId: effectiveDirector.memberId,
+        initialTab: "profile",
+      },
+    });
+  };
+
+  const mobileMenuItems: MenuItem[] = [
+    ...(effectiveDirector
+      ? [
+          {
+            id: "profile",
+            label: "查看主管档案",
+            icon: "user-cog" as const,
+            testId: "supervisor-chat-menu-profile",
+            onSelect: openDirectorProfile,
+          },
+        ]
+      : []),
+    ...(useUnifiedSpine
+      ? [
+          {
+            id: "search",
+            label: searchOpen ? "收起搜索" : "搜索会话消息",
+            icon: "search" as const,
+            testId: "supervisor-chat-menu-search",
+            onSelect: () => setSearchOpen((v) => !v),
+          },
+          {
+            id: "outline",
+            label: "章节大纲",
+            icon: "chat-outline" as const,
+            testId: "supervisor-chat-menu-outline",
+            onSelect: () => setMobileOutlineOpen(true),
+          },
+        ]
+      : []),
+  ];
+
+  const mobileMenu = useMenuTrigger({
+    items: mobileMenuItems,
+    ariaLabel: `${directorName} 会话菜单`,
+    testId: "supervisor-chat-mobile-menu",
+  });
+
   const briefMessageNode = (
     <SupervisorBriefCard
       key={projectId}
@@ -151,6 +222,13 @@ export function SupervisorReportView({
       members={scopedData.enabledMembers}
       missions={missions}
       inlineBriefSlot={briefMessageNode}
+      onOpenReport={onOpenReport}
+      onOpenPreview={onOpenPreview}
+      onOpenAgentSession={onOpenAgentSession}
+      onOpenExplorePlan={onOpenExplorePlan}
+      searchQuery={searchQuery}
+      mobileOutlineOpen={mobileOutlineOpen}
+      onMobileOutlineOpenChange={setMobileOutlineOpen}
     />
   ) : bridgedStudio ? (
     <StudioContext.Provider value={bridgedStudio}>
@@ -172,6 +250,7 @@ export function SupervisorReportView({
           testId="supervisor-report-header"
           breadcrumbParent={projectName}
           title={`主管 · ${directorName}`}
+          mobileSubtitle={mobileStatusSubtitle?.trim() || "项目总控 · 主干会话"}
           onBack={onBack}
           backLabel={backLabel}
           leading={
@@ -180,18 +259,8 @@ export function SupervisorReportView({
                 type="button"
                 data-testid="supervisor-leading-avatar-btn"
                 aria-label={`查看 ${directorName} 档案`}
-                onClick={() =>
-                  rightDock?.openRightDockPane({
-                    kind: "member_profile",
-                    title: `${effectiveDirector.displayName} · 档案与设置`,
-                    payload: {
-                      projectId,
-                      memberId: effectiveDirector.memberId,
-                      initialTab: "profile",
-                    },
-                  })
-                }
-                className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+                onClick={openDirectorProfile}
+                className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] lg:h-[28px] lg:w-[28px]"
               >
                 <MemberAvatar
                   kind={effectiveDirector.kind}
@@ -211,6 +280,48 @@ export function SupervisorReportView({
               />
             )
           }
+          actions={
+            isCompact && (headerActions || mobileMenuItems.length > 0) ? (
+              <div className="flex shrink-0 items-center gap-1 lg:hidden">
+                {headerActions}
+                {mobileMenuItems.length > 0 ? (
+                  <button
+                    type="button"
+                    data-testid="supervisor-chat-mobile-more-btn"
+                    aria-label={`${directorName} 更多操作`}
+                    {...mobileMenu.moreButtonProps}
+                    className="gs-icon-action-btn inline-flex h-[48px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  >
+                    <StudioIcon name="more-horizontal" size="sm" strokeWidth={1.6} />
+                  </button>
+                ) : null}
+              </div>
+            ) : undefined
+          }
+          belowHeader={
+            useUnifiedSpine && searchOpen ? (
+              <div className="gs-hairline-b flex h-[40px] shrink-0 items-center gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-3">
+                <StudioIcon name="search" size="xs" tone="muted" />
+                <input
+                  type="text"
+                  data-testid="supervisor-chat-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索主管消息…"
+                  className="min-w-0 flex-1 bg-transparent text-[16px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] sm:text-[12px]"
+                />
+                {searchQuery ? (
+                  <IconActionButton
+                    icon="close"
+                    size="sm"
+                    label="清空搜索"
+                    tooltip="清空搜索"
+                    onClick={() => setSearchQuery("")}
+                  />
+                ) : null}
+              </div>
+            ) : null
+          }
         />
       ) : null}
 
@@ -218,6 +329,7 @@ export function SupervisorReportView({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {chatContent}
       </div>
+      {mobileMenu.menu}
     </div>
   );
 }

@@ -59,6 +59,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import {
@@ -79,9 +80,12 @@ export interface MemberChatViewProps {
   sessions: ReadonlyArray<OrgThreadV3>;
   activeThreadId?: string;
   missions?: ReadonlyArray<SupervisorMission>;
+  headerActions?: React.ReactNode;
+  mobileStatusSubtitle?: string | null;
   onSelectSession?: (threadId: string) => void;
   onSessionCreated?: (thread: OrgThreadV3) => void;
   onOpenReport?: (taskId: string) => void;
+  onOpenPreview?: () => void;
   onOpenAgentSession?: (jobId: string) => void;
   onOpenExplorePlan?: (planId: string) => void;
   onResolveDecision?: OrgMessageCardProps["onResolveDecision"];
@@ -90,7 +94,7 @@ export interface MemberChatViewProps {
 }
 
 /**
- * UI v3 1v1 成员私聊视图（统一 max-w-[760px]、48px/44px 顶栏、无框消息流与 UnifiedChatComposer）。
+ * UI v3 1v1 成员私聊视图（统一 max-w-[760px]、48px/48px+safe-area 顶栏、无框消息流与 UnifiedChatComposer）。
  */
 export function MemberChatView({
   scope,
@@ -99,9 +103,12 @@ export function MemberChatView({
   sessions,
   activeThreadId,
   missions,
+  headerActions,
+  mobileStatusSubtitle,
   onSelectSession,
   onSessionCreated,
   onOpenReport,
+  onOpenPreview,
   onOpenAgentSession,
   onOpenExplorePlan,
   onResolveDecision,
@@ -110,6 +117,7 @@ export function MemberChatView({
 }: MemberChatViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
+  const isCompact = useIsCompactViewport();
   const resolvedScope = useMemo(
     () => scope ?? toCommScope(projectId),
     [projectId, scope],
@@ -477,6 +485,7 @@ export function MemberChatView({
   const subtitle = `${member.title || (isBot ? "AI 伙伴" : "协作成员")}${
     activeThread ? ` · ${activeThread.title}` : ""
   }`;
+  const resolvedMobileSubtitle = mobileStatusSubtitle?.trim() || subtitle;
 
   return (
     <div
@@ -494,7 +503,7 @@ export function MemberChatView({
             data-testid="member-chat-leading-profile-btn"
             aria-label={`查看 ${member.displayName} 资料`}
             onClick={openProfile}
-            className="inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+            className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] lg:h-[28px] lg:w-[28px]"
           >
             <MemberAvatar
               kind={member.kind}
@@ -517,24 +526,45 @@ export function MemberChatView({
             data-testid="member-chat-title-trigger"
             aria-label={`${member.displayName} 会话操作`}
             {...titleMenu.moreButtonProps}
-            className="inline-flex h-[28px] max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] max-lg:h-[48px] max-lg:flex-col max-lg:items-start max-lg:justify-center max-lg:gap-0 lg:h-[28px]"
           >
-            <span className="truncate">{member.displayName}</span>
-            <StudioIcon
-              name="chevron-down"
-              size="xs"
-              className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
-            />
+            <span className="flex max-w-full min-w-0 items-center gap-1 leading-[18px] lg:leading-[20px]">
+              <span className="truncate">{member.displayName}</span>
+              <StudioIcon
+                name="chevron-down"
+                size="xs"
+                className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              />
+            </span>
+            <span className="max-w-full truncate text-[11px] font-normal leading-[14px] text-[var(--muted-foreground,var(--gs-text-muted))] lg:hidden">
+              {resolvedMobileSubtitle}
+            </span>
           </button>
         }
         subtitle={subtitle}
+        actions={
+          isCompact ? (
+            <div className="flex shrink-0 items-center gap-1 lg:hidden">
+              {headerActions}
+              <button
+                type="button"
+                data-testid="member-chat-mobile-more-btn"
+                aria-label={`${member.displayName} 更多操作`}
+                {...titleMenu.moreButtonProps}
+                className="gs-icon-action-btn inline-flex h-[48px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                <StudioIcon name="more-horizontal" size="sm" strokeWidth={1.6} />
+              </button>
+            </div>
+          ) : undefined
+        }
         belowHeader={
           activeMission || searchOpen ? (
             <>
               {activeMission ? (
                 <div
                   data-testid="member-chat-mission-strip"
-                  className="gs-hairline-b flex h-[32px] shrink-0 items-center justify-between gap-2 bg-[var(--page-canvas,var(--gs-surface))] px-4 text-[11px]"
+                  className="gs-hairline-b flex shrink-0 flex-col gap-1 bg-[var(--page-canvas,var(--gs-surface))] px-3 py-2 text-[11px] sm:h-[32px] sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-0"
                 >
                   <span className="flex min-w-0 items-center gap-1.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
                     <StatusDot
@@ -551,7 +581,7 @@ export function MemberChatView({
                   {missionTotalTokens > 0 || activeMission.totalCostUsd > 0 ? (
                     <span
                       data-testid="member-chat-mission-tokens"
-                      className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] whitespace-normal sm:shrink-0 sm:whitespace-nowrap"
                     >
                       {`协调 ${formatCompactTokens(missionCoordTokens)} (${missionCoordPct}%) · 执行 ${formatCompactTokens(missionWorkerTokens)} (${missionWorkerPct}%)`}
                       {activeMission.totalCostUsd > 0
@@ -659,6 +689,7 @@ export function MemberChatView({
                         projectId={projectId}
                         message={msg}
                         onOpenReport={onOpenReport}
+                        onOpenPreview={onOpenPreview}
                         onOpenAgentSession={onOpenAgentSession}
                         onOpenExplorePlan={onOpenExplorePlan}
                         onResolveDecision={onResolveDecision}
@@ -726,6 +757,7 @@ export function MemberChatView({
                     projectId={projectId}
                     message={msg}
                     onOpenReport={onOpenReport}
+                    onOpenPreview={onOpenPreview}
                     onOpenAgentSession={onOpenAgentSession}
                     onOpenExplorePlan={onOpenExplorePlan}
                     onResolveDecision={onResolveDecision}

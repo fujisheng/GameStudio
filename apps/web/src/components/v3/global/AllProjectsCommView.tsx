@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import { type Project } from "@gamestudio/protocol";
 import { STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
@@ -15,7 +15,6 @@ import {
   useAllProjectsSubView,
 } from "../../../lib/v3/workspace-scope";
 import { EmptyState } from "../../ui/EmptyState";
-import { GlobalCommCol2Panel } from "./GlobalCommCol2Panel";
 
 const StudioGlobalDispatcherChatView = lazyWithRetry(() =>
   import("../../StudioGlobalDispatcherChatView").then((m) => ({
@@ -42,6 +41,11 @@ const ProjectWorkerLiveSessionView = lazyWithRetry(() =>
     default: m.ProjectWorkerLiveSessionView,
   })),
 );
+const MobileCommGlobalView = lazyWithRetry(() =>
+  import("../mobile/comm/MobileCommGlobalView").then((m) => ({
+    default: m.MobileCommGlobalView,
+  })),
+);
 
 export interface AllProjectsCommViewProps {
   projects: ReadonlyArray<Project>;
@@ -57,7 +61,6 @@ export function AllProjectsCommView({
 }: AllProjectsCommViewProps) {
   const subView = useAllProjectsSubView();
   const { commTarget } = useAllProjectsInlineState();
-  const [mobileListOpen, setMobileListOpen] = useState(false);
 
   const activeSelection = useMemo(
     () => fromGlobalCommInlineTarget(commTarget),
@@ -91,15 +94,6 @@ export function AllProjectsCommView({
   }, [commTarget.kind, subView.comm]);
 
   const renderBody = () => {
-    if (isMobileViewport && mobileListOpen) {
-      return (
-        <GlobalCommCol2Panel
-          projects={projects}
-          onSelectInlineItem={() => setMobileListOpen(false)}
-        />
-      );
-    }
-
     if (activeSelection.kind === "supervisor" && activeSelection.scope.kind === "project") {
       const pid = activeSelection.scope.projectId;
       return (
@@ -108,8 +102,6 @@ export function AllProjectsCommView({
           scope={activeSelection.scope}
           projectId={pid}
           directorMember={loadedProjectId === pid ? directorMember : null}
-          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-          backLabel="项目会话"
         />
       );
     }
@@ -167,8 +159,6 @@ export function AllProjectsCommView({
             scope={activeSelection.scope}
             projectId={pid}
             directorMember={directorMember}
-            onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-            backLabel="项目会话"
           />
         );
       }
@@ -190,8 +180,6 @@ export function AllProjectsCommView({
             })
           }
           onSessionCreated={(created) => scopedData.upsertThread(created, pid)}
-          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-          backLabel="项目会话"
         />
       );
     }
@@ -249,8 +237,6 @@ export function AllProjectsCommView({
               projectId: pid,
             });
           }}
-          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-          backLabel="项目会话"
         />
       );
     }
@@ -307,8 +293,6 @@ export function AllProjectsCommView({
           onSessionCreated={(created) =>
             scopedData.upsertThread(created, STUDIO_GLOBAL_SCOPE_ID)
           }
-          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-          backLabel="全局会话"
         />
       );
     }
@@ -358,8 +342,6 @@ export function AllProjectsCommView({
             scopedData.removeThread(groupThread.id, STUDIO_GLOBAL_SCOPE_ID);
             setGlobalCommTarget({ kind: "global_chat" });
           }}
-          onBack={isMobileViewport ? () => setMobileListOpen(true) : undefined}
-          backLabel="全局会话"
         />
       );
     }
@@ -367,51 +349,26 @@ export function AllProjectsCommView({
     return <StudioGlobalDispatcherChatView scope={activeSelection.scope} />;
   };
 
+  if (isMobileViewport) {
+    return (
+      <div
+        data-testid="all-projects-comm-view"
+        data-comm-scope={activeSelection.scope.kind}
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+      >
+        <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
+          <MobileCommGlobalView projects={projects} />
+        </Suspense>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="all-projects-comm-view"
       data-comm-scope={activeSelection.scope.kind}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      {isMobileViewport ? (
-        <div className="flex h-[40px] shrink-0 items-center gap-1 overflow-x-auto gs-hairline-b px-3">
-          {(
-            [
-              { id: "global_chat", label: "全局调度" },
-              { id: "projects", label: "项目会话" },
-            ] as const
-          ).map((item) => {
-            const active =
-              item.id === "projects"
-                ? mobileListOpen || activeProjectId !== null
-                : !mobileListOpen && activeProjectId === null;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`mobile-global-comm-tab-${item.id}`}
-                onClick={() => {
-                  if (item.id === "projects") {
-                    setMobileListOpen(true);
-                  } else {
-                    setMobileListOpen(false);
-                    setGlobalCommTarget({ kind: "global_chat" });
-                    setAllProjectsCommSubView("global_chat");
-                  }
-                }}
-                className={`inline-flex h-[28px] shrink-0 items-center rounded-[6px] border-0 px-2.5 text-[12px] ${
-                  active
-                    ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
-                    : "bg-transparent text-[var(--muted-foreground)]"
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <Suspense fallback={<div className="flex flex-1 min-h-0" aria-busy="true" />}>
           {renderBody()}

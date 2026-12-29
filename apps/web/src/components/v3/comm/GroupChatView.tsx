@@ -68,6 +68,8 @@ import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
+import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { OrgMessageCard } from "./OrgMessageCard";
@@ -80,6 +82,8 @@ export interface GroupChatViewProps {
   members: ReadonlyArray<ProjectOrgMember>;
   onThreadUpdated?: (thread: GroupChatThread) => void;
   onThreadArchived?: (threadId: string) => void;
+  onOpenAgentSession?: (jobId: string) => void;
+  onOpenPreview?: () => void;
   onBack?: () => void;
   backLabel?: string;
 }
@@ -106,11 +110,14 @@ export function GroupChatView({
   members,
   onThreadUpdated,
   onThreadArchived,
+  onOpenAgentSession,
+  onOpenPreview,
   onBack,
   backLabel,
 }: GroupChatViewProps) {
   const studio = useOptionalStudio();
   const rightDock = useOptionalRightDockActions();
+  const isCompact = useIsCompactViewport();
   const draftScope = `thread:${thread.id}`;
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
 
@@ -565,6 +572,62 @@ export function GroupChatView({
   const subtitle = `${thread.participants?.length ?? 0} 成员 · ${
     mentionOnly ? "仅 @ 触发" : "自动响应"
   }`;
+  const mobileSubtitle = isDynamicGroup
+    ? isDynamicActive
+      ? dynamicMaxMessages !== null
+        ? `动态 ${messages.length}/${dynamicMaxMessages}`
+        : `动态讨论 · ${messages.length} 条`
+      : "已结项"
+    : `${thread.participants?.length ?? 0} 成员`;
+
+  const mobileMenuItems: MenuItem[] = [
+    {
+      id: "info",
+      label: "群成员与设置",
+      icon: "users",
+      testId: "group-chat-menu-info",
+      onSelect: openGroupInfo,
+    },
+    ...(isDynamicActive
+      ? [
+          {
+            id: "conclude",
+            label: "结项归档",
+            icon: "archive" as const,
+            testId: "group-chat-menu-conclude",
+            onSelect: () => {
+              setConcludeError(null);
+              setConcludeArchive(true);
+              setConcludeOpen(true);
+            },
+          },
+        ]
+      : []),
+    {
+      id: "search",
+      label: searchOpen ? "收起搜索" : "搜索会话消息",
+      icon: "search",
+      testId: "group-chat-menu-search",
+      onSelect: () => setSearchOpen((v) => !v),
+    },
+    ...(outlineTurnItems.length >= 2
+      ? [
+          {
+            id: "outline",
+            label: "章节大纲",
+            icon: "chat-outline" as const,
+            testId: "group-chat-menu-outline",
+            onSelect: () => setMobileOutlineOpen(true),
+          },
+        ]
+      : []),
+  ];
+
+  const mobileMenu = useMenuTrigger({
+    items: mobileMenuItems,
+    ariaLabel: `${threadMeta.title} 群聊菜单`,
+    testId: "group-chat-mobile-menu",
+  });
 
   return (
     <div
@@ -580,7 +643,7 @@ export function GroupChatView({
             aria-hidden="true"
             data-testid="group-chat-header-avatar"
             data-avatar-shape="circle"
-            className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))]"
+            className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[13px] font-semibold text-[var(--muted-foreground,var(--gs-text-secondary))] lg:h-[24px] lg:w-[24px] lg:text-[12px]"
           >
             #
           </span>
@@ -591,17 +654,37 @@ export function GroupChatView({
             data-testid="group-info-trigger"
             aria-label={`群信息与成员：${thread.title}`}
             onClick={openGroupInfo}
-            className="inline-flex h-[28px] max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)]"
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-[6px] border-0 bg-transparent px-1 text-left text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] max-lg:h-[48px] max-lg:flex-col max-lg:items-start max-lg:justify-center max-lg:gap-0 lg:h-[28px]"
           >
-            <span className="truncate">{thread.title}</span>
-            <StudioIcon
-              name="chevron-down"
-              size="xs"
-              className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
-            />
+            <span className="flex max-w-full min-w-0 items-center gap-1 leading-[18px] lg:leading-[20px]">
+              <span className="truncate">{thread.title}</span>
+              <StudioIcon
+                name="chevron-down"
+                size="xs"
+                className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              />
+            </span>
+            <span className="max-w-full truncate text-[11px] font-normal leading-[14px] text-[var(--muted-foreground,var(--gs-text-muted))] lg:hidden">
+              {mobileSubtitle}
+            </span>
           </button>
         }
         subtitle={subtitle}
+        actions={
+          isCompact ? (
+            <div className="flex shrink-0 items-center gap-1 lg:hidden">
+              <button
+                type="button"
+                data-testid="group-chat-mobile-more-btn"
+                aria-label={`${threadMeta.title} 更多操作`}
+                {...mobileMenu.moreButtonProps}
+                className="gs-icon-action-btn inline-flex h-[48px] w-[44px] shrink-0 items-center justify-center rounded-[8px] border-0 bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))]"
+              >
+                <StudioIcon name="more-horizontal" size="sm" strokeWidth={1.6} />
+              </button>
+            </div>
+          ) : undefined
+        }
         belowHeader={
           isDynamicGroup || searchOpen ? (
             <>
@@ -762,6 +845,8 @@ export function GroupChatView({
                         message={msg}
                         members={members}
                         onMentionClick={handleMentionClick}
+                        onOpenAgentSession={onOpenAgentSession}
+                        onOpenPreview={onOpenPreview}
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
@@ -885,6 +970,8 @@ export function GroupChatView({
                     message={msg}
                     members={members}
                     onMentionClick={handleMentionClick}
+                    onOpenAgentSession={onOpenAgentSession}
+                    onOpenPreview={onOpenPreview}
                     onActionDone={() => void loadMessages()}
                   />
 
@@ -911,7 +998,15 @@ export function GroupChatView({
         )}
       </UnifiedMessageStream>
 
-      <UnifiedChatComposer
+      {isCompact && isDynamicClosed ? (
+        <div
+          data-testid="group-concluded-readonly-footer"
+          className="gs-mob-concluded-footer gs-hairline-t"
+        >
+          本次动态讨论已结项归档 · 结论已回贴主管主干（&lt;=300 字）
+        </div>
+      ) : (
+        <UnifiedChatComposer
         variant="canvas"
         testIdPrefix="group-chat"
         textareaTestId="group-chat-input"
@@ -1028,6 +1123,9 @@ export function GroupChatView({
           },
         }}
       />
+      )}
+
+      {mobileMenu.menu}
 
       <Dialog
         open={infoOpen}

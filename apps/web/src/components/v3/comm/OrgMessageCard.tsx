@@ -7,6 +7,7 @@ import { splitDiffFilePath } from "../../../lib/report-diff-utils";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { Button } from "../../ui/Button";
+import { useIsCompactViewport } from "../../ui/Sheet";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
 export interface OrgMessageCardProps {
@@ -17,6 +18,7 @@ export interface OrgMessageCardProps {
   onOpenWorkItem?: (itemId: string) => void;
   onOpenDiff?: (taskId: string, filePath: string) => void;
   onOpenReport?: (taskId: string) => void;
+  onOpenPreview?: () => void;
   onOpenAgentSession?: (jobId: string) => void;
   onOpenExplorePlan?: (planId: string) => void;
   onResolveDecision?: (input: {
@@ -336,17 +338,20 @@ export function OrgMessageCard({
   onOpenWorkItem,
   onOpenDiff,
   onOpenReport,
+  onOpenPreview,
   onOpenAgentSession,
   onOpenExplorePlan,
   onResolveDecision,
   onActionDone,
 }: OrgMessageCardProps) {
   const rightDock = useOptionalRightDockActions();
+  const isCompact = useIsCompactViewport();
   const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
   const [busyDecisionChoice, setBusyDecisionChoice] = useState<string | null>(null);
   const [localDecisionChoice, setLocalDecisionChoice] = useState<string | null>(null);
+  const [explorePointsExpanded, setExplorePointsExpanded] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const payload = (message.payload ?? {}) as Record<string, unknown>;
@@ -445,6 +450,18 @@ export function OrgMessageCard({
     });
   };
 
+  const openPreview = () => {
+    if (onOpenPreview) {
+      onOpenPreview();
+      return;
+    }
+    rightDock?.openRightDockPane({
+      kind: "game_preview",
+      singletonKey: "game_preview",
+      payload: { projectId, mode: null },
+    });
+  };
+
   const openExplorePlan = (
     planId: string | null,
     docPath: string | null,
@@ -513,6 +530,27 @@ export function OrgMessageCard({
 
   const usageSummary = hasMissionOutcomeCard ? parseUsageSummary(payload) : null;
   const missionReportLinks = hasMissionOutcomeCard ? parseReportLinks(payload) : [];
+  const missionFileCount = hasMissionOutcomeCard
+    ? (readFirstNumber(payload, ["changedFilesCount", "fileCount", "filesCount"]) ??
+      (Array.isArray(payload.files) ? payload.files.length : null))
+    : null;
+  const showOutcomePreviewAction =
+    hasMissionOutcomeCard &&
+    Boolean(
+      normalizedCardKind === "outcome_card" ||
+        payload.hasPreview === true ||
+        readString(payload, ["previewUrl"]) ||
+        onOpenPreview,
+    );
+  const usageTotalTokens = usageSummary
+    ? usageSummary.coordTokens + usageSummary.workerTokens
+    : 0;
+  const usageCoordPct =
+    usageTotalTokens > 0 && usageSummary
+      ? Math.round((usageSummary.coordTokens / usageTotalTokens) * 100)
+      : 0;
+  const usageWorkerPct =
+    usageTotalTokens > 0 ? Math.max(0, 100 - usageCoordPct) : 0;
   const missionStatus = hasMissionOutcomeCard
     ? readString(payload, ["cardStatus", "status"])
     : null;
@@ -728,8 +766,8 @@ export function OrgMessageCard({
             </div>
           ) : null}
 
-          {missionReportLinks.length > 0 || usageSummary ? (
-            <div className="gs-hairline-t flex flex-wrap items-center justify-between gap-2 pt-2">
+          {missionReportLinks.length > 0 || showOutcomePreviewAction || usageSummary || missionFileCount !== null ? (
+            <div className="gs-hairline-t flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <div className="flex flex-wrap items-center gap-2">
                 {missionReportLinks.map((rep, idx) => (
                   <button
@@ -737,19 +775,37 @@ export function OrgMessageCard({
                     type="button"
                     data-testid={`org-msg-mission-report-link-${message.id}-${idx}`}
                     onClick={() => openReport(rep.taskId)}
-                    className="gs-comm-link inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    className="gs-comm-link inline-flex min-h-[44px] items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-0 sm:text-[11px]"
                   >
                     <span>{rep.label}</span>
                     <span aria-hidden="true">›</span>
                   </button>
                 ))}
+                {showOutcomePreviewAction ? (
+                  <button
+                    type="button"
+                    data-testid={`org-msg-outcome-preview-${message.id}`}
+                    onClick={openPreview}
+                    className="gs-comm-link inline-flex min-h-[44px] items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[12px] font-medium transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-0 sm:text-[11px]"
+                  >
+                    <span>进入游戏预览</span>
+                    <span aria-hidden="true">›</span>
+                  </button>
+                ) : null}
+                {missionFileCount !== null ? (
+                  <span className="font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {missionFileCount} 个变更文件
+                  </span>
+                ) : null}
               </div>
               {usageSummary ? (
                 <span
                   data-testid={`org-msg-mission-usage-${message.id}`}
-                  className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] whitespace-normal sm:shrink-0 sm:whitespace-nowrap"
                 >
-                  {`协调 ${formatCompactTokens(usageSummary.coordTokens)} / 执行 ${formatCompactTokens(usageSummary.workerTokens)}`}
+                  {usageTotalTokens > 0
+                    ? `协调 ${formatCompactTokens(usageSummary.coordTokens)} (${usageCoordPct}%) · 执行 ${formatCompactTokens(usageSummary.workerTokens)} (${usageWorkerPct}%)`
+                    : `协调 ${formatCompactTokens(usageSummary.coordTokens)} / 执行 ${formatCompactTokens(usageSummary.workerTokens)}`}
                   {usageSummary.costUsd > 0 ? ` · $${usageSummary.costUsd.toFixed(2)}` : ""}
                 </span>
               ) : null}
@@ -802,7 +858,7 @@ export function OrgMessageCard({
                   type="button"
                   data-testid={`org-msg-progress-item-${message.id}-${progressDirectJobId}`}
                   onClick={() => openAgentSession(progressDirectJobId)}
-                  className="gs-comm-link font-sans text-[11px] font-medium hover:underline"
+                  className="gs-comm-link inline-flex min-h-[44px] items-center px-1.5 font-sans text-[12px] font-medium hover:underline sm:min-h-0 sm:px-0 sm:text-[11px]"
                 >
                   查看会话 ›
                 </button>
@@ -818,7 +874,7 @@ export function OrgMessageCard({
                   type="button"
                   data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
                   onClick={() => openAgentSession(item.jobId)}
-                  className="flex min-h-[28px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[28px] sm:py-1"
                 >
                   <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
                     <StatusDot tone={statusToTone(item.status)} size={6} />
@@ -898,7 +954,7 @@ export function OrgMessageCard({
               <span>已决策：{decisionResolvedText}</span>
             </div>
           ) : decisionOptions.length > 0 ? (
-            <div className="gs-hairline-t flex flex-wrap items-center gap-1.5 pt-2">
+            <div className="gs-hairline-t flex flex-col items-stretch gap-2 pt-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5">
               {decisionOptions.map((opt, idx) => (
                 <Button
                   key={opt.value}
@@ -913,6 +969,7 @@ export function OrgMessageCard({
                   disabled={busyDecisionChoice !== null}
                   loading={busyDecisionChoice === opt.value}
                   testId={`org-msg-decision-opt-${message.id}-${opt.value}`}
+                  className="max-sm:!h-[44px] max-sm:w-full max-sm:justify-center max-sm:text-[13px]"
                   onClick={() => void handleDecisionSelect(opt)}
                 >
                   {opt.label}
@@ -947,7 +1004,7 @@ export function OrgMessageCard({
                 type="button"
                 data-testid={`org-msg-explore-open-${message.id}`}
                 onClick={() => openExplorePlan(explorePlanId, exploreDocPath, exploreTaskId)}
-                className="gs-comm-link shrink-0 text-[11px] font-medium hover:underline"
+                className="gs-comm-link inline-flex min-h-[44px] shrink-0 items-center text-[12px] font-medium hover:underline sm:min-h-0 sm:text-[11px]"
               >
                 查看详情 ›
               </button>
@@ -978,11 +1035,28 @@ export function OrgMessageCard({
           ) : null}
 
           {exploreKeyPoints.length > 0 ? (
-            <ul className="m-0 list-disc space-y-1 pl-4 text-[12px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))]">
-              {exploreKeyPoints.map((pt, idx) => (
-                <li key={idx}>{pt}</li>
-              ))}
-            </ul>
+            <div className="space-y-1">
+              <ul className="m-0 list-disc space-y-1 pl-4 text-[12px] leading-[18px] text-[var(--foreground,var(--gs-text-secondary))]">
+                {(isCompact && !explorePointsExpanded && exploreKeyPoints.length > 2
+                  ? exploreKeyPoints.slice(0, 2)
+                  : exploreKeyPoints
+                ).map((pt, idx) => (
+                  <li key={idx}>{pt}</li>
+                ))}
+              </ul>
+              {isCompact && exploreKeyPoints.length > 2 ? (
+                <button
+                  type="button"
+                  data-testid={`org-msg-explore-points-toggle-${message.id}`}
+                  onClick={() => setExplorePointsExpanded((v) => !v)}
+                  className="gs-comm-link inline-flex min-h-[44px] items-center border-0 bg-transparent px-1 text-[12px] font-medium"
+                >
+                  {explorePointsExpanded
+                    ? "收起要点"
+                    : `展开全部 ${exploreKeyPoints.length} 条要点`}
+                </button>
+              ) : null}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -1010,7 +1084,7 @@ export function OrgMessageCard({
           </div>
 
           {diffLines.length > 0 ? (
-            <div className="space-y-0.5 px-2.5 py-2 font-mono text-[11px] leading-5">
+            <div className="space-y-0.5 overflow-x-auto px-2.5 py-2 font-mono text-[11px] leading-5">
               {diffLines.map((line, idx) => (
                 <div
                   key={idx}
@@ -1055,6 +1129,7 @@ export function OrgMessageCard({
                   testId={`org-msg-merge-approve-${message.id}`}
                   disabled={busyAction !== null}
                   loading={busyAction === "approve"}
+                  className="max-sm:!h-[44px]"
                   onClick={() => void handleMergeAction("approve")}
                 >
                   批准合入
@@ -1065,6 +1140,7 @@ export function OrgMessageCard({
                   testId={`org-msg-merge-discard-${message.id}`}
                   disabled={busyAction !== null}
                   loading={busyAction === "discard"}
+                  className="max-sm:!h-[44px]"
                   onClick={() => void handleMergeAction("discard")}
                 >
                   退回修改

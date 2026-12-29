@@ -12,6 +12,7 @@ import { type OrgThreadV3, readCommDraft, writeCommDraft } from "../src/lib/api-
 import { StudioContext, type StudioContextValue, StudioProvider } from "../src/lib/store";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { MobileCommPage } from "../src/components/v3/mobile/MobileCommPage";
+import { getMobileNavStackSnapshot } from "../src/lib/mobile-navigation";
 import { MobileSettingsHome } from "../src/components/v3/mobile/MobileSettingsHome";
 import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
 import { MobileNeedsYouPage } from "../src/components/v3/mobile/MobileNeedsYouPage";
@@ -578,14 +579,14 @@ describe("[ui-v3-mobile-comm]", () => {
       );
       expect(within(supChildren).getByTestId("mobile-comm-worker-time-job-sup-orphan")).toHaveTextContent("2分钟");
 
-      // Tap running worker -> opens live worker session
+      // Tap running worker -> opens full-screen MobileWorkerLiveView (NOT legacy openWorkerLiveSession)
       await user.click(within(desChildren).getByTestId("mobile-comm-worker-job-des-run"));
-      expect(openWorkerLiveSession).toHaveBeenCalledWith("job-des-run", {
-        projectId: "p-comm",
-        returnView: "comm",
-        replace: false,
-        target: "center",
-      });
+      expect(await screen.findByTestId("mobile-worker-live-view")).toBeInTheDocument();
+      expect(openWorkerLiveSession).not.toHaveBeenCalled();
+      expect(getMobileNavStackSnapshot().workerSessionOpen).toBe(true);
+      await user.click(screen.getByTestId("unified-chat-header-back"));
+      expect(await screen.findByTestId(`comm-member-sessions-${DESIGNER.memberId}`)).toBeInTheDocument();
+      expect(getMobileNavStackSnapshot().workerSessionOpen).toBe(false);
 
       // Open mobile ActionSheet via more button -> single 设置 entry (no split avatar/memory/config items)
       await user.click(screen.getByTestId(`comm-member-more-${DESIGNER.memberId}`));
@@ -676,10 +677,11 @@ describe("[ui-v3-mobile-comm]", () => {
       expect(within(page).getByTestId("mobile-comm-group-bots")).toBeInTheDocument();
       expect(within(page).getByTestId("mobile-comm-group-humans")).toBeInTheDocument();
 
-      // No category headings rendered
-      expect(within(page).queryByText("机器人")).toBeNull();
-      expect(within(page).queryByText("协作成员")).toBeNull();
-      expect(within(page).queryByText("群聊")).toBeNull();
+      // No category headings rendered inside list area (filter tab bar has its own "群聊" tab)
+      const listArea = within(page).getByTestId("mobile-comm-scroll-list");
+      expect(within(listArea).queryByText("机器人")).toBeNull();
+      expect(within(listArea).queryByText("协作成员")).toBeNull();
+      expect(within(listArea).queryByText("群聊")).toBeNull();
 
       // Enlarged 40px circular avatars
       const desRow = await screen.findByTestId(`comm-member-row-${DESIGNER.memberId}`);
