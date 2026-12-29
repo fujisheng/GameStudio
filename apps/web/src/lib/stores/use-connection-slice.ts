@@ -1554,10 +1554,11 @@ export function useConnectionSlice({
             setProducerMemberId(meRes.producerMemberId);
             setCurrentMemberId(meRes.memberId ?? meRes.producerMemberId);
             setIsLocalDesktopAutoSession?.(
-              meRes.sessionKind === "local_desktop_auto" ||
-                (isElectronRuntime() &&
-                  isLocalDesktopServerUrl() &&
-                  !isLocalAutoAuthPausedForSwitch()),
+              meRes.sessionKind !== undefined
+                ? meRes.sessionKind === "local_desktop_auto"
+                : isElectronRuntime() &&
+                    isLocalDesktopServerUrl() &&
+                    !isLocalAutoAuthPausedForSwitch(),
             );
             setConnectionChannel(getActiveConnectionChannel());
             setAuthStatus("authenticated");

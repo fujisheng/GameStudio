@@ -688,9 +688,30 @@ export function useAuthSlice({
       }
 
       if (!isCurrent()) return;
+      if (isElectronLocalAutoAuthEligible && meRes.sessionKind === "standard") {
+        const upgraded = await bootstrapLocalDesktopSession(getServerBaseUrl());
+        if (!isCurrent()) return;
+        if (upgraded?.ok) {
+          setAppSessionToken(upgraded.sessionToken);
+          const memberId =
+            upgraded.memberId ?? upgraded.producerMemberId ?? upgraded.user.id;
+          const producerId = upgraded.producerMemberId ?? memberId;
+          await finishAuthenticatedSession(
+            {
+              user: upgraded.user,
+              producerMemberId: producerId,
+              memberId,
+              sessionKind: upgraded.sessionKind,
+            },
+            { localAuto: true, isCurrent },
+          );
+          return;
+        }
+      }
       const isLocalAuto =
-        meRes.sessionKind === "local_desktop_auto" ||
-        isElectronLocalAutoAuthEligible;
+        meRes.sessionKind !== undefined
+          ? meRes.sessionKind === "local_desktop_auto"
+          : isElectronLocalAutoAuthEligible;
       await finishAuthenticatedSession(meRes, {
         localAuto: isLocalAuto,
         isCurrent,

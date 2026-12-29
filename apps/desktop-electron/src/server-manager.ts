@@ -1590,7 +1590,6 @@ export class ServerManager {
     if (!plistPath || !fs.existsSync(plistPath)) return null;
     try {
       const xml = fs.readFileSync(plistPath, "utf8");
-      if (!plistProgramArgumentsExist(xml)) return null;
       const check = launchAgentHasDistinctDataDir(xml, this.getDataDir());
       return check.distinct ? check.plistDataDir : null;
     } catch {

@@ -103,6 +103,7 @@ async function connectCdp(cdpPort, timeoutMs = 15000) {
   const pending = new Map();
   const consoleErrors = [];
   const exceptions = [];
+  const loginRequests = [];
 
   ws.addEventListener("message", (evt) => {
     const msg = JSON.parse(String(evt.data));
@@ -113,7 +114,12 @@ async function connectCdp(cdpPort, timeoutMs = 15000) {
       else p.resolve(msg.result ?? {});
       return;
     }
-    if (msg.method === "Runtime.exceptionThrown") {
+    if (msg.method === "Network.requestWillBeSent") {
+      const reqUrl = String(msg.params?.request?.url || "");
+      if (reqUrl.includes("/api/auth/login")) {
+        loginRequests.push(reqUrl);
+      }
+    } else if (msg.method === "Runtime.exceptionThrown") {
       exceptions.push(
         msg.params?.exceptionDetails?.exception?.description ||
           msg.params?.exceptionDetails?.text ||
@@ -161,7 +167,8 @@ async function connectCdp(cdpPort, timeoutMs = 15000) {
 
   await cdp("Page.enable");
   await cdp("Runtime.enable");
-  return { ws, cdp, evalJson, consoleErrors, exceptions };
+  await cdp("Network.enable");
+  return { ws, cdp, evalJson, consoleErrors, exceptions, loginRequests };
 }
 
 function killPidSafe(pid) {
@@ -194,8 +201,14 @@ async function main() {
   const scratchRoot = fs.mkdtempSync(path.join(TEMP_BASE, "gs-electron-p1-verify-"));
   const dataDir = path.join(scratchRoot, "data");
   const userDataDir = path.join(scratchRoot, "user-data");
+  const localAuthDir = path.join(scratchRoot, "local-auth");
+  const fakeHome = path.join(scratchRoot, "home");
+  const guiDataDir = path.join(fakeHome, "Library", "Application Support", "GameStudio");
+  const instanceLockDir = process.platform === "darwin" ? guiDataDir : dataDir;
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(userDataDir, { recursive: true });
+  fs.mkdirSync(localAuthDir, { recursive: true });
+  fs.mkdirSync(guiDataDir, { recursive: true });
 
   const live3900PidBefore = findListeningPid(3900);
   const serverPort = await getFreePort();
@@ -224,6 +237,7 @@ async function main() {
         env: {
           ...process.env,
           STUDIO_DATA_DIR: dataDir,
+          STUDIO_LOCAL_AUTH_DIR: localAuthDir,
           STUDIO_HOST: "127.0.0.1",
           STUDIO_PORT: String(serverPort),
           STUDIO_ADMIN_PASSWORD: "verify-secret",
@@ -241,7 +255,10 @@ async function main() {
     const electronEnv = {
       ...process.env,
       STUDIO_DATA_DIR: dataDir,
+      STUDIO_LOCAL_AUTH_DIR: localAuthDir,
+      HOME: fakeHome,
       GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDir,
+      GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS: "1",
       GAMESTUDIO_PORT: String(serverPort),
       GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
       GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
@@ -262,8 +279,33 @@ async function main() {
     cdpSession = await connectCdp(cdpPort);
     const { cdp, evalJson } = cdpSession;
 
-    // Wait for bridge + page ready
-    const deadline = Date.now() + 12000;
+    // Install login-view MutationObserver for future navigations and current document
+    const loginViewObserverSrc = `(() => {
+      if (window.__gsVerifyLoginObserverInstalled) return;
+      window.__gsVerifyLoginObserverInstalled = true;
+      window.__gsVerifyLoginViewEverSeen = Boolean(document.querySelector('[data-testid="login-view"]'));
+      const check = () => {
+        if (document.querySelector('[data-testid="login-view"]')) {
+          window.__gsVerifyLoginViewEverSeen = true;
+        }
+      };
+      const obs = new MutationObserver(check);
+      const start = () => {
+        check();
+        if (document.documentElement) {
+          obs.observe(document.documentElement, { childList: true, subtree: true });
+        }
+      };
+      if (document.documentElement) start();
+      else document.addEventListener("DOMContentLoaded", start, { once: true });
+    })();`;
+    await cdp("Page.addScriptToEvaluateOnNewDocument", { source: loginViewObserverSrc });
+    await evalJson(loginViewObserverSrc).catch(() => undefined);
+
+    let loginViewEverSeen = false;
+
+    // Wait for bridge + page ready AND zero-login AppShell auto-auth mount
+    const deadline = Date.now() + 15000;
     let bridgeInfo = null;
     while (Date.now() < deadline) {
       bridgeInfo = await evalJson(`({
@@ -273,55 +315,117 @@ async function main() {
         versions: window.gsDesktop?.versions ?? null,
         desktop: document.documentElement.dataset.desktop ?? null,
         desktopShell: document.documentElement.dataset.desktopShell ?? null,
+        sawLoginView: Boolean(window.__gsVerifyLoginViewEverSeen || document.querySelector('[data-testid="login-view"]')),
       })`).catch(() => null);
+      if (bridgeInfo?.sawLoginView) loginViewEverSeen = true;
       if (bridgeInfo?.runtime === "electron" && bridgeInfo?.desktopShell === "electron") break;
       await sleep(150);
     }
     if (!bridgeInfo || bridgeInfo.runtime !== "electron") {
       throw new Error(`Electron bridge missing. bridge=${JSON.stringify(bridgeInfo)} stderr=${electronStderr}`);
     }
-    summary.checks.bridge = bridgeInfo;
+    const { sawLoginView: _ignoredSawLogin, ...cleanBridgeInfo } = bridgeInfo;
+    summary.checks.bridge = cleanBridgeInfo;
 
-    // Verify CORS fetch from gamestudio://localhost to isolated server + login (matching api.ts app header)
-    const loginRes = await evalJson(`(async () => {
-      const r = await fetch("http://127.0.0.1:${serverPort}/api/auth/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-GameStudio-Client": "app",
-        },
-        body: JSON.stringify({ username: "admin", password: "verify-secret" }),
-      });
-      const body = await r.json();
-      if (!r.ok || !body.sessionToken) return { ok: false, status: r.status, body };
-      localStorage.setItem("gamestudio_server_url", "http://127.0.0.1:${serverPort}");
-      localStorage.setItem("gamestudio_app_token", body.sessionToken);
-      if (body.user?.mustChangePassword) {
-        await fetch("http://127.0.0.1:${serverPort}/api/auth/change-password", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-GameStudio-Client": "app",
-            "Authorization": "Bearer " + body.sessionToken,
-          },
-          body: JSON.stringify({
-            currentPassword: "verify-secret",
-            newPassword: "verify-secret-updated-123",
-          }),
-        });
+    // Zero manual /api/auth/login: wait directly for AppShell auto-auth with empty userDataDir
+    const autoMountDeadline = Date.now() + 15000;
+    let initialMountState = null;
+    while (Date.now() < autoMountDeadline) {
+      const state = await evalJson(`({
+        hasTrigger: Boolean(document.querySelector('[data-testid="account-menu-trigger"]')),
+        hasSidebar: Boolean(document.querySelector('aside')),
+        hasMain: Boolean(document.querySelector('main')),
+        sawLoginView: Boolean(window.__gsVerifyLoginViewEverSeen || document.querySelector('[data-testid="login-view"]')),
+      })`).catch(() => null);
+      if (state?.sawLoginView) loginViewEverSeen = true;
+      if (state?.hasTrigger && state?.hasSidebar && state?.hasMain) {
+        initialMountState = state;
+        break;
       }
-      return { ok: true, status: r.status, user: body.user?.username };
-    })()`);
-    if (!loginRes?.ok) {
-      throw new Error(`Login via gamestudio:// CORS failed: ${JSON.stringify(loginRes)}`);
+      await sleep(150);
     }
-    summary.checks.corsLogin = loginRes;
+    if (!initialMountState) {
+      throw new Error(`Zero-login AppShell did not mount in Electron (loginViewEverSeen=${loginViewEverSeen}) stderr=${electronStderr}`);
+    }
 
-    // Reload UI via IPC reload_client_ui (verify server PID stays unchanged)
+    // Verify local_desktop_auto session metadata & account menu without printing raw token
+    const zeroLoginAudit = await evalJson(`(async () => {
+      const token = localStorage.getItem("gamestudio_app_token") || "";
+      const hasSessionToken = token.length > 0;
+      let meStatus = 0;
+      let sessionKind = null;
+      let username = null;
+      if (hasSessionToken) {
+        const meRes = await fetch("http://127.0.0.1:${serverPort}/api/auth/me", {
+          headers: {
+            "X-GameStudio-Client": "app",
+            "Authorization": "Bearer " + token,
+          },
+        });
+        meStatus = meRes.status;
+        if (meRes.ok) {
+          const meBody = await meRes.json();
+          sessionKind = meBody?.sessionKind ?? null;
+          username = meBody?.user?.username ?? null;
+        }
+      }
+      const trigger = document.querySelector('[data-testid="account-menu-trigger"]');
+      trigger?.click();
+      await new Promise((r) => setTimeout(r, 180));
+      const popover = document.querySelector('[data-testid="account-menu-popover"]');
+      const hasSwitchServerMenu = Boolean(popover?.querySelector('[data-testid="menu-switch-server-button"]'));
+      const hasLogoutMenu = Boolean(popover?.querySelector('[data-testid="menu-logout-button"]'));
+      if (popover) {
+        trigger?.click();
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      const popoverClosed = !document.querySelector('[data-testid="account-menu-popover"]');
+      const sawLoginView = Boolean(window.__gsVerifyLoginViewEverSeen || document.querySelector('[data-testid="login-view"]'));
+      return {
+        hasSessionToken,
+        meStatus,
+        sessionKind,
+        username,
+        hasSwitchServerMenu,
+        hasLogoutMenu,
+        popoverClosed,
+        sawLoginView,
+      };
+    })()`);
+    if (zeroLoginAudit?.sawLoginView) loginViewEverSeen = true;
+
+    const zeroLoginOk = Boolean(
+      cdpSession.loginRequests.length === 0 &&
+        !loginViewEverSeen &&
+        zeroLoginAudit?.hasSessionToken &&
+        zeroLoginAudit?.meStatus === 200 &&
+        zeroLoginAudit?.sessionKind === "local_desktop_auto" &&
+        zeroLoginAudit?.username === "admin" &&
+        zeroLoginAudit?.hasSwitchServerMenu &&
+        !zeroLoginAudit?.hasLogoutMenu &&
+        zeroLoginAudit?.popoverClosed,
+    );
+    summary.checks.zeroLoginAutoAuth = {
+      ok: zeroLoginOk,
+      loginRequestCount: cdpSession.loginRequests.length,
+      loginViewEverSeen,
+      hasSessionToken: Boolean(zeroLoginAudit?.hasSessionToken),
+      meStatus: zeroLoginAudit?.meStatus ?? 0,
+      sessionKind: zeroLoginAudit?.sessionKind ?? null,
+      username: zeroLoginAudit?.username ?? null,
+      hasSwitchServerMenu: Boolean(zeroLoginAudit?.hasSwitchServerMenu),
+      hasLogoutMenu: Boolean(zeroLoginAudit?.hasLogoutMenu),
+      popoverClosed: Boolean(zeroLoginAudit?.popoverClosed),
+    };
+    if (!zeroLoginOk) {
+      throw new Error(`Zero-login auto-auth verification failed: ${JSON.stringify(summary.checks.zeroLoginAutoAuth)}`);
+    }
+
+    // Reload UI via IPC reload_client_ui (verify server PID stays unchanged and login-view never flashes)
     await evalJson(`window.gsDesktop.invoke("reload_client_ui")`);
     await sleep(900);
 
-    // Wait for AppShell to mount
+    // Wait for AppShell to mount after reload
     const uiDeadline = Date.now() + 12000;
     let mounted = false;
     while (Date.now() < uiDeadline) {
@@ -331,15 +435,22 @@ async function main() {
         hasMain: Boolean(document.querySelector('main')),
         dragCount: document.querySelectorAll('[data-tauri-drag-region]').length,
         desktopShell: document.documentElement.dataset.desktopShell,
+        sawLoginView: Boolean(window.__gsVerifyLoginViewEverSeen || document.querySelector('[data-testid="login-view"]')),
       })`).catch(() => null);
+      if (state?.sawLoginView) loginViewEverSeen = true;
       if (state?.hasTrigger && state?.hasSidebar && state?.hasMain) {
         mounted = true;
-        summary.checks.uiMounted = state;
+        summary.checks.uiMounted = { ...state, loginViewEverSeen };
         break;
       }
       await sleep(150);
     }
     if (!mounted) throw new Error("GameStudio 3-column UI did not mount in Electron");
+    if (loginViewEverSeen || cdpSession.loginRequests.length > 0) {
+      throw new Error(
+        `Unexpected login view or /api/auth/login request after reload: loginViewEverSeen=${loginViewEverSeen} loginRequests=${cdpSession.loginRequests.length}`,
+      );
+    }
 
     // Capture Dark screenshot
     await sleep(400);
@@ -394,7 +505,7 @@ async function main() {
     }
 
     // 3. Single-instance verification: second launch (same version) exits cleanly via FOCUS handoff
-    const lockBefore = JSON.parse(fs.readFileSync(path.join(dataDir, "desktop-instance.json"), "utf8"));
+    const lockBefore = JSON.parse(fs.readFileSync(path.join(instanceLockDir, "desktop-instance.json"), "utf8"));
     const dupProc = spawnSync(electronBin, [path.join(APP_DIR, "dist", "main.js")], {
       cwd: REPO_ROOT,
       env: electronEnv,
@@ -417,7 +528,7 @@ async function main() {
     );
     await waitPidExit(lockBefore.pid, 5000);
     await sleep(600);
-    const lockAfterReplace = JSON.parse(fs.readFileSync(path.join(dataDir, "desktop-instance.json"), "utf8"));
+    const lockAfterReplace = JSON.parse(fs.readFileSync(path.join(instanceLockDir, "desktop-instance.json"), "utf8"));
     summary.checks.singleInstance = {
       dupExitStatus: dupProc.status,
       firstStillAliveAfterDup: firstStillAlive,
@@ -457,7 +568,10 @@ async function main() {
       [path.join(APP_DIR, "scripts", "package-mac.mjs"), "--output", pkgOutDir, "--tarball"],
       { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: TEMP_BASE }, encoding: "utf8" },
     );
-    const pkgJson = JSON.parse(pkgStdout.trim().split(/\r?\n/).slice(-8).join("\n"));
+    const jsonStartIdx = pkgStdout.lastIndexOf("\n{\n");
+    const pkgJson = JSON.parse(
+      jsonStartIdx >= 0 ? pkgStdout.slice(jsonStartIdx + 1) : pkgStdout.slice(pkgStdout.indexOf("{")),
+    );
     const appPath = pkgJson.appPath;
     const bundleChecks = {
       hasBinary: fs.existsSync(path.join(appPath, "Contents", "MacOS", "GameStudio")),
@@ -474,8 +588,9 @@ async function main() {
 
     // Verify all assertions
     summary.overallPass = Boolean(
-      summary.checks.corsLogin.ok &&
+      summary.checks.zeroLoginAutoAuth?.ok &&
         summary.checks.uiMounted &&
+        !summary.checks.uiMounted.loginViewEverSeen &&
         summary.checks.commands.caps.supported &&
         summary.checks.commands.recoveredCount >= 1 &&
         summary.checks.commands.serverRestartChangedPid &&

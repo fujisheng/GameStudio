@@ -449,4 +449,47 @@ describe("Electron local desktop auto-auth IPC & LaunchAgent dual-dataDir guard 
       expect(ensured.runtimeInfo.serverSource).toBe("launch_agent");
     }
   });
+
+  it("detects distinct LaunchAgent STUDIO_DATA_DIR via pure XML parsing without probing /Volumes paths", async () => {
+    if (process.platform !== "darwin") return;
+    const fakeHome = makeTempDir("gs-fake-home-zero-tcc-");
+    const localDataDir = makeTempDir("gs-local-datadir-zero-tcc-");
+    const launchAgentsDir = path.join(fakeHome, "Library", "LaunchAgents");
+    fs.mkdirSync(launchAgentsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(launchAgentsDir, "com.gamestudio.server.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.gamestudio.server</string>
+  <key>ProgramArguments</key><array>
+    <string>/Volumes/FData/nonexistent-or-eperm/node</string>
+    <string>/Volumes/FData/nonexistent-or-eperm/index.js</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>STUDIO_DATA_DIR</key><string>/Volumes/FData/MacStorage/GameStudioData</string>
+  </dict>
+</dict></plist>`,
+    );
+
+    const manager = new ServerManager({
+      appVersion: "0.9.1",
+      dataDir: localDataDir,
+      env: { HOME: fakeHome },
+      probeFn: vi.fn(async () => ({
+        probe: "healthy" as const,
+        serverVersion: "0.9.1",
+        serverPid: 4242,
+        corsAllowsElectron: true,
+        error: null,
+      })),
+    });
+
+    expect(manager.getLaunchAgentDistinctDataDir()).toBe(
+      "/Volumes/FData/MacStorage/GameStudioData",
+    );
+    await manager.tryBootoutLaunchAgent();
+    const logPath = path.join(localDataDir, "desktop-launch.log");
+    expect(fs.existsSync(logPath)).toBe(true);
+    expect(fs.readFileSync(logPath, "utf8")).toContain("refusing automatic bootout");
+  });
 });

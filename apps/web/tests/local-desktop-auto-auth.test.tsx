@@ -718,4 +718,113 @@ describe("Local desktop auto-auth, zero-flash bootstrap & remote credentials UX 
     );
     expect(screen.queryByTestId("remote-access-manage-users-button")).toBeNull();
   });
+
+  it("10. upgrades cached standard session to local_desktop_auto when enabled and preserves logout when disabled", async () => {
+    const state = createMockState(true);
+    state.user = makeBaseUser();
+    setAppSessionToken("old-std-tok");
+
+    const baseFetch = installFetchMock(state).getMockImplementation()!;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const pathname = new URL(rawUrl, "http://127.0.0.1:3900").pathname;
+      if (pathname === "/api/auth/me") {
+        return new Response(
+          JSON.stringify({
+            user: state.user,
+            producerMemberId: state.producerMemberId,
+            memberId: state.producerMemberId,
+            sessionKind: "standard",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return baseFetch(input, init);
+    });
+
+    // Sub-case A: bootstrap succeeds -> upgrades token and switches menu to switch-server
+    let bootstrapCalls = 0;
+    installElectronBridge({
+      invoke: async (cmd) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.9.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            activePort: 3900,
+            corsAllowsElectron: true,
+          };
+        }
+        if (cmd === "bootstrap_local_desktop_session") {
+          bootstrapCalls += 1;
+          return {
+            ok: true,
+            sessionToken: "upgraded-local-tok",
+            user: state.user,
+            memberId: state.producerMemberId,
+            producerMemberId: state.producerMemberId,
+            authMode: "local_desktop_auto",
+            sessionKind: "local_desktop_auto",
+            serverUrl: "http://127.0.0.1:3900",
+          };
+        }
+        return null;
+      },
+    });
+
+    const user = userEvent.setup();
+    const { unmount: u1 } = render(<App />);
+    await screen.findByTestId("account-menu-trigger");
+    await waitFor(() => {
+      expect(bootstrapCalls).toBe(1);
+      expect(getAppSessionToken()).toBe("upgraded-local-tok");
+    });
+    await openAccountMenu(user);
+    expect(screen.getByTestId("menu-switch-server-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("menu-logout-button")).toBeNull();
+    u1();
+
+    // Sub-case B: bootstrap disabled -> stays authenticated with standard token and preserves logout
+    setAppSessionToken("old-std-tok");
+    bootstrapCalls = 0;
+    installElectronBridge({
+      invoke: async (cmd) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.9.1",
+            localServerAvailable: true,
+            localServerRunning: true,
+            activePort: 3900,
+            corsAllowsElectron: true,
+          };
+        }
+        if (cmd === "bootstrap_local_desktop_session") {
+          bootstrapCalls += 1;
+          return {
+            ok: false,
+            code: "LOCAL_AUTO_AUTH_DISABLED",
+            message: "disabled",
+          };
+        }
+        return null;
+      },
+    });
+
+    render(<App />);
+    await screen.findByTestId("account-menu-trigger");
+    expect(bootstrapCalls).toBe(1);
+    expect(getAppSessionToken()).toBe("old-std-tok");
+    await openAccountMenu(user);
+    expect(screen.getByTestId("menu-logout-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("menu-switch-server-button")).toBeNull();
+  });
 });
