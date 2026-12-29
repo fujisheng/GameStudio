@@ -97,7 +97,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
     await registerOrgRoutes(probeApp, server.ctx);
     await probeApp.ready();
 
-    expect(collected).toHaveLength(162);
+    expect(collected).toHaveLength(163);
 
     const routeSet = new Set(collected.map((r) => `${r.method} ${r.url}`));
     const representatives = [
@@ -126,6 +126,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
       // Messaging
       "GET /api/org/inbox",
       "POST /api/projects/:projectId/org/threads/:threadId/messages",
+      "POST /api/projects/:projectId/org/threads/:threadId/read",
       "POST /api/projects/:projectId/org/director/digest/deliver",
       "POST /api/projects/:projectId/org/groups/dynamic",
       "POST /api/projects/:projectId/org/threads/:threadId/conclude",
