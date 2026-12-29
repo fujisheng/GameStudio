@@ -307,8 +307,10 @@ describe("2. Worker Session Detail Stream Presentation Alignment", () => {
     const targetSpan = within(toolRow).getByText("apps/web/src/index.css");
     expect(targetSpan.className).toContain("text-[var(--gs-code-text)]");
 
-    // 4. Non-streaming assistant message renders unboxed prose without repetitive "{roleLabel} Worker" speaker header
+    // 4. Non-streaming assistant message renders unboxed prose without avatar or repetitive speaker header
     const assistantMsg = screen.getByTestId("worker-assistant-msg-wse-msg-1");
+    expect(assistantMsg.querySelector("[data-chat-stream-avatar='true']")).toBeNull();
+    expect(assistantMsg).not.toHaveTextContent("执行代理");
     expect(assistantMsg).not.toHaveTextContent("UI Palette & Theme Consistency Engineer Worker");
     expect(assistantMsg).toHaveTextContent("基准石墨深炭色板对齐");
 
@@ -373,7 +375,8 @@ describe("2. Worker Session Detail Stream Presentation Alignment", () => {
     expect(streamingMsg).toHaveTextContent("实时输出中");
 
     const scrollBtn = screen.getByTestId("worker-scroll-to-bottom");
-    expect(scrollBtn).toHaveAttribute("aria-label", "回到底部");
+    expect(scrollBtn).toHaveAttribute("aria-label", "有新消息，回到底部");
+    expect(scrollBtn.querySelector('[data-chat-scroll-new-dot="true"]')).toBeTruthy();
     expect(scrollBtn.className).toContain("rounded-full");
     expect(scrollBtn.textContent?.trim() ?? "").toBe("");
   });
@@ -414,5 +417,77 @@ describe("2. Worker Session Detail Stream Presentation Alignment", () => {
     expect(within(panel).getByTestId("worker-assistant-msg-wse-msg-1")).not.toHaveTextContent(
       "UI Worker",
     );
+  });
+
+  it("hides redundant initial Worker #1 session_started rule when status strip is present while keeping hot-resume and retry events", () => {
+    const now = 1_765_500_000_000;
+    const lifecycleEntries: WorkerStreamEntry[] = [
+      {
+        id: "wse-start-1",
+        ticketId: "tkt-lifecycle",
+        assignmentId: "asg-1",
+        seq: 1,
+        role: "system",
+        kind: "system_event",
+        subject: "session_started",
+        body: "Worker #1 (antigravity · gemini-pro) 已启动会话",
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: "wse-start-2",
+        ticketId: "tkt-lifecycle",
+        assignmentId: "asg-2",
+        seq: 2,
+        role: "system",
+        kind: "system_event",
+        subject: "session_started",
+        body: "Worker #2 (antigravity · gemini-pro) 已启动会话",
+        streaming: false,
+        createdAt: now + 1000,
+        updatedAt: now + 1000,
+      },
+      {
+        id: "wse-resume-1",
+        ticketId: "tkt-lifecycle",
+        assignmentId: "asg-1",
+        seq: 3,
+        role: "system",
+        kind: "system_event",
+        subject: "session_started",
+        body: "Worker #1 (antigravity · gemini-pro) 已热恢复原会话",
+        streaming: false,
+        createdAt: now + 2000,
+        updatedAt: now + 2000,
+      },
+    ];
+    render(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        ticketId="tkt-lifecycle"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="精简启动横杠"
+        roleLabel="开发"
+        jobStatus="done"
+        runtimeMetaLabel="antigravity · gemini-pro"
+        entries={lifecycleEntries}
+        rawLogs={[]}
+        loading={false}
+        liveActivity={null}
+        canSendMessage={false}
+        cannotSendReason="已完成"
+        showComposer={false}
+        draftText=""
+        onDraftChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+    const stream = screen.getByTestId("worker-chat-stream");
+    expect(stream).not.toHaveTextContent("Worker #1 (antigravity · gemini-pro) 已启动会话");
+    expect(stream).toHaveTextContent("Worker #2 (antigravity · gemini-pro) 已启动会话");
+    expect(stream).toHaveTextContent("已热恢复原会话");
   });
 });

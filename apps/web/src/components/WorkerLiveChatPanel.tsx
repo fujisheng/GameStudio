@@ -22,10 +22,7 @@ import { ExecutionTelemetryStrip } from "./execution/ExecutionTelemetryStrip";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
 import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
 import {
-  ChatSenderHeaderLine,
-  ChatStreamAvatar,
   resolveCurrentUserChatIdentity,
-  resolveOtherHumanOrBotIdentity,
 } from "./chat/ChatSenderIdentity";
 import { ComposerAttachmentBar } from "./chat/ComposerAttachmentBar";
 import { useOptionalStudio } from "../lib/store";
@@ -34,6 +31,7 @@ import {
   useChatOutlineScrollSpy,
 } from "../lib/chat-outline";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
+import { UnifiedMessageStream } from "./chat/UnifiedMessageStream";
 import {
   type ComposerModelSelectorProps,
 } from "./composer/ComposerModelSelector";
@@ -54,8 +52,7 @@ import {
   useQuoteContextMenu,
   type QuoteContextMenuItem,
 } from "./quotes";
-import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
-import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { useChatAutoScroll } from "../lib/use-chat-auto-scroll";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
   composeMessageTextWithLinks,
@@ -75,6 +72,7 @@ import {
   isEditableEventTarget,
   shouldIgnoreCardSelectClick,
 } from "../lib/chat-quotes-ui";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
   dispatchAttachmentUrl,
   hasSendableChatQuoteContent,
@@ -84,7 +82,6 @@ import {
   type WorkerLogEntry,
   type WorkerStreamEntry,
 } from "../lib/api";
-import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
   normalizeWorkerProseMarkdown,
@@ -105,6 +102,7 @@ import {
 import type { WorkerSendMode } from "../lib/use-worker-live-session";
 
 export interface WorkerLiveChatSessionGroup {
+  sessionKey?: string;
   projectId?: string | null;
   ticketId?: string | null;
   taskTitle: string;
@@ -183,6 +181,7 @@ export interface WorkerLiveChatPanelGroupedProps {
 }
 
 export interface WorkerLiveChatPanelLegacyFlatProps {
+  sessionKey?: string;
   projectId?: string | null;
   ticketId?: string | null;
   taskTitle: string;
@@ -267,6 +266,7 @@ export function normalizeWorkerLiveChatPanelProps(
   }
   return {
     session: {
+      sessionKey: props.sessionKey,
       projectId: props.projectId,
       ticketId: props.ticketId,
       taskTitle: props.taskTitle,
@@ -624,6 +624,7 @@ function BorderlessThinkingRow({
 export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
   const { session, composer, slots, ui } = normalizeWorkerLiveChatPanelProps(rawProps);
   const {
+    sessionKey = undefined,
     projectId = null,
     ticketId = null,
     taskTitle,
@@ -692,25 +693,8 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
       }),
     [studio?.currentMemberId, studio?.members, studio?.user],
   );
-  const workerBotIdentity = useMemo(
-    () =>
-      resolveOtherHumanOrBotIdentity({
-        kind: "bot",
-        displayName: roleLabel || "执行代理",
-        roleTitle: roleLabel ? "执行代理" : null,
-        defaultAvatarId: "b02",
-      }),
-    [roleLabel],
-  );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const streamInnerRef = useRef<HTMLDivElement | null>(null);
-  const stickToBottomRef = useRef(true);
-  const { scrollRef: featherScrollRef } = useScrollFeather(scrollRef, [
-    entries.length,
-    rawLogs.length,
-    loading,
-  ]);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
     {},
   );
@@ -850,24 +834,31 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
 
   const liveHeadline = formatLiveActivityHeadline(liveActivity);
 
-  const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (behavior === "smooth" && typeof el.scrollTo === "function") {
-      el.scrollTo({ top: el.scrollHeight, behavior });
-    } else {
-      el.scrollTop = el.scrollHeight;
-      if (typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => {
-          if (stickToBottomRef.current && scrollRef.current) {
-            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-          }
-        });
-      }
-    }
-    stickToBottomRef.current = true;
-    setShowScrollToBottom(false);
-  };
+  const lastEntryFingerprint = useMemo(() => {
+    const last = displayEntries[displayEntries.length - 1];
+    if (!last) return `empty:${liveHeadline ?? ""}`;
+    return `${displayEntries.length}:${blocks.length}:${last.id}:${last.body.length}:${last.updatedAt}:${last.toolStatus ?? ""}:${last.deliveryStatus ?? ""}:${liveHeadline ?? ""}`;
+  }, [blocks.length, displayEntries, liveHeadline]);
+
+  const resolvedSessionKey =
+    sessionKey ?? `${projectId ?? ""}:${ticketId ?? taskTitle}:${selectedRoundLabel ?? "all"}`;
+  const lastEntryId = displayEntries[displayEntries.length - 1]?.id ?? "";
+
+  const {
+    handleScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+    pauseAutoFollow,
+  } = useChatAutoScroll({
+    scrollRef,
+    innerRef: streamInnerRef,
+    sessionKey: resolvedSessionKey,
+    dataReady: !loading || displayEntries.length > 0,
+    contentVersion: `${lastEntryFingerprint}:${sending ? 1 : 0}`,
+    tailKey: `${displayEntries.length}:${lastEntryId}`,
+  });
 
   const quotedTargetIndex = useMemo(
     () => buildQuotedTargetIndex(displayEntries, pendingQuotes),
@@ -908,7 +899,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
         `[data-outline-turn-id="${escaped}"]`,
       ) as HTMLElement | null);
     if (!target) return;
-    stickToBottomRef.current = false;
+    pauseAutoFollow();
     target.scrollIntoView?.({ behavior: "smooth", block: "center" });
     setHighlightedEntryId(targetId);
     if (highlightTimerRef.current !== null) {
@@ -917,7 +908,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     highlightTimerRef.current = setTimeout(() => {
       setHighlightedEntryId((cur) => (cur === targetId ? null : cur));
     }, 1800);
-  }, []);
+  }, [pauseAutoFollow]);
 
   const handleStageQuote = useCallback(
     (quote: ChatQuote) => {
@@ -946,9 +937,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
       setAttachmentError("存在上传失败的图片，请先点击重试或移除后再发送");
       return;
     }
-    stickToBottomRef.current = true;
-    setShowScrollToBottom(false);
-    scrollToBottom("auto");
+    notifyUserSentMessage();
     setJustSentPulse(true);
     if (sendPulseTimerRef.current !== null) {
       clearTimeout(sendPulseTimerRef.current);
@@ -1104,29 +1093,6 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     ],
   );
 
-  const lastEntryFingerprint = useMemo(() => {
-    const last = displayEntries[displayEntries.length - 1];
-    if (!last) return `empty:${liveHeadline ?? ""}`;
-    return `${displayEntries.length}:${blocks.length}:${last.id}:${last.body.length}:${last.updatedAt}:${last.toolStatus ?? ""}:${last.deliveryStatus ?? ""}:${liveHeadline ?? ""}`;
-  }, [blocks.length, displayEntries, liveHeadline]);
-
-  useEffect(() => {
-    if (stickToBottomRef.current) {
-      scrollToBottom("auto");
-    } else if (displayEntries.length > 0) {
-      setShowScrollToBottom(true);
-    }
-  }, [lastEntryFingerprint, sending]);
-
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom <= 48;
-    stickToBottomRef.current = nearBottom;
-    setShowScrollToBottom(!nearBottom);
-  };
-
   const toggleExpanded = (id: string) => {
     setExpandedItems((prev) => ({ ...prev, [id]: !prev[id] }));
   };
@@ -1141,15 +1107,11 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     }, 1500);
   };
 
-  const streamHeightClass = embedded
-    ? "flex-1 min-h-0"
-    : compact
-      ? "max-h-[260px] min-h-[150px]"
-      : "flex-1 min-h-0";
-
-  const innerColumnClass = isCanvas
-    ? "mx-auto w-full max-w-[760px] space-y-4"
-    : "space-y-3";
+  const streamHeightClass = compact
+    ? embedded
+      ? "max-h-[340px] min-h-[160px]"
+      : "max-h-[260px] min-h-[150px]"
+    : "flex-1 min-h-0";
 
   const lastBlock = blocks[blocks.length - 1];
   const lastBlockAlreadyLive = Boolean(
@@ -1215,7 +1177,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
         <div
           data-testid="worker-session-status-strip"
           className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
-            isCanvas ? "px-3.5 sm:px-8 py-1.5" : "px-3.5 py-1.5"
+            isCanvas ? "px-3 sm:px-6 py-1.5" : "px-3 py-1.5"
           }`}
         >
           <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"}>
@@ -1270,7 +1232,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
       <div
         data-testid="worker-session-status-strip"
         className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
-          isCanvas ? "px-3.5 sm:px-8 py-1" : "px-3.5 py-1"
+          isCanvas ? "px-3 sm:px-6 py-1" : "px-3 py-1"
         }`}
       >
         <div
@@ -1335,16 +1297,6 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
           {cannotSendReason}
         </span>,
       );
-    } else if (canSendMessage && effectiveSendMode === "reopen_session" && jobStatus !== "merge_blocked") {
-      parts.push(
-        <span
-          key="reopen"
-          data-testid="worker-composer-reopen-hint"
-          className="truncate"
-        >
-          发送后自动唤醒续聊
-        </span>,
-      );
     }
     if (parts.length === 0) return null;
     return (
@@ -1380,7 +1332,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
       data-send-mode={effectiveSendMode}
       className={
         isCanvas
-          ? "flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
+          ? "flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
           : embedded
             ? "flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
             : `gs-card overflow-hidden rounded-2xl border flex flex-col ${
@@ -1456,22 +1408,56 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
 
       {topStatusStripNode}
 
-      {/* 主对话流 */}
-      <div className={`gs-message-stream-host relative flex flex-col ${compact && !embedded ? "" : "flex-1 min-h-0"}`}>
-        <div
-          ref={featherScrollRef}
-            onScroll={handleScroll}
-            onClick={(e) => {
-              if (!shouldIgnoreCardSelectClick(e) && selectedCardId) {
-                clearSelection();
-              }
-            }}
-            data-testid="worker-chat-stream"
-            className={`bg-[var(--page-canvas,var(--gs-bg))] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
-              isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
-            }`}
-          >
-            <div ref={streamInnerRef} className={innerColumnClass}>
+      {/* 主对话流（统一复用 UnifiedMessageStream） */}
+      <UnifiedMessageStream
+        variant={isCanvas ? "canvas" : "drawer"}
+        testId="worker-chat-stream"
+        scrollRef={scrollRef}
+        innerRef={streamInnerRef}
+        onScroll={handleScroll}
+        onClickBackground={(e) => {
+          if (!shouldIgnoreCardSelectClick(e) && selectedCardId) {
+            clearSelection();
+          }
+        }}
+        showScrollToBottom={showScrollToBottom}
+        hasNewMessages={hasNewMessages}
+        onScrollToBottom={() => scrollToBottom("smooth")}
+        scrollToBottomTestId="worker-scroll-to-bottom"
+        hostClassName={compact ? "" : "min-h-0 flex-1"}
+        scrollClassName={`gs-selectable ${streamHeightClass}`}
+        columnClassName={isCanvas ? "space-y-4" : "space-y-3"}
+        featherDeps={[displayEntries.length, rawLogs.length, loading]}
+        overlays={
+          <>
+            <ChatQuoteSelectionToolbar
+              containerRef={streamInnerRef}
+              sourceSession="worker_session"
+              active={canSendMessage}
+              suppressed={Boolean(contextMenu?.open)}
+              onQuoteSelection={handleStageQuote}
+              onAnnotateSelection={handleOpenInlineQuote}
+            />
+
+            <QuoteContextMenu
+              open={Boolean(contextMenu?.open)}
+              x={contextMenu?.x ?? 0}
+              y={contextMenu?.y ?? 0}
+              headerLabel={contextMenu?.headerLabel}
+              items={contextMenu?.items ?? []}
+              onClose={closeContextMenu}
+            />
+
+            <ChatTurnMinimapOutline
+              enabled={isCanvas}
+              items={outlineTurnItems}
+              activeId={activeOutlineId}
+              highlightedId={highlightedEntryId}
+              onSelectTurn={jumpToWorkerTarget}
+            />
+          </>
+        }
+      >
               {loading && displayEntries.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 py-10 text-[12px] gs-text-muted">
                   <StudioIcon name="loader" size="xs" spin />
@@ -1582,24 +1568,17 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                         onContextMenu={(e) =>
                           handleEntryContextMenu(e, entry, entry.body)
                         }
-                        className={`group flex items-start justify-end gap-2.5 transition ${
+                        className={`group flex flex-col items-end gap-1 transition ${
                           isEntryHighlighted ? "gs-message-jump-highlight" : ""
                         } ${entryQuoteStateClass}`}
                       >
-                        <div className="flex min-w-0 max-w-[calc(100%-46px)] sm:max-w-[78%] flex-col items-end gap-1">
-                          <ChatSenderHeaderLine
-                            align="right"
-                            displayName={currentUserIdentity.displayName}
-                            roleTitle={currentUserIdentity.roleTitle}
-                            timestamp={formatEntryClock(entry.createdAt) || undefined}
-                          />
-                          <div
-                            className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
-                              isCanvas
-                                ? "gs-chat-prose max-w-full rounded-[14px] rounded-br-[4px] px-3.5 py-2"
-                                : "gs-chat-prose-compact max-w-full rounded-[14px] rounded-br-[4px] px-3.5 py-2"
-                            }`}
-                          >
+                        <div
+                          className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
+                            isCanvas
+                              ? "gs-chat-prose max-w-[86%] sm:max-w-[78%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                              : "gs-chat-prose-compact max-w-[88%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                          }`}
+                        >
                           {entry.quotes && entry.quotes.length > 0 && (
                             <MessageQuoteList
                               quotes={entry.quotes}
@@ -1691,9 +1670,14 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                               {delivery.label}
                             </span>
                           )}
+                          {formatEntryClock(entry.createdAt) && (
+                            <span className="gs-text-muted">
+                              {formatEntryClock(entry.createdAt)}
+                            </span>
+                          )}
                         </div>
                         {inlineQuoteTarget?.targetId === entry.id && (
-                          <div className="w-full">
+                          <div className="w-full max-w-[88%]">
                             <ChatInlineQuoteComposer
                               quote={inlineQuoteTarget}
                               sessionKind="worker"
@@ -1707,10 +1691,6 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                             />
                           </div>
                         )}
-                        </div>
-                        <div className="mt-0.5 shrink-0">
-                          <ChatStreamAvatar identity={currentUserIdentity} />
-                        </div>
                       </div>
                     );
                   }
@@ -2164,6 +2144,15 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                     if (isConsecutiveDuplicateSystemNote) {
                       return null;
                     }
+                    const isRedundantInitialSessionStart =
+                      entry.subject === "session_started" &&
+                      Boolean(topStatusStripNode) &&
+                      /^\s*Worker\s+#1\b/.test(entry.body) &&
+                      /已启动会话\s*$/.test(entry.body) &&
+                      !/(热恢复|回退|loadSession|降级|切换)/.test(entry.body);
+                    if (isRedundantInitialSessionStart) {
+                      return null;
+                    }
                     return (
                       <div
                         key={entry.id}
@@ -2218,74 +2207,61 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                           ? `${roleLabel} Worker · ${entryClock}`
                           : undefined
                       }
-                      className={`group flex items-start gap-2.5 transition ${
+                      className={`group space-y-1.5 transition ${
                         isEntryHighlighted ? "gs-message-jump-highlight" : ""
                       } ${entryQuoteStateClass}`}
                     >
-                      <div className="mt-0.5 shrink-0">
-                        <ChatStreamAvatar
-                          identity={workerBotIdentity}
-                          status={entry.streaming && !isTerminalJob ? "running" : "idle"}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <ChatSenderHeaderLine
-                          displayName={workerBotIdentity.displayName}
-                          roleTitle={workerBotIdentity.roleTitle}
-                          timestamp={entryClock || undefined}
-                          extra={
-                            entry.streaming && !isTerminalJob ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--gs-text-secondary)]">
-                                <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
-                                <span>实时输出中</span>
-                              </span>
-                            ) : null
+                      {entry.streaming && !isTerminalJob && (
+                        <div className="flex items-center gap-2 text-[12px] gs-text-muted">
+                          <span className="inline-flex items-center gap-1.5 text-[var(--gs-text-secondary)]">
+                            <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+                            <span>实时输出中</span>
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <MarkdownContent
+                          content={normalizeWorkerProseMarkdown(entry.body)}
+                          context={{ surface: "chat", projectId }}
+                          className={
+                            isCanvas
+                              ? "gs-worker-prose"
+                              : "gs-chat-prose-compact gs-worker-prose"
                           }
                         />
-                        <div>
-                          <MarkdownContent
-                            content={normalizeWorkerProseMarkdown(entry.body)}
-                            context={{ surface: "chat", projectId }}
-                            className={
-                              isCanvas
-                                ? "gs-worker-prose"
-                                : "gs-chat-prose-compact gs-worker-prose"
-                            }
-                          />
-                        </div>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <QuoteSourceBadge
-                            targetId={entry.id}
-                            summary={entryQuoteSummary}
-                            onJumpToReference={() => {
-                              if (entryQuoteSummary.state === "draft") {
-                                inputRef.current?.focus();
-                              } else if (
-                                entryQuoteSummary.referencingMessageIds.length > 0
-                              ) {
-                                jumpToWorkerTarget(
-                                  entryQuoteSummary.referencingMessageIds[
-                                    entryQuoteSummary.referencingMessageIds.length - 1
-                                  ]!,
-                                );
-                              }
-                            }}
-                          />
-                        </div>
-                        {inlineQuoteTarget?.targetId === entry.id && (
-                          <ChatInlineQuoteComposer
-                            quote={inlineQuoteTarget}
-                            sessionKind="worker"
-                            submitting={sending}
-                            onStageToComposer={(q) => {
-                              handleStageQuote(q);
-                              setInlineQuoteTarget(null);
-                            }}
-                            onSendImmediately={handleSendInlineQuote}
-                            onCancel={() => setInlineQuoteTarget(null)}
-                          />
-                        )}
                       </div>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <QuoteSourceBadge
+                          targetId={entry.id}
+                          summary={entryQuoteSummary}
+                          onJumpToReference={() => {
+                            if (entryQuoteSummary.state === "draft") {
+                              inputRef.current?.focus();
+                            } else if (
+                              entryQuoteSummary.referencingMessageIds.length > 0
+                            ) {
+                              jumpToWorkerTarget(
+                                entryQuoteSummary.referencingMessageIds[
+                                  entryQuoteSummary.referencingMessageIds.length - 1
+                                ]!,
+                              );
+                            }
+                          }}
+                        />
+                      </div>
+                      {inlineQuoteTarget?.targetId === entry.id && (
+                        <ChatInlineQuoteComposer
+                          quote={inlineQuoteTarget}
+                          sessionKind="worker"
+                          submitting={sending}
+                          onStageToComposer={(q) => {
+                            handleStageQuote(q);
+                            setInlineQuoteTarget(null);
+                          }}
+                          onSendImmediately={handleSendInlineQuote}
+                          onCancel={() => setInlineQuoteTarget(null)}
+                        />
+                      )}
                     </div>
                   );
                 })
@@ -2325,44 +2301,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                   </span>
                 </div>
               )}
-            </div>
-          </div>
-
-        <ChatQuoteSelectionToolbar
-          containerRef={streamInnerRef}
-          sourceSession="worker_session"
-          active={canSendMessage}
-          suppressed={Boolean(contextMenu?.open)}
-          onQuoteSelection={handleStageQuote}
-          onAnnotateSelection={handleOpenInlineQuote}
-        />
-
-        <QuoteContextMenu
-          open={Boolean(contextMenu?.open)}
-          x={contextMenu?.x ?? 0}
-          y={contextMenu?.y ?? 0}
-          headerLabel={contextMenu?.headerLabel}
-          items={contextMenu?.items ?? []}
-          onClose={closeContextMenu}
-        />
-
-        {/* 向上阅读历史时的新消息回到底部圆形悬浮钮 */}
-        <ChatScrollToBottomButton
-          visible={showScrollToBottom}
-          testId="worker-scroll-to-bottom"
-          ariaLabel="回到底部"
-          title="回到底部"
-          onClick={() => scrollToBottom("smooth")}
-        />
-
-        <ChatTurnMinimapOutline
-          enabled={isCanvas}
-          items={outlineTurnItems}
-          activeId={activeOutlineId}
-          highlightedId={highlightedEntryId}
-          onSelectTurn={jumpToWorkerTarget}
-        />
-      </div>
+      </UnifiedMessageStream>
 
       {/* 直接向 Worker 发送双向消息输入框（全站唯一 UnifiedChatComposer） */}
       {showComposer && (
@@ -2532,8 +2471,8 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
         <div
           className={
             isCanvas
-              ? "shrink-0 bg-[var(--gs-bg)] px-3.5 sm:px-8 pb-3 pt-1"
-              : "shrink-0 bg-[var(--gs-bg)] px-3.5 pb-2 pt-1"
+              ? "shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-3 sm:px-6 pb-3 pt-1"
+              : "shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-3 pb-2 pt-1"
           }
         >
           <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : ""}>

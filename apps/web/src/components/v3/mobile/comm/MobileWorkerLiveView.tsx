@@ -311,6 +311,7 @@ export function MobileWorkerLiveView({
         <WorkerLiveChatPanel
           key={`${projectId}:${jobId}`}
           session={{
+            sessionKey: `${projectId}:${jobId}`,
             projectId,
             ticketId: jobId,
             taskTitle,

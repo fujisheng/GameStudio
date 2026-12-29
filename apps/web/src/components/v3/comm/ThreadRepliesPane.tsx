@@ -27,6 +27,7 @@ import type {
   RightDockPaneRenderContext,
 } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { useChatAutoScroll } from "../../../lib/use-chat-auto-scroll";
 import { MarkdownContent } from "../../MarkdownContent";
 import {
   ChatSenderHeaderLine,
@@ -35,6 +36,7 @@ import {
   resolveOtherHumanOrBotIdentity,
 } from "../../chat/ChatSenderIdentity";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
+import { UnifiedMessageStream } from "../../chat/UnifiedMessageStream";
 import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
@@ -73,17 +75,26 @@ export function ThreadRepliesPane({
   const [members, setMembers] = useState<ProjectOrgMember[]>([]);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const reqSeqRef = useRef(0);
+  const lastLoadKeyRef = useRef<string | null>(null);
+  const loadKey = `${projectId}:${threadId}:${rootMessageId ?? "auto"}`;
+  const sessionKey = `${loadKey}:${activeTab}`;
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
   const loadData = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    const reqLoadKey = loadKey;
     setError(null);
     try {
       const [msgRes, memRes, wiRes] = await Promise.all([
@@ -91,24 +102,34 @@ export function ThreadRepliesPane({
         api.listProjectOrgMembers(projectId).catch(() => ({ members: [] as ProjectOrgMember[] })),
         api.listWorkItems(projectId).catch(() => ({ items: [] as WorkItem[] })),
       ]);
+      if (reqSeqRef.current !== seq) return;
       setThread(msgRes.thread ?? null);
       setMessages(msgRes.messages ?? []);
       setMembers(memRes.members ?? []);
       setWorkItems(wiRes.items ?? []);
+      setLoadedSessionKey(reqLoadKey);
       if (msgRes.thread?.title) {
         updateTab({ title: `线程 · ${msgRes.thread.title}` });
       }
     } catch (err) {
+      if (reqSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "加载话题线程失败");
+      setLoadedSessionKey(reqLoadKey);
     } finally {
-      setLoading(false);
+      if (reqSeqRef.current === seq) {
+        setLoading(false);
+      }
     }
-  }, [projectId, threadId, updateTab]);
+  }, [loadKey, projectId, threadId, updateTab]);
 
   useEffect(() => {
-    setLoading(true);
+    if (lastLoadKeyRef.current !== loadKey) {
+      lastLoadKeyRef.current = loadKey;
+      setLoading(true);
+      setLoadedSessionKey(null);
+    }
     void loadData();
-  }, [loadData, messagesVersion]);
+  }, [loadData, loadKey, messagesVersion]);
 
   useEffect(() => {
     return subscribeCommThreadsChanged((changedProjectId) => {
@@ -260,6 +281,22 @@ export function ThreadRepliesPane({
     [openPane, projectId],
   );
 
+  const lastReply = replies[replies.length - 1];
+  const {
+    handleScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+  } = useChatAutoScroll({
+    scrollRef,
+    innerRef,
+    sessionKey,
+    dataReady: activeTab === "replies" && !loading && loadedSessionKey === loadKey,
+    contentVersion: `${rootMessage?.id ?? ""}:${replies.length}:${lastReply?.id ?? ""}:${lastReply?.bodyMd.length ?? 0}`,
+    tailKey: `${replies.length}:${lastReply?.id ?? ""}`,
+  });
+
   const handleSendReply = async () => {
     const text = replyDraft.trim();
     if (!text || !rootMessage || sending) return;
@@ -281,6 +318,7 @@ export function ThreadRepliesPane({
       });
       setReplyDraft("");
       mentionAutocomplete.resetMentions();
+      notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       await loadData();
     } catch (err) {
@@ -379,7 +417,19 @@ export function ThreadRepliesPane({
 
       {activeTab === "replies" ? (
         <>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+          <UnifiedMessageStream
+            variant="compact"
+            testId="thread-replies-scroll-container"
+            scrollRef={scrollRef}
+            innerRef={innerRef}
+            onScroll={handleScroll}
+            showScrollToBottom={showScrollToBottom}
+            hasNewMessages={hasNewMessages}
+            onScrollToBottom={() => scrollToBottom("smooth")}
+            scrollToBottomTestId="thread-replies-scroll-to-bottom"
+            columnClassName="space-y-3"
+            featherDeps={[replies.length, loading]}
+          >
             {rootMessage && rootIdentity ? (
               <div className="flex items-start gap-2.5 rounded-[10px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-3">
                 <button
@@ -517,7 +567,7 @@ export function ThreadRepliesPane({
                 })}
               </div>
             )}
-          </div>
+          </UnifiedMessageStream>
 
           <UnifiedChatComposer
             variant="compact"

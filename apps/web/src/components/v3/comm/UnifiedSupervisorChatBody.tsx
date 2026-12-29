@@ -25,6 +25,7 @@ import {
 } from "../../../lib/composer-controls";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { useChatAutoScroll } from "../../../lib/use-chat-auto-scroll";
 import {
   DISPATCH_IMAGE_ACCEPT,
   useComposerImages,
@@ -103,6 +104,7 @@ export function UnifiedSupervisorChatBody({
 
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(() => readCommDraft(resolvedScope, "supervisor"));
   const [exploreMode, setExploreMode] = useState(false);
@@ -117,8 +119,11 @@ export function UnifiedSupervisorChatBody({
     missions ? [...missions] : [],
   );
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const lastSessionKeyRef = useRef<string | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqSeqRef = useRef(0);
+  const sessionKey = `${projectId}:${homeThread.id}`;
 
   useEffect(() => {
     return () => {
@@ -162,24 +167,33 @@ export function UnifiedSupervisorChatBody({
 
   const loadMessages = useCallback(async () => {
     const seq = ++reqSeqRef.current;
+    const reqSessionKey = sessionKey;
     setError(null);
     try {
       const res = await api.listOrgThreadMessages(projectId, homeThread.id);
       if (reqSeqRef.current !== seq) return;
       setMessages(Array.isArray(res?.messages) ? res.messages : []);
+      setLoadedSessionKey(reqSessionKey);
     } catch (err) {
       if (reqSeqRef.current !== seq) return;
       setError(err instanceof Error ? err.message : "加载主管对话失败");
+      setLoadedSessionKey(reqSessionKey);
     } finally {
       if (reqSeqRef.current === seq) {
         setLoading(false);
       }
     }
-  }, [homeThread.id, projectId]);
+  }, [homeThread.id, projectId, sessionKey]);
 
   useEffect(() => {
+    if (lastSessionKeyRef.current !== sessionKey) {
+      lastSessionKeyRef.current = sessionKey;
+      setMessages([]);
+      setLoading(true);
+      setLoadedSessionKey(null);
+    }
     void loadMessages();
-  }, [loadMessages, messagesVersion]);
+  }, [loadMessages, messagesVersion, sessionKey]);
 
   useEffect(() => {
     return subscribeCommThreadsChanged((changedId) => {
@@ -315,9 +329,27 @@ export function UnifiedSupervisorChatBody({
     enabled: outlineTurnItems.length >= 2,
     pinnedId: highlightedMsgId,
   });
+  const lastVisibleMsg = visibleMessages[visibleMessages.length - 1];
+  const {
+    handleScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+    pauseAutoFollow,
+  } = useChatAutoScroll({
+    scrollRef,
+    innerRef,
+    sessionKey,
+    dataReady: !loading && loadedSessionKey === sessionKey,
+    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${inlineBriefSlot ? 1 : 0}`,
+    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}`,
+  });
+
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
     const container = scrollRef.current;
     if (!container) return;
+    pauseAutoFollow();
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
         ? CSS.escape(turnId)
@@ -333,7 +365,7 @@ export function UnifiedSupervisorChatBody({
     highlightTimerRef.current = setTimeout(() => {
       setHighlightedMsgId((cur) => (cur === turnId ? null : cur));
     }, 1800);
-  }, []);
+  }, [pauseAutoFollow]);
 
   const canSubmit =
     !hasUploadingAttachments &&
@@ -365,6 +397,7 @@ export function UnifiedSupervisorChatBody({
       updateDraft("");
       setPendingLinks([]);
       clearPendingAttachments();
+      notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       studio?.bumpOrgMessagesVersion?.(projectId);
       if (reqSeqRef.current !== sendSeq) return;
@@ -412,6 +445,13 @@ export function UnifiedSupervisorChatBody({
       <UnifiedMessageStream
         variant="canvas"
         scrollRef={scrollRef}
+        innerRef={innerRef}
+        onScroll={handleScroll}
+        showScrollToBottom={showScrollToBottom}
+        hasNewMessages={hasNewMessages}
+        onScrollToBottom={() => scrollToBottom("smooth")}
+        scrollToBottomTestId="supervisor-scroll-to-bottom"
+        featherDeps={[visibleMessages.length, loading]}
         overlays={
           <ChatTurnMinimapOutline
             items={outlineTurnItems}

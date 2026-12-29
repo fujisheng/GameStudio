@@ -237,6 +237,11 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
       />,
     );
 
+    const panel = screen.getByTestId("worker-live-chat-panel");
+    expect(panel.className).toContain("bg-[var(--page-canvas,var(--gs-bg))]");
+    expect(panel.className.split(/\s+/)).not.toContain("bg-[var(--gs-bg)]");
+    expect(screen.getByTestId("worker-chat-stream").className).toContain("sm:px-6");
+
     const composerWrapper = screen.getByTestId("worker-chat-composer");
     expect(composerWrapper.className).toContain("bg-transparent");
     expect(composerWrapper.className).not.toContain("border-t");

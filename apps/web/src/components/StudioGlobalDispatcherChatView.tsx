@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,7 +31,6 @@ import {
   fromDispatchOutline,
   useChatOutlineScrollSpy,
 } from "../lib/chat-outline";
-import { isNearScrollBottom } from "../lib/chat-pagination";
 import {
   classifyChatMessageSpacing,
   classifyTrailingBlockSpacing,
@@ -40,6 +40,7 @@ import {
   CHAT_CANVAS_SCROLL_CLASS,
   CHAT_USER_BUBBLE_CANVAS_CLASS,
 } from "../lib/chat-surface";
+import { useChatAutoScroll } from "../lib/use-chat-auto-scroll";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
@@ -290,7 +291,6 @@ export function StudioGlobalDispatcherChatView({
   );
 
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [lightboxState, setLightboxState] = useState<{
     items: MediaLightboxItem[];
     index: number;
@@ -307,8 +307,10 @@ export function StudioGlobalDispatcherChatView({
   const messageElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isNearBottomRef = useRef(true);
-  const hasInitialScrolledRef = useRef(false);
+  const pendingPrependScrollRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
@@ -359,12 +361,22 @@ export function StudioGlobalDispatcherChatView({
 
   const handleLoadOlder = async () => {
     if (!pagination?.oldestCursor || loadingOlder) return;
+    const el = scrollRef.current;
+    const snapshot = el
+      ? { prevScrollHeight: el.scrollHeight, prevScrollTop: el.scrollTop }
+      : null;
     setLoadingOlder(true);
     try {
       const page = await api.listGlobalDispatchMessages({
         limit: 40,
         beforeCursor: pagination.oldestCursor,
       });
+      pendingPrependScrollRef.current = scrollRef.current
+        ? {
+            prevScrollHeight: scrollRef.current.scrollHeight,
+            prevScrollTop: scrollRef.current.scrollTop,
+          }
+        : snapshot;
       setMessages((prev) => {
         const seen = new Set(prev.map((m) => m.id));
         const older = page.messages.filter((m) => !seen.has(m.id));
@@ -375,18 +387,6 @@ export function StudioGlobalDispatcherChatView({
       setLoadingOlder(false);
     }
   };
-
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (behavior === "smooth" && typeof el.scrollTo === "function") {
-      el.scrollTo({ top: el.scrollHeight, behavior });
-    } else {
-      el.scrollTop = el.scrollHeight;
-    }
-    isNearBottomRef.current = true;
-    setShowScrollToBottom(false);
-  }, []);
 
   const toggleTargetProject = (projectId: string) => {
     setSelectedTargetIds((prev) =>
@@ -459,8 +459,7 @@ export function StudioGlobalDispatcherChatView({
     setSending(true);
     setSendError(null);
     setNowMs(sentAt);
-    isNearBottomRef.current = true;
-    setShowScrollToBottom(false);
+    notifyUserSentMessage();
     setJustSentPulse(true);
     if (sendPulseTimerRef.current) {
       clearTimeout(sendPulseTimerRef.current);
@@ -635,6 +634,7 @@ export function StudioGlobalDispatcherChatView({
   };
 
   const handleSelectOutlineItem = (messageId: string) => {
+    pauseAutoFollow();
     setHighlightedMsgId(messageId);
     const el = messageElRefs.current.get(messageId);
     el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
@@ -943,26 +943,35 @@ export function StudioGlobalDispatcherChatView({
     }
   }, [pendingTurn, derivedStatus?.stage]);
 
-  useEffect(() => {
+  const lastGlobalMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+  const globalSessionKey = `global:${scope.kind}:${thread?.id ?? "root"}`;
+  const {
+    handleScroll: handleGlobalScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+    pauseAutoFollow,
+    isNearBottomRef,
+  } = useChatAutoScroll({
+    scrollRef,
+    innerRef: streamRef,
+    sessionKey: globalSessionKey,
+    dataReady: !loading,
+    contentVersion: `${messages.length}:${lastGlobalMsg?.id ?? ""}:${pendingTurn?.clientId ?? ""}:${derivedStatus?.stage ?? ""}`,
+    tailKey: `${lastGlobalMsg?.id ?? ""}:${pendingTurn?.clientId ?? ""}`,
+    nearBottomThresholdPx: 96,
+    shouldSuppressAutoPin: () => loadingOlder || Boolean(pendingPrependScrollRef.current),
+  });
+
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (!el || loading) return;
-    if (!hasInitialScrolledRef.current) {
-      hasInitialScrolledRef.current = true;
-      el.scrollTop = el.scrollHeight;
-      setShowScrollToBottom(false);
-      return;
-    }
-    if (isNearBottomRef.current && !loadingOlder) {
-      el.scrollTop = el.scrollHeight;
-      setShowScrollToBottom(false);
-    }
-  }, [
-    loading,
-    loadingOlder,
-    messages.length,
-    pendingTurn?.clientId,
-    derivedStatus?.stage,
-  ]);
+    if (!el || !pendingPrependScrollRef.current) return;
+    const { prevScrollHeight, prevScrollTop } = pendingPrependScrollRef.current;
+    pendingPrependScrollRef.current = null;
+    const delta = el.scrollHeight - prevScrollHeight;
+    el.scrollTop = prevScrollTop + Math.max(0, delta);
+  }, [messages.length]);
 
   const lastPersistedMessage =
     messages.length > 0 ? messages[messages.length - 1]! : null;
@@ -984,13 +993,7 @@ export function StudioGlobalDispatcherChatView({
                 clearSelection();
               }
             }}
-            onScroll={() => {
-              const el = scrollRef.current;
-              if (!el) return;
-              const nearBottom = isNearScrollBottom(el);
-              isNearBottomRef.current = nearBottom;
-              setShowScrollToBottom(!nearBottom);
-            }}
+            onScroll={handleGlobalScroll}
             className={CHAT_CANVAS_SCROLL_CLASS}
           >
             <div
@@ -2078,6 +2081,7 @@ export function StudioGlobalDispatcherChatView({
 
           <ChatScrollToBottomButton
             visible={showScrollToBottom}
+            hasNewMessages={hasNewMessages}
             testId="global-scroll-to-bottom"
             ariaLabel="回到底部"
             title="回到底部"

@@ -18,9 +18,9 @@ import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { IconActionButton } from "./ui/IconActionButton";
 import type { ConversationKind, Message, TaskStatus } from "@gamestudio/protocol";
 import { api } from "../lib/api";
-import { isNearScrollBottom } from "../lib/chat-pagination";
 import { TASK_STATUS_LABELS, formatTimeShort } from "../lib/format";
 import { useStudio, type TranscriptDeltaEntry } from "../lib/store";
+import { useChatAutoScroll } from "../lib/use-chat-auto-scroll";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -119,7 +119,7 @@ export function TaskChatPanel({
       resolveOtherHumanOrBotIdentity({
         kind: "bot",
         displayName: agentLabel || "Agent",
-        defaultRoleTitle: "执行代理",
+        defaultRoleTitle: null,
         defaultAvatarId: "b02",
       }),
     [agentLabel],
@@ -148,7 +148,7 @@ export function TaskChatPanel({
   );
   const [replyErrors, setReplyErrors] = useState<Record<string, string>>({});
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [loadedSessionKey, setLoadedSessionKey] = useState<string | null>(null);
 
   if (trackedTaskId !== taskId) {
     setTrackedTaskId(taskId);
@@ -167,12 +167,12 @@ export function TaskChatPanel({
   const settledRunIdsRef = useRef(settledRunIds);
   settledRunIdsRef.current = settledRunIds;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const innerListRef = useRef<HTMLDivElement | null>(null);
   const { scrollRef: featherScrollRef } = useScrollFeather(scrollContainerRef, [
     msgState.items.length,
     msgState.visibleCount,
     loading,
   ]);
-  const pendingBottomPinRef = useRef(true);
   const pendingPrependScrollRef = useRef<{
     prevScrollHeight: number;
     prevScrollTop: number;
@@ -259,8 +259,9 @@ export function TaskChatPanel({
     setFeedbackBanner(null);
     setReplyErrors({});
     setReplyingMessageId(null);
+    const sessionKeyForReq = `${taskId}:${threadKind}`;
     setLoading(true);
-    pendingBottomPinRef.current = true;
+    setLoadedSessionKey(null);
     pendingPrependScrollRef.current = null;
 
     void (async () => {
@@ -278,6 +279,7 @@ export function TaskChatPanel({
           visibleCount: INITIAL_WINDOW_SIZE,
         });
         setNextCursor(res.nextCursor);
+        setLoadedSessionKey(sessionKeyForReq);
         if (threadKind === "task_session") {
           clearSettledLiveDeltas(liveSnapshot, res.items);
         }
@@ -287,6 +289,7 @@ export function TaskChatPanel({
         }
         setMsgState({ items: [], visibleCount: INITIAL_WINDOW_SIZE });
         setNextCursor(null);
+        setLoadedSessionKey(sessionKeyForReq);
         setFeedbackBanner(
           err instanceof Error ? err.message : "加载对话记录失败",
         );
@@ -403,43 +406,6 @@ export function TaskChatPanel({
     }
   };
 
-  useLayoutEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) {
-      return;
-    }
-    if (pendingPrependScrollRef.current) {
-      const { prevScrollHeight, prevScrollTop } =
-        pendingPrependScrollRef.current;
-      pendingPrependScrollRef.current = null;
-      const delta = el.scrollHeight - prevScrollHeight;
-      el.scrollTop = prevScrollTop + Math.max(0, delta);
-      return;
-    }
-    if (pendingBottomPinRef.current && !loading) {
-      pendingBottomPinRef.current = false;
-      el.scrollTop = el.scrollHeight;
-      setShowScrollToBottom(false);
-    }
-  }, [taskId, threadKind, loading, msgState.items.length, msgState.visibleCount]);
-
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    if (behavior === "smooth" && typeof el.scrollTo === "function") {
-      el.scrollTo({ top: el.scrollHeight, behavior });
-    } else {
-      el.scrollTop = el.scrollHeight;
-    }
-    setShowScrollToBottom(false);
-  }, []);
-
-  const handleScroll = useCallback(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    setShowScrollToBottom(!isNearScrollBottom(el, 48));
-  }, []);
-
   const messages = msgState.items;
   const visibleCount = msgState.visibleCount;
   const hiddenEarlierCount = Math.max(0, messages.length - visibleCount);
@@ -514,6 +480,44 @@ export function TaskChatPanel({
     return blocks;
   }, [threadKind, liveDeltas, persistedMaxByRun]);
 
+  const sessionKey = `${taskId}:${threadKind}`;
+  const lastMsg = visibleMessages[visibleMessages.length - 1];
+  const lastLive = groupedLiveBlocks[groupedLiveBlocks.length - 1];
+  const lastLiveLen =
+    lastLive && (lastLive.kind === "assistant" || lastLive.kind === "thinking")
+      ? lastLive.text.length
+      : 0;
+  const {
+    handleScroll,
+    showScrollToBottom,
+    hasNewMessages,
+    scrollToBottom,
+    notifyUserSentMessage,
+  } = useChatAutoScroll({
+    scrollRef: scrollContainerRef,
+    innerRef: innerListRef,
+    sessionKey,
+    dataReady: !loading && loadedSessionKey === sessionKey,
+    contentVersion: `${visibleMessages.length}:${lastMsg?.id ?? ""}:${groupedLiveBlocks.length}:${lastLive?.key ?? ""}:${lastLiveLen}`,
+    tailKey: `${lastMsg?.id ?? ""}:${groupedLiveBlocks.length}:${lastLive?.key ?? ""}`,
+    nearBottomThresholdPx: 48,
+    shouldSuppressAutoPin: () => Boolean(pendingPrependScrollRef.current),
+  });
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) {
+      return;
+    }
+    if (pendingPrependScrollRef.current) {
+      const { prevScrollHeight, prevScrollTop } =
+        pendingPrependScrollRef.current;
+      pendingPrependScrollRef.current = null;
+      const delta = el.scrollHeight - prevScrollHeight;
+      el.scrollTop = prevScrollTop + Math.max(0, delta);
+    }
+  }, [taskId, threadKind, loading, msgState.items.length, msgState.visibleCount]);
+
   const repliedQuestionIds = useMemo(() => {
     const set = new Set<string>();
     for (const m of messages) {
@@ -542,7 +546,7 @@ export function TaskChatPanel({
         memberId: producerMemberId ?? undefined,
       });
       setComposerText("");
-      pendingBottomPinRef.current = true;
+      notifyUserSentMessage();
       setMsgState((prev) =>
         prev.items.some((m) => m.id === res.message.id)
           ? prev
@@ -612,7 +616,7 @@ export function TaskChatPanel({
         memberId: producerMemberId ?? undefined,
       });
       setReplyDrafts((prev) => ({ ...prev, [questionMsgId]: "" }));
-      pendingBottomPinRef.current = true;
+      notifyUserSentMessage();
       setMsgState((prev) =>
         prev.items.some((m) => m.id === res.replyMessage.id)
           ? prev
@@ -715,7 +719,7 @@ export function TaskChatPanel({
           onScroll={handleScroll}
           className="gs-scroll-feather flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane bg-[var(--page-canvas,var(--gs-bg))] p-3.5"
         >
-        <div className="gs-stack-list">
+        <div ref={innerListRef} className="gs-stack-list">
         {(hiddenEarlierCount > 0 || nextCursor) && (
           <div className="flex justify-center pb-1">
             <button
@@ -809,6 +813,78 @@ export function TaskChatPanel({
           const replyErr = replyErrors[msg.id];
 
           const senderIdentity = isHuman ? currentUserIdentity : agentIdentity;
+
+          if (threadKind === "task_session") {
+            return (
+              <div
+                key={msg.id}
+                data-task-message-id={msg.id}
+                className={
+                  isHuman
+                    ? "flex flex-col items-end gap-1"
+                    : "space-y-1.5"
+                }
+              >
+                <div
+                  className={
+                    isHuman
+                      ? "gs-unified-user-bubble gs-user-bubble max-w-[86%] rounded-[14px] rounded-br-[4px] px-3.5 py-2 space-y-1.5"
+                      : "w-full space-y-1.5 text-[var(--foreground,var(--gs-text))]"
+                  }
+                >
+                  <MarkdownContent
+                    content={msg.bodyMd}
+                    className="gs-chat-prose-compact"
+                    context={{
+                      surface: "chat",
+                      projectId: selectedProjectId !== "all" ? selectedProjectId : null,
+                    }}
+                  />
+                  {needsInlineReply && (
+                    <div className="pt-1.5 border-t border-[var(--gs-border)] space-y-1.5">
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          aria-label={`回复提问-${msg.id}`}
+                          disabled={isReplying}
+                          value={replyDrafts[msg.id] ?? ""}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({
+                              ...prev,
+                              [msg.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="回复 Agent 提问..."
+                          className="gs-input flex-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
+                        />
+                        <button
+                          type="button"
+                          disabled={isReplying || !(replyDrafts[msg.id] ?? "").trim()}
+                          onClick={() => void handleReplyQuestion(msg.id)}
+                          className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          {isReplying ? "回复中..." : "回复"}
+                        </button>
+                      </div>
+                      {replyErr && (
+                        <div
+                          role="alert"
+                          className="gs-callout gs-callout-danger rounded px-2 py-1 text-[11px]"
+                        >
+                          {replyErr}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+                {formatTimeShort(msg.createdAt) ? (
+                  <span className="px-1 text-[11px] gs-text-muted tabular-nums">
+                    {formatTimeShort(msg.createdAt)}
+                  </span>
+                ) : null}
+              </div>
+            );
+          }
 
           return (
             <div
@@ -989,6 +1065,7 @@ export function TaskChatPanel({
 
         <ChatScrollToBottomButton
           visible={showScrollToBottom}
+          hasNewMessages={hasNewMessages}
           testId="task-chat-scroll-to-bottom"
           ariaLabel="回到底部"
           title="回到底部"
@@ -1041,7 +1118,7 @@ export function TaskChatPanel({
           }}
         />
       ) : (
-        <div className="shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 space-y-2">
+        <div className="shrink-0 bg-[var(--page-canvas,var(--gs-bg))] px-2.5 pb-2.5 pt-1.5 space-y-2">
           {feedbackBanner && (
             <div
               role="status"

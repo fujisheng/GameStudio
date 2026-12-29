@@ -366,6 +366,24 @@ describe("Phase 4-1 · Unified Supervisor Spine & Global Multi-Bot UI", () => {
     });
     expect(postedBodies[0]?.url).toContain("/org/threads/thread-home-p4-1/messages");
     expect(postedBodies[0]?.body.bodyMd).toBe("请先做连招原型探索");
+
+    // Verify unified supervisor spine auto-scrolls and renders centered scroll-to-bottom button
+    const scrollEl = root.querySelector(".gs-scroll-feather") as HTMLElement | null;
+    expect(scrollEl).toBeTruthy();
+    if (scrollEl) {
+      Object.defineProperty(scrollEl, "scrollHeight", { value: 1400, configurable: true });
+      Object.defineProperty(scrollEl, "clientHeight", { value: 400, configurable: true });
+      Object.defineProperty(scrollEl, "scrollTop", { value: 80, writable: true, configurable: true });
+      fireEvent.scroll(scrollEl);
+      const scrollBtn = await screen.findByTestId("supervisor-scroll-to-bottom");
+      expect(scrollBtn.textContent?.trim() ?? "").toBe("");
+      expect(scrollBtn).toHaveAttribute("data-chat-scroll-bottom", "true");
+      fireEvent.click(scrollBtn);
+      expect(scrollEl.scrollTop).toBe(1400);
+      await waitFor(() => {
+        expect(screen.queryByTestId("supervisor-scroll-to-bottom")).toBeNull();
+      });
+    }
   });
 
   it("falls back smoothly to legacy spine when director has no home thread", async () => {

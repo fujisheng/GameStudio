@@ -490,7 +490,7 @@ export function ProjectWorkerLiveSessionView({
       </header>
 
       {error && (
-        <div className="shrink-0 px-3.5 sm:px-8 pt-2">
+        <div className="shrink-0 px-3 sm:px-6 pt-2">
           <div
             role="alert"
             className="mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl gs-callout gs-callout-danger px-3.5 py-2 text-xs"
@@ -511,6 +511,7 @@ export function ProjectWorkerLiveSessionView({
       <WorkerLiveChatPanel
         key={`${projectId}:${jobId}`}
         session={{
+          sessionKey: `${projectId}:${jobId}:${selectedAssignmentId ?? "all"}`,
           projectId,
           ticketId: jobId,
           taskTitle,

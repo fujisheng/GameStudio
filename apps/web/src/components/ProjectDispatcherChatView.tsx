@@ -507,6 +507,7 @@ export function ProjectDispatcherChatView({
     "chat-cui-palette",
   );
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [hasNewMessages, setHasNewMessages] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -609,6 +610,7 @@ export function ProjectDispatcherChatView({
     setPagination(null);
     setHighlightedMessageId(null);
     setShowScrollToBottom(false);
+    setHasNewMessages(false);
     setPendingQuotes([]);
     setInlineQuoteTarget(null);
     loadingOlderRef.current = false;
@@ -801,6 +803,8 @@ export function ProjectDispatcherChatView({
               setPagination(nextMergedPagination);
               if (appendedNewTail && isNearBottomRef.current) {
                 pendingBottomPinRef.current = true;
+              } else if (appendedNewTail) {
+                setHasNewMessages(true);
               }
             }
           }
@@ -882,6 +886,8 @@ export function ProjectDispatcherChatView({
               setPagination(nextClientPag);
               if (appendedNewTail && isNearBottomRef.current) {
                 pendingBottomPinRef.current = true;
+              } else if (appendedNewTail) {
+                setHasNewMessages(true);
               }
             }
           }
@@ -997,6 +1003,7 @@ export function ProjectDispatcherChatView({
         return false;
       }
       pendingBottomPinRef.current = false;
+      postSwitchObserverCleanupRef.current?.();
       const behavior =
         preferredBehavior ?? (getPrefersReducedMotion() ? "auto" : "smooth");
       if (behavior === "auto" && container.clientHeight > 0) {
@@ -1043,6 +1050,7 @@ export function ProjectDispatcherChatView({
     isNearBottomRef.current = true;
     lastScrollTopRef.current = container.scrollTop;
     setShowScrollToBottom(false);
+    setHasNewMessages(false);
   }, []);
 
   const schedulePostSwitchBottomGuard = useCallback(() => {
@@ -1059,6 +1067,7 @@ export function ProjectDispatcherChatView({
       active = false;
       observer.disconnect();
       clearTimeout(timer);
+      container.removeEventListener("load", onCaptureLoad, true);
       container.removeEventListener("wheel", cancel);
       container.removeEventListener("touchstart", cancel);
       container.removeEventListener("pointerdown", cancel);
@@ -1071,11 +1080,16 @@ export function ProjectDispatcherChatView({
       if (!active) return;
       container.scrollTop = container.scrollHeight;
     });
+    const onCaptureLoad = () => {
+      if (!active) return;
+      container.scrollTop = container.scrollHeight;
+    };
     observer.observe(inner);
+    container.addEventListener("load", onCaptureLoad, true);
     container.addEventListener("wheel", cancel, { passive: true });
     container.addEventListener("touchstart", cancel, { passive: true });
     container.addEventListener("pointerdown", cancel, { passive: true });
-    const timer = setTimeout(cancel, 350);
+    const timer = setTimeout(cancel, 1500);
     postSwitchObserverCleanupRef.current = cancel;
   }, []);
 
@@ -1814,6 +1828,7 @@ export function ProjectDispatcherChatView({
       setPagination(nextPag);
       if (!nextPag.hasMoreNewer) {
         setShowScrollToBottom(false);
+        setHasNewMessages(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载较新消息失败");
@@ -2138,6 +2153,9 @@ export function ProjectDispatcherChatView({
     setShowScrollToBottom(
       !nearBottom || Boolean(paginationRef.current?.hasMoreNewer),
     );
+    if (nearBottom && !paginationRef.current?.hasMoreNewer) {
+      setHasNewMessages(false);
+    }
 
     const isScrollingUp = el.scrollTop < lastScrollTopRef.current;
     if (
@@ -4084,6 +4102,7 @@ export function ProjectDispatcherChatView({
 
               <ChatScrollToBottomButton
                 visible={isDetachedHistory || showScrollToBottom}
+                hasNewMessages={hasNewMessages}
                 testId={
                   isDetachedHistory
                     ? "chat-jump-latest-button"
