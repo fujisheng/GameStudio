@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  FileAccessModeSchema,
+  FullCheckoutReasonCodeSchema,
+  WorkspaceModeV2Schema,
+  WorkspacePolicyConfigSchema,
+} from "./workspace-policy.js";
 
 /**
  * Pure leaf module defining unified member runtime policy contracts,
@@ -6,7 +12,8 @@ import { z } from "zod";
  * dynamic groups, resident session / mind checkpoint records, and unified
  * agent / group tool input schemas.
  *
- * Imports ONLY `zod` to guarantee zero circular dependencies across `@gamestudio/protocol`.
+ * Imports ONLY `zod` and pure leaf `./workspace-policy.js` to guarantee zero
+ * circular dependencies across `@gamestudio/protocol`.
  */
 
 // ==================== Policy Mode Enums ====================
@@ -189,10 +196,23 @@ export const ProjectOrgRuntimeConfigSchema = z.object({
   delegationMode: DelegationPolicyModeSchema.nullable().default(null),
   autoGroupMode: AutoGroupPolicyModeSchema.nullable().default(null),
   summaryCadence: SummaryCadenceModeSchema.nullable().default(null),
+  workspacePolicy: WorkspacePolicyConfigSchema.nullable().optional(),
   updatedAt: z.number().int().nonnegative(),
 });
 export type ProjectOrgRuntimeConfig = z.infer<
   typeof ProjectOrgRuntimeConfigSchema
+>;
+
+/** Partial update schema for `PATCH /api/projects/:projectId/org/runtime-config`. */
+export const ProjectOrgRuntimeConfigPatchSchema = z.object({
+  tokenEconomyMode: TokenEconomyModeSchema.nullable().optional(),
+  delegationMode: DelegationPolicyModeSchema.nullable().optional(),
+  autoGroupMode: AutoGroupPolicyModeSchema.nullable().optional(),
+  summaryCadence: SummaryCadenceModeSchema.nullable().optional(),
+  workspacePolicy: WorkspacePolicyConfigSchema.nullable().optional(),
+});
+export type ProjectOrgRuntimeConfigPatch = z.infer<
+  typeof ProjectOrgRuntimeConfigPatchSchema
 >;
 
 // ==================== Usage Metering ====================
@@ -346,6 +366,10 @@ export const OrgAgentDispatchDecisionSchema = z.object({
   dependsOnTicketIds: z.array(z.string().trim().min(1)).max(30).optional(),
   summaryRef: z.string().trim().max(500).optional(),
   artifactIds: z.array(z.string().trim().min(1)).max(30).optional(),
+  workspaceMode: WorkspaceModeV2Schema.optional(),
+  accessMode: FileAccessModeSchema.optional(),
+  targetPaths: z.array(z.string().trim().min(1).max(300)).max(64).optional(),
+  fullCheckoutReason: FullCheckoutReasonCodeSchema.optional(),
 });
 export type OrgAgentDispatchDecision = z.infer<
   typeof OrgAgentDispatchDecisionSchema

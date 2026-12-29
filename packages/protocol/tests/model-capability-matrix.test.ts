@@ -264,6 +264,7 @@ describe("v3.1 model capability matrix schemas & vocabularies", () => {
       "matrix_quality_bias",
       "matrix_economy_fast",
       "matrix_retry_effort_bump",
+      "matrix_downgrade_fallback",
       "stopped_matrix_empty",
     ]) {
       expect(DispatchSelectionSourceSchema.safeParse(src).success).toBe(true);
@@ -617,6 +618,83 @@ describe("resolveModelPoolDispatch pure core & pool visibility", () => {
     expect(bump.resolved).toBe(true);
     expect(bump.selectionSource).toBe("matrix_retry_effort_bump");
     expect(bump.selected?.effort).toBe("xhigh");
+  });
+
+  it("supports opt-in matrix_downgrade_fallback with degradedFrom while keeping strict mode & hard media caps blocked", () => {
+    const pool: ModelPoolConfig = {
+      ...makeDefaultPool(),
+      entries: [
+        {
+          providerId: "antigravity",
+          modelId: "gemini-2.5-flash",
+          cells: { text: "low", coding: "medium", reasoning: "low", vision: "low" },
+        },
+      ],
+    };
+
+    // Default strict mode stays blocked
+    const strict = resolveModelPoolDispatch(
+      { phase: "initial", requiredTags: ["reasoning"], difficulty: "high" },
+      { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+    );
+    expect(strict.resolved).toBe(false);
+    expect(strict.skippedCandidates.some((s) => s.reason === "below_difficulty_floor")).toBe(true);
+
+    // Opt-in downgrade selects best lower-difficulty match with structured degradedFrom notice
+    const downgraded = resolveModelPoolDispatch(
+      {
+        phase: "initial",
+        requiredTags: ["reasoning"],
+        difficulty: "high",
+        allowDifficultyDowngradeInPool: true,
+      },
+      { providers: makeMatrixProviders(), modelPool: pool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+    );
+    expect(downgraded.resolved).toBe(true);
+    expect(downgraded.selectionSource).toBe("matrix_downgrade_fallback");
+    expect(downgraded.selected?.modelId).toBe("gemini-2.5-flash");
+    expect(downgraded.degradedFrom).toMatchObject({
+      effectiveProviderId: "antigravity",
+      effectiveModelId: "gemini-2.5-flash",
+      reasonCode: "matrix_downgrade_fallback",
+      capabilityLoss: ["difficulty:high->low"],
+    });
+
+    // Hard media capabilities never downgrade even when opt-in flag is true
+    const mediaPool: ModelPoolConfig = {
+      ...makeDefaultPool(),
+      entries: [
+        {
+          providerId: "antigravity",
+          modelId: "gemini-2.5-flash",
+          cells: { text: "low", image_generation: "low", video_generation: "low" },
+        },
+      ],
+    };
+    const imgProviders = makeMatrixProviders();
+    imgProviders[0]!.capabilities!.push("native_image_gen", "native_video_gen");
+    expect(
+      resolveModelPoolDispatch(
+        {
+          phase: "initial",
+          requiredTags: ["image_generation"],
+          difficulty: "high",
+          allowDifficultyDowngradeInPool: true,
+        },
+        { providers: imgProviders, modelPool: mediaPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+      ).resolved,
+    ).toBe(false);
+    expect(
+      resolveModelPoolDispatch(
+        {
+          phase: "initial",
+          requiredTags: ["video_generation"],
+          difficulty: "high",
+          allowDifficultyDowngradeInPool: true,
+        },
+        { providers: imgProviders, modelPool: mediaPool, policy: DEFAULT_MODEL_FALLBACK_POLICY },
+      ).resolved,
+    ).toBe(false);
   });
 });
 

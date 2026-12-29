@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_TRUE_ORG_PERMISSIONS,
   BOT_HARD_FORBIDDEN_PERMISSIONS,
+  BotReplyPolicySchema,
+  BotReplyScenarioSchema,
   BotTurnSchema,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   assertBotToolSurfaceReadOnlyAndCoordination,
@@ -9,9 +11,11 @@ import {
   evaluateBotEffectivePermissions,
   getAllowedGsorgToolNames,
   isBotAckOnlyMessage,
+  isGreetingOrSmalltalkMessage,
   isNoReplyResponse,
   makeOrgPermissionsMap,
   normalizeOrgSettings,
+  resolveBotReplyPolicy,
 } from "../src/index.js";
 
 describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surface", () => {
@@ -233,5 +237,93 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
     expect(enrichedParsed.modelTier).toBe("flagship");
     expect(enrichedParsed.missionId).toBe("mis-42");
     expect(enrichedParsed.warmSessionReused).toBe(true);
+  });
+
+  it("resolves 5-scenario BotReplyPolicy and detects greeting/smalltalk safely", () => {
+    expect(BotReplyPolicySchema.options).toEqual([
+      "mandatory_reply",
+      "optional_no_reply",
+    ]);
+    expect(BotReplyScenarioSchema.options).toEqual([
+      "human_direct_dm",
+      "human_group_mention",
+      "group_unmentioned",
+      "agent_internal",
+      "system_event",
+    ]);
+
+    expect(
+      resolveBotReplyPolicy({ authorKind: "human", threadKind: "home" }),
+    ).toEqual({
+      scenario: "human_direct_dm",
+      replyPolicy: "mandatory_reply",
+      allowNoReply: false,
+      allowSuppressAck: false,
+    });
+    expect(
+      resolveBotReplyPolicy({ authorKind: "human", threadKind: "dm" }),
+    ).toMatchObject({
+      scenario: "human_direct_dm",
+      replyPolicy: "mandatory_reply",
+      allowNoReply: false,
+      allowSuppressAck: false,
+    });
+    expect(
+      resolveBotReplyPolicy({
+        authorKind: "human",
+        threadKind: "group",
+        mentionedMemberIds: ["bot-1"],
+        targetMemberId: "bot-1",
+      }),
+    ).toEqual({
+      scenario: "human_group_mention",
+      replyPolicy: "mandatory_reply",
+      allowNoReply: false,
+      allowSuppressAck: false,
+    });
+    expect(
+      resolveBotReplyPolicy({
+        authorKind: "human",
+        threadKind: "group",
+        mentionedMemberIds: ["bot-2"],
+        targetMemberId: "bot-1",
+      }),
+    ).toEqual({
+      scenario: "group_unmentioned",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    });
+    expect(
+      resolveBotReplyPolicy({ authorKind: "bot", threadKind: "dm" }),
+    ).toEqual({
+      scenario: "agent_internal",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    });
+    expect(
+      resolveBotReplyPolicy({ authorKind: "system", msgType: "status" }),
+    ).toEqual({
+      scenario: "system_event",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    });
+
+    for (const g of ["你好", "嗨！", "在吗？", "早上好", "谢谢", "hi", "hello!", "hey", "ok, thanks!"]) {
+      expect(isGreetingOrSmalltalkMessage(g), g).toBe(true);
+    }
+    for (const nonGreeting of [
+      "请帮我总结当前项目的 UI 架构",
+      "你好，帮我修复登录 401 报错",
+      "hi @bot-1 review src/app.ts",
+      "https://example.com",
+      "item:42",
+      "WI-12",
+      "修改 apps/web/src/App.tsx",
+    ]) {
+      expect(isGreetingOrSmalltalkMessage(nonGreeting), nonGreeting).toBe(false);
+    }
   });
 });

@@ -15,6 +15,14 @@ import {
   SchedulingTaskTypeSchema,
 } from "./scheduling-routing.js";
 import {
+  ExecutionTelemetrySchema,
+  ModelDegradationNoticeSchema,
+} from "./execution-telemetry.js";
+import {
+  BotReplyPolicySchema,
+  BotTurnOutcomeSchema,
+} from "./org-phase2.js";
+import {
   WorkerLiveActivityProtocolSchema,
   WorkerStreamEntrySchema,
 } from "./worker-stream.js";
@@ -425,6 +433,18 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     assignmentId: z.string().nullable().optional(),
     entry: WorkerStreamEntrySchema,
     liveActivity: WorkerLiveActivityProtocolSchema.nullable().optional(),
+    telemetry: ExecutionTelemetrySchema.nullable().optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("execution.telemetry"),
+    projectId: z.string().min(1),
+    ticketId: z.string().min(1),
+    assignmentId: z.string().nullable().optional(),
+    workItemId: z.string().nullable().optional(),
+    missionId: z.string().nullable().optional(),
+    telemetry: ExecutionTelemetrySchema,
+    isProgressTick: z.boolean().optional(),
     ts: z.number().int(),
   }),
   z.object({
@@ -493,6 +513,15 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     memberId: z.string().min(1),
     turnId: z.string().min(1),
     status: z.string().min(1),
+    threadId: z.string().nullable().optional(),
+    triggerMessageId: z.string().nullable().optional(),
+    missionId: z.string().nullable().optional(),
+    outcome: BotTurnOutcomeSchema.optional(),
+    replyPolicy: BotReplyPolicySchema.optional(),
+    heldReason: z.string().nullable().optional(),
+    reasonSummary: z.string().nullable().optional(),
+    errorSummary: z.string().nullable().optional(),
+    degradedFrom: ModelDegradationNoticeSchema.nullable().optional(),
     ts: z.number().int(),
   }),
   z.object({

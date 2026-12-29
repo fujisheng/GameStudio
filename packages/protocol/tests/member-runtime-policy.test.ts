@@ -32,6 +32,7 @@ import {
   OrgMessageTicketInputSchema,
   OrgRetryTicketInputSchema,
   OrgStopTicketInputSchema,
+  ProjectOrgRuntimeConfigPatchSchema,
   ProjectOrgRuntimeConfigSchema,
   RuntimeModelTierSchema,
   SYSTEM_ARCHETYPE_DEFAULT_PERMISSIONS,
@@ -63,7 +64,7 @@ describe("member runtime policy contracts & presets", () => {
       (m) => m[1],
     );
     for (const imp of localImports) {
-      expect(imp).toBe("org-primitives.js");
+      expect(["org-primitives.js", "workspace-policy.js"]).toContain(imp);
     }
   });
 
@@ -405,6 +406,31 @@ describe("member runtime policy contracts & presets", () => {
         mandate: "Inspect save migration",
       }).title,
     ).toBe("Quick audit");
+
+    const wsDecision = OrgAgentDispatchDecisionSchema.parse({
+      title: "Summarize UI",
+      mandate: "Read-only architecture summary",
+      workspaceMode: "shared_readonly",
+      accessMode: "readonly",
+      targetPaths: ["apps/web/src"],
+      fullCheckoutReason: "user_explicit",
+    });
+    expect(wsDecision.workspaceMode).toBe("shared_readonly");
+    expect(wsDecision.accessMode).toBe("readonly");
+    expect(wsDecision.targetPaths).toEqual(["apps/web/src"]);
+    expect(wsDecision.fullCheckoutReason).toBe("user_explicit");
+
+    const cfgWithWs = ProjectOrgRuntimeConfigSchema.parse({
+      projectId: "proj-1",
+      workspacePolicy: { defaultMode: "sparse_worktree" },
+      updatedAt: 1_760_000_000_000,
+    });
+    expect(cfgWithWs.workspacePolicy?.defaultMode).toBe("sparse_worktree");
+
+    const patch = ProjectOrgRuntimeConfigPatchSchema.parse({
+      workspacePolicy: { defaultMode: "full_worktree" },
+    });
+    expect(patch.workspacePolicy?.defaultMode).toBe("full_worktree");
   });
 });
 

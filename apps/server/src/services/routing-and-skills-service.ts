@@ -271,6 +271,7 @@ function mapDecisionSourceToModelSource(
     case "matrix_quality_bias":
     case "matrix_economy_fast":
     case "matrix_retry_effort_bump":
+    case "matrix_downgrade_fallback":
       return "model_pool_dispatch";
     case "matrix_upward_borrow":
       return "pool_upward_borrow";

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  ModelDegradationNoticeSchema,
+  type ModelDegradationNotice,
+} from "./execution-telemetry.js";
+import {
   classifySchedulingTaskType,
   isModelFreeTier,
   normalizeCanonicalModelId,
@@ -1131,6 +1135,7 @@ export const DispatchSelectionSourceSchema = z.enum([
   "matrix_quality_bias",
   "matrix_economy_fast",
   "matrix_retry_effort_bump",
+  "matrix_downgrade_fallback",
   "stopped_matrix_empty",
 ]);
 export type DispatchSelectionSource = z.infer<
@@ -1198,6 +1203,7 @@ export const DispatchDecisionRecordSchema = z.object({
   ),
   actionHint: DispatchActionHintSchema.optional(),
   unselectedMatchingCount: z.number().int().nonnegative().optional(),
+  degradedFrom: ModelDegradationNoticeSchema.nullable().optional(),
 });
 export type DispatchDecisionRecord = z.infer<
   typeof DispatchDecisionRecordSchema
@@ -1245,6 +1251,7 @@ export const DispatchRequestSchema = z.object({
   allowTextFallbackForImages: z.boolean().optional(),
   allowUpwardTierBorrow: z.boolean().optional(),
   allowFreeTier: z.boolean().optional(),
+  allowDifficultyDowngradeInPool: z.boolean().optional(),
   strictExplicitOverride: z.boolean().optional(),
 });
 
@@ -1277,6 +1284,7 @@ export interface DispatchRequest {
   allowTextFallbackForImages?: boolean;
   allowUpwardTierBorrow?: boolean;
   allowFreeTier?: boolean;
+  allowDifficultyDowngradeInPool?: boolean;
   strictExplicitOverride?: boolean;
 }
 
@@ -2391,6 +2399,7 @@ export function resolveModelPoolDispatch(
 
   const eligible: MatrixCandidate[] = [];
   const sameModelCandidates: MatrixCandidate[] = [];
+  const downgradeCandidates: MatrixCandidate[] = [];
   const hardEligibleByKey = new Map<string, MatrixCandidate>();
 
   for (let rowIndex = 0; rowIndex < pool.entries.length; rowIndex++) {
@@ -2581,6 +2590,7 @@ export function resolveModelPoolDispatch(
       if (isSameModelFailoverMatch) {
         sameModelCandidates.push(candidate);
       }
+      downgradeCandidates.push(candidate);
       pushSkip(
         prov.id,
         modelId,
@@ -2686,6 +2696,7 @@ export function resolveModelPoolDispatch(
     source: DispatchSelectionSource,
     desiredEffort: string | null | undefined,
     reasonDetail?: string,
+    degradedFrom?: ModelDegradationNotice,
   ): DispatchDecisionRecord => {
     const resolvedEffort = snapEffortToOptions(
       picked.model?.supportedEfforts,
@@ -2767,6 +2778,7 @@ export function resolveModelPoolDispatch(
       matrix_quality_bias: "质量优先升档",
       matrix_economy_fast: "省流轻量优先",
       matrix_retry_effort_bump: "高难重试升强度",
+      matrix_downgrade_fallback: "矩阵池内可控降级",
       stopped_matrix_empty: "尚未选择模型",
     };
     const tagsDesc = matrixRequired.length > 0 ? matrixRequired.join(" + ") : "通用";
@@ -2795,6 +2807,7 @@ export function resolveModelPoolDispatch(
       effectiveRequirement,
       fallbackPreview,
       skippedCandidates,
+      ...(degradedFrom ? { degradedFrom } : {}),
     };
   };
 
@@ -2956,6 +2969,54 @@ export function resolveModelPoolDispatch(
             ? "matrix_economy_fast"
             : "matrix_exact_match";
     return finalizeSelection(winner.cand, source, undefined);
+  }
+
+  // Optional controlled in-pool difficulty downgrade (never bypasses hard media caps or strict explicit override)
+  if (
+    request.allowDifficultyDowngradeInPool === true &&
+    request.phase !== "manual_handoff" &&
+    !request.strictExplicitOverride &&
+    !matrixRequiredSet.has("image_generation") &&
+    !matrixRequiredSet.has("video_generation") &&
+    downgradeCandidates.length > 0
+  ) {
+    let downgradePool = downgradeCandidates;
+    if (heteroRef) {
+      const heteroCanonical = heteroRef.modelId ? getCanonical(heteroRef.modelId) : "";
+      const tier1 = downgradePool.filter(
+        (c) =>
+          c.provider.id !== heteroRef.providerId &&
+          isHeterogeneousModelFamily(heteroCanonical, c.canonical),
+      );
+      const tier2 = downgradePool.filter((c) => c.provider.id !== heteroRef.providerId);
+      const tier3 = downgradePool.filter((c) =>
+        isHeterogeneousModelFamily(heteroCanonical, c.canonical),
+      );
+      downgradePool =
+        tier1.length > 0 ? tier1 : tier2.length > 0 ? tier2 : tier3.length > 0 ? tier3 : downgradePool;
+    }
+    const sortedDowngrades = [...downgradePool].sort((a, b) => {
+      const rankDiff = difficultyRank(b.effectiveTier) - difficultyRank(a.effectiveTier);
+      if (rankDiff !== 0) return rankDiff;
+      return sortWithinBand([a, b])[0] === a ? -1 : 1;
+    });
+    const winner = sortedDowngrades[0]!;
+    const degradedFrom: ModelDegradationNotice = {
+      requestedProviderId: request.currentTarget?.providerId?.trim() || winner.provider.id,
+      requestedModelId: request.currentTarget?.modelId?.trim() || null,
+      effectiveProviderId: winner.provider.id,
+      effectiveModelId: winner.entry.modelId,
+      reasonCode: "matrix_downgrade_fallback",
+      reasonSummary: `当前矩阵无满足 ${difficulty} 难度的可用候选，已在已选池内可控降级至 ${winner.provider.id} / ${winner.entry.modelId}（有效难度 ${winner.effectiveTier}）。`,
+      capabilityLoss: [`difficulty:${difficulty}->${winner.effectiveTier}`],
+    };
+    return finalizeSelection(
+      winner,
+      "matrix_downgrade_fallback",
+      undefined,
+      degradedFrom.reasonSummary,
+      degradedFrom,
+    );
   }
 
   // ─── Step 6: Terminal Stop Explanation ────────────────────────────────────
