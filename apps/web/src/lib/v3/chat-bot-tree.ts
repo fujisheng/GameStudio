@@ -663,10 +663,12 @@ export function buildChatSidebarModel({
   const q = query.trim().toLowerCase();
   const enabledMembers = members.filter((m) => m.enabled);
 
+  const effectiveUserId = currentUserId || currentUser?.id || null;
   const isSelf = (m: ProjectOrgMember) =>
     Boolean(
       (currentMemberId && m.memberId === currentMemberId) ||
-        (currentUserId && m.userId === currentUserId),
+        (effectiveUserId &&
+          (m.userId === effectiveUserId || m.memberId === `user:${effectiveUserId}`)),
     );
 
   const directorMember = resolveDirectorMember(enabledMembers);
@@ -675,7 +677,7 @@ export function buildChatSidebarModel({
   const selfMemberId =
     selfMember?.memberId ??
     currentMemberId ??
-    (currentUser?.id ? `user:${currentUser.id}` : null);
+    (effectiveUserId ? `user:${effectiveUserId}` : null);
 
   const supervisorKey = directorMember?.memberId ?? SUPERVISOR_FALLBACK_KEY;
   const homeThread = threads.find((t) => t.kind === "home" && t.archivedAt == null) ?? null;
@@ -979,7 +981,6 @@ export function buildChatSidebarModel({
     const allPersonalWorkers = groupedWorkers.byBotKey[selfMemberId] ?? [];
     const personalBuckets =
       groupedWorkers.bucketCountsByBotKey[selfMemberId] ?? EMPTY_EXECUTION_BUCKETS;
-    const runningPersonalCount = personalBuckets.running;
     const identity = currentUser ? resolveCurrentUserIdentity(currentUser) : null;
     const displayName =
       identity?.displayName ||
@@ -1002,25 +1003,31 @@ export function buildChatSidebarModel({
         }
       : selfMember?.avatar ?? null;
 
+    const baseWorkers = activeOnly
+      ? allPersonalWorkers.filter((w) => w.isRunning)
+      : allPersonalWorkers;
+    const visibleBuckets = activeOnly
+      ? countExecutionBuckets(baseWorkers.map((w) => w.executionPhase))
+      : personalBuckets;
+
     const passesFilter = filter !== "workers" || allPersonalWorkers.length > 0;
-    const passesActiveOnly = !activeOnly || runningPersonalCount > 0;
-    const selfMatchesQuery =
-      !q ||
-      `${displayName} ${roleTitle} 我的 AI 助手 我的 AI Agents`.toLowerCase().includes(q);
+    const passesActiveOnly = !activeOnly || baseWorkers.length > 0;
+    const groupTitleMatchesQuery =
+      !q || "我的会话 我发起的会话".toLowerCase().includes(q);
     const matchingWorkers = q
-      ? allPersonalWorkers.filter((w) =>
+      ? baseWorkers.filter((w) =>
           `${w.title} ${w.roleLabel} ${w.liveSummary}`.toLowerCase().includes(q),
         )
-      : allPersonalWorkers;
-    const passesQuery = !q || selfMatchesQuery || matchingWorkers.length > 0;
+      : baseWorkers;
+    const passesQuery = !q || groupTitleMatchesQuery || matchingWorkers.length > 0;
 
     if (passesFilter && passesActiveOnly && passesQuery) {
-      const visibleWorkers = q && !selfMatchesQuery ? matchingWorkers : allPersonalWorkers;
-      const topRunning = allPersonalWorkers.find((w) => w.isRunning) ?? null;
-      const latestWorker = allPersonalWorkers[0] ?? null;
-      let latestSummary = "我的个人 AI 助手 · 点击 + 随时启动";
-      if (runningPersonalCount > 1 && topRunning) {
-        latestSummary = `${runningPersonalCount} 个运行中 · ${topRunning.title}`;
+      const visibleWorkers = q && !groupTitleMatchesQuery ? matchingWorkers : baseWorkers;
+      const topRunning = visibleWorkers.find((w) => w.isRunning) ?? null;
+      const latestWorker = visibleWorkers[0] ?? null;
+      let latestSummary = "";
+      if (visibleBuckets.running > 1 && topRunning) {
+        latestSummary = `${visibleBuckets.running} 个运行中 · ${topRunning.title}`;
       } else if (topRunning) {
         latestSummary = topRunning.liveSummary
           ? `${topRunning.title} · ${topRunning.liveSummary}`
@@ -1040,17 +1047,17 @@ export function buildChatSidebarModel({
         avatarTone: identity?.avatar.tone ?? null,
         avatarUrl: identity?.avatarUrl ?? null,
         workers: visibleWorkers,
-        runningWorkerCount: runningPersonalCount,
-        preparingWorkerCount: personalBuckets.preparing,
-        queuedWorkerCount: personalBuckets.queued,
-        waitingAuthCount: personalBuckets.waitingAuth,
-        waitingApprovalCount: personalBuckets.waitingApproval,
-        retryingWorkerCount: personalBuckets.retrying,
-        workerBuckets: personalBuckets,
-        hasRunningActivity: runningPersonalCount > 0,
+        runningWorkerCount: visibleBuckets.running,
+        preparingWorkerCount: visibleBuckets.preparing,
+        queuedWorkerCount: visibleBuckets.queued,
+        waitingAuthCount: visibleBuckets.waitingAuth,
+        waitingApprovalCount: visibleBuckets.waitingApproval,
+        retryingWorkerCount: visibleBuckets.retrying,
+        workerBuckets: visibleBuckets,
+        hasRunningActivity: visibleBuckets.running > 0,
         latestActivityAt: latestWorker?.activityTimestamp ?? 0,
         latestSummary,
-        forceExpandForSearch: Boolean(q && !selfMatchesQuery && matchingWorkers.length > 0),
+        forceExpandForSearch: Boolean(q && !groupTitleMatchesQuery && matchingWorkers.length > 0),
         hasExpandableChildren: visibleWorkers.length > 0,
       };
     }

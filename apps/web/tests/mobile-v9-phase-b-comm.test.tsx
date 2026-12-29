@@ -491,7 +491,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     expect(getMobileNavStackSnapshot().commDetailOpen).toBe(false);
   });
 
-  it("renders Human 我的 AI 助手 row, opens SpawnMemberAgentModal, and launches personal agent into full-screen MobileWorkerLiveView", async () => {
+  it("renders minimal 「我的会话」 header without self contact row, opens SpawnMemberAgentModal, and launches personal session into full-screen MobileWorkerLiveView", async () => {
     const user = userEvent.setup();
     vi.spyOn(memberAgentsApi, "listMemberAgents").mockResolvedValue({
       projectId: PROJ_A.id,
@@ -532,13 +532,15 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
       </StudioContext.Provider>,
     );
 
-    const myAgentsRow = await screen.findByTestId("mobile-comm-my-agents-row");
-    expect(within(myAgentsRow).getByTestId("mobile-comm-my-agents-name")).toHaveTextContent("林川");
-    expect(within(myAgentsRow).getByTestId("mobile-comm-my-agents-role")).toHaveTextContent("总制作人");
-    expect(await within(myAgentsRow).findByTestId("mobile-comm-my-agents-running-count")).toHaveTextContent("1 运行中");
+    const myHeader = await screen.findByTestId("mobile-comm-my-sessions-header");
+    expect(myHeader).toHaveTextContent("我的会话");
+    expect(await within(myHeader).findByTestId("mobile-comm-my-sessions-status")).toHaveTextContent("1 运行中");
+    expect(myHeader.querySelector("[data-avatar-kind]")).toBeNull();
+    expect(within(myHeader).queryByText("林川")).toBeNull();
+    expect(within(myHeader).queryByText("总制作人")).toBeNull();
 
     // Always-visible 44x44 + spawn button opens SpawnMemberAgentModal
-    const spawnBtn = within(myAgentsRow).getByTestId("mobile-comm-my-agents-spawn-btn");
+    const spawnBtn = within(myHeader).getByTestId("mobile-comm-my-sessions-spawn-btn");
     expect(spawnBtn.className).toContain("h-[44px]");
     expect(spawnBtn.className).toContain("w-[44px]");
     await user.click(spawnBtn);
@@ -561,7 +563,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
 
     // Back returns straight to list
     await user.click(screen.getByTestId("unified-chat-header-back"));
-    expect(await screen.findByTestId("mobile-comm-my-agents-row")).toBeInTheDocument();
+    expect(await screen.findByTestId("mobile-comm-my-sessions-header")).toBeInTheDocument();
     expect(getMobileNavStackSnapshot().workerSessionOpen).toBe(false);
   });
 
@@ -1004,8 +1006,10 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     await user.click(screen.getByTestId("mobile-comm-search-cancel"));
     await waitFor(() => expect(screen.queryByTestId("mobile-comm-search-input")).toBeNull());
 
-    // Human 我的 AI 助手 renders even without explicit human member row
-    expect(await screen.findByTestId("mobile-comm-my-agents-row")).toBeInTheDocument();
+    // Minimal 「我的会话」 header renders even without explicit human member row
+    const botOnlyMyHeader = await screen.findByTestId("mobile-comm-my-sessions-header");
+    expect(botOnlyMyHeader).toHaveTextContent("我的会话");
+    expect(botOnlyMyHeader.querySelector("[data-avatar-kind]")).toBeNull();
 
     // No floating ... button on mobile bot row; expanded sub-list uses tree guide + flush 主聊天
     expect(screen.queryByTestId(`comm-member-more-${DEV_BOT.memberId}`)).toBeNull();

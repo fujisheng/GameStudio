@@ -9,7 +9,7 @@ import { GLOBAL_COMM_SCOPE } from "../../../lib/v3/use-scoped-comm-data";
 import {
   useCommTreeViewModel,
   type CommBotTreeItemVM,
-  type CommPersonalAgentsItemVM,
+  type GlobalMySessionsVM,
 } from "../../../lib/v3/use-comm-tree-view-model";
 import {
   getProjectBadgeToneClass,
@@ -312,141 +312,80 @@ function GlobalMemberRowWithMenu({ item }: { item: CommBotTreeItemVM }) {
   );
 }
 
-function GlobalMyAgentsRow({ item }: { item: CommPersonalAgentsItemVM }) {
+function GlobalMySessionsSection({ item }: { item: GlobalMySessionsVM }) {
   const {
-    projectId,
-    node,
-    isExpanded,
-    canExpand,
-    activeWorkerId,
-    timeText,
-    workerSlice,
-    onToggleExpand,
-    onSelectWorker,
-    onExpandMoreWorkers,
+    totalCount,
+    runningCount,
+    workerBuckets,
+    sessionSlice,
+    activeSessionKey,
+    onSelectSession,
+    onExpandMore,
     onOpenSpawnModal,
   } = item;
+  const bucketLabel = formatHonestWorkerBucketLabel(workerBuckets);
 
   return (
-    <div className="space-y-0.5">
+    <section
+      data-testid="col2-global-comm-my-sessions"
+      className="mb-1 flex flex-col gap-0.5 pb-1.5 gs-hairline-b"
+    >
       <div
-        role="button"
-        tabIndex={0}
-        data-testid={`col2-global-comm-my-agents-${projectId}`}
-        data-member-id={node.memberId}
-        onClick={() => {
-          if (canExpand) onToggleExpand();
-          else onOpenSpawnModal();
-        }}
-        onKeyDown={(ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            if (canExpand) onToggleExpand();
-            else onOpenSpawnModal();
-          }
-        }}
-        className="gs-comm-member-row group relative flex h-[52px] w-full cursor-pointer items-center gap-2.5 rounded-[8px] px-2 text-left outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        data-testid="col2-global-comm-my-sessions-header"
+        data-has-running-worker={runningCount > 0 ? "true" : "false"}
+        className="flex h-[28px] w-full items-center justify-between gap-1.5 px-2"
       >
-        <ChatMemberAvatar
-          kind="human"
-          avatar={node.avatar}
-          avatarId={node.avatarId ?? undefined}
-          displayName={node.displayName}
-          isBot={false}
-          size="lg"
-          hasRunningActivity={node.hasRunningActivity}
-          runningRingTestId={`global-my-agents-running-${projectId}`}
-        />
-        <div className="min-w-0 flex-1">
-          <div className="relative flex min-w-0 items-center justify-between gap-1.5">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground)]">
-                {node.displayName}
-              </span>
-              {node.roleTitle ? (
-                <span className="shrink-0 truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]">
-                  {node.roleTitle}
-                </span>
-              ) : null}
-            </div>
-            <div className="relative flex h-[22px] shrink-0 items-center justify-end gap-0.5">
-              {timeText ? (
-                <span className="gs-comm-row-time shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)] transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
-                  {timeText}
-                </span>
-              ) : null}
-              {canExpand ? (
-                <button
-                  type="button"
-                  data-testid={`col2-global-comm-my-agents-expand-${projectId}`}
-                  aria-expanded={isExpanded}
-                  aria-label={isExpanded ? "收起我的 AI Agents" : "展开我的 AI Agents"}
-                  onClick={(ev) => {
-                    ev.stopPropagation();
-                    onToggleExpand();
-                  }}
-                  className="gs-comm-row-expand gs-comm-row-action-btn pointer-events-none inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border-0 bg-transparent opacity-0 transition-opacity hover:text-[var(--foreground)] group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-                >
-                  <StudioIcon
-                    name={isExpanded ? "chevron-down" : "chevron-right"}
-                    size="xs"
-                    aria-hidden
-                  />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                data-testid={`col2-global-comm-my-agents-spawn-${projectId}`}
-                aria-label="启动个人 AI Agent"
-                title="启动个人 AI Agent"
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  onOpenSpawnModal();
-                }}
-                className="gs-comm-my-agents-spawn-btn"
-              >
-                <StudioIcon name="plus" size="xs" />
-              </button>
-            </div>
-          </div>
-          <div className="truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
-            {node.latestSummary}
-          </div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 text-[12px] font-medium leading-[16px] text-[var(--muted-foreground)]">
+            我的会话
+          </span>
+          {totalCount > 0 ? (
+            <span
+              data-testid="col2-global-comm-my-sessions-count"
+              className="shrink-0 font-mono text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground)]"
+            >
+              {totalCount}
+            </span>
+          ) : null}
+          {totalCount > 0 && bucketLabel ? (
+            <span
+              data-testid="col2-global-comm-my-sessions-status"
+              className="truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
+            >
+              · {bucketLabel.text}
+            </span>
+          ) : null}
         </div>
+        <button
+          type="button"
+          data-testid="col2-global-comm-my-sessions-spawn-btn"
+          aria-label="在当前工作区发起新会话"
+          title="在当前工作区发起新会话"
+          onClick={onOpenSpawnModal}
+          className="inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]"
+        >
+          <StudioIcon name="plus" size="xs" strokeWidth={1.8} />
+        </button>
       </div>
 
-      {isExpanded && workerSlice.visible.length > 0 ? (
+      {sessionSlice.visible.length > 0 ? (
         <div
-          data-testid={`col2-global-comm-my-agents-children-${projectId}`}
-          className="ml-6 space-y-0.5"
+          data-testid="col2-global-comm-my-sessions-list"
+          className="flex flex-col gap-0.5"
         >
-          <div
-            data-testid={`col2-global-comm-my-agents-label-${projectId}`}
-            data-child-group="agents"
-            className="gs-comm-sublist-label"
-          >
-            <span>AI Agents</span>
-            <span className="font-mono tabular-nums">
-              {(() => {
-                const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
-                return bucketLabel
-                  ? `${bucketLabel.text} · ${node.workers.length}`
-                  : `${node.workers.length}`;
-              })()}
-            </span>
-          </div>
-          {workerSlice.visible.map((entry) => {
+          {sessionSlice.visible.map((entry) => {
             const worker = entry.worker;
-            const isWorkerActive = activeWorkerId === worker.id;
+            const entryKey = `${entry.projectId}:${worker.id}`;
+            const isWorkerActive = activeSessionKey === entryKey;
             const workerTime = formatRelativeCommTime(worker.activityTimestamp);
             return (
               <button
-                key={worker.id}
+                key={entryKey}
                 type="button"
-                data-testid={`col2-global-comm-worker-${projectId}-${worker.id}`}
+                data-testid={`col2-global-comm-worker-${entry.projectId}-${worker.id}`}
                 data-personal-agent="true"
                 data-active={isWorkerActive ? "true" : "false"}
-                onClick={() => onSelectWorker(worker.id)}
+                onClick={() => onSelectSession(entry.projectId, worker.id)}
                 className={`flex h-[28px] w-full items-center gap-2 rounded-[6px] border-0 px-2 text-left transition-colors ${
                   isWorkerActive
                     ? "bg-[var(--surface-selected)] font-semibold text-[var(--foreground)]"
@@ -459,6 +398,12 @@ function GlobalMyAgentsRow({ item }: { item: CommPersonalAgentsItemVM }) {
                   title={worker.liveSummary ? `${worker.title} · ${worker.liveSummary}` : worker.title}
                 >
                   {worker.title}
+                </span>
+                <span
+                  data-testid={`col2-global-comm-worker-project-${worker.id}`}
+                  className="max-w-[76px] shrink-0 truncate text-[11px] leading-[15px] text-[var(--faint-foreground)]"
+                >
+                  {entry.projectName}
                 </span>
                 {worker.isRunning ? (
                   <span
@@ -489,20 +434,20 @@ function GlobalMyAgentsRow({ item }: { item: CommPersonalAgentsItemVM }) {
               </button>
             );
           })}
-          {workerSlice.hasMore ? (
+          {sessionSlice.hasMore ? (
             <button
               type="button"
-              data-testid={`col2-global-comm-my-agents-more-${projectId}`}
-              data-hidden-count={workerSlice.hiddenCount}
-              onClick={onExpandMoreWorkers}
+              data-testid="col2-global-comm-my-sessions-more"
+              data-hidden-count={sessionSlice.hiddenCount}
+              onClick={onExpandMore}
               className="flex h-[26px] w-full items-center gap-1.5 rounded-[6px] border-0 bg-transparent px-2 text-left text-[11px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
             >
-              <span>查看更多 ({workerSlice.hiddenCount})</span>
+              <span>查看更多 ({sessionSlice.hiddenCount})</span>
             </button>
           ) : null}
         </div>
       ) : null}
-    </div>
+    </section>
   );
 }
 
@@ -545,6 +490,10 @@ export function GlobalCommCol2Panel({
       searchValue={vm.query}
       onSearchChange={vm.setQuery}
     >
+      {vm.globalMySessions ? (
+        <GlobalMySessionsSection item={vm.globalMySessions} />
+      ) : null}
+
       <MasterListGroup label="全局会话" testId="col2-global-comm-group">
         <MasterListRow
           testId="col2-studio-tool-global_chat"
@@ -660,7 +609,6 @@ export function GlobalCommCol2Panel({
               isRunning,
               engineLabel,
               memberItems,
-              myAgentsItem,
               groups,
               onSelectProjectSupervisor,
               onToggleProjectExpand,
@@ -742,7 +690,7 @@ export function GlobalCommCol2Panel({
                       <div className="px-2.5 py-1.5 text-[11px] text-[var(--faint-foreground)]">
                         正在加载成员…
                       </div>
-                    ) : memberItems.length === 0 && !myAgentsItem && groups.length === 0 ? (
+                    ) : memberItems.length === 0 && groups.length === 0 ? (
                       <div className="px-2.5 py-1.5 text-[11px] text-[var(--faint-foreground)]">
                         暂无可直聊成员
                       </div>
@@ -754,8 +702,6 @@ export function GlobalCommCol2Panel({
                         item={item}
                       />
                     ))}
-
-                    {myAgentsItem ? <GlobalMyAgentsRow item={myAgentsItem} /> : null}
 
                     {groups.length > 0
                       ? groups.map((group) => {
@@ -810,6 +756,7 @@ export function GlobalCommCol2Panel({
             open={Boolean(vm.spawnAgentTarget)}
             projectId={vm.spawnAgentTarget.projectId}
             projectName={vm.spawnAgentTarget.projectName}
+            availableProjects={vm.spawnAgentTarget.availableProjects}
             memberId={vm.spawnAgentTarget.memberId}
             memberDisplayName={vm.spawnAgentTarget.memberDisplayName}
             memberRoleTitle={vm.spawnAgentTarget.memberRoleTitle}

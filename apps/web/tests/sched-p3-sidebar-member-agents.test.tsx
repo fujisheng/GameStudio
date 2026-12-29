@@ -622,7 +622,7 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
     });
   });
 
-  it("renders human 我的 AI Agents equal entry with real identity, circular avatar, no supervisor double-count, and + spawn flow", async () => {
+  it("renders top-level 「我的会话」 group without self contact row, avoids supervisor double-count, and supports + spawn flow", async () => {
     const existingPersonalAgent = makeAgentRecord({
       ticketId: "tkt-my-existing",
       title: "检查武器数值曲线",
@@ -685,28 +685,23 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
       </StudioContext.Provider>,
     );
 
-    const myRow = await screen.findByTestId("comm-my-agents-row");
+    const mySection = await screen.findByTestId("col2-chat-group-my-sessions");
+    const myHeader = within(mySection).getByTestId("comm-my-sessions-header");
     expect(screen.queryByTestId("col2-chat-group-humans")).toBeNull();
-    expect(within(myRow).getByTestId("comm-my-agents-name")).toHaveTextContent("叶凡");
-    expect(within(myRow).getByTestId("comm-my-agents-role")).toHaveTextContent("主策划");
-    expect(within(myRow).getByTestId("comm-my-agents-name").textContent).not.toBe("制作人");
+    expect(screen.queryByTestId("comm-my-agents-row")).toBeNull();
+    expect(within(myHeader).getByText("我的会话")).toBeInTheDocument();
+    expect(mySection.querySelector('[data-avatar-kind]')).toBeNull();
+    expect(within(screen.getByTestId("col2-chat-panel")).queryByText("叶凡")).toBeNull();
+    expect(within(screen.getByTestId("col2-chat-panel")).queryByText("主策划")).toBeNull();
 
-    const avatar = myRow.querySelector('[data-avatar-kind="human"]') as HTMLElement;
-    expect(avatar).not.toBeNull();
-    expect(avatar).toHaveAttribute("data-avatar-shape", "circle");
-    expect(avatar.className).toContain("h-[40px]");
-    expect(avatar.className).toContain("w-[40px]");
-    expect(avatar.className).toContain("rounded-full");
-    expect(myRow.querySelector('[data-avatar-identity-badge="bot"]')).toBeNull();
-
-    // Personal agent shows under 我的 AI Agents, NOT under Supervisor
-    const myChildren = await screen.findByTestId("comm-my-agents-children");
-    expect(within(myChildren).getByTestId("col2-chat-worker-tkt-my-existing")).toBeInTheDocument();
+    // Personal session shows directly under 「我的会话」, NOT under Supervisor
+    const myList = await within(mySection).findByTestId("comm-my-sessions-list");
+    expect(within(myList).getByTestId("col2-chat-worker-tkt-my-existing")).toBeInTheDocument();
     const supChildren = screen.queryByTestId("col2-chat-supervisor-children");
     expect(supChildren ? within(supChildren).queryByTestId("col2-chat-worker-tkt-my-existing") : null).toBeNull();
 
     // Click + to open SpawnMemberAgentModal and submit
-    fireEvent.click(within(myRow).getByTestId("comm-my-agents-spawn-btn"));
+    fireEvent.click(within(myHeader).getByTestId("comm-my-sessions-spawn-btn"));
     expect(await screen.findByTestId("spawn-member-agent-modal")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("spawn-agent-title-input"), {
       target: { value: "分析关卡波次节奏" },
@@ -733,7 +728,7 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
         target: "center",
       });
     });
-    expect(await within(screen.getByTestId("comm-my-agents-children")).findByTestId("col2-chat-worker-tkt-my-new")).toBeInTheDocument();
+    expect(await within(screen.getByTestId("comm-my-sessions-list")).findByTestId("col2-chat-worker-tkt-my-new")).toBeInTheDocument();
   });
 
   it("uses fixed-height internal-scroll layout in SpawnMemberAgentModal and preserves drafts across single/batch tabs", async () => {
@@ -790,7 +785,7 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
     fireEvent.change(within(dialog).getByTestId("spawn-agent-batch-mandate-1"), {
       target: { value: "为波次函数补充边界测试" },
     });
-    expect(within(dialog).getByTestId("spawn-agent-submit-btn")).toHaveTextContent("批量启动");
+    expect(within(dialog).getByTestId("spawn-agent-submit-btn")).toHaveTextContent("批量发起");
 
     fireEvent.click(within(dialog).getByTestId("spawn-agent-submit-btn"));
     await waitFor(() => {
@@ -878,9 +873,10 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
       screen.getByTestId(`col2-global-comm-agents-label-${PROJECT_A.id}-${KIRO.memberId}`),
     ).toHaveTextContent("AI Agents");
 
-    const globalMyRow = await screen.findByTestId(`col2-global-comm-my-agents-${PROJECT_A.id}`);
-    expect(globalMyRow).toBeInTheDocument();
-    const globalMyWorker = await screen.findByTestId(
+    const globalMySection = await screen.findByTestId("col2-global-comm-my-sessions");
+    expect(globalMySection).toBeInTheDocument();
+    expect(screen.queryByTestId(`col2-global-comm-my-agents-${PROJECT_A.id}`)).toBeNull();
+    const globalMyWorker = await within(globalMySection).findByTestId(
       `col2-global-comm-worker-${PROJECT_A.id}-tkt-global-my-1`,
     );
     fireEvent.click(globalMyWorker);
@@ -893,7 +889,7 @@ describe("Sched P3-3 · Sidebar layering & human My AI Agents", () => {
     expect(openProjectView).not.toHaveBeenCalled();
 
     // Spawn inside global view stays inline in 全部项目
-    fireEvent.click(screen.getByTestId(`col2-global-comm-my-agents-spawn-${PROJECT_A.id}`));
+    fireEvent.click(within(globalMySection).getByTestId("col2-global-comm-my-sessions-spawn-btn"));
     expect(await screen.findByTestId("spawn-member-agent-modal")).toBeInTheDocument();
     fireEvent.change(screen.getByTestId("spawn-agent-title-input"), { target: { value: "全局新建 Agent" } });
     fireEvent.change(screen.getByTestId("spawn-agent-mandate-input"), { target: { value: "验证跨项目发起" } });
