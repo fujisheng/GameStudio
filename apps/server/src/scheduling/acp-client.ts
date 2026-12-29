@@ -2,11 +2,32 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { redactSensitiveText, redactSensitiveUnknown } from "@gamestudio/protocol";
 import {
   killWindowsProcessTree,
   resolvePlatformSpawnSpec,
 } from "./process-spawn.js";
 import type { PromptImageInput, SandboxPolicy } from "./runtime-driver.js";
+
+/**
+ * Structured JSON-RPC error returned by an ACP subprocess.
+ * Preserves numeric `code` and recursively redacted `data` so callers
+ * (e.g. auth/quota classifiers) never lose `-32000` diagnostic payloads.
+ */
+export class AcpRpcError extends Error {
+  readonly code: number;
+  readonly data?: unknown;
+
+  constructor(code: number, message: string, data?: unknown) {
+    const safeMsg = redactSensitiveText(message);
+    super(`ACP error (${code}): ${safeMsg}`);
+    this.name = "AcpRpcError";
+    this.code = code;
+    if (data !== undefined) {
+      this.data = redactSensitiveUnknown(data);
+    }
+  }
+}
 
 export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_POSIX = 15_000;
 export const DEFAULT_ACP_INITIALIZE_TIMEOUT_MS_WIN32 = 25_000;
@@ -419,6 +440,62 @@ const SHELL_KINDS = new Set(["execute", "bash", "shell", "terminal", "command", 
 const WEB_KINDS = new Set(["web", "webfetch", "web_search", "browser", "fetch"]);
 const SUBAGENT_KINDS = new Set(["subagent", "task", "delegate"]);
 
+const READONLY_SECRET_PATH_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:^|[\\/])\.env(?:\..+)?$/i,
+  /\.pem$/i,
+  /\.key$/i,
+  /\.p12$/i,
+  /\.pfx$/i,
+  /id_rsa|id_ed25519/i,
+  /credentials?\.json$/i,
+  /secrets?\.(?:json|ya?ml|toml|env|txt)$/i,
+  /(?:^|[\\/])\.git(?:[\\/]|$)/i,
+];
+
+const READONLY_MCP_EXACT_ALLOWLIST = new Set([
+  "worker_report",
+  "worker_check_inputs",
+  "worker_handback",
+  "workspace_list_repo_tree",
+  "workspace_read_repo_file",
+  "workspace_search_repo",
+  "workspace_git_info",
+  "workspace_request_upgrade",
+]);
+
+const READONLY_MCP_PREFIX_ALLOWLIST = [
+  "worker_read_",
+  "worker_search_",
+] as const;
+
+function extractNormalizedMcpToolName(name: string, title: string): string {
+  for (const raw of [name, title]) {
+    const clean = raw.toLowerCase().trim();
+    if (!clean) continue;
+    const mcpStripped = clean
+      .replace(/^mcp__[^_]+(?:-[^_]+)*__/, "")
+      .replace(/^[a-z0-9_-]+[:/]/, "");
+    if (
+      READONLY_MCP_EXACT_ALLOWLIST.has(mcpStripped) ||
+      READONLY_MCP_PREFIX_ALLOWLIST.some((p) => mcpStripped.startsWith(p))
+    ) {
+      return mcpStripped;
+    }
+    if (
+      READONLY_MCP_EXACT_ALLOWLIST.has(clean) ||
+      READONLY_MCP_PREFIX_ALLOWLIST.some((p) => clean.startsWith(p))
+    ) {
+      return clean;
+    }
+  }
+  return "";
+}
+
+function isSecretOrGitPath(rawPath: string): boolean {
+  const normalized = rawPath.replace(/\\/g, "/").trim();
+  return READONLY_SECRET_PATH_PATTERNS.some((pat) => pat.test(normalized));
+}
+
 function pickOptionId(
   options: AcpPermissionOption[],
   wantAllow: boolean,
@@ -590,6 +667,93 @@ export function evaluatePermissionRequest(
     };
   }
 
+  // Layer 2: Strict Default-Deny Allowlist for read-only workers
+  if (policy.accessMode === "readonly") {
+    if (
+      WRITE_KINDS.has(kind) ||
+      SHELL_KINDS.has(kind) ||
+      WEB_KINDS.has(kind) ||
+      SUBAGENT_KINDS.has(kind)
+    ) {
+      return {
+        allowed: false,
+        optionId: pickOptionId(options, false),
+        reason: `Read-only sandbox denies '${kind || name || title || "unknown"}'`,
+      };
+    }
+
+    const isCodeModeWrapper = kind === "other" && name === "execute";
+    const allowedMcpName = extractNormalizedMcpToolName(name, title);
+    if (allowedMcpName || isCodeModeWrapper) {
+      return {
+        allowed: true,
+        optionId: pickOptionId(options, true),
+        reason: isCodeModeWrapper
+          ? "Allowed read-only worker MCP Code-Mode wrapper"
+          : `Allowed read-only MCP tool '${allowedMcpName}'`,
+      };
+    }
+
+    if (policy.allowFileReads && READ_KINDS.has(kind)) {
+      const paths = collectCandidatePaths(toolCall.rawInput);
+      const { rootReal, allowedReadOnlyRealPaths } = getResolvedPolicyRoots(policy);
+      for (const candidate of paths) {
+        if (policy.denySecretPaths !== false && isSecretOrGitPath(candidate)) {
+          return {
+            allowed: false,
+            optionId: pickOptionId(options, false),
+            reason: `Read-only sandbox blocks sensitive/git path '${candidate}'`,
+          };
+        }
+        if (policy.allowedWorkspaceRoot) {
+          const containedInRoot = resolveContained(rootReal, candidate, platform);
+          if (!containedInRoot) {
+            const candidateAbs = path.isAbsolute(candidate)
+              ? path.resolve(candidate)
+              : path.resolve(rootReal, candidate);
+            const candidateReal = resolveNearestReal(candidateAbs);
+            const allowedExtra =
+              allowedReadOnlyRealPaths !== null &&
+              Array.from(allowedReadOnlyRealPaths).some((allowedBase) =>
+                resolveContained(allowedBase, candidateReal, platform),
+              );
+            if (!allowedExtra) {
+              return {
+                allowed: false,
+                optionId: pickOptionId(options, false),
+                reason: `Path '${candidate}' escapes read-only workspace '${rootReal}'`,
+              };
+            }
+          }
+          if (policy.denySecretPaths !== false) {
+            const candidateAbs = path.isAbsolute(candidate)
+              ? path.resolve(candidate)
+              : path.resolve(rootReal, candidate);
+            const candidateReal = resolveNearestReal(candidateAbs);
+            if (isSecretOrGitPath(candidateReal)) {
+              return {
+                allowed: false,
+                optionId: pickOptionId(options, false),
+                reason: `Read-only sandbox blocks resolved sensitive/git path '${candidate}'`,
+              };
+            }
+          }
+        }
+      }
+      return {
+        allowed: true,
+        optionId: pickOptionId(options, true),
+        reason: "Allowed read-only file inspection",
+      };
+    }
+
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: `Read-only sandbox default-denies unknown tool '${kind || name || title || "unknown"}'`,
+    };
+  }
+
   if (SUBAGENT_KINDS.has(kind) && policy.role !== "worker") {
     return {
       allowed: false,
@@ -728,11 +892,12 @@ export class AcpProviderStreamError extends Error {
   readonly source: AcpProviderErrorSource;
 
   constructor(info: ParsedAcpProviderError) {
+    const safeRaw = redactSensitiveText(info.rawMessage);
     const label = info.modelId ? ` [${info.modelId}]` : "";
-    super(`ACP provider error (${info.category})${label}: ${info.rawMessage}`);
+    super(`ACP provider error (${info.category})${label}: ${safeRaw}`);
     this.name = "AcpProviderStreamError";
     this.category = info.category;
-    this.rawMessage = info.rawMessage;
+    this.rawMessage = safeRaw;
     this.providerId = info.providerId;
     this.modelId = info.modelId;
     this.source = info.source;
@@ -808,8 +973,8 @@ export function detectAcpFatalProviderError(
       : rawModelSlug;
 
   const errorFieldMatch = /error\.error="((?:[^"\\]|\\.)*)"/.exec(line);
-  const extractedMessage = (
-    errorFieldMatch?.[1] ? unescapeLogQuotedValue(errorFieldMatch[1]) : line
+  const extractedMessage = redactSensitiveText(
+    errorFieldMatch?.[1] ? unescapeLogQuotedValue(errorFieldMatch[1]) : line,
   )
     .replace(/\s+/g, " ")
     .trim()
@@ -996,10 +1161,11 @@ export class AcpClient {
     });
     this.child.on("error", (err) => {
       this.exited = true;
+      const errMsg = redactSensitiveText(
+        err instanceof Error ? err.message : String(err),
+      );
       this.rejectAllPending(
-        new Error(
-          `ACP subprocess error: ${err instanceof Error ? err.message : String(err)}`.trim(),
-        ),
+        new Error(`ACP subprocess error: ${errMsg}`.trim()),
       );
       for (const listener of this.closeListeners) {
         listener(null);
@@ -1008,9 +1174,10 @@ export class AcpClient {
     this.child.on("close", (code) => {
       this.exited = true;
       this.flushStderrLineBuffer();
+      const tail = redactSensitiveText(this.stderrTail);
       this.rejectAllPending(
         new Error(
-          `ACP subprocess exited (code ${code ?? "null"}) while awaiting response. ${this.stderrTail}`.trim(),
+          `ACP subprocess exited (code ${code ?? "null"}) while awaiting response. ${tail}`.trim(),
         ),
       );
       for (const listener of this.closeListeners) {
@@ -1028,7 +1195,7 @@ export class AcpClient {
 
   private handleStderrChunk(text: string): void {
     if (!text) return;
-    this.stderrTail = (this.stderrTail + text).slice(-2000);
+    this.stderrTail = redactSensitiveText(this.stderrTail + text).slice(-2000);
     if (this.stderrNoNewlineTimer) {
       clearTimeout(this.stderrNoNewlineTimer);
       this.stderrNoNewlineTimer = null;
@@ -1248,6 +1415,7 @@ export class AcpClient {
   async initialize(
     timeoutMs = resolveAcpInitializeTimeoutMs(),
   ): Promise<AcpInitializeResult> {
+    const isReadOnlyMode = this.options.sandboxPolicy.accessMode === "readonly";
     const raw = (await this.request(
       "initialize",
       {
@@ -1255,9 +1423,13 @@ export class AcpClient {
         clientCapabilities: {
           fs: {
             readTextFile: this.options.sandboxPolicy.allowFileReads,
-            writeTextFile: this.options.sandboxPolicy.allowFileWrites,
+            writeTextFile: isReadOnlyMode
+              ? false
+              : this.options.sandboxPolicy.allowFileWrites,
           },
-          terminal: this.options.sandboxPolicy.allowShell,
+          terminal: isReadOnlyMode
+            ? false
+            : this.options.sandboxPolicy.allowShell,
         },
         clientInfo: { name: "gamestudio-acp", version: "3.0.0" },
       },
@@ -1715,7 +1887,9 @@ export class AcpClient {
           this.pending.delete(id);
           cur.cleanup?.();
           if (cur.timer) clearTimeout(cur.timer);
-          const stderrHint = this.stderrTail.replace(/\s+/g, " ").trim().slice(-300);
+          const stderrHint = redactSensitiveText(
+            this.stderrTail.replace(/\s+/g, " ").trim().slice(-300),
+          );
           cur.reject(
             new Error(
               stderrHint
@@ -1761,7 +1935,9 @@ export class AcpClient {
               if (!cur) return;
               this.pending.delete(id);
               cur.cleanup?.();
-              const stderrHint = this.stderrTail.replace(/\s+/g, " ").trim().slice(-300);
+              const stderrHint = redactSensitiveText(
+                this.stderrTail.replace(/\s+/g, " ").trim().slice(-300),
+              );
               const timeoutMsg = stderrHint
                 ? `ACP request '${method}' timed out after ${timeoutMs}ms (stderr: ${stderrHint})`
                 : `ACP request '${method}' timed out after ${timeoutMs}ms`;
@@ -1890,12 +2066,17 @@ export class AcpClient {
       if (pending.timer) clearTimeout(pending.timer);
 
       if (msg.error && typeof msg.error === "object") {
-        const errObj = msg.error as { code?: number; message?: string };
-        pending.reject(
-          new Error(
-            `ACP error (${errObj.code ?? "unknown"}): ${errObj.message ?? JSON.stringify(msg.error)}`,
-          ),
-        );
+        const errObj = msg.error as {
+          code?: number;
+          message?: string;
+          data?: unknown;
+        };
+        const code = typeof errObj.code === "number" ? errObj.code : -32000;
+        const message =
+          typeof errObj.message === "string"
+            ? errObj.message
+            : JSON.stringify(redactSensitiveUnknown(msg.error));
+        pending.reject(new AcpRpcError(code, message, errObj.data));
       } else {
         pending.resolve(msg.result);
       }
