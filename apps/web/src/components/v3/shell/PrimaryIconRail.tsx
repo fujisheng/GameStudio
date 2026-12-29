@@ -655,7 +655,13 @@ export function PrimaryIconRail({
     });
 
   if (!hasStudio || !auth || !conn || !themeLayout || !nav || !data) return null;
-  const { user, logout, can } = auth;
+  const {
+    user,
+    logout,
+    can,
+    isLocalDesktopAutoSession = false,
+    enterRemoteServerSwitchMode,
+  } = auth;
   const { wsStatus, serverRestartState } = conn;
   const { theme, toggleTheme, toggleCol1Mode, setCol1Expanded } = themeLayout;
   const { openSettings, setAccountModalOpen, openCreateProjectModal } = nav;
@@ -739,7 +745,11 @@ export function PrimaryIconRail({
             className="inline-flex min-w-0 items-center gap-1.5 text-left text-[var(--gs-text-secondary)] transition hover:text-[var(--foreground)]"
           >
             <StudioIcon name="key" size="xs" tone="warning" className="shrink-0" />
-            <span className="truncate font-medium">修改默认管理员密码</span>
+            <span className="truncate font-medium">
+              {isLocalDesktopAutoSession
+                ? "设置其他设备登录密码"
+                : "修改默认管理员密码"}
+            </span>
           </button>
           <button
             type="button"
@@ -927,19 +937,35 @@ export function PrimaryIconRail({
 
       <div className="my-1 gs-hairline-t" />
 
-      <button
-        type="button"
-        role="menuitem"
-        data-testid="menu-logout-button"
-        onClick={() => {
-          setAccountMenuOpen(false);
-          void logout();
-        }}
-        className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:text-[var(--destructive)]"
-      >
-        <StudioIcon name="logout" size="sm" />
-        <span>退出登录</span>
-      </button>
+      {isLocalDesktopAutoSession ? (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-switch-server-button"
+          onClick={() => {
+            setAccountMenuOpen(false);
+            enterRemoteServerSwitchMode?.();
+          }}
+          className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+        >
+          <StudioIcon name="globe" size="sm" tone="muted" />
+          <span>连接其他服务端…</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="menu-logout-button"
+          onClick={() => {
+            setAccountMenuOpen(false);
+            void logout();
+          }}
+          className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition hover:text-[var(--destructive)]"
+        >
+          <StudioIcon name="logout" size="sm" />
+          <span>退出登录</span>
+        </button>
+      )}
     </div>
   ) : null;
 

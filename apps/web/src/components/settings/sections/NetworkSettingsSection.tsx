@@ -43,7 +43,10 @@ export function NetworkSettingsSection({
   onError,
 }: SettingsSectionComponentProps) {
   const {
+    user,
     can,
+    setAccountModalOpen,
+    setActiveTab,
     connectionChannel,
     connectionSwitching,
     switchConnectionChannel,
@@ -426,6 +429,87 @@ export function NetworkSettingsSection({
 
   return (
     <>
+      {user ? (
+        <div
+          data-testid="remote-access-credentials-banner"
+          className={
+            user.mustChangePassword
+              ? "gs-callout gs-callout-warning flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-3 text-xs"
+              : "gs-surface-subtle flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-2.5 text-xs gs-ring-hairline"
+          }
+        >
+          {user.mustChangePassword ? (
+            <>
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <StudioIcon
+                  name="shield-alert"
+                  size="md"
+                  tone="warning"
+                  className="mt-0.5 shrink-0"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold gs-status-text-warning">
+                    其他设备登录凭据尚未更新
+                  </div>
+                  <p className="leading-relaxed text-[var(--foreground,var(--gs-text-secondary))]">
+                    当前仍在使用初始默认密码{" "}
+                    <code className="font-mono font-semibold">gamestudio</code>
+                    ，其他设备在局域网或外网中转连接时均可直接使用该密码登录，建议先设置专属用户名与自定义密码。
+                  </p>
+                </div>
+              </div>
+              <Button
+                variant="primary"
+                size="md"
+                leadingIcon="key"
+                testId="remote-access-setup-credentials-button"
+                onClick={() => setAccountModalOpen(true)}
+              >
+                立即设置账号与密码
+              </Button>
+            </>
+          ) : (
+            <>
+              <div className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text-secondary))]">
+                <StudioIcon
+                  name="shield-check"
+                  size="sm"
+                  tone="success"
+                  className="shrink-0"
+                />
+                <span className="truncate">
+                  其他设备登录账号：
+                  <span className="font-mono font-medium text-[var(--foreground,var(--gs-text))]">
+                    @{user.username}
+                  </span>{" "}
+                  · 已设置自定义密码
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  testId="remote-access-edit-credentials-button"
+                  onClick={() => setAccountModalOpen(true)}
+                >
+                  修改账密
+                </Button>
+                {can("user_manage") && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    testId="remote-access-manage-users-button"
+                    onClick={() => setActiveTab("users")}
+                  >
+                    管理多账号
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
       <SettingsSection
         id="settings-lan-section"
         testId="lan-discovery-settings-card"

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
+import { Button } from "./ui/Button";
 import {
   encodeRelayPairingString,
   parseRelayPairingString,
@@ -24,6 +25,9 @@ import {
   getServerBaseUrl,
   isCapacitorRuntime,
   isDesktopRuntime,
+  isElectronRuntime,
+  isLocalAutoAuthPausedForSwitch,
+  isLocalDesktopServerUrl,
   isNativeAppRuntime,
   isWindowsElectronRuntime,
   openDesktopLogDirectory,
@@ -63,6 +67,7 @@ export function LoginView({
   const {
     login,
     loginWithSessionToken,
+    returnToLocalWorkbench,
     authNotice,
     clearAuthNotice,
     desktopServerStatusNotice,
@@ -81,6 +86,9 @@ export function LoginView({
   const initialRelayToken = getRelayAccessToken();
   const isMobileNative = isCapacitorRuntime();
   const isWindowsElectron = isWindowsElectronRuntime();
+  const showReturnToLocalWorkbench =
+    isElectronRuntime() &&
+    (isLocalAutoAuthPausedForSwitch() || !isLocalDesktopServerUrl());
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -582,6 +590,23 @@ export function LoginView({
         data-testid="login-card"
         className="gs-card gs-v3-login-card gs-view-enter w-full max-w-[440px] rounded-[14px] border p-5 sm:p-8 my-auto"
       >
+        {showReturnToLocalWorkbench && (
+          <div
+            data-testid="return-local-workbench-bar"
+            className="mb-4 flex items-center justify-between gap-2 gs-hairline-b pb-3"
+          >
+            <span className="text-[12px] gs-text-muted">正在连接其他服务端</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              leadingIcon="arrow-left"
+              testId="return-local-workbench-button"
+              onClick={() => void returnToLocalWorkbench?.()}
+            >
+              返回本机工作台
+            </Button>
+          </div>
+        )}
         <div className="flex items-center gap-3 mb-5">
           <div className="gs-brand-mark h-10 w-10 shrink-0">
             <StudioIcon name="brand-mark" size="2xl" weight="bold" />

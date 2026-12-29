@@ -12,6 +12,7 @@ export interface AccountProfileFormProps {
   onError?: (msg: string) => void;
   formTestId?: string;
   usernameInputTestId?: string;
+  usernameHint?: string;
   displayNameInputTestId?: string;
   roleTitleInputTestId?: string;
   saveButtonTestId?: string;
@@ -34,6 +35,7 @@ export function AccountProfileForm({
   onError,
   formTestId,
   usernameInputTestId,
+  usernameHint,
   displayNameInputTestId,
   roleTitleInputTestId,
   saveButtonTestId,
@@ -101,6 +103,11 @@ export function AccountProfileForm({
               onChange={(e) => setUsername(e.target.value)}
               className={inputCls}
             />
+            {usernameHint ? (
+              <span className="block text-[11px] gs-text-muted">
+                {usernameHint}
+              </span>
+            ) : null}
           </label>
         )}
         <label className="space-y-1">

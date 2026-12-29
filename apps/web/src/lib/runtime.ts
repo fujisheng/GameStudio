@@ -2,7 +2,35 @@ import {
   buildRelayNodeEndpointUrl,
   validateRelayUrl,
   type UnityNativeSurfaceInfo,
+  type User,
 } from "@gamestudio/protocol";
+
+export type AuthUser = User;
+
+export type LocalDesktopBootstrapErrorCode =
+  | "NOT_LOCAL_SERVER"
+  | "LOCAL_SERVER_STARTING"
+  | "LOCAL_SERVER_UNREACHABLE"
+  | "LOCAL_SECRET_UNAVAILABLE"
+  | "LOCAL_AUTO_AUTH_DISABLED"
+  | "BOOTSTRAP_FAILED";
+
+export type LocalDesktopBootstrapResult =
+  | {
+      ok: true;
+      sessionToken: string;
+      user: AuthUser;
+      memberId?: string | null;
+      producerMemberId?: string | null;
+      authMode: "local_desktop_auto";
+      sessionKind: "local_desktop_auto";
+      serverUrl: string;
+    }
+  | {
+      ok: false;
+      code: LocalDesktopBootstrapErrorCode;
+      message: string;
+    };
 
 const SERVER_URL_STORAGE_KEY = "gamestudio_server_url";
 const APP_TOKEN_STORAGE_KEY = "gamestudio_app_token";
@@ -584,6 +612,28 @@ export interface DesktopDiagnosticsInfo {
 }
 
 let desktopLocalServerPort = "3900";
+let localAutoAuthPausedForSwitch = false;
+
+export function isRelayMode(): boolean {
+  return Boolean(getRelayAccessToken());
+}
+
+export function getDesktopLocalServerPort(): number {
+  const parsed = Number.parseInt(desktopLocalServerPort, 10);
+  return Number.isInteger(parsed) && parsed > 0 && parsed <= 65535 ? parsed : 3900;
+}
+
+export function getDesktopLocalServerUrl(): string {
+  return `http://127.0.0.1:${getDesktopLocalServerPort()}`;
+}
+
+export function setLocalAutoAuthPausedForSwitch(paused: boolean): void {
+  localAutoAuthPausedForSwitch = Boolean(paused);
+}
+
+export function isLocalAutoAuthPausedForSwitch(): boolean {
+  return localAutoAuthPausedForSwitch;
+}
 
 function extractPortFromUrl(rawUrl: string): string | null {
   try {
@@ -668,6 +718,13 @@ export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | nu
     if (port) {
       desktopLocalServerPort = port;
     }
+  } else if (
+    typeof info?.activePort === "number" &&
+    Number.isInteger(info.activePort) &&
+    info.activePort > 0 &&
+    info.activePort <= 65535
+  ) {
+    desktopLocalServerPort = String(info.activePort);
   }
   if (typeof window !== "undefined") {
     try {
@@ -741,6 +798,51 @@ export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
   );
 }
 
+export function isLocalDesktopServerUrl(
+  url?: string,
+  localPort?: number | null,
+): boolean {
+  if (isRelayMode()) {
+    return false;
+  }
+  const raw = (url !== undefined ? url : getServerBaseUrl()).trim();
+  if (!raw) {
+    return isDesktopRuntime();
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host !== "127.0.0.1" &&
+    host !== "localhost" &&
+    host !== "::1" &&
+    host !== "[::1]"
+  ) {
+    return false;
+  }
+  const effectivePort =
+    parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  if (
+    typeof localPort === "number" &&
+    Number.isInteger(localPort) &&
+    localPort > 0 &&
+    localPort <= 65535
+  ) {
+    return effectivePort === String(localPort);
+  }
+  return (
+    effectivePort === "3900" ||
+    (isDesktopRuntime() && effectivePort === desktopLocalServerPort)
+  );
+}
+
 /**
  * Returns true only when running inside the desktop shell (Tauri / Electron) connected to
  * the local loopback control-plane server (never LAN or Relay).
@@ -751,6 +853,35 @@ export function isConnectedToLocalDesktopServer(): boolean {
     !getRelayAccessToken() &&
     isLocalLoopbackServerUrl()
   );
+}
+
+export async function bootstrapLocalDesktopSession(
+  serverUrl?: string,
+): Promise<LocalDesktopBootstrapResult | null> {
+  if (!isElectronRuntime()) {
+    return null;
+  }
+  const res = await invokeDesktopCommand<LocalDesktopBootstrapResult>(
+    "bootstrap_local_desktop_session",
+    serverUrl ? { serverUrl } : {},
+  );
+  if (!res || typeof res !== "object" || typeof res.ok !== "boolean") {
+    return null;
+  }
+  if (res.ok) {
+    if (
+      typeof res.sessionToken !== "string" ||
+      !res.sessionToken.trim() ||
+      !res.user
+    ) {
+      return null;
+    }
+    return res;
+  }
+  if (typeof res.code !== "string" || !res.code.trim()) {
+    return null;
+  }
+  return res;
 }
 
 export interface UnityNativeSurfaceCapabilities {

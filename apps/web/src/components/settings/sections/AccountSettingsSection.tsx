@@ -14,8 +14,16 @@ export function AccountSettingsSection({
   onNotice,
   onError,
 }: SettingsSectionComponentProps) {
-  const { user, setUser, loadingData, refreshAll, setAccountModalOpen, logout } =
-    useStudio();
+  const {
+    user,
+    setUser,
+    loadingData,
+    refreshAll,
+    setAccountModalOpen,
+    logout,
+    isLocalDesktopAutoSession = false,
+    enterRemoteServerSwitchMode,
+  } = useStudio();
   const currentUserIdentity = useMemo(() => resolveCurrentUserIdentity(user), [user]);
   const roleLabel =
     user?.role === "admin"
@@ -78,6 +86,9 @@ export function AccountSettingsSection({
           <AccountProfileForm
             user={user}
             onUserUpdated={(updated) => setUser?.(updated)}
+            showUsername
+            usernameInputTestId="settings-profile-username-input"
+            usernameHint="供手机及其他设备登录使用"
             onNotice={(msg) => {
               onError(null);
               onNotice(msg);
@@ -94,6 +105,25 @@ export function AccountSettingsSection({
             className="gs-hairline-t space-y-3 px-4 py-3.5 text-xs"
           />
         )}
+
+        <SettingsRow
+          testId="settings-remote-password-row"
+          label="远程登录密码"
+          hint={
+            user?.mustChangePassword
+              ? "当前仍使用初始默认密码 gamestudio，建议尽快修改以保护其他设备接入"
+              : "已设置自定义密码，供手机及其他设备登录使用"
+          }
+        >
+          <Button
+            variant="ghost"
+            size="md"
+            leadingIcon="key"
+            onClick={() => setAccountModalOpen(true)}
+          >
+            {user?.mustChangePassword ? "设置密码" : "修改密码"}
+          </Button>
+        </SettingsRow>
 
         {user?.mustChangePassword && (
           <div className="gs-callout-warning flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
@@ -157,20 +187,38 @@ export function AccountSettingsSection({
           </Button>
         </SettingsRow>
 
-        <SettingsRow
-          label="退出当前登录"
-          hint="清除本地会话状态并返回登录界面"
-        >
-          <Button
-            variant="ghost"
-            size="md"
-            leadingIcon="logout"
-            onClick={() => void logout()}
-            className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+        {isLocalDesktopAutoSession ? (
+          <SettingsRow
+            testId="settings-local-session-row"
+            label="本机受信任免登录会话"
+            hint="当前桌面端通过本机私有密钥握手自动直连控制面，无需退出登录"
           >
-            退出登录
-          </Button>
-        </SettingsRow>
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="globe"
+              testId="settings-switch-server-button"
+              onClick={() => enterRemoteServerSwitchMode?.()}
+            >
+              连接其他服务端…
+            </Button>
+          </SettingsRow>
+        ) : (
+          <SettingsRow
+            label="退出当前登录"
+            hint="清除本地会话状态并返回登录界面"
+          >
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="logout"
+              onClick={() => void logout()}
+              className="!text-[var(--destructive,var(--gs-danger))] hover:!bg-[var(--destructive-soft,var(--gs-danger-soft))]"
+            >
+              退出登录
+            </Button>
+          </SettingsRow>
+        )}
       </SettingsSection>
     </>
   );

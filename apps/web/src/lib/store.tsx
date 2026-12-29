@@ -16,7 +16,12 @@ import {
 } from "./plugins";
 import { useInvalidationSnapshot } from "./query/invalidation-bus";
 import { RightDockActionsContext } from "./right-dock";
-import { setAppSessionToken } from "./runtime";
+import {
+  isElectronRuntime,
+  isLocalAutoAuthPausedForSwitch,
+  isLocalDesktopServerUrl,
+  setAppSessionToken,
+} from "./runtime";
 import { clearWorkspaceSnapshots } from "./workspace-snapshot";
 import {
   StudioAuthContext,
@@ -47,6 +52,7 @@ import {
   EMPTY_DISCUSSION_VERSIONS,
   EMPTY_DISCUSSIONS,
   type AuthStatus,
+  type LocalDesktopBootState,
   type StudioAuthSlice,
   type StudioConnectionSlice,
   type StudioContextValue,
@@ -108,6 +114,7 @@ export type {
   GovernanceSection,
   LaunchWorkflowModalState,
   LiveWorkerActivitySnapshot,
+  LocalDesktopBootState,
   MobileSubPane,
   NavigationLocationSummary,
   NavigationTrigger,
@@ -250,6 +257,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   producerMemberIdRef.current = producerMemberId;
   const [currentMemberId, setCurrentMemberId] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [isLocalDesktopAutoSession, setIsLocalDesktopAutoSessionState] =
+    useState(false);
+  const isLocalDesktopAutoSessionRef = useRef(isLocalDesktopAutoSession);
+  isLocalDesktopAutoSessionRef.current = isLocalDesktopAutoSession;
+  const setIsLocalDesktopAutoSession = useCallback((next: boolean) => {
+    isLocalDesktopAutoSessionRef.current = next;
+    setIsLocalDesktopAutoSessionState(next);
+  }, []);
+  const [localDesktopBootState, setLocalDesktopBootStateState] =
+    useState<LocalDesktopBootState>({ status: "idle" });
+  const localDesktopBootStateRef = useRef<LocalDesktopBootState>(
+    localDesktopBootState,
+  );
+  localDesktopBootStateRef.current = localDesktopBootState;
+  const setLocalDesktopBootState = useCallback(
+    (next: LocalDesktopBootState) => {
+      localDesktopBootStateRef.current = next;
+      setLocalDesktopBootStateState(next);
+    },
+    [],
+  );
+  const trySilentLocalDesktopReauthRef = useRef<
+    () => Promise<"recovered" | "transient_unreachable" | "fallback">
+  >(async () => "fallback");
 
   const [syncStatus, setSyncStatusState] = useState<SyncStatus>("idle");
   const syncStatusRef = useRef<SyncStatus>(syncStatus);
@@ -294,7 +325,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return refreshProjectDagRef.current(projectId);
   }, []);
 
-  const handleUnauthorizedSession = useCallback(
+  const performUnauthorizedLogout = useCallback(
     (notice?: string) => {
       setAppSessionToken(null);
       clearWorkspaceSnapshots();
@@ -306,6 +337,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       userRef.current = null;
       setUser(null);
       setProducerMemberId(null);
+      setIsLocalDesktopAutoSession(false);
+      setLocalDesktopBootState({ status: "idle" });
       setAuthStatus("unauthenticated");
       setSyncStatus("idle");
       setSyncError(null);
@@ -313,7 +346,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setAuthNotice(notice);
       }
     },
-    [setAuthStatus, setSyncStatus],
+    [
+      setAuthStatus,
+      setIsLocalDesktopAutoSession,
+      setLocalDesktopBootState,
+      setSyncStatus,
+    ],
+  );
+
+  const handleUnauthorizedSession = useCallback(
+    (notice?: string) => {
+      if (
+        isElectronRuntime() &&
+        isLocalDesktopServerUrl() &&
+        !isLocalAutoAuthPausedForSwitch()
+      ) {
+        void trySilentLocalDesktopReauthRef.current().then((outcome) => {
+          if (outcome === "fallback") {
+            performUnauthorizedLogout(notice);
+          }
+        });
+        return;
+      }
+      performUnauthorizedLogout(notice);
+    },
+    [performUnauthorizedLogout],
   );
 
   const studioPluginsRef = useRef(createDefaultBuiltinPluginRecords());
@@ -425,6 +482,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setProducerMemberId,
     setCurrentMemberId,
     setAuthStatus,
+    setIsLocalDesktopAutoSession,
     handleUnauthorizedSession,
     dispatchOverview,
     inbox: dataCachesResult.inbox,
@@ -478,6 +536,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setCurrentMemberId,
     authNotice,
     setAuthNotice,
+    isLocalDesktopAutoSession,
+    setIsLocalDesktopAutoSession,
+    localDesktopBootState,
+    localDesktopBootStateRef,
+    setLocalDesktopBootState,
+    localServerRecoveredSeq: connectionResult.slice.localServerRecoveredSeq,
+    performUnauthorizedLogout,
+    trySilentLocalDesktopReauthRef,
     handleUnauthorizedSession,
     projectsRef,
     setProjects,
