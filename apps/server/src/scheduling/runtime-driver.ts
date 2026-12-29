@@ -2,8 +2,10 @@ import type {
   BotAutonomyLevel,
   DiscoveredModelEffortOption,
   DiscoveredProviderModel,
+  FileAccessMode,
   ModelSwitchMode,
   ProviderCapabilityId,
+  ReadOnlySandboxLevel,
 } from "@gamestudio/protocol";
 
 export type { DiscoveredModelEffortOption, DiscoveredProviderModel };
@@ -36,14 +38,26 @@ export interface PromptImageInput {
 
 export interface SandboxPolicy {
   role: SessionRole;
+  accessMode?: FileAccessMode;
+  denySecretPaths?: boolean;
   allowedWorkspaceRoot?: string | null;
-  /** 仅允许 READ 工具访问的只读文件路径白名单（例如用户随消息附带的截图） */
+  /** 仅允许 READ 工具访问的只读文件路径白名单（例如用户随消息附带的截图或独立技能目录） */
   allowedReadOnlyPaths?: string[];
   allowedMcpPrefixes: string[];
   allowFileReads: boolean;
   allowFileWrites: boolean;
   allowShell: boolean;
   allowWeb: boolean;
+}
+
+export interface WorkerRuntimeEnvSpec {
+  runtimeRoot: string;
+  logsDir: string;
+  tmpDir: string;
+  cacheDir: string;
+  reportsDir: string;
+  skillsDir: string;
+  configDir: string;
 }
 
 export const COORDINATOR_SANDBOX_POLICY: SandboxPolicy = {
@@ -73,11 +87,37 @@ export const GLOBAL_COORDINATOR_SANDBOX_POLICY: SandboxPolicy = {
 
 export const WORKER_SANDBOX_POLICY: SandboxPolicy = {
   role: "worker",
+  accessMode: "scoped_write",
   allowedWorkspaceRoot: null,
   allowedMcpPrefixes: ["gs-worker", "worker_"],
   allowFileReads: true,
   allowFileWrites: true,
   allowShell: true,
+  allowWeb: false,
+};
+
+/** 严格真只读 Worker 沙箱：仅允许白名单只读文件访问与只读 MCP 工具，Default-Deny 拒绝写/Shell/Web/未知工具 */
+export const WORKER_READONLY_SANDBOX_POLICY: SandboxPolicy = {
+  role: "worker",
+  accessMode: "readonly",
+  denySecretPaths: true,
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: [
+    "gs-worker",
+    "worker_read_",
+    "worker_search_",
+    "worker_report",
+    "worker_check_inputs",
+    "worker_handback",
+    "workspace_list_repo_tree",
+    "workspace_read_repo_file",
+    "workspace_search_repo",
+    "workspace_git_info",
+    "workspace_request_upgrade",
+  ],
+  allowFileReads: true,
+  allowFileWrites: false,
+  allowShell: false,
   allowWeb: false,
 };
 
@@ -133,6 +173,7 @@ export interface DiscoveredProviderInfo {
   supportsHttpMcp: boolean;
   supportsStdioMcp: boolean;
   supportsImagePrompt?: boolean;
+  readOnlySandboxLevel?: ReadOnlySandboxLevel;
   capabilities?: ProviderCapabilityId[];
   modes?: string[];
   defaultModelId?: string | null;
@@ -155,6 +196,8 @@ export interface DriverStartSessionSpec {
   images?: PromptImageInput[];
   resumeSessionId?: string | null;
   resumePrompt?: string;
+  accessMode?: FileAccessMode;
+  runtimeEnv?: WorkerRuntimeEnvSpec;
   sandboxPolicy: SandboxPolicy;
   mcpToken?: string;
   mcpHttpUrl?: string;
@@ -352,6 +395,7 @@ export interface AgentRuntimeDriver {
   stopSession(sessionId: string): Promise<void>;
   getProviderDescriptor?(providerId: string): {
     id: string;
+    readOnlySandboxLevel?: ReadOnlySandboxLevel;
     failoverProfile?: import("./acp-provider-registry.js").ProviderFailoverProfile;
   } | null;
   switchSessionModel?(

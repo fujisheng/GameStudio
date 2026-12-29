@@ -1,9 +1,15 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type Database from "better-sqlite3";
 import type { ProjectEngineType } from "@gamestudio/protocol";
 import type { SchedulingTicket, WorkspaceMode } from "./types.js";
 import { GAMESTUDIO_GIT_EXCLUDE_ENTRIES } from "../services/gamestudio-paths.js";
+import { ServiceError } from "../services/json-helpers.js";
+import {
+  canSafelyDeleteWorkspace,
+  type SafeDeleteWorkspaceDeps,
+} from "./workspace/integrity-guard.js";
 
 export interface GitExecOutput {
   exitCode: number;
@@ -11,16 +17,38 @@ export interface GitExecOutput {
   stderr: string;
 }
 
+export function resolveNodeModulesSymlinkType(
+  platform: NodeJS.Platform = process.platform,
+): "junction" | "dir" {
+  return platform === "win32" ? "junction" : "dir";
+}
+
+function hasLongpathsConfigArg(args: ReadonlyArray<string>): boolean {
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === "-c" && /^core\.longpaths=/i.test(args[i + 1] ?? "")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function runGitExec(
   cwd: string,
   args: string[],
-  options: { throwOnError?: boolean; env?: NodeJS.ProcessEnv } = {},
+  options: {
+    throwOnError?: boolean;
+    env?: NodeJS.ProcessEnv;
+    stdin?: string;
+  } = {},
 ): Promise<GitExecOutput> {
   const throwOnError = options.throwOnError ?? true;
+  const effectiveArgs = hasLongpathsConfigArg(args)
+    ? args
+    : ["-c", "core.longpaths=true", ...args];
   return new Promise<GitExecOutput>((resolve, reject) => {
-    execFile(
+    const child = execFile(
       "git",
-      args,
+      effectiveArgs,
       {
         cwd,
         shell: false,
@@ -48,7 +76,7 @@ export async function runGitExec(
         if (err && throwOnError) {
           reject(
             new Error(
-              `git ${args.join(" ")} failed (exit ${exitCode}): ${result.stderr || err.message}`,
+              `git ${effectiveArgs.join(" ")} failed (exit ${exitCode}): ${result.stderr || err.message}`,
             ),
           );
           return;
@@ -56,6 +84,10 @@ export async function runGitExec(
         resolve(result);
       },
     );
+    if (options.stdin !== undefined && child.stdin) {
+      child.stdin.on("error", () => undefined);
+      child.stdin.end(options.stdin, "utf8");
+    }
   });
 }
 
@@ -107,7 +139,11 @@ export interface RemoveProjectWorktreeParams {
   projectRoot: string;
   worktreePath: string | null;
   branchName?: string | null;
+  targetBranch?: string | null;
   forceDeleteBranch?: boolean;
+  /** Only set true for explicit user discard, internal rollback, or post-verified merge cleanup. */
+  forceUserDiscard?: boolean;
+  safetyDeps?: Partial<SafeDeleteWorkspaceDeps>;
 }
 
 export interface OrphanGcResult {
@@ -126,7 +162,18 @@ export interface ExpiredFailedWorktreeGcResult {
   removedCount: number;
   removedPaths: string[];
   removedTicketIds: string[];
+  preservedDirtyTicketIds?: string[];
   skipped: ExpiredFailedWorktreeGcSkip[];
+}
+
+export interface WorktreeManagerOptions {
+  db?: Database.Database;
+  safetyDeps?: SafeDeleteWorkspaceDeps;
+  onPreservedDirty?: (info: {
+    ticketId: string;
+    worktreePath: string;
+    reason: string;
+  }) => void;
 }
 
 const PROTECTED_WORKTREE_GC_STATUSES = new Set([
@@ -173,6 +220,47 @@ function sanitizeSlug(raw: string | undefined): string {
  */
 export class WorktreeManager {
   private readonly adminChains = new Map<string, Promise<unknown>>();
+  private readonly db?: Database.Database;
+  private readonly safetyDeps?: SafeDeleteWorkspaceDeps;
+  private readonly onPreservedDirty?: WorktreeManagerOptions["onPreservedDirty"];
+
+  constructor(options: WorktreeManagerOptions = {}) {
+    this.db = options.db;
+    this.safetyDeps = options.safetyDeps;
+    this.onPreservedDirty = options.onPreservedDirty;
+  }
+
+  /**
+   * Executes a fast metadata-only Git admin operation under the per-project mutex.
+   * Checkout I/O and LFS transfers MUST run outside this lock to avoid head-of-line blocking.
+   */
+  runInAdminLock<T>(projectRoot: string, fn: () => Promise<T>): Promise<T> {
+    const rootReal = fs.existsSync(projectRoot)
+      ? fs.realpathSync(projectRoot)
+      : path.resolve(projectRoot);
+    return this.runAdminSerialized(rootReal, fn);
+  }
+
+  private markLeasePreservedDirty(worktreePath: string, reason: string): void {
+    if (!this.db) return;
+    try {
+      const hasTable = this.db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspace_leases' LIMIT 1",
+        )
+        .get();
+      if (!hasTable) return;
+      this.db
+        .prepare(
+          `UPDATE workspace_leases
+           SET status = 'preserved_dirty', gc_blocked_reason = ?, updated_at = ?
+           WHERE root_path = ? AND status IN ('preparing', 'active', 'failed', 'preserved_dirty')`,
+        )
+        .run(reason, Date.now(), worktreePath);
+    } catch {
+      // Non-fatal metadata update
+    }
+  }
 
   private runAdminSerialized<T>(rootReal: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.adminChains.get(rootReal) ?? Promise.resolve();
@@ -458,15 +546,65 @@ export class WorktreeManager {
     params: CreateProjectWorktreeParams,
   ): Promise<CreatedProjectWorktree> {
     const rootReal = fs.realpathSync(params.projectRoot);
-    return this.runAdminSerialized(rootReal, () =>
-      this.createWorktreeInternal(rootReal, params),
+    const prepared = await this.runAdminSerialized(rootReal, () =>
+      this.createWorktreeAdminOnly(rootReal, params),
     );
+
+    const wtReal = fs.realpathSync(prepared.wtPath);
+    if (!isContained(prepared.wtBaseReal, wtReal)) {
+      await this.removeWorktree({
+        projectRoot: rootReal,
+        worktreePath: wtReal,
+        branchName: prepared.branchName,
+        forceDeleteBranch: true,
+        forceUserDiscard: true,
+      });
+      throw new Error(`Created worktree escapes .gamestudio/worktrees: ${wtReal}`);
+    }
+
+    let hydratedNodeModules = false;
+    try {
+      await runGitExec(wtReal, ["checkout", "-f", prepared.branchName], {
+        env: { GIT_LFS_SKIP_SMUDGE: "1" },
+      });
+      hydratedNodeModules = await this.tryHydrateNodeModules(
+        rootReal,
+        wtReal,
+        params.snapshotUsed === true,
+      );
+      await this.runPrepareHooks(rootReal, wtReal);
+    } catch (err) {
+      await this.runAdminSerialized(rootReal, () =>
+        this.removeWorktreeInternal(rootReal, {
+          projectRoot: rootReal,
+          worktreePath: wtReal,
+          branchName: prepared.branchName,
+          forceDeleteBranch: true,
+          forceUserDiscard: true,
+        }),
+      );
+      throw err;
+    }
+
+    return {
+      worktreePath: wtReal,
+      branchName: prepared.branchName,
+      targetBranch: prepared.targetBranch,
+      baseCommitSha: prepared.baseCommitSha,
+      hydratedNodeModules,
+    };
   }
 
-  private async createWorktreeInternal(
+  private async createWorktreeAdminOnly(
     rootReal: string,
     params: CreateProjectWorktreeParams,
-  ): Promise<CreatedProjectWorktree> {
+  ): Promise<{
+    wtBaseReal: string;
+    wtPath: string;
+    branchName: string;
+    targetBranch: string;
+    baseCommitSha: string;
+  }> {
     await this.ensureGitExclude(rootReal);
 
     const wtBase = WorktreeManager.worktreesBaseDir(rootReal);
@@ -523,50 +661,26 @@ export class WorktreeManager {
       });
     }
 
-    await runGitExec(rootReal, [
-      "worktree",
-      "add",
-      "-b",
-      branchName,
-      wtPath,
-      baseCommitSha,
-    ]);
-
-    const wtReal = fs.realpathSync(wtPath);
-    if (!isContained(wtBaseReal, wtReal)) {
-      await this.removeWorktree({
-        projectRoot: rootReal,
-        worktreePath: wtReal,
+    await runGitExec(
+      rootReal,
+      [
+        "worktree",
+        "add",
+        "--no-checkout",
+        "-b",
         branchName,
-        forceDeleteBranch: true,
-      });
-      throw new Error(`Created worktree escapes .gamestudio/worktrees: ${wtReal}`);
-    }
-
-    let hydratedNodeModules = false;
-    try {
-      hydratedNodeModules = await this.tryHydrateNodeModules(
-        rootReal,
-        wtReal,
-        params.snapshotUsed === true,
-      );
-      await this.runPrepareHooks(rootReal, wtReal);
-    } catch (err) {
-      await this.removeWorktreeInternal(rootReal, {
-        projectRoot: rootReal,
-        worktreePath: wtReal,
-        branchName,
-        forceDeleteBranch: true,
-      });
-      throw err;
-    }
+        wtPath,
+        baseCommitSha,
+      ],
+      { env: { GIT_LFS_SKIP_SMUDGE: "1" } },
+    );
 
     return {
-      worktreePath: wtReal,
+      wtBaseReal,
+      wtPath,
       branchName,
       targetBranch,
       baseCommitSha,
-      hydratedNodeModules,
     };
   }
 
@@ -611,7 +725,7 @@ export class WorktreeManager {
     }
 
     await this.ensureGitExclude(rootReal);
-    fs.symlinkSync(srcNm, dstNm, "dir");
+    fs.symlinkSync(srcNm, dstNm, resolveNodeModulesSymlinkType());
     return true;
   }
 
@@ -694,6 +808,28 @@ export class WorktreeManager {
   async removeWorktree(params: RemoveProjectWorktreeParams): Promise<void> {
     if (!fs.existsSync(params.projectRoot)) return;
     const rootReal = fs.realpathSync(params.projectRoot);
+    if (!params.forceUserDiscard && params.worktreePath && fs.existsSync(params.worktreePath)) {
+      const safetyDeps: SafeDeleteWorkspaceDeps = {
+        ...this.safetyDeps,
+        ...params.safetyDeps,
+      };
+      const safety = await canSafelyDeleteWorkspace(safetyDeps, {
+        projectRoot: rootReal,
+        worktreePath: params.worktreePath,
+        branchName: params.branchName,
+        targetBranch: params.targetBranch,
+        discardedByUser: false,
+      });
+      if (!safety.safe) {
+        const reason = safety.blockedReason ?? "unsafe_to_delete";
+        this.markLeasePreservedDirty(fs.realpathSync(params.worktreePath), reason);
+        throw new ServiceError(
+          `Refusing to delete worktree '${params.worktreePath}': ${reason}`,
+          409,
+          "WORKTREE_DELETE_BLOCKED",
+        );
+      }
+    }
     await this.runAdminSerialized(rootReal, () =>
       this.removeWorktreeInternal(rootReal, params),
     );
@@ -787,6 +923,9 @@ export class WorktreeManager {
           worktreePath: fullPath,
           branchName: matched.branchName,
           forceDeleteBranch: matched.status === "stopped",
+          forceUserDiscard:
+            matched.status === "merged" ||
+            matched.retainedReason === "discarded_by_user",
         });
         removedPaths.push(fullPath);
       } else {
@@ -805,21 +944,33 @@ export class WorktreeManager {
   async reconcileExpiredFailedWorktrees(
     tickets: SchedulingTicket[],
     now?: number,
+    safetyDeps?: Partial<SafeDeleteWorkspaceDeps>,
   ): Promise<ExpiredFailedWorktreeGcResult>;
   async reconcileExpiredFailedWorktrees(params: {
     projectRoot: string;
     tickets: SchedulingTicket[];
     now?: number;
+    safetyDeps?: Partial<SafeDeleteWorkspaceDeps>;
   }): Promise<ExpiredFailedWorktreeGcResult>;
   async reconcileExpiredFailedWorktrees(
     ticketsOrParams:
       | SchedulingTicket[]
-      | { projectRoot: string; tickets: SchedulingTicket[]; now?: number },
+      | {
+          projectRoot: string;
+          tickets: SchedulingTicket[];
+          now?: number;
+          safetyDeps?: Partial<SafeDeleteWorkspaceDeps>;
+        },
     nowArg?: number,
+    safetyDepsArg?: Partial<SafeDeleteWorkspaceDeps>,
   ): Promise<ExpiredFailedWorktreeGcResult> {
     const isArray = Array.isArray(ticketsOrParams);
     const tickets = isArray ? ticketsOrParams : ticketsOrParams.tickets;
     const effectiveNow = isArray ? (nowArg ?? Date.now()) : (ticketsOrParams.now ?? Date.now());
+    const effectiveSafetyDeps: SafeDeleteWorkspaceDeps = {
+      ...this.safetyDeps,
+      ...(isArray ? safetyDepsArg : ticketsOrParams.safetyDeps),
+    };
     const explicitRoot =
       !isArray && fs.existsSync(ticketsOrParams.projectRoot)
         ? fs.realpathSync(ticketsOrParams.projectRoot)
@@ -827,6 +978,7 @@ export class WorktreeManager {
 
     const removedPaths: string[] = [];
     const removedTicketIds: string[] = [];
+    const preservedDirtyTicketIds: string[] = [];
     const skipped: ExpiredFailedWorktreeGcSkip[] = [];
     const handledPaths = new Set<string>();
 
@@ -906,11 +1058,42 @@ export class WorktreeManager {
         continue;
       }
 
+      const ticketWithOptionalSession = ticket as SchedulingTicket & {
+        activeSessionId?: string | null;
+      };
+      const safety = await canSafelyDeleteWorkspace(effectiveSafetyDeps, {
+        projectRoot,
+        worktreePath: normalizedWtPath,
+        branchName: ticket.branchName,
+        targetBranch: ticket.targetBranch,
+        ticketStatus: ticket.status,
+        activeSessionId: ticketWithOptionalSession.activeSessionId ?? null,
+        discardedByUser: ticket.retainedReason === "discarded_by_user",
+      });
+      if (!safety.safe) {
+        const reason = safety.blockedReason ?? "unsafe_to_delete";
+        preservedDirtyTicketIds.push(ticket.id);
+        this.markLeasePreservedDirty(normalizedWtPath, reason);
+        this.onPreservedDirty?.({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          reason,
+        });
+        skipped.push({
+          ticketId: ticket.id,
+          worktreePath: normalizedWtPath,
+          status: ticket.status,
+          reason,
+        });
+        continue;
+      }
+
       await this.removeWorktree({
         projectRoot,
         worktreePath: normalizedWtPath,
         branchName: ticket.branchName,
         forceDeleteBranch: true,
+        forceUserDiscard: true,
       });
       removedPaths.push(normalizedWtPath);
       removedTicketIds.push(ticket.id);
@@ -937,6 +1120,7 @@ export class WorktreeManager {
       removedCount: removedPaths.length,
       removedPaths,
       removedTicketIds,
+      preservedDirtyTicketIds,
       skipped,
     };
   }

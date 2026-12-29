@@ -2085,6 +2085,11 @@ export class UnityLiveStreamService {
         "NOT_A_UNITY_PROJECT",
       );
     }
+    this.opts.unityPreviewService.assertUnityEditorWorkspaceSafe(
+      projectId,
+      unityDir,
+      { operation: "both" },
+    );
 
     const storageRoot =
       this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);

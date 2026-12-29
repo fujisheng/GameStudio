@@ -33,6 +33,13 @@ import {
 import { resolveProjectWorkspaceRoot } from "./project-knowledge-service.js";
 import type { ProjectService } from "./project-service.js";
 import type { StudioPluginService } from "./studio-plugin-service.js";
+import { assertUnityWorkspaceSafetyFromDb } from "../scheduling/workspace/workspace-manager.js";
+
+export type UnityWorkspaceSafetyGuard = (
+  projectId: string,
+  targetDir: string,
+  options?: { operation?: "modify_manifest" | "launch_editor" | "both" },
+) => void;
 
 const DEFAULT_UNITY_BUILD_SUBDIRS = [
   "Builds/WebGL",
@@ -644,13 +651,37 @@ function sanitizeStorageSegment(raw: string): string {
 export class UnityPreviewService {
   private readonly buildJobs = new Map<string, UnityPreviewBuildJob>();
   private readonly runningProcesses = new Map<string, ChildProcess>();
+  private workspaceGuard?: UnityWorkspaceSafetyGuard;
 
   constructor(
     private readonly config: ServerConfig,
     private readonly db: Database.Database,
     private readonly projectService: ProjectService,
     private readonly pluginService: StudioPluginService,
-  ) {}
+    workspaceGuard?: UnityWorkspaceSafetyGuard,
+  ) {
+    this.workspaceGuard = workspaceGuard;
+  }
+
+  setWorkspaceGuard(guard: UnityWorkspaceSafetyGuard | undefined): void {
+    this.workspaceGuard = guard;
+  }
+
+  /**
+   * Guards Unity Editor launches and `Packages/manifest.json` mutations against
+   * `shared_readonly` and incomplete `sparse_worktree`/`adaptive_worktree` workspaces.
+   */
+  assertUnityEditorWorkspaceSafe(
+    projectId: string,
+    targetDir: string,
+    options: { operation?: "modify_manifest" | "launch_editor" | "both" } = {},
+  ): void {
+    if (this.workspaceGuard) {
+      this.workspaceGuard(projectId, targetDir, options);
+      return;
+    }
+    assertUnityWorkspaceSafetyFromDb(this.db, projectId, targetDir, options);
+  }
 
   private resolveLegacyGlobalPreviewStorageRoot(projectId: string): string {
     const root = path.resolve(this.config.dataDir, "unity-previews");
@@ -1592,6 +1623,9 @@ window.createUnityInstance = createUnityInstance;
         "NOT_A_UNITY_PROJECT",
       );
     }
+    this.assertUnityEditorWorkspaceSafe(projectId, targetUnityDir, {
+      operation: "both",
+    });
 
     const plugin = this.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
     const configuredEditor =

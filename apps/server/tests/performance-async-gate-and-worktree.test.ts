@@ -146,6 +146,7 @@ describe("Async post-gate and worktree prepare hooks (non-blocking event loop)",
       worktreePath: created.worktreePath,
       branchName: created.branchName,
       forceDeleteBranch: true,
+      forceUserDiscard: true,
     });
     expect(fs.existsSync(created.worktreePath)).toBe(false);
   });

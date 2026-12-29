@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isReadOnlyAnalysisRequest } from "@gamestudio/protocol";
 import type { SchedulingTicket } from "./types.js";
 
 const EXPLICIT_READONLY_OR_PURE_RESEARCH_RE =
@@ -46,6 +47,10 @@ export function isParallelResearchTicket(
 
   if (CODE_OR_BUILD_MUTATION_RE.test(title) || CODE_OR_BUILD_MUTATION_RE.test(mandate)) {
     return false;
+  }
+
+  if (isReadOnlyAnalysisRequest(combined)) {
+    return true;
   }
 
   if (RESEARCH_ROLE_RE.test(role) && RESEARCH_TITLE_RE.test(combined)) {

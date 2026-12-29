@@ -12,6 +12,7 @@ import {
   type DiscoveredModelEffortOption,
   type ModelCapabilityId,
   type ProviderCapabilityId,
+  type ReadOnlySandboxLevel,
 } from "@gamestudio/protocol";
 import {
   AcpClient,
@@ -52,6 +53,8 @@ export interface AcpProviderDescriptor {
   initializeTimeoutMs?: number;
   coordinatorModeId?: string;
   preferredMcpTransport?: "auto" | "http" | "stdio";
+  readOnlySandboxLevel?: ReadOnlySandboxLevel;
+  readOnlyModeId?: string;
   supportsWorkspaceEdit?: boolean;
   supportsNativeImageGen?: boolean;
   supportsNativeVideoGen?: boolean;
@@ -61,6 +64,16 @@ export interface AcpProviderDescriptor {
     coordDir: string,
     allowedMcpPrefix: string,
   ) => void | { extraEnv?: Record<string, string> };
+  configureReadOnlyWorkerWorkspace?: (
+    configDir: string,
+    allowedMcpPrefix?: string,
+  ) => void | { extraEnv?: Record<string, string>; modeId?: string };
+}
+
+export function resolveProviderReadOnlySandboxLevel(
+  desc?: Pick<AcpProviderDescriptor, "readOnlySandboxLevel"> | null,
+): ReadOnlySandboxLevel {
+  return desc?.readOnlySandboxLevel ?? "unverified";
 }
 
 /** 运行时扩展的 CLI 能力发现钩子（由插件或外部探测器动态补充 ProviderCapabilityId） */
@@ -330,9 +343,50 @@ export function deriveProviderCapabilities(input: {
   return Array.from(caps);
 }
 
+/**
+ * Extracts ONLY custom `provider` definitions from user-level OpenCode configs
+ * (never leaking plugins, LSP, MCP, agents, permissions, or project configs)
+ * so isolated Probe / Supervisor / Worker sessions share symmetric auth & endpoints.
+ */
+export function extractUserOpenCodeProviderConfig(
+  options: BuiltinCandidatePathOptions & { configPaths?: string[] } = {},
+): Record<string, unknown> | null {
+  const configPaths =
+    options.configPaths ??
+    getOpenCodeUserConfigPaths({
+      platform: options.platform ?? process.platform,
+      env: options.env ?? process.env,
+      homeDir: options.homeDir,
+    });
+  const merged: Record<string, unknown> = {};
+  for (const cfgPath of configPaths) {
+    try {
+      if (!fs.existsSync(cfgPath)) continue;
+      const stat = fs.statSync(cfgPath);
+      if (!stat.isFile() || stat.size === 0 || stat.size > MAX_OPENCODE_AUTH_JSON_BYTES) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as unknown;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const prov = (parsed as Record<string, unknown>).provider;
+      if (!prov || typeof prov !== "object" || Array.isArray(prov)) continue;
+      for (const [key, val] of Object.entries(prov as Record<string, unknown>)) {
+        if (!key.trim() || !val || typeof val !== "object" || Array.isArray(val)) continue;
+        if (!(key in merged)) {
+          merged[key] = val;
+        }
+      }
+    } catch {
+      // Ignore unreadable user config files
+    }
+  }
+  return Object.keys(merged).length > 0 ? merged : null;
+}
+
 export function writeOpenCodeCoordinatorConfig(
   coordDir: string,
   allowedMcpPrefix = "gs-coord",
+  options?: BuiltinCandidatePathOptions & { configPaths?: string[] },
 ): { extraEnv: Record<string, string> } {
   fs.mkdirSync(coordDir, { recursive: true });
   // OpenCode loads project opencode.json cleanly when inside a git root
@@ -365,12 +419,14 @@ export function writeOpenCodeCoordinatorConfig(
     ? "GameStudio Global Superintend Coordinator (cross-project scheduling, project lifecycle & status relay only; MCP global_coord_* tools only; no solution or architecture design)"
     : "GameStudio Superintend Coordinator (scheduling & status relay only; MCP coord_* tools only; no solution or architecture design)";
 
+  const userProviders = extractUserOpenCodeProviderConfig(options);
   const configPath = path.join(coordDir, "opencode.json");
-  const payload = {
+  const payload: Record<string, unknown> = {
     plugin: [],
     plugins: [],
     lsp: false,
     mcp: {},
+    ...(userProviders ? { provider: userProviders } : {}),
     agent: {
       "gs-coordinator": {
         description: agentDescription,
@@ -402,6 +458,116 @@ export function writeOpenCodeCoordinatorConfig(
   };
   const payloadJson = JSON.stringify(payload, null, 2);
   fs.writeFileSync(configPath, `${payloadJson}\n`, "utf8");
+  return {
+    extraEnv: {
+      XDG_CONFIG_HOME: xdgConfigHome,
+      OPENCODE_CONFIG: configPath,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(payload),
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+      OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
+      OPENCODE_DISABLE_AUTOUPDATE: "true",
+    },
+  };
+}
+
+/**
+ * Generates an isolated read-only OpenCode worker config (`gs-readonly-worker` agent)
+ * denying edit/write/patch/bash/shell/webfetch/websearch/task/subagent/worktree/external_directory
+ * while preserving user custom `provider` definitions (excluding plugins/LSP/MCP/project configs).
+ */
+export function writeOpenCodeReadOnlyWorkerConfig(
+  configDir: string,
+  _allowedMcpPrefix = "gs-worker",
+  options?: BuiltinCandidatePathOptions & { configPaths?: string[] },
+): { extraEnv: Record<string, string>; modeId: string } {
+  fs.mkdirSync(configDir, { recursive: true });
+  const xdgConfigHome = path.join(configDir, ".xdg-config");
+  const xdgOpenCodeDir = path.join(xdgConfigHome, "opencode");
+  fs.mkdirSync(xdgOpenCodeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(xdgOpenCodeDir, "opencode.json"),
+    `${JSON.stringify({ plugin: [], plugins: [], lsp: false, mcp: {} }, null, 2)}\n`,
+    "utf8",
+  );
+
+  const userProviders = extractUserOpenCodeProviderConfig(options);
+  const configPath = path.join(configDir, "opencode.json");
+  const payload: Record<string, unknown> = {
+    plugin: [],
+    plugins: [],
+    lsp: false,
+    mcp: {},
+    ...(userProviders ? { provider: userProviders } : {}),
+    agent: {
+      "gs-readonly-worker": {
+        description:
+          "GameStudio strictly read-only analysis worker (read/glob/grep/list + read-only MCP only; zero file writes, shell, web, or worktree mutations)",
+        mode: "primary",
+        permission: {
+          read: "allow",
+          glob: "allow",
+          grep: "allow",
+          list: "allow",
+          execute: "allow",
+          edit: "deny",
+          write: "deny",
+          patch: "deny",
+          bash: "deny",
+          shell: "deny",
+          webfetch: "deny",
+          websearch: "deny",
+          task: "deny",
+          subagent: "deny",
+          worktree: "deny",
+          todowrite: "deny",
+          external_directory: "deny",
+        },
+      },
+    },
+  };
+  fs.writeFileSync(configPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  return {
+    modeId: "gs-readonly-worker",
+    extraEnv: {
+      XDG_CONFIG_HOME: xdgConfigHome,
+      OPENCODE_CONFIG: configPath,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(payload),
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+      OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
+      OPENCODE_DISABLE_AUTOUPDATE: "true",
+    },
+  };
+}
+
+/**
+ * Generates isolated OpenCode config for writable workers preserving user custom `provider`
+ * definitions symmetrically with Probe & Supervisor without loading plugins/LSP/project overrides.
+ */
+export function writeOpenCodeIsolatedWorkerConfig(
+  configDir: string,
+  options?: BuiltinCandidatePathOptions & { configPaths?: string[] },
+): { extraEnv: Record<string, string> } {
+  fs.mkdirSync(configDir, { recursive: true });
+  const xdgConfigHome = path.join(configDir, ".xdg-config");
+  const xdgOpenCodeDir = path.join(xdgConfigHome, "opencode");
+  fs.mkdirSync(xdgOpenCodeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(xdgOpenCodeDir, "opencode.json"),
+    `${JSON.stringify({ plugin: [], plugins: [], lsp: false, mcp: {} }, null, 2)}\n`,
+    "utf8",
+  );
+  const userProviders = extractUserOpenCodeProviderConfig(options);
+  const configPath = path.join(configDir, "opencode.json");
+  const payload: Record<string, unknown> = {
+    plugin: [],
+    plugins: [],
+    lsp: false,
+    mcp: {},
+    ...(userProviders ? { provider: userProviders } : {}),
+  };
+  fs.writeFileSync(configPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
   return {
     extraEnv: {
       XDG_CONFIG_HOME: xdgConfigHome,
@@ -477,7 +643,8 @@ export interface DefaultModelSelectionResult {
     | "preferred_authenticated"
     | "authenticated_provider"
     | "non_free_fallback"
-    | "free_only_fallback";
+    | "free_only_fallback"
+    | "no_authenticated_model";
 }
 
 function hasNonEmptyCredentialValue(entry: unknown): boolean {
@@ -606,9 +773,17 @@ export function detectOpenCodeLocalAuthAndConfig(
   const authenticatedProviders = new Set<string>();
   let userConfiguredModel: string | null = null;
 
+  const home = resolveOpenCodeHomeDir({ platform, env, homeDir: options.homeDir });
   const dataDirs = getOpenCodeDataDirs({ platform, env, homeDir: options.homeDir });
   const authJsonPaths =
-    options.authJsonPaths ?? dataDirs.map((dir) => path.join(dir, "auth.json"));
+    options.authJsonPaths ??
+    dedupePathsCaseAware(
+      [
+        ...dataDirs.map((dir) => path.join(dir, "auth.json")),
+        path.join(home, ".opencode", "auth.json"),
+      ],
+      platform,
+    );
   for (const authPath of authJsonPaths) {
     try {
       if (!fs.existsSync(authPath)) continue;
@@ -877,12 +1052,13 @@ export function annotateProviderModelsAuthStatus(
       if (norm) authSet.add(norm);
     }
   }
+  const hasAuthContext = authContext?.authenticatedProviders !== undefined;
   return models.map((m) => {
     const prefix = extractModelPrefix(m.id);
     let authStatus: "authenticated" | "unauthenticated" | "unknown" = "unknown";
-    if (prefix === "opencode" || isModelFreeTier(m.id)) {
+    if (isModelFreeTier(m.id)) {
       authStatus = "authenticated";
-    } else if (authSet.size > 0) {
+    } else if (hasAuthContext || authSet.size > 0) {
       authStatus = prefix && authSet.has(prefix) ? "authenticated" : "unauthenticated";
     }
     return { ...m, authStatus };
@@ -1003,11 +1179,16 @@ function extractModelPrefix(modelId: string): string {
  */
 export function selectPreferredDefaultModel(
   currentValue: string | undefined,
-  options: ReadonlyArray<{ value?: string; name?: string }>,
+  options: ReadonlyArray<{
+    value?: string;
+    name?: string;
+    authStatus?: "authenticated" | "unauthenticated" | "unknown";
+  }>,
   context?: PreferredModelSelectionContext,
 ): DefaultModelSelectionResult {
   const cur = (currentValue ?? "").trim();
   const providerId = (context?.providerId ?? "opencode2").trim();
+  const hasExplicitAuthList = context?.authenticatedProviders !== undefined;
   const authSet = new Set<string>();
   if (context?.authenticatedProviders) {
     for (const raw of context.authenticatedProviders) {
@@ -1023,11 +1204,18 @@ export function selectPreferredDefaultModel(
     }
   }
 
-  const deduped = new Map<string, { value: string; name?: string }>();
+  const deduped = new Map<
+    string,
+    {
+      value: string;
+      name?: string;
+      authStatus?: "authenticated" | "unauthenticated" | "unknown";
+    }
+  >();
   for (const opt of options) {
     const val = opt.value?.trim();
     if (!val || deduped.has(val)) continue;
-    deduped.set(val, { value: val, name: opt.name });
+    deduped.set(val, { value: val, name: opt.name, authStatus: opt.authStatus });
   }
   const allOptions = Array.from(deduped.values());
 
@@ -1047,6 +1235,20 @@ export function selectPreferredDefaultModel(
     return prefix !== "" && authSet.has(prefix);
   };
 
+  const isOptionExplicitlyUnauthenticated = (opt?: {
+    value: string;
+    name?: string;
+    authStatus?: "authenticated" | "unauthenticated" | "unknown";
+  }): boolean => {
+    if (!opt) return false;
+    if (isOptionFree(opt.value, opt.name)) return false;
+    if (opt.authStatus === "unauthenticated") return true;
+    if ((hasExplicitAuthList || authSet.size > 0) && !isOptionAuthenticated(opt.value)) {
+      return true;
+    }
+    return false;
+  };
+
   const isOptionCooled = (id: string): boolean => {
     if (cooledSet.size === 0) return false;
     const prefix = extractModelPrefix(id) || "default";
@@ -1061,17 +1263,19 @@ export function selectPreferredDefaultModel(
   const userConfiguredModel = context?.userConfiguredModel?.trim() || null;
 
   const hasAuthenticatedNonFree = candidates.some(
-    (c) => isOptionAuthenticated(c.value) && !isOptionFree(c.value, c.name),
+    (c) =>
+      (isOptionAuthenticated(c.value) || c.authStatus === "authenticated") &&
+      !isOptionFree(c.value, c.name),
   );
 
   const shouldKeepCurrent =
     Boolean(cur) &&
     !isOptionFree(cur, curOpt?.name) &&
     !isOptionCooled(cur) &&
-    (authSet.size === 0 ||
+    !isOptionExplicitlyUnauthenticated(curOpt) &&
+    ((!hasExplicitAuthList && authSet.size === 0) ||
       isOptionAuthenticated(cur) ||
-      !hasAuthenticatedNonFree ||
-      cur === userConfiguredModel);
+      curOpt?.authStatus === "authenticated");
 
   if (shouldKeepCurrent) {
     return {
@@ -1147,8 +1351,8 @@ export function selectPreferredDefaultModel(
 
   const nonFreeCandidates = candidates.filter((c) => !isOptionFree(c.value, c.name));
   if (hasAuthenticatedNonFree) {
-    const authNonFreePool = nonFreeCandidates.filter((c) =>
-      isOptionAuthenticated(c.value),
+    const authNonFreePool = nonFreeCandidates.filter(
+      (c) => isOptionAuthenticated(c.value) || c.authStatus === "authenticated",
     );
     const picked = pickBestFromPool(authNonFreePool);
     if (picked) {
@@ -1163,7 +1367,20 @@ export function selectPreferredDefaultModel(
   }
 
   if (nonFreeCandidates.length > 0) {
-    const picked = pickBestFromPool(nonFreeCandidates);
+    // NEVER return an unauthenticated paid/non-free fallback when auth status is known
+    const allowedFallbackPool =
+      hasExplicitAuthList || authSet.size > 0
+        ? []
+        : nonFreeCandidates.filter((c) => c.authStatus !== "unauthenticated");
+    if (allowedFallbackPool.length === 0) {
+      return {
+        modelId: null,
+        switched: false,
+        isFreeFallback: false,
+        reason: "no_authenticated_model",
+      };
+    }
+    const picked = pickBestFromPool(allowedFallbackPool);
     if (picked) {
       return {
         modelId: picked,
@@ -1349,9 +1566,12 @@ function defaultBuiltinProviders(
       args: ["acp"],
       candidatePaths: getBuiltinProviderCandidatePaths("opencode", options),
       coordinatorModeId: "gs-coordinator",
+      readOnlySandboxLevel: "strict",
+      readOnlyModeId: "gs-readonly-worker",
       preferredMcpTransport: "auto",
       failoverProfile: OPENCODE_FAILOVER_PROFILE,
       configureCoordinatorWorkspace: writeOpenCodeCoordinatorConfig,
+      configureReadOnlyWorkerWorkspace: writeOpenCodeReadOnlyWorkerConfig,
     },
     {
       id: "antigravity",
@@ -1359,6 +1579,7 @@ function defaultBuiltinProviders(
       command: "agy",
       args: ["acp"],
       candidatePaths: getBuiltinProviderCandidatePaths("agy", options),
+      readOnlySandboxLevel: "acp_permission_only",
       preferredMcpTransport: "stdio",
       supportsNativeImageGen: true,
       failoverProfile: ANTIGRAVITY_FAILOVER_PROFILE,
@@ -2355,11 +2576,17 @@ export class AcpProviderRegistry {
           const xdgOpenCode = path.join(probeXdgDir, "opencode");
           fs.mkdirSync(xdgOpenCode, { recursive: true });
           const isolatedConfigPath = path.join(xdgOpenCode, "opencode.json");
+          const userProviders = extractUserOpenCodeProviderConfig({
+            platform: this.platform,
+            env: this.env,
+            homeDir: this.homeDir,
+          });
           const isolatedConfigJson = JSON.stringify({
             plugin: [],
             plugins: [],
             lsp: false,
             mcp: {},
+            ...(userProviders ? { provider: userProviders } : {}),
           });
           fs.writeFileSync(isolatedConfigPath, isolatedConfigJson, "utf8");
           probeExtraEnv = {
@@ -2509,6 +2736,7 @@ export class AcpProviderRegistry {
         supportsHttpMcp: init.supportsHttpMcp,
         supportsStdioMcp: true,
         supportsImagePrompt: init.supportsImagePrompt,
+        readOnlySandboxLevel: resolveProviderReadOnlySandboxLevel(desc),
         capabilities: deriveProviderCapabilities({
           id: desc.id,
           supportsHttpMcp: init.supportsHttpMcp,

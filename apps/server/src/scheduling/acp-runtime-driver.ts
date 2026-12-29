@@ -23,8 +23,10 @@ import {
   extractThoughtLevelConfig,
   getOpenCodeLogDirs,
   resolveProviderFailoverProfile,
+  resolveProviderReadOnlySandboxLevel,
   selectPreferredDefaultModel,
   shouldDeferLiveAcpProbeOnPassiveDiscovery,
+  writeOpenCodeIsolatedWorkerConfig,
   type AcpProviderDescriptor,
   type PreferredModelSelectionContext,
 } from "./acp-provider-registry.js";
@@ -465,7 +467,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
   }
 
   getProviderDescriptor(providerId: string): AcpProviderDescriptor | null {
-    return this.registry.getProvider(providerId);
+    const desc = this.registry.getProvider(providerId);
+    if (!desc) return null;
+    return {
+      ...desc,
+      readOnlySandboxLevel: resolveProviderReadOnlySandboxLevel(desc),
+    };
   }
 
   async listProviders(forceRefresh = false): Promise<DiscoveredProviderInfo[]> {
@@ -2059,7 +2066,21 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     spec: DriverStartSessionSpec,
   ): Promise<DriverSessionHandle & { usage?: AcpPromptUsage | null }> {
     const { desc, binPath } = this.resolveDescriptorAndBin(spec.providerId);
+    const isReadOnlyWorker =
+      spec.accessMode === "readonly" || spec.sandboxPolicy.accessMode === "readonly";
     const ownsToken = !spec.mcpToken;
+    const effectiveSandboxPolicy: DriverStartSessionSpec["sandboxPolicy"] =
+      spec.runtimeEnv?.skillsDir && spec.sandboxPolicy.allowFileReads
+        ? {
+            ...spec.sandboxPolicy,
+            allowedReadOnlyPaths: Array.from(
+              new Set([
+                ...(spec.sandboxPolicy.allowedReadOnlyPaths ?? []),
+                spec.runtimeEnv.skillsDir,
+              ]),
+            ),
+          }
+        : spec.sandboxPolicy;
     const mcpToken =
       spec.mcpToken ??
       this.options.mcpGateway.issueToken({
@@ -2067,29 +2088,82 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         projectId: spec.projectId,
         ticketId: spec.ticketId,
         assignmentId: spec.assignmentId,
-        allowedWorkspaceRoot: spec.sandboxPolicy.allowedWorkspaceRoot ?? spec.cwd,
+        allowedWorkspaceRoot: effectiveSandboxPolicy.allowedWorkspaceRoot ?? spec.cwd,
       });
 
-    const cliInjection = this.options.mcpGateway.buildAgentCliSessionInjection?.(
-      spec.role,
-      mcpToken,
-      {
-        projectId: spec.projectId,
-        ticketId: spec.ticketId,
-        assignmentId: spec.assignmentId,
-      },
-    ) ?? { extraEnv: {}, prependPathDirs: [], promptHints: [] };
+    const cliInjection = isReadOnlyWorker
+      ? { extraEnv: {}, prependPathDirs: [], promptHints: [] }
+      : (this.options.mcpGateway.buildAgentCliSessionInjection?.(
+          spec.role,
+          mcpToken,
+          {
+            projectId: spec.projectId,
+            ticketId: spec.ticketId,
+            assignmentId: spec.assignmentId,
+          },
+        ) ?? { extraEnv: {}, prependPathDirs: [], promptHints: [] });
 
     const botWorkspaceExtraEnv =
       spec.role === "bot" ? this.ensureBotWorkspaceConfigured(desc, spec.cwd) : {};
 
+    let workerConfigExtraEnv: Record<string, string> = {};
+    let preferredReadOnlyModeId: string | null = desc.readOnlyModeId ?? null;
+    if (isReadOnlyWorker && desc.configureReadOnlyWorkerWorkspace) {
+      const roConfigDir =
+        spec.runtimeEnv?.configDir ??
+        path.join(
+          this.options.dataDir,
+          "worker-runtime",
+          spec.projectId.replace(/[^a-zA-Z0-9._-]/g, "_") || "project",
+          (spec.ticketId ?? "readonly").replace(/[^a-zA-Z0-9._-]/g, "_") || "readonly",
+          "config",
+        );
+      fs.mkdirSync(roConfigDir, { recursive: true });
+      const roRes = desc.configureReadOnlyWorkerWorkspace(
+        roConfigDir,
+        resolveMcpServerName(spec.role),
+      );
+      if (roRes && typeof roRes === "object") {
+        if (roRes.extraEnv) workerConfigExtraEnv = roRes.extraEnv;
+        if (roRes.modeId) preferredReadOnlyModeId = roRes.modeId;
+      }
+    } else if (
+      !isReadOnlyWorker &&
+      spec.role === "worker" &&
+      desc.id === "opencode2" &&
+      spec.runtimeEnv?.configDir
+    ) {
+      workerConfigExtraEnv = writeOpenCodeIsolatedWorkerConfig(
+        spec.runtimeEnv.configDir,
+        {
+          platform: this.options.platform,
+          env: this.options.env,
+          homeDir: this.options.homeDir,
+        },
+      ).extraEnv;
+    }
+
+    const runtimeTempEnv: Record<string, string> = spec.runtimeEnv
+      ? {
+          TMPDIR: spec.runtimeEnv.tmpDir,
+          TEMP: spec.runtimeEnv.tmpDir,
+          TMP: spec.runtimeEnv.tmpDir,
+          ...(spec.runtimeEnv.cacheDir
+            ? { XDG_CACHE_HOME: spec.runtimeEnv.cacheDir }
+            : {}),
+        }
+      : {};
+
     const sessionExtraEnv: Record<string, string | undefined> = {
       ...desc.extraEnv,
       ...botWorkspaceExtraEnv,
+      ...workerConfigExtraEnv,
+      ...runtimeTempEnv,
     };
     const hasCliEnv =
-      cliInjection.prependPathDirs.length > 0 ||
-      Object.keys(cliInjection.extraEnv).length > 0;
+      !isReadOnlyWorker &&
+      (cliInjection.prependPathDirs.length > 0 ||
+        Object.keys(cliInjection.extraEnv).length > 0);
     if (hasCliEnv) {
       if (cliInjection.prependPathDirs.length > 0) {
         const existingPath =
@@ -2123,7 +2197,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         desc,
         binPath,
         cwd: spec.cwd,
-        sandboxPolicy: spec.sandboxPolicy,
+        sandboxPolicy: effectiveSandboxPolicy,
         extraEnv: sessionExtraEnv,
         onClientCreated: (created) => {
           created.onUpdate((rawEvent) => {
@@ -2265,7 +2339,21 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         models: extractedModels.models.length > 0 ? extractedModels.models : undefined,
       });
       if (modeOpt?.options) {
-        if (spec.role === "peer" || spec.role === "explorer") {
+        if (isReadOnlyWorker) {
+          // NEVER switch read-only workers into "auto" or "build" mode
+          const preferredCandidates = [
+            preferredReadOnlyModeId,
+            "gs-readonly-worker",
+            "plan",
+            "ask",
+          ].filter((v): v is string => Boolean(v));
+          const readOnlyMode = preferredCandidates.find((cand) =>
+            modeOpt.options?.some((o) => o.value === cand),
+          );
+          if (readOnlyMode && readOnlyMode !== modeOpt.currentValue) {
+            await client.setConfigOption(sess.sessionId, modeOpt.id, readOnlyMode);
+          }
+        } else if (spec.role === "peer" || spec.role === "explorer") {
           const readOnlyMode =
             modeOpt.options.find((o) => o.value === "plan")?.value ??
             modeOpt.options.find((o) => o.value === "ask")?.value;
