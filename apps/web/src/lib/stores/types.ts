@@ -286,6 +286,12 @@ export function summarizeStreamEntrySnippet(entry: WorkerStreamEntry): string | 
   return null;
 }
 
+export interface LocalDesktopBootState {
+  status: "idle" | "connecting" | "unreachable";
+  message?: string;
+  code?: string;
+}
+
 export interface StudioAuthSlice {
   authStatus: AuthStatus;
   user: User | null;
@@ -302,6 +308,11 @@ export interface StudioAuthSlice {
   logout: () => Promise<void>;
   authNotice: string | null;
   clearAuthNotice: () => void;
+  isLocalDesktopAutoSession: boolean;
+  localDesktopBootState: LocalDesktopBootState;
+  enterRemoteServerSwitchMode: () => void;
+  returnToLocalWorkbench: () => Promise<void>;
+  retryLocalDesktopBootstrap: () => Promise<void>;
 }
 
 export interface LatestBotTurnOutcome {

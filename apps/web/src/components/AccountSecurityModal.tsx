@@ -51,6 +51,8 @@ function AccountSecurityModalDialog() {
     setAccountModalOpen,
     projects,
     logout,
+    isLocalDesktopAutoSession = false,
+    enterRemoteServerSwitchMode,
   } = useStudio();
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -103,6 +105,10 @@ function AccountSecurityModalDialog() {
     return { level: "weak", label: "弱", pct: 33, tone: "var(--gs-danger)" };
   })();
 
+  const isLocalFirstPasswordSetup = Boolean(
+    user.mustChangePassword && isLocalDesktopAutoSession,
+  );
+
   const handleChangePassword = async (e: FormEvent) => {
     e.preventDefault();
     setPwdErr(null);
@@ -118,7 +124,10 @@ function AccountSecurityModalDialog() {
 
     setPwdSaving(true);
     try {
-      const res = await api.changeOwnPassword(currentPassword, newPassword);
+      const res = await api.changePassword(
+        isLocalFirstPasswordSetup ? undefined : currentPassword,
+        newPassword,
+      );
       setUser(res.user);
       setCurrentPassword("");
       setNewPassword("");
@@ -154,16 +163,31 @@ function AccountSecurityModalDialog() {
       description="修改默认登录用户名/昵称/密码，并查看当前账号的授权范围"
       footer={
         <div className="flex w-full items-center justify-between gap-2">
-          <Button
-            variant="ghost"
-            size="md"
-            leadingIcon="logout"
-            testId="account-security-logout"
-            onClick={() => void logout?.()}
-            className="hover:text-[var(--destructive,var(--gs-danger))]"
-          >
-            退出登录
-          </Button>
+          {isLocalDesktopAutoSession ? (
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="globe"
+              testId="account-security-switch-server"
+              onClick={() => {
+                setAccountModalOpen(false);
+                enterRemoteServerSwitchMode?.();
+              }}
+            >
+              连接其他服务端…
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="md"
+              leadingIcon="logout"
+              testId="account-security-logout"
+              onClick={() => void logout?.()}
+              className="hover:text-[var(--destructive,var(--gs-danger))]"
+            >
+              退出登录
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="md"
@@ -217,29 +241,47 @@ function AccountSecurityModalDialog() {
             />
           </div>
 
-          {/* 修改密码 */}
+          {/* 修改密码 / 首次设密 */}
           <form
             onSubmit={handleChangePassword}
             className="py-3 space-y-2.5"
           >
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--foreground,var(--gs-text-strong))]">
               <StudioIcon name="key" size="sm" tone="muted" />
-              <span>修改登录密码</span>
+              <span>
+                {isLocalFirstPasswordSetup
+                  ? "设置其他设备登录密码"
+                  : "修改登录密码"}
+              </span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="space-y-1.5">
-                <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  当前密码
-                </span>
-                <input
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="输入当前登录密码"
-                  className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
-                />
-              </label>
+            {isLocalFirstPasswordSetup && (
+              <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                当前为本机受信任免登录会话且仍使用初始默认密码，可直接设置供手机及其他设备登录的新密码，无需填写当前密码。
+              </div>
+            )}
+            <div
+              className={
+                isLocalFirstPasswordSetup
+                  ? "grid gap-3 sm:grid-cols-2"
+                  : "grid gap-3 sm:grid-cols-3"
+              }
+            >
+              {!isLocalFirstPasswordSetup && (
+                <label className="space-y-1.5">
+                  <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    当前密码
+                  </span>
+                  <input
+                    type="password"
+                    required
+                    data-testid="account-current-password-input"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="输入当前登录密码"
+                    className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
+                  />
+                </label>
+              )}
               <label className="space-y-1.5">
                 <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
                   新密码（≥6位）
@@ -247,6 +289,7 @@ function AccountSecurityModalDialog() {
                 <input
                   type="password"
                   required
+                  data-testid="account-new-password-input"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
@@ -259,6 +302,7 @@ function AccountSecurityModalDialog() {
                 <input
                   type="password"
                   required
+                  data-testid="account-confirm-password-input"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   className="h-9 w-full rounded-[8px] border border-[var(--input-border,var(--gs-border-strong))] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] placeholder:text-[var(--muted-foreground,var(--gs-text-muted))] outline-none transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] focus:bg-[var(--surface,var(--gs-surface))] focus:border-[var(--foreground,var(--gs-border-strong))] focus-visible:ring-2 focus-visible:ring-[var(--brand,var(--gs-ring))]/25"
@@ -303,7 +347,13 @@ function AccountSecurityModalDialog() {
                 size="md"
                 loading={pwdSaving}
               >
-                {pwdSaving ? "更新中..." : "更新密码"}
+                {pwdSaving
+                  ? isLocalFirstPasswordSetup
+                    ? "保存中..."
+                    : "更新中..."
+                  : isLocalFirstPasswordSetup
+                    ? "设置其他设备登录密码"
+                    : "更新密码"}
               </Button>
             </div>
           </form>
@@ -322,7 +372,11 @@ function AccountSecurityModalDialog() {
                 <div className="truncate text-xs font-medium text-[var(--foreground,var(--gs-text))]">
                   {describeCurrentDevice()}
                 </div>
-                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">本机 · 当前会话</div>
+                <div className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  {isLocalDesktopAutoSession
+                    ? "本机受信任免登录会话 · 当前会话"
+                    : "本机 · 当前会话"}
+                </div>
               </div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--foreground,var(--gs-text-secondary))]">
                 <StatusDot tone="success" size={6} />

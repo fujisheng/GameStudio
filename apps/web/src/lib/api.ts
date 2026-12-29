@@ -1551,6 +1551,15 @@ export interface StudioGlobalOverviewThread {
   updatedAt: number;
 }
 
+export type AuthSessionKind = "local_desktop_auto" | "standard";
+
+export interface AuthMeResponse {
+  user: User;
+  producerMemberId: string;
+  memberId?: string;
+  sessionKind?: AuthSessionKind;
+}
+
 export interface DispatchOverview {
   projects: DispatchProjectOverviewItem[];
   pendingDecisions: PendingDecisionItem[];
@@ -2348,7 +2357,7 @@ export const api = {
   },
 
   me() {
-    return requestJson<{ user: User; producerMemberId: string; memberId?: string }>("/api/auth/me");
+    return requestJson<AuthMeResponse>("/api/auth/me");
   },
 
   updateMe(patch: {
@@ -2409,11 +2418,19 @@ export const api = {
     );
   },
 
-  changeOwnPassword(currentPassword: string, newPassword: string) {
+  changeOwnPassword(currentPassword: string | undefined, newPassword: string) {
+    const payload =
+      currentPassword !== undefined && currentPassword !== ""
+        ? { currentPassword, newPassword }
+        : { newPassword };
     return requestJson<{ ok: boolean; user: User }>("/api/auth/change-password", {
       method: "POST",
-      body: JSON.stringify({ currentPassword, newPassword }),
+      body: JSON.stringify(payload),
     });
+  },
+
+  changePassword(currentPassword: string | undefined, newPassword: string) {
+    return this.changeOwnPassword(currentPassword, newPassword);
   },
 
   // --- Users & RBAC ---

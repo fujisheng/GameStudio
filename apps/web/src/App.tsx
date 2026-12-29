@@ -1,7 +1,13 @@
 import { Suspense, lazy } from "react";
 import { AppShell } from "./components/AppShell";
+import { LocalDesktopConnectingView } from "./components/LocalDesktopConnectingView";
 import { ToastProvider } from "./components/ui/Toast";
 import { ChunkErrorBoundary } from "./lib/lazy-with-retry";
+import {
+  isElectronRuntime,
+  isLocalAutoAuthPausedForSwitch,
+  isLocalDesktopServerUrl,
+} from "./lib/runtime";
 import { StudioProvider, useStudio } from "./lib/store";
 import { WorkspaceV3Provider } from "./lib/v3/workspace-context";
 
@@ -50,12 +56,26 @@ export function getP6bGalleryScreen(search?: string): string | null {
 }
 
 function StudioRoot() {
-  const { authStatus, desktopServerStatusNotice } = useStudio();
+  const { authStatus, desktopServerStatusNotice, localDesktopBootState } =
+    useStudio();
+
+  if (
+    localDesktopBootState?.status === "connecting" ||
+    localDesktopBootState?.status === "unreachable"
+  ) {
+    return <LocalDesktopConnectingView />;
+  }
 
   if (authStatus === "loading") {
+    const defaultLoadingLabel =
+      isElectronRuntime() &&
+      isLocalDesktopServerUrl() &&
+      !isLocalAutoAuthPausedForSwitch()
+        ? "正在连接本机工作台..."
+        : "正在验证会话并连接控制面...";
     return (
       <div className="gs-page h-dvh w-full overflow-hidden flex items-center justify-center text-xs gs-text-muted">
-        {desktopServerStatusNotice || "正在验证会话并连接控制面..."}
+        {desktopServerStatusNotice || defaultLoadingLabel}
       </div>
     );
   }

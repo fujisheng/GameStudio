@@ -45,6 +45,9 @@ import {
   getRelayAccessToken,
   isCapacitorRuntime,
   isDesktopRuntime,
+  isElectronRuntime,
+  isLocalAutoAuthPausedForSwitch,
+  isLocalDesktopServerUrl,
   isLocalLoopbackServerUrl,
   isNativeAppRuntime,
   reloadClientUiOnly,
@@ -89,6 +92,7 @@ export interface UseConnectionSliceOptions {
   setProducerMemberId: Dispatch<SetStateAction<string | null>>;
   setCurrentMemberId: Dispatch<SetStateAction<string | null>>;
   setAuthStatus: (next: AuthStatus) => void;
+  setIsLocalDesktopAutoSession?: (next: boolean) => void;
   handleUnauthorizedSession: (notice?: string) => void;
   dispatchOverview: DispatchOverview;
   inbox: { blockers: BlockerInboxItem[]; gates: GateInboxItem[] };
@@ -172,6 +176,7 @@ export function useConnectionSlice({
   setProducerMemberId,
   setCurrentMemberId,
   setAuthStatus,
+  setIsLocalDesktopAutoSession,
   handleUnauthorizedSession,
   dispatchOverview,
   inbox,
@@ -1537,7 +1542,8 @@ export function useConnectionSlice({
       }
       if (
         authStatusRef.current === "unauthenticated" &&
-        getAppSessionToken()
+        getAppSessionToken() &&
+        !isLocalAutoAuthPausedForSwitch()
       ) {
         void api
           .me()
@@ -1547,6 +1553,12 @@ export function useConnectionSlice({
             setUser(meRes.user);
             setProducerMemberId(meRes.producerMemberId);
             setCurrentMemberId(meRes.memberId ?? meRes.producerMemberId);
+            setIsLocalDesktopAutoSession?.(
+              meRes.sessionKind === "local_desktop_auto" ||
+                (isElectronRuntime() &&
+                  isLocalDesktopServerUrl() &&
+                  !isLocalAutoAuthPausedForSwitch()),
+            );
             setConnectionChannel(getActiveConnectionChannel());
             setAuthStatus("authenticated");
             wsClientRef.current?.connect();
@@ -1564,6 +1576,7 @@ export function useConnectionSlice({
     refreshLanDiscoveryStatus,
     setAuthStatus,
     setCurrentMemberId,
+    setIsLocalDesktopAutoSession,
     setProducerMemberId,
     setUser,
     userRef,
