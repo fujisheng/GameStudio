@@ -595,9 +595,9 @@ export function syncTicketProjection(
          task_title, role_label, task_type, agent_id, model_id, model_tier, model_source,
          worktree_mode, spec_md, depends_on_job_ids_json, attempt_no, status, last_error,
          result_summary, blocked_reason, base_git_ref, started_at, archived_at, archived_reason,
-         owner_member_id, item_id,
+         owner_member_id, initiator_member_id, session_purpose, item_id,
          created_at, updated_at, finished_at
-       ) VALUES (?, ?, ?, 'local', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (?, ?, ?, 'local', NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          dispatch_message_id = COALESCE(orca_worker_jobs.dispatch_message_id, excluded.dispatch_message_id),
          orca_dispatch_id = excluded.orca_dispatch_id,
@@ -616,6 +616,8 @@ export function syncTicketProjection(
          archived_at = excluded.archived_at,
          archived_reason = excluded.archived_reason,
          owner_member_id = COALESCE(excluded.owner_member_id, orca_worker_jobs.owner_member_id),
+         initiator_member_id = COALESCE(excluded.initiator_member_id, orca_worker_jobs.initiator_member_id),
+         session_purpose = COALESCE(excluded.session_purpose, orca_worker_jobs.session_purpose),
          item_id = COALESCE(excluded.item_id, orca_worker_jobs.item_id),
          updated_at = excluded.updated_at,
          finished_at = excluded.finished_at`,
@@ -653,6 +655,8 @@ export function syncTicketProjection(
       t.archivedAt,
       t.archivedReason,
       t.ownerMemberId ?? null,
+      t.initiatorMemberId ?? t.ownerMemberId ?? null,
+      t.sessionPurpose ?? "implement",
       t.itemId ?? null,
       t.createdAt,
       t.updatedAt,

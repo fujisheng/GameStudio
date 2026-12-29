@@ -921,9 +921,16 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     const lastTid = insertFailTicket(3);
     server.ctx.botTurnRunner.onTicketResultForBot(lastTid);
     const updatedItem = server.ctx.workItemService.getWorkItem(projectId, itemId);
-    expect(updatedItem?.status).toBe("needs_you");
+    // Separation-of-duties (Wave B-2, C9): active owning bot is awakened with circuitBreakerTripped instead of mutating WorkItem status
+    expect(updatedItem?.status).toBe("planned");
     expect(
       server.ctx.orgGuardrailService.listEvents(projectId).some((e) => e.guardrailCode === "ticket_circuit_breaker"),
     ).toBe(true);
+    const cbTurn = server.ctx.botTurnRunner
+      .listProjectTurns(projectId, 20)
+      .find((t) => t.memberId === artBotId && t.triggerKind === "ticket_result");
+    expect(cbTurn).toBeTruthy();
+    expect(cbTurn?.inputSnapshot.closureMode).toBe("immediate_attention");
+    expect(cbTurn?.inputSnapshot.circuitBreakerTripped).toBe(true);
   });
 });

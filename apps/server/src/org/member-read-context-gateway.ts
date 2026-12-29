@@ -1038,6 +1038,114 @@ export class MemberReadContextGateway {
           liveContextSources.push("org_message");
         }
       }
+    } else if (
+      input.triggerKind === "ticket_result" &&
+      (input.triggerItemId || input.triggerTicketId)
+    ) {
+      const ticket = input.triggerTicketId
+        ? (this.readTicketStatus(input.projectId, input.triggerTicketId) as Record<string, unknown>)
+        : null;
+      const resolvedWorkItemId =
+        input.triggerItemId ??
+        (ticket && typeof ticket.item_id === "string" && ticket.item_id.trim()
+          ? ticket.item_id.trim()
+          : null);
+      const wi = resolvedWorkItemId
+        ? this.workItemService.getWorkItem(input.projectId, resolvedWorkItemId)
+        : null;
+      if (wi) {
+        const linked = wi.linkedTickets ?? [];
+        const sessionIds = linked.map((t) => t.id);
+        const repMap = new Map<string, { reportType: string | null; summary: string }>();
+        if (sessionIds.length > 0 || wi.id) {
+          try {
+            const whereClause =
+              sessionIds.length > 0
+                ? `(work_item_id = ? OR task_id IN (${sessionIds.map(() => "?").join(", ")}))`
+                : `work_item_id = ?`;
+            const params = sessionIds.length > 0 ? [input.projectId, wi.id, ...sessionIds] : [input.projectId, wi.id];
+            const repRows = this.db
+              .prepare(
+                `SELECT task_id, report_type, executive_summary
+                 FROM task_reports
+                 WHERE project_id = ? AND ${whereClause}`,
+              )
+              .all(...params) as Array<{
+              task_id: string;
+              report_type: string | null;
+              executive_summary: string | null;
+            }>;
+            for (const rr of repRows) {
+              repMap.set(rr.task_id, {
+                reportType: rr.report_type ?? null,
+                summary: clampSummaryChars(redactSecrets(String(rr.executive_summary ?? "")), 200),
+              });
+            }
+          } catch {
+            // ignore stripped schemas
+          }
+        }
+        const sessionLines = linked.map((s) => {
+          const rep = repMap.get(s.id);
+          const initLabel = s.initiator?.displayName ?? s.initiatorMemberId ?? "未知";
+          const purposeLabel = s.sessionPurpose ?? "implement";
+          const repText = rep
+            ? ` | 报告(${rep.reportType ?? "general"}): ${rep.summary || "无摘要"}`
+            : "";
+          return `- session=${s.id} purpose=${purposeLabel} initiator=${initLabel} status=${s.ticketStatus ?? s.status}${repText}`;
+        });
+        const policyHint =
+          (wi.reviewPolicy ?? "require_review") === "auto_complete"
+            ? "当前 reviewPolicy=auto_complete：确认全部验收通过后可调用 org_complete_work_item 显式结项。"
+            : "当前 reviewPolicy=require_review（默认）：禁止直接调用 org_complete_work_item/org_item_done；确认全部验证通过后必须调用 org_submit_work_item_for_review 提请 Owner 审阅。";
+        triggerSummary = clampSummaryChars(`WI-${wi.number} ${wi.title}`, summaryCap);
+        triggerSectionText = [
+          `## 唤醒工单结果回流 · 职责分离状态机复核`,
+          `任务：WI-${wi.number} (id=${wi.id}, version=${wi.version}, status=${wi.status}, lifecycleStage=${wi.lifecycleStage ?? "executing"}, reviewPolicy=${wi.reviewPolicy ?? "require_review"})`,
+          `标题：${clampSummaryChars(wi.title, summaryCap)}`,
+          `完成标准：${clampSummaryChars(wi.doneMeans || "（未填）", summaryCap)}`,
+          ...(input.manualPrompt ? [`### 触发说明\n${redactSecrets(input.manualPrompt)}`] : []),
+          ...(sessionLines.length > 0
+            ? [`### 关联子会话与报告摘要（共 ${sessionLines.length} 个）\n${sessionLines.join("\n")}`]
+            : []),
+          [
+            "### 状态机行动指引（子 Worker 无权改动看板，须由你显式推进）",
+            "- 若需继续开发修复或补充独立 QA 验收：调用 org_route_ticket(itemId, sessionPurpose='implement'|'verify_qa') 挂入同一任务。",
+            `- ${policyHint}`,
+            "- 若遇到阻塞或需要人工拍板：调用 org_update_work_item 标为 blocked 或调用 org_ask_human 请示人类 Owner。",
+          ].join("\n"),
+        ].join("\n\n");
+        contextRefs.push({ kind: "work_item", id: wi.id, label: `WI-${wi.number}` });
+        if (input.triggerTicketId) {
+          contextRefs.push({
+            kind: "ticket",
+            id: input.triggerTicketId,
+            label: clampSummaryChars(String(ticket?.title ?? input.triggerTicketId), summaryCap),
+          });
+        }
+        liveContextSources.push("work_item", "ticket");
+      } else if (ticket) {
+        const ticketTitle = clampSummaryChars(String(ticket.title ?? ""), summaryCap);
+        const latestReport = ticket.latestReport as { summary?: string } | null | undefined;
+        const reportSummary = latestReport?.summary
+          ? clampSummaryChars(redactSecrets(String(latestReport.summary)), summaryCap)
+          : "";
+        triggerSummary = clampSummaryChars(`ticket:${ticketTitle || input.triggerTicketId}`, summaryCap);
+        triggerSectionText = [
+          `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_read_task_report）`,
+          `ticket=${input.triggerTicketId} status=${String(ticket.status)} title=${ticketTitle}`,
+          reportSummary ? `摘要: ${reportSummary}` : "",
+          input.manualPrompt ? redactSecrets(input.manualPrompt) : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        contextRefs.push({ kind: "ticket", id: input.triggerTicketId!, label: ticketTitle });
+        liveContextSources.push("ticket");
+      } else if (input.manualPrompt) {
+        triggerSummary = clampSummaryChars(input.manualPrompt, Math.min(200, summaryCap));
+        triggerSectionText = `## 工单结果回流\n${redactSecrets(input.manualPrompt)}`;
+        liveContextSources.push("manual_prompt");
+      }
     } else if (input.triggerItemId) {
       const item = this.workItemService.getWorkItem(input.projectId, input.triggerItemId);
       if (item) {
@@ -1252,7 +1360,10 @@ export class MemberReadContextGateway {
     }
 
     const toolFilter = this.resolveBotToolFilter(input.projectId, input.memberId);
-    const allowedTools = getAllowedGsorgToolNames(readScope.tier, toolFilter);
+    const allowedTools = getAllowedGsorgToolNames(readScope.tier, {
+      ...toolFilter,
+      includeWorkItemReviewTools: true,
+    });
     if (!isWarm) {
       sections.push(`# 可用 gsorg 工具（${readScope.tier} · 按需实时读取权威来源）\n${allowedTools.join(", ")}`);
     }

@@ -496,26 +496,39 @@ describe("Wave 2A: Dead-letter fast-fail, explore downgrade, summary_md SQL fix,
 
     const hydrated = server.ctx.workItemService.getWorkItem(projectId, wiDelegated.id)!;
     expect(hydrated.effectiveAssignee?.kind).toBe("delegated_worker");
-    expect(hydrated.status).toBe("blocked");
-    expect(hydrated.blockedReason).toContain("[REDACTED_API_KEY]");
-    expect(hydrated.blockedReason).not.toContain("sk-secret-auth-1234567890");
+    // Separation-of-duties (Wave B-2): child ticket blocked/auth recovery MUST NOT mutate WorkItem status
+    expect(hydrated.status).toBe("in_progress");
+    expect(hydrated.lifecycleStage).toBe("executing");
     expect(hydrated.linkedTickets).toHaveLength(1);
     expect(hydrated.linkedTickets![0]!.telemetry?.phase).toBe("waiting_auth_recovery");
     expect(hydrated.linkedTickets![0]!.errorCategory).toBe("auth_failed");
     expect(hydrated.linkedTickets![0]!.errorSummary).toContain("[REDACTED_API_KEY]");
+    expect(hydrated.linkedTickets![0]!.errorSummary).not.toContain("sk-secret-auth-1234567890");
     expect(hydrated.linkedTickets![0]!.workspaceMode).toBe("shared_readonly");
 
-    // Ticket resumes running -> WorkItem recovers from blocked to in_progress
+    // Ticket resumes running -> WorkItem remains in_progress and sessionStats updates
+    const resumedAt = Date.now();
     server.db
       .prepare(
         `UPDATE scheduling_tickets
-         SET status = 'running', execution_phase = 'executing', error_category = NULL, updated_at = ?
+         SET status = 'running', execution_phase = 'executing', error_category = NULL,
+             execution_telemetry_json = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(Date.now(), createdTicket.ticketId);
+      .run(
+        JSON.stringify({
+          phase: "executing",
+          phaseStartedAt: resumedAt,
+          workspaceMode: "shared_readonly",
+          updatedAt: resumedAt,
+        }),
+        resumedAt,
+        createdTicket.ticketId,
+      );
     server.ctx.workItemService.onTicketChanged(createdTicket.ticketId);
     const recovered = server.ctx.workItemService.getWorkItem(projectId, wiDelegated.id)!;
     expect(recovered.status).toBe("in_progress");
+    expect(recovered.sessionStats?.runningSessions).toBe(1);
 
     // 4. gsorg org_route_ticket read-only analysis defaults to shared_readonly + readonly
     const roRes = (await server.ctx.botTurnRunner.handleMcpToolCall(

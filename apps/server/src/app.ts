@@ -1490,9 +1490,11 @@ export async function buildServer(
             mandate: input.mandate,
             roleLabel: input.roleLabel,
             taskType: input.taskType,
+            sessionPurpose: input.sessionPurpose,
             providerId: input.providerId,
             modelId: input.modelId,
             ownerMemberId: input.ownerMemberId,
+            initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
           }),
         resolveDecisionCard: (input) =>
           schedulingOrchestrator.resolveDecision(
@@ -1833,43 +1835,44 @@ export async function buildServer(
           projectId,
           onBehalfOfMemberId ?? producerMemberId,
         ),
-      onTicketAccepted: (ticket) => {
-        // OD-10: L1 standalone tickets do NOT auto-create Work Items unless setting is enabled.
-        if (ticket.itemId) return;
+      onTicketAccepted: (ticket, hookCtx) => {
+        if (ticket.sessionPurpose === "ad_hoc" && !ticket.itemId) return;
         const projOrg = orgSettingsService.getProjectOrgConfig(ticket.projectId);
-        if (!projOrg.autoCreateItemForL1Tickets) return;
-        const created = workItemService.createWorkItem(
-          ticket.projectId,
-          {
-            title: ticket.title,
-            descriptionMd: ticket.mandate,
-            itemType: "task",
-            ownerMemberId:
-              ticket.ownerMemberId ??
-              memberTemplateService.resolveDefaultOwnerMemberId(
-                ticket.projectId,
-                producerMemberId,
-              ) ??
-              producerMemberId,
-            progressMode: "auto_tickets",
-          },
-          { memberId: ticket.ownerMemberId ?? producerMemberId },
-        );
-        schedulingOrchestrator.engine.attachTicketOrgMetadata(ticket.id, {
-          itemId: created.id,
+        if (
+          !ticket.itemId &&
+          projOrg.autoCreateItemForL1Tickets === false &&
+          ticket.intentLane === "L1_fast"
+        ) {
+          return;
+        }
+        const resolvedOwner =
+          ticket.ownerMemberId ??
+          memberTemplateService.resolveDefaultOwnerMemberId(
+            ticket.projectId,
+            hookCtx.onBehalfOfMemberId ?? producerMemberId,
+          ) ??
+          producerMemberId;
+        const ensured = workItemService.ensureWorkItemForBotDispatch({
+          projectId: ticket.projectId,
+          ticketId: ticket.id,
+          title: ticket.title,
+          mandate: ticket.mandate,
+          ownerMemberId: resolvedOwner,
+          initiatorMemberId: ticket.initiatorMemberId ?? resolvedOwner,
+          requesterMemberId: hookCtx.requesterMemberId ?? null,
+          originThreadId: hookCtx.originThreadId ?? null,
+          originMessageId:
+            hookCtx.originMessageId ??
+            ticket.originGlobalMessageId ??
+            ticket.originMessageId ??
+            null,
+          missionId: ticket.missionId ?? null,
+          explorePlanId: ticket.explorePlanId ?? null,
+          itemId: ticket.itemId ?? null,
+          taskType: ticket.taskType ?? null,
+          source: hookCtx.source ?? "ticket_accepted",
         });
-        db.prepare("UPDATE orca_worker_jobs SET item_id = ? WHERE id = ?").run(
-          created.id,
-          ticket.id,
-        );
-        workItemService.addLink(
-          ticket.projectId,
-          created.id,
-          "ticket",
-          ticket.id,
-          { source: "auto_l1" },
-          { memberId: ticket.ownerMemberId ?? producerMemberId },
-        );
+        ticket.itemId = ensured.id;
       },
       onTicketChanged: (ticketId) => {
         workItemService.onTicketChanged(ticketId);

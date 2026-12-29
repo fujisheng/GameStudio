@@ -134,6 +134,7 @@ export function registerOrgMemberAgentRoutes(
                 mandate: item.mandate,
                 roleLabel: item.roleLabel,
                 taskType: item.taskType,
+                sessionPurpose: item.sessionPurpose,
                 providerId: item.providerId,
                 modelId: item.modelId,
                 modelEffort: item.modelEffort,
@@ -162,6 +163,7 @@ export function registerOrgMemberAgentRoutes(
                   mandate: single.mandate,
                   roleLabel: single.roleLabel,
                   taskType: single.taskType,
+                  sessionPurpose: single.sessionPurpose,
                   providerId: single.providerId,
                   modelId: single.modelId,
                   modelEffort: single.modelEffort,
@@ -179,6 +181,7 @@ export function registerOrgMemberAgentRoutes(
       const created = spawnMemberAgents(ctx.schedulingOrchestrator, {
         projectId,
         memberId,
+        initiatorMemberId: actor.memberId,
         missionId: normalized.missionId,
         batchId: normalized.batchId,
         items: normalized.items,

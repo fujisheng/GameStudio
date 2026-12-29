@@ -17,6 +17,7 @@ import type {
   ModelCapabilityId,
   SchedulingErrorCategory,
   SchedulingTaskType,
+  SessionPurpose,
   SprintContract,
   TaskDifficulty,
   TaskReportPayload,
@@ -152,6 +153,8 @@ export interface SchedulingTicket {
   drainDeferCount?: number;
   originMessageId: string | null;
   ownerMemberId?: string | null;
+  initiatorMemberId?: string | null;
+  sessionPurpose?: SessionPurpose;
   itemId?: string | null;
   missionId?: string | null;
   batchId?: string | null;
@@ -268,6 +271,8 @@ export type RouteDecisionItem =
       explorePlanId?: string | null;
       hookDepth?: number;
       ownerMemberId?: string | null;
+      initiatorMemberId?: string | null;
+      sessionPurpose?: SessionPurpose;
       itemId?: string | null;
       missionId?: string | null;
       batchId?: string | null;

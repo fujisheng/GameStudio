@@ -2740,7 +2740,7 @@ export class BotTurnRunner {
   onTicketResultForBot(ticketId: string): void {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, status, owner_member_id, item_id, mission_id, batch_id, updated_at
+        `SELECT id, project_id, title, status, owner_member_id, session_purpose, item_id, mission_id, batch_id, updated_at
          FROM scheduling_tickets
          WHERE id = ?
          LIMIT 1`,
@@ -2752,6 +2752,7 @@ export class BotTurnRunner {
           title: string;
           status: string;
           owner_member_id: string | null;
+          session_purpose?: string | null;
           item_id: string | null;
           mission_id: string | null;
           batch_id: string | null;
@@ -2759,6 +2760,7 @@ export class BotTurnRunner {
         }
       | undefined;
     if (!row) return;
+    if (row.session_purpose === "ad_hoc" && !row.item_id) return;
 
     const isWakeStatus =
       row.status === "merged" ||
@@ -2769,51 +2771,92 @@ export class BotTurnRunner {
       row.status === "waiting_human";
     if (!isWakeStatus) return;
 
-    // Check failure circuit breaker on linked Work Item
+    const linkedWorkItem = row.item_id
+      ? this.workItemService.getWorkItem(row.project_id, row.item_id)
+      : null;
+    const projectOrgMembers = this.memberTemplateService.listProjectOrgMembers(row.project_id);
+    const findEnabledMember = (id: string | null | undefined) =>
+      id ? projectOrgMembers.find((m) => m.memberId === id && m.enabled) : undefined;
+    const wiOwnerPm = findEnabledMember(linkedWorkItem?.ownerMemberId);
+    const ticketOwnerPm = findEnabledMember(row.owner_member_id);
+    // Prefer linked WorkItem owner (including paused/disabled bots so fallback runs);
+    // only fall back to ticket owner bot when the WorkItem itself is human-owned.
+    const useTicketOwnerFallback = Boolean(
+      wiOwnerPm && !isBotMemberKind(wiOwnerPm.kind) && ticketOwnerPm && isBotMemberKind(ticketOwnerPm.kind),
+    );
+    const targetOwnerMemberId = useTicketOwnerFallback
+      ? row.owner_member_id
+      : (linkedWorkItem?.ownerMemberId ?? row.owner_member_id);
+    const ownerPm = findEnabledMember(targetOwnerMemberId);
+    const ownerIsBot = Boolean(ownerPm && isBotMemberKind(ownerPm.kind));
+    const ownerRuntime =
+      ownerIsBot && targetOwnerMemberId
+        ? this.getBotProjectRuntimeState(row.project_id, targetOwnerMemberId)
+        : null;
+    const ownerBotIsActive = Boolean(ownerIsBot && ownerRuntime && !ownerRuntime.isPaused);
+
+    // Check failure circuit breaker on linked Work Item (C9: wake active owner bot instead of mutating status)
+    let circuitBreakerTripped: {
+      tripped: boolean;
+      count: number;
+      threshold: number;
+      fingerprint: string | null;
+    } | null = null;
     if (
       (row.status === "failed" || row.status === "blocked") &&
       row.item_id &&
-      row.owner_member_id
+      targetOwnerMemberId
     ) {
       const cb = this.orgGuardrailService.checkTicketFailureCircuitBreaker(
         row.project_id,
         row.item_id,
       );
       if (cb.tripped) {
+        circuitBreakerTripped = cb;
         this.orgGuardrailService.recordEvent({
           projectId: row.project_id,
-          memberId: row.owner_member_id,
+          memberId: targetOwnerMemberId,
           workItemId: row.item_id,
           guardrailCode: "ticket_circuit_breaker",
           severity: "critical",
-          summary: `关联工单同指纹失败 ${cb.count} 次，Item 已自动转为 needs_you`,
-          detail: cb,
+          summary: ownerBotIsActive
+            ? `关联工单同指纹失败 ${cb.count} 次，已高优唤醒负责机器人决定重派/阻塞/请示人类`
+            : `关联工单同指纹失败 ${cb.count} 次，且负责机器人已停用/暂停，兜底升级为 needs_you`,
+          detail: { ...cb, guardrailFallback: !ownerBotIsActive },
         });
-        const human = this.orgGraphService.findNearestHumanEscalationTarget(
-          row.project_id,
-          row.owner_member_id,
-        );
-        if (human) {
-          const item = this.workItemService.getWorkItem(row.project_id, row.item_id);
-          if (item && item.status !== "needs_you" && item.status !== "done" && item.status !== "canceled") {
-            try {
-              this.workItemService.askHumanOnWorkItem(
-                row.project_id,
-                row.item_id,
-                {
-                  expectedVersion: item.version,
-                  needsYouMemberId: human.memberId,
-                  question: `工单连续 ${cb.count} 次因相同原因失败（${cb.fingerprint}），是否停止重试？`,
-                  options: [
-                    { id: "pause", label: "暂停重试并排查", recommended: true },
-                    { id: "retry", label: "继续重试一次" },
-                  ],
-                  multiSelect: false,
-                },
-                { memberId: row.owner_member_id },
-              );
-            } catch {
-              // Item may have transitioned concurrently
+        if (!ownerBotIsActive) {
+          const human = this.orgGraphService.findNearestHumanEscalationTarget(
+            row.project_id,
+            targetOwnerMemberId,
+          );
+          if (human) {
+            const item = this.workItemService.getWorkItem(row.project_id, row.item_id);
+            if (
+              item &&
+              item.status !== "needs_you" &&
+              item.status !== "done" &&
+              item.status !== "canceled"
+            ) {
+              try {
+                this.workItemService.askHumanOnWorkItem(
+                  row.project_id,
+                  row.item_id,
+                  {
+                    expectedVersion: item.version,
+                    needsYouMemberId: human.memberId,
+                    question: `工单连续 ${cb.count} 次因相同原因失败（${cb.fingerprint}），是否停止重试？`,
+                    options: [
+                      { id: "pause", label: "暂停重试并排查", recommended: true },
+                      { id: "retry", label: "继续重试一次" },
+                    ],
+                    multiSelect: false,
+                  },
+                  { memberId: targetOwnerMemberId },
+                  { guardrailFallback: true },
+                );
+              } catch {
+                // Item may have transitioned concurrently
+              }
             }
           }
         }
@@ -2824,7 +2867,7 @@ export class BotTurnRunner {
       this.missionService.refreshMissionUsageTotals(row.mission_id);
     }
 
-    const ownerEval = row.owner_member_id
+    const ownerEval = targetOwnerMemberId
       ? this.missionService.evaluateTicketSettledForOwner(ticketId)
       : ({ shouldWake: false, reason: "ticket_or_owner_missing" } as const);
 
@@ -2835,17 +2878,19 @@ export class BotTurnRunner {
     // Avoid redundant Level-1 wake when Level-2 already closed/woke the same mission owner
     if (
       closure.handled &&
-      row.owner_member_id &&
-      row.owner_member_id === closure.missionOwnerMemberId
+      !circuitBreakerTripped &&
+      targetOwnerMemberId &&
+      targetOwnerMemberId === closure.missionOwnerMemberId
     ) {
       return;
     }
 
     if (
       !closure.handled &&
+      !circuitBreakerTripped &&
       "reason" in closure &&
       row.mission_id &&
-      row.owner_member_id &&
+      targetOwnerMemberId &&
       ownerEval.shouldWake &&
       ownerEval.mode !== "immediate_attention" &&
       (closure.reason === "already_emitted" ||
@@ -2853,33 +2898,54 @@ export class BotTurnRunner {
         closure.reason === "mission_terminal")
     ) {
       const existingMission = this.missionService.getMissionById(row.mission_id);
-      if (existingMission && existingMission.ownerMemberId === row.owner_member_id) {
+      if (existingMission && existingMission.ownerMemberId === targetOwnerMemberId) {
         return;
       }
     }
 
-    if (!ownerEval.shouldWake || !row.owner_member_id) return;
-
-    const ownerPm = this.memberTemplateService
-      .listProjectOrgMembers(row.project_id)
-      .find((m) => m.memberId === row.owner_member_id && m.enabled);
-    if (!ownerPm || !isBotMemberKind(ownerPm.kind)) return;
+    if ((!ownerEval.shouldWake && !circuitBreakerTripped) || !targetOwnerMemberId || !ownerBotIsActive) {
+      return;
+    }
 
     const isMultiTicketBatch =
-      ownerEval.mode === "batch_settled" && ownerEval.ticketIds.length > 1;
+      !circuitBreakerTripped &&
+      ownerEval.shouldWake &&
+      ownerEval.mode === "batch_settled" &&
+      ownerEval.ticketIds.length > 1;
+    const promptLines = [
+      ownerEval.shouldWake
+        ? ownerEval.summaryMd
+        : `工单需要紧急介入 [${row.status}] ${row.id}（${row.title}）`,
+      ...(circuitBreakerTripped
+        ? [
+            `⚠️ 熔断告警：关联任务下工单连续 ${circuitBreakerTripped.count}/${circuitBreakerTripped.threshold} 次因相同原因失败（指纹：${circuitBreakerTripped.fingerprint}）。系统未擅自改动看板状态，请你显式决策：调用 org_route_ticket 派发修复、org_update_work_item 标为 blocked，或调用 org_ask_human 请示人类 Owner。`,
+          ]
+        : []),
+    ];
     this.scheduleBotTurn({
       projectId: row.project_id,
-      memberId: row.owner_member_id,
+      memberId: targetOwnerMemberId,
       triggerKind: "ticket_result",
       triggerTicketId: isMultiTicketBatch ? null : row.id,
       triggerItemId: isMultiTicketBatch ? null : row.item_id,
       missionId: row.mission_id ?? null,
-      idempotencyKey: ownerEval.idempotencyKey,
+      idempotencyKey: ownerEval.shouldWake
+        ? circuitBreakerTripped
+          ? `${ownerEval.idempotencyKey}:cb`
+          : ownerEval.idempotencyKey
+        : `ticket-result-cb:${row.id}:${row.status}:${row.updated_at}`,
       hopCount: 0,
-      manualPrompt: ownerEval.summaryMd,
+      manualPrompt: promptLines.join("\n\n"),
       extraSnapshot: {
-        closureMode: ownerEval.mode,
-        batchTicketIds: ownerEval.ticketIds,
+        closureMode: circuitBreakerTripped
+          ? "immediate_attention"
+          : ownerEval.shouldWake
+            ? ownerEval.mode
+            : "immediate_attention",
+        batchTicketIds: ownerEval.shouldWake ? ownerEval.ticketIds : [row.id],
+        ...(circuitBreakerTripped
+          ? { circuitBreakerTripped: true, circuitBreaker: circuitBreakerTripped }
+          : {}),
       },
     });
   }

@@ -29,6 +29,7 @@ import {
   groupTasksForExpansion,
   hasSendableChatQuoteContent,
   inferBuiltinModelProfile,
+  inferSessionPurposeFromDispatch,
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
@@ -499,14 +500,28 @@ return {
                   found.ownerMemberId ??
                   host.state.orgHooks?.resolveDefaultOwnerMemberId?.(projectId) ??
                   null;
+                const resolvedPurpose = inferSessionPurposeFromDispatch({
+                  explicitPurpose: found.sessionPurpose,
+                  hasItemId: true,
+                  taskType: found.taskType,
+                  roleLabel: found.roleLabel,
+                });
+                host.engine.attachTicketOrgMetadata(found.id, {
+                  ...(!found.ownerMemberId && defaultOwner ? { ownerMemberId: defaultOwner } : {}),
+                  ...(!found.initiatorMemberId && defaultOwner ? { initiatorMemberId: defaultOwner } : {}),
+                  sessionPurpose: resolvedPurpose,
+                });
                 if (!found.ownerMemberId && defaultOwner) {
-                  host.engine.attachTicketOrgMetadata(found.id, {
-                    ownerMemberId: defaultOwner,
-                  });
                   found.ownerMemberId = defaultOwner;
                 }
+                if (!found.initiatorMemberId && defaultOwner) {
+                  found.initiatorMemberId = defaultOwner;
+                }
+                found.sessionPurpose = resolvedPurpose;
                 host.state.orgHooks?.onTicketAccepted?.(found, {
                   onBehalfOfMemberId: defaultOwner,
+                  originMessageId: found.originMessageId,
+                  source: "coord_route",
                 });
                 acceptedTickets.push(found);
               }
@@ -877,10 +892,66 @@ return {
             if (d.kind === "accept" && res.ticketId) {
               const t = host.engine.getTicket(res.ticketId);
               if (t) {
-                affectedProjectIds.add(t.projectId);
-                const list = acceptedByProject.get(t.projectId) ?? [];
-                list.push(t);
-                acceptedByProject.set(t.projectId, list);
+                const defaultOwner =
+                  t.ownerMemberId ??
+                  host.state.orgHooks?.resolveDefaultOwnerMemberId?.(t.projectId) ??
+                  null;
+                const resolvedPurpose = inferSessionPurposeFromDispatch({
+                  explicitPurpose: t.sessionPurpose,
+                  hasItemId: true,
+                  taskType: t.taskType,
+                  roleLabel: t.roleLabel,
+                });
+                host.engine.attachTicketOrgMetadata(t.id, {
+                  ...(!t.ownerMemberId && defaultOwner ? { ownerMemberId: defaultOwner } : {}),
+                  ...(!t.initiatorMemberId && defaultOwner ? { initiatorMemberId: defaultOwner } : {}),
+                  sessionPurpose: resolvedPurpose,
+                });
+                if (!t.ownerMemberId && defaultOwner) t.ownerMemberId = defaultOwner;
+                if (!t.initiatorMemberId && defaultOwner) t.initiatorMemberId = defaultOwner;
+                t.sessionPurpose = resolvedPurpose;
+                let globalOriginThreadId: string | null = null;
+                let globalRequesterMemberId: string | null = null;
+                const globalMsgId = t.originGlobalMessageId ?? t.originMessageId ?? null;
+                if (globalMsgId) {
+                  try {
+                    const gMsg = host.deps.db
+                      .prepare(
+                        "SELECT thread_id, author_member_id FROM studio_global_org_messages WHERE id = ? LIMIT 1",
+                      )
+                      .get(globalMsgId) as
+                      | { thread_id?: string | null; author_member_id?: string | null }
+                      | undefined;
+                    globalOriginThreadId = gMsg?.thread_id ?? null;
+                    globalRequesterMemberId = gMsg?.author_member_id ?? null;
+                  } catch {
+                    // ignore stripped schemas
+                  }
+                }
+                if (!globalOriginThreadId) {
+                  try {
+                    const gThr = host.deps.db
+                      .prepare(
+                        "SELECT id FROM studio_global_org_threads WHERE kind = 'home' ORDER BY created_at ASC LIMIT 1",
+                      )
+                      .get() as { id?: string } | undefined;
+                    globalOriginThreadId = gThr?.id ?? null;
+                  } catch {
+                    // ignore stripped schemas
+                  }
+                }
+                host.state.orgHooks?.onTicketAccepted?.(t, {
+                  onBehalfOfMemberId: defaultOwner,
+                  originThreadId: globalOriginThreadId,
+                  originMessageId: globalMsgId,
+                  requesterMemberId: globalRequesterMemberId,
+                  source: "global_coord_route",
+                });
+                const refreshedTicket = host.engine.getTicket(t.id) ?? t;
+                affectedProjectIds.add(refreshedTicket.projectId);
+                const list = acceptedByProject.get(refreshedTicket.projectId) ?? [];
+                list.push(refreshedTicket);
+                acceptedByProject.set(refreshedTicket.projectId, list);
               }
             } else if ((d.kind === "attach" || d.kind === "stop" || d.kind === "update_deps") && res.ticketId) {
               if (d.projectId) affectedProjectIds.add(d.projectId);
@@ -1351,6 +1422,9 @@ return {
                 title: t?.title,
                 roleLabel: t?.roleLabel,
                 taskType: t?.taskType,
+                sourceSessionId: ticketId,
+                initiatorMemberId: t?.initiatorMemberId ?? t?.ownerMemberId ?? null,
+                workItemId: t?.itemId ?? null,
                 workspaceRoot: host.resolveProjectRoot(projectId),
                 ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });
@@ -1639,6 +1713,9 @@ return {
                 title: t?.title,
                 roleLabel: t?.roleLabel,
                 taskType: t?.taskType,
+                sourceSessionId: ticketId,
+                initiatorMemberId: t?.initiatorMemberId ?? t?.ownerMemberId ?? null,
+                workItemId: t?.itemId ?? null,
                 workspaceRoot: host.resolveProjectRoot(projectId),
                 ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });

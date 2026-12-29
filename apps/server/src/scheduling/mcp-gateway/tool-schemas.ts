@@ -1,5 +1,5 @@
 import {
-  ALL_GSORG_TOOL_NAMES,
+  ALL_GSORG_TOOL_NAMES_WITH_REVIEW,
   DISPATCH_ACTIVITY_IDS,
   SCHEDULING_TASK_TYPES,
   TASK_REPORT_TYPES,
@@ -1231,6 +1231,10 @@ export const BOT_TOOLS: McpToolDefinition[] = [
         mandate: { type: "string" },
         roleLabel: { type: "string" },
         taskType: { type: "string" },
+        sessionPurpose: {
+          type: "string",
+          enum: ["implement", "explore", "verify_qa", "review", "ad_hoc"],
+        },
         providerId: { type: "string" },
         modelId: { type: "string" },
         modelEffort: { type: "string" },
@@ -1265,6 +1269,10 @@ export const BOT_TOOLS: McpToolDefinition[] = [
               mandate: { type: "string" },
               roleLabel: { type: "string" },
               taskType: { type: "string" },
+              sessionPurpose: {
+                type: "string",
+                enum: ["implement", "explore", "verify_qa", "review", "ad_hoc"],
+              },
               providerId: { type: "string" },
               modelId: { type: "string" },
               modelEffort: { type: "string" },
@@ -1375,9 +1383,67 @@ export const BOT_TOOLS: McpToolDefinition[] = [
     },
   },
   { name: "org_propose_member", description: "提议新增项目成员（须经具备 manage_org 权限的人类审批，绝不直接创建）。", inputSchema: { type: "object", required: ["displayName"], properties: { kind: { type: "string" }, templateIdOrSlug: { type: "string" }, archetypeId: { type: "string" }, displayName: { type: "string" }, title: { type: "string" }, orgRole: { type: "string" }, purposeMd: { type: "string" }, reportsToMemberId: { type: "string" } } } },
+  {
+    name: "org_update_work_item",
+    description: "更新归属 Work Item 字段或显式流转状态（支持 status='in_review' 别名；reviewPolicy 仅限 director/人类修改）。",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "expectedVersion"],
+      properties: {
+        itemId: { type: "string" },
+        expectedVersion: { type: "number" },
+        status: {
+          type: "string",
+          enum: ["planned", "in_progress", "in_review", "waiting", "needs_you", "blocked", "done", "canceled"],
+        },
+        lifecycleStage: {
+          type: "string",
+          enum: ["backlog", "planning", "executing", "reviewing", "completed"],
+        },
+        reviewPolicy: { type: "string", enum: ["require_review", "auto_complete"] },
+        title: { type: "string" },
+        descriptionMd: { type: "string" },
+        doneMeans: { type: "string" },
+        progressPct: { type: "number" },
+        waitingNote: { type: "string" },
+        blockedReason: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "org_submit_work_item_for_review",
+    description: "复核子会话与验收结果后，将 Work Item 显式推进至待审阅（in_review）并通知需求方人类审阅。",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "expectedVersion", "summary"],
+      properties: {
+        itemId: { type: "string" },
+        expectedVersion: { type: "number" },
+        summary: { type: "string" },
+        reportTaskId: { type: "string" },
+        notifyRequester: { type: "boolean" },
+      },
+    },
+  },
+  {
+    name: "org_complete_work_item",
+    description: "显式完成 Work Item（仅 reviewPolicy='auto_complete' 允许机器人直接结项；默认 require_review 请改用 org_submit_work_item_for_review）。",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "expectedVersion"],
+      properties: {
+        itemId: { type: "string" },
+        expectedVersion: { type: "number" },
+        summary: { type: "string" },
+        reason: { type: "string" },
+        force: { type: "boolean" },
+      },
+    },
+  },
 ];
 
-export const BOT_TOOL_NAMES: readonly string[] = ALL_GSORG_TOOL_NAMES;
+export const BOT_TOOL_NAMES: readonly string[] = ALL_GSORG_TOOL_NAMES_WITH_REVIEW;
 
 export const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   coordinator: COORDINATOR_TOOLS,

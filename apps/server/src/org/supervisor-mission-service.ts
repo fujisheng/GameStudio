@@ -124,6 +124,8 @@ interface TicketClosureRow {
   title: string;
   status: string;
   owner_member_id: string | null;
+  initiator_member_id?: string | null;
+  session_purpose?: string | null;
   item_id: string | null;
   mission_id: string | null;
   batch_id: string | null;
@@ -299,7 +301,9 @@ export type TicketSettledEvaluation =
         | "ticket_or_owner_missing"
         | "ticket_not_settled"
         | "cadence_on_demand"
-        | "awaiting_batch_quorum";
+        | "awaiting_batch_quorum"
+        | "human_ad_hoc_session"
+        | "owner_is_human";
       projectId?: string;
       ownerMemberId?: string | null;
       pendingCount?: number;
@@ -832,16 +836,76 @@ export class SupervisorMissionService {
   evaluateTicketSettledForOwner(ticketId: string): TicketSettledEvaluation {
     const row = this.db
       .prepare(
-        `SELECT id, project_id, title, status, owner_member_id, item_id, mission_id, batch_id,
+        `SELECT id, project_id, title, status, owner_member_id, initiator_member_id, session_purpose,
+                item_id, mission_id, batch_id,
                 latest_report_json, retained_reason, human_action, created_at, updated_at
          FROM scheduling_tickets
          WHERE id = ?
          LIMIT 1`,
       )
       .get(ticketId) as TicketClosureRow | undefined;
-    if (!row || !row.owner_member_id) {
+    if (!row) {
       return { shouldWake: false, reason: "ticket_or_owner_missing" };
     }
+    if (row.session_purpose === "ad_hoc" && !row.item_id) {
+      return {
+        shouldWake: false,
+        reason: "human_ad_hoc_session",
+        projectId: row.project_id,
+        ownerMemberId: row.owner_member_id,
+      };
+    }
+
+    const workItemRow = row.item_id
+      ? (this.db
+          .prepare(
+            `SELECT id, status, owner_member_id, review_policy
+             FROM work_items
+             WHERE id = ? AND project_id = ?
+             LIMIT 1`,
+          )
+          .get(row.item_id, row.project_id) as
+          | { id: string; status: string; owner_member_id: string; review_policy?: string | null }
+          | undefined)
+      : undefined;
+    let wakeOwnerMemberId = workItemRow?.owner_member_id ?? row.owner_member_id;
+    if (!wakeOwnerMemberId) {
+      return { shouldWake: false, reason: "ticket_or_owner_missing" };
+    }
+
+    let ownerMember = this.db
+      .prepare("SELECT kind FROM members WHERE id = ? LIMIT 1")
+      .get(wakeOwnerMemberId) as { kind?: string } | undefined;
+    let ownerKind = ownerMember?.kind ?? "bot";
+    if (
+      ownerKind === "human" &&
+      workItemRow?.owner_member_id &&
+      row.owner_member_id &&
+      row.owner_member_id !== workItemRow.owner_member_id
+    ) {
+      const ticketOwnerMember = this.db
+        .prepare("SELECT kind FROM members WHERE id = ? LIMIT 1")
+        .get(row.owner_member_id) as { kind?: string } | undefined;
+      if (ticketOwnerMember?.kind === "bot" || ticketOwnerMember?.kind === "agent") {
+        wakeOwnerMemberId = row.owner_member_id;
+        ownerMember = ticketOwnerMember;
+        ownerKind = ticketOwnerMember.kind;
+      }
+    }
+    if (ownerKind === "human") {
+      return {
+        shouldWake: false,
+        reason: "owner_is_human",
+        projectId: row.project_id,
+        ownerMemberId: wakeOwnerMemberId,
+      };
+    }
+    const hasActiveBoundBotWorkItem = Boolean(
+      workItemRow &&
+        workItemRow.status !== "done" &&
+        workItemRow.status !== "canceled" &&
+        (ownerKind === "bot" || ownerKind === "agent"),
+    );
 
     const isAttention = ATTENTION_TICKET_STATUSES.has(row.status);
     const isNormalSettled = NORMAL_SETTLED_TICKET_STATUSES.has(row.status);
@@ -850,7 +914,7 @@ export class SupervisorMissionService {
         shouldWake: false,
         reason: "ticket_not_settled",
         projectId: row.project_id,
-        ownerMemberId: row.owner_member_id,
+        ownerMemberId: wakeOwnerMemberId,
       };
     }
 
@@ -880,7 +944,7 @@ export class SupervisorMissionService {
         shouldWake: true,
         mode: "immediate_attention",
         projectId: row.project_id,
-        ownerMemberId: row.owner_member_id,
+        ownerMemberId: wakeOwnerMemberId,
         missionId: row.mission_id ?? null,
         batchId: row.batch_id ?? null,
         ticketIds: [row.id],
@@ -889,12 +953,13 @@ export class SupervisorMissionService {
       };
     }
 
-    if (effectiveCadence === "on_demand") {
+    // Separation-of-duties guard: active bot-owned WorkItems MUST wake owner bot even under on_demand
+    if (effectiveCadence === "on_demand" && !hasActiveBoundBotWorkItem) {
       return {
         shouldWake: false,
         reason: "cadence_on_demand",
         projectId: row.project_id,
-        ownerMemberId: row.owner_member_id,
+        ownerMemberId: wakeOwnerMemberId,
       };
     }
 
@@ -909,7 +974,7 @@ export class SupervisorMissionService {
         shouldWake: true,
         mode: "per_ticket",
         projectId: row.project_id,
-        ownerMemberId: row.owner_member_id,
+        ownerMemberId: wakeOwnerMemberId,
         missionId: row.mission_id ?? null,
         batchId: row.batch_id ?? null,
         ticketIds: [row.id],
@@ -920,13 +985,14 @@ export class SupervisorMissionService {
 
     const siblings = this.db
       .prepare(
-        `SELECT id, project_id, title, status, owner_member_id, item_id, mission_id, batch_id,
+        `SELECT id, project_id, title, status, owner_member_id, initiator_member_id, session_purpose,
+                item_id, mission_id, batch_id,
                 latest_report_json, retained_reason, human_action, created_at, updated_at
          FROM scheduling_tickets
          WHERE project_id = ? AND batch_id = ? AND owner_member_id = ? AND archived_at IS NULL
          ORDER BY created_at ASC, id ASC`,
       )
-      .all(row.project_id, row.batch_id, row.owner_member_id) as TicketClosureRow[];
+      .all(row.project_id, row.batch_id, row.owner_member_id ?? wakeOwnerMemberId) as TicketClosureRow[];
 
     const pendingCount = siblings.filter(
       (s) => !TERMINAL_MISSION_TICKET_STATUSES.has(s.status),
@@ -936,7 +1002,7 @@ export class SupervisorMissionService {
         shouldWake: false,
         reason: "awaiting_batch_quorum",
         projectId: row.project_id,
-        ownerMemberId: row.owner_member_id,
+        ownerMemberId: wakeOwnerMemberId,
         pendingCount,
         totalCount: siblings.length,
       };
@@ -959,12 +1025,12 @@ export class SupervisorMissionService {
       shouldWake: true,
       mode: "batch_settled",
       projectId: row.project_id,
-      ownerMemberId: row.owner_member_id,
+      ownerMemberId: wakeOwnerMemberId,
       missionId: row.mission_id ?? null,
       batchId: row.batch_id,
       ticketIds: siblings.map((s) => s.id),
       summaryMd: lines.join("\n"),
-      idempotencyKey: `batch-settled:${row.batch_id}:${row.owner_member_id}:${sig}`,
+      idempotencyKey: `batch-settled:${row.batch_id}:${wakeOwnerMemberId}:${sig}`,
     };
   }
 

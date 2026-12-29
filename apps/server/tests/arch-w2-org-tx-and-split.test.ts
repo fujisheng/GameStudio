@@ -97,7 +97,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
     await registerOrgRoutes(probeApp, server.ctx);
     await probeApp.ready();
 
-    expect(collected).toHaveLength(161);
+    expect(collected).toHaveLength(162);
 
     const routeSet = new Set(collected.map((r) => `${r.method} ${r.url}`));
     const representatives = [
@@ -113,6 +113,7 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
       // Work Items
       "GET /api/projects/:projectId/work-items",
       "POST /api/projects/:projectId/work-items/:itemId/claim",
+      "POST /api/projects/:projectId/work-items/:itemId/link-session",
       "POST /api/projects/:projectId/work-items/from-dag-task/:taskId",
       // Board & Timeline
       "GET /api/projects/:projectId/board",
@@ -537,22 +538,16 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
     );
     expect(autoItem.version).toBe(1);
 
-    const now = Date.now();
-    server.db
-      .prepare(
-        `INSERT INTO scheduling_tickets (
-           id, project_id, title, mandate, role_label, status, workspace_mode,
-           provider_id, item_id, owner_member_id, created_at, updated_at
-         ) VALUES ('tkt-ver-lock-1', ?, '联动工单', '执行', '开发', 'queued', 'isolated_worktree', 'antigravity', ?, ?, ?, ?)`,
-      )
-      .run(projectId, autoItem.id, adminMemberId, now, now);
-
-    // queued -> running bumps version 1 -> 2
-    server.db.prepare("UPDATE scheduling_tickets SET status = 'running' WHERE id = 'tkt-ver-lock-1'").run();
-    svc.onTicketChanged("tkt-ver-lock-1");
-    const afterRunning = svc.getWorkItem(projectId, autoItem.id)!;
-    expect(afterRunning.status).toBe("in_progress");
-    expect(afterRunning.version).toBe(2);
+    // Separation-of-duties (Wave B-2): child tickets NEVER mutate status/lifecycleStage/version.
+    const started = svc.transitionWorkItem(
+      projectId,
+      autoItem.id,
+      { expectedVersion: autoItem.version, toStatus: "in_progress" },
+      { memberId: adminMemberId },
+    );
+    expect(started.status).toBe("in_progress");
+    expect(started.lifecycleStage).toBe("executing");
+    expect(started.version).toBe(2);
 
     // Stale expectedVersion=1 must now fail with 409 ITEM_VERSION_CONFLICT
     try {
@@ -569,25 +564,56 @@ describe("Wave 2-5: Org 142-route split, core SQLite transactions, optimistic lo
       expect((err as ServiceError).code).toBe("ITEM_VERSION_CONFLICT");
     }
 
-    // running -> ready_to_merge bumps version 2 -> 3
+    const now = Date.now();
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, title, mandate, role_label, status, workspace_mode,
+           provider_id, item_id, owner_member_id, created_at, updated_at
+         ) VALUES ('tkt-ver-lock-1', ?, '联动工单', '执行', '开发', 'queued', 'isolated_worktree', 'antigravity', ?, ?, ?, ?)`,
+      )
+      .run(projectId, autoItem.id, adminMemberId, now, now);
+
+    // queued -> running updates sessionStats & progressPct (<=90) without bumping version or mutating stage
+    server.db.prepare("UPDATE scheduling_tickets SET status = 'running' WHERE id = 'tkt-ver-lock-1'").run();
+    svc.onTicketChanged("tkt-ver-lock-1");
+    const afterRunning = svc.getWorkItem(projectId, autoItem.id)!;
+    expect(afterRunning.status).toBe("in_progress");
+    expect(afterRunning.lifecycleStage).toBe("executing");
+    expect(afterRunning.version).toBe(2);
+    expect(afterRunning.sessionStats?.runningSessions).toBe(1);
+
+    // running -> ready_to_merge still leaves lifecycleStage in 'executing' and version unchanged
     server.db
       .prepare("UPDATE scheduling_tickets SET status = 'ready_to_merge' WHERE id = 'tkt-ver-lock-1'")
       .run();
     svc.onTicketChanged("tkt-ver-lock-1");
     const afterReady = svc.getWorkItem(projectId, autoItem.id)!;
-    expect(afterReady.lifecycleStage).toBe("reviewing");
-    expect(afterReady.version).toBe(3);
+    expect(afterReady.lifecycleStage).toBe("executing");
+    expect(afterReady.version).toBe(2);
 
-    // ready_to_merge -> merged (default non-auto-close) bumps version 3 -> 4
+    // ready_to_merge -> merged caps progressPct <= 90, updates sessionStats, keeps version=2
     server.db.prepare("UPDATE scheduling_tickets SET status = 'merged' WHERE id = 'tkt-ver-lock-1'").run();
     svc.onTicketChanged("tkt-ver-lock-1");
     const afterMerged = svc.getWorkItem(projectId, autoItem.id)!;
-    expect(afterMerged.progressPct).toBe(95);
-    expect(afterMerged.version).toBe(4);
+    expect(afterMerged.lifecycleStage).toBe("executing");
+    expect(afterMerged.progressPct).toBeLessThanOrEqual(90);
+    expect(afterMerged.version).toBe(2);
+    expect(afterMerged.sessionStats?.completedSessions).toBe(1);
 
-    // Idempotent re-call with no further change MUST NOT bump version
+    // Explicit submitWorkItemForReview advances stage to reviewing and bumps version 2 -> 3
+    const reviewed = svc.submitWorkItemForReview(
+      projectId,
+      autoItem.id,
+      { expectedVersion: 2, summary: "复核完成，提请审阅" },
+      { memberId: adminMemberId },
+    );
+    expect(reviewed.lifecycleStage).toBe("reviewing");
+    expect(reviewed.version).toBe(3);
+
+    // Idempotent re-call of onTicketChanged MUST NOT bump version
     svc.onTicketChanged("tkt-ver-lock-1");
-    expect(svc.getWorkItem(projectId, autoItem.id)?.version).toBe(4);
+    expect(svc.getWorkItem(projectId, autoItem.id)?.version).toBe(3);
   });
 
   it("removes dead updateOrgSettings and appendJournalEntry while keeping preference sweep working", async () => {

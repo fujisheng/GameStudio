@@ -4,6 +4,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
+  type SessionPurpose,
   DEPENDENCY_SCHEDULING_PROMPT_RULES,
   DEFAULT_MODEL_POOL_CONFIG,
   MANDATE_FIDELITY_PROMPT_RULES,
@@ -563,6 +564,8 @@ export function expandExplorePlan(
     const projectRoot = host.resolveProjectRoot(projectId);
     host.harness.savePlanArtifactToWorkspace(projectRoot, planId);
 
+    const defaultOwner =
+      host.state.orgHooks?.resolveDefaultOwnerMemberId?.(projectId) ?? null;
     const tickets = host.engine.createExpandedPlanTickets(
       projectId,
       plan,
@@ -591,6 +594,11 @@ export function expandExplorePlan(
               : plan!.acceptanceCriteria,
           sourcePlanId: plan!.id,
         }),
+      undefined,
+      {
+        ownerMemberId: defaultOwner,
+        initiatorMemberId: defaultOwner,
+      },
     );
 
     const expandedPlan = host.harness.markPlanExpanded(
@@ -602,6 +610,12 @@ export function expandExplorePlan(
     });
     const capsuleId = host.ensureProgressCapsule(projectId, tickets);
     for (const t of tickets) {
+      if (!t.itemId) {
+        host.state.orgHooks?.onTicketAccepted?.(t, {
+          onBehalfOfMemberId: defaultOwner,
+          source: "expand_explore_plan",
+        });
+      }
       host.state.ticketCapsuleMap.set(t.id, capsuleId);
       host.engine.setTicketCapsuleId(t.id, capsuleId);
       recordExecutionEvent(host.deps.db, {
@@ -677,6 +691,8 @@ export function createDirectTicketForWorkItem(
   providerId?: string;
   modelId?: string | null;
   ownerMemberId: string;
+  initiatorMemberId?: string | null;
+  sessionPurpose?: SessionPurpose;
 }): { ticketId: string } {
   if (input.providerId?.trim() || input.modelId?.trim()) {
     host.assertSelectedModelOrThrow(input.providerId, input.modelId);
@@ -689,9 +705,11 @@ export function createDirectTicketForWorkItem(
     mandate: input.mandate,
     roleLabel: input.roleLabel,
     taskType: validTaskType.success ? validTaskType.data : undefined,
+    sessionPurpose: input.sessionPurpose,
     providerId: input.providerId,
     modelId: input.modelId,
     ownerMemberId: input.ownerMemberId,
+    initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
   });
   host.syncTicketProjection(created.ticketId);
   host.syncProjectThreadState(input.projectId);

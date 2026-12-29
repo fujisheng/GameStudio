@@ -17,6 +17,7 @@ import {
   ModelCapabilityIdSchema,
   SchedulingErrorCategorySchema,
   SchedulingTaskTypeSchema,
+  SessionPurposeSchema,
   SprintContractSchema,
   TaskDifficultySchema,
   TicketDependencySpecSchema,
@@ -30,6 +31,7 @@ import {
   formatCoordinatorBoundaryRejection,
   formatDependencyIntentRejection,
   formatProducerUtterancesVerbatim,
+  inferSessionPurposeFromDispatch,
   isReadOnlyAnalysisRequest,
   mapLegacyWorkspaceMode,
   mapWorkspaceModeV2ToLegacy,
@@ -52,6 +54,7 @@ import {
   type ProjectHookRule,
   type SchedulingErrorCategory,
   type SchedulingTaskType,
+  type SessionPurpose,
   type SprintContract,
   type TaskDifficulty,
   type TicketDependencyProgress,
@@ -131,6 +134,8 @@ interface TicketRow {
   drain_defer_count?: number | null;
   origin_message_id: string | null;
   owner_member_id?: string | null;
+  initiator_member_id?: string | null;
+  session_purpose?: string | null;
   item_id?: string | null;
   mission_id?: string | null;
   batch_id?: string | null;
@@ -284,6 +289,9 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     : safeRetainedReason
       ? safeRetainedReason.slice(0, 500)
       : null;
+  const parsedPurpose = row.session_purpose
+    ? SessionPurposeSchema.safeParse(row.session_purpose)
+    : null;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -321,6 +329,8 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
       typeof row.drain_defer_count === "number" ? row.drain_defer_count : 0,
     originMessageId: row.origin_message_id,
     ownerMemberId: row.owner_member_id ?? null,
+    initiatorMemberId: row.initiator_member_id ?? row.owner_member_id ?? null,
+    sessionPurpose: parsedPurpose?.success ? parsedPurpose.data : "implement",
     itemId: row.item_id ?? null,
     missionId: row.mission_id ?? null,
     batchId: row.batch_id ?? null,
@@ -410,6 +420,7 @@ export interface MemberBatchTicketItemInput {
   mandate: string;
   roleLabel?: string;
   taskType?: SchedulingTaskType;
+  sessionPurpose?: SessionPurpose;
   providerId?: string;
   modelId?: string | null;
   modelEffort?: string | null;
@@ -425,6 +436,7 @@ export interface MemberBatchTicketItemInput {
 export interface CreateBatchTicketsForMemberInput {
   projectId: string;
   ownerMemberId: string;
+  initiatorMemberId?: string | null;
   missionId?: string | null;
   batchId?: string | null;
   items: MemberBatchTicketItemInput[];
@@ -684,6 +696,8 @@ export class SchedulingEngine {
     ticketId: string,
     patch: {
       ownerMemberId?: string | null;
+      initiatorMemberId?: string | null;
+      sessionPurpose?: SessionPurpose;
       itemId?: string | null;
       missionId?: string | null;
       batchId?: string | null;
@@ -695,6 +709,14 @@ export class SchedulingEngine {
     if (patch.ownerMemberId !== undefined) {
       sets.push("owner_member_id = ?");
       vals.push(patch.ownerMemberId);
+    }
+    if (patch.initiatorMemberId !== undefined) {
+      sets.push("initiator_member_id = ?");
+      vals.push(patch.initiatorMemberId);
+    }
+    if (patch.sessionPurpose !== undefined) {
+      sets.push("session_purpose = ?");
+      vals.push(patch.sessionPurpose);
     }
     if (patch.itemId !== undefined) {
       sets.push("item_id = ?");
@@ -792,6 +814,8 @@ export class SchedulingEngine {
     accessMode?: FileAccessMode | null;
     fullCheckoutReason?: string | null;
     ownerMemberId: string;
+    initiatorMemberId?: string | null;
+    sessionPurpose?: SessionPurpose;
     itemId?: string | null;
     missionId?: string | null;
     batchId?: string | null;
@@ -889,6 +913,13 @@ export class SchedulingEngine {
       accessMode: input.accessMode,
       fullCheckoutReason: input.fullCheckoutReason,
     });
+    const resolvedInitiator = input.initiatorMemberId ?? input.ownerMemberId;
+    const resolvedSessionPurpose: SessionPurpose = inferSessionPurposeFromDispatch({
+      explicitPurpose: input.sessionPurpose,
+      hasItemId: Boolean(input.itemId),
+      taskType: liveRouting.taskType,
+      roleLabel,
+    });
     let postCreateDepActions: DependencyEvalAction[] = [];
 
     this.db.transaction(() => {
@@ -900,8 +931,8 @@ export class SchedulingEngine {
              status, workspace_mode, requested_workspace_mode, access_mode, full_checkout_reason,
              depends_on_json, active_assignment_id,
              provider_id, model_id, model_effort, model_tier, model_source,
-             owner_member_id, item_id, mission_id, batch_id, worktree_gc_after, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             owner_member_id, initiator_member_id, session_purpose, item_id, mission_id, batch_id, worktree_gc_after, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           ticketId,
@@ -929,6 +960,8 @@ export class SchedulingEngine {
           liveRouting.modelTier,
           liveRouting.modelSource,
           input.ownerMemberId,
+          resolvedInitiator,
+          resolvedSessionPurpose,
           input.itemId ?? null,
           input.missionId ?? null,
           input.batchId ?? null,
@@ -1031,6 +1064,7 @@ export class SchedulingEngine {
         mandate: item.mandate,
         roleLabel: item.roleLabel,
         taskType: parsedTaskType?.success ? parsedTaskType.data : undefined,
+        sessionPurpose: item.sessionPurpose,
         providerId: item.providerId,
         modelId: item.modelId,
         modelEffort: item.modelEffort,
@@ -1040,6 +1074,7 @@ export class SchedulingEngine {
         dependencySpec: item.dependencySpec,
         priorityHuman: input.isHumanActor === true,
         ownerMemberId: input.ownerMemberId,
+        initiatorMemberId: input.initiatorMemberId ?? input.ownerMemberId,
         itemId,
         missionId,
         batchId,
@@ -1050,6 +1085,7 @@ export class SchedulingEngine {
     const results = this.routeBatch(input.projectId, decisions, {
       missionId,
       batchId,
+      isHumanActor: input.isHumanActor === true,
       skipCoordinatorBoundaryAudit: input.isHumanActor === true,
       skipDependencyIntentAudit: true,
     });
@@ -1823,6 +1859,7 @@ export class SchedulingEngine {
       sharedLocalKeyMap?: Map<string, string>;
       missionId?: string | null;
       batchId?: string | null;
+      isHumanActor?: boolean;
       skipCoordinatorBoundaryAudit?: boolean;
       skipDependencyIntentAudit?: boolean;
     },
@@ -1898,6 +1935,7 @@ export class SchedulingEngine {
       replyText?: string | null;
       missionId?: string | null;
       batchId?: string | null;
+      isHumanActor?: boolean;
       skipCoordinatorBoundaryAudit?: boolean;
       skipDependencyIntentAudit?: boolean;
     },
@@ -2158,7 +2196,15 @@ export class SchedulingEngine {
         const explorePlanIdVal = item.explorePlanId ?? null;
         const hookDepthVal = typeof item.hookDepth === "number" ? item.hookDepth : 0;
         const ownerMemberIdVal = item.ownerMemberId ?? null;
+        const initiatorMemberIdVal = item.initiatorMemberId ?? ownerMemberIdVal;
         const itemIdVal = item.itemId ?? null;
+        const sessionPurposeVal: SessionPurpose = inferSessionPurposeFromDispatch({
+          explicitPurpose: item.sessionPurpose,
+          isHumanInitiator: options?.isHumanActor === true,
+          hasItemId: Boolean(itemIdVal),
+          taskType,
+          roleLabel,
+        });
         const missionIdVal = item.missionId ?? options?.missionId ?? null;
         const batchIdVal = item.batchId ?? options?.batchId ?? null;
         const worktreeGcAfterVal = item.worktreeGcAfter ?? null;
@@ -2224,9 +2270,9 @@ export class SchedulingEngine {
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
-                 owner_member_id, item_id, mission_id, batch_id, worktree_gc_after,
+                 owner_member_id, initiator_member_id, session_purpose, item_id, mission_id, batch_id, worktree_gc_after,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -2263,6 +2309,8 @@ export class SchedulingEngine {
               explorePlanIdVal,
               hookDepthVal,
               ownerMemberIdVal,
+              initiatorMemberIdVal,
+              sessionPurposeVal,
               itemIdVal,
               missionIdVal,
               batchIdVal,
@@ -5005,6 +5053,8 @@ export class SchedulingEngine {
     options?: {
       workItemId?: string | null;
       itemIdByTaskKey?: ReadonlyMap<string, string>;
+      ownerMemberId?: string | null;
+      initiatorMemberId?: string | null;
     },
   ): SchedulingTicket[] {
     if (groups.length === 0) return [];
@@ -5145,11 +5195,29 @@ export class SchedulingEngine {
         });
         const boundItemId =
           options?.itemIdByTaskKey?.get(t.key) ?? planWorkItemId ?? null;
+        let expandedOwnerId = options?.ownerMemberId ?? null;
+        if (!expandedOwnerId && boundItemId) {
+          try {
+            const wiRow = this.db
+              .prepare("SELECT owner_member_id FROM work_items WHERE id = ? LIMIT 1")
+              .get(boundItemId) as { owner_member_id?: string | null } | undefined;
+            expandedOwnerId = wiRow?.owner_member_id ?? null;
+          } catch {
+            // ignore stripped schemas
+          }
+        }
+        const expandedInitiatorId = options?.initiatorMemberId ?? expandedOwnerId;
+        const expandedPurpose = inferSessionPurposeFromDispatch({
+          hasItemId: Boolean(boundItemId),
+          taskType: t.taskType,
+          roleLabel: t.roleLabel || "开发",
+        });
 
         this.db
           .prepare(
             `INSERT INTO scheduling_tickets (
-               id, project_id, item_id, title, mandate, producer_verbatim, coordinator_summary,
+               id, project_id, item_id, owner_member_id, initiator_member_id, session_purpose,
+               title, mandate, producer_verbatim, coordinator_summary,
                role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
                status, workspace_mode, requested_workspace_mode, access_mode, full_checkout_reason,
                depends_on_json, origin_message_id, origin_scope,
@@ -5157,12 +5225,15 @@ export class SchedulingEngine {
                model_tier, model_source,
                intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           )
           .run(
             ticketId,
             projectId,
             boundItemId,
+            expandedOwnerId,
+            expandedInitiatorId,
+            expandedPurpose,
             t.title,
             mandate,
             t.goal,
@@ -5349,6 +5420,17 @@ export class SchedulingEngine {
         ? JSON.stringify(routing.dispatchDecision)
         : null;
 
+    const inheritedItemId = triggerTicket.itemId ?? null;
+    const inheritedOwnerMemberId = triggerTicket.ownerMemberId ?? null;
+    const inheritedMissionId = triggerTicket.missionId ?? null;
+    const inheritedInitiatorMemberId =
+      triggerTicket.ownerMemberId ?? triggerTicket.initiatorMemberId ?? null;
+    const hookSessionPurpose = inferSessionPurposeFromDispatch({
+      hasItemId: Boolean(inheritedItemId),
+      taskType: rule.action.taskType,
+      roleLabel: rule.action.roleLabel,
+    });
+
     this.db.transaction(() => {
       this.db
         .prepare(
@@ -5360,8 +5442,9 @@ export class SchedulingEngine {
              active_assignment_id, provider_id, model_id,
              model_tier, model_source,
              intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+             owner_member_id, initiator_member_id, session_purpose, item_id, mission_id,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'serial_shared', ?, ?, ?, ?, ?, ?, ?, ?, 'L1_fast', NULL, NULL, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'serial_shared', ?, ?, ?, ?, ?, ?, ?, ?, 'L1_fast', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           ticketId,
@@ -5386,9 +5469,33 @@ export class SchedulingEngine {
           routing.modelTier,
           routing.modelSource,
           hookDepth,
+          inheritedOwnerMemberId,
+          inheritedInitiatorMemberId,
+          hookSessionPurpose,
+          inheritedItemId,
+          inheritedMissionId,
           now,
           now,
         );
+
+      if (inheritedItemId) {
+        try {
+          this.db
+            .prepare(
+              `INSERT OR IGNORE INTO work_item_links (id, item_id, kind, ref, meta_json, created_at)
+               VALUES (?, ?, 'ticket', ?, ?, ?)`,
+            )
+            .run(
+              shortId("wil"),
+              inheritedItemId,
+              ticketId,
+              JSON.stringify({ source: "hook_followup", ruleId: rule.id, triggerTicketId: triggerTicket.id }),
+              now,
+            );
+        } catch {
+          // ignore stripped schemas missing work_item_links
+        }
+      }
 
       if (dependsOn.length > 0) {
         upsertDependencyEdges(

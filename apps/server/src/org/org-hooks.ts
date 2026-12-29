@@ -34,7 +34,13 @@ export interface OrgLifecycleHooks {
   /** Seam 2: Fired when a ticket is accepted from coordinator routing. */
   onTicketAccepted?: (
     ticket: SchedulingTicket,
-    context: { onBehalfOfMemberId?: string | null },
+    context: {
+      onBehalfOfMemberId?: string | null;
+      originThreadId?: string | null;
+      originMessageId?: string | null;
+      requesterMemberId?: string | null;
+      source?: string;
+    },
   ) => void;
   /** Seam 3: Delegate handler for org-domain EffectsQueue kinds (zero WorkerSlots usage). */
   handleOrgEffect?: (effect: EffectRecord) => Promise<void>;
