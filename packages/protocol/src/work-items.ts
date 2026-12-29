@@ -10,6 +10,11 @@ import {
 import { OrgMemberSummarySchema } from "./org.js";
 import { SchedulingErrorCategorySchema } from "./scheduling-errors.js";
 import {
+  SessionPurposeSchema,
+  WorkItemReviewPolicySchema,
+  WorkItemSessionStatsSchema,
+} from "./session-lineage.js";
+import {
   TaskReportDiffFilesResponseSchema,
   TaskReportTypeSchema,
 } from "./task-reports.js";
@@ -410,6 +415,14 @@ export function deriveTaskLifecycleStage(
     stage = "completed";
   } else if (
     input.lifecycleStage === "reviewing" ||
+    input.lifecycleStage === "executing" ||
+    input.lifecycleStage === "planning" ||
+    input.lifecycleStage === "backlog"
+  ) {
+    // Cut point C8: persisted non-terminal lifecycleStage is authoritative;
+    // child tickets/merge queues/reports NEVER implicitly promote executing/planning -> reviewing.
+    stage = input.lifecycleStage;
+  } else if (
     ticketStatuses.some((s) => REVIEW_TICKET_STATUSES.has(s)) ||
     standaloneTicketStatus === "ready_to_merge" ||
     standaloneTicketStatus === "merging" ||
@@ -426,7 +439,6 @@ export function deriveTaskLifecycleStage(
   ) {
     stage = "reviewing";
   } else if (
-    input.lifecycleStage === "executing" ||
     status === "in_progress" ||
     status === "waiting" ||
     hasFailedTicket ||
@@ -453,7 +465,6 @@ export function deriveTaskLifecycleStage(
   ) {
     stage = "executing";
   } else if (
-    input.lifecycleStage === "planning" ||
     explorePlans.some(
       (p) => p.status === "exploring" || p.status === "ready" || p.status === "saved",
     ) ||
@@ -483,6 +494,9 @@ export const WorkItemLinkedTicketSummarySchema = z.object({
   effectiveModelLabel: z.string().optional(),
   roleLabel: z.string().default(""),
   ownerMemberId: z.string().nullable().optional(),
+  initiatorMemberId: z.string().nullable().optional(),
+  initiator: OrgMemberSummarySchema.nullable().optional(),
+  sessionPurpose: SessionPurposeSchema.optional(),
   explorePlanId: z.string().nullable().optional(),
   branchName: z.string().nullable().optional(),
   mergeCommitSha: z.string().nullable().optional(),
@@ -562,6 +576,13 @@ export const WorkItemSchema = z.object({
   hasPlan: z.boolean().optional(),
   explorePlanIds: z.array(z.string()).optional(),
   openAnnotationCount: z.number().int().nonnegative().optional(),
+  originThreadId: z.string().nullable().optional(),
+  reviewPolicy: WorkItemReviewPolicySchema.optional(),
+  reviewSubmittedAt: z.number().int().nullable().optional(),
+  reviewSubmittedByMemberId: z.string().nullable().optional(),
+  reviewSubmittedBy: OrgMemberSummarySchema.nullable().optional(),
+  sessionStats: WorkItemSessionStatsSchema.optional(),
+  isPendingReview: z.boolean().optional(),
 });
 export type WorkItem = z.infer<typeof WorkItemSchema>;
 
@@ -621,6 +642,11 @@ export const WorkItemLinkedReportSummarySchema = z.object({
   mergeCommitSha: z.string().nullable().optional(),
   previewUrl: z.string().nullable().optional(),
   openAnnotationCount: z.number().int().nonnegative().optional(),
+  sourceSessionId: z.string().nullable().optional(),
+  initiatorMemberId: z.string().nullable().optional(),
+  initiator: OrgMemberSummarySchema.nullable().optional(),
+  workItemId: z.string().nullable().optional(),
+  sessionPurpose: SessionPurposeSchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
 });
@@ -681,6 +707,9 @@ export const CreateWorkItemInputSchema = z.object({
   parentItemId: z.string().trim().min(1).nullable().optional(),
   missionId: z.string().trim().min(1).nullable().optional(),
   milestoneId: z.string().trim().min(1).nullable().optional(),
+  originThreadId: z.string().trim().min(1).nullable().optional(),
+  originMessageId: z.string().trim().min(1).nullable().optional(),
+  reviewPolicy: WorkItemReviewPolicySchema.optional(),
   ownerMemberId: z.string().trim().min(1).optional(),
   assigneeMemberId: z.string().trim().min(1).nullable().optional(),
   requesterMemberId: z.string().trim().min(1).nullable().optional(),
@@ -717,6 +746,7 @@ export const UpdateWorkItemInputSchema = z.object({
   isMilestone: z.boolean().optional(),
   progressPct: z.number().int().min(0).max(100).optional(),
   progressMode: WorkItemProgressModeSchema.optional(),
+  reviewPolicy: WorkItemReviewPolicySchema.optional(),
 });
 export type UpdateWorkItemInput = z.infer<typeof UpdateWorkItemInputSchema>;
 
@@ -726,18 +756,43 @@ export const ClaimWorkItemInputSchema = z.object({
 });
 export type ClaimWorkItemInput = z.infer<typeof ClaimWorkItemInputSchema>;
 
-export const TransitionWorkItemInputSchema = z.object({
-  expectedVersion: z.number().int().positive(),
-  toStatus: WorkItemStatusSchema,
-  lifecycleStage: TaskLifecycleStageSchema.nullable().optional(),
-  waitingNote: z.string().trim().max(500).optional(),
-  waitingWakeRef: z.string().trim().max(200).optional(),
-  blockedReason: z.string().trim().max(500).optional(),
-  reason: z.string().trim().max(500).optional(),
-  force: z.boolean().optional(),
-  unclaim: z.boolean().optional(),
-});
-export type TransitionWorkItemInput = z.infer<typeof TransitionWorkItemInputSchema>;
+export const WorkItemTransitionTargetSchema = z.union([
+  WorkItemStatusSchema,
+  z.literal("in_review"),
+]);
+export type WorkItemTransitionTarget = z.infer<
+  typeof WorkItemTransitionTargetSchema
+>;
+
+export const TransitionWorkItemInputSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    toStatus: WorkItemTransitionTargetSchema,
+    lifecycleStage: TaskLifecycleStageSchema.nullable().optional(),
+    waitingNote: z.string().trim().max(500).optional(),
+    waitingWakeRef: z.string().trim().max(200).optional(),
+    blockedReason: z.string().trim().max(500).optional(),
+    reason: z.string().trim().max(500).optional(),
+    force: z.boolean().optional(),
+    unclaim: z.boolean().optional(),
+  })
+  .transform((data) => {
+    if (data.toStatus === "in_review") {
+      return {
+        ...data,
+        toStatus: "in_progress" as WorkItemStatus,
+        lifecycleStage: "reviewing" as TaskLifecycleStage,
+      };
+    }
+    return {
+      ...data,
+      toStatus: data.toStatus as WorkItemStatus,
+    };
+  });
+export type TransitionWorkItemInput = z.input<typeof TransitionWorkItemInputSchema>;
+export type NormalizedTransitionWorkItemInput = z.output<
+  typeof TransitionWorkItemInputSchema
+>;
 
 export const AskHumanWorkItemInputSchema = z.object({
   expectedVersion: z.number().int().positive(),
@@ -971,7 +1026,8 @@ export function rollupWorkItemProgress(input: {
     return 95;
   }
   const total = tickets.reduce((acc, t) => acc + ticketProgressPercent(t.status), 0);
-  return Math.min(99, Math.round(total / tickets.length));
+  const maxPct = input.lifecycleStage === "reviewing" ? 95 : 90;
+  return Math.min(maxPct, Math.round(total / tickets.length));
 }
 
 export function evaluateWorkItemHealth(

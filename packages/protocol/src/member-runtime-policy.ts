@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  SessionPurposeSchema,
+  WorkItemReviewPolicySchema,
+} from "./session-lineage.js";
+import {
   FileAccessModeSchema,
   FullCheckoutReasonCodeSchema,
   WorkspaceModeV2Schema,
@@ -12,8 +16,8 @@ import {
  * dynamic groups, resident session / mind checkpoint records, and unified
  * agent / group tool input schemas.
  *
- * Imports ONLY `zod` and pure leaf `./workspace-policy.js` to guarantee zero
- * circular dependencies across `@gamestudio/protocol`.
+ * Imports ONLY `zod` and pure leaf modules (`./session-lineage.js`, `./workspace-policy.js`)
+ * to guarantee zero circular dependencies across `@gamestudio/protocol`.
  */
 
 // ==================== Policy Mode Enums ====================
@@ -360,6 +364,7 @@ export const OrgAgentDispatchDecisionSchema = z.object({
   mandate: z.string().trim().min(1).max(16_000),
   roleLabel: z.string().trim().min(1).max(80).optional(),
   taskType: z.string().trim().min(1).max(64).optional(),
+  sessionPurpose: SessionPurposeSchema.optional(),
   providerId: z.string().trim().min(1).max(120).optional(),
   modelId: z.string().trim().min(1).max(200).optional(),
   modelEffort: z.string().trim().min(1).max(40).optional(),
@@ -457,3 +462,76 @@ export const MemberAgentSpawnInputSchema = OrgAgentDispatchDecisionSchema.extend
   workItemId: z.string().trim().min(1).nullable().optional(),
 });
 export type MemberAgentSpawnInput = z.infer<typeof MemberAgentSpawnInputSchema>;
+
+/** Status target accepted by bot work-item mutation tools (includes `in_review` alias). */
+export const OrgWorkItemStatusTargetSchema = z.enum([
+  "planned",
+  "in_progress",
+  "in_review",
+  "waiting",
+  "needs_you",
+  "blocked",
+  "done",
+  "canceled",
+]);
+export type OrgWorkItemStatusTarget = z.infer<
+  typeof OrgWorkItemStatusTargetSchema
+>;
+
+/** Authoritative lifecycle stage accepted by bot work-item mutation tools. */
+export const OrgWorkItemLifecycleStageSchema = z.enum([
+  "backlog",
+  "planning",
+  "executing",
+  "reviewing",
+  "completed",
+]);
+export type OrgWorkItemLifecycleStage = z.infer<
+  typeof OrgWorkItemLifecycleStageSchema
+>;
+
+/** Input schema for updating a work item from a bot turn (`org_update_work_item`). */
+export const OrgUpdateWorkItemInputSchema = z.object({
+  itemId: z.string().trim().min(1),
+  expectedVersion: z.number().int().positive(),
+  status: OrgWorkItemStatusTargetSchema.optional(),
+  lifecycleStage: OrgWorkItemLifecycleStageSchema.nullable().optional(),
+  reviewPolicy: WorkItemReviewPolicySchema.optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+  descriptionMd: z.string().max(16_000).optional(),
+  doneMeans: z.string().trim().max(1000).optional(),
+  progressPct: z.number().int().min(0).max(100).optional(),
+  waitingNote: z.string().trim().max(500).optional(),
+  blockedReason: z.string().trim().max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+export type OrgUpdateWorkItemInput = z.infer<
+  typeof OrgUpdateWorkItemInputSchema
+>;
+
+/** Input schema for submitting a work item for human owner review (`org_submit_work_item_for_review`). */
+export const OrgSubmitWorkItemForReviewInputSchema = z.object({
+  itemId: z.string().trim().min(1),
+  expectedVersion: z.number().int().positive(),
+  summary: z.string().trim().min(1).max(2000),
+  reportTaskId: z.string().trim().min(1).nullable().optional(),
+  notifyRequester: z.boolean().optional().default(true),
+});
+export type OrgSubmitWorkItemForReviewInput = z.input<
+  typeof OrgSubmitWorkItemForReviewInputSchema
+>;
+export type OrgSubmitWorkItemForReviewParsed = z.output<
+  typeof OrgSubmitWorkItemForReviewInputSchema
+>;
+
+/** Input schema for explicitly completing a work item (`org_complete_work_item`). */
+export const OrgCompleteWorkItemInputSchema = z.object({
+  itemId: z.string().trim().min(1),
+  expectedVersion: z.number().int().positive(),
+  summary: z.string().trim().max(2000).optional(),
+  reason: z.string().trim().max(500).optional(),
+  force: z.boolean().optional(),
+});
+export type OrgCompleteWorkItemInput = z.infer<
+  typeof OrgCompleteWorkItemInputSchema
+>;

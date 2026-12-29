@@ -163,15 +163,29 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     ).map((c) => c.name);
     expect(settingsCols).toContain("org_settings_json");
 
-    // Verify migration 047 additive lifecycle_stage column
+    // Verify migration 047 additive lifecycle_stage column & migration 056 lineage columns
     const workItemCols = (
       db.pragma("table_info(work_items)") as Array<{ name: string }>
     ).map((c) => c.name);
     expect(workItemCols).toContain("lifecycle_stage");
+    expect(workItemCols).toContain("origin_thread_id");
+    expect(workItemCols).toContain("review_policy");
+    expect(workItemCols).toContain("review_submitted_at");
+    expect(workItemCols).toContain("review_submitted_by_member_id");
+    expect(ticketCols).toContain("initiator_member_id");
+    expect(ticketCols).toContain("session_purpose");
+    expect(jobCols).toContain("initiator_member_id");
+    expect(jobCols).toContain("session_purpose");
+    const taskReportCols = (
+      db.pragma("table_info(task_reports)") as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(taskReportCols).toContain("source_session_id");
+    expect(taskReportCols).toContain("initiator_member_id");
+    expect(taskReportCols).toContain("work_item_id");
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBeGreaterThanOrEqual(55);
+    expect(migCount).toBeGreaterThanOrEqual(56);
 
     // Verify migration 052 global org scope mirror tables & CHECK constraint
     const globalTables = [

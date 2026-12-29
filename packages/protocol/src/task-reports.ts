@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SchedulingTaskType } from "./scheduling-routing.js";
+import { SessionPurposeSchema } from "./session-lineage.js";
 
 /** 结构化任务报告类型：按真实交付性质区分版式与维度 */
 export const TaskReportTypeSchema = z.enum([
@@ -521,9 +522,27 @@ export const TaskReportPayloadSchema = z.object({
 });
 export type TaskReportPayload = z.infer<typeof TaskReportPayloadSchema>;
 
+export const TaskReportRecordLineageFieldsSchema = z.object({
+  sourceSessionId: z.string().trim().min(1).nullable().optional(),
+  initiatorMemberId: z.string().trim().min(1).nullable().optional(),
+  initiatorDisplayName: z.string().trim().min(1).nullable().optional(),
+  workItemId: z.string().trim().min(1).nullable().optional(),
+  sessionPurpose: SessionPurposeSchema.nullable().optional(),
+  isPersonalSessionReport: z.boolean().optional(),
+});
+export type TaskReportRecordLineageFields = z.infer<
+  typeof TaskReportRecordLineageFieldsSchema
+>;
+
 /** PUT /api/projects/:projectId/task-reports/:taskId 请求体 */
 export const UpsertTaskReportSchema = TaskReportPayloadSchema.extend({
   title: z.string().trim().min(1).max(200).optional(),
+  sourceSessionId: z.string().trim().min(1).nullable().optional(),
+  initiatorMemberId: z.string().trim().min(1).nullable().optional(),
+  initiatorDisplayName: z.string().trim().min(1).nullable().optional(),
+  workItemId: z.string().trim().min(1).nullable().optional(),
+  sessionPurpose: SessionPurposeSchema.nullable().optional(),
+  isPersonalSessionReport: z.boolean().optional(),
 });
 export type UpsertTaskReportInput = z.infer<typeof UpsertTaskReportSchema>;
 
@@ -548,6 +567,9 @@ export const ListTaskReportsQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   workItemId: z.string().trim().min(1).optional(),
   unlinkedOnly: CoercedBooleanFlagSchema.optional(),
+  personalOnly: CoercedBooleanFlagSchema.optional(),
+  initiatorMemberId: z.string().trim().min(1).optional(),
+  sessionPurpose: z.union([SessionPurposeSchema, z.literal("all")]).optional(),
 });
 export type ListTaskReportsQuery = z.infer<typeof ListTaskReportsQuerySchema>;
 
