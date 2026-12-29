@@ -376,8 +376,12 @@ async function main() {
       const hasSwitchServerMenu = Boolean(popover?.querySelector('[data-testid="menu-switch-server-button"]'));
       const hasLogoutMenu = Boolean(popover?.querySelector('[data-testid="menu-logout-button"]'));
       if (popover) {
-        trigger?.click();
-        await new Promise((r) => setTimeout(r, 120));
+        document.querySelector('[data-testid="account-menu-trigger"]')?.click();
+        const closeDeadline = Date.now() + 1200;
+        while (Date.now() < closeDeadline) {
+          if (!document.querySelector('[data-testid="account-menu-popover"]')) break;
+          await new Promise((r) => setTimeout(r, 40));
+        }
       }
       const popoverClosed = !document.querySelector('[data-testid="account-menu-popover"]');
       const sawLoginView = Boolean(window.__gsVerifyLoginViewEverSeen || document.querySelector('[data-testid="login-view"]'));
@@ -543,23 +547,36 @@ async function main() {
     await waitPidExit(electronReplaceProc.pid, 4000);
     electronReplaceProc = null;
 
-    // 4. Unity native IOSurface real-window verification
+    // 4. Unity native IOSurface real-window verification (temporarily enable test exports, always restore release build)
     const unityOut = path.join(ARTIFACTS_DIR, "unity-verify.json");
     const unityShot = path.join(ARTIFACTS_DIR, "03-electron-unity-iosurface.png");
-    const unityRes = spawnSync(
-      electronBin,
-      [
-        path.join(APP_DIR, "scripts", "verify-unity-harness.mjs"),
-        `--user-data=${path.join(scratchRoot, "unity-ud")}`,
-        `--out=${unityOut}`,
-        `--shot=${unityShot}`,
-      ],
-      { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: TEMP_BASE }, encoding: "utf8", timeout: 25000 },
+    execFileSync(
+      process.execPath,
+      [path.join(APP_DIR, "native", "build-addon.mjs"), "--enable-test-exports"],
+      { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: TEMP_BASE }, stdio: "inherit" },
     );
-    if (unityRes.status !== 0) {
-      throw new Error(`Unity harness failed (status=${unityRes.status}): ${unityRes.stderr || unityRes.stdout}`);
+    try {
+      const unityRes = spawnSync(
+        electronBin,
+        [
+          path.join(APP_DIR, "scripts", "verify-unity-harness.mjs"),
+          `--user-data=${path.join(scratchRoot, "unity-ud")}`,
+          `--out=${unityOut}`,
+          `--shot=${unityShot}`,
+        ],
+        { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: TEMP_BASE }, encoding: "utf8", timeout: 25000 },
+      );
+      if (unityRes.status !== 0) {
+        throw new Error(`Unity harness failed (status=${unityRes.status}): ${unityRes.stderr || unityRes.stdout}`);
+      }
+      summary.checks.unitySurface = JSON.parse(fs.readFileSync(unityOut, "utf8"));
+    } finally {
+      execFileSync(
+        process.execPath,
+        [path.join(APP_DIR, "native", "build-addon.mjs")],
+        { cwd: REPO_ROOT, env: { ...process.env, TMPDIR: TEMP_BASE }, stdio: "inherit" },
+      );
     }
-    summary.checks.unitySurface = JSON.parse(fs.readFileSync(unityOut, "utf8"));
 
     // 5. Local macOS .app packaging verification (artifacts/ only, never /Applications)
     const pkgOutDir = path.join(ARTIFACTS_DIR, "pkg");
@@ -573,6 +590,7 @@ async function main() {
       jsonStartIdx >= 0 ? pkgStdout.slice(jsonStartIdx + 1) : pkgStdout.slice(pkgStdout.indexOf("{")),
     );
     const appPath = pkgJson.appPath;
+    const tarballPath = pkgJson.tarball?.path ?? pkgJson.tarballPath ?? null;
     const bundleChecks = {
       hasBinary: fs.existsSync(path.join(appPath, "Contents", "MacOS", "GameStudio")),
       hasInfoPlist: fs.existsSync(path.join(appPath, "Contents", "Info.plist")),
@@ -581,8 +599,8 @@ async function main() {
       hasServerRuntime: fs.existsSync(
         path.join(appPath, "Contents", "Resources", "server-runtime", "apps", "server", "dist", "index.js"),
       ),
-      hasTarball: pkgJson.tarballPath ? fs.existsSync(pkgJson.tarballPath) : false,
-      tarballSizeBytes: pkgJson.tarballPath ? fs.statSync(pkgJson.tarballPath).size : 0,
+      hasTarball: tarballPath ? fs.existsSync(tarballPath) : false,
+      tarballSizeBytes: tarballPath ? fs.statSync(tarballPath).size : 0,
     };
     summary.checks.packaging = { ...pkgJson, bundleChecks };
 
