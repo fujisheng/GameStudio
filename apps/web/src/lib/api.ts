@@ -4,6 +4,8 @@ import type {
   Artifact,
   BlindReviewResult,
   Blocker,
+  InboxItemReadStateValue,
+  InboxReadState,
   BoardWorkerJobStatus,
   ActivityRoutingConfig,
   CapabilityPoolsConfig,
@@ -3002,6 +3004,40 @@ export const api = {
     });
   },
 
+  getInboxReadState() {
+    return requestJson<{ readState: InboxReadState }>("/api/inbox/read-state");
+  },
+
+  markAllInboxRead(input: { projectId?: string; upToTs?: number } = {}) {
+    return requestJson<{
+      ok: true;
+      updatedDeliveriesCount: number;
+      scopeKey: string;
+      readAllBeforeTs: number;
+      clearedUnreadOverrides: number;
+      readState: InboxReadState;
+    }>("/api/inbox/mark-all-read", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  setInboxItemReadState(
+    itemKey: string,
+    input: { state: InboxItemReadStateValue; projectId?: string | null },
+  ) {
+    return requestJson<{
+      ok: true;
+      itemKey: string;
+      state: InboxItemReadStateValue;
+      updatedAt: number;
+      readState: InboxReadState;
+    }>(`/api/inbox/items/${encodeURIComponent(itemKey)}/read-state`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
   getArtifactMeta(artifactId: string) {
     return requestJson<{ artifact: ArtifactRecord }>(
       `/api/artifacts/${encodeURIComponent(artifactId)}`,
@@ -5394,6 +5430,7 @@ export const api = {
       pendingMemberProposals?: OrgMemberProposal[];
       unreadMentions?: number;
       unreadMessages?: number;
+      readState?: InboxReadState;
     }>(`/api/org/inbox${includeRead ? "?includeRead=true" : ""}`);
   },
 

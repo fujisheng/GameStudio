@@ -8,6 +8,7 @@ import {
   countTurnBasedInbox,
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
+  isInboxItemMarkAllReadable,
   NEEDS_YOU_SOURCE_LABELS,
   normalizeWorkItemTitlePrefix,
   useInboxReadIds,
@@ -18,6 +19,7 @@ import {
   type TurnBasedInboxItem,
 } from "../../../../lib/v3/inbox-sections";
 import {
+  fetchInboxRemoteData,
   registerInboxCol2Mount,
   restoreReadInboxItem,
   restoreSnoozedInboxItem,
@@ -167,34 +169,7 @@ export function InboxCol2Panel({
   const loadRemoteData = useCallback(async () => {
     if (!studio || !mountedRef.current) return;
     try {
-      const [orgRes, boardRes] = await Promise.all([
-        typeof api.getPersonalOrgInbox === "function"
-          ? api.getPersonalOrgInbox(false).catch(() => null)
-          : Promise.resolve(null),
-        typeof api.getGlobalDispatchBoard === "function"
-          ? api.getGlobalDispatchBoard({ limit: 30 }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (!mountedRef.current) return;
-      const patch: Parameters<typeof syncInboxRemoteData>[0] = {};
-      if (orgRes && typeof orgRes === "object") {
-        patch.personalInbox = {
-          needsYouItems: Array.isArray(orgRes.needsYouItems) ? orgRes.needsYouItems : [],
-          assignedToMeItems: Array.isArray(orgRes.assignedToMeItems) ? orgRes.assignedToMeItems : [],
-          deliveries: Array.isArray(orgRes.deliveries) ? orgRes.deliveries : [],
-          directorDigests: Array.isArray(orgRes.directorDigests) ? orgRes.directorDigests : [],
-          pendingMemberProposals: Array.isArray(orgRes.pendingMemberProposals)
-            ? orgRes.pendingMemberProposals
-            : [],
-        };
-      }
-      if (boardRes && typeof boardRes === "object") {
-        patch.runningJobs = Array.isArray(boardRes.tasks) ? boardRes.tasks : [];
-        patch.recentReports = Array.isArray(boardRes.recentReports) ? boardRes.recentReports : [];
-      }
-      if (Object.keys(patch).length > 0) {
-        syncInboxRemoteData(patch);
-      }
+      await fetchInboxRemoteData({ force: true });
     } catch {
       // Keep cached data on transient network errors
     }
@@ -250,6 +225,7 @@ export function InboxCol2Panel({
         snoozedIds,
         hiddenPendingIds,
         readIds,
+        readState: inboxStore.readState,
         sortMode: inboxStore.sortMode,
       }),
     [
@@ -257,6 +233,7 @@ export function InboxCol2Panel({
       hiddenPendingIds,
       inboxStore.personalInbox.assignedToMeItems,
       inboxStore.personalInbox.directorDigests,
+      inboxStore.readState,
       inboxStore.recentReports,
       inboxStore.runningJobs,
       inboxStore.sortMode,
@@ -299,6 +276,9 @@ export function InboxCol2Panel({
       localRecords: readRecords,
       serverReadDeliveries: inboxStore.readHistoryOrgDeliveries,
       serverReadDigests: inboxStore.readHistoryOrgDigests,
+      serverReadReports: inboxStore.recentReports,
+      serverReadBoardTasks: inboxStore.runningJobs,
+      readState: inboxStore.readState,
       projectNameById,
     });
     const scoped =
@@ -312,6 +292,9 @@ export function InboxCol2Panel({
     effectiveScope,
     inboxStore.readHistoryOrgDeliveries,
     inboxStore.readHistoryOrgDigests,
+    inboxStore.readState,
+    inboxStore.recentReports,
+    inboxStore.runningJobs,
     inboxStore.sourceFilter,
     projectId,
     projectNameById,
@@ -349,23 +332,43 @@ export function InboxCol2Panel({
     [scopedSections.alerts, scopedSections.needs_me, scopedSections.updates],
   );
 
+  const markAllReadableItems = useMemo(
+    () => allScopedActiveItems.filter(isInboxItemMarkAllReadable),
+    [allScopedActiveItems],
+  );
+  const actionableRemainingCount =
+    allScopedActiveItems.length - markAllReadableItems.length;
+  const onlyActionableRemaining =
+    markAllReadableItems.length === 0 && allScopedActiveItems.length > 0;
+  const markAllReadDisabled = markAllReadableItems.length === 0;
+  const markAllReadTooltip = onlyActionableRemaining
+    ? "待拍板项需确认处理"
+    : "全部标为已读";
+
   const handleMarkAllRead = () => {
-    if (allScopedActiveItems.length === 0) return;
+    if (markAllReadableItems.length === 0) return;
     const previousSelectedId = inboxStore.selectedItemId;
-    setSelectedInboxItemId(null);
+    const readableIdSet = new Set(markAllReadableItems.map((entry) => entry.id));
+    if (previousSelectedId && readableIdSet.has(previousSelectedId)) {
+      setSelectedInboxItemId(null);
+    }
+    const toastLabel =
+      actionableRemainingCount > 0
+        ? `已将 ${markAllReadableItems.length} 项标为已读（保留 ${actionableRemainingCount} 项待拍板）`
+        : `已将 ${markAllReadableItems.length} 项标为已读`;
     scheduleInboxUndoAction(
       {
         id: `mark-all-${Date.now()}`,
-        item: allScopedActiveItems[0]!,
-        items: allScopedActiveItems,
+        item: markAllReadableItems[0]!,
+        items: markAllReadableItems,
         kind: "mark_all_read",
-        label: `已将 ${allScopedActiveItems.length} 项标为已读`,
+        label: toastLabel,
         projectIdScope: effectiveScope === "current_project" ? (projectId ?? null) : null,
+        upToTs: Date.now(),
         previousSelectedId,
         onCommitted: async () => {
           await Promise.allSettled([
-            loadRemoteData(),
-            v3?.refreshOrgInbox?.(),
+            fetchInboxRemoteData({ force: true }),
             v3?.refreshOverview?.(),
           ]);
         },
@@ -597,7 +600,7 @@ export function InboxCol2Panel({
           </div>
         ) : null}
 
-        {isAlertUnread ? (
+        {isAlertUnread && isInboxItemMarkAllReadable(item) ? (
           <div
             data-active={isActive ? "true" : "false"}
             className="gs-col2-inbox-actions"
@@ -648,7 +651,7 @@ export function InboxCol2Panel({
               testId={`col2-inbox-quick-unread-${item.id}`}
               onClick={(ev) => {
                 ev.stopPropagation();
-                restoreReadInboxItem(item.id);
+                restoreReadInboxItem(item.id, item.projectId);
               }}
             />
           </div>
@@ -662,7 +665,7 @@ export function InboxCol2Panel({
     if (!pending) return "";
     if (pending.kind === "snooze") return `已暂缓「${pending.item.title}」`;
     if (pending.kind === "mark_all_read") {
-      return `已将 ${pending.items?.length ?? 0} 项标为已读`;
+      return pending.label || `已将 ${pending.items?.length ?? 0} 项标为已读`;
     }
     if (pending.kind === "mark_read") {
       return `已${pending.label || "标为已读"} · ${pending.item.title}`;
@@ -680,18 +683,20 @@ export function InboxCol2Panel({
         searchPlaceholder="搜索待拍板、交付、异常…"
         searchValue={inboxStore.searchQuery}
         onSearchChange={setInboxSearchQuery}
-        headerActions={[
-          {
-            id: "mark-all-read",
-            icon: "check-check",
-            label: "全部标为已读",
-            disabled: allScopedActiveItems.length === 0,
-            testId: "col2-inbox-mark-all-read",
-            onClick: handleMarkAllRead,
-          },
-        ]}
+        headerActions={[]}
         headerActionsExtra={
           <>
+            <IconActionButton
+              icon="check-check"
+              size="md"
+              label={markAllReadTooltip}
+              tooltip={markAllReadTooltip}
+              title={markAllReadTooltip}
+              disabled={markAllReadDisabled}
+              testId="col2-inbox-mark-all-read"
+              tooltipPlacement="bottom"
+              onClick={handleMarkAllRead}
+            />
             <IconActionButton
               ref={filterBtnRef}
               icon="list-filter"

@@ -133,8 +133,15 @@ describe("QuickTriageView @/inbox", () => {
       delivery: { ...MENTION_ITEM.delivery, status: "acted", version: 2 },
     });
     const markAllSpy = vi
-      .spyOn(api, "markAllOrgDeliveriesRead")
-      .mockResolvedValue({ ok: true, updatedCount: 2 });
+      .spyOn(api, "markAllInboxRead")
+      .mockResolvedValue({
+        ok: true,
+        updatedDeliveriesCount: 2,
+        scopeKey: "*",
+        readAllBeforeTs: Date.now(),
+        clearedUnreadOverrides: 0,
+        readState: { watermarkByScope: {}, itemOverrides: {} },
+      });
 
     render(<QuickTriageView />);
 

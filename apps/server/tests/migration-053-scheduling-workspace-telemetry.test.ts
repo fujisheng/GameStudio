@@ -43,7 +43,7 @@ describe("Migration 053: scheduling error taxonomy, telemetry, workspace leases,
         cnt: number;
       }
     ).cnt;
-    expect(migCount).toBe(53);
+    expect(migCount).toBeGreaterThanOrEqual(54);
 
     // Tables exist
     for (const tbl of ["workspace_leases", "workspace_upgrade_events"]) {
@@ -164,7 +164,7 @@ describe("Migration 053: scheduling error taxonomy, telemetry, workspace leases,
       .readdirSync(MIGRATIONS_DIR)
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    const preFiles = allSqlFiles.filter((f) => !f.startsWith("053_"));
+    const preFiles = allSqlFiles.filter((f) => Number(f.slice(0, 3)) < 53);
     expect(preFiles).toHaveLength(52);
     for (const file of preFiles) {
       fs.copyFileSync(

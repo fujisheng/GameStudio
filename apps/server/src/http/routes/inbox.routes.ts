@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import {
+  MarkAllInboxReadInputSchema,
+  SetInboxItemReadStateInputSchema,
+} from "@gamestudio/protocol";
 import { TERMINAL_RUN_STATUSES } from "../../services/task-service.js";
 import {
   assertUserPermission,
@@ -56,6 +60,93 @@ export async function registerInboxRoutes(
       ),
     };
   });
+
+  app.get("/api/inbox/read-state", { preHandler: userGuard }, async (req) => {
+    const user = req.authUser!;
+    return {
+      readState: ctx.inboxReadStateService?.getReadState(user.id) ?? {
+        watermarkByScope: {},
+        itemOverrides: {},
+      },
+    };
+  });
+
+  app.post("/api/inbox/mark-all-read", { preHandler: userGuard }, async (req) => {
+    const body = validateInput(
+      MarkAllInboxReadInputSchema,
+      req.body ?? {},
+      "INVALID_MARK_ALL_INBOX_READ_INPUT",
+    );
+    const user = req.authUser!;
+    if (body.projectId) {
+      assertUserPermission(ctx, user, "view", body.projectId);
+    }
+    const memberId =
+      ctx.memberIdentityService.resolveMemberIdForUser(
+        user,
+        ctx.producerMemberId,
+      ) ?? "";
+
+    const watermarkResult = ctx.inboxReadStateService?.markAllRead(
+      user.id,
+      body.projectId,
+      body.upToTs,
+    );
+    const updatedDeliveriesCount = ctx.orgMessageBus.markAllDeliveriesRead(
+      memberId,
+      user.id,
+      body.projectId,
+    );
+    if (updatedDeliveriesCount === 0) {
+      ctx.emitInboxUpdatedForUser?.(user.id);
+    }
+
+    return {
+      ok: true,
+      updatedDeliveriesCount,
+      scopeKey: watermarkResult?.scopeKey ?? body.projectId ?? "*",
+      readAllBeforeTs: watermarkResult?.readAllBeforeTs ?? body.upToTs ?? Date.now(),
+      clearedUnreadOverrides: watermarkResult?.clearedUnreadOverrides ?? 0,
+      readState: watermarkResult?.readState ?? {
+        watermarkByScope: {},
+        itemOverrides: {},
+      },
+    };
+  });
+
+  app.post(
+    "/api/inbox/items/:itemKey/read-state",
+    { preHandler: userGuard },
+    async (req) => {
+      const { itemKey } = req.params as { itemKey: string };
+      const body = validateInput(
+        SetInboxItemReadStateInputSchema,
+        req.body ?? {},
+        "INVALID_INBOX_ITEM_READ_STATE_INPUT",
+      );
+      const user = req.authUser!;
+      if (body.projectId) {
+        assertUserPermission(ctx, user, "view", body.projectId);
+      }
+      const result = ctx.inboxReadStateService?.setItemReadState(
+        user.id,
+        itemKey,
+        body.state,
+        body.projectId ?? null,
+      );
+      ctx.emitInboxUpdatedForUser?.(user.id);
+      return {
+        ok: true,
+        itemKey: result?.itemKey ?? itemKey,
+        state: result?.state ?? body.state,
+        updatedAt: result?.updatedAt ?? Date.now(),
+        readState: result?.readState ?? {
+          watermarkByScope: {},
+          itemOverrides: {},
+        },
+      };
+    },
+  );
 
   app.get("/api/blockers", { preHandler: userGuard }, async (req) => {
     const projectId = extractProjectId(req.query);

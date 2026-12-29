@@ -1,8 +1,11 @@
 import { useSyncExternalStore } from "react";
-import type {
-  DirectorDailyDigest,
-  OrgInboxMessageItem,
-  WorkItem,
+import {
+  INBOX_GLOBAL_SCOPE_KEY,
+  normalizeInboxReadItemKey,
+  type DirectorDailyDigest,
+  type InboxReadState,
+  type OrgInboxMessageItem,
+  type WorkItem,
 } from "@gamestudio/protocol";
 import {
   stripRepeatedIdPrefix,
@@ -11,6 +14,8 @@ import {
   type NeedsYouProposalMeta,
   type NeedsYouSource,
 } from "./needs-you";
+
+export { normalizeInboxReadItemKey };
 
 export const INBOX_UNDO_WINDOW_MS = 2500;
 export const INBOX_SNOOZE_STORAGE_KEY = "gamestudio_v2_inbox_snoozed_v1";
@@ -180,7 +185,61 @@ export interface BuildTurnBasedInboxInput {
   snoozedIds?: ReadonlyArray<string> | ReadonlySet<string>;
   hiddenPendingIds?: ReadonlyArray<string> | ReadonlySet<string>;
   readIds?: ReadonlyArray<string> | ReadonlySet<string>;
+  readState?: InboxReadState | null;
   sortMode?: InboxSortMode;
+}
+
+/**
+ * Actionable decision/blocker items that require explicit human action.
+ * Per Owner decision (Option A), "Mark all read" never hides or marks these read.
+ */
+export const ACTIONABLE_INBOX_SOURCE_KINDS: ReadonlySet<InboxSourceKind> = new Set([
+  "dispatch_decision",
+  "work_item",
+  "gate",
+  "org_proposal",
+  "evolution",
+  "blocker",
+]);
+
+export function isInboxItemMarkAllReadable(
+  item: Pick<TurnBasedInboxItem, "sourceKind">,
+): boolean {
+  return !ACTIONABLE_INBOX_SOURCE_KINDS.has(item.sourceKind);
+}
+
+/**
+ * Evaluates server-persisted read watermark + per-item read/unread overrides
+ * for non-actionable inbox items. Returns `"read"`, `"unread"`, or `null`.
+ */
+export function resolveServerItemReadState(
+  item: { id: string; projectId?: string | null; timestamp?: number },
+  readState?: InboxReadState | null,
+): "read" | "unread" | null {
+  if (!readState) return null;
+  const canonicalKey = normalizeInboxReadItemKey(item.id);
+  const override =
+    readState.itemOverrides[canonicalKey] ?? readState.itemOverrides[item.id];
+  const globalWm = readState.watermarkByScope[INBOX_GLOBAL_SCOPE_KEY] ?? 0;
+  const projectWm =
+    item.projectId && item.projectId.trim().length > 0
+      ? (readState.watermarkByScope[item.projectId] ?? 0)
+      : 0;
+  const effectiveWm = Math.max(globalWm, projectWm);
+
+  if (override) {
+    if (override.state === "read") return "read";
+    if (effectiveWm === 0 || override.updatedAt > effectiveWm) {
+      return "unread";
+    }
+    return "read";
+  }
+
+  const ts = item.timestamp ?? 0;
+  if (effectiveWm > 0 && ts <= effectiveWm) {
+    return "read";
+  }
+  return null;
 }
 
 export const NEEDS_YOU_SOURCE_LABELS: Record<NeedsYouSource, string> = {
@@ -199,6 +258,11 @@ const ACTIVE_RUNNING_STATUS_SET = new Set([
   "running",
   "in_progress",
   "planning",
+]);
+const EXCLUDED_REPORT_STATUS_SET = new Set([
+  ...ACTIVE_RUNNING_STATUS_SET,
+  "stopped",
+  "canceled",
 ]);
 const FAILED_STATUS_SET = new Set(["failed", "error"]);
 const WAITING_WORK_ITEM_STATUS_SET = new Set(["waiting", "blocked"]);
@@ -506,8 +570,12 @@ export function unmarkInboxItemRead(id: string): void {
   ensureReadInitialized();
   const normalized = id.trim();
   if (!normalized) return;
-  if (!readRecordsState.some((r) => r.id === normalized)) return;
-  emitReadRecords(readRecordsState.filter((r) => r.id !== normalized));
+  const canonical = normalizeInboxReadItemKey(normalized);
+  const next = readRecordsState.filter(
+    (r) => r.id !== normalized && normalizeInboxReadItemKey(r.id) !== canonical,
+  );
+  if (next.length === readRecordsState.length) return;
+  emitReadRecords(next);
 }
 
 export function unmarkInboxItemsRead(ids: ReadonlyArray<string>): void {
@@ -515,7 +583,14 @@ export function unmarkInboxItemsRead(ids: ReadonlyArray<string>): void {
   if (ids.length === 0) return;
   const removeSet = new Set(ids.map((id) => id.trim()).filter(Boolean));
   if (removeSet.size === 0) return;
-  const next = readRecordsState.filter((r) => !removeSet.has(r.id));
+  const canonicalRemoveSet = new Set(
+    Array.from(removeSet, (id) => normalizeInboxReadItemKey(id)),
+  );
+  const next = readRecordsState.filter(
+    (r) =>
+      !removeSet.has(r.id) &&
+      !canonicalRemoveSet.has(normalizeInboxReadItemKey(r.id)),
+  );
   if (next.length === readRecordsState.length) return;
   emitReadRecords(next);
 }
@@ -708,12 +783,39 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
   const snoozedSet = toIdSet(input.snoozedIds);
   const hiddenSet = toIdSet(input.hiddenPendingIds);
   const readSet = toIdSet(input.readIds);
+  const readCanonicalSet = new Set<string>();
+  for (const rid of readSet) {
+    readCanonicalSet.add(rid);
+    readCanonicalSet.add(normalizeInboxReadItemKey(rid));
+  }
   const projectLookup = input.projectNameById;
 
-  const isSuppressed = (id: string, altId?: string) =>
-    hiddenSet.has(id) ||
-    readSet.has(id) ||
-    (altId ? hiddenSet.has(altId) || readSet.has(altId) : false);
+  const isActionableHidden = (id: string, altId?: string) =>
+    hiddenSet.has(id) || (altId ? hiddenSet.has(altId) : false);
+
+  const isReadableItemSuppressed = (
+    id: string,
+    projectId: string | null | undefined,
+    timestamp: number,
+    altId?: string,
+  ) => {
+    if (isActionableHidden(id, altId)) return true;
+    const canonical = normalizeInboxReadItemKey(id);
+    const canonicalAlt = altId ? normalizeInboxReadItemKey(altId) : null;
+    if (
+      readCanonicalSet.has(id) ||
+      readCanonicalSet.has(canonical) ||
+      (altId ? readCanonicalSet.has(altId) : false) ||
+      (canonicalAlt ? readCanonicalSet.has(canonicalAlt) : false)
+    ) {
+      return true;
+    }
+    const serverState = resolveServerItemReadState(
+      { id, projectId, timestamp },
+      input.readState,
+    );
+    return serverState === "read";
+  };
 
   const needsMe: TurnBasedInboxItem[] = [];
   const updates: TurnBasedInboxItem[] = [];
@@ -737,7 +839,10 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
     if (item.source === "work_item") {
       seenWorkItemIds.add(rawEntityId);
     }
-    if (isSuppressed(id, item.id)) {
+    const suppressed = ACTIONABLE_INBOX_SOURCE_KINDS.has(item.source)
+      ? isActionableHidden(id, item.id)
+      : isReadableItemSuppressed(id, item.projectId, item.createdAt ?? 0, item.id);
+    if (suppressed) {
       continue;
     }
 
@@ -791,7 +896,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
   for (const report of input.recentReports ?? []) {
     const rawTaskId = stripRepeatedIdPrefix("report", report.taskId);
     const normalizedStatus = (report.status ?? "done").trim().toLowerCase();
-    if (ACTIVE_RUNNING_STATUS_SET.has(normalizedStatus)) {
+    if (EXCLUDED_REPORT_STATUS_SET.has(normalizedStatus)) {
       continue;
     }
 
@@ -804,9 +909,16 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
       seenReportTitleKeys.add(reportTitleKey);
     }
 
+    const reportTs = report.finishedAt ?? report.updatedAt ?? 0;
+
     if (FAILED_STATUS_SET.has(normalizedStatus)) {
       const alertId = `failed_task:${rawTaskId}`;
-      if (seenAlertIds.has(alertId) || isSuppressed(alertId, `report:${rawTaskId}`)) continue;
+      if (
+        seenAlertIds.has(alertId) ||
+        isReadableItemSuppressed(alertId, report.projectId, reportTs, `report:${rawTaskId}`)
+      ) {
+        continue;
+      }
       seenAlertIds.add(alertId);
       alerts.push({
         id: alertId,
@@ -819,7 +931,7 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
         itemKey: report.roleLabel?.trim() || "异常",
         title: normalizeWorkItemTitlePrefix(report.title),
         summary: report.executiveSummary?.trim() || "任务执行失败，请查看异常详情。",
-        timestamp: report.finishedAt ?? report.updatedAt ?? 0,
+        timestamp: reportTs,
         taskId: rawTaskId,
         workItemId: report.workItemId ?? null,
         contextTarget: {
@@ -833,7 +945,12 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
     }
 
     const id = `report:${rawTaskId}`;
-    if (seenUpdateIds.has(id) || isSuppressed(id)) continue;
+    if (
+      seenUpdateIds.has(id) ||
+      isReadableItemSuppressed(id, report.projectId, reportTs, `task_done:${rawTaskId}`)
+    ) {
+      continue;
+    }
     seenUpdateIds.add(id);
 
     const firstChangedFile = report.changedFiles?.find((f) => typeof f === "string" && f.trim());
@@ -910,7 +1027,13 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
       if (seenWorkItemIds.has(rawWiId)) continue;
       if (normalizedStatus === "needs_input" && job.blockedReason?.trim()) {
         const alertId = `waiting_wi:${rawWiId}`;
-        if (seenAlertIds.has(alertId) || isSuppressed(alertId)) continue;
+        const jobTs = job.updatedAt ?? job.createdAt ?? 0;
+        if (
+          seenAlertIds.has(alertId) ||
+          isReadableItemSuppressed(alertId, job.projectId, jobTs)
+        ) {
+          continue;
+        }
         seenWorkItemIds.add(rawWiId);
         seenAlertIds.add(alertId);
         alerts.push({
@@ -946,7 +1069,13 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
 
     if (FAILED_STATUS_SET.has(normalizedStatus)) {
       const alertId = `failed_task:${rawJobId}`;
-      if (seenAlertIds.has(alertId) || isSuppressed(alertId)) continue;
+      const jobTs = job.finishedAt ?? job.updatedAt ?? job.createdAt ?? 0;
+      if (
+        seenAlertIds.has(alertId) ||
+        isReadableItemSuppressed(alertId, job.projectId, jobTs)
+      ) {
+        continue;
+      }
       seenAlertIds.add(alertId);
       const errText =
         job.lastError?.trim() ||
@@ -999,7 +1128,13 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
       if (rawWiId && seenDoneWorkItemIds.has(rawWiId)) continue;
       if (doneTitleKey && seenDoneTitleKeys.has(doneTitleKey)) continue;
       const doneId = `task_done:${rawJobId}`;
-      if (seenUpdateIds.has(doneId) || isSuppressed(doneId)) continue;
+      const doneTs = job.finishedAt ?? job.updatedAt ?? job.createdAt ?? 0;
+      if (
+        seenUpdateIds.has(doneId) ||
+        isReadableItemSuppressed(doneId, job.projectId, doneTs, `report:${rawJobId}`)
+      ) {
+        continue;
+      }
       seenUpdateIds.add(doneId);
       if (rawWiId) seenDoneWorkItemIds.add(rawWiId);
       if (doneTitleKey) seenDoneTitleKeys.add(doneTitleKey);
@@ -1061,7 +1196,13 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
     // Strictly skip in_progress work items
     if (WAITING_WORK_ITEM_STATUS_SET.has(wi.status)) {
       const alertId = `waiting_wi:${rawId}`;
-      if (seenAlertIds.has(alertId) || isSuppressed(alertId)) continue;
+      const wiTs = wi.updatedAt ?? wi.createdAt ?? 0;
+      if (
+        seenAlertIds.has(alertId) ||
+        isReadableItemSuppressed(alertId, wi.projectId, wiTs)
+      ) {
+        continue;
+      }
       seenWorkItemIds.add(rawId);
       seenAlertIds.add(alertId);
       alerts.push({
@@ -1104,7 +1245,13 @@ export function buildTurnBasedInbox(input: BuildTurnBasedInboxInput = {}): TurnB
       digest.delivery.messageId || digest.message.id || digest.delivery.id,
     );
     const id = `digest:${msgId}`;
-    if (seenUpdateIds.has(id) || isSuppressed(id)) continue;
+    const digTs = digest.message.createdAt ?? 0;
+    if (
+      seenUpdateIds.has(id) ||
+      isReadableItemSuppressed(id, digest.delivery.projectId, digTs)
+    ) {
+      continue;
+    }
     seenUpdateIds.add(id);
 
     updates.push({
@@ -1156,12 +1303,23 @@ export function buildReadHistoryItems(input: {
   localRecords?: ReadonlyArray<InboxReadRecord>;
   serverReadDeliveries?: ReadonlyArray<OrgInboxMessageItem>;
   serverReadDigests?: ReadonlyArray<OrgInboxMessageItem>;
+  serverReadReports?: ReadonlyArray<InboxRecentReportLike>;
+  serverReadBoardTasks?: ReadonlyArray<InboxBoardTaskLike>;
+  readState?: InboxReadState | null;
   projectNameById?: ReadonlyMap<string, string> | Record<string, string>;
 }): TurnBasedInboxItem[] {
   const byId = new Map<string, TurnBasedInboxItem>();
+  const seenCanonicalKeys = new Set<string>();
+
+  const registerItem = (item: TurnBasedInboxItem) => {
+    const canonical = normalizeInboxReadItemKey(item.id);
+    if (byId.has(item.id) || seenCanonicalKeys.has(canonical)) return;
+    seenCanonicalKeys.add(canonical);
+    byId.set(item.id, item);
+  };
 
   for (const rec of input.localRecords ?? []) {
-    byId.set(rec.id, {
+    registerItem({
       id: rec.id,
       section: rec.section,
       rawEntityId: rec.rawEntityId,
@@ -1202,9 +1360,8 @@ export function buildReadHistoryItems(input: {
       item.delivery.messageId || item.message.id || item.delivery.id,
     );
     const id = `${prefix}:${rawMsgId}`;
-    if (byId.has(id)) return;
     const readAt = item.delivery.readAt ?? item.delivery.actedAt ?? item.delivery.updatedAt ?? item.message.createdAt ?? 0;
-    byId.set(id, {
+    registerItem({
       id,
       section: kind === "director_digest" ? "updates" : "needs_me",
       rawEntityId: rawMsgId,
@@ -1249,6 +1406,95 @@ export function buildReadHistoryItems(input: {
   }
   for (const dig of input.serverReadDigests ?? []) {
     mergeServerOrgItem(dig, "director_digest");
+  }
+
+  if (input.readState) {
+    for (const report of input.serverReadReports ?? []) {
+      const normalizedStatus = (report.status ?? "done").trim().toLowerCase();
+      if (EXCLUDED_REPORT_STATUS_SET.has(normalizedStatus)) continue;
+      const rawTaskId = stripRepeatedIdPrefix("report", report.taskId);
+      const isFailed = FAILED_STATUS_SET.has(normalizedStatus);
+      const id = isFailed ? `failed_task:${rawTaskId}` : `report:${rawTaskId}`;
+      const ts = report.finishedAt ?? report.updatedAt ?? 0;
+      if (resolveServerItemReadState({ id, projectId: report.projectId, timestamp: ts }, input.readState) !== "read") {
+        continue;
+      }
+      registerItem({
+        id,
+        section: isFailed ? "alerts" : "updates",
+        rawEntityId: rawTaskId,
+        sourceKind: isFailed ? "failed_task" : "recent_report",
+        sourceLabel: isFailed ? "执行失败" : "交付报告",
+        projectId: report.projectId,
+        projectName: resolveProjectName(report.projectId, report.projectName, input.projectNameById),
+        itemKey:
+          typeof report.workItemNumber === "number"
+            ? `WI-${report.workItemNumber}`
+            : report.roleLabel?.trim() || (isFailed ? "异常" : "报告"),
+        title: normalizeWorkItemTitlePrefix(report.title),
+        summary: report.executiveSummary?.trim() || (isFailed ? "任务执行失败。" : "交付报告已生成。"),
+        timestamp: ts,
+        isRead: true,
+        readAt: ts,
+        readActionLabel: "已读",
+        taskId: rawTaskId,
+        workItemId: report.workItemId ?? null,
+        authorName: report.roleLabel?.trim() || null,
+        contextTarget: {
+          kind: "task_report",
+          projectId: report.projectId,
+          taskId: rawTaskId,
+          title: report.title,
+        },
+      });
+    }
+
+    for (const job of input.serverReadBoardTasks ?? []) {
+      const normalizedStatus = (job.status ?? "").trim().toLowerCase();
+      if (normalizedStatus !== "done" && !FAILED_STATUS_SET.has(normalizedStatus)) continue;
+      const rawJobId = stripRepeatedIdPrefix("running_job", job.id);
+      const isFailed = FAILED_STATUS_SET.has(normalizedStatus);
+      const id = isFailed ? `failed_task:${rawJobId}` : `task_done:${rawJobId}`;
+      const ts = job.finishedAt ?? job.updatedAt ?? job.createdAt ?? 0;
+      if (resolveServerItemReadState({ id, projectId: job.projectId, timestamp: ts }, input.readState) !== "read") {
+        continue;
+      }
+      registerItem({
+        id,
+        section: isFailed ? "alerts" : "updates",
+        rawEntityId: rawJobId,
+        sourceKind: isFailed ? "failed_task" : "completed_task",
+        sourceLabel: isFailed ? "执行失败" : "已完成交付",
+        projectId: job.projectId,
+        projectName: resolveProjectName(job.projectId, job.projectName, input.projectNameById),
+        itemKey:
+          typeof job.workItemNumber === "number"
+            ? `WI-${job.workItemNumber}`
+            : job.roleLabel?.trim() || (isFailed ? "异常" : "交付"),
+        title: normalizeWorkItemTitlePrefix(job.title),
+        summary: job.reportSummary?.trim() || job.resultSummary?.trim() || "任务已完成。",
+        timestamp: ts,
+        isRead: true,
+        readAt: ts,
+        readActionLabel: "已读",
+        taskId: job.entryKind === "work_item" ? null : rawJobId,
+        workItemId: job.workItemId ?? null,
+        contextTarget:
+          job.entryKind === "work_item" && job.workItemId
+            ? {
+                kind: "work_item",
+                projectId: job.projectId,
+                itemId: stripRepeatedIdPrefix("work_item", job.workItemId),
+                title: normalizeWorkItemTitlePrefix(job.title),
+              }
+            : {
+                kind: "task_report",
+                projectId: job.projectId,
+                taskId: rawJobId,
+                title: normalizeWorkItemTitlePrefix(job.title),
+              },
+      });
+    }
   }
 
   return Array.from(byId.values()).sort((a, b) => {

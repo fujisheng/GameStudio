@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import type {
+  InboxReadState,
   OrgInboxMessageItem,
   StudioOverview,
   StudioOverviewFilter,
@@ -16,7 +17,7 @@ import type {
 } from "@gamestudio/protocol";
 import { api, type DispatchOverview } from "../api";
 import { fetchStudioOverview } from "../api-v3/overview";
-import { syncInboxRemoteData } from "./inbox-col2-store";
+import { fetchInboxRemoteData, useInboxCol2Store } from "./inbox-col2-store";
 import {
   deriveActiveDomainFromRoute,
   type ActiveDomainV5,
@@ -53,13 +54,13 @@ import {
   setWorkDetailSubTab,
 } from "./work-col2-store";
 import {
+  ACTIONABLE_INBOX_SOURCE_KINDS,
   buildTurnBasedInbox,
   useInboxReadIds,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "./inbox-sections";
 import { selectDocsWikiPath } from "./docs-col2-store";
-import { useInboxCol2Store } from "./inbox-col2-store";
 import {
   setAllProjectsBoardSubView,
   setAllProjectsCommSubView,
@@ -216,6 +217,10 @@ export interface WorkspaceV3ContextValue {
   visibleNeedsYouItems: NeedsYouItem[];
   projectNeedsYouItems: NeedsYouItem[];
   needsYouCount: number;
+  scopedInboxBadgeCount: number;
+  globalInboxBadgeCount: number;
+  otherProjectsUnreadCount: number;
+  inboxReadState: InboxReadState | null;
   projectAttentionById: Record<string, ProjectAttentionSummary>;
   commandPaletteOpen: boolean;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -511,28 +516,13 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const refreshOrgInbox = useCallback(async () => {
     if (authStatus !== "authenticated") return;
-    if (typeof api.getPersonalOrgInbox === "function") {
-      try {
-        const res = await api.getPersonalOrgInbox(false);
-        setOrgInbox(res);
-      } catch {
-        // Optional endpoint; degrade silently when unavailable
+    try {
+      const { orgRes } = await fetchInboxRemoteData({ force: true });
+      if (orgRes && typeof orgRes === "object") {
+        setOrgInbox(orgRes);
       }
-    }
-    if (typeof api.getGlobalDispatchBoard === "function") {
-      try {
-        const board = await api.getGlobalDispatchBoard();
-        const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
-        const recentReports = Array.isArray(board?.recentReports)
-          ? board.recentReports
-          : [];
-        syncInboxRemoteData({
-          runningJobs: tasks,
-          recentReports,
-        });
-      } catch {
-        // Optional endpoint; keep existing badge state on transient failure
-      }
+    } catch {
+      // Optional endpoints; keep existing badge state on transient failure
     }
   }, [authStatus]);
 
@@ -1020,8 +1010,22 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
 
   const needsYouItems = useMemo<NeedsYouItem[]>(() => {
     const projectNameById = new Map(projects.map((p) => [p.id, p.name]));
-    return buildNeedsYouQueue({
-      dispatchInbox: (dispatchOverview.pendingDecisions ?? []).map((dm) => ({
+    const dispatchByMsgId = new Map<string, {
+      messageId: string;
+      projectId: string;
+      projectName?: string | null;
+      scope?: "global" | "project" | string;
+      title?: string | null;
+      prompt?: string | null;
+      options?: ReadonlyArray<{ id?: string; label: string; description?: string; recommended?: boolean }>;
+      createdAt?: number;
+      mergeConflictBrief?: Record<string, unknown> | null;
+      conflictingFiles?: string[];
+      workItemId?: string | null;
+      workerJobId?: string | null;
+    }>();
+    for (const dm of dispatchOverview.pendingDecisions ?? []) {
+      dispatchByMsgId.set(dm.messageId, {
         messageId: dm.messageId,
         projectId: dm.projectId,
         projectName: dm.projectName || projectNameById.get(dm.projectId),
@@ -1032,7 +1036,25 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
         createdAt: dm.createdAt,
         mergeConflictBrief: (dm.mergeConflictBrief ?? null) as Record<string, unknown> | null,
         conflictingFiles: dm.conflictingFiles,
-      })),
+      });
+    }
+    for (const dm of overview?.pendingDispatchDecisions ?? []) {
+      if (dispatchByMsgId.has(dm.messageId)) continue;
+      dispatchByMsgId.set(dm.messageId, {
+        messageId: dm.messageId,
+        projectId: dm.projectId,
+        projectName: dm.projectName || projectNameById.get(dm.projectId),
+        scope: "project",
+        title: dm.title,
+        prompt: dm.question,
+        options: dm.options,
+        createdAt: dm.createdAt,
+        workItemId: dm.workItemId ?? null,
+        workerJobId: dm.workerJobId ?? null,
+      });
+    }
+    return buildNeedsYouQueue({
+      dispatchInbox: Array.from(dispatchByMsgId.values()),
       orgInbox,
       workItems: (overview?.needsYouWorkItems ?? []).map((wi) => ({
         id: wi.id,
@@ -1174,6 +1196,7 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
     inbox.gates,
     orgInbox,
     overview?.needsYouWorkItems,
+    overview?.pendingDispatchDecisions,
     projects,
     refreshOrgInbox,
     refreshOverview,
@@ -1183,59 +1206,61 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
   const pendingHiddenIds = usePendingHiddenInboxIds();
   const readInboxIds = useInboxReadIds();
   const inboxCol2 = useInboxCol2Store();
-  const suppressedInboxIdSet = useMemo(() => {
-    const resolvedIds = inboxCol2.resolvedIds ?? [];
-    if (
-      snoozedIds.length === 0 &&
-      pendingHiddenIds.length === 0 &&
-      readInboxIds.length === 0 &&
-      resolvedIds.length === 0
-    ) {
-      return new Set<string>();
-    }
-    return new Set<string>([
-      ...snoozedIds,
-      ...pendingHiddenIds,
-      ...readInboxIds,
-      ...resolvedIds,
-    ]);
-  }, [inboxCol2.resolvedIds, pendingHiddenIds, readInboxIds, snoozedIds]);
+  const activeTab = nav?.activeTab ?? "global_board";
+  const activeDomain = useMemo<ActiveDomainV5>(
+    () => deriveActiveDomain(activeTab, projectViewMode, workEntryDomain),
+    [activeTab, projectViewMode, workEntryDomain],
+  );
 
-  const combinedHiddenIds = useMemo(() => {
+  // Actionable items (dispatch_decision / work_item / gate / org_proposal / evolution / blocker)
+  // are never suppressed by readInboxIds or server watermarks (Owner Option A).
+  const activeHiddenIds = useMemo(() => {
     const resolvedIds = inboxCol2.resolvedIds ?? [];
-    if (readInboxIds.length === 0 && resolvedIds.length === 0) {
-      return pendingHiddenIds;
-    }
-    return [...pendingHiddenIds, ...readInboxIds, ...resolvedIds];
-  }, [inboxCol2.resolvedIds, pendingHiddenIds, readInboxIds]);
+    if (resolvedIds.length === 0) return pendingHiddenIds;
+    return [...pendingHiddenIds, ...resolvedIds];
+  }, [inboxCol2.resolvedIds, pendingHiddenIds]);
 
-  const suppressedActiveCount = useMemo(() => {
-    if (suppressedInboxIdSet.size === 0) return 0;
-    return needsYouItems.reduce(
-      (count, item) => count + (suppressedInboxIdSet.has(item.id) ? 1 : 0),
-      0,
-    );
-  }, [needsYouItems, suppressedInboxIdSet]);
+  const effectiveHiddenForQueue = useMemo(() => {
+    const readSet = new Set(readInboxIds);
+    const out = new Set<string>(activeHiddenIds);
+    for (const item of needsYouItems) {
+      if (!ACTIONABLE_INBOX_SOURCE_KINDS.has(item.source) && readSet.has(item.id)) {
+        out.add(item.id);
+      }
+    }
+    return Array.from(out);
+  }, [activeHiddenIds, needsYouItems, readInboxIds]);
+
+  const suppressedAttentionIdSet = useMemo(() => {
+    const out = new Set<string>([...snoozedIds, ...activeHiddenIds]);
+    const readSet = new Set(readInboxIds);
+    for (const item of needsYouItems) {
+      if (!ACTIONABLE_INBOX_SOURCE_KINDS.has(item.source) && readSet.has(item.id)) {
+        out.add(item.id);
+      }
+    }
+    return out;
+  }, [activeHiddenIds, needsYouItems, readInboxIds, snoozedIds]);
 
   const visibleNeedsYouItems = useMemo(
     () =>
       filterVisibleNeedsYouItems(needsYouItems, {
         snoozedIds,
-        pendingHiddenIds: combinedHiddenIds,
+        pendingHiddenIds: effectiveHiddenForQueue,
       }),
-    [combinedHiddenIds, needsYouItems, snoozedIds],
+    [effectiveHiddenForQueue, needsYouItems, snoozedIds],
   );
 
   const projectNeedsYouItems = useMemo(
     () =>
       filterProjectNeedsYouItems(needsYouItems, currentProjectId, {
         snoozedIds,
-        pendingHiddenIds: combinedHiddenIds,
+        pendingHiddenIds: effectiveHiddenForQueue,
       }),
-    [combinedHiddenIds, currentProjectId, needsYouItems, snoozedIds],
+    [currentProjectId, effectiveHiddenForQueue, needsYouItems, snoozedIds],
   );
 
-  const extraInboxUnreadCount = useMemo(() => {
+  const allActiveBadgeItems = useMemo(() => {
     const inboxViewsUnmounted =
       inboxCol2.col2MountCount === 0 && inboxCol2.col3MountCount === 0;
     const rawOrgInbox = orgInbox as
@@ -1260,72 +1285,73 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       inboxCol2.personalInbox.assignedToMeItems.length > 0
         ? inboxCol2.personalInbox.assignedToMeItems
         : fallbackAssigned;
-    if (
-      inboxCol2.recentReports.length === 0 &&
-      inboxCol2.runningJobs.length === 0 &&
-      directorDigests.length === 0 &&
-      assignedToMeItems.length === 0
-    ) {
-      return 0;
-    }
-    const extraSections = buildTurnBasedInbox({
-      needsYouItems: [],
+
+    // Pass real needsYouItems so seenWorkItemIds deduplicates work_items with blockedReason
+    const sections = buildTurnBasedInbox({
+      needsYouItems,
       boardTasks: inboxCol2.runningJobs,
       assignedToMeItems,
       recentReports: inboxCol2.recentReports,
       directorDigests,
       snoozedIds,
-      hiddenPendingIds: combinedHiddenIds,
+      hiddenPendingIds: activeHiddenIds,
       readIds: readInboxIds,
+      readState: inboxCol2.readState,
     });
-    const extraAlerts = extraSections.alerts.filter(
-      (a) => a.sourceKind === "failed_task" || a.sourceKind === "waiting_work_item",
-    ).length;
-    return extraSections.updates.length + extraAlerts;
+    return [
+      ...sections.needs_me,
+      ...sections.updates,
+      ...sections.alerts.filter((a) => !a.isSnoozed),
+    ];
   }, [
-    combinedHiddenIds,
+    activeHiddenIds,
     inboxCol2.col2MountCount,
     inboxCol2.col3MountCount,
     inboxCol2.personalInbox.assignedToMeItems,
     inboxCol2.personalInbox.directorDigests,
+    inboxCol2.readState,
     inboxCol2.recentReports,
     inboxCol2.runningJobs,
+    needsYouItems,
     orgInbox,
     readInboxIds,
     snoozedIds,
   ]);
 
-  const needsYouCount = useMemo(() => {
-    const queueCount = needsYouItems.length;
-    const overviewCount = overview?.totals.needsYou ?? 0;
-    const baseNeedsYou = Math.max(
-      0,
-      Math.max(queueCount, overviewCount) - suppressedActiveCount,
-    );
-    return baseNeedsYou + extraInboxUnreadCount;
-  }, [
-    extraInboxUnreadCount,
-    needsYouItems.length,
-    overview?.totals.needsYou,
-    suppressedActiveCount,
-  ]);
+  const effectiveBadgeProjectId = currentProjectId || projects[0]?.id || "";
+  const isEffectiveAllScope = isAllProjectsScope || activeDomain === "studio";
+
+  const globalInboxBadgeCount = allActiveBadgeItems.length;
+  const scopedInboxBadgeCount = useMemo(() => {
+    if (isEffectiveAllScope || !effectiveBadgeProjectId) {
+      return globalInboxBadgeCount;
+    }
+    return allActiveBadgeItems.filter(
+      (item) => item.projectId === effectiveBadgeProjectId,
+    ).length;
+  }, [allActiveBadgeItems, effectiveBadgeProjectId, globalInboxBadgeCount, isEffectiveAllScope]);
+
+  const otherProjectsUnreadCount = useMemo(() => {
+    if (isEffectiveAllScope || !effectiveBadgeProjectId) {
+      return 0;
+    }
+    return allActiveBadgeItems.filter(
+      (item) => item.projectId !== effectiveBadgeProjectId,
+    ).length;
+  }, [allActiveBadgeItems, effectiveBadgeProjectId, isEffectiveAllScope]);
+
+  const needsYouCount = globalInboxBadgeCount;
 
   const projectAttentionById = useMemo(
     () =>
       buildProjectAttentionMap({
         projects,
         needsYouItems,
-        suppressedIds: suppressedInboxIdSet,
+        suppressedIds: suppressedAttentionIdSet,
         overviewProjects: overview?.projects,
         dispatchProjects: dispatchOverview.projects,
       }),
-    [dispatchOverview.projects, needsYouItems, overview?.projects, projects, suppressedInboxIdSet],
-  );
-
-  const activeTab = nav?.activeTab ?? "global_board";
-  const activeDomain = useMemo<ActiveDomainV5>(
-    () => deriveActiveDomain(activeTab, projectViewMode, workEntryDomain),
-    [activeTab, projectViewMode, workEntryDomain],
+    [dispatchOverview.projects, needsYouItems, overview?.projects, projects, suppressedAttentionIdSet],
   );
   const studioTool = useMemo<StudioToolV5>(
     () => deriveStudioTool(activeTab),
@@ -1584,6 +1610,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       visibleNeedsYouItems,
       projectNeedsYouItems,
       needsYouCount,
+      scopedInboxBadgeCount,
+      globalInboxBadgeCount,
+      otherProjectsUnreadCount,
+      inboxReadState: inboxCol2.readState,
       projectAttentionById,
       commandPaletteOpen,
       setCommandPaletteOpen,
@@ -1635,6 +1665,10 @@ export function WorkspaceV3Provider({ children }: { children: ReactNode }) {
       enterProjectComm,
       globalFilter,
       needsYouCount,
+      scopedInboxBadgeCount,
+      globalInboxBadgeCount,
+      otherProjectsUnreadCount,
+      inboxCol2.readState,
       needsYouItems,
       visibleNeedsYouItems,
       projectNeedsYouItems,

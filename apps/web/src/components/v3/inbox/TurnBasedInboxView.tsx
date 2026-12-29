@@ -20,6 +20,7 @@ import {
   countTurnBasedInbox,
   filterTurnBasedInboxByScope,
   INBOX_UNDO_WINDOW_MS,
+  isInboxItemMarkAllReadable,
   removePendingHiddenInboxId,
   stripInlineMarkdownPreview,
   useInboxReadIds,
@@ -31,6 +32,7 @@ import {
   type TurnBasedInboxItem,
 } from "../../../lib/v3/inbox-sections";
 import {
+  fetchInboxRemoteData,
   reconcileResolvedIds,
   registerInboxCol3Mount,
   restoreReadInboxItem,
@@ -271,41 +273,11 @@ export function TurnBasedInboxView({
 
   const loadInboxData = useCallback(async () => {
     if (!mountedRef.current || !studio) return;
-    syncInboxRemoteData({ loading: true, error: null });
     try {
-      const [orgRes, boardRes] = await Promise.all([
-        typeof api.getPersonalOrgInbox === "function"
-          ? api.getPersonalOrgInbox(false).catch(() => null)
-          : Promise.resolve(null),
-        typeof api.getGlobalDispatchBoard === "function"
-          ? api.getGlobalDispatchBoard({ limit: 30 }).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (!mountedRef.current) return;
-      const patch: Parameters<typeof syncInboxRemoteData>[0] = {};
-      if (orgRes && typeof orgRes === "object") {
-        patch.personalInbox = {
-          needsYouItems: Array.isArray(orgRes.needsYouItems) ? orgRes.needsYouItems : [],
-          assignedToMeItems: Array.isArray(orgRes.assignedToMeItems) ? orgRes.assignedToMeItems : [],
-          deliveries: Array.isArray(orgRes.deliveries) ? orgRes.deliveries : [],
-          directorDigests: Array.isArray(orgRes.directorDigests) ? orgRes.directorDigests : [],
-          pendingMemberProposals: Array.isArray(orgRes.pendingMemberProposals)
-            ? orgRes.pendingMemberProposals
-            : [],
-        };
-      }
-      if (boardRes && typeof boardRes === "object") {
-        patch.runningJobs = Array.isArray(boardRes.tasks) ? boardRes.tasks : [];
-        patch.recentReports = Array.isArray(boardRes.recentReports) ? boardRes.recentReports : [];
-      }
-      syncInboxRemoteData(patch);
+      await fetchInboxRemoteData({ force: true, setLoading: true });
     } catch (err) {
       if (mountedRef.current) {
         setInboxError(err instanceof Error ? err.message : "加载收件箱失败");
-      }
-    } finally {
-      if (mountedRef.current) {
-        syncInboxRemoteData({ loading: false });
       }
     }
   }, [studio]);
@@ -337,6 +309,7 @@ export function TurnBasedInboxView({
 
   const {
     personalInbox,
+    readState,
     runningJobs,
     recentReports,
     readHistoryOrgDeliveries,
@@ -586,6 +559,7 @@ export function TurnBasedInboxView({
         snoozedIds,
         hiddenPendingIds,
         readIds,
+        readState,
         sortMode,
       }),
     [
@@ -595,6 +569,7 @@ export function TurnBasedInboxView({
       personalInbox.directorDigests,
       projectNameById,
       readIds,
+      readState,
       recentReports,
       runningJobs,
       snoozedIds,
@@ -628,6 +603,9 @@ export function TurnBasedInboxView({
       localRecords: readRecords,
       serverReadDeliveries: readHistoryOrgDeliveries,
       serverReadDigests: readHistoryOrgDigests,
+      serverReadReports: recentReports,
+      serverReadBoardTasks: runningJobs,
+      readState,
       projectNameById,
     });
     const scoped =
@@ -645,6 +623,9 @@ export function TurnBasedInboxView({
     readHistoryOrgDeliveries,
     readHistoryOrgDigests,
     readRecords,
+    readState,
+    recentReports,
+    runningJobs,
     sourceFilter,
   ]);
 
@@ -896,26 +877,46 @@ export function TurnBasedInboxView({
   };
 
   const handleMarkItemUnread = (item: TurnBasedInboxItem) => {
-    restoreReadInboxItem(item.id);
+    restoreReadInboxItem(item.id, item.projectId);
   };
 
+  const markAllReadableItems = useMemo(
+    () => allScopedActiveItems.filter(isInboxItemMarkAllReadable),
+    [allScopedActiveItems],
+  );
+  const actionableRemainingCount =
+    allScopedActiveItems.length - markAllReadableItems.length;
+  const onlyActionableRemaining =
+    markAllReadableItems.length === 0 && allScopedActiveItems.length > 0;
+  const markAllReadDisabled = markAllReadableItems.length === 0;
+  const markAllReadTooltip = onlyActionableRemaining
+    ? "待拍板项需确认处理"
+    : "全部标为已读";
+
   const handleMarkAllRead = () => {
-    if (allScopedActiveItems.length === 0) return;
+    if (markAllReadableItems.length === 0) return;
     const previousSelectedId = selectedItemId;
-    setSelectedInboxItemId(null);
+    const readableIdSet = new Set(markAllReadableItems.map((entry) => entry.id));
+    if (previousSelectedId && readableIdSet.has(previousSelectedId)) {
+      setSelectedInboxItemId(null);
+    }
+    const toastLabel =
+      actionableRemainingCount > 0
+        ? `已将 ${markAllReadableItems.length} 项标为已读（保留 ${actionableRemainingCount} 项待拍板）`
+        : `已将 ${markAllReadableItems.length} 项标为已读`;
     scheduleInboxUndoAction(
       {
         id: `mark-all-${Date.now()}`,
-        item: allScopedActiveItems[0]!,
-        items: allScopedActiveItems,
+        item: markAllReadableItems[0]!,
+        items: markAllReadableItems,
         kind: "mark_all_read",
-        label: `已将 ${allScopedActiveItems.length} 项标为已读`,
+        label: toastLabel,
         projectIdScope: effectiveScope === "current_project" ? (currentProjectId ?? null) : null,
+        upToTs: Date.now(),
         previousSelectedId,
         onCommitted: async () => {
           await Promise.allSettled([
-            loadInboxData(),
-            v3?.refreshOrgInbox?.(),
+            fetchInboxRemoteData({ force: true }),
             v3?.refreshOverview?.(),
           ]);
         },
@@ -1026,7 +1027,7 @@ export function TurnBasedInboxView({
     refresh: handleRefresh,
   };
 
-  const inboxCanMarkAllRead = allScopedActiveItems.length > 0 && !showReadHistory;
+  const inboxCanMarkAllRead = markAllReadableItems.length > 0 && !showReadHistory;
   const inboxHeaderSlot = useMemo(() => {
     if (!mobileMode || !shellHeaderMounted || selectedItem) return null;
     return {
@@ -1078,7 +1079,7 @@ export function TurnBasedInboxView({
     if (!pendingUndo) return "";
     if (pendingUndo.kind === "snooze") return `已暂缓「${pendingUndo.item.title}」`;
     if (pendingUndo.kind === "mark_all_read") {
-      return `已将 ${pendingUndo.items?.length ?? 0} 项标为已读`;
+      return pendingUndo.label || `已将 ${pendingUndo.items?.length ?? 0} 项标为已读`;
     }
     if (pendingUndo.kind === "mark_read") {
       return `已${pendingUndo.label || "标为已读"} · ${pendingUndo.item.title}`;
@@ -1347,10 +1348,11 @@ export function TurnBasedInboxView({
                 <button
                   type="button"
                   data-testid="inbox-mark-all-read-btn"
-                  aria-label="全部已读"
-                  title="全部已读"
+                  disabled={markAllReadDisabled}
+                  aria-label={onlyActionableRemaining ? "待拍板项需确认处理" : "全部已读"}
+                  title={onlyActionableRemaining ? "待拍板项需确认处理" : "全部已读"}
                   onClick={handleMarkAllRead}
-                  className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+                  className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))] disabled:opacity-40"
                 >
                   <StudioIcon name="check-check" size="sm" strokeWidth={1.7} />
                 </button>
@@ -1978,8 +1980,11 @@ export function TurnBasedInboxView({
             <button
               type="button"
               data-testid="inbox-mark-all-read-btn"
+              disabled={markAllReadDisabled}
+              aria-label={markAllReadTooltip}
+              title={markAllReadTooltip}
               onClick={handleMarkAllRead}
-              className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2 text-[12px]"
+              className="gs-v2-ib-btn gs-v2-ib-btn-ghost-plain h-[28px] px-2 text-[12px] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <StudioIcon name="check-check" size="xs" />
               <span>全部标为已读</span>
@@ -2036,13 +2041,13 @@ export function TurnBasedInboxView({
                   ? "在左上角切换项目，或选择「全部项目」查看跨项目待办"
                   : showReadHistory
                     ? "标为已读或已处理的拍板与交付报告会自动归档至此"
-                    : effectiveScope === "current_project" && allSections.needs_me.length > 0
-                      ? `其余项目仍有 ${allSections.needs_me.length} 项待拍板`
+                    : effectiveScope === "current_project" && otherProjectsUnreadCount > 0
+                      ? `其余项目仍有 ${otherProjectsUnreadCount} 项未读`
                       : "待拍板决策、已完成交付与异常提醒到达后会出现在这里"}
               </p>
               <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
                 {effectiveScope === "current_project" &&
-                allSections.needs_me.length > 0 &&
+                otherProjectsUnreadCount > 0 &&
                 v3?.selectAllProjectsScope ? (
                   <button
                     type="button"
