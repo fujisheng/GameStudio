@@ -51,3 +51,9 @@
 - **仅调度分配与信息中转，严禁产出方案/决策**：Superintend 总控（`SchedulingOrchestrator` / `SchedulingMcpGateway` / `gs-coordinator`）仅允许受理制作人消息、执行 `accept / attach / stop / ignore` 调度决策、撰写仅含制作人诉求/已拍板硬约束/验收要求与「由 Worker 自主设计」授权的 `mandate`，以及进行工单状态回报、进度转呈与缺失信息提问。
 - **严禁越界内容**：禁止在 `coord_reply`、`coord_route(mandate/note)`、`coord_ask_user`、`coord_note` 或原始文本兜底中给出任何技术方案、架构思路、拓扑链（如 `A -> B -> C`）、代码块/实现路径预览或未经工单验证的「方案预告」；制作人已拍板的硬性选择（如「不用内网穿透、用自有服务器」）可原样转述，但严禁附带总控自己的技术解读与拓扑设计。
 - **协议与校验一致**：任何总控提示词、MCP 工具定义或回复通道变更必须同步保持 `@gamestudio/protocol` 中的 `auditCoordinatorBoundary` 结构性校验与 [coordinator-role-boundary.md](docs/tech/coordinator-role-boundary.md) 规范一致，且不得削弱现有调度能力。
+
+### 6. 调度预检、鉴权恢复、4 模工作区与 18 阶段遥测硬约束（Item 98 · 迁移 `053`）
+- **53/53 唯一迁移**：SQLite 迁移范围现为 **`001..053`**（含 `053_scheduling_workspace_telemetry_v2.sql`，严禁重建 `scheduling_tickets`）。
+- **12 类错误分类与鉴权隔离**：`auth_failed`、`credential_expired` 及 `requiresUserAction === true` 的非重试错误**严禁进入 `waiting_network` 或触发连通性探测**；运行时 `-32000` / `401` 必进 `waiting_auth_recovery`（保留 Worktree，`worktree_gc_after = NULL`），并经 `POST /api/projects/:projectId/scheduling/tickets/:ticketId/resume-recovery` 原地续跑。
+- **4 模解耦 `WorkspaceManager` 与零项目硬编码**：严禁在生产代码中硬编码任何具体项目名称；纯只读分析默认 `shared_readonly`（零 Worktree、零 LFS smudge、零 `projectRoot` 写入、跳过合并队列）；未经显式用户授权严禁从 `shared_readonly` 自升级至可写模式；稀疏工作区必通过 `extensions.worktreeConfig=true` 隔离（主仓库 `.git/config` 禁止写入 `core.sparseCheckout=true`）；Unity Editor 严禁直接运行在 `sparse_worktree`/`adaptive_worktree` 上（必拦截 `UNITY_EDITOR_REQUIRES_FULL_WORKSPACE` 并经 `full_worktree` 原地无损升级）；`removeWorktree` 与 TTL GC 必通过 5 道安全闸门。
+- **18 阶段遥测、诚实活跃计数与全链路脱敏**：`queued`/`waiting_auth_recovery`/`waiting_auto_retry`/`waiting_user_approval` 严禁计入运行中数量或驱动旋转加载环；`WsHub` 4 MB 背压仅可丢弃 `execution.telemetry` 中 `isProgressTick === true` 的进度帧，严禁丢弃阶段切换帧；全部 DB 错误列、Trace、WS/HTTP 载荷、日志与任务报告必经过 `redactSensitiveText` 脱敏。
