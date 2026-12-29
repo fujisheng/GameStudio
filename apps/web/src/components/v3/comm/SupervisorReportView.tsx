@@ -46,6 +46,8 @@ export interface SupervisorReportViewProps {
   backLabel?: string;
   /** 移动端沟通页内嵌模式：隐藏重复顶栏，把简报条收敛到滚动容器顶部 */
   compactMobile?: boolean;
+  /** 移动端全屏对话隐藏底部内嵌项目简报卡，避免打断纯消息流与挤占首条消息空间。 */
+  hideInlineBrief?: boolean;
   /** 测试可注入自定义对话区节点以避免拉起完整 Dispatcher。 */
   chatSlot?: React.ReactNode;
 }
@@ -70,6 +72,7 @@ export function SupervisorReportView({
   onBack,
   backLabel,
   compactMobile = false,
+  hideInlineBrief = false,
   chatSlot,
 }: SupervisorReportViewProps) {
   const studio = useOptionalStudio();
@@ -191,7 +194,7 @@ export function SupervisorReportView({
     testId: "supervisor-chat-mobile-menu",
   });
 
-  const briefMessageNode = (
+  const briefMessageNode = hideInlineBrief ? null : (
     <SupervisorBriefCard
       key={projectId}
       projectId={projectId}

@@ -1114,8 +1114,9 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         window.localStorage.setItem("gamestudio_active_tab", "global_home");
         render(<App />);
 
-        await screen.findByTestId("mobile-open-inspector-button");
-        await user.click(screen.getByTestId("mobile-open-inspector-button"));
+        await screen.findByTestId("mobile-header-create-work-item");
+        await user.click(screen.getByTestId("mobile-header-create-work-item"));
+        await user.click(await screen.findByTestId("mobile-open-inspector-menu-item"));
         const drawer = await screen.findByTestId("mobile-hyperlink-sheet");
         await user.click(
           await within(drawer).findByTestId("drawer-global-task-tkt-release"),

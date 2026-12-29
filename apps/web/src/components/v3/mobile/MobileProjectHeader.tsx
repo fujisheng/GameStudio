@@ -22,9 +22,17 @@ export interface MobileProjectHeaderProps {
   projectName: string;
   subtitle?: string;
   viewLabel?: string | null;
+  viewLabelWithoutSlash?: boolean;
   headerMode?: "scope" | "title";
   headerTitle?: string | null;
   plusMenuItems?: ReadonlyArray<MenuItem>;
+  inboxFilterItems?: ReadonlyArray<MenuItem>;
+  inboxFilterActive?: boolean;
+  inboxFilterLabel?: string;
+  onInboxMarkAllRead?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
+  searchActive?: boolean;
   mode: WorkspaceMode;
   onModeChange: (next: WorkspaceMode) => void;
   onOpenDrawer: () => void;
@@ -55,9 +63,17 @@ export function MobileProjectHeader({
   projectId = null,
   projectName,
   viewLabel = null,
+  viewLabelWithoutSlash = false,
   headerMode = "scope",
   headerTitle = null,
   plusMenuItems,
+  inboxFilterItems,
+  inboxFilterActive = false,
+  inboxFilterLabel = "筛选与排序",
+  onInboxMarkAllRead,
+  onRefresh,
+  refreshing = false,
+  searchActive = false,
   onOpenDrawer,
   onCreateWorkItem,
   createActionLabel = "新建任务",
@@ -79,6 +95,8 @@ export function MobileProjectHeader({
   const v3 = useOptionalWorkspaceV3();
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const plusTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [inboxFilterOpen, setInboxFilterOpen] = useState(false);
+  const inboxFilterTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const resolvedProject = useMemo(() => {
     if (!data || !nav) return null;
@@ -130,23 +148,22 @@ export function MobileProjectHeader({
     projectViewMode: nav?.projectViewMode,
     viewLabel,
   });
+  const isRootChromeView =
+    !showBackButton &&
+    (headerMode === "title" ||
+      !viewLabel ||
+      viewLabelWithoutSlash);
   const showInspectorButton = Boolean(
     onToggleInspector &&
-      (!isMobileListOnlyView ||
-        resolvedDockStackDepth > 0 ||
-        executionDrawerOpen),
+      (resolvedDockStackDepth > 0 ||
+        executionDrawerOpen ||
+        (!isRootChromeView && !isMobileListOnlyView)),
   );
   const effectiveViewLabel =
     isAllScope && viewLabel === "全部项目" ? null : viewLabel;
   const handleSearch =
-    onOpenSearch ?? (v3 ? () => v3.setCommandPaletteOpen(true) : undefined);
-  const isMobileCommListView = Boolean(
-    !showBackButton &&
-      ((nav?.activeTab === "chat" &&
-        (nav.projectViewMode === "comm" || nav.projectViewMode === "chat")) ||
-        viewLabel === "会话"),
-  );
-  const showSearchButton = Boolean(handleSearch && !isMobileCommListView);
+    onOpenSearch ?? (v3 && headerMode !== "title" && !viewLabelWithoutSlash ? () => v3.setCommandPaletteOpen(true) : undefined);
+  const showSearchButton = Boolean(handleSearch);
 
   const badgeInitial = resolvedProject
     ? getMobileProjectInitial(resolvedProject)
@@ -238,9 +255,13 @@ export function MobileProjectHeader({
               {effectiveViewLabel ? (
                 <span
                   data-testid="mobile-header-view-label"
-                  className="gs-mob-view-label truncate"
+                  className={
+                    viewLabelWithoutSlash
+                      ? "gs-mob-view-label-plain truncate"
+                      : "gs-mob-view-label truncate"
+                  }
                 >
-                  / {effectiveViewLabel}
+                  {viewLabelWithoutSlash ? effectiveViewLabel : `/ ${effectiveViewLabel}`}
                 </span>
               ) : null}
             </>
@@ -261,17 +282,89 @@ export function MobileProjectHeader({
             />
           ) : null}
 
+          {inboxFilterItems && inboxFilterItems.length > 0 ? (
+            <>
+              <button
+                ref={inboxFilterTriggerRef}
+                type="button"
+                data-testid="inbox-filter-trigger"
+                aria-label={inboxFilterLabel}
+                aria-haspopup="menu"
+                aria-expanded={inboxFilterOpen}
+                title={inboxFilterLabel}
+                onClick={() => {
+                  void triggerHapticFeedback("light");
+                  setInboxFilterOpen((prev) => !prev);
+                }}
+                className={`gs-mob-icon-btn ${
+                  inboxFilterActive
+                    ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                    : ""
+                }`}
+              >
+                <StudioIcon name="filter" size="sm" strokeWidth={1.6} />
+              </button>
+              <Menu
+                open={inboxFilterOpen}
+                items={inboxFilterItems}
+                anchorRef={inboxFilterTriggerRef}
+                ignoreOutsideRefs={[inboxFilterTriggerRef]}
+                align="end"
+                ariaLabel={inboxFilterLabel}
+                testId="inbox-filter-menu"
+                onClose={() => setInboxFilterOpen(false)}
+              />
+            </>
+          ) : null}
+
+          {onInboxMarkAllRead ? (
+            <button
+              type="button"
+              data-testid="inbox-mark-all-read-btn"
+              aria-label="全部已读"
+              title="全部已读"
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                onInboxMarkAllRead();
+              }}
+              className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+            >
+              <StudioIcon name="check-check" size="sm" strokeWidth={1.7} />
+            </button>
+          ) : null}
+
+          {onRefresh ? (
+            <button
+              type="button"
+              data-testid="mobile-header-refresh-btn"
+              aria-label="刷新"
+              title="刷新"
+              onClick={() => {
+                void triggerHapticFeedback("light");
+                onRefresh();
+              }}
+              className="gs-mob-icon-btn"
+            >
+              <StudioIcon name="refresh" size="sm" spin={refreshing} strokeWidth={1.6} />
+            </button>
+          ) : null}
+
           {showSearchButton ? (
             <button
               type="button"
               data-testid="mobile-header-search-btn"
               aria-label="搜索"
+              aria-pressed={searchActive}
               title="搜索"
               onClick={() => {
                 void triggerHapticFeedback("light");
                 handleSearch?.();
               }}
-              className="gs-mob-icon-btn"
+              className={`gs-mob-icon-btn ${
+                searchActive
+                  ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                  : ""
+              }`}
             >
               <StudioIcon name="search" size="sm" strokeWidth={1.6} />
             </button>

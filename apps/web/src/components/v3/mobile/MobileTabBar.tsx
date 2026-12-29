@@ -59,7 +59,7 @@ export function MobileTabBar({
             >
               <StudioIcon
                 name={spec.icon}
-                size="md"
+                size="lg"
                 weight={isActive ? "bold" : "regular"}
               />
               <span className="truncate">{spec.label}</span>

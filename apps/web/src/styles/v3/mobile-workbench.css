@@ -47,12 +47,20 @@
   background-color: var(--surface-hover, var(--gs-surface-hover));
 }
 
+.gs-mob-elevated-card {
+  border-radius: 14px;
+  background-color: var(--surface, var(--gs-surface));
+  box-shadow:
+    0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
+    var(--surface-shadow, none);
+}
+
 .gs-mob-inbox-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 14px;
-  border-radius: 12px;
+  border-radius: 14px;
   background-color: var(--surface, var(--gs-surface-elevated));
   box-shadow:
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
@@ -286,10 +294,10 @@
   flex-shrink: 0;
   align-items: center;
   gap: 3px;
-  min-height: 40px;
-  padding: 0 7px;
+  min-height: 36px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 9999px;
   background: transparent;
   color: var(--muted-foreground, var(--gs-text-muted));
   font-size: 12px;
@@ -320,7 +328,7 @@
   gap: 8px;
   width: 100%;
   padding: 13px 14px;
-  border-radius: 12px;
+  border-radius: 14px;
   background-color: var(--surface, var(--gs-surface-elevated));
   box-shadow:
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),

@@ -660,28 +660,46 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   color: var(--foreground, var(--gs-text-strong));
 }
 
-/* Mobile v9.0 Phase B · 40px composer, filter strip, touch targets, concluded footer */
+/* Mobile v9.1 · inset rounded compact composer, soft decision button, filter pills, touch targets */
 @media (max-width: 1023px) {
   .gs-unified-composer[data-chat-composer-shell="true"] {
-    padding: 6px 8px 6px 10px;
+    width: calc(100% - 20px);
+    margin: 6px 10px max(8px, env(safe-area-inset-bottom, 0px));
+    padding: 8px 10px;
+    border-radius: 16px;
+    background-color: var(--surface, var(--gs-surface));
+    box-shadow:
+      0 0 0 var(--gs-ring-w, 1px) var(--input-border, var(--gs-border)),
+      var(--surface-shadow, none);
   }
 
   .gs-unified-composer[data-chat-composer-shell="true"] [data-unified-composer-bar="true"] {
-    height: 40px;
-    min-height: 40px;
-    margin-top: 2px;
+    height: 36px;
+    min-height: 36px;
+    margin-top: 4px;
+    align-items: center;
   }
 
   .gs-unified-composer[data-chat-composer-shell="true"] button.gs-composer-plus-trigger {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
+    margin-left: 0;
     border-radius: 9999px;
+    background-color: var(--muted-fill, var(--gs-surface-subtle));
+    color: var(--foreground, var(--gs-text-strong));
   }
 
   .gs-unified-send-btn,
   .gs-unified-stop-btn {
-    width: 40px;
-    height: 40px;
+    width: 36px;
+    height: 36px;
+    border-radius: 9999px;
+  }
+
+  .gs-mob-decision-opt-soft {
+    background-color: var(--muted-fill, var(--gs-surface-subtle));
+    color: var(--foreground, var(--gs-text-strong));
+    box-shadow: 0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border));
   }
 
   .gs-unified-composer[data-chat-composer-variant="canvas"] .gs-unified-composer-textarea,
@@ -703,13 +721,11 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
 
 .gs-mob-comm-filter-strip {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
-  height: 36px;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 6px 12px 8px;
   background-color: var(--page-canvas, var(--gs-surface));
-  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
 
 .gs-mob-comm-filter-tab {
@@ -718,33 +734,100 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 36px;
-  padding: 0 10px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 11px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
   font-weight: 500;
   color: var(--muted-foreground, var(--gs-text-muted));
   white-space: nowrap;
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-mob-comm-filter-tab::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  min-height: 44px;
+  transform: translateY(-50%);
 }
 
 .gs-mob-comm-filter-tab[aria-selected="true"] {
+  background-color: var(--surface-selected, var(--gs-surface-hover));
   font-weight: 600;
   color: var(--foreground, var(--gs-text-strong));
 }
 
-.gs-mob-comm-filter-tab[aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  right: 6px;
-  bottom: 0;
-  left: 6px;
-  height: 2px;
-  border-radius: 9999px;
-  background-color: var(--foreground, var(--gs-text-strong));
+.gs-mob-comm-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 62px;
+  padding: 8px 4px 8px 12px;
+  margin: 1px 6px;
+  border-radius: 12px;
+  transition: background-color 110ms ease;
+}
+
+.gs-mob-comm-row:active {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+}
+
+.gs-mob-comm-sublist {
+  margin: 0 12px 6px 38px;
+  padding: 2px 0 4px 10px;
+  border-left: 1px solid var(--border, var(--gs-border));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gs-mob-comm-sub-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 2px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  color: var(--faint-foreground, var(--gs-text-subtle));
+}
+
+.gs-mob-comm-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gs-mob-comm-child:active,
+.gs-mob-comm-child:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-comm-child-strong {
+  font-weight: 500;
+  color: var(--foreground, var(--gs-text-strong));
 }
 
 .gs-mob-comm-touch-pill {

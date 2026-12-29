@@ -1113,7 +1113,9 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     await screen.findByTestId("mobile-tab-bar");
     expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
-    await user.click(await screen.findByTestId("mobile-open-inspector-button"));
+    expect(screen.queryByTestId("mobile-open-inspector-button")).toBeNull();
+    await user.click(await screen.findByTestId("mobile-header-create-work-item"));
+    await user.click(await screen.findByTestId("mobile-open-inspector-menu-item"));
     await screen.findByTestId("mobile-hyperlink-sheet");
     await user.click(await screen.findByTestId("drawer-global-task-tkt-alpha-1"));
 
@@ -1149,7 +1151,8 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(screen.getByTestId("mobile-tab-comm")).toHaveAttribute("aria-current", "page");
 
     // Reopen drawer -> click task card to push task_report -> promote task_report to center -> back returns to global overview
-    await user.click(screen.getByTestId("mobile-open-inspector-button"));
+    await user.click(await screen.findByTestId("mobile-header-create-work-item"));
+    await user.click(await screen.findByTestId("mobile-open-inspector-menu-item"));
     const reopenSheet = await screen.findByTestId("mobile-hyperlink-sheet");
     const alphaCard = within(reopenSheet).queryByTestId("drawer-global-task-tkt-alpha-1");
     if (alphaCard) {

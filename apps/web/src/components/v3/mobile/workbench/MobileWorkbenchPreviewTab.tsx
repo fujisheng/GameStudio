@@ -189,7 +189,7 @@ export function MobileWorkbenchPreviewTab({ project }: MobileWorkbenchPreviewTab
       {/* Hero card with single primary CTA */}
       <section
         data-testid="mobile-preview-hero-card"
-        className="flex flex-col gap-3 rounded-[14px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-4"
+        className="flex flex-col gap-3 gs-mob-elevated-card p-4"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
@@ -253,7 +253,7 @@ export function MobileWorkbenchPreviewTab({ project }: MobileWorkbenchPreviewTab
         </div>
 
         {galleryItems.length === 0 ? (
-          <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] py-6">
+          <div className="gs-mob-elevated-card py-6">
             <EmptyState
               testId="mobile-preview-screenshots-empty"
               icon="image"
@@ -303,7 +303,7 @@ export function MobileWorkbenchPreviewTab({ project }: MobileWorkbenchPreviewTab
         </div>
 
         {buildReports.length === 0 ? (
-          <div className="rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] py-6">
+          <div className="gs-mob-elevated-card py-6">
             <EmptyState
               testId="mobile-preview-reports-empty"
               icon="file-text"
@@ -312,7 +312,7 @@ export function MobileWorkbenchPreviewTab({ project }: MobileWorkbenchPreviewTab
             />
           </div>
         ) : (
-          <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]">
+          <div className="divide-y divide-[var(--border,var(--gs-border))] overflow-hidden gs-mob-elevated-card">
             {buildReports.map((rep) => (
               <button
                 key={rep.taskId}

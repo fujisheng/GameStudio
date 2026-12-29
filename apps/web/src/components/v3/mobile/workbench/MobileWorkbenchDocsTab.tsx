@@ -436,7 +436,7 @@ export function MobileWorkbenchDocsTab({ project }: MobileWorkbenchDocsTabProps)
               <section
                 key={bucket.key}
                 data-testid={`mobile-docs-section-${bucket.key}`}
-                className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
+                className="overflow-hidden gs-mob-elevated-card"
               >
                 <button
                   type="button"

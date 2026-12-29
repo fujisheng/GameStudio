@@ -16,8 +16,7 @@ export interface ChatMemberAvatarProps {
 /**
  * Shared 40px chat sidebar avatar with:
  * - Bottom-left neutral Bot identity badge (<StudioIcon name="bot" /> + cutout ring)
- * - Bottom-right concentric running Worker ring (<StudioIcon name="loader" spin />)
- * Strictly separated horizontally so the two corner badges never overlap.
+ * - Clean perimeter running ring when active (never collides with the bottom-left bot badge)
  */
 export function ChatMemberAvatar({
   kind,
@@ -48,6 +47,13 @@ export function ChatMemberAvatar({
                 : "rounded-full"
         }
       />
+      {hasRunningActivity ? (
+        <span
+          data-testid={runningRingTestId}
+          aria-label="运行中"
+          className="pointer-events-none absolute -inset-[2px] rounded-full ring-[1.5px] ring-[var(--success,var(--gs-success))]"
+        />
+      ) : null}
       {isBot ? (
         <span
           data-testid={botBadgeTestId}
@@ -61,22 +67,6 @@ export function ChatMemberAvatar({
               size="xs"
               strokeWidth={2.1}
               className="!h-[10px] !w-[10px]"
-            />
-          </span>
-        </span>
-      ) : null}
-      {hasRunningActivity ? (
-        <span
-          data-testid={runningRingTestId}
-          aria-label="运行中"
-          className="gs-comm-avatar-cutout pointer-events-none absolute -right-[2px] -bottom-[2px] inline-flex h-[20px] w-[20px] items-center justify-center rounded-full p-[2px] transition-colors"
-        >
-          <span className="gs-comm-avatar-badge gs-comm-avatar-running-ring inline-flex h-[16px] w-[16px] items-center justify-center rounded-full">
-            <StudioIcon
-              name="loader"
-              size="xs"
-              spin
-              strokeWidth={2.2}
             />
           </span>
         </span>

@@ -6,6 +6,10 @@ import {
   useMobileNavStack,
   useMobileTabScrollRestore,
 } from "../../../lib/mobile-navigation";
+import {
+  useMobileShellHeaderMounted,
+  useRegisterMobileRootHeaderSlot,
+} from "../../../lib/mobile-root-header-bridge";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { UI_HELP_COPY } from "../../../lib/ui-help-copy";
@@ -212,6 +216,7 @@ export function TurnBasedInboxView({
   const categoryFilter = useInboxCategoryFilter();
   const mobileNavStack = useMobileNavStack();
   const mobileScrollRef = useRef<HTMLDivElement | null>(null);
+  const shellHeaderMounted = useMobileShellHeaderMounted();
   const pushedInboxDetailRef = useRef(false);
   const observedInboxDetailTrueRef = useRef(false);
 
@@ -1012,6 +1017,63 @@ export function TurnBasedInboxView({
     INBOX_CATEGORY_OPTIONS.find((opt) => opt.id === categoryFilter)?.shortLabel ?? "全部未读";
   const isCol2Open = inboxStore.col2MountCount > 0;
 
+  const inboxActionsRef = useRef({
+    markAllRead: () => {},
+    refresh: () => {},
+  });
+  inboxActionsRef.current = {
+    markAllRead: handleMarkAllRead,
+    refresh: handleRefresh,
+  };
+
+  const inboxCanMarkAllRead = allScopedActiveItems.length > 0 && !showReadHistory;
+  const inboxHeaderSlot = useMemo(() => {
+    if (!mobileMode || !shellHeaderMounted || selectedItem) return null;
+    return {
+      tab: "inbox" as const,
+      inboxFilterItems: [
+        ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
+          id: `cat-${opt.id}`,
+          label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
+          testId: `inbox-category-${opt.id}`,
+          onSelect: () => setInboxCategoryFilter(opt.id),
+        })),
+        {
+          id: "sort-newest",
+          label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
+          dividerBefore: true,
+          onSelect: () => setInboxSortMode("newest"),
+        },
+        {
+          id: "sort-priority",
+          label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
+          onSelect: () => setInboxSortMode("priority"),
+        },
+        {
+          id: "refresh-inbox",
+          label: "刷新收件箱",
+          icon: "refresh" as const,
+          dividerBefore: true,
+          testId: "inbox-refresh-btn",
+          onSelect: () => inboxActionsRef.current.refresh(),
+        },
+      ],
+      inboxFilterActive: categoryFilter !== "all" || sortMode !== "newest",
+      inboxFilterLabel: `${activeCategoryShortLabel} · ${sortMode === "newest" ? "最新" : "优先级"}`,
+      onInboxMarkAllRead: () => inboxActionsRef.current.markAllRead(),
+      inboxCanMarkAllRead,
+    };
+  }, [
+    activeCategoryShortLabel,
+    categoryFilter,
+    inboxCanMarkAllRead,
+    mobileMode,
+    selectedItem,
+    shellHeaderMounted,
+    sortMode,
+  ]);
+  useRegisterMobileRootHeaderSlot(inboxHeaderSlot);
+
   const renderToastText = () => {
     if (!pendingUndo) return "";
     if (pendingUndo.kind === "snooze") return `已暂缓「${pendingUndo.item.title}」`;
@@ -1238,72 +1300,74 @@ export function TurnBasedInboxView({
         data-mobile-inbox="true"
         className="gs-v2-inbox-page"
       >
-        <div
-          data-testid="mobile-inbox-toolbar"
-          className="gs-mob-inbox-toolbar"
-        >
-          <InlineMenu
-            align="start"
-            testId="inbox-filter-menu"
-            trigger={(tp) => (
-              <button
-                {...tp}
-                type="button"
-                data-testid="inbox-filter-trigger"
-                className="gs-mob-inbox-filter-btn"
-              >
-                <span className="truncate">
-                  {activeCategoryShortLabel} · {sortMode === "newest" ? "最新" : "优先级"}
-                </span>
-                <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" />
-              </button>
-            )}
-            items={[
-              ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
-                id: `cat-${opt.id}`,
-                label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
-                testId: `inbox-category-${opt.id}`,
-                onSelect: () => setInboxCategoryFilter(opt.id),
-              })),
-              {
-                id: "sort-newest",
-                label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
-                dividerBefore: true,
-                onSelect: () => setInboxSortMode("newest"),
-              },
-              {
-                id: "sort-priority",
-                label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
-                onSelect: () => setInboxSortMode("priority"),
-              },
-            ]}
-          />
+        {!shellHeaderMounted ? (
+          <div
+            data-testid="mobile-inbox-toolbar"
+            className="gs-mob-inbox-toolbar"
+          >
+            <InlineMenu
+              align="start"
+              testId="inbox-filter-menu"
+              trigger={(tp) => (
+                <button
+                  {...tp}
+                  type="button"
+                  data-testid="inbox-filter-trigger"
+                  className="gs-mob-inbox-filter-btn"
+                >
+                  <span className="truncate">
+                    {activeCategoryShortLabel} · {sortMode === "newest" ? "最新" : "优先级"}
+                  </span>
+                  <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-70" />
+                </button>
+              )}
+              items={[
+                ...INBOX_CATEGORY_OPTIONS.map((opt) => ({
+                  id: `cat-${opt.id}`,
+                  label: categoryFilter === opt.id ? `✓ ${opt.label}` : opt.label,
+                  testId: `inbox-category-${opt.id}`,
+                  onSelect: () => setInboxCategoryFilter(opt.id),
+                })),
+                {
+                  id: "sort-newest",
+                  label: sortMode === "newest" ? "✓ 按最新排序" : "按最新排序",
+                  dividerBefore: true,
+                  onSelect: () => setInboxSortMode("newest"),
+                },
+                {
+                  id: "sort-priority",
+                  label: sortMode === "priority" ? "✓ 按优先级排序" : "按优先级排序",
+                  onSelect: () => setInboxSortMode("priority"),
+                },
+              ]}
+            />
 
-          <div className="flex shrink-0 items-center gap-1">
-            {allScopedActiveItems.length > 0 && !showReadHistory ? (
+            <div className="flex shrink-0 items-center gap-1">
+              {allScopedActiveItems.length > 0 && !showReadHistory ? (
+                <button
+                  type="button"
+                  data-testid="inbox-mark-all-read-btn"
+                  aria-label="全部已读"
+                  title="全部已读"
+                  onClick={handleMarkAllRead}
+                  className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StudioIcon name="check-check" size="sm" strokeWidth={1.7} />
+                </button>
+              ) : null}
               <button
                 type="button"
-                data-testid="inbox-mark-all-read-btn"
-                aria-label="全部已读"
-                title="全部已读"
-                onClick={handleMarkAllRead}
-                className="gs-mob-icon-btn text-[var(--foreground,var(--gs-text-strong))]"
+                data-testid="inbox-refresh-btn"
+                aria-label="刷新收件箱"
+                title="刷新收件箱"
+                onClick={handleRefresh}
+                className="gs-mob-icon-btn"
               >
-                <StudioIcon name="check-check" size="sm" strokeWidth={1.7} />
+                <StudioIcon name="refresh" size="sm" spin={loading} strokeWidth={1.6} />
               </button>
-            ) : null}
-            <button
-              type="button"
-              data-testid="inbox-refresh-btn"
-              aria-label="刷新收件箱"
-              title="刷新收件箱"
-              onClick={handleRefresh}
-              className="gs-mob-icon-btn"
-            >
-              <StudioIcon name="refresh" size="sm" spin={loading} strokeWidth={1.6} />
-            </button>
+            </div>
           </div>
-        </div>
+        ) : null}
 
         <div
           ref={mobileScrollRef}
@@ -1330,10 +1394,16 @@ export function TurnBasedInboxView({
                 data-testid="triage-empty-state"
                 className="flex flex-col items-center justify-center gap-3 py-10 text-center"
               >
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                <span
+                  className={`inline-flex h-[52px] w-[52px] items-center justify-center rounded-full ${
+                    showReadHistory || (effectiveScope === "current_project" && !currentProjectId)
+                      ? "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                      : "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]"
+                  }`}
+                >
                   <StudioIcon
-                    name={showReadHistory ? "history" : "check-circle"}
-                    size="md"
+                    name={showReadHistory ? "history" : "check"}
+                    size="lg"
                   />
                 </span>
                 <div className="space-y-1">
@@ -1392,7 +1462,7 @@ export function TurnBasedInboxView({
                     </span>
                   </span>
                 </div>
-                <div className="gs-v2-ib-list-box rounded-[12px]">
+                <div className="gs-v2-ib-list-box gs-mob-elevated-card">
                   {readHistoryItems.map((item) => (
                     <div
                       key={item.id}
@@ -1557,7 +1627,7 @@ export function TurnBasedInboxView({
                                 className={`gs-mob-inbox-opt-btn ${
                                   primaryOpt.tone === "danger"
                                     ? "gs-mob-inbox-opt-btn-danger"
-                                    : idx === 0
+                                    : primaryOpt.tone === "primary" || idx === 0
                                       ? "gs-mob-inbox-opt-btn-pri"
                                       : ""
                                 }`}
@@ -1679,7 +1749,7 @@ export function TurnBasedInboxView({
                         </span>
                       </span>
                     </div>
-                    <div className="gs-v2-ib-list-box rounded-[12px]">
+                    <div className="gs-v2-ib-list-box gs-mob-elevated-card">
                       {filteredScopedSections.updates.map((item) => (
                         <div
                           key={item.id}
@@ -1699,8 +1769,11 @@ export function TurnBasedInboxView({
                               </div>
                               <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                                 <span className="min-w-0 truncate">
-                                  {item.projectName}
-                                  {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
+                                  {effectiveScope === "current_project"
+                                    ? item.summary
+                                      ? stripInlineMarkdownPreview(item.summary)
+                                      : item.projectName
+                                    : `${item.projectName}${item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}`}
                                 </span>
                                 {item.timestamp > 0 ? (
                                   <span className="shrink-0 whitespace-nowrap">
@@ -1756,7 +1829,7 @@ export function TurnBasedInboxView({
                     ) : null}
 
                     {visibleAlertItems.length > 0 ? (
-                      <div className="gs-v2-ib-list-box rounded-[12px]">
+                      <div className="gs-v2-ib-list-box gs-mob-elevated-card">
                         {visibleAlertItems.map((item) => (
                           <div
                             key={item.id}

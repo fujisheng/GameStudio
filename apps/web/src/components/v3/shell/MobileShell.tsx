@@ -3,6 +3,10 @@ import type { SubscriptionUsageSummary } from "@gamestudio/protocol";
 import { resolveMobileViewLabelFromRoute } from "../../../lib/domains/domain-registry";
 import type { MobileRootTab } from "../../../lib/mobile-navigation";
 import {
+  registerMobileShellHeaderMounted,
+  useMobileRootHeaderSlot,
+} from "../../../lib/mobile-root-header-bridge";
+import {
   useOptionalStudioDataCaches,
   useOptionalStudioNavigation,
   useOptionalStudioRightDock,
@@ -52,6 +56,9 @@ export function MobileShellHeader({
   const data = useOptionalStudioDataCaches();
   const dock = useOptionalStudioRightDock();
   const v3 = useOptionalWorkspaceV3();
+  const rootSlot = useMobileRootHeaderSlot();
+
+  useEffect(() => registerMobileShellHeaderMounted(), []);
 
   const projects = data?.projects ?? [];
   const activeProject =
@@ -89,8 +96,14 @@ export function MobileShellHeader({
         headerProps.projectViewMode === "chat" ||
         headerProps.projectViewMode === "preview"));
 
+  const isProjectsRoot = activeMobileRootTab === "projects";
+  const isMeRoot =
+    activeMobileRootTab === "me" && headerProps.activeTab !== "settings";
+
   const showBack = Boolean(
-    headerProps.onNavigateBack &&
+    !isMeRoot &&
+      !isProjectsRoot &&
+      headerProps.onNavigateBack &&
       (headerProps.inWorkerLiveSession ||
         headerProps.mobileSubPane === "reader" ||
         headerProps.activeTab === "settings" ||
@@ -142,18 +155,73 @@ export function MobileShellHeader({
         ? headerProps.onToggleExecutionDrawer
         : undefined);
 
-  const isProjectsRoot = activeMobileRootTab === "projects";
-  const isMeRoot = activeMobileRootTab === "me";
+  const isCommRoot = activeMobileRootTab === "comm" && !showBack;
+  const isInboxRoot = activeMobileRootTab === "inbox" && !showBack;
   const showTitleMode = isProjectsRoot || isMeRoot;
+  const commSlot = isCommRoot && rootSlot?.tab === "comm" ? rootSlot : null;
+  const inboxSlot = isInboxRoot && rootSlot?.tab === "inbox" ? rootSlot : null;
+  const meSlot = isMeRoot && rootSlot?.tab === "me" ? rootSlot : null;
+
+  const resolvedViewLabel =
+    showTitleMode || isCommRoot
+      ? null
+      : isInboxRoot
+        ? "收件箱"
+        : viewLabel;
+
+  const resolvedPlusMenuItems = isProjectsRoot
+    ? projectsPlusMenuItems
+    : isCommRoot
+      ? [
+          ...(commSlot?.plusMenuItems ?? []),
+          ...(onToggleInspector
+            ? [
+                {
+                  id: "open-execution-queue",
+                  label: "后台执行队列",
+                  icon: "activity" as const,
+                  dividerBefore: Boolean(commSlot?.plusMenuItems?.length),
+                  testId: "mobile-open-inspector-menu-item",
+                  onSelect: onToggleInspector,
+                },
+              ]
+            : []),
+        ]
+      : undefined;
+
+  const resolvedOnOpenSearch = isMeRoot || isInboxRoot
+    ? undefined
+    : isCommRoot && commSlot?.onToggleSearch
+      ? commSlot.onToggleSearch
+      : v3
+        ? () => v3.setCommandPaletteOpen(true)
+        : undefined;
+
+  const resolvedOnToggleInspector =
+    dockStackDepth > 0 || headerProps.executionDrawerOpen
+      ? onToggleInspector
+      : showTitleMode || isCommRoot || isInboxRoot
+        ? undefined
+        : onToggleInspector;
 
   return (
     <MobileProjectHeader
       projectId={projectId}
       projectName={projectName}
-      viewLabel={showTitleMode ? null : viewLabel}
+      viewLabel={resolvedViewLabel}
+      viewLabelWithoutSlash={isInboxRoot}
       headerMode={showTitleMode ? "title" : "scope"}
       headerTitle={isMeRoot ? "我" : isProjectsRoot ? "项目" : null}
-      plusMenuItems={isProjectsRoot ? projectsPlusMenuItems : undefined}
+      plusMenuItems={resolvedPlusMenuItems}
+      inboxFilterItems={inboxSlot?.inboxFilterItems}
+      inboxFilterActive={inboxSlot?.inboxFilterActive}
+      inboxFilterLabel={inboxSlot?.inboxFilterLabel}
+      onInboxMarkAllRead={
+        inboxSlot?.inboxCanMarkAllRead ? inboxSlot.onInboxMarkAllRead : undefined
+      }
+      onRefresh={meSlot?.onMeRefresh}
+      refreshing={meSlot?.meRefreshing}
+      searchActive={Boolean(commSlot?.searchOpen)}
       mode={mode}
       onModeChange={
         projectHeaderProps?.onModeChange ??
@@ -167,17 +235,21 @@ export function MobileShellHeader({
         })
       }
       onOpenDrawer={projectHeaderProps?.onOpenDrawer ?? headerProps.onOpenDrawer}
-      onCreateWorkItem={isMeRoot || isProjectsRoot ? undefined : onCreateWorkItem}
-      createActionLabel={isProjectsRoot ? "新建与工具" : createActionLabel}
-      dockStackDepth={dockStackDepth}
-      onToggleInspector={showTitleMode ? undefined : onToggleInspector}
-      onOpenSearch={
-        isMeRoot
+      onCreateWorkItem={
+        isMeRoot || isProjectsRoot || isCommRoot || isInboxRoot
           ? undefined
-          : v3
-            ? () => v3.setCommandPaletteOpen(true)
-            : undefined
+          : onCreateWorkItem
       }
+      createActionLabel={
+        isProjectsRoot
+          ? "新建与工具"
+          : isCommRoot
+            ? (commSlot?.plusActionLabel ?? "新建会话与成员")
+            : createActionLabel
+      }
+      dockStackDepth={dockStackDepth}
+      onToggleInspector={resolvedOnToggleInspector}
+      onOpenSearch={resolvedOnOpenSearch}
       canGoBack={showTitleMode ? false : showBack}
       backLabel={headerProps.backLabel}
       onNavigateBack={headerProps.onNavigateBack}

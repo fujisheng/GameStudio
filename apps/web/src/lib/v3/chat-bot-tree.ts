@@ -482,9 +482,8 @@ export function buildChatSidebarModel({
     enabledMembers.find((m) => !isBotMemberKind(m.kind) && isSelf(m)) ?? null;
   const selfMemberId =
     selfMember?.memberId ??
-    (personalAgentJobs && personalAgentJobs.length > 0 && currentMemberId
-      ? currentMemberId
-      : null);
+    currentMemberId ??
+    (currentUser?.id ? `user:${currentUser.id}` : null);
 
   const supervisorKey = directorMember?.memberId ?? SUPERVISOR_FALLBACK_KEY;
   const homeThread = threads.find((t) => t.kind === "home" && t.archivedAt == null) ?? null;
@@ -791,7 +790,7 @@ export function buildChatSidebarModel({
     const passesActiveOnly = !activeOnly || runningPersonalCount > 0;
     const selfMatchesQuery =
       !q ||
-      `${displayName} ${roleTitle} 我的 AI Agents`.toLowerCase().includes(q);
+      `${displayName} ${roleTitle} 我的 AI 助手 我的 AI Agents`.toLowerCase().includes(q);
     const matchingWorkers = q
       ? allPersonalWorkers.filter((w) =>
           `${w.title} ${w.roleLabel} ${w.liveSummary}`.toLowerCase().includes(q),
@@ -803,7 +802,7 @@ export function buildChatSidebarModel({
       const visibleWorkers = q && !selfMatchesQuery ? matchingWorkers : allPersonalWorkers;
       const topRunning = allPersonalWorkers.find((w) => w.isRunning) ?? null;
       const latestWorker = allPersonalWorkers[0] ?? null;
-      let latestSummary = "我的 AI Agents";
+      let latestSummary = "我的个人 AI 助手 · 点击 + 随时启动";
       if (runningPersonalCount > 1 && topRunning) {
         latestSummary = `${runningPersonalCount} 个运行中 · ${topRunning.title}`;
       } else if (topRunning) {

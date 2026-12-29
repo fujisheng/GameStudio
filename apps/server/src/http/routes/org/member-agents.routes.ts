@@ -50,6 +50,22 @@ export function registerOrgMemberAgentRoutes(
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const actor = actorFromRequest(ctx, req);
+      if (
+        req.authUser?.id &&
+        (memberId === actor.memberId || memberId === `user:${req.authUser.id}`)
+      ) {
+        try {
+          ctx.memberTemplateService.ensureUserAsProjectMember(projectId, req.authUser.id, {
+            orgRole: req.authUser.role === "admin" ? "owner" : "member",
+            title: req.authUser.role === "admin" ? "管理员" : "协作者",
+          });
+        } catch (err) {
+          if (!(err instanceof ServiceError && err.code === "USER_NOT_FOUND")) {
+            throw err;
+          }
+        }
+      }
       assertMemberBelongsToProject(ctx, projectId, memberId);
       const query = validateInput(
         MemberAgentListQuerySchema,
@@ -73,9 +89,23 @@ export function registerOrgMemberAgentRoutes(
       const { projectId, memberId } = req.params as { projectId: string; memberId: string };
       assertProjectVisible(ctx, req.authUser!, projectId);
       ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "dispatch", projectId);
-      assertMemberBelongsToProject(ctx, projectId, memberId);
-
       const actor = actorFromRequest(ctx, req);
+      if (
+        req.authUser?.id &&
+        (memberId === actor.memberId || memberId === `user:${req.authUser.id}`)
+      ) {
+        try {
+          ctx.memberTemplateService.ensureUserAsProjectMember(projectId, req.authUser.id, {
+            orgRole: req.authUser.role === "admin" ? "owner" : "member",
+            title: req.authUser.role === "admin" ? "管理员" : "协作者",
+          });
+        } catch (err) {
+          if (!(err instanceof ServiceError && err.code === "USER_NOT_FOUND")) {
+            throw err;
+          }
+        }
+      }
+      assertMemberBelongsToProject(ctx, projectId, memberId);
       if (memberId !== actor.memberId) {
         const canSpawnForOther =
           isProjectOwnerUser(ctx, projectId, actor.userId, actor.memberId) ||

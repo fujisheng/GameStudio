@@ -345,7 +345,7 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
             onClick={() =>
               setViewMode((prev) => (prev === "kanban" ? "timeline" : "kanban"))
             }
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[12px] font-medium whitespace-nowrap text-[var(--foreground,var(--gs-text-strong))]"
+            className="inline-flex min-h-[42px] shrink-0 items-center gap-1 rounded-full border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 text-[12px] font-medium whitespace-nowrap text-[var(--foreground,var(--gs-text-strong))]"
           >
             <StudioIcon name={viewMode === "kanban" ? "gantt-chart" : "kanban"} size="xs" />
             <span>{viewMode === "kanban" ? "时间轴" : "看板"}</span>
@@ -376,7 +376,7 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
               timelineGroups.map((group) => (
                 <section
                   key={group.name}
-                  className="flex flex-col gap-2 rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] p-3.5"
+                  className="flex flex-col gap-2 gs-mob-elevated-card p-3.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="truncate text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
@@ -462,7 +462,7 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                 description="切换上方状态胶囊查看其他列，或从任务中流转至此。"
               />
             ) : (
-              activeItems.map((item) => {
+              [...activeItems].sort((a, b) => (a.number ?? 0) - (b.number ?? 0)).map((item) => {
                 const derived = deriveWorkItemLifecycle(
                   item,
                   linkedJobsByWorkItemId.get(item.id),
@@ -476,6 +476,13 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                   derived.exception === "failed";
                 const isRunning =
                   derived.stage === "executing" && derived.exception === "none";
+                const priLabel = (item.priority || "p2").toUpperCase();
+                const priClass =
+                  priLabel === "P0"
+                    ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
+                    : priLabel === "P1"
+                      ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
+                      : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--muted-foreground,var(--gs-text-muted))]";
 
                 return (
                   <article
@@ -483,13 +490,8 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                     data-testid={`mobile-board-card-${item.id}`}
                     className="gs-mob-wb-card"
                   >
-                    <button
-                      type="button"
-                      data-testid={`mobile-board-card-open-${item.id}`}
-                      onClick={() => openTaskDetail(item.id)}
-                      className="flex w-full flex-col items-stretch overflow-hidden gap-1.5 border-0 bg-transparent p-0 text-left"
-                    >
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <StatusDot
                           tone={
                             isBlocked
@@ -506,53 +508,75 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                           pulse={isRunning}
                         />
                         <span className="font-mono">{formatWorkItemKey(item)}</span>
+                        <span className={`rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium leading-[13px] ${priClass}`}>
+                          {priLabel}
+                        </span>
                         {isBlocked ? (
-                          <span className="rounded-[6px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                          <span className="rounded-[5px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-1.5 py-0.5 text-[11px] font-medium leading-[13px] text-[var(--destructive,var(--gs-danger))]">
                             阻塞
                           </span>
                         ) : null}
                         {derived.needsYou ? (
-                          <span className="rounded-[6px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--warning,var(--gs-warning))]">
+                          <span className="rounded-[5px] bg-[var(--warning-soft,var(--gs-warning-soft))] px-1.5 py-0.5 text-[11px] font-medium leading-[13px] text-[var(--warning,var(--gs-warning))]">
                             待拍板
                           </span>
                         ) : null}
                       </div>
-                      <h3 className="m-0 text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
-                        {item.title}
-                      </h3>
-                    </button>
-
-                    <div className="flex items-center justify-between gap-2 border-t border-[var(--border,var(--gs-border))] pt-1.5">
-                      <div className="flex min-w-0 items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {assignee ? (
                           <>
                             <MemberAvatar
-                              size="sm"
+                              size="xs"
                               kind={assignee.kind}
                               avatar={assignee.avatar}
                               displayName={assignee.displayName}
                               className="rounded-full"
                             />
-                            <span className="truncate text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            <span className="max-w-[76px] truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {assignee.displayName}
                             </span>
                           </>
                         ) : (
-                          <span className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                          <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                             未指派
                           </span>
                         )}
                       </div>
+                    </div>
 
+                    <button
+                      type="button"
+                      data-testid={`mobile-board-card-open-${item.id}`}
+                      onClick={() => openTaskDetail(item.id)}
+                      className="flex w-full flex-col items-stretch gap-1 overflow-hidden border-0 bg-transparent p-0 text-left"
+                    >
+                      <h3 className="m-0 text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
+                        {item.title}
+                      </h3>
+                      {item.descriptionMd?.trim() ? (
+                        <p className="m-0 line-clamp-2 text-[12px] leading-[17px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {item.descriptionMd.trim()}
+                        </p>
+                      ) : null}
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
                         data-testid={`mobile-board-move-btn-${item.id}`}
                         disabled={movingItemId === item.id}
                         onClick={() => setMoveTargetItem(item)}
-                        className="gs-mob-wb-move-btn"
+                        className="gs-mob-wb-move-btn min-h-[42px]"
                       >
                         <StudioIcon name="arrow-up-down" size="xs" />
                         <span>流转状态</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openTaskDetail(item.id)}
+                        className="gs-mob-wb-move-btn min-h-[42px]"
+                      >
+                        <span>查看详情</span>
                       </button>
                     </div>
                   </article>

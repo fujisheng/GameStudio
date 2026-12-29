@@ -1,6 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
+import fs from "node:fs";
+import path from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +38,7 @@ import { MemberChatView } from "../src/components/v3/comm/MemberChatView";
 import { OrgMessageCard } from "../src/components/v3/comm/OrgMessageCard";
 import { AllProjectsCommView } from "../src/components/v3/global/AllProjectsCommView";
 import { MobileCommPage } from "../src/components/v3/mobile/MobileCommPage";
+import { MobileShellHeader } from "../src/components/v3/shell/MobileShell";
 
 const NOW = 1_767_100_000_000;
 const MIN = 60_000;
@@ -545,7 +548,7 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
 
     // Tap personal agent row -> opens full-screen MobileWorkerLiveView (NOT openWorkerLiveSession)
     const workerBtn = await screen.findByTestId("mobile-comm-worker-tkt-ma-1");
-    expect(workerBtn.className).toContain("min-h-[44px]");
+    expect(workerBtn.className).toContain("gs-mob-comm-child");
     await user.click(workerBtn);
     expect(await screen.findByTestId("mobile-worker-live-view")).toBeInTheDocument();
     expect(openWorkerSpy).not.toHaveBeenCalled();
@@ -600,8 +603,15 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
 
     const devChildren = await screen.findByTestId(`comm-member-sessions-${DEV_BOT.memberId}`);
     const mainBtn = within(devChildren).getByTestId(`mobile-comm-bot-main-${DEV_BOT.memberId}`);
-    expect(mainBtn.className).toContain("h-[44px]");
-    expect(mainBtn.className).toContain("border-0");
+    expect(mainBtn.className).toContain("gs-mob-comm-child");
+    expect(mainBtn.className).not.toContain("surface-selected");
+    const commCss = fs.readFileSync(
+      path.resolve(__dirname, "../src/styles/v3/comm.css"),
+      "utf8",
+    );
+    const childCss = commCss.match(/\.gs-mob-comm-child\s*\{[\s\S]*?\}/)?.[0] ?? "";
+    expect(childCss).toContain("min-height: 44px;");
+    expect(childCss).toContain("border: 0;");
 
     expect(within(devChildren).getByTestId(`mobile-comm-threads-label-${DEV_BOT.memberId}`)).toHaveTextContent("子会话");
     expect(within(devChildren).getByTestId(`mobile-comm-threads-more-${DEV_BOT.memberId}`)).toHaveTextContent("查看更多 (1)");
@@ -913,5 +923,91 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     await user.click(pill);
     const sheet = await screen.findByTestId("mobile-comm-subagents-sheet");
     expect(within(sheet).getByTestId("mobile-subagents-worker-tkt-bot-run-9")).toBeInTheDocument();
+  });
+
+  it("v9.1: integrates single 48px header with hidden-by-default search, no floating ..., flush 主聊天, tree guide, and always-visible 我的 AI 助手 even with bot-only members", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: PROJ_A.id, status: "idle" } as never,
+      messages: [],
+      jobs: [],
+      skills: [],
+    });
+    vi.spyOn(api, "listMemberAgents").mockResolvedValue({
+      projectId: PROJ_A.id,
+      memberId: DIRECTOR.memberId,
+      agents: [],
+    });
+
+    render(
+      <StudioContext.Provider value={makeStudio()}>
+        <ToastProvider>
+          <div className="flex flex-col">
+            <MobileShellHeader
+              activeMobileRootTab="comm"
+              headerProps={{
+                settingsSection: "general",
+                connectionChannel: "lan_direct",
+                onOpenSettings: vi.fn(),
+                displayName: "制作人",
+                username: "admin",
+                roleLabel: "Owner",
+                mustChangePassword: false,
+                loadingData: false,
+                topAccountMenuOpen: false,
+                onTopAccountMenuOpenChange: vi.fn(),
+                onOpenAccountModal: vi.fn(),
+                onRefreshAll: vi.fn(),
+                onLogout: vi.fn(),
+                activeTab: "chat",
+                projectViewMode: "comm",
+                projectName: "3DBubbleShoter",
+                wsStatus: "connected",
+                triageCount: 13,
+                activeWorkersCount: 0,
+                mobileDrawerOpen: false,
+                executionDrawerOpen: false,
+                onOpenDrawer: vi.fn(),
+                onToggleExecutionDrawer: vi.fn(),
+                onNavigateBack: vi.fn(),
+                canGoBack: false,
+              }}
+            />
+            <MobileCommPage
+              projectId={PROJ_A.id}
+              // Simulate legacy project whose project_members contains ONLY bots (no human row)
+              members={[DIRECTOR, DEV_BOT]}
+              directorMember={DIRECTOR}
+              threads={[]}
+              onThreadsChange={vi.fn()}
+              onOpenCreateGroup={vi.fn()}
+            />
+          </div>
+        </ToastProvider>
+      </StudioContext.Provider>,
+    );
+
+    const header = screen.getByTestId("mobile-project-header");
+    expect(within(header).queryByTestId("mobile-header-view-label")).toBeNull();
+    expect(within(header).queryByTestId("mobile-open-inspector-button")).toBeNull();
+    expect(screen.queryByTestId("mobile-comm-control-bar")).toBeNull();
+    expect(screen.queryByTestId("mobile-comm-search-input")).toBeNull();
+
+    // Tap header search toggle -> expands inline search bar
+    await user.click(within(header).getByTestId("mobile-header-search-btn"));
+    expect(await screen.findByTestId("mobile-comm-search-input")).toBeInTheDocument();
+    await user.click(screen.getByTestId("mobile-comm-search-cancel"));
+    await waitFor(() => expect(screen.queryByTestId("mobile-comm-search-input")).toBeNull());
+
+    // Human 我的 AI 助手 renders even without explicit human member row
+    expect(await screen.findByTestId("mobile-comm-my-agents-row")).toBeInTheDocument();
+
+    // No floating ... button on mobile bot row; expanded sub-list uses tree guide + flush 主聊天
+    expect(screen.queryByTestId(`comm-member-more-${DEV_BOT.memberId}`)).toBeNull();
+    const supChildren = await screen.findByTestId("mobile-comm-supervisor-children");
+    expect(supChildren.className).toContain("gs-mob-comm-sublist");
+    const mainBtn = within(supChildren).getByTestId(`mobile-comm-bot-main-${DIRECTOR.memberId}`);
+    expect(mainBtn.className).toContain("gs-mob-comm-child-strong");
+    expect(mainBtn.className).not.toContain("surface-selected");
   });
 });

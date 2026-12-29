@@ -238,7 +238,7 @@ export function MobileHostConnectionCard({
     <section
       data-testid="mobile-host-health-card"
       aria-label="主机连接状态"
-      className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))]"
+      className="overflow-hidden gs-mob-elevated-card"
     >
       <div className="flex min-w-0 items-center justify-between gap-3 px-3.5 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -271,6 +271,17 @@ export function MobileHostConnectionCard({
             </div>
           </div>
         </div>
+        <span
+          className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-[15px] ${
+            isUnreachable
+              ? "bg-[var(--destructive-soft,var(--gs-danger-soft))] text-[var(--destructive,var(--gs-danger))]"
+              : isRelay || wsStatus === "connecting"
+                ? "bg-[var(--warning-soft,var(--gs-warning-soft))] text-[var(--warning,var(--gs-warning))]"
+                : "bg-[var(--success-soft,var(--gs-success-soft))] text-[var(--success,var(--gs-success))]"
+          }`}
+        >
+          {isUnreachable ? "离线" : wsStatus === "connecting" ? "重连" : isRelay ? "中转" : "在线"}
+        </span>
       </div>
 
       {statusNote ? (
@@ -283,7 +294,7 @@ export function MobileHostConnectionCard({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-3 divide-x divide-[var(--border,var(--gs-border))] border-t border-[var(--border,var(--gs-border))]">
+      <div className="grid grid-cols-3 gap-1.5 px-3 pb-3 pt-1">
         <button
           type="button"
           data-testid="mobile-host-qr-pair-btn"
@@ -291,7 +302,7 @@ export function MobileHostConnectionCard({
             setPairingError(null);
             setQrOpen(true);
           }}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="flex min-h-[42px] items-center justify-center gap-1 rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <StudioIcon name="qr-code" size="xs" tone="muted" />
           <span className="truncate">扫码配对</span>
@@ -301,7 +312,7 @@ export function MobileHostConnectionCard({
           type="button"
           data-testid="mobile-host-lan-discover-btn"
           onClick={() => setLanOpen(true)}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="flex min-h-[42px] items-center justify-center gap-1 rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <StudioIcon name="radio" size="xs" tone="muted" />
           <span className="truncate">局域网发现</span>
@@ -311,7 +322,7 @@ export function MobileHostConnectionCard({
           type="button"
           data-testid="mobile-host-relay-toggle-btn"
           onClick={handleToggleRelay}
-          className="flex min-h-[44px] items-center justify-center gap-1.5 bg-transparent px-2 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          className="flex min-h-[42px] items-center justify-center gap-1 rounded-[10px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
         >
           <StudioIcon name="globe" size="xs" tone="muted" />
           <span className="truncate">切换中转</span>

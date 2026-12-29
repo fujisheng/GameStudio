@@ -89,6 +89,18 @@ export function registerOrgMemberRoutes(
       };
     }
     lazyBackfillDefaultDirectorForLegacyProject(ctx, projectId);
+    if (req.authUser?.id && !req.bridgeAuth) {
+      try {
+        ctx.memberTemplateService.ensureUserAsProjectMember(projectId, req.authUser.id, {
+          orgRole: req.authUser.role === "admin" ? "owner" : "member",
+          title: req.authUser.role === "admin" ? "管理员" : "协作者",
+        });
+      } catch (err) {
+        if (!(err instanceof ServiceError && err.code === "USER_NOT_FOUND")) {
+          throw err;
+        }
+      }
+    }
     return {
       members: ctx.memberTemplateService.listProjectOrgMembers(projectId),
       orgSettings: ctx.orgSettingsService.getProjectOrgConfig(projectId),
