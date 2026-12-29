@@ -1,6 +1,6 @@
 ---
 name: gamestudio-dev-verify
-description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 395 个测试文件 / 2,605 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
+description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 401 个测试文件 / 2,637 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
 ---
 
 # GameStudio 全栈开发与验证（Dev & Verify）
@@ -25,7 +25,7 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    npm run verify:ui-static
    ```
-   - `check-migrations.mjs` 确认 SQLite 迁移前缀严格唯一（现行 `001..053`，共 53 个，含 `050_unified_member_runtime_and_missions.sql`、`051_unified_supervisor_chat_backfill.sql`、`052_global_org_scope.sql`、`053_scheduling_workspace_telemetry_v2.sql`）。
+   - `check-migrations.mjs` 确认 SQLite 迁移前缀严格唯一（现行 `001..055`，共 55 个，含 `050_unified_member_runtime_and_missions.sql`、`051_unified_supervisor_chat_backfill.sql`、`052_global_org_scope.sql`、`053_scheduling_workspace_telemetry_v2.sql`、`054_inbox_read_state.sql`、`055_backfill_legacy_message_authorship.sql`）。
    - `sync-versions.mjs --check` 确认跨端版本号单源一致（`inSync: true`）。
    - `verify:ui-static` 执行 8 项 UI 静态规则扫描（须 **0 hits**）。
 
@@ -35,7 +35,7 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
    ```
-   - **现行测试基线**：`395` 个测试文件 / `2,605` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含本机桌面免登录密钥握手 / 中转硬拦截 / LaunchAgent 零 TCC 双库保护 / 零闪屏直进与远端账密设置闭环、统一项目主管常驻单脑主干、11 域 / `161` 条 Org 路由、全局多机器人与跨项目群聊、Pre-Flight 缓存检出、12 类错误分类与 `waiting_auth_recovery` 就地恢复、4 模解耦 `WorkspaceManager` / 5 层只读沙盒 / 5 道 GC 安全闸门、18 阶段遥测与诚实活跃计数、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收、7 道 Token 防漏闸门默认平衡省流档以及 **Mobile v9.0/v9.1** 4-Tab 极简外壳 / 统一沟通与 AI 助手 / Inbox Zero / 单项目工作台回归）。
+   - **现行测试基线**：`401` 个测试文件 / `2,637` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含 Wave A 体验修复［收件箱服务端水位线、统一 `useChatAutoScroll`、历史作者回填与最新 N 条分页、顶部「我的会话」分组］、本机桌面免登录密钥握手 / 中转硬拦截 / LaunchAgent 零 TCC 双库保护 / 零闪屏直进与远端账密设置闭环、统一项目主管常驻单脑主干、11 域 / `161` 条 Org 路由、全局多机器人与跨项目群聊、Pre-Flight 缓存检出、12 类错误分类与 `waiting_auth_recovery` 就地恢复、4 模解耦 `WorkspaceManager` / 5 层只读沙盒 / 5 道 GC 安全闸门、18 阶段遥测与诚实活跃计数、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收、7 道 Token 防漏闸门默认平衡省流档以及 **Mobile v9.0/v9.1** 4-Tab 极简外壳 / 统一沟通与 AI 助手 / Inbox Zero / 单项目工作台回归）。
    - 架构治理波次推进中测试文件数与用例数可能动态变化，**通过标准为全量 `0 failed`**。
 
 3. **服务端 / 前端改动追加实测**：
