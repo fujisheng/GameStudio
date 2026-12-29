@@ -150,7 +150,7 @@ export function buildSetupPlan(opts = {}) {
   const certName = String(opts.certName || DEFAULT_LOCAL_CERT_NAME).trim() || DEFAULT_LOCAL_CERT_NAME;
   const homeDir = opts.homeDir || os.homedir();
   const keychainPath =
-    opts.keychainPath || path.join(homeDir, "Library", "Keychains", "login.keychain-db");
+    opts.keychainPath || path.posix.join(homeDir, "Library", "Keychains", "login.keychain-db");
   const validityDays = Number.isInteger(opts.validityDays) && opts.validityDays > 0 ? opts.validityDays : 3650;
 
   return {
@@ -184,7 +184,7 @@ export function runSetup(opts = {}) {
   const certName = String(opts.certName || DEFAULT_LOCAL_CERT_NAME).trim() || DEFAULT_LOCAL_CERT_NAME;
   const homeDir = opts.homeDir || os.homedir();
   const keychainPath =
-    opts.keychainPath || path.join(homeDir, "Library", "Keychains", "login.keychain-db");
+    opts.keychainPath || path.posix.join(homeDir, "Library", "Keychains", "login.keychain-db");
   const validityDays = Number.isInteger(opts.validityDays) && opts.validityDays > 0 ? opts.validityDays : 3650;
   const execFn = opts.execFn ?? defaultExec;
   const plan = buildSetupPlan({ certName, homeDir, keychainPath, validityDays });

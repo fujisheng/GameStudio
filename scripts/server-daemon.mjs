@@ -46,11 +46,11 @@ export function sanitizePathEntry(rawEntry) {
 
 export function buildEnrichedPath(nodeBin, homeDir, rawPath = "") {
   const candidates = [
-    path.dirname(nodeBin),
-    path.join(homeDir, ".local", "bin"),
+    path.posix.dirname(nodeBin),
+    path.posix.join(homeDir, ".local", "bin"),
     "/opt/homebrew/bin",
     "/usr/local/bin",
-    ...String(rawPath || "").split(path.delimiter),
+    ...String(rawPath || "").split(":"),
     "/usr/bin",
     "/bin",
     "/usr/sbin",
