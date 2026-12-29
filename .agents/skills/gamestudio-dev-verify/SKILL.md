@@ -1,6 +1,6 @@
 ---
 name: gamestudio-dev-verify
-description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 374 个测试文件 / 2,461 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
+description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 379 个测试文件 / 2,505 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
 ---
 
 # GameStudio 全栈开发与验证（Dev & Verify）
@@ -35,10 +35,10 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
    ```
-   - **现行测试基线**：`374` 个测试文件 / `2,461` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含统一项目主管常驻单脑主干、11 域 / `161` 条 Org 路由、全局多机器人与跨项目群聊、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收与 7 道 Token 防漏闸门默认平衡省流档回归）。
+   - **现行测试基线**：`379` 个测试文件 / `2,505` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含统一项目主管常驻单脑主干、11 域 / `161` 条 Org 路由、全局多机器人与跨项目群聊、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收、7 道 Token 防漏闸门默认平衡省流档以及 **Mobile v9.0** 4-Tab 极简外壳 / 统一沟通与 AI 助手 / Inbox Zero / 单项目工作台回归）。
    - 架构治理波次推进中测试文件数与用例数可能动态变化，**通过标准为全量 `0 failed`**。
 
 3. **服务端 / 前端改动追加实测**：
    - **UI 静态与视觉自测**：前端/样式/布局改动须通过 `npm run verify:ui-static`（8 项静态门禁 0 hits）、`npm run verify:ui-selftest`（`--self-test --port 3992`）与 `npm run verify:ui-real`（`0 console errors`）。
-   - **视口与架构基准**：桌面 **`1440×900`**（兼顾 `1280×800`）v8.0 / R7 7 域 `3+1` 空间架构（Col 1 `52/180px` 可拖、Col 2 `260px` 禁折叠、Col 3 默认 `1128px / 78.3%`、Col 4 方案 A 按需辅助面板 + `36px` 独立工具轨），移动 **`390×844`** 5-Tab 底栏布局（收件箱 / 会话 / 任务 / 预览 / 更多）。
+   - **视口与架构基准**：桌面 **`1440×900`**（兼顾 `1280×800`）v8.0 / R7 7 域 `3+1` 空间架构（Col 1 `52/180px` 可拖、Col 2 `260px` 禁折叠、Col 3 默认 `1128px / 78.3%`、Col 4 方案 A 按需辅助面板 + `36px` 独立工具轨），移动 **`390×844`** **Mobile v9.0** `48px` 单顶栏 + 4-Tab 底栏（沟通 / 收件箱 / 项目 / 我）+ 单页推入栈（沉浸态隐藏底栏，已退役 `MobileMorePopover` / `MobileStudioPagesList`）。
    - **服务端联调**：仅在发版或需要刷新运行中 `:3900` 编译产物时执行**单次** `npm run server:restart`，随后核对 `GET /healthz`（`ok: true`、`serverCodeStale: false`、`pendingMigrationsCount: 0`）以及 `/api/studio/overview`、`/api/plugins`、`/knowledge`、`/ledgers`、`/dispatch` 返回。

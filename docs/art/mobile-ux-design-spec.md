@@ -1,7 +1,10 @@
 ---
-status: canonical
+status: superseded
 version: 1.0
+superseded_by: docs/art/ui-design-system.md
 ---
+
+> **已废弃（superseded）**：本文档记录早期移动端探索规范，现已被 **Mobile v9.0**（4-Tab `沟通 / 收件箱 / 项目 / 我` + `48px` 单顶栏 + 单页推入栈）取代。现行唯一权威规范见 [docs/art/ui-design-system.md §6](ui-design-system.md#6-移动端规范mobile-v90--390844-4-tab--单页推入栈)。
 
 # GameStudio Mobile UX 设计规范与竞品取舍基线
 

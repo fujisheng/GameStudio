@@ -234,14 +234,23 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
 - **36 款风格 A 统一职业头像与全站正圆徽标（R6 精修）**：9 大游戏职业 × 4 款 `256×256` WebP（`apps/web/public/avatars/studio-a/`，人类与机器人 100% 共用，40 个旧 ID `b01..b12` / `h01..h12` / `preset-1..8` / `bot-1..8` 确定性映射）；全部头像、项目徽标与群聊 `#` 徽标**统一 100% 正圆形**（`rounded-full`、`data-avatar-shape="circle"`）；`AvatarPickerModal` 采用单行职业筛选 + `6×6` 统一网格（支持 PNG/JPEG/WebP ≤2MB 上传与重置），**禁止点击头部头像直接改头像**，机器人资料页与项目团队统一经显式「头像设置」触发；用户自身统一身份（`displayName` + 36 款头像 + 可配置职位/头衔 `roleTitle`，持久化于 DB 迁移 `048_user_role_title.sql`）经 `resolveCurrentUserIdentity` 实时同步至设置、账户菜单、团队与全部聊天流。
 - **极细自动隐藏滚动条与固定高度弹框（R6 精修）**：全站滚动条统一 `5px` 极细圆角透明轨道，静息透明 → 滚动加 `data-gs-scrolling="true"` 显现 → 停滚 `2s` 淡出（`auto-hide-scrollbars.ts/css`，零触碰 `scrollTop`/`overflow` 保持 `1fe9316`）；多页签/多步骤/列表型弹框采用 `.gs-modal-fixed-height` 固定高度与粘性页脚、内容区内部滚动，切页零高度跳动。
 
-## 6. 移动端规范（`390×844` 与 `3+1` 零认知折损对齐）
+## 6. 移动端规范（Mobile v9.0 · `390×844` 4-Tab + 单页推入栈）
 
-- **顶栏项目切换器（`44px`，`MobileProjectHeader`）**：左侧 `[徽标 当前项目名 ▾]` 胶囊弹 **Bottom-Sheet 项目切换面板**；右侧 `[🔍]`（**`comm` 列表页隐藏重复外部放大镜**）+ 上下文 `[+]` + 右栏栈深度 `[◧N]`；详情页单返回钮且 `HF-R2-1` `/profile` 请求 `<= 2`。
-- **底部 5 等分导航栏（`MobileTabBar`）与 3 分组 `MobileMorePopover`**：贴底零横向溢出，单项高 `≥ 44px`，严禁泄漏桌面 `right-dock-utility-cluster`，含 **4 个直达 Tab（`收件箱`［唯一数字角标］/ `会话` / `任务` / `预览`）+ 右侧 `更多` 锚定浮层菜单**，分 3 组：
-  1. **当前项目**：`文档（报告 · Wiki）`、`团队与能力`；
-  2. **工具**：`内置浏览器`（解除 `desktopOnly` 限制）、`执行轨迹与队列`、`连接器`、`通知中心`（**仅 `6px` `--brand` 圆点**）；
-  3. **全局与账户**：`全部项目与工作室`（`GlobalOverview` + `MobileStudioPagesList` **共 8 项工具［管理员视角，无 `方案讨论室`］含救回的 `通用能力库` 并保留 `全局调度`**）、`设置与模型矩阵`（`MobileSettingsHome`）。
-- **单列钻取与统一 `MobileHyperlinkSheet` LIFO 栈**：列表中点击条目推入全宽详情页（绝不并排挤出嵌套侧栏）；`RightDockHost` 在 `< 1024px` 直接委托单一 `MobileHyperlinkSheet`（`100dvh`，`id="execution-inspector-drawer"`），全 20 Pane 严格 LIFO 堆栈（`2/2 → 1/1 → closed`）；`< 1024px` 下 `Dialog` 转 `Sheet`；零新增原生插件，Mobile OTA **`minNativeVersion=0.5.0`**。
+> 说明：旧版 5-Tab 底栏（`收件箱 / 会话 / 任务 / 预览 / 更多`）、`44px` 顶栏、`MobileMorePopover` 与 `MobileStudioPagesList` 已于 **Mobile v9.0** 正式退役（`superseded`），严禁复现。
+
+- **单顶栏铁律（`48px + env(safe-area-inset-top)`）**：`.gs-mob-head`、`.gs-mob-pushed-head`、`.gs-mob-hyperlink-head` 与 `.gs-unified-chat-header` 统一预留顶部安全区；`.gs-mob-suppress-inner-header` 在 `< 1024px` 自动抑制嵌套桌面 `PageHeader`。`comm` 列表页隐藏重复放大镜；详情页单返回钮且 `HF-R2-1` `/profile` 请求 `<= 2`。
+- **冷启动默认与精确 4-Tab 底栏（`MOBILE_PRIMARY_TABS`）**：冷启动默认进入 **`沟通`（`comm`）**；底部导航严格为 4 等分（单项高 `≥ 44px`，严禁泄漏桌面 `right-dock-utility-cluster`）：**`沟通`（`comm`）· `收件箱`（`inbox`，全站移动端唯一琥珀数字角标 `mobile-tab-inbox-badge`）· `项目`（`projects`）· `我`（`me`）**。
+- **沉浸态自动隐藏底栏（`shouldHideMobileTabBar` → `return null`）**：进入全屏会话、Worker / AI 助手实时会话、压栈单项目工作台（`projectWorkbenchId != null`）、任务/文档/预览/报告详情、设置子页、工作室治理中心/工具页、`MobileHyperlinkSheet` 及软键盘弹起态时完全收起底栏，释放全部垂直空间；根屏幕移除冲突的左缘滑开项目抽屉手势，仅推入详情支持左缘返回。
+- **Tab 1 `沟通`（统一单项目与全部项目）**：`MobileCommPage` 与 `MobileCommGlobalView` 共享统一 `mobile-comm-page` 外壳（内联筛选 `全部 · 未读 · 运行中 · 群聊` + 搜索 + `+` 操作表，消除旧双层 40px 页签与悬停箭头）。支持人类「我的 AI 助手」行、Bot 三层子树（`主聊天 / 子会话［3+5］ / AI 助手［3+5］`，`44px` 无框子行）、`scheduling_tickets` 与 `orca_worker_jobs` 合并至顶栏 **`AI 助手 (N)`** 胶囊与 **`MobileCommSubAgentsSheet`** 底部抽屉（`主聊天` 中性选中态、无蓝框）、全屏 `MobileWorkerLiveView`、动态群 `结项归档` 与已结项只读页脚；`< 1024px` 输入框采用紧凑排布、`40×40px` `+`/发送钮、`16px` 防缩放字号与 `useSwipeDismissKeyboard` 下滑收起键盘。
+- **Tab 2 `收件箱`（Inbox Zero）**：单 `44px` `mobile-inbox-toolbar`（筛选/排序 + `44×44px` 全部已读与刷新），移除重复 `inbox-page-header` 与 `working / 推进中` 分组；待拍板卡片一键选项折叠 + `2.5s` 可撤销 Toast；`已完成交付` 行标题前缀截断而相对时间保持 `shrink-0 whitespace-nowrap` 不断词，点入全屏 `InboxInlineReportPane`。
+- **Tab 3 `项目` 与压栈单项目工作台（`MobileProjectWorkbench`）**：根页 `MobileProjectsTabView` 提供 3 段式脉搏条（`活跃项目 / 运行中 Agent / 待我拍板`）、`40×40px` 正圆项目徽标、进度条与 `设为作用域`；点击卡片压栈进入 5 下划线子页签单项目工作台（隐藏底栏，三级详情时隐藏工作台顶栏保持单顶栏）：
+  1. **`任务`（`MobileWorkbenchTasksTab`）**：单搜索 + 状态筛选，隐藏空组，压栈全屏详情/报告；
+  2. **`看板`（`MobileWorkbenchBoardTab`）**：单列激活模式（绝不挤压 4 列），`390px` 紧凑 4 态切换条 + `0.5px` 竖线分隔 `时间轴` 轻开关（全数可见零裁切）+ `流转状态` 底部抽屉；
+  3. **`文档`（`MobileWorkbenchDocsTab`）**：单搜索 + 6 桶默认折叠目录（隐藏 0 文档空桶）+ 全屏阅读器与 `ReportAnnotationsPanel` 批注抽屉；
+  4. **`预览`（`MobileWorkbenchPreviewTab` + `MobileFullscreenPreviewOverlay`）**：主 CTA 进入 `100dvh` 零毛玻璃全屏实时预览浮丸（无 `starterWebDir` 时守卫不挂载 iframe 防 404），下方仅留 `验收截图` 与 `构建报告`；
+  5. **`团队`（`MobileWorkbenchTeamTab`）**：顶置 v0.9.0 `ProjectRuntimePolicySection`（3 档省流 / 热会话 / 预算拆分）+ 成员名录（正圆头像）+ 6 项项目治理压栈子页（`组织架构 · 待审提议 · 成本与护栏 · 工作流与自动化 · 外部渠道 · 项目设置`）。
+- **Tab 4 `我`（`MobileSettingsHome`）**：顶部不可直点 `48×48px` 正圆风格 A 头像 + 显式 `44px` `头像与资料` 钮、置顶 **`MobileHostConnectionCard`**（连接状态点严格绑定真实可达性，同源 Web 已连接显示 `window.location.host` 禁误报「未连接」，提供 `扫码配对` / `局域网发现` / `切换中转`）、快捷入口（搜索 / 额度 / 创意工作室 / 工作室治理 → `MobileGovernanceHubView` 5 项全局工具）、R7 **3 组 12 项设置列表**（压栈设置详情单顶栏 `← 我`，移动端彻底移除 `SettingsInlineSidebar`）以及刷新/登出二次确认。
+- **单一 LIFO `MobileHyperlinkSheet` 与输入防缩放**：`< 1024px` 下 `Dialog` 转 `Sheet`，全 20 Pane 收口 `MobileHyperlinkSheet`（仅 `depth >= 2` 显示 `(pos/depth)` 栈深胶囊，开关自动快照/恢复底层滚动位置）；`< 640px` 输入框强制 `font-size: 16px; line-height: 22px`；零新增原生插件，Mobile OTA **`minNativeVersion=0.5.0`**。
 
 ## 7. 7 项静态 + Style v4 + `3+1` + v8.0 自动化视觉门禁
 
@@ -284,4 +293,4 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   1. **`r7:settings-3groups-12items`**：设置 Col 2 侧栏分组严格为 `preferences / agents / connections`（3 组，禁旧 `studio` 组），导航项总数精确为 `12` 且保留 `models`、`templates`、`studio_members`、`plugins`。
   2. **`r7:plugins-unified-9-no-legacy-section`**：严禁复现 `#settings-markdown-plugins-section` / `settings-plugin-toggle-*` 旧区块；未筛选态统一插件列表项 `>= 9` 且包含全部 6 个内置 `markdown_renderer`（`gs.diagram`、`gs.media-player`、`gs.callout`、`gs.math`、`gs.attachment-links`、`gs.code-script`）。
   3. **`r7:settings-no-promode-or-dead-switches`**：设置内容区严禁复现 `pro-mode-toggle`、「专业工程视图」文案、`#settings-org-budget-link-section` 空壳预算跳转卡、6 个死 `org-feature-flag-*` 开关及模板自我跳转按钮。
-- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`。
+- **验收命令**：`node --check scripts/verify-ui-v3-visual.mjs && node scripts/verify-ui-v3-visual.mjs --static-gates && TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio node scripts/verify-ui-v3-visual.mjs --self-test --port 3992`（Mobile v9.0 几何门禁：`geometry:mobile-header` = **`48px`**，`geometry:mobile-tab-bar-items` = **`4`**，基线 `app-baseline-desktop` `PASS 32 · FAIL 0`、`app-baseline-mobile` `PASS 28 · FAIL 0`）。

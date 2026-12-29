@@ -36,8 +36,9 @@ description: GameStudio UI 设计规范 v8.0（7 域 3+1 空间架构 + 左上�
    - 非 macOS Electron 启用 `--gs-nonmac-electron-inset-r: 138px`；`data-col4-open="false"` → Col 3 顶栏；`data-col4-open="true"` → 迁移至 Col 4 顶栏（`minWidth ≥ 340px`）。
 6. **L1–L4 语法、图标优先与 6 条反神秘肉护栏**：
    - 按钮高度 `⊆ {24, 28, 32, 48}`、中心 Y 极差 `≤ 4px`、L4 `≤ 4` 汉字且每屏 `≤ 1` 枚；平台感知快捷键；严守 6 条反神秘肉护栏。
-7. **移动端（`390×844`）对齐**：
-   - `44px` `MobileProjectHeader` Bottom-Sheet 切换器（**`comm` 列表页隐藏重复外部放大镜**，详情页单返回钮且 `/profile` 请求 `<=2`）+ 5 等分 `MobileTabBar`（**`收件箱`［唯一数字角标］/ `会话` / `任务` / `预览` / `更多`**）+ **零桌面 `right-dock-utility-cluster` 泄漏** + `MobileMorePopover` + 单一 LIFO `MobileHyperlinkSheet`，OTA `minNativeVersion=0.5.0`。
+7. **移动端（Mobile v9.0 · `390×844` 4-Tab + 单页推入栈）对齐**：
+   - **`48px + env(safe-area-inset-top)`** 单顶栏（`.gs-mob-suppress-inner-header` 抑制内嵌桌面顶栏，**`comm` 列表页隐藏重复放大镜**，详情页单返回钮且 `/profile` 请求 `<=2`）+ 冷启动默认 **`沟通`** + 精确 **4 等分 `MobileTabBar`**（**`沟通` / `收件箱`［唯一琥珀数字角标 `mobile-tab-inbox-badge`］/ `项目` / `我`**），沉浸会话 / Worker 实时页 / 单项目工作台 / 详情 / 设置子页 / 治理中心 / `MobileHyperlinkSheet` / 软键盘弹起态**自动隐藏底栏（`return null`）**。
+   - 统一单/全局 `沟通`（`AI 助手 (N)` 胶囊合并 `scheduling_tickets` 与 `orca_worker_jobs`、`MobileCommSubAgentsSheet`、`40×40px` `+`/发送钮、`16px` 防缩放与 `useSwipeDismissKeyboard`）、Inbox Zero（单 `44px` 工具条、无 `working` 分组、时间戳不断词）、`项目` + 5 子页签单项目工作台（单列看板 + `0.5px` 竖线分隔 `时间轴` 全数可见）、Tab 4 `我`（正圆 `48px` 头像 + `MobileHostConnectionCard` 真实可达性状态点 + R7 3×12 + `MobileGovernanceHubView`，0 `SettingsInlineSidebar`）；已彻底退役 `MobileMorePopover` 与 `MobileStudioPagesList`；**零桌面 `right-dock-utility-cluster` 泄漏** + 单一 LIFO `MobileHyperlinkSheet`（`depth >= 2` 显栈深胶囊），OTA `minNativeVersion=0.5.0`。
 
 ## 3. 令牌、Style v4 三铁律、历史不变量与 v8 自动化门禁
 - **R6 桌面交互精修（顶栏全宽拖拽 · 极细自动隐藏滚动条 · 固定高度弹框）**：桌面端 Col 1–4 顶栏空白区域统一启用 `-webkit-app-region: drag`，全部交互控件与调宽手柄显式声明 `no-drag`；全站滚动容器统一挂载 `5px` 极细圆角自动隐藏滚动条（`auto-hide-scrollbars.ts/css`，静息透明 → 滚动显现 → 停滚 `2s` 淡出，零触碰 `scrollTop`/`overflow` 保持 `1fe9316` 不变量）；多页签/多步骤/列表型弹框（`AddMemberModal`、`CreateProjectModal`、`CommandPalette` 等）采用 `.gs-modal-fixed-height` 固定高度与粘性页脚、中间区域内部滚动，切换页签零高度跳动。
