@@ -1,8 +1,13 @@
 import {
   SchedulingTaskTypeSchema,
+  mapLegacyWorkspaceMode,
+  redactSensitiveText,
+  type ExecutionTelemetry,
+  type SchedulingErrorCategory,
   type TicketDependencyProgress,
   type TicketDependencySpec,
   type WorkerSendMode,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../services/json-helpers.js";
 import type { SchedulingOrchestrator } from "../scheduling-orchestrator.js";
@@ -12,6 +17,7 @@ import type {
 } from "../scheduling-engine.js";
 import type {
   SchedulingTicket,
+  TicketRecoveryInfo,
   TicketStatus,
   WorkerLiveActivity,
 } from "../types.js";
@@ -334,6 +340,11 @@ export interface MemberAgentRecord {
   dependsOnTicketIds: string[];
   dependencyProgress: TicketDependencyProgress | null;
   liveActivity: WorkerLiveActivity | null;
+  recovery?: TicketRecoveryInfo | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  workspaceMode?: WorkspaceModeV2 | null;
   reportSummary: {
     reportType: string | null;
     executiveSummary: string;
@@ -433,6 +444,15 @@ export function listMemberAgents(
       dependsOnTicketIds: t.dependsOn,
       dependencyProgress: orchestrator.engine.getTicketDependencyProgress(t.id),
       liveActivity: orchestrator.getWorkerLiveActivity(t.id),
+      recovery: orchestrator.state.recoveryTracker.get(t.id),
+      telemetry: orchestrator.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null,
+      errorCategory: t.errorCategory ?? null,
+      errorSummary: t.errorSummary
+        ? redactSensitiveText(t.errorSummary).slice(0, 500)
+        : t.retainedReason
+          ? redactSensitiveText(t.retainedReason).slice(0, 500)
+          : null,
+      workspaceMode: mapLegacyWorkspaceMode(t.requestedWorkspaceMode ?? t.workspaceMode),
       reportSummary: reportByTicketId.get(t.id) ?? null,
       archivedAt: t.archivedAt ?? null,
       createdAt: t.createdAt,

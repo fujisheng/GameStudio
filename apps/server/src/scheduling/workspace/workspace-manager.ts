@@ -1278,6 +1278,10 @@ export class WorkspaceManager {
         existingItems.add(clean);
       }
     }
+    const explicitTargetSet = new Set(cleanedTargets);
+    for (const target of cleanedTargets) {
+      existingItems.add(target);
+    }
 
     if (useNoCone) {
       const expanded = policy.unity.autoIncludeMetaCompanions
@@ -1297,6 +1301,16 @@ export class WorkspaceManager {
     const coneDirs = new Set<string>();
     for (const item of existingItems) {
       if (dirSet.has(item)) {
+        coneDirs.add(item);
+      } else if (
+        treeSet.has(item) ||
+        (explicitTargetSet.has(item) && /\.[A-Za-z0-9]{1,10}$/.test(path.posix.basename(item)))
+      ) {
+        const parent = normalizeRepoRelPath(path.posix.dirname(item));
+        if (parent && parent !== ".") {
+          coneDirs.add(parent);
+        }
+      } else if (explicitTargetSet.has(item)) {
         coneDirs.add(item);
       } else {
         const parent = normalizeRepoRelPath(path.posix.dirname(item));
@@ -1352,9 +1366,23 @@ export class WorkspaceManager {
     }
 
     const isSparse = params.mode !== "full_worktree";
+    // Tiny plain Git repos gain zero checkout savings from sparse-index cone mode and break
+    // when workers create files in new subdirectories; keep sparse-checkout on explicit
+    // `sparse_worktree` and on Unity/LFS/large/submodule adaptive repos.
+    const shouldApplyGitSparseCheckout =
+      isSparse &&
+      !(
+        params.mode === "adaptive_worktree" &&
+        !params.useNoCone &&
+        !params.profile.isUnityProject &&
+        !params.profile.usesGitLfs &&
+        !params.profile.isLargeRepo &&
+        params.profile.submodules.length === 0 &&
+        params.profile.totalFiles <= 500
+      );
     let sparsePatterns: string[] = [];
     let rawDirs: string[] = [];
-    if (isSparse) {
+    if (shouldApplyGitSparseCheckout) {
       params.onProgress?.({
         phase: "analyzing_scope",
         workspaceId: params.workspaceId,
@@ -1376,7 +1404,7 @@ export class WorkspaceManager {
     const estimate = await this.estimatePathsCheckoutBytes(
       params.rootReal,
       params.baseCommitSha,
-      isSparse ? rawDirs : [],
+      shouldApplyGitSparseCheckout ? rawDirs : [],
       params.profile,
       params.lfsMode,
     );
@@ -1422,7 +1450,7 @@ export class WorkspaceManager {
       // Short millisecond gitAdminLock around metadata mutation + worktree add --no-checkout
       await this.worktrees.runInAdminLock(params.rootReal, async () => {
         await this.worktrees.ensureGitExclude(params.rootReal);
-        if (isSparse) {
+        if (shouldApplyGitSparseCheckout) {
           await this.ensureWorktreeConfigIsolation(params.rootReal);
         }
         await runGitExec(params.rootReal, ["worktree", "prune"], {
@@ -1484,13 +1512,15 @@ export class WorkspaceManager {
             lfsTotalFiles: null,
             percent: 25,
           },
-          detail: isSparse ? "正在执行稀疏检出" : "正在检出全量工作树文件",
+          detail: shouldApplyGitSparseCheckout
+            ? "正在执行稀疏检出"
+            : "正在检出工作树文件",
         });
 
         const checkoutEnv =
           params.lfsMode === "full" ? undefined : { GIT_LFS_SKIP_SMUDGE: "1" };
 
-        if (isSparse) {
+        if (shouldApplyGitSparseCheckout) {
           const initArgs = ["sparse-checkout", "init"];
           if (params.useNoCone) {
             initArgs.push("--no-cone");
@@ -1536,7 +1566,7 @@ export class WorkspaceManager {
         await this.initMatchingSubmodules(
           wtReal,
           params.profile,
-          isSparse ? rawDirs : params.profile.submodules,
+          shouldApplyGitSparseCheckout ? rawDirs : params.profile.submodules,
           params.policy,
           params.skipSubmodules,
         );
@@ -1594,7 +1624,7 @@ export class WorkspaceManager {
         targetBranch: params.targetBranch,
         analysisTargetMode: null,
         dirtyAtStart: params.dirtyAtStart,
-        sparsePaths: isSparse ? sparsePatterns : [],
+        sparsePaths: shouldApplyGitSparseCheckout ? sparsePatterns : [],
         expandedPaths: [],
         lfsMode: params.lfsMode,
         pulledLfsPaths,
@@ -1887,14 +1917,21 @@ export class WorkspaceManager {
         ).filter(Boolean);
 
     if (toAdd.length > 0) {
-      await runGitExec(
+      const sparseCfg = await runGitExec(
         lease.rootPath,
-        ["sparse-checkout", "add", "--stdin"],
-        {
-          stdin: `${toAdd.join("\n")}\n`,
-          env: { GIT_LFS_SKIP_SMUDGE: "1" },
-        },
+        ["config", "--get", "core.sparseCheckout"],
+        { throwOnError: false },
       );
+      if (sparseCfg.exitCode === 0 && sparseCfg.stdout.trim() === "true") {
+        await runGitExec(
+          lease.rootPath,
+          ["sparse-checkout", "add", "--stdin"],
+          {
+            stdin: `${toAdd.join("\n")}\n`,
+            env: { GIT_LFS_SKIP_SMUDGE: "1" },
+          },
+        );
+      }
     }
 
     let newlyPulledLfs: string[] = [];

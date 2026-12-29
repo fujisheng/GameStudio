@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type {
   ExecutionModelSource,
+  ExecutionTelemetry,
   IntentLane,
   MandateFidelityMetadata,
   MergeConflictBrief,
@@ -12,6 +13,7 @@ import type {
   OutputLanguage,
   PendingCoordinatorSwitch,
   ProjectEngineType,
+  SchedulingErrorCategory,
   SchedulingTaskType,
   Skill,
   SprintContract,
@@ -22,6 +24,7 @@ import type {
   TicketDependencySpec,
   WorkerLiveActivityProtocol,
   WorkerSessionSummary,
+  WorkspaceModeV2,
   DispatchPreset,
   OrgSettings,
 } from "@gamestudio/protocol";
@@ -203,6 +206,16 @@ export interface OrcaWorkerJob {
   deliverables?: KnowledgeItemRef[];
   referencedDocs?: KnowledgeItemRef[];
   liveActivity?: WorkerLiveActivityProtocol | null;
+  recovery?: {
+    state: "waiting_network" | "auto_retrying";
+    reason: string;
+    attempt: number;
+    nextRetryAt: number | null;
+  } | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  workspaceMode?: WorkspaceModeV2 | null;
   activeWorkersCount?: number;
   workerSessions?: WorkerSessionSummary[];
 }

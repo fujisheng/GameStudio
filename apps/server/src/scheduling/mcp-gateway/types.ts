@@ -29,6 +29,7 @@ import type {
   StudioPluginMcpCallerContext,
 } from "../../plugins/types.js";
 import type { WorkerStreamStore } from "../worker-stream-store.js";
+import type { WorkspaceToolHandlerDeps } from "./handlers-workspace.js";
 
 export interface ScopedMcpTokenRecord {
   token: string;
@@ -380,6 +381,9 @@ export interface SchedulingMcpGatewayDeps {
   callbacks?: SchedulingMcpCallbacks;
   getOutputLanguage?: () => OutputLanguage;
   dataDir?: string;
+  workspaceManager?: WorkspaceToolHandlerDeps["workspaceManager"];
+  resolveProjectRoot?: WorkspaceToolHandlerDeps["resolveProjectRoot"];
+  onUpgradeApprovalRequired?: WorkspaceToolHandlerDeps["onUpgradeApprovalRequired"];
 }
 
 export interface McpToolHandlerContext {

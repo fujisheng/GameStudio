@@ -107,6 +107,7 @@ export class OrchestratorRuntimeState {
   readonly externalMergeCheckInFlight = new Set<string>();
   readonly lastIntegratorTargetByTicket = new Map<string, IntegratorModelInfo>();
   stallWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+  workspaceGcTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     activityTracker: WorkerActivityTracker,

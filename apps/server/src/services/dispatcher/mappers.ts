@@ -1,6 +1,7 @@
 import {
   DEFAULT_MODEL_POOL_CONFIG,
   SchedulingTaskTypeSchema,
+  mapLegacyWorkspaceMode,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
   normalizeModelCatalogOverrides,
@@ -9,13 +10,17 @@ import {
   normalizeOrgSettings,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   type DispatchPreset,
+  type ExecutionTelemetry,
   type IntentLane,
   type MandateFidelityMetadata,
   type ModelPoolConfig,
+  type SchedulingErrorCategory,
   type SprintContract,
   type TicketDependencyBlockedState,
   type TicketDependencySpec,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import { resolveEffectiveDispatchSettings } from "../../scheduling/capability-dispatch.js";
 import type { GateReport } from "../durable-execution-service.js";
@@ -308,6 +313,12 @@ export function enrichJobWithTicketFidelity(
     dependencySpec?: TicketDependencySpec | null;
     dependencyBlocked?: TicketDependencyBlockedState | null;
     drainDeferCount?: number;
+    errorCategory?: SchedulingErrorCategory | null;
+    errorSummary?: string | null;
+    retainedReason?: string | null;
+    requestedWorkspaceMode?: WorkspaceModeV2 | null;
+    workspaceMode?: string | null;
+    telemetry?: ExecutionTelemetry | null;
   } | null,
 ): OrcaWorkerJob {
   const ticket =
@@ -317,6 +328,13 @@ export function enrichJobWithTicketFidelity(
   if (!ticket) return job;
   const dependencyProgress =
     ctx.schedulingOrchestrator.engine.getTicketDependencyProgress(job.id);
+  const telemetry =
+    ctx.schedulingOrchestrator.telemetryTracker.getTelemetry(job.id) ??
+    ticket.telemetry ??
+    null;
+  const recovery = ctx.schedulingOrchestrator.state.recoveryTracker.get(job.id);
+  const rawErr = job.lastError ?? ticket.errorSummary ?? ticket.retainedReason ?? null;
+  const safeErr = rawErr ? redactSensitiveText(rawErr).slice(0, 500) : null;
   return {
     ...job,
     modelEffort: ticket.modelEffort ?? null,
@@ -330,5 +348,13 @@ export function enrichJobWithTicketFidelity(
     dependencyBlocked: ticket.dependencyBlocked ?? null,
     dependencyProgress,
     drainDeferCount: ticket.drainDeferCount ?? 0,
+    lastError: safeErr,
+    recovery: recovery ?? null,
+    telemetry,
+    errorCategory: ticket.errorCategory ?? telemetry?.errorCategory ?? null,
+    errorSummary: safeErr ?? telemetry?.errorSummary ?? null,
+    workspaceMode: mapLegacyWorkspaceMode(
+      ticket.requestedWorkspaceMode ?? telemetry?.workspaceMode ?? ticket.workspaceMode ?? job.worktreeMode,
+    ),
   };
 }

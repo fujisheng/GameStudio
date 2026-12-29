@@ -71,9 +71,27 @@ export const COORD_TOOL_HANDLERS: Record<string, McpToolHandler> = {
               continue;
             }
             const mergedCaps = mergeRequiredCaps(d.requiredCapabilities, d.requiredTags);
-            const { requiredTags: _tags, ...rest } = d;
+            const { requiredTags: _tags, workspaceMode: rawWsMode, ...rest } = d;
+            const mappedV2 =
+              rawWsMode &&
+              rawWsMode !== "isolated_worktree" &&
+              rawWsMode !== "serial_shared"
+                ? rawWsMode
+                : null;
+            const legacyWsMode =
+              rawWsMode === "shared_readonly"
+                ? "serial_shared"
+                : rawWsMode === "sparse_worktree" ||
+                    rawWsMode === "adaptive_worktree" ||
+                    rawWsMode === "full_worktree"
+                  ? "isolated_worktree"
+                  : rawWsMode;
             validDecisions.push({
               ...rest,
+              ...(legacyWsMode ? { workspaceMode: legacyWsMode } : {}),
+              ...(mappedV2 ? { requestedWorkspaceMode: mappedV2 } : {}),
+              ...(d.accessMode ? { accessMode: d.accessMode } : {}),
+              ...(d.fullCheckoutReason ? { fullCheckoutReason: d.fullCheckoutReason } : {}),
               ...(mergedCaps ? { requiredCapabilities: mergedCaps } : {}),
             } as RouteDecisionItem);
             validIndices.push(i);

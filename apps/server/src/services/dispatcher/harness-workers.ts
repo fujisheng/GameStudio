@@ -442,12 +442,16 @@ export async function sendWorkerMessage(
   }
   const workerSessions = ctx.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
   const postSendCap = ctx.schedulingOrchestrator.getWorkerSendCapability(sent.ticket);
-  const job: OrcaWorkerJob = {
-    ...mapJobRow(row),
-    liveActivity: ctx.schedulingOrchestrator.getWorkerLiveActivity(jobId),
-    activeWorkersCount: workerSessions.filter((w) => w.isActive).length,
-    workerSessions,
-  };
+  const job: OrcaWorkerJob = enrichJobWithTicketFidelity(
+    ctx,
+    {
+      ...mapJobRow(row),
+      liveActivity: ctx.schedulingOrchestrator.getWorkerLiveActivity(jobId),
+      activeWorkersCount: workerSessions.filter((w) => w.isActive).length,
+      workerSessions,
+    },
+    sent.ticket,
+  );
   return {
     accepted: true,
     job,
@@ -835,6 +839,7 @@ export async function getWorkerLogs(
   sendMode: WorkerSendMode;
   cannotSendReason: string | null;
   liveActivity: WorkerLiveActivityProtocol | null;
+  telemetry: import("@gamestudio/protocol").ExecutionTelemetry | null;
   entries: WorkerStreamEntry[];
   messages: WorkerLogMessage[];
 }> {
@@ -848,6 +853,10 @@ export async function getWorkerLogs(
   const workers = ctx.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
   const activeWorkersCount = workers.filter((w) => w.isActive).length;
   const liveActivity = ctx.schedulingOrchestrator.getWorkerLiveActivity(jobId);
+  const telemetry =
+    ctx.schedulingOrchestrator.telemetryTracker.getTelemetry(jobId) ??
+    ticket?.telemetry ??
+    null;
   const sendCap = ctx.schedulingOrchestrator.getWorkerSendCapability(ticket);
   const job: OrcaWorkerJob = enrichJobWithTicketFidelity(
     ctx,
@@ -898,6 +907,7 @@ export async function getWorkerLogs(
     sendMode: sendCap.sendMode,
     cannotSendReason: sendCap.cannotSendReason,
     liveActivity,
+    telemetry,
     entries,
     messages,
   };

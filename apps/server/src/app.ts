@@ -838,6 +838,11 @@ export async function buildServer(
             import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
           >
         >[1]["liveActivity"];
+        telemetry?: Parameters<
+          NonNullable<
+            import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
+          >
+        >[1]["telemetry"];
       },
     ) => {
       wsHubRef.current?.broadcastToWeb(projectId, {
@@ -847,6 +852,7 @@ export async function buildServer(
         assignmentId: payload.assignmentId ?? null,
         entry: payload.entry,
         liveActivity: payload.liveActivity ?? null,
+        telemetry: payload.telemetry ?? null,
         ts: Date.now(),
       });
     };
@@ -938,6 +944,9 @@ export async function buildServer(
       onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
       onBroadcastOrgMessageCreated: broadcastOrgMessageCreated,
       onBroadcastWorkerStream: broadcastWorkerStream,
+      onBroadcastExecutionTelemetry: (ev) => {
+        wsHubRef.current?.broadcastToWeb(ev.projectId, ev);
+      },
       enableStartupWarmup,
       ...options?.schedulingOptions,
     });
@@ -2106,6 +2115,13 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
+    unityPreviewService.setWorkspaceGuard((projectId, targetDir, opts) => {
+      schedulingOrchestrator.workspaceManager.assertUnityEditorSafe(
+        projectId,
+        targetDir,
+        opts,
+      );
+    });
     cleanupUnityPreview = unityPreviewService;
     const systemFontsService = new SystemFontsService();
     const onboardingService = new OnboardingService({ db, config });

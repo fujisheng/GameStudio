@@ -1,0 +1,692 @@
+import type Database from "better-sqlite3";
+import {
+  EXECUTION_PHASE_META,
+  ExecutionPhaseSchema,
+  ExecutionTelemetrySchema,
+  deriveExecutionPhaseFromLegacy,
+  isActivelyExecutingPhase,
+  isTerminalExecutionPhase,
+  mapLegacyWorkspaceMode,
+  redactSensitiveText,
+  type CheckoutProgress,
+  type ExecutionAssigneeDisplay,
+  type ExecutionPhase,
+  type ExecutionRecoveryAction,
+  type ExecutionTelemetry,
+  type ModelDegradationNotice,
+  type SchedulingErrorCategory,
+  type ServerToWebEvent,
+  type WorkspaceModeV2,
+} from "@gamestudio/protocol";
+
+export type ExecutionTelemetryWsEvent = Extract<
+  ServerToWebEvent,
+  { type: "execution.telemetry" }
+>;
+
+export interface ExecutionTelemetryPatch {
+  projectId?: string;
+  assignmentId?: string | null;
+  workItemId?: string | null;
+  missionId?: string | null;
+  workerId?: string | null;
+  workerName?: string | null;
+  assigneeDisplay?: ExecutionAssigneeDisplay | null;
+  executorId?: string | null;
+  modelId?: string | null;
+  modelEffort?: string | null;
+  effectiveModelLabel?: string | null;
+  degradedFrom?: ModelDegradationNotice | null;
+  workspaceMode?: WorkspaceModeV2 | null;
+  workspacePath?: string | null;
+  branchName?: string | null;
+  checkoutProgress?: CheckoutProgress | null;
+  lastActivityAt?: number | null;
+  lastActivitySummary?: string | null;
+  waitingReason?: string | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  recoveryActions?: ExecutionRecoveryAction[];
+  nextRetryAt?: number | null;
+  attemptNo?: number;
+  maxAttempts?: number | null;
+}
+
+export interface ExecutionTelemetryProgressPatch {
+  phase?: ExecutionPhase;
+  projectId?: string;
+  assignmentId?: string | null;
+  workItemId?: string | null;
+  missionId?: string | null;
+  checkoutProgress?: CheckoutProgress | null;
+  lastActivityAt?: number | null;
+  lastActivitySummary?: string | null;
+}
+
+interface TicketTelemetryRow {
+  id: string;
+  project_id: string;
+  active_assignment_id: string | null;
+  item_id: string | null;
+  mission_id: string | null;
+  status: string;
+  provider_id: string | null;
+  model_id: string | null;
+  model_effort: string | null;
+  workspace_mode: string | null;
+  requested_workspace_mode: string | null;
+  worktree_path: string | null;
+  branch_name: string | null;
+  error_category: string | null;
+  retained_reason: string | null;
+  execution_phase: string | null;
+  execution_telemetry_json: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export const DEFAULT_PROGRESS_THROTTLE_MS = 300;
+
+/**
+ * Generates canonical one-click recovery actions for attention, retry, and
+ * failed phases.
+ */
+export function buildRecoveryActionsForPhase(
+  phase: ExecutionPhase,
+  errorCategory?: SchedulingErrorCategory | null,
+  opts?: {
+    providerId?: string | null;
+    modelId?: string | null;
+    targetWorkspaceMode?: WorkspaceModeV2;
+  },
+): ExecutionRecoveryAction[] {
+  const target = {
+    ...(opts?.providerId ? { providerId: opts.providerId } : {}),
+    ...(opts?.modelId ? { modelId: opts.modelId } : {}),
+  };
+  if (phase === "waiting_auth_recovery") {
+    return [
+      {
+        kind: "reauthenticate_and_resume",
+        label: "认证已恢复，继续执行",
+        primary: true,
+        ...target,
+      },
+      {
+        kind: "open_model_settings",
+        label: "去修复认证",
+        primary: false,
+        ...target,
+      },
+    ];
+  }
+  if (phase === "waiting_user_approval") {
+    return [
+      {
+        kind: "approve_or_reply",
+        label: "查看并确认",
+        primary: true,
+      },
+    ];
+  }
+  if (phase === "waiting_auto_retry") {
+    return [
+      {
+        kind: "retry_now",
+        label: "立即重试",
+        primary: true,
+      },
+    ];
+  }
+  if (phase === "failed") {
+    if (errorCategory === "model_capability_mismatch" || errorCategory === "model_unavailable") {
+      return [
+        {
+          kind: "switch_model_handoff",
+          label: "切换可用模型",
+          primary: true,
+          ...target,
+        },
+        {
+          kind: "open_model_settings",
+          label: "模型设置",
+          primary: false,
+          ...target,
+        },
+      ];
+    }
+    if (errorCategory === "cli_not_installed") {
+      return [
+        {
+          kind: "open_cli_diagnostics",
+          label: "CLI 诊断",
+          primary: true,
+          ...target,
+        },
+        {
+          kind: "retry_now",
+          label: "立即重试",
+          primary: false,
+        },
+      ];
+    }
+    if (errorCategory === "workspace_create_failed") {
+      return [
+        {
+          kind: "upgrade_workspace",
+          label: "切换稀疏工作区重试",
+          primary: true,
+          targetWorkspaceMode: opts?.targetWorkspaceMode ?? "sparse_worktree",
+        },
+        {
+          kind: "retry_now",
+          label: "立即重试",
+          primary: false,
+        },
+      ];
+    }
+    if (errorCategory === "auth_failed" || errorCategory === "credential_expired") {
+      return [
+        {
+          kind: "reauthenticate_and_resume",
+          label: "认证已恢复，继续执行",
+          primary: true,
+          ...target,
+        },
+        {
+          kind: "open_model_settings",
+          label: "去修复认证",
+          primary: false,
+          ...target,
+        },
+      ];
+    }
+    return [
+      {
+        kind: "retry_now",
+        label: "立即重试",
+        primary: true,
+      },
+    ];
+  }
+  return [];
+}
+
+function sanitizeTelemetryStrings(t: ExecutionTelemetry): ExecutionTelemetry {
+  return {
+    ...t,
+    lastActivitySummary: t.lastActivitySummary
+      ? redactSensitiveText(t.lastActivitySummary).slice(0, 240)
+      : t.lastActivitySummary ?? null,
+    waitingReason: t.waitingReason
+      ? redactSensitiveText(t.waitingReason).slice(0, 300)
+      : t.waitingReason ?? null,
+    errorSummary: t.errorSummary
+      ? redactSensitiveText(t.errorSummary).slice(0, 500)
+      : t.errorSummary ?? null,
+    degradedFrom: t.degradedFrom
+      ? {
+          ...t.degradedFrom,
+          reasonSummary:
+            redactSensitiveText(t.degradedFrom.reasonSummary).slice(0, 300) ||
+            t.degradedFrom.reasonCode,
+        }
+      : t.degradedFrom ?? null,
+  };
+}
+
+interface TicketMeta {
+  projectId: string;
+  assignmentId: string | null;
+  workItemId: string | null;
+  missionId: string | null;
+}
+
+export interface ExecutionTelemetryTrackerOptions {
+  db: Database.Database;
+  onBroadcast?: (event: ExecutionTelemetryWsEvent) => void;
+  progressThrottleMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Tracks all 18 execution phases per ticket in memory and SQLite, broadcasting
+ * non-droppable phase transitions immediately (`isProgressTick: false`) and
+ * 300ms-throttled progress ticks (`isProgressTick: true`).
+ */
+export class ExecutionTelemetryTracker {
+  private readonly entries = new Map<string, ExecutionTelemetry>();
+  private readonly metaByTicket = new Map<string, TicketMeta>();
+  private readonly lastProgressEmitAt = new Map<string, number>();
+  private readonly pendingProgressTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly progressThrottleMs: number;
+  private readonly now: () => number;
+
+  constructor(private readonly options: ExecutionTelemetryTrackerOptions) {
+    this.progressThrottleMs = Math.max(
+      0,
+      options.progressThrottleMs ?? DEFAULT_PROGRESS_THROTTLE_MS,
+    );
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  private readTicketRow(ticketId: string): TicketTelemetryRow | undefined {
+    if (!this.options.db.open) return undefined;
+    try {
+      return this.options.db
+        .prepare(
+          `SELECT id, project_id, active_assignment_id, item_id, mission_id,
+                  status, provider_id, model_id, model_effort,
+                  workspace_mode, requested_workspace_mode, worktree_path, branch_name,
+                  error_category, retained_reason,
+                  execution_phase, execution_telemetry_json, created_at, updated_at
+           FROM scheduling_tickets WHERE id = ?`,
+        )
+        .get(ticketId) as TicketTelemetryRow | undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private clearPendingTimer(ticketId: string): void {
+    const timer = this.pendingProgressTimers.get(ticketId);
+    if (timer) {
+      clearTimeout(timer);
+      this.pendingProgressTimers.delete(ticketId);
+    }
+  }
+
+  private persistToDb(ticketId: string, telemetry: ExecutionTelemetry): void {
+    if (!this.options.db.open) return;
+    try {
+      this.options.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET execution_phase = ?, execution_telemetry_json = ?
+           WHERE id = ?`,
+        )
+        .run(telemetry.phase, JSON.stringify(telemetry), ticketId);
+    } catch {
+      // ignore if schema lacks telemetry columns in stripped unit test DBs
+    }
+  }
+
+  private emitWs(
+    ticketId: string,
+    telemetry: ExecutionTelemetry,
+    isProgressTick: boolean,
+    explicitMeta?: Partial<TicketMeta>,
+  ): void {
+    if (!this.options.onBroadcast) return;
+    const cachedMeta = this.metaByTicket.get(ticketId);
+    const projectId = explicitMeta?.projectId ?? cachedMeta?.projectId;
+    if (!projectId) {
+      const row = this.readTicketRow(ticketId);
+      if (!row) return;
+      const meta: TicketMeta = {
+        projectId: row.project_id,
+        assignmentId: explicitMeta?.assignmentId ?? row.active_assignment_id,
+        workItemId: explicitMeta?.workItemId ?? row.item_id,
+        missionId: explicitMeta?.missionId ?? row.mission_id,
+      };
+      this.metaByTicket.set(ticketId, meta);
+      this.options.onBroadcast({
+        type: "execution.telemetry",
+        projectId: meta.projectId,
+        ticketId,
+        assignmentId: meta.assignmentId,
+        workItemId: meta.workItemId,
+        missionId: meta.missionId,
+        telemetry,
+        isProgressTick,
+        ts: this.now(),
+      });
+      return;
+    }
+    const mergedMeta: TicketMeta = {
+      projectId,
+      assignmentId:
+        explicitMeta?.assignmentId !== undefined
+          ? explicitMeta.assignmentId
+          : cachedMeta?.assignmentId ?? null,
+      workItemId:
+        explicitMeta?.workItemId !== undefined
+          ? explicitMeta.workItemId
+          : cachedMeta?.workItemId ?? null,
+      missionId:
+        explicitMeta?.missionId !== undefined
+          ? explicitMeta.missionId
+          : cachedMeta?.missionId ?? null,
+    };
+    this.metaByTicket.set(ticketId, mergedMeta);
+    this.options.onBroadcast({
+      type: "execution.telemetry",
+      projectId: mergedMeta.projectId,
+      ticketId,
+      assignmentId: mergedMeta.assignmentId,
+      workItemId: mergedMeta.workItemId,
+      missionId: mergedMeta.missionId,
+      telemetry,
+      isProgressTick,
+      ts: this.now(),
+    });
+  }
+
+  /** Hydrates telemetry for `ticketId` from SQLite on cache miss or restart. */
+  hydrateFromDb(ticketId: string): ExecutionTelemetry | null {
+    const row = this.readTicketRow(ticketId);
+    if (!row) return null;
+    this.metaByTicket.set(ticketId, {
+      projectId: row.project_id,
+      assignmentId: row.active_assignment_id,
+      workItemId: row.item_id,
+      missionId: row.mission_id,
+    });
+    if (row.execution_telemetry_json) {
+      try {
+        const parsed = ExecutionTelemetrySchema.safeParse(
+          JSON.parse(row.execution_telemetry_json),
+        );
+        if (parsed.success) {
+          const safe = sanitizeTelemetryStrings(parsed.data);
+          this.entries.set(ticketId, safe);
+          return safe;
+        }
+      } catch {
+        // fall through to legacy synthesis
+      }
+    }
+    const phase =
+      ExecutionPhaseSchema.safeParse(row.execution_phase).data ??
+      deriveExecutionPhaseFromLegacy({
+        ticketStatus: row.status,
+        errorCategory: row.error_category,
+        retainedReason: row.retained_reason,
+      });
+    if (!row.execution_phase && !row.error_category && !row.retained_reason) {
+      return null;
+    }
+    const nowMs = this.now();
+    const safeError = row.retained_reason
+      ? redactSensitiveText(row.retained_reason).slice(0, 500)
+      : null;
+    const errorCategory =
+      (row.error_category as SchedulingErrorCategory | null) ?? null;
+    const built = ExecutionTelemetrySchema.parse({
+      phase,
+      phaseStartedAt: row.updated_at || nowMs,
+      startedAt: isActivelyExecutingPhase(phase) ? row.updated_at || nowMs : null,
+      elapsedMs: Math.max(0, (row.updated_at || nowMs) - (row.created_at || nowMs)),
+      workerId: ticketId,
+      executorId: row.provider_id,
+      modelId: row.model_id,
+      modelEffort: row.model_effort || null,
+      effectiveModelLabel: row.model_id || null,
+      workspaceMode: mapLegacyWorkspaceMode(
+        row.requested_workspace_mode ?? row.workspace_mode,
+      ),
+      workspacePath: row.worktree_path,
+      branchName: row.branch_name,
+      errorCategory,
+      errorSummary: safeError,
+      recoveryActions: buildRecoveryActionsForPhase(phase, errorCategory, {
+        providerId: row.provider_id,
+        modelId: row.model_id,
+      }),
+      updatedAt: row.updated_at || nowMs,
+    });
+    this.entries.set(ticketId, built);
+    return built;
+  }
+
+  getTelemetry(ticketId: string): ExecutionTelemetry | null {
+    return this.entries.get(ticketId) ?? this.hydrateFromDb(ticketId);
+  }
+
+  transitionPhase(
+    ticketId: string,
+    phase: ExecutionPhase,
+    patch: ExecutionTelemetryPatch = {},
+  ): ExecutionTelemetry {
+    this.clearPendingTimer(ticketId);
+    const nowMs = this.now();
+    const prev = this.entries.get(ticketId) ?? this.hydrateFromDb(ticketId);
+    const row = !prev || !patch.projectId ? this.readTicketRow(ticketId) : undefined;
+    if (row || patch.projectId) {
+      const existingMeta = this.metaByTicket.get(ticketId);
+      this.metaByTicket.set(ticketId, {
+        projectId: patch.projectId ?? existingMeta?.projectId ?? row!.project_id,
+        assignmentId:
+          patch.assignmentId !== undefined
+            ? patch.assignmentId
+            : existingMeta?.assignmentId ?? row?.active_assignment_id ?? null,
+        workItemId:
+          patch.workItemId !== undefined
+            ? patch.workItemId
+            : existingMeta?.workItemId ?? row?.item_id ?? null,
+        missionId:
+          patch.missionId !== undefined
+            ? patch.missionId
+            : existingMeta?.missionId ?? row?.mission_id ?? null,
+      });
+    }
+
+    const phaseChanged = !prev || prev.phase !== phase;
+    const isFreshStart =
+      phase === "checking_environment" ||
+      phase === "verifying_auth" ||
+      phase === "analyzing_scope";
+    const clearStaleError =
+      isActivelyExecutingPhase(phase) || phase === "completed" || phase === "canceled";
+
+    const startedAt =
+      prev?.startedAt ??
+      (isActivelyExecutingPhase(phase) ? nowMs : null);
+    const phaseStartedAt = phaseChanged ? nowMs : prev?.phaseStartedAt ?? nowMs;
+    const elapsedMs = startedAt !== null ? Math.max(0, nowMs - startedAt) : 0;
+
+    const effectiveErrorCategory =
+      patch.errorCategory !== undefined
+        ? patch.errorCategory
+        : clearStaleError
+          ? null
+          : prev?.errorCategory ?? null;
+    const effectiveErrorSummary =
+      patch.errorSummary !== undefined
+        ? patch.errorSummary
+        : clearStaleError
+          ? null
+          : prev?.errorSummary ?? null;
+    const effectiveProviderId =
+      patch.executorId !== undefined
+        ? patch.executorId
+        : prev?.executorId ?? row?.provider_id ?? null;
+    const effectiveModelId =
+      patch.modelId !== undefined
+        ? patch.modelId
+        : prev?.modelId ?? row?.model_id ?? null;
+    const recoveryActions =
+      patch.recoveryActions !== undefined
+        ? patch.recoveryActions
+        : clearStaleError
+          ? []
+          : buildRecoveryActionsForPhase(phase, effectiveErrorCategory, {
+              providerId: effectiveProviderId,
+              modelId: effectiveModelId,
+            });
+
+    const nextRaw: ExecutionTelemetry = ExecutionTelemetrySchema.parse({
+      phase,
+      phaseStartedAt,
+      startedAt,
+      elapsedMs,
+      workerId: patch.workerId !== undefined ? patch.workerId : prev?.workerId ?? ticketId,
+      workerName: patch.workerName !== undefined ? patch.workerName : prev?.workerName ?? null,
+      assigneeDisplay:
+        patch.assigneeDisplay !== undefined
+          ? patch.assigneeDisplay
+          : prev?.assigneeDisplay ?? null,
+      executorId: effectiveProviderId,
+      modelId: effectiveModelId,
+      modelEffort:
+        patch.modelEffort !== undefined
+          ? patch.modelEffort
+          : prev?.modelEffort ?? row?.model_effort ?? null,
+      effectiveModelLabel:
+        patch.effectiveModelLabel !== undefined
+          ? patch.effectiveModelLabel
+          : effectiveModelId ?? prev?.effectiveModelLabel ?? null,
+      degradedFrom:
+        patch.degradedFrom !== undefined
+          ? patch.degradedFrom
+          : prev?.degradedFrom ?? null,
+      workspaceMode:
+        patch.workspaceMode !== undefined
+          ? patch.workspaceMode
+          : prev?.workspaceMode ??
+            mapLegacyWorkspaceMode(row?.requested_workspace_mode ?? row?.workspace_mode),
+      workspacePath:
+        patch.workspacePath !== undefined
+          ? patch.workspacePath
+          : prev?.workspacePath ?? row?.worktree_path ?? null,
+      branchName:
+        patch.branchName !== undefined
+          ? patch.branchName
+          : prev?.branchName ?? row?.branch_name ?? null,
+      checkoutProgress:
+        patch.checkoutProgress !== undefined
+          ? patch.checkoutProgress
+          : isFreshStart
+            ? null
+            : prev?.checkoutProgress ?? null,
+      lastActivityAt:
+        patch.lastActivityAt !== undefined
+          ? patch.lastActivityAt
+          : prev?.lastActivityAt ?? nowMs,
+      lastActivitySummary:
+        patch.lastActivitySummary !== undefined
+          ? patch.lastActivitySummary
+          : EXECUTION_PHASE_META[phase].labelZh,
+      waitingReason:
+        patch.waitingReason !== undefined
+          ? patch.waitingReason
+          : clearStaleError
+            ? null
+            : prev?.waitingReason ?? null,
+      errorCategory: effectiveErrorCategory,
+      errorSummary: effectiveErrorSummary,
+      recoveryActions,
+      nextRetryAt:
+        patch.nextRetryAt !== undefined
+          ? patch.nextRetryAt
+          : clearStaleError || isTerminalExecutionPhase(phase)
+            ? null
+            : prev?.nextRetryAt ?? null,
+      attemptNo: patch.attemptNo ?? prev?.attemptNo ?? 1,
+      maxAttempts:
+        patch.maxAttempts !== undefined ? patch.maxAttempts : prev?.maxAttempts ?? null,
+      updatedAt: nowMs,
+    });
+
+    const sanitized = sanitizeTelemetryStrings(nextRaw);
+    this.entries.set(ticketId, sanitized);
+    this.persistToDb(ticketId, sanitized);
+    this.emitWs(ticketId, sanitized, false, {
+      projectId: patch.projectId,
+      assignmentId: patch.assignmentId,
+      workItemId: patch.workItemId,
+      missionId: patch.missionId,
+    });
+    return sanitized;
+  }
+
+  updateProgress(
+    ticketId: string,
+    patch: ExecutionTelemetryProgressPatch,
+  ): ExecutionTelemetry {
+    const existing = this.entries.get(ticketId) ?? this.hydrateFromDb(ticketId);
+    if (patch.phase && (!existing || existing.phase !== patch.phase)) {
+      return this.transitionPhase(ticketId, patch.phase, {
+        projectId: patch.projectId,
+        assignmentId: patch.assignmentId,
+        workItemId: patch.workItemId,
+        missionId: patch.missionId,
+        checkoutProgress: patch.checkoutProgress,
+        lastActivityAt: patch.lastActivityAt,
+        lastActivitySummary: patch.lastActivitySummary,
+      });
+    }
+
+    const nowMs = this.now();
+    const base =
+      existing ??
+      this.transitionPhase(ticketId, patch.phase ?? "executing", {
+        projectId: patch.projectId,
+        assignmentId: patch.assignmentId,
+        workItemId: patch.workItemId,
+        missionId: patch.missionId,
+      });
+    const updated = sanitizeTelemetryStrings({
+      ...base,
+      checkoutProgress:
+        patch.checkoutProgress !== undefined
+          ? patch.checkoutProgress
+          : base.checkoutProgress,
+      lastActivityAt:
+        patch.lastActivityAt !== undefined ? patch.lastActivityAt : nowMs,
+      lastActivitySummary:
+        patch.lastActivitySummary !== undefined
+          ? patch.lastActivitySummary
+          : base.lastActivitySummary,
+      elapsedMs:
+        base.startedAt !== null ? Math.max(0, nowMs - base.startedAt) : base.elapsedMs,
+      updatedAt: nowMs,
+    });
+    this.entries.set(ticketId, updated);
+
+    const lastEmit = this.lastProgressEmitAt.get(ticketId) ?? 0;
+    const elapsedSinceEmit = nowMs - lastEmit;
+    if (this.progressThrottleMs === 0 || elapsedSinceEmit >= this.progressThrottleMs) {
+      this.clearPendingTimer(ticketId);
+      this.lastProgressEmitAt.set(ticketId, nowMs);
+      this.emitWs(ticketId, updated, true, {
+        projectId: patch.projectId,
+        assignmentId: patch.assignmentId,
+        workItemId: patch.workItemId,
+        missionId: patch.missionId,
+      });
+    } else if (!this.pendingProgressTimers.has(ticketId)) {
+      const waitMs = Math.max(10, this.progressThrottleMs - elapsedSinceEmit);
+      const timer = setTimeout(() => {
+        this.pendingProgressTimers.delete(ticketId);
+        const latest = this.entries.get(ticketId);
+        if (!latest) return;
+        this.lastProgressEmitAt.set(ticketId, this.now());
+        this.emitWs(ticketId, latest, true, {
+          projectId: patch.projectId,
+          assignmentId: patch.assignmentId,
+          workItemId: patch.workItemId,
+          missionId: patch.missionId,
+        });
+      }, waitMs);
+      timer.unref?.();
+      this.pendingProgressTimers.set(ticketId, timer);
+    }
+
+    return updated;
+  }
+
+  clear(ticketId: string): void {
+    this.clearPendingTimer(ticketId);
+    this.entries.delete(ticketId);
+    this.metaByTicket.delete(ticketId);
+    this.lastProgressEmitAt.delete(ticketId);
+  }
+
+  close(): void {
+    for (const timer of this.pendingProgressTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingProgressTimers.clear();
+  }
+}

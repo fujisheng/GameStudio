@@ -154,6 +154,7 @@ import {
   parseQuotaResetHint,
   type ConnectivityProbe,
 } from "../failure-recovery.js";
+import { markProviderAuthDirty } from "../preflight-checker.js";
 import {
   COORDINATOR_INTERACTION_TICKET_ID,
   buildCoordinatorHandoffContext,
@@ -925,6 +926,9 @@ export async function handleRouteGlobalTurnEffect(
             ),
           ),
           errorMessage: msg,
+          rawError: err,
+          providerId: effectiveDispatcherAgent,
+          modelId: effectiveDispatcherModel || null,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -1053,7 +1057,13 @@ export async function handleRouteGlobalTurnEffect(
           return;
         }
 
-        if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+        if (
+          decision.action === "waiting_auth_recovery" ||
+          (decision.action === "fail_terminal" && decision.category === "fatal_auth")
+        ) {
+          if (decision.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(effectiveDispatcherAgent, decision.summary, decision.category);
+          }
           const actionableMsg = formatActionableProviderError({
             kind: "fatal_auth",
             errorMessage: msg,
@@ -1071,11 +1081,27 @@ export async function handleRouteGlobalTurnEffect(
             contentMd: `通用总控调度异常：${actionableMsg}`,
             status: "sent",
             payload: {
-              category: "fatal_auth",
+              category: decision.action === "waiting_auth_recovery" ? decision.category : "fatal_auth",
               actionHint: "switch_model",
               providerId: effectiveDispatcherAgent,
               failedModelId: globalFailedModelId ?? null,
             },
+          });
+          return;
+        }
+        if (decision.action === "fail_fast") {
+          const safeMsg = redactSensitiveText(decision.userMessage);
+          host.deps.db
+            .prepare(
+              "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+            )
+            .run(safeMsg.slice(0, 500), Date.now());
+          insertGlobalDispatchMessage(host.deps.db, {
+            role: "system",
+            kind: "error",
+            contentMd: `通用总控调度异常：${safeMsg}`,
+            status: "sent",
+            payload: { category: decision.category },
           });
           return;
         }
@@ -1833,6 +1859,9 @@ export async function handleRouteTurnEffect(
             ),
           ),
           errorMessage: msg,
+          rawError: err,
+          providerId: effectiveDispatcherAgent,
+          modelId: effectiveDispatcherModel || null,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -1992,7 +2021,13 @@ export async function handleRouteTurnEffect(
           return;
         }
 
-        if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+        if (
+          decision.action === "waiting_auth_recovery" ||
+          (decision.action === "fail_terminal" && decision.category === "fatal_auth")
+        ) {
+          if (decision.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(effectiveDispatcherAgent, decision.summary, decision.category);
+          }
           const actionableMsg = formatActionableProviderError({
             kind: "fatal_auth",
             errorMessage: msg,
@@ -2015,11 +2050,32 @@ export async function handleRouteTurnEffect(
             contentMd: `总控调度异常：${actionableMsg}`,
             status: "sent",
             payload: {
-              category: "fatal_auth",
+              category: decision.action === "waiting_auth_recovery" ? decision.category : "fatal_auth",
               actionHint: "switch_model",
               providerId: effectiveDispatcherAgent,
               failedModelId: coordFailedModelId ?? null,
             },
+          });
+          return;
+        }
+        if (decision.action === "fail_fast") {
+          const safeMsg = redactSensitiveText(decision.userMessage);
+          host.deps.db
+            .prepare(
+              "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
+            )
+            .run(safeMsg.slice(0, 240), planStartEventId);
+          host.deps.db
+            .prepare(
+              "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
+            )
+            .run(safeMsg.slice(0, 500), Date.now(), payload.projectId);
+          host.insertDispatchMessage(payload.projectId, {
+            role: "system",
+            kind: "error",
+            contentMd: `总控调度异常：${safeMsg}`,
+            status: "sent",
+            payload: { category: decision.category },
           });
           return;
         }
@@ -2576,6 +2632,9 @@ export async function handleExploreTurnEffect(
           key: explorerRecoveryKey,
           rateLimitKey: host.quotaCooldowns.buildPoolKey(expProviderId, poolId),
           errorMessage: msg,
+          rawError: expErr,
+          providerId: expProviderId,
+          modelId: effExpModel,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -2586,6 +2645,12 @@ export async function handleExploreTurnEffect(
           maxNetworkWaitMs: host.deps.maxNetworkWaitMs,
           authReprobeDelaysMs: host.deps.authReprobeDelaysMs,
         });
+        if (dec.action === "waiting_auth_recovery" || dec.action === "fail_fast") {
+          if (dec.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(expProviderId, dec.summary, dec.category);
+          }
+          throw new EffectPermanentFailureError(dec.category, dec.summary);
+        }
         if (dec.action === "wait_network") {
           throw new EffectLaterError(dec.delayMs, dec.reason);
         }

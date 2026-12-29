@@ -4,6 +4,7 @@ import {
   getSchedulingTaskTypeMeta,
   inferModelCapabilityTier,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveTaskRequiredCapabilityTier,
   stripModelVariantSuffix,
   type ModelCapabilityTier,
@@ -102,7 +103,7 @@ export class QuotaCooldownRegistry {
         now,
         cooldownUntil,
         input.resetHint ?? null,
-        input.lastError.slice(0, 600),
+        redactSensitiveText(input.lastError).slice(0, 600),
         source,
         now,
       );

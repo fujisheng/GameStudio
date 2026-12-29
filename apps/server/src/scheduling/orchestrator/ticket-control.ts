@@ -32,6 +32,8 @@ import {
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
+  mapLegacyWorkspaceMode,
+  mapWorkspaceModeV2ToLegacy,
   modelTierToLegacyTier,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
@@ -42,8 +44,14 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
+  type ExecutionPhase,
+  type ExecutionTelemetry,
+  type FileAccessMode,
+  type SchedulingErrorCategory,
+  type WorkspaceModeV2,
   type BlindReviewResult,
   type ChatInteractionMode,
   type ChatQuote,
@@ -222,6 +230,7 @@ import {
   appendPluginMcpPromptHints,
   type SchedulingMcpCallbacks,
 } from "../scheduling-mcp-gateway.js";
+import { invalidatePreflightCache } from "../preflight-checker.js";
 import type {
   MergeQueueItem,
   SchedulingInput,
@@ -276,12 +285,29 @@ export function listProjectTicketsAndMerges(
 } {
   host.deps.projectService.requireProjectById(projectId);
   return {
-    tickets: host.engine.listTickets(projectId).map((t) => ({
-      ...t,
-      dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
-      liveActivity: host.state.activityTracker.get(t.id),
-      recovery: host.state.recoveryTracker.get(t.id),
-    })),
+    tickets: host.engine.listTickets(projectId).map((t) => {
+      const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+      const safeRetained = t.retainedReason ? redactSensitiveText(t.retainedReason) : null;
+      const safeErrSummary = telemetry?.errorSummary
+        ? redactSensitiveText(telemetry.errorSummary).slice(0, 500)
+        : safeRetained
+          ? safeRetained.slice(0, 500)
+          : null;
+      return {
+        ...t,
+        retainedReason: safeRetained,
+        errorCategory: t.errorCategory ?? telemetry?.errorCategory ?? null,
+        errorSummary: safeErrSummary,
+        requestedWorkspaceMode:
+          t.requestedWorkspaceMode ??
+          telemetry?.workspaceMode ??
+          mapLegacyWorkspaceMode(t.workspaceMode),
+        telemetry,
+        dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
+        liveActivity: host.state.activityTracker.get(t.id),
+        recovery: host.state.recoveryTracker.get(t.id),
+      };
+    }),
     mergeQueue: host.mergeQueue.listProjectQueue(projectId),
   };
 }
@@ -386,6 +412,194 @@ export async function retryTicket(
   return updated;
 }
 
+export async function resumeTicketRecovery(
+  host: OrchestratorHost,
+  projectId: string,
+  ticketId: string,
+  input: {
+    mode: "auth_recovered" | "retry_now" | "upgrade_workspace";
+    targetWorkspaceMode?: WorkspaceModeV2;
+    actorUserId?: string | null;
+  },
+): Promise<
+  | {
+      ok: true;
+      ticketId: string;
+      phase: ExecutionPhase;
+      telemetry: ExecutionTelemetry;
+      ticket: SchedulingTicket;
+    }
+  | {
+      ok: false;
+      statusCode: 409;
+      ticketId: string;
+      errorCategory: SchedulingErrorCategory;
+      recoveryHint: string;
+      summary: string;
+    }
+> {
+  const existing = host.engine.getTicket(ticketId);
+  if (!existing || existing.projectId !== projectId) {
+    throw new ServiceError(
+      `Ticket '${ticketId}' not found in project '${projectId}'`,
+      404,
+      "TICKET_NOT_FOUND",
+    );
+  }
+  if (
+    existing.status === "merged" ||
+    existing.status === "merging" ||
+    existing.status === "ready_to_merge"
+  ) {
+    throw new ServiceError(
+      `Ticket '${ticketId}' is in status '${existing.status}' and cannot resume`,
+      409,
+      "TICKET_NOT_RESUMABLE",
+    );
+  }
+
+  invalidatePreflightCache(existing.providerId);
+
+  const settings = host.readSettingsSnapshot();
+  const projectRoot = host.resolveProjectRoot(projectId);
+  const rawProviders =
+    host.driver.getCachedProviders?.() ??
+    host.state.lastKnownProviders ??
+    (await host.driver.listProviders(false).catch(() => []));
+  const augmentedProviders = host.augmentProvidersWithCapabilities(rawProviders);
+  const targetWsMode =
+    input.mode === "upgrade_workspace"
+      ? input.targetWorkspaceMode ?? "sparse_worktree"
+      : null;
+
+  const preflight = await host.preflightChecker.run({
+    ticket: existing,
+    projectRoot,
+    dataDir: host.deps.config.dataDir,
+    settings,
+    providers: augmentedProviders,
+    cooldowns: host.quotaCooldowns,
+    targetWorkspaceMode: targetWsMode,
+  });
+
+  if (!preflight.ok) {
+    return {
+      ok: false,
+      statusCode: 409,
+      ticketId,
+      errorCategory: preflight.category,
+      recoveryHint: preflight.recoveryHint,
+      summary: preflight.summary,
+    };
+  }
+
+  let workspacePatch:
+    | {
+        workspaceId?: string;
+        workspaceMode?: "isolated_worktree" | "serial_shared";
+        worktreePath?: string | null;
+        branchName?: string | null;
+        baseGitRef?: string | null;
+        targetBranch?: string | null;
+        accessMode?: FileAccessMode;
+        requestedWorkspaceMode?: WorkspaceModeV2;
+        fullCheckoutReason?: string | null;
+      }
+    | undefined;
+
+  if (input.mode === "upgrade_workspace") {
+    const requestedTarget = input.targetWorkspaceMode ?? "sparse_worktree";
+    const existingLease = existing.workspaceId
+      ? host.workspaceManager.getLease(existing.workspaceId)
+      : host.workspaceManager.getActiveLeaseForTicket(ticketId);
+    if (existingLease && existingLease.mode !== requestedTarget) {
+      const upgraded = await host.workspaceManager.upgradeWorkspace({
+        workspaceId: existingLease.workspaceId,
+        targetMode: requestedTarget,
+        reason: "user_resume_recovery_upgrade",
+        userAuthorizedWrite: true,
+        approvedByUserId: input.actorUserId ?? null,
+        userExplicitFullCheckout: requestedTarget === "full_worktree",
+        fullCheckoutReason:
+          requestedTarget === "full_worktree" ? "user_explicit" : null,
+      });
+      if (upgraded.status === "completed") {
+        const lease = upgraded.lease;
+        workspacePatch = {
+          workspaceId: lease.workspaceId,
+          workspaceMode: mapWorkspaceModeV2ToLegacy(lease.mode),
+          worktreePath: lease.mode === "shared_readonly" ? null : lease.rootPath,
+          branchName: lease.branchName,
+          baseGitRef: lease.baseCommitSha,
+          targetBranch: lease.targetBranch,
+          accessMode: lease.accessMode,
+          requestedWorkspaceMode: lease.mode,
+          fullCheckoutReason: lease.fullCheckoutReason,
+        };
+      }
+    } else {
+      workspacePatch = {
+        workspaceMode: mapWorkspaceModeV2ToLegacy(requestedTarget),
+        requestedWorkspaceMode: requestedTarget,
+        accessMode:
+          requestedTarget === "shared_readonly"
+            ? "readonly"
+            : requestedTarget === "full_worktree"
+              ? "full_write"
+              : "scoped_write",
+        ...(requestedTarget === "full_worktree"
+          ? { fullCheckoutReason: "user_explicit" }
+          : {}),
+      };
+    }
+  }
+
+  host.state.recoveryTracker.clearTicket(ticketId);
+  const nextPhase: ExecutionPhase =
+    input.mode === "auth_recovered" ? "verifying_auth" : "checking_environment";
+  const updated = host.engine.resumeTicketFromRecovery(ticketId, {
+    mode: input.mode,
+    nextExecutionPhase: nextPhase,
+    workspacePatch,
+  });
+  const telemetry = host.telemetryTracker.transitionPhase(ticketId, nextPhase, {
+    projectId,
+    assignmentId: updated.activeAssignmentId,
+    workItemId: updated.itemId ?? null,
+    missionId: updated.missionId ?? null,
+    executorId: updated.providerId,
+    modelId: updated.modelId,
+    modelEffort: updated.modelEffort ?? null,
+    workspaceMode: mapLegacyWorkspaceMode(
+      updated.requestedWorkspaceMode ?? updated.workspaceMode,
+    ),
+    workspacePath: updated.worktreePath,
+    branchName: updated.branchName,
+    errorCategory: null,
+    errorSummary: null,
+    waitingReason: null,
+    nextRetryAt: null,
+  });
+  host.projectTicketState(ticketId);
+  host.effects.kick();
+
+  return {
+    ok: true,
+    ticketId,
+    phase: nextPhase,
+    telemetry,
+    ticket: {
+      ...updated,
+      telemetry,
+      errorCategory: null,
+      errorSummary: null,
+      requestedWorkspaceMode:
+        updated.requestedWorkspaceMode ??
+        mapLegacyWorkspaceMode(updated.workspaceMode),
+    },
+  };
+}
+
 export async function stopTicket(
   host: OrchestratorHost,
   projectId: string, ticketId: string): Promise<SchedulingTicket> {
@@ -431,6 +645,17 @@ export async function stopTicket(
     { settleRunningToolsAs: "failed" },
   );
   cleanupTicketRuntimeState(host, ticketId, { reason: "stop", projectId });
+  const activeLease = existing.workspaceId
+    ? host.workspaceManager.getLease(existing.workspaceId)
+    : host.workspaceManager.getActiveLeaseForTicket(ticketId);
+  if (activeLease?.lockMode === "shared_read") {
+    host.workspaceManager.releaseLeaseLock(activeLease.workspaceId);
+  }
+  host.telemetryTracker.transitionPhase(ticketId, "canceled", {
+    projectId,
+    workItemId: existing.itemId ?? null,
+    missionId: existing.missionId ?? null,
+  });
   host.projectTicketState(ticketId);
   return updated;
 }

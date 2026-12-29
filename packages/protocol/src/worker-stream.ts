@@ -7,6 +7,9 @@ import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   DispatchAttachmentSchema,
 } from "./dispatch-attachments.js";
+import { ExecutionTelemetrySchema } from "./execution-telemetry.js";
+import { SchedulingErrorCategorySchema } from "./scheduling-errors.js";
+import { WorkspaceModeV2Schema } from "./workspace-policy.js";
 
 /** Worker 实时对话流条目类型 */
 export const WorkerStreamEntryKindSchema = z.enum([
@@ -128,8 +131,12 @@ export const WorkerSessionSummarySchema = z.object({
   sendMode: WorkerSendModeSchema.optional(),
   liveActivity: WorkerLiveActivityProtocolSchema.nullable().default(null),
   worktreeMode: z.string().default("isolated_worktree"),
+  workspaceMode: WorkspaceModeV2Schema.nullable().optional(),
   branchName: z.string().nullable().default(null),
   lastError: z.string().nullable().default(null),
+  errorCategory: SchedulingErrorCategorySchema.nullable().optional(),
+  errorSummary: z.string().max(500).nullable().optional(),
+  telemetry: ExecutionTelemetrySchema.nullable().optional(),
   startedAt: z.number().int().nullable().default(null),
   endedAt: z.number().int().nullable().default(null),
   createdAt: z.number().int(),

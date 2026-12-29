@@ -14,7 +14,10 @@ import {
   assertProjectAllowed,
   consumePendingInputsGuard,
 } from "./mcp-gateway/handlers-worker.js";
-import { executeMcpTool } from "./mcp-gateway/tool-registry.js";
+import {
+  createWorkspaceMcpHandlers,
+  executeMcpTool,
+} from "./mcp-gateway/tool-registry.js";
 import {
   cleanupLocalAgentCliConfig,
   cleanupLocalBrowserCliConfig,
@@ -29,6 +32,7 @@ import type {
   PluginAgentCliProvider,
   PluginMcpProvider,
   PluginMcpRpcHandler,
+  McpToolHandler,
   SchedulingMcpCallbacks,
   SchedulingMcpGatewayDeps,
   ScopedAgentTokenRecord,
@@ -74,9 +78,17 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
     | ((session: ScopedMcpTokenRecord, toolName: string, args: Record<string, unknown>) => Promise<unknown>)
     | null = null;
   private readonly handlerContext: McpToolHandlerContext;
+  private readonly workspaceToolHandlers: Record<string, McpToolHandler>;
 
   constructor(readonly deps: SchedulingMcpGatewayDeps) {
     this.callbacks = deps.callbacks ?? {};
+    this.workspaceToolHandlers = deps.workspaceManager
+      ? createWorkspaceMcpHandlers({
+          workspaceManager: deps.workspaceManager,
+          resolveProjectRoot: deps.resolveProjectRoot,
+          onUpgradeApprovalRequired: deps.onUpgradeApprovalRequired,
+        })
+      : {};
     this.handlerContext = {
       deps: this.deps,
       callbacks: this.callbacks,
@@ -355,6 +367,7 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
       toolName,
       rawArgs,
       this.botToolHandler,
+      this.workspaceToolHandlers,
     );
   }
 }

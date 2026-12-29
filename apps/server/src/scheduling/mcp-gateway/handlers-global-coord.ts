@@ -1,5 +1,6 @@
 import {
   DEFAULT_OUTPUT_LANGUAGE,
+  FileAccessModeSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
@@ -7,6 +8,7 @@ import {
   GlobalCoordRequestStatusArgsSchema,
   GlobalCoordRetryTicketArgsSchema,
   GlobalCoordUpdateProjectStatusArgsSchema,
+  WorkspaceModeV2Schema,
   auditCoordinatorBoundary,
   buildOutputLanguageReminder,
   formatCoordinatorBoundaryRejection,
@@ -339,6 +341,28 @@ export const GLOBAL_COORD_TOOL_HANDLERS: Record<string, McpToolHandler> = {
                       return merged.length > 0 ? merged : undefined;
                     })(),
                     workspaceMode: item.workspaceMode,
+                    ...(() => {
+                      const rawReq = (item as { requestedWorkspaceMode?: unknown })
+                        .requestedWorkspaceMode;
+                      const parsedReq = WorkspaceModeV2Schema.safeParse(rawReq);
+                      return parsedReq.success
+                        ? { requestedWorkspaceMode: parsedReq.data }
+                        : {};
+                    })(),
+                    ...(() => {
+                      const rawAccess = (item as { accessMode?: unknown }).accessMode;
+                      const parsedAccess = FileAccessModeSchema.safeParse(rawAccess);
+                      return parsedAccess.success
+                        ? { accessMode: parsedAccess.data }
+                        : {};
+                    })(),
+                    ...(() => {
+                      const rawReason = (item as { fullCheckoutReason?: unknown })
+                        .fullCheckoutReason;
+                      return typeof rawReason === "string" && rawReason.trim().length > 0
+                        ? { fullCheckoutReason: rawReason.trim() }
+                        : {};
+                    })(),
                     localKey: item.localKey,
                     dependsOn: item.dependsOn,
                     dependsOnKeys: item.dependsOnKeys,

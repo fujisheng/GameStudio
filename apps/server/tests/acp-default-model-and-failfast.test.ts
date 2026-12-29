@@ -603,7 +603,7 @@ process.stdin.resume();
         "transient_network",
       );
       expect(classifyFailure("ACP error (-32000): Authentication required")).toBe(
-        "auth_or_network_ambiguous",
+        "fatal_auth",
       );
 
       const formatted = formatActionableProviderError({
@@ -625,9 +625,11 @@ process.stdin.resume();
         connectivityProbe: createDefaultConnectivityProbe("127.0.0.1", 50),
         maxAutoHealRounds: 0,
       });
-      expect(decision.action).toBe("fail_terminal");
-      if (decision.action === "fail_terminal") {
-        expect(decision.category).toBe("fatal_auth");
+      expect(decision.action).toBe("waiting_auth_recovery");
+      if (decision.action === "waiting_auth_recovery") {
+        expect(decision.category).toBe("auth_failed");
+        expect(decision.retryable).toBe(false);
+        expect(decision.requiresUserAction).toBe(true);
         expect(decision.userMessage).toContain("认证失败");
       }
     });

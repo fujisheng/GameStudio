@@ -19,6 +19,7 @@ import {
   TaskTypeRoutingConfigSchema,
   UpdateSubscriptionQuotaConfigSchema,
 } from "@gamestudio/protocol";
+import { invalidatePreflightCache } from "../../../scheduling/preflight-checker.js";
 import {
   assertUserPermission,
   requirePermission,
@@ -176,6 +177,7 @@ export function registerRuntimeSettingsRoutes(
       scope?: string;
     };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    if (forceRefresh) invalidatePreflightCache();
     const includeUnselected =
       query.includeUnselected === "1" || query.includeUnselected === "true";
     if (includeUnselected) {
@@ -196,6 +198,7 @@ export function registerRuntimeSettingsRoutes(
       scope?: string;
     };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    if (forceRefresh) invalidatePreflightCache();
     const includeUnselected =
       query.includeUnselected === "1" || query.includeUnselected === "true";
     if (includeUnselected) {
@@ -221,6 +224,7 @@ export function registerRuntimeSettingsRoutes(
       scope?: string;
     };
     const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    if (forceRefresh) invalidatePreflightCache();
     const includeUnselected =
       query.includeUnselected === "1" || query.includeUnselected === "true";
     if (includeUnselected) {

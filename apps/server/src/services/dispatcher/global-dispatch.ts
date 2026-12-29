@@ -1,5 +1,7 @@
 import {
   STUDIO_GLOBAL_SCOPE_ID,
+  countExecutionBuckets,
+  deriveExecutionPhaseFromLegacy,
   isMergeConflictBrief,
   type ChatQuote,
   type DispatchAttachment,
@@ -239,43 +241,58 @@ export function getOverview(
 
   for (const project of allProjects) {
     const thread = ensureThread(ctx, project.id);
-    const counts = ctx.db
+    const jobRows = ctx.db
+      .prepare(
+        `SELECT j.id, j.status AS job_status, j.last_error,
+                t.status AS ticket_status, t.execution_phase, t.error_category, t.retained_reason
+         FROM orca_worker_jobs j
+         LEFT JOIN scheduling_tickets t ON t.id = j.id
+         WHERE j.project_id = ? AND j.archived_at IS NULL`,
+      )
+      .all(project.id) as Array<{
+      id: string;
+      job_status: string;
+      last_error: string | null;
+      ticket_status: string | null;
+      execution_phase: string | null;
+      error_category: string | null;
+      retained_reason: string | null;
+    }>;
+    const jobPhases = jobRows.map((jr) => {
+      const recovery = ctx.schedulingOrchestrator.state.recoveryTracker.get(jr.id);
+      const telemetry = ctx.schedulingOrchestrator.telemetryTracker.getTelemetry(jr.id);
+      const liveActivity = ctx.schedulingOrchestrator.getWorkerLiveActivity(jr.id);
+      return deriveExecutionPhaseFromLegacy({
+        telemetry,
+        telemetryPhase: jr.execution_phase,
+        ticketStatus: jr.ticket_status,
+        jobStatus: jr.job_status,
+        recoveryState: recovery?.state ?? null,
+        retainedReason: jr.retained_reason,
+        lastError: jr.last_error,
+        liveActivity,
+        errorCategory: jr.error_category,
+      });
+    });
+    const buckets = countExecutionBuckets(jobPhases);
+    const metaCounts = ctx.db
       .prepare(
         `SELECT
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('queued','starting','running','needs_input')) AS active_workers,
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('starting','running')) AS running_jobs,
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status = 'queued') AS queued_jobs,
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('needs_input','failed')) AS attention_jobs,
           (SELECT COUNT(*) FROM dispatch_messages WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision') AS pending_decisions,
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL) AS total_jobs,
-          (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status = 'done') AS done_jobs,
           (SELECT COUNT(*) FROM task_reports WHERE project_id = ?) AS report_count`,
       )
-      .get(
-        project.id,
-        project.id,
-        project.id,
-        project.id,
-        project.id,
-        project.id,
-        project.id,
-        project.id,
-      ) as {
-      active_workers: number;
-      running_jobs: number;
-      queued_jobs: number;
-      attention_jobs: number;
+      .get(project.id, project.id) as {
       pending_decisions: number;
-      total_jobs: number;
-      done_jobs: number;
       report_count: number;
     };
 
     let computedStatus: DispatchThreadStatus = thread.status;
-    if (counts.pending_decisions > 0) {
+    if (metaCounts.pending_decisions > 0 || buckets.waitingApproval > 0 || buckets.waitingAuth > 0) {
       computedStatus = "needs_you";
-    } else if (counts.active_workers > 0 && computedStatus === "idle") {
+    } else if (buckets.running > 0 && computedStatus === "idle") {
       computedStatus = "working";
+    } else if (buckets.running === 0 && computedStatus === "working" && buckets.queued + buckets.retrying > 0) {
+      computedStatus = "idle";
     }
 
     items.push({
@@ -284,14 +301,14 @@ export function getOverview(
       slug: project.slug,
       engineType: project.engineType,
       status: computedStatus,
-      activeWorkersCount: counts.active_workers,
-      totalJobsCount: counts.total_jobs,
-      doneJobsCount: counts.done_jobs,
-      pendingDecisionCount: counts.pending_decisions,
-      runningCount: counts.running_jobs,
-      queuedCount: counts.queued_jobs,
-      attentionCount: Math.max(counts.pending_decisions, counts.attention_jobs),
-      reportCount: counts.report_count,
+      activeWorkersCount: buckets.running,
+      totalJobsCount: buckets.total,
+      doneJobsCount: buckets.completed,
+      pendingDecisionCount: metaCounts.pending_decisions,
+      runningCount: buckets.running,
+      queuedCount: buckets.queued + buckets.retrying,
+      attentionCount: Math.max(metaCounts.pending_decisions, buckets.attention),
+      reportCount: metaCounts.report_count,
       activeGoal: thread.activeGoal,
       latestDigest: thread.latestDigest,
       repoPath: thread.orcaRepoPath,

@@ -26,6 +26,7 @@ import {
   type UpdateTicketDependenciesRequest,
   type WorkerSessionSummary,
   type WorkerStreamEntry,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import type { OrgDecisionActor, OrgLifecycleHooks, OrgMessageAuthor } from "../org/org-hooks.js";
 import { upsertStructuredCardMessageInDb } from "../org/org-message-bus.js";
@@ -46,6 +47,10 @@ import {
   type EffectRecord,
 } from "./effects-queue.js";
 import {
+  ExecutionTelemetryTracker,
+  type ExecutionTelemetryWsEvent,
+} from "./execution-telemetry-tracker.js";
+import {
   RecoveryTracker,
   createDefaultConnectivityProbe,
   type ConnectivityProbe,
@@ -59,6 +64,7 @@ import {
   type MergeStageProgressEvent,
 } from "./merge-queue-service.js";
 import { ModelFailoverResolver, QuotaCooldownRegistry } from "./model-failover.js";
+import { PreflightChecker, invalidatePreflightCache } from "./preflight-checker.js";
 import {
   STUDIO_GLOBAL_COORD_KEY,
   type AgentRuntimeDriver,
@@ -72,6 +78,7 @@ import { WorkerActivityTracker } from "./worker-activity-tracker.js";
 import { WorkerSlots } from "./worker-slots.js";
 import { WorkerStreamStore } from "./worker-stream-store.js";
 import { WorktreeManager } from "./worktree-manager.js";
+import { WorkspaceManager } from "./workspace/index.js";
 import * as chatDecisions from "./orchestrator/chat-decisions.js";
 import * as chatTurns from "./orchestrator/chat-turns.js";
 import {
@@ -81,7 +88,10 @@ import {
   shouldEnableStartupWarmup,
 } from "./orchestrator/git-helpers.js";
 import * as harnessFacade from "./orchestrator/harness-facade.js";
-import { buildSchedulingMcpCallbacks } from "./orchestrator/mcp-handlers.js";
+import {
+  buildSchedulingMcpCallbacks,
+  handleWorkspaceUpgradeApprovalRequired,
+} from "./orchestrator/mcp-handlers.js";
 import * as mergeRunner from "./orchestrator/merge-runner.js";
 import * as projections from "./orchestrator/projections.js";
 import * as routingAndCollab from "./orchestrator/routing-and-collab.js";
@@ -125,6 +135,9 @@ export class SchedulingOrchestrator {
   readonly slots: WorkerSlots;
   readonly engine: SchedulingEngine;
   readonly worktrees: WorktreeManager;
+  readonly workspaceManager: WorkspaceManager;
+  readonly telemetryTracker: ExecutionTelemetryTracker;
+  readonly preflightChecker: PreflightChecker;
   readonly mergeQueue: MergeQueueService;
   readonly mcpGateway: SchedulingMcpGateway;
   readonly driver: AgentRuntimeDriver;
@@ -166,7 +179,14 @@ export class SchedulingOrchestrator {
           assignmentId: entry.assignmentId,
           entry,
           liveActivity,
+          telemetry: this.telemetryTracker.getTelemetry(entry.ticketId),
         });
+      },
+    });
+    this.telemetryTracker = new ExecutionTelemetryTracker({
+      db: deps.db,
+      onBroadcast: (ev: ExecutionTelemetryWsEvent) => {
+        deps.onBroadcastExecutionTelemetry?.(ev);
       },
     });
     const initialSettings = this.readSettingsSnapshot();
@@ -244,7 +264,14 @@ export class SchedulingOrchestrator {
         this.handleDependencyEvaluationActions(actions);
       },
     });
-    this.worktrees = new WorktreeManager();
+    this.worktrees = new WorktreeManager({ db: deps.db });
+    this.workspaceManager = new WorkspaceManager({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      worktrees: this.worktrees,
+      statfs: deps.statfs,
+      minFreeDiskGbOverride: deps.minFreeDiskGbOverride,
+    });
     this.mergeQueue = new MergeQueueService(deps.db, this.engine, this.worktrees);
     this.mcpGateway = new SchedulingMcpGateway({
       engine: this.engine,
@@ -253,6 +280,9 @@ export class SchedulingOrchestrator {
       dataDir: deps.config.dataDir,
       getOutputLanguage: () => this.readSettingsSnapshot().outputLanguage,
       callbacks: buildSchedulingMcpCallbacks(this),
+      workspaceManager: this.workspaceManager,
+      resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
+      onUpgradeApprovalRequired: (req) => this.handleWorkspaceUpgradeApprovalRequired(req),
     });
     this.driver =
       deps.driver ??
@@ -261,6 +291,13 @@ export class SchedulingOrchestrator {
         mcpGateway: this.mcpGateway,
         resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
       });
+    this.preflightChecker = new PreflightChecker({
+      driver: this.driver,
+      workspaceManager: this.workspaceManager,
+      statfs: deps.statfs,
+      resolveCliBinary: deps.resolveCliBinary,
+      checkAuthReadiness: deps.checkAuthReadiness,
+    });
     this.registerEffectHandlers(initialSettings.maxConcurrentWorkers);
   }
 
@@ -683,7 +720,41 @@ export class SchedulingOrchestrator {
             tickets: this.engine.listTickets(row.project_id),
           });
         } catch {}
+        try {
+          this.workspaceManager.reconcileOrphanWorktrees(
+            row.project_id,
+            row.orca_repo_path,
+          );
+        } catch {}
+        try {
+          await this.workspaceManager.gcExpiredLeases(
+            row.project_id,
+            row.orca_repo_path,
+          );
+        } catch {}
       }
+    }
+
+    if (!this.state.closed && !this.state.workspaceGcTimer) {
+      const gcTimer = setInterval(() => {
+        if (this.state.closed || !this.deps.db.open) return;
+        try {
+          const rows = this.deps.db
+            .prepare(
+              "SELECT project_id, orca_repo_path FROM project_dispatch_threads WHERE orca_repo_path IS NOT NULL",
+            )
+            .all() as Array<{ project_id: string; orca_repo_path: string | null }>;
+          for (const r of rows) {
+            if (r.orca_repo_path && fs.existsSync(r.orca_repo_path)) {
+              void this.workspaceManager
+                .gcExpiredLeases(r.project_id, r.orca_repo_path)
+                .catch(() => undefined);
+            }
+          }
+        } catch {}
+      }, 10 * 60_000);
+      gcTimer.unref?.();
+      this.state.workspaceGcTimer = gcTimer;
     }
 
     try {
@@ -855,6 +926,12 @@ export class SchedulingOrchestrator {
       clearInterval(this.state.stallWatchdogTimer);
       this.state.stallWatchdogTimer = null;
     }
+    if (this.state.workspaceGcTimer) {
+      clearInterval(this.state.workspaceGcTimer);
+      this.state.workspaceGcTimer = null;
+    }
+    this.telemetryTracker.close();
+    invalidatePreflightCache();
     for (const timer of this.state.waitingHumanTimers.values()) {
       clearTimeout(timer);
     }
@@ -1018,6 +1095,22 @@ export class SchedulingOrchestrator {
   }
   retryTicket(projectId: string, ticketId: string): Promise<SchedulingTicket> {
     return ticketControl.retryTicket(this, projectId, ticketId);
+  }
+  resumeTicketRecovery(
+    projectId: string,
+    ticketId: string,
+    input: {
+      mode: "auth_recovered" | "retry_now" | "upgrade_workspace";
+      targetWorkspaceMode?: WorkspaceModeV2;
+      actorUserId?: string | null;
+    },
+  ) {
+    return ticketControl.resumeTicketRecovery(this, projectId, ticketId, input);
+  }
+  handleWorkspaceUpgradeApprovalRequired(
+    req: Parameters<typeof handleWorkspaceUpgradeApprovalRequired>[1],
+  ) {
+    return handleWorkspaceUpgradeApprovalRequired(this, req);
   }
   stopTicket(projectId: string, ticketId: string): Promise<SchedulingTicket> {
     return ticketControl.stopTicket(this, projectId, ticketId);

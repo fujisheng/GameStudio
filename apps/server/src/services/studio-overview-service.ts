@@ -4,6 +4,8 @@ import {
   WorkItemNeedsYouOptionSchema,
   WorkItemPrioritySchema,
   WorkItemStatusSchema,
+  deriveExecutionPhaseFromLegacy,
+  isActivelyExecutingPhase,
   resolveProjectMilestoneSummary,
   type MemberKind,
   type Project,
@@ -93,8 +95,14 @@ interface DigestMessageRow {
 }
 
 interface ActiveJobRow {
+  id: string;
   project_id: string;
   status: string;
+  last_error: string | null;
+  ticket_status: string | null;
+  execution_phase: string | null;
+  error_category: string | null;
+  retained_reason: string | null;
   member_id: string | null;
 }
 
@@ -716,16 +724,17 @@ export class StudioOverviewService {
       }
     }
 
-    // 5. Active worker jobs (batched)
+    // 5. Active worker jobs (batched, aligned with unified 18-phase active counting)
     const activeJobRows = this.ctx.db
       .prepare(
-        `SELECT j.project_id, j.status,
+        `SELECT j.id, j.project_id, j.status, j.last_error,
+                t.status AS ticket_status, t.execution_phase, t.error_category, t.retained_reason,
                 COALESCE(t.owner_member_id, j.owner_member_id, w.assignee_member_id) AS member_id
          FROM orca_worker_jobs j
          LEFT JOIN scheduling_tickets t ON t.id = j.id
          LEFT JOIN work_items w ON w.id = COALESCE(t.item_id, j.item_id)
          WHERE j.archived_at IS NULL
-           AND j.status IN ('starting', 'running', 'needs_input')
+           AND j.status IN ('queued', 'starting', 'running', 'needs_input', 'failed')
            AND j.project_id IN (${placeholders})`,
       )
       .all(...visibleProjectIds) as ActiveJobRow[];
@@ -733,8 +742,25 @@ export class StudioOverviewService {
     const runningJobsCountByProject = new Map<string, number>();
     const hasNeedsInputJobByProject = new Map<string, boolean>();
     for (const row of activeJobRows) {
-      if (row.status === "needs_input") {
+      const recovery = this.ctx.schedulingOrchestrator?.state?.recoveryTracker?.get(row.id) ?? null;
+      const telemetry = this.ctx.schedulingOrchestrator?.telemetryTracker?.getTelemetry(row.id) ?? null;
+      const liveActivity = this.ctx.schedulingOrchestrator?.getWorkerLiveActivity?.(row.id) ?? null;
+      const phase = deriveExecutionPhaseFromLegacy({
+        telemetry,
+        telemetryPhase: row.execution_phase,
+        ticketStatus: row.ticket_status,
+        jobStatus: row.status,
+        recoveryState: recovery?.state ?? null,
+        retainedReason: row.retained_reason,
+        lastError: row.last_error,
+        liveActivity,
+        errorCategory: row.error_category,
+      });
+      if (phase === "waiting_user_approval" || phase === "waiting_auth_recovery") {
         hasNeedsInputJobByProject.set(row.project_id, true);
+        continue;
+      }
+      if (!isActivelyExecutingPhase(phase)) {
         continue;
       }
       runningJobsCountByProject.set(

@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type {
   DispatchPreset,
+  ExecutionTelemetry,
   IntentLane,
   ModelCatalogOverrides,
   ModelFallbackPolicy,
@@ -18,8 +19,11 @@ import type { ServerConfig } from "../../config.js";
 import type { ProjectService } from "../../services/project-service.js";
 import type { SkillService } from "../../services/skill-service.js";
 import type { ConnectivityProbe } from "../failure-recovery.js";
+import type { ExecutionTelemetryWsEvent } from "../execution-telemetry-tracker.js";
+import type { PreflightCheckerOptions } from "../preflight-checker.js";
 import type { AgentRuntimeDriver } from "../runtime-driver.js";
 import type { WorkerLiveActivity } from "../types.js";
+import type { StatfsFn } from "../workspace/disk-and-locks.js";
 
 export interface SchedulingResilienceOptions {
   connectivityProbe?: ConnectivityProbe;
@@ -36,6 +40,14 @@ export interface SchedulingResilienceOptions {
   workerStallAbortMs?: number;
   /** Watchdog polling interval in ms (default 60s). */
   workerStallCheckIntervalMs?: number;
+  /** Optional statfs override for workspace & pre-flight disk checks. */
+  statfs?: StatfsFn;
+  /** Optional minimum free disk override (GB) for workspace checks. */
+  minFreeDiskGbOverride?: number;
+  /** Optional CLI binary availability check override for pre-flight. */
+  resolveCliBinary?: PreflightCheckerOptions["resolveCliBinary"];
+  /** Optional auth credential readiness check override for pre-flight. */
+  checkAuthReadiness?: PreflightCheckerOptions["checkAuthReadiness"];
 }
 
 export interface SchedulingOrchestratorDeps extends SchedulingResilienceOptions {
@@ -62,8 +74,10 @@ export interface SchedulingOrchestratorDeps extends SchedulingResilienceOptions 
       assignmentId?: string | null;
       entry: WorkerStreamEntry;
       liveActivity?: WorkerLiveActivity | null;
+      telemetry?: ExecutionTelemetry | null;
     },
   ) => void;
+  onBroadcastExecutionTelemetry?: (event: ExecutionTelemetryWsEvent) => void;
 }
 
 export interface StudioSettingsSnapshot {

@@ -20,6 +20,8 @@ import {
   classifyIntentLane,
   compileExplorePlanRevisionPrompt,
   composeWorkerDirectMessageWithQuotes,
+  countExecutionBuckets,
+  deriveExecutionPhaseFromLegacy,
   deriveEffectiveTextWithQuotes,
   detectStandingWorkflowRuleIntent,
   extractChatQuotesFromPayload,
@@ -32,6 +34,7 @@ import {
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
+  mapLegacyWorkspaceMode,
   modelTierToLegacyTier,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
@@ -42,6 +45,7 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
   type BlindReviewResult,
@@ -284,6 +288,9 @@ function mirrorProgressCapsuleToOrgThread(
       const asgs = host.engine.listAssignments(t.id);
       const latestAsg = asgs[asgs.length - 1];
       const recovery = host.state.recoveryTracker.get(t.id);
+      const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+      const rawErr = t.retainedReason ?? latestAsg?.lastError ?? null;
+      const safeErr = rawErr ? redactSensitiveText(rawErr).slice(0, 500) : null;
       return {
         id: t.id,
         taskTitle: t.title,
@@ -295,15 +302,24 @@ function mirrorProgressCapsuleToOrgThread(
         modelId: t.modelId,
         effectiveModelLabel: t.modelId || "默认模型",
         worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
+        workspaceMode: mapLegacyWorkspaceMode(t.requestedWorkspaceMode ?? t.workspaceMode),
         dependsOnJobIds: t.dependsOn,
         dependencySpec: t.dependencySpec ?? null,
         dependencyBlocked: t.dependencyBlocked ?? null,
         dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
         intentLane: t.intentLane ?? null,
         sprintContract: t.sprintContract ?? null,
-        lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
-        recoveryState: recovery?.state ?? null,
-        nextRetryAt: recovery?.nextRetryAt ?? null,
+        lastError: safeErr,
+        errorCategory: t.errorCategory ?? telemetry?.errorCategory ?? null,
+        errorSummary: safeErr ?? telemetry?.errorSummary ?? null,
+        telemetry,
+        degradedFrom: telemetry?.degradedFrom ?? t.dispatchDecision?.degradedFrom ?? null,
+        checkoutProgress: telemetry?.checkoutProgress ?? null,
+        recoveryState:
+          telemetry?.phase === "waiting_auth_recovery"
+            ? "waiting_auth_recovery"
+            : recovery?.state ?? null,
+        nextRetryAt: telemetry?.nextRetryAt ?? recovery?.nextRetryAt ?? null,
       };
     });
     const doneCount = tickets.filter((t) => t.status === "merged").length;
@@ -421,23 +437,32 @@ export function ensureProgressCapsule(
         : {}),
       dispatcherAgent: settings.dispatcherAgent,
       dispatcherModel: settings.dispatcherModel || null,
-      jobs: tickets.map((t) => ({
-        id: t.id,
-        taskTitle: t.title,
-        roleLabel: t.roleLabel,
-        status: mapTicketStatusToJobStatus(t.status),
-        ticketStatus: t.status,
-        attemptNo: 1,
-        agentId: t.providerId,
-        modelId: t.modelId,
-        worktreeMode: t.workspaceMode,
-        dependsOnJobIds: t.dependsOn,
-        dependencySpec: t.dependencySpec ?? null,
-        dependencyBlocked: t.dependencyBlocked ?? null,
-        dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
-        intentLane: t.intentLane ?? null,
-        sprintContract: t.sprintContract ?? null,
-      })),
+      jobs: tickets.map((t) => {
+        const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+        return {
+          id: t.id,
+          taskTitle: t.title,
+          roleLabel: t.roleLabel,
+          status: mapTicketStatusToJobStatus(t.status),
+          ticketStatus: t.status,
+          attemptNo: 1,
+          agentId: t.providerId,
+          modelId: t.modelId,
+          worktreeMode: t.workspaceMode,
+          workspaceMode: mapLegacyWorkspaceMode(t.requestedWorkspaceMode ?? t.workspaceMode),
+          dependsOnJobIds: t.dependsOn,
+          dependencySpec: t.dependencySpec ?? null,
+          dependencyBlocked: t.dependencyBlocked ?? null,
+          dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
+          intentLane: t.intentLane ?? null,
+          sprintContract: t.sprintContract ?? null,
+          errorCategory: t.errorCategory ?? telemetry?.errorCategory ?? null,
+          errorSummary: t.errorSummary ?? telemetry?.errorSummary ?? null,
+          telemetry,
+          degradedFrom: telemetry?.degradedFrom ?? t.dispatchDecision?.degradedFrom ?? null,
+          checkoutProgress: telemetry?.checkoutProgress ?? null,
+        };
+      }),
     },
   });
   if (host.state.activeCoordTurns.has(projectId)) {
@@ -473,6 +498,9 @@ export function refreshCapsuleMessage(
     const asgs = host.engine.listAssignments(t.id);
     const latestAsg = asgs[asgs.length - 1];
     const recovery = host.state.recoveryTracker.get(t.id);
+    const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+    const rawErr = t.retainedReason ?? latestAsg?.lastError ?? null;
+    const safeErr = rawErr ? redactSensitiveText(rawErr).slice(0, 500) : null;
     return {
       id: t.id,
       taskTitle: t.title,
@@ -484,15 +512,24 @@ export function refreshCapsuleMessage(
       modelId: t.modelId,
       effectiveModelLabel: t.modelId || "默认模型",
       worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
+      workspaceMode: mapLegacyWorkspaceMode(t.requestedWorkspaceMode ?? t.workspaceMode),
       dependsOnJobIds: t.dependsOn,
       dependencySpec: t.dependencySpec ?? null,
       dependencyBlocked: t.dependencyBlocked ?? null,
       dependencyProgress: host.engine.getTicketDependencyProgress(t.id),
       intentLane: t.intentLane ?? null,
       sprintContract: t.sprintContract ?? null,
-      lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
-      recoveryState: recovery?.state ?? null,
-      nextRetryAt: recovery?.nextRetryAt ?? null,
+      lastError: safeErr,
+      errorCategory: t.errorCategory ?? telemetry?.errorCategory ?? null,
+      errorSummary: safeErr ?? telemetry?.errorSummary ?? null,
+      telemetry,
+      degradedFrom: telemetry?.degradedFrom ?? t.dispatchDecision?.degradedFrom ?? null,
+      checkoutProgress: telemetry?.checkoutProgress ?? null,
+      recoveryState:
+        telemetry?.phase === "waiting_auth_recovery"
+          ? "waiting_auth_recovery"
+          : recovery?.state ?? null,
+      nextRetryAt: telemetry?.nextRetryAt ?? recovery?.nextRetryAt ?? null,
     };
   });
   const done = tickets.filter((t) => t.status === "merged").length;
@@ -600,9 +637,17 @@ export function syncTicketProjection(
       JSON.stringify(t.dependsOn),
       latestAsg?.attemptNo ?? 1,
       jobStatus,
-      t.retainedReason ?? latestAsg?.lastError ?? null,
+      latestAsg?.lastError
+        ? redactSensitiveText(latestAsg.lastError).slice(0, 500)
+        : t.retainedReason
+          ? redactSensitiveText(t.retainedReason).slice(0, 500)
+          : null,
       t.latestReport?.summary ?? null,
-      t.humanAction ?? t.retainedReason ?? null,
+      t.humanAction
+        ? redactSensitiveText(t.humanAction).slice(0, 500)
+        : t.retainedReason
+          ? redactSensitiveText(t.retainedReason).slice(0, 500)
+          : null,
       t.baseGitRef,
       latestAsg?.startedAt ?? null,
       t.archivedAt,
@@ -659,6 +704,22 @@ export function syncProjectThreadState(
       .get(projectId),
   );
 
+  const nonArchivedTickets = tickets.filter((t) => t.archivedAt == null);
+  const ticketPhases = nonArchivedTickets.map((t) => {
+    const recovery = host.state.recoveryTracker.get(t.id);
+    const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+    const liveActivity = host.state.activityTracker.get(t.id);
+    return deriveExecutionPhaseFromLegacy({
+      telemetry,
+      ticketStatus: t.status,
+      recoveryState: recovery?.state ?? null,
+      retainedReason: t.retainedReason,
+      liveActivity,
+      errorCategory: t.errorCategory ?? null,
+    });
+  });
+  const buckets = countExecutionBuckets(ticketPhases);
+
   if (isCoordRunning) {
     status = "planning";
     digest =
@@ -669,41 +730,27 @@ export function syncProjectThreadState(
           : "已接收新指令，正在排队接管处理…";
   } else if (
     hasPendingDecision ||
-    tickets.some(
-      (t) => t.status === "waiting_human" || t.status === "merge_blocked",
-    )
+    buckets.waitingApproval > 0 ||
+    buckets.waitingAuth > 0
   ) {
     status = "needs_you";
-    digest = "有工单或合入需要你的确认";
-  } else if (
-    tickets.some((t) =>
-      ["waiting_deps", "queued", "running", "ready_to_merge", "merging"].includes(
-        t.status,
-      ),
-    )
-  ) {
+    digest =
+      buckets.waitingAuth > 0
+        ? `${buckets.waitingAuth} 个工单等待认证恢复`
+        : "有工单或合入需要你的确认";
+  } else if (buckets.running > 0) {
     status = "working";
-    const waitingDepsCount = tickets.filter(
+    const waitingDepsCount = nonArchivedTickets.filter(
       (t) => t.status === "waiting_deps",
     ).length;
-    const runningCount = tickets.filter((t) =>
-      ["queued", "running", "ready_to_merge", "merging"].includes(t.status),
-    ).length;
-    digest =
-      runningCount > 0
-        ? `${runningCount} 个工单正在后台推进${waitingDepsCount > 0 ? `（${waitingDepsCount} 个等待前置）` : ""}`
-        : `${waitingDepsCount} 个工单正在等待前置完成`;
-  } else if (
-    host.state.recoveryTracker.get(`coord:${projectId}`)?.state === "waiting_network"
-  ) {
-    status = "working";
-    digest = "网络中断，总控等待恢复后自动继续调度";
-  } else if (
-    tickets.some((t) => t.status === "failed" || t.status === "blocked")
-  ) {
+    digest = `${buckets.running} 个工单正在后台推进${waitingDepsCount > 0 ? `（${waitingDepsCount} 个等待前置）` : ""}`;
+  } else if (buckets.failed > 0) {
     status = "error";
     digest = "部分工单受阻，已保留现场工作区";
-  } else if (tickets.some((t) => t.status === "merged")) {
+  } else if (buckets.queued > 0 || buckets.retrying > 0) {
+    status = "idle";
+    digest = `${buckets.queued + buckets.retrying} 个工单等待调度/重试`;
+  } else if (buckets.completed > 0) {
     status = "new_outcome";
     digest = "工单已完成并合入主干";
   }
