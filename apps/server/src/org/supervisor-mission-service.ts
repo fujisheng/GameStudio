@@ -3,6 +3,7 @@ import type Database from "better-sqlite3";
 import {
   AutoGroupPolicyModeSchema,
   DEFAULT_RUNTIME_POLICY_MODES,
+  DEFAULT_WORKSPACE_POLICY_CONFIG,
   DelegationPolicyModeSchema,
   ProjectOrgRuntimeConfigSchema,
   SummaryCadenceModeSchema,
@@ -11,6 +12,8 @@ import {
   SupervisorMissionStatusSchema,
   TOKEN_ECONOMY_PRESETS,
   TokenEconomyModeSchema,
+  WorkspacePolicyConfigSchema,
+  normalizeWorkspacePolicyConfig,
   resolveMemberRuntimePolicy,
   type AutoGroupPolicyMode,
   type DelegationPolicyMode,
@@ -22,6 +25,7 @@ import {
   type SupervisorMissionScopeKind,
   type SupervisorMissionStatus,
   type TokenEconomyMode,
+  type WorkspacePolicyConfig,
 } from "@gamestudio/protocol";
 import { ServiceError, parseJson } from "../services/json-helpers.js";
 
@@ -110,6 +114,7 @@ interface ProjectOrgConfigRow {
   delegation_mode: string | null;
   auto_group_mode: string | null;
   summary_cadence: string | null;
+  workspace_policy_json?: string | null;
   updated_at: number;
 }
 
@@ -234,6 +239,7 @@ export interface ResolvedProjectRuntimeConfig {
   delegationMode: DelegationPolicyMode;
   autoGroupMode: AutoGroupPolicyMode;
   summaryCadence: SummaryCadenceMode;
+  workspacePolicy: WorkspacePolicyConfig;
   overrides: ProjectOrgRuntimeConfig;
   policy: MemberRuntimeTokenPolicy;
   updatedAt: number;
@@ -365,7 +371,7 @@ export class SupervisorMissionService {
     return this.db
       .prepare(
         `SELECT project_id, token_economy_mode, delegation_mode, auto_group_mode,
-                summary_cadence, updated_at
+                summary_cadence, workspace_policy_json, updated_at
          FROM project_org_configs
          WHERE project_id = ?
          LIMIT 1`,
@@ -379,6 +385,10 @@ export class SupervisorMissionService {
     const rawDelegationMode = row?.delegation_mode ?? null;
     const rawAutoGroupMode = row?.auto_group_mode ?? null;
     const rawCadenceMode = row?.summary_cadence ?? null;
+    const rawWorkspacePolicyJson = row?.workspace_policy_json ?? null;
+    const parsedWorkspacePolicyOverride = rawWorkspacePolicyJson
+      ? normalizeWorkspacePolicyConfig(parseJson<unknown>(rawWorkspacePolicyJson, null))
+      : null;
 
     const overrides = ProjectOrgRuntimeConfigSchema.parse({
       projectId,
@@ -386,6 +396,7 @@ export class SupervisorMissionService {
       delegationMode: rawDelegationMode ? DelegationPolicyModeSchema.catch("smart").parse(rawDelegationMode) : null,
       autoGroupMode: rawAutoGroupMode ? AutoGroupPolicyModeSchema.catch("allow_project_auto").parse(rawAutoGroupMode) : null,
       summaryCadence: rawCadenceMode ? SummaryCadenceModeSchema.catch("batch_closure").parse(rawCadenceMode) : null,
+      workspacePolicy: parsedWorkspacePolicyOverride,
       updatedAt: row?.updated_at !== undefined ? Math.max(0, Math.floor(row.updated_at)) : 0,
     });
 
@@ -397,6 +408,9 @@ export class SupervisorMissionService {
       overrides.autoGroupMode ?? DEFAULT_RUNTIME_POLICY_MODES.autoGroupMode;
     const summaryCadence =
       overrides.summaryCadence ?? DEFAULT_RUNTIME_POLICY_MODES.summaryCadence;
+    const workspacePolicy =
+      parsedWorkspacePolicyOverride ??
+      WorkspacePolicyConfigSchema.parse(DEFAULT_WORKSPACE_POLICY_CONFIG);
 
     return {
       projectId,
@@ -404,6 +418,7 @@ export class SupervisorMissionService {
       delegationMode,
       autoGroupMode,
       summaryCadence,
+      workspacePolicy,
       overrides,
       policy: resolveMemberRuntimePolicy(tokenEconomyMode),
       updatedAt: overrides.updatedAt,
@@ -417,6 +432,7 @@ export class SupervisorMissionService {
       delegationMode?: DelegationPolicyMode | null;
       autoGroupMode?: AutoGroupPolicyMode | null;
       summaryCadence?: SummaryCadenceMode | null;
+      workspacePolicy?: WorkspacePolicyConfig | null;
     },
   ): ResolvedProjectRuntimeConfig {
     this.assertProjectExists(projectId);
@@ -447,18 +463,25 @@ export class SupervisorMissionService {
           ? null
           : SummaryCadenceModeSchema.parse(patch.summaryCadence)
         : (existing?.summary_cadence ?? null);
+    const nextWorkspacePolicyJson =
+      patch.workspacePolicy !== undefined
+        ? patch.workspacePolicy === null
+          ? null
+          : JSON.stringify(WorkspacePolicyConfigSchema.parse(patch.workspacePolicy))
+        : (existing?.workspace_policy_json ?? null);
 
     this.db
       .prepare(
         `INSERT INTO project_org_configs (
            project_id, token_economy_mode, delegation_mode, auto_group_mode,
-           summary_cadence, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?)
+           summary_cadence, workspace_policy_json, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(project_id) DO UPDATE SET
            token_economy_mode = excluded.token_economy_mode,
            delegation_mode = excluded.delegation_mode,
            auto_group_mode = excluded.auto_group_mode,
            summary_cadence = excluded.summary_cadence,
+           workspace_policy_json = excluded.workspace_policy_json,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -467,6 +490,7 @@ export class SupervisorMissionService {
         nextDelegationMode,
         nextAutoGroupMode,
         nextSummaryCadence,
+        nextWorkspacePolicyJson,
         now,
       );
 
@@ -621,6 +645,19 @@ export class SupervisorMissionService {
       )
       .run(parsedStatus, completedAt, now, missionId);
     return this.getMissionById(missionId)!;
+  }
+
+  markMissionInProgressIfOpen(
+    projectId: string | null,
+    missionId: string,
+    now?: number,
+  ): SupervisorMission | null {
+    const existing = this.getMission(projectId, missionId);
+    if (!existing) return null;
+    if (existing.status === "open") {
+      return this.updateMissionStatus(projectId, missionId, "in_progress", { now });
+    }
+    return existing;
   }
 
   getMissionDetail(projectId: string, missionId: string): MissionDetailResponse {

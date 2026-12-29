@@ -763,12 +763,14 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
     }, { timeout: 4000 });
   });
 
-  it("Flow 15: disambiguates ACP -32000 Authentication required (waits when offline, fails clearly after re-probe when online)", async () => {
+  it("Flow 15: routes ACP -32000 Authentication required immediately to waiting_auth_recovery (zero probes) and resumes in place via resume-recovery", async () => {
     const fakeDriver = new FakeAcpDriver();
-    let probeOnline = false;
+    let probeCalls = 0;
     const probe: ConnectivityProbe = {
-      check: async () =>
-        probeOnline ? { reachable: true } : { reachable: false, detail: "ENOTFOUND" },
+      check: async () => {
+        probeCalls += 1;
+        return { reachable: false, detail: "ENOTFOUND" };
+      },
     };
 
     const { httpBase, cookie, projectId } = await setupProjectServer(fakeDriver, {
@@ -789,7 +791,7 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
             kind: "accept",
             triggerId,
             title: prompt.includes("Part B") ? "Auth Part B" : "Auth Part A",
-            mandate: "Verify -32000 disambiguation; design delegated to Worker",
+            mandate: "Verify -32000 fast auth recovery; design delegated to Worker",
             workspaceMode: "serial_shared",
           },
         ],
@@ -802,40 +804,66 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
       }
       await callMcpTool(mcpHttpUrl!, "worker_report", {
         state: "ready",
-        summary: "Succeeded once network allowed OAuth refresh",
+        summary: "Succeeded after resume-in-place auth recovery",
       });
     };
 
-    // Part A: offline + -32000 -> waits in waiting_network, then recovers cleanly once online
+    // Part A: offline + -32000 -> immediately enters waiting_auth_recovery (never waiting_network, 0 probes)
     await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ text: "Part A auth offline recovery" }),
     });
 
+    let partATicketId = "";
     await vi.waitFor(async () => {
       const res = await fetch(`${httpBase}/api/projects/${projectId}/scheduling/tickets`, {
         headers: { Cookie: cookie },
       });
       const json = (await res.json()) as {
-        tickets: Array<{ status: string; recovery?: { state: string } | null }>;
+        tickets: Array<{
+          id: string;
+          status: string;
+          executionPhase?: string | null;
+          errorCategory?: string | null;
+          requiresUserAction?: boolean;
+          recovery?: { state: string } | null;
+        }>;
       };
-      expect(json.tickets[0]?.status).toBe("queued");
-      expect(json.tickets[0]?.recovery?.state).toBe("waiting_network");
+      const tA = json.tickets[0];
+      expect(tA?.status).toBe("blocked");
+      expect(tA?.executionPhase).toBe("waiting_auth_recovery");
+      expect(tA?.errorCategory).toBe("auth_failed");
+      expect(tA?.requiresUserAction).toBe(true);
+      expect(tA?.recovery?.state).not.toBe("waiting_network");
+      partATicketId = tA!.id;
     }, { timeout: 3000 });
+    expect(probeCalls).toBe(0);
 
-    probeOnline = true;
+    // Fix auth and resume in place on the exact same ticket
     throwAuthErr = false;
+    const resumeRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/scheduling/tickets/${partATicketId}/resume-recovery`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ mode: "auth_recovered" }),
+      },
+    );
+    expect(resumeRes.status).toBe(200);
+    const resumeJson = (await resumeRes.json()) as { ok: boolean; ticketId: string };
+    expect(resumeJson.ok).toBe(true);
+    expect(resumeJson.ticketId).toBe(partATicketId);
 
     await vi.waitFor(async () => {
       const res = await fetch(`${httpBase}/api/projects/${projectId}/scheduling/tickets`, {
         headers: { Cookie: cookie },
       });
-      const json = (await res.json()) as { tickets: Array<{ status: string }> };
-      expect(json.tickets[0]?.status).toBe("merged");
+      const json = (await res.json()) as { tickets: Array<{ id: string; status: string }> };
+      expect(json.tickets.find((t) => t.id === partATicketId)?.status).toBe("merged");
     }, { timeout: 3000 });
 
-    // Part B: online + persistent -32000 -> fails terminally with fatal_auth message + trace + capsule sync
+    // Part B: persistent -32000 -> immediately blocked in waiting_auth_recovery with trace + capsule + error message
     throwAuthErr = true;
     await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
       method: "POST",
@@ -856,11 +884,21 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
         }),
       ]);
       const tJson = (await tRes.json()) as {
-        tickets: Array<{ title: string; status: string; latestReport?: { summary?: string } | null }>;
+        tickets: Array<{
+          title: string;
+          status: string;
+          executionPhase?: string | null;
+          errorCategory?: string | null;
+          requiresUserAction?: boolean;
+          worktreeGcAfter?: number | null;
+        }>;
       };
       const tB = tJson.tickets.find((t) => t.title === "Auth Part B");
-      expect(tB?.status).toBe("failed");
-      expect(tB?.latestReport?.summary).toContain("登录");
+      expect(tB?.status).toBe("blocked");
+      expect(tB?.executionPhase).toBe("waiting_auth_recovery");
+      expect(tB?.errorCategory).toBe("auth_failed");
+      expect(tB?.requiresUserAction).toBe(true);
+      expect(tB?.worktreeGcAfter ?? null).toBeNull();
 
       const traceJson = (await traceRes.json()) as {
         steps: Array<{ kind: string; title: string }>;
@@ -872,7 +910,15 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
           role: string;
           kind: string;
           contentMd: string;
-          payload: { jobs?: Array<{ taskTitle?: string; status?: string; lastError?: string }> };
+          payload: {
+            jobs?: Array<{
+              taskTitle?: string;
+              status?: string;
+              ticketStatus?: string;
+              recoveryState?: string | null;
+              errorCategory?: string | null;
+            }>;
+          };
         }>;
       };
       expect(
@@ -883,9 +929,11 @@ describe("SchedulingOrchestrator Server & ACP API Integration — Resilience & R
           m.kind === "progress_capsule" &&
           m.payload.jobs?.some((j) => j.taskTitle === "Auth Part B"),
       );
-      expect(capB?.payload.jobs?.[0]?.status).toBe("failed");
-      expect(capB?.payload.jobs?.[0]?.lastError).toContain("登录");
+      expect(capB?.payload.jobs?.[0]?.ticketStatus).toBe("blocked");
+      expect(capB?.payload.jobs?.[0]?.recoveryState).toBe("waiting_auth_recovery");
+      expect(capB?.payload.jobs?.[0]?.errorCategory).toBe("auth_failed");
     }, { timeout: 4000 });
+    expect(probeCalls).toBe(0);
   });
 
   it("Flow 16: auto-heals non-network execution errors via maxAutoHealRounds, projects terminal failure to capsule/trace, and wakes immediately on manual retry", async () => {

@@ -9,6 +9,7 @@ import {
   RestoreBoardItemsSchema,
   SendWorkerMessageSchema,
   UpdateTicketDependenciesRequestSchema,
+  WorkspaceModeV2Schema,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../../services/json-helpers.js";
 import {
@@ -129,6 +130,52 @@ export function registerSchedulingWorkersRoutes(
         ticketId,
       );
       return { ticket };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/resume-recovery",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(
+        z.object({
+          mode: z.enum(["auth_recovered", "retry_now", "upgrade_workspace"]),
+          targetWorkspaceMode: WorkspaceModeV2Schema.optional(),
+        }),
+        req.body ?? {},
+      );
+      const result = await ctx.schedulingOrchestrator.resumeTicketRecovery(
+        projectId,
+        ticketId,
+        {
+          mode: body.mode,
+          targetWorkspaceMode: body.targetWorkspaceMode,
+          actorUserId: req.authUser!.id,
+        },
+      );
+      if (!result.ok) {
+        return reply.status(result.statusCode).send({
+          ok: false,
+          error: result.summary,
+          ticketId: result.ticketId,
+          errorCategory: result.errorCategory,
+          recoveryHint: result.recoveryHint,
+          summary: result.summary,
+        });
+      }
+      return {
+        ok: true,
+        ticketId: result.ticketId,
+        phase: result.phase,
+        telemetry: result.telemetry,
+        ticket: result.ticket,
+      };
     },
   );
 

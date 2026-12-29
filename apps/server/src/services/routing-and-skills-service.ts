@@ -12,17 +12,20 @@ import {
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   type DispatchActivityId,
   type DispatchDecisionRecord,
   type DispatchPreset,
   type ExecutionModelSource,
   type ModelCapabilityId,
   type ModelCatalogOverrides,
+  type ModelDegradationNotice,
   type ModelFallbackPolicy,
   type ModelPoolConfig,
   type NormalizedActivityRoutingConfig,
   type NormalizedCapabilityPoolsConfig,
   type ProjectEngineType,
+  type SchedulingErrorCategory,
   type SchedulingTaskType,
   type Skill,
   type TaskDifficulty,
@@ -81,6 +84,10 @@ export interface ResolvedWorkerRouting {
   modelSource: ExecutionModelSource;
   ruleMatched: boolean;
   dispatchDecision?: DispatchDecisionRecord | null;
+  resolved?: boolean;
+  errorCategory?: SchedulingErrorCategory | null;
+  reasonSummary?: string | null;
+  degradedFrom?: ModelDegradationNotice | null;
 }
 
 export interface DeterministicFastPathResult {
@@ -271,6 +278,7 @@ function mapDecisionSourceToModelSource(
     case "matrix_quality_bias":
     case "matrix_economy_fast":
     case "matrix_retry_effort_bump":
+    case "matrix_downgrade_fallback":
       return "model_pool_dispatch";
     case "matrix_upward_borrow":
       return "pool_upward_borrow";
@@ -307,6 +315,7 @@ export function resolveWorkerRouting(input: {
   currentEffort?: string | null;
   explicitProviderId?: string | null;
   explicitModelId?: string | null;
+  allowDifficultyDowngradeInPool?: boolean;
   explicitEffort?: string | null;
   settings: WorkerRoutingSettingsLike;
   forceEscalate?: boolean;
@@ -414,6 +423,11 @@ export function resolveWorkerRouting(input: {
             : {}),
         },
         ...(explicitProvider || explicitModel ? { strictExplicitOverride: true } : {}),
+        ...(input.allowDifficultyDowngradeInPool !== undefined
+          ? { allowDifficultyDowngradeInPool: input.allowDifficultyDowngradeInPool }
+          : !explicitProvider && !explicitModel
+            ? { allowDifficultyDowngradeInPool: true }
+            : {}),
         phase: isRetryEscalate ? "retry_escalate" : "initial",
         ...(curProv
           ? {
@@ -451,8 +465,26 @@ export function resolveWorkerRouting(input: {
         modelSource: mapDecisionSourceToModelSource(decision.selectionSource),
         ruleMatched: decision.selectionSource === "explicit_override",
         dispatchDecision: decision,
+        resolved: true,
+        errorCategory: null,
+        reasonSummary: null,
+        degradedFrom: decision.degradedFrom ?? null,
       };
     }
+    const skippedReasons = decision.skippedCandidates.map((s) => s.reason);
+    const hasAuthSkip = skippedReasons.some((r) =>
+      /auth|unauthenticated|credential/i.test(String(r)),
+    );
+    const hasQuotaSkip = skippedReasons.some(
+      (r) => r === "pool_cooldown" || r === "budget_exceeded",
+    );
+    const errorCategory: SchedulingErrorCategory = hasAuthSkip
+      ? "auth_failed"
+      : hasQuotaSkip && !skippedReasons.some((r) => r === "missing_required_capability")
+        ? "quota_exhausted"
+        : explicitProvider || explicitModel
+          ? "model_unavailable"
+          : "model_capability_mismatch";
     return {
       taskType,
       activityId,
@@ -462,9 +494,13 @@ export function resolveWorkerRouting(input: {
       modelId: null,
       modelEffort: null,
       modelTier: tierResolution.tier,
-      modelSource: "executor_default",
+      modelSource: "model_pool_dispatch",
       ruleMatched: false,
       dispatchDecision: decision,
+      resolved: false,
+      errorCategory,
+      reasonSummary: redactSensitiveText(decision.reasonSummary).slice(0, 500),
+      degradedFrom: null,
     };
   }
 
@@ -1017,13 +1053,25 @@ function ensureGitExcludeForSkills(rootReal: string): void {
 export function materializeAndCompileProgressiveSkills(
   matchedSkills: ReadonlyArray<Skill>,
   workspaceRoot: string | null,
+  options?: { skillsDirOverride?: string | null },
 ): string {
   if (matchedSkills.length === 0) {
     return "_无附加项目能力包，按通用最佳实践与知识库约束完成。_";
   }
 
+  const overrideBase = options?.skillsDirOverride?.trim() || null;
+  let overrideReal: string | null = null;
+  if (overrideBase) {
+    try {
+      fs.mkdirSync(overrideBase, { recursive: true });
+      overrideReal = fs.realpathSync(overrideBase);
+    } catch {
+      overrideReal = null;
+    }
+  }
+
   let rootReal: string | null = null;
-  if (workspaceRoot && fs.existsSync(workspaceRoot)) {
+  if (!overrideReal && workspaceRoot && fs.existsSync(workspaceRoot)) {
     try {
       rootReal = fs.realpathSync(workspaceRoot);
       ensureProjectGitExcludeEntries(rootReal);
@@ -1035,7 +1083,25 @@ export function materializeAndCompileProgressiveSkills(
   const sections: string[] = [];
   for (const skill of matchedSkills) {
     let localSkillRel: string | null = null;
-    if (rootReal && VALID_SLUG_RE.test(skill.slug)) {
+    if (overrideReal && VALID_SLUG_RE.test(skill.slug)) {
+      try {
+        const skillDir = path.join(overrideReal, skill.slug);
+        fs.mkdirSync(skillDir, { recursive: true });
+        const dirReal = fs.realpathSync(skillDir);
+        if (dirReal.startsWith(overrideReal + path.sep)) {
+          const targetFile = path.join(dirReal, "SKILL.md");
+          if (
+            !fs.existsSync(targetFile) ||
+            !fs.lstatSync(targetFile).isSymbolicLink()
+          ) {
+            fs.writeFileSync(targetFile, skill.contentMd, "utf8");
+            localSkillRel = targetFile;
+          }
+        }
+      } catch {
+        localSkillRel = null;
+      }
+    } else if (rootReal && VALID_SLUG_RE.test(skill.slug)) {
       try {
         ensureProjectGitExcludeEntries(rootReal);
         const skillDir = path.join(rootReal, ".gamestudio", "skills", skill.slug);

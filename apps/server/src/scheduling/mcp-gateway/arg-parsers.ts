@@ -7,6 +7,8 @@ import {
   DispatchActivityIdSchema,
   ExploreOpenQuestionSchema,
   ExploreTodoTaskSchema,
+  FileAccessModeSchema,
+  FullCheckoutReasonCodeSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
@@ -15,16 +17,69 @@ import {
   GlobalCoordRetryTicketArgsSchema,
   GlobalCoordUpdateProjectStatusArgsSchema,
   GlobalRouteDecisionItemSchema,
+  LegacyWorkspaceModeSchema,
   ModelCapabilityIdSchema,
   SchedulingTaskTypeSchema,
   TaskDifficultySchema,
   TaskReportPayloadSchema,
   TicketDependencySpecSchema,
+  WorkspaceModeV2Schema,
+  mapLegacyWorkspaceMode,
+  mapWorkspaceModeV2ToLegacy,
   parseTaskReportPayloadLenient,
   type GlobalCoordCreateProjectArgs,
   type GlobalRouteDecisionItem,
   type TaskReportPayload,
 } from "@gamestudio/protocol";
+
+export const WorkspaceModeArgSchema = z.union([
+  WorkspaceModeV2Schema,
+  LegacyWorkspaceModeSchema,
+]);
+
+export const WorkspaceListRepoTreeArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+  prefix: z.string().trim().max(400).optional(),
+  maxDepth: z.number().int().min(1).max(20).optional(),
+  includeMeta: z.boolean().optional(),
+  limit: z.number().int().min(1).max(1000).optional(),
+});
+
+export const WorkspaceReadRepoFileArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+  path: z.string().trim().min(1).max(500),
+  startLine: z.number().int().min(1).optional(),
+  endLine: z.number().int().min(1).optional(),
+});
+
+export const WorkspaceSearchRepoArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+  query: z.string().trim().min(1).max(300),
+  pathPrefix: z.string().trim().max(400).optional(),
+  caseSensitive: z.boolean().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+
+export const WorkspaceGitInfoArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+});
+
+export const WorkspaceExpandPathsArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+  paths: z.array(z.string().trim().min(1).max(400)).min(1).max(64),
+  includeMeta: z.boolean().optional(),
+  resolveAsmdef: z.boolean().optional(),
+  pullLfs: z.boolean().optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+
+export const WorkspaceRequestUpgradeArgsSchema = z.object({
+  workspaceId: z.string().trim().min(1).optional(),
+  targetMode: WorkspaceModeV2Schema,
+  reason: z.string().trim().min(1).max(1000),
+  targetPaths: z.array(z.string().trim().min(1).max(400)).max(64).optional(),
+  fullCheckoutReason: FullCheckoutReasonCodeSchema.optional(),
+});
 
 export const CoordRouteItemSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -38,7 +93,10 @@ export const CoordRouteItemSchema = z.discriminatedUnion("kind", [
     difficulty: TaskDifficultySchema.optional(),
     requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
     requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
-    workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
+    workspaceMode: WorkspaceModeArgSchema.optional(),
+    accessMode: FileAccessModeSchema.optional(),
+    targetPaths: z.array(z.string().trim().min(1).max(400)).max(64).optional(),
+    fullCheckoutReason: FullCheckoutReasonCodeSchema.optional(),
     localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),
     dependsOnKeys: z.array(z.string()).optional(),
@@ -108,6 +166,39 @@ export const GlobalCoordListTicketsArgsSchema = z.object({
 
 export const GlobalCoordGetProjectDigestArgsSchema = z.object({
   projectId: z.string().trim().min(1),
+});
+
+export const GlobalRouteDecisionItemV2Schema = z.union([
+  GlobalRouteDecisionItemSchema,
+  z.object({
+    kind: z.literal("accept"),
+    triggerId: z.string().min(1),
+    projectId: z.string().min(1),
+    title: z.string().min(1).max(200),
+    mandate: z.string().min(1),
+    roleLabel: z.string().optional(),
+    taskType: SchedulingTaskTypeSchema.optional(),
+    activity: DispatchActivityIdSchema.optional(),
+    difficulty: TaskDifficultySchema.optional(),
+    requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+    requiredTags: z.array(ModelCapabilityIdSchema).max(16).optional(),
+    workspaceMode: WorkspaceModeArgSchema.optional(),
+    accessMode: FileAccessModeSchema.optional(),
+    targetPaths: z.array(z.string().trim().min(1).max(400)).max(64).optional(),
+    fullCheckoutReason: FullCheckoutReasonCodeSchema.optional(),
+    localKey: z.string().trim().min(1).max(80).optional(),
+    dependsOn: z.array(z.string()).optional(),
+    dependsOnKeys: z.array(z.string()).optional(),
+    dependencySpec: TicketDependencySpecSchema.partial().optional(),
+    providerId: z.string().optional(),
+    modelId: z.string().nullable().optional(),
+    priorityHuman: z.boolean().optional(),
+  }),
+]);
+
+export const GlobalCoordRouteV2ArgsSchema = z.object({
+  decisions: z.array(GlobalRouteDecisionItemV2Schema).min(1).max(20),
+  replyText: z.string().max(4000).optional(),
 });
 
 export const GlobalCoordRouteArgsSchema = z.object({
@@ -308,7 +399,7 @@ export function normalizeGlobalCoordRouteArgs(
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         return item;
       }
-      return stripNullAndBlankOptionalProps(item as Record<string, unknown>, [
+      const itemCleaned = stripNullAndBlankOptionalProps(item as Record<string, unknown>, [
         "projectId",
         "ticketId",
         "title",
@@ -324,6 +415,15 @@ export function normalizeGlobalCoordRouteArgs(
         "note",
         "reason",
       ]);
+      // Preserve V2 requested mode while projecting workspaceMode to legacy enum for untouched handlers-global-coord.ts
+      if (typeof itemCleaned.workspaceMode === "string") {
+        const mappedV2 = mapLegacyWorkspaceMode(itemCleaned.workspaceMode);
+        if (mappedV2) {
+          itemCleaned.requestedWorkspaceMode = mappedV2;
+          itemCleaned.workspaceMode = mapWorkspaceModeV2ToLegacy(mappedV2);
+        }
+      }
+      return itemCleaned;
     });
   }
   return cleaned;

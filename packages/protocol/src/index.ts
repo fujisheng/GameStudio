@@ -45,3 +45,7 @@ export * from "./search.js";
 export * from "./milestone-progress.js";
 export * from "./message-entities.js";
 export * from "./member-runtime-policy.js";
+export * from "./redaction.js";
+export * from "./scheduling-errors.js";
+export * from "./workspace-policy.js";
+export * from "./execution-telemetry.js";

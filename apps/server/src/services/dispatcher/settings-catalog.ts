@@ -44,6 +44,7 @@ import {
   type EffectiveModelCatalogResult,
 } from "../../scheduling/capability-dispatch.js";
 import type { RuntimeStatus } from "../../scheduling/runtime-driver.js";
+import { invalidatePreflightCache } from "../../scheduling/preflight-checker.js";
 import { buildUpdateSet } from "../json-helpers.js";
 import { getTodayStudioCostUsd } from "../routing-and-skills-service.js";
 import { formatModelNotSelectedError, mapSettingsRow } from "./mappers.js";
@@ -480,6 +481,7 @@ export function updateSettings(
     coordinatorTargetChanged,
     outputLanguageChanged,
   });
+  invalidatePreflightCache();
   return next;
 }
 
@@ -845,6 +847,7 @@ export async function updateModelCatalogOverrides(
         .run(JSON.stringify(nextPool), Date.now());
     })();
 
+    invalidatePreflightCache();
     const updated = await getModelCatalog(ctx, false);
     return { ...updated, ignoredUnpooledKeys };
   }
@@ -870,6 +873,7 @@ export async function updateModelCatalogOverrides(
       )
       .run(JSON.stringify(normalized), Date.now());
   })();
+  invalidatePreflightCache();
   return getModelCatalog(ctx, false);
 }
 
@@ -890,5 +894,7 @@ export function listQuotaCooldowns(ctx: DispatcherContext): QuotaPoolCooldown[] 
 }
 
 export function clearQuotaCooldown(ctx: DispatcherContext, poolKey: string): boolean {
+  const providerId = poolKey.split(":")[0]?.trim() || undefined;
+  invalidatePreflightCache(providerId);
   return ctx.schedulingOrchestrator.clearQuotaCooldown(poolKey);
 }

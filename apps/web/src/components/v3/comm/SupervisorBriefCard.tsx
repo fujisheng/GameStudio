@@ -36,15 +36,15 @@ const MISSION_STATUS_PRIORITY: Record<string, number> = {
 export function formatMissionStatusZh(status: SupervisorMission["status"]): string {
   switch (status) {
     case "blocked":
-      return "待拍板";
+      return "已受阻";
     case "awaiting_summary":
       return "待汇总";
     case "in_progress":
       return "推进中";
     case "open":
-      return "已开启";
+      return "受理中";
     case "completed":
-      return "近期完成";
+      return "已收口";
     case "canceled":
       return "已取消";
     default:

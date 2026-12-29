@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { redactSensitiveText } from "@gamestudio/protocol";
 import type { EffectKind } from "./types.js";
 
 /**
@@ -24,6 +25,21 @@ export class EffectShutdownAbortError extends Error {
   constructor(message = "Aborted effect during graceful host shutdown") {
     super(message);
     this.name = "EffectShutdownAbortError";
+  }
+}
+
+/**
+ * Thrown when an effect encounters a deterministic non-retryable configuration or
+ * capability failure. Immediately dead-letters with 0 retries and triggers `onDeadLetter`.
+ */
+export class EffectPermanentFailureError extends Error {
+  constructor(
+    readonly category: string,
+    message: string,
+    readonly detail?: unknown,
+  ) {
+    super(message);
+    this.name = "EffectPermanentFailureError";
   }
 }
 
@@ -650,16 +666,65 @@ export class EffectsQueue {
       const now = Date.now();
       if (err instanceof EffectLaterError) {
         const nextDue = now + Math.max(5, err.delayMs);
+        const redactedMsg = redactSensitiveText(err.message).slice(0, 500);
         this.db
           .prepare(
             `UPDATE scheduling_effects
              SET due_at = ?, last_error = ?, updated_at = ?
              WHERE kind = ? AND effect_key = ? AND generation = ?`,
           )
-          .run(nextDue, err.message, now, item.kind, item.effectKey, item.generation);
+          .run(nextDue, redactedMsg, now, item.kind, item.effectKey, item.generation);
         this.scheduleDeferredWake(nextDue);
+      } else if (err instanceof EffectPermanentFailureError) {
+        const nextAttempts = item.attempts + 1;
+        const redactedMsg = redactSensitiveText(err.message).slice(0, 500);
+        const deadLetterError = `[dead_letter:${err.category}] ${redactedMsg}`.slice(0, 500);
+        const nextPayload: Record<string, unknown> = {
+          ...item.payload,
+          __deadLetter: {
+            deadLetteredAt: now,
+            attempts: nextAttempts,
+            maxUncaughtRetries: 0,
+            permanent: true,
+            category: err.category,
+            lastError: redactedMsg,
+          },
+        };
+        this.db
+          .prepare(
+            `UPDATE scheduling_effects
+             SET attempts = ?, due_at = ?, last_error = ?, payload_json = ?, updated_at = ?
+             WHERE kind = ? AND effect_key = ? AND generation = ?`,
+          )
+          .run(
+            nextAttempts,
+            EFFECT_DEAD_LETTER_DUE_AT,
+            deadLetterError,
+            JSON.stringify(nextPayload),
+            now,
+            item.kind,
+            item.effectKey,
+            item.generation,
+          );
+        try {
+          this.onDeadLetter?.(
+            {
+              ...item,
+              payload: nextPayload,
+              attempts: nextAttempts,
+              dueAt: EFFECT_DEAD_LETTER_DUE_AT,
+              lastError: deadLetterError,
+              updatedAt: now,
+            },
+            err,
+          );
+        } catch {
+          // Never let dead-letter observer break queue worker cleanup
+        }
+        return;
       } else {
-        const message = err instanceof Error ? err.message : String(err);
+        const rawMessage = err instanceof Error ? err.message : String(err);
+        const message = redactSensitiveText(rawMessage).slice(0, 500);
         const nextAttempts = item.attempts + 1;
         if (nextAttempts >= this.maxUncaughtRetries) {
           const deadLetterError = `[dead_letter] max uncaught retries (${this.maxUncaughtRetries}) exceeded: ${message}`.slice(
@@ -672,7 +737,7 @@ export class EffectsQueue {
               deadLetteredAt: now,
               attempts: nextAttempts,
               maxUncaughtRetries: this.maxUncaughtRetries,
-              lastError: message.slice(0, 500),
+              lastError: message,
             },
           };
           this.db
@@ -719,7 +784,7 @@ export class EffectsQueue {
              SET attempts = ?, due_at = ?, last_error = ?, updated_at = ?
              WHERE kind = ? AND effect_key = ? AND generation = ?`,
           )
-          .run(nextAttempts, nextDue, message.slice(0, 500), now, item.kind, item.effectKey, item.generation);
+          .run(nextAttempts, nextDue, message, now, item.kind, item.effectKey, item.generation);
         this.scheduleDeferredWake(nextDue);
       }
     } finally {

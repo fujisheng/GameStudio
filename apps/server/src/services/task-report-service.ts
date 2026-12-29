@@ -254,7 +254,25 @@ function writeReportMarkdownSnapshot(
   workspaceRoot: string | null,
   taskId: string,
   markdown: string,
+  reportsDirOverride?: string | null,
 ): string | null {
+  const fileName = `${sanitizeTaskFileSlug(taskId)}.md`;
+  if (reportsDirOverride?.trim()) {
+    try {
+      const overrideAbs = path.resolve(reportsDirOverride.trim());
+      fs.mkdirSync(overrideAbs, { recursive: true });
+      const dirReal = fs.realpathSync(overrideAbs);
+      const fileAbs = path.join(dirReal, fileName);
+      if (fs.existsSync(fileAbs) && fs.lstatSync(fileAbs).isSymbolicLink()) {
+        return null;
+      }
+      // Write strictly to isolated WorkerRuntimeEnv.reportsDir with ZERO projectRoot or .git/info/exclude mutation
+      fs.writeFileSync(fileAbs, markdown, "utf8");
+      return fileAbs;
+    } catch {
+      return null;
+    }
+  }
   if (!workspaceRoot || !fs.existsSync(workspaceRoot)) {
     return null;
   }
@@ -266,7 +284,6 @@ function writeReportMarkdownSnapshot(
     if (!isContained(rootReal, dirReal)) {
       return null;
     }
-    const fileName = `${sanitizeTaskFileSlug(taskId)}.md`;
     const fileAbs = path.join(dirReal, fileName);
     if (fs.existsSync(fileAbs) && fs.lstatSync(fileAbs).isSymbolicLink()) {
       return null;
@@ -1286,6 +1303,7 @@ export class TaskReportService {
     roleLabel?: string;
     taskType?: SchedulingTaskType;
     workspaceRoot?: string | null;
+    reportsDirOverride?: string | null;
   }): TaskReportRecord {
     const parsed = TaskReportPayloadSchema.parse(input.payload);
     const jobRow = this.db
@@ -1376,6 +1394,7 @@ export class TaskReportService {
       input.workspaceRoot ?? null,
       input.taskId,
       hydrated.markdownContent,
+      input.reportsDirOverride,
     );
     if (snapshotRelPath) {
       this.db

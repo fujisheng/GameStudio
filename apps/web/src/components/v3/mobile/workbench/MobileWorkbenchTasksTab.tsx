@@ -7,6 +7,7 @@ import {
   useMobileNavStack,
 } from "../../../../lib/mobile-navigation";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../../../lib/work-item-assignee";
 import { useScopedWorkItems } from "../../../../lib/v3/use-scoped-work-items";
 import { StudioIcon } from "../../../icons";
 import { EmptyState } from "../../../ui/EmptyState";
@@ -113,6 +114,14 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
     }
     return map;
   }, [jobs]);
+
+  const memberById = useMemo(() => {
+    const map = new Map<string, (typeof members)[number]>();
+    for (const m of members) {
+      map.set(m.memberId, m);
+    }
+    return map;
+  }, [members]);
 
   const memberNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -440,9 +449,10 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
                 </div>
                 <div className="overflow-hidden gs-mob-elevated-card divide-y divide-[var(--border,var(--gs-border))]">
                   {list.map((item) => {
-                    const assigneeName = item.assigneeMemberId
-                      ? (memberNameById.get(item.assigneeMemberId) ?? "未指派")
-                      : "未指派";
+                    const resolvedAssignee = resolveWorkItemAssigneeDisplay(item, memberById, {
+                      fallbackJobs: linkedJobsByWorkItemId.get(item.id),
+                    });
+                    const assigneeName = resolvedAssignee.displayName;
                     const priorityText = PRIORITY_LABEL[item.priority] ?? item.priority.toUpperCase();
                     return (
                       <button

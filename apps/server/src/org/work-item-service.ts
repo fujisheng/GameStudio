@@ -7,6 +7,8 @@ import {
   ClaimWorkItemInputSchema,
   CreateWorkItemChecklistInputSchema,
   CreateWorkItemInputSchema,
+  ExecutionTelemetrySchema,
+  SchedulingErrorCategorySchema,
   TransitionWorkItemInputSchema,
   UpdateWorkItemChecklistInputSchema,
   UpdateWorkItemInputSchema,
@@ -24,14 +26,19 @@ import {
   detectWorkItemDependencyCycle,
   evaluateWorkItemHealth,
   isActiveLinkedTicketStatus,
+  isActivelyExecutingPhase,
   isBotMemberKind,
+  mapLegacyWorkspaceMode,
   normalizeTaskReportType,
+  redactSensitiveText,
   rollupWorkItemProgress,
   validateWorkItemTransition,
   type AddWorkItemDependencyInput,
   type AnswerWorkItemInput,
   type AskHumanWorkItemInput,
   type ClaimWorkItemInput,
+  type ExecutionAssigneeDisplay,
+  type ExecutionPhase,
   type OrgMemberSummary,
   type TaskLifecycleStage,
   type TaskReportDiffFilesResponse,
@@ -174,6 +181,12 @@ interface LinkedTicketJobRow {
   updated_at: number;
   finished_at: number | null;
   item_id: string | null;
+  execution_phase?: string | null;
+  execution_telemetry_json?: string | null;
+  error_category?: string | null;
+  retained_reason?: string | null;
+  requested_workspace_mode?: string | null;
+  workspace_mode?: string | null;
 }
 
 export interface WorkItemActor {
@@ -333,12 +346,37 @@ export class WorkItemService {
            COALESCE(t.owner_member_id, j.owner_member_id) AS owner_member_id,
            t.explore_plan_id, t.branch_name, t.merge_commit_sha,
            j.started_at, j.created_at, j.updated_at, j.finished_at,
-           COALESCE(t.item_id, j.item_id) AS item_id
+           COALESCE(t.item_id, j.item_id) AS item_id,
+           t.execution_phase, t.execution_telemetry_json,
+           t.error_category, t.retained_reason,
+           t.requested_workspace_mode, t.workspace_mode
          FROM orca_worker_jobs j
          LEFT JOIN scheduling_tickets t ON t.id = j.id
          WHERE j.project_id = ? AND j.id IN (${placeholders})`,
       )
       .all(projectId, ...idsArr) as LinkedTicketJobRow[];
+
+    const seenIds = new Set(rows.map((r) => r.id));
+    const missingIds = idsArr.filter((id) => !seenIds.has(id));
+    if (missingIds.length > 0) {
+      const mPh = missingIds.map(() => "?").join(", ");
+      const directRows = this.db
+        .prepare(
+          `SELECT
+             id, title AS task_title, status, status AS ticket_status,
+             COALESCE(provider_id, '') AS agent_id, model_id,
+             COALESCE(role_label, '') AS role_label,
+             owner_member_id, explore_plan_id, branch_name, merge_commit_sha,
+             created_at AS started_at, created_at, updated_at, ended_at AS finished_at,
+             item_id, execution_phase, execution_telemetry_json,
+             error_category, retained_reason,
+             requested_workspace_mode, workspace_mode
+           FROM scheduling_tickets
+           WHERE project_id = ? AND id IN (${mPh})`,
+        )
+        .all(projectId, ...missingIds) as LinkedTicketJobRow[];
+      rows.push(...directRows);
+    }
 
     const reportedTicketIds = new Set<string>();
     try {
@@ -355,6 +393,27 @@ export class WorkItemService {
 
     const byTicketId = new Map<string, WorkItemLinkedTicketSummary>();
     for (const r of rows) {
+      const parsedTelemetry = r.execution_telemetry_json
+        ? (() => {
+            const raw = parseJson<unknown>(r.execution_telemetry_json, null);
+            if (!raw || typeof raw !== "object") return null;
+            const res = ExecutionTelemetrySchema.safeParse(raw);
+            return res.success ? res.data : null;
+          })()
+        : null;
+      const errCatParsed = r.error_category
+        ? SchedulingErrorCategorySchema.safeParse(r.error_category)
+        : null;
+      const errorCategory = errCatParsed?.success
+        ? errCatParsed.data
+        : (parsedTelemetry?.errorCategory ?? null);
+      const rawErrSummary = r.retained_reason ?? parsedTelemetry?.errorSummary ?? null;
+      const errorSummary = rawErrSummary
+        ? redactSensitiveText(rawErrSummary).slice(0, 500)
+        : null;
+      const workspaceMode = mapLegacyWorkspaceMode(
+        r.requested_workspace_mode ?? parsedTelemetry?.workspaceMode ?? r.workspace_mode,
+      );
       byTicketId.set(
         r.id,
         WorkItemLinkedTicketSummarySchema.parse({
@@ -374,6 +433,10 @@ export class WorkItemService {
           createdAt: r.created_at,
           updatedAt: r.updated_at,
           finishedAt: r.finished_at ?? null,
+          telemetry: parsedTelemetry,
+          errorCategory,
+          errorSummary,
+          workspaceMode,
         }),
       );
     }
@@ -397,14 +460,19 @@ export class WorkItemService {
     const itemIds = rows.map((r) => r.id);
     const placeholders = itemIds.map(() => "?").join(", ");
 
+    const linkedIdsByItem = this.collectLinkedTicketIdsByItem(projectId, itemIds);
+    const linkedTicketsByItem = this.fetchLinkedTicketSummaries(projectId, linkedIdsByItem);
+
     const memberIds: (string | null)[] = [];
     for (const r of rows) {
       memberIds.push(r.owner_member_id, r.assignee_member_id, r.requester_member_id, r.reviewer_member_id);
     }
+    for (const tickets of linkedTicketsByItem.values()) {
+      for (const t of tickets) {
+        memberIds.push(t.ownerMemberId ?? null);
+      }
+    }
     const memberMap = this.buildMemberSummaryMap(memberIds);
-
-    const linkedIdsByItem = this.collectLinkedTicketIdsByItem(projectId, itemIds);
-    const linkedTicketsByItem = this.fetchLinkedTicketSummaries(projectId, linkedIdsByItem);
 
     const depRows = this.db
       .prepare(
@@ -642,6 +710,52 @@ export class WorkItemService {
         explorePlanIds,
         reportCount: itemReports.length,
       });
+      const ownerSummary = memberMap.get(row.owner_member_id) ?? null;
+      const assigneeSummary = row.assignee_member_id
+        ? (memberMap.get(row.assignee_member_id) ?? null)
+        : null;
+      let effectiveAssignee: ExecutionAssigneeDisplay;
+      if (assigneeSummary) {
+        effectiveAssignee = {
+          kind: "member",
+          memberId: assigneeSummary.id,
+          displayName: assigneeSummary.displayName,
+          roleLabel: null,
+          executorLabel: null,
+        };
+      } else if (linkedTickets.length > 0) {
+        const sortedTickets = [...linkedTickets].sort((a, b) => {
+          const aActive = isActiveLinkedTicketStatus(a.ticketStatus ?? a.status) ? 1 : 0;
+          const bActive = isActiveLinkedTicketStatus(b.ticketStatus ?? b.status) ? 1 : 0;
+          if (bActive !== aActive) return bActive - aActive;
+          return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+        });
+        const primary = sortedTickets[0]!;
+        const ticketOwner = primary.ownerMemberId
+          ? (memberMap.get(primary.ownerMemberId) ?? null)
+          : ownerSummary;
+        const executorLabel =
+          [primary.agentId, primary.modelId].filter(Boolean).join(" / ") || null;
+        const displayName =
+          ticketOwner?.displayName && primary.roleLabel
+            ? `${ticketOwner.displayName} · ${primary.roleLabel}`
+            : ticketOwner?.displayName || primary.roleLabel || executorLabel || "执行 Agent";
+        effectiveAssignee = {
+          kind: "delegated_worker",
+          memberId: primary.ownerMemberId ?? row.owner_member_id ?? null,
+          displayName,
+          roleLabel: primary.roleLabel || null,
+          executorLabel,
+        };
+      } else {
+        effectiveAssignee = {
+          kind: "unassigned",
+          memberId: null,
+          displayName: "未指派",
+          roleLabel: null,
+          executorLabel: null,
+        };
+      }
       const itemBase = {
         id: row.id,
         projectId: row.project_id,
@@ -684,8 +798,9 @@ export class WorkItemService {
         archivedReason: row.archived_reason,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
-        owner: memberMap.get(row.owner_member_id) ?? null,
-        assignee: row.assignee_member_id ? memberMap.get(row.assignee_member_id) ?? null : null,
+        owner: ownerSummary,
+        assignee: assigneeSummary,
+        effectiveAssignee,
         requester: row.requester_member_id ? memberMap.get(row.requester_member_id) ?? null : null,
         reviewer: row.reviewer_member_id ? memberMap.get(row.reviewer_member_id) ?? null : null,
         linkedTickets,
@@ -2464,21 +2579,42 @@ export class WorkItemService {
             linkedIds.length > 0
               ? (this.db
                   .prepare(
-                    `SELECT status FROM scheduling_tickets
+                    `SELECT status, execution_phase, error_category, retained_reason
+                     FROM scheduling_tickets
                      WHERE project_id = ? AND id IN (${linkedIds.map(() => "?").join(", ")})
                        AND archived_at IS NULL`,
                   )
-                  .all(tRow.project_id, ...linkedIds) as Array<{ status: string }>)
+                  .all(tRow.project_id, ...linkedIds) as Array<{
+                  status: string;
+                  execution_phase: string | null;
+                  error_category: string | null;
+                  retained_reason: string | null;
+                }>)
               : [];
           const statuses = statusRows.map((s) => s.status);
           const hasReviewTicket = statuses.some(
             (s) => s === "ready_to_merge" || s === "merging" || s === "merge_blocked",
           );
-          const hasRunningTicket = statuses.some(
-            (s) => s === "running" || s === "starting",
-          );
+          const hasActivelyWorkingTicket = statusRows.some((s) => {
+            if (s.execution_phase && isActivelyExecutingPhase(s.execution_phase as ExecutionPhase)) {
+              return true;
+            }
+            return s.status === "running" || s.status === "starting";
+          });
           const allMerged =
             statuses.length > 0 && statuses.every((s) => s === "merged");
+          const nonTerminalRows = statusRows.filter(
+            (s) => s.status !== "merged" && s.status !== "stopped" && s.status !== "done",
+          );
+          const attentionRows = nonTerminalRows.filter(
+            (s) =>
+              s.status === "failed" ||
+              s.status === "blocked" ||
+              s.execution_phase === "waiting_auth_recovery" ||
+              s.execution_phase === "failed",
+          );
+          const allNonTerminalAreFailedOrBlocked =
+            nonTerminalRows.length > 0 && attentionRows.length === nonTerminalRows.length;
 
           if (hasReviewTicket) {
             const nextStatus = row.status === "planned" ? "in_progress" : row.status;
@@ -2544,8 +2680,9 @@ export class WorkItemService {
                 .run(nextStatus, now, now, itemId, tRow.project_id);
               bumpedVersion = true;
             }
-          } else if (hasRunningTicket) {
-            const nextStatus = row.status === "planned" ? "in_progress" : row.status;
+          } else if (hasActivelyWorkingTicket) {
+            const nextStatus =
+              row.status === "planned" || row.status === "blocked" ? "in_progress" : row.status;
             const nextStage =
               row.lifecycle_stage === "reviewing" || row.lifecycle_stage === "backlog" || !row.lifecycle_stage
                 ? "executing"
@@ -2556,14 +2693,47 @@ export class WorkItemService {
                   `UPDATE work_items
                    SET status = ?,
                        lifecycle_stage = ?,
+                       blocked_reason = CASE WHEN ? = 'in_progress' THEN NULL ELSE blocked_reason END,
                        actual_start_at = COALESCE(actual_start_at, ?),
                        version = version + 1,
                        updated_at = ?
                    WHERE id = ? AND project_id = ?`,
                 )
-                .run(nextStatus, nextStage, now, now, itemId, tRow.project_id);
+                .run(nextStatus, nextStage, nextStatus, now, now, itemId, tRow.project_id);
               bumpedVersion = true;
             }
+          } else if (
+            allNonTerminalAreFailedOrBlocked &&
+            (row.status === "in_progress" || row.status === "planned" || row.status === "waiting")
+          ) {
+            const hasWaitingAuth = attentionRows.some(
+              (s) =>
+                s.execution_phase === "waiting_auth_recovery" ||
+                (s.status === "blocked" &&
+                  (s.error_category === "auth_failed" || s.error_category === "credential_expired")),
+            );
+            const firstDetail = attentionRows.find((s) => s.retained_reason)?.retained_reason ?? "";
+            const redactedDetail = redactSensitiveText(firstDetail).slice(0, 240);
+            const blockedReason = hasWaitingAuth
+              ? `关联工单等待认证恢复${redactedDetail ? `：${redactedDetail}` : ""}`
+              : `关联工单执行受阻/失败${redactedDetail ? `：${redactedDetail}` : ""}`;
+            this.db
+              .prepare(
+                `UPDATE work_items
+                 SET status = 'blocked',
+                     lifecycle_stage = 'executing',
+                     blocked_reason = ?,
+                     version = version + 1,
+                     updated_at = ?
+                 WHERE id = ? AND project_id = ?`,
+              )
+              .run(blockedReason, now, itemId, tRow.project_id);
+            this.recordEvent(itemId, "status", {}, blockedReason, {
+              from: row.status,
+              to: "blocked",
+              source: hasWaitingAuth ? "ticket_waiting_auth" : "ticket_failed_or_blocked",
+            });
+            bumpedVersion = true;
           }
         }
         this.recomputeAutoProgress(tRow.project_id, itemId, !bumpedVersion);

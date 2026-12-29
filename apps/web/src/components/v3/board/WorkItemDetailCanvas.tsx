@@ -8,19 +8,25 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  EXECUTION_PHASE_META,
+  deriveExecutionPhaseFromLegacy,
   deriveTaskLifecycleStage,
   type BotTurn,
+  type ExecutionPhase,
+  type ExecutionTelemetry,
   type ExplorePlan,
   type OrgMemberSummary,
   type Project,
   type ProjectExecutionTrace,
   type ProjectOrgMember,
+  type SchedulingErrorCategory,
   type TaskLifecycleStage,
   type TaskReportDiffFileSummary,
   type WorkItem,
   type WorkItemDetail,
   type WorkItemPriority,
   type WorkItemStatus,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import {
   api,
@@ -56,7 +62,9 @@ import { clearProjectOverviewCache } from "../../../lib/v3/use-project-overview-
 import { invalidateScopedWorkItemsCache } from "../../../lib/v3/use-scoped-work-items";
 import { setGlobalPreviewProjectId } from "../../../lib/v3/workspace-scope";
 import { formatLiveActivityHeadline } from "../../../lib/worker-stream-presenter";
+import { resolveWorkItemAssigneeDisplay } from "../../../lib/work-item-assignee";
 import { MemberMicroBadge, PriorityMicroText } from "../../board/WorkItemCard";
+import { ExecutionTelemetryStrip } from "../../execution/ExecutionTelemetryStrip";
 import type { ExplorePlanExpandedTicketSummary } from "../../ExplorePlanPanel";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { MarkdownContent } from "../../MarkdownContent";
@@ -483,49 +491,132 @@ export function WorkItemDetailCanvas({
   }, [itemId, loadDetail, project.id, workItemsVersion]);
 
   const traceTicketList = useMemo(() => {
+    const liveTelemetryMap = studio?.executionTelemetryByTicketId ?? {};
+    const jobById = new Map(linkedJobsForItem.map((j) => [j.id, j]));
     const byId = new Map<
       string,
       {
         id: string;
         title: string;
         status: string;
+        ticketStatus?: string | null;
         roleLabel: string;
+        agentId: string;
         modelLabel: string;
         explorePlanId?: string | null;
         branchName?: string | null;
         mergeCommitSha?: string | null;
         hasReport?: boolean;
+        telemetry?: ExecutionTelemetry | null;
+        errorCategory?: SchedulingErrorCategory | null;
+        errorSummary?: string | null;
+        workspaceMode?: WorkspaceModeV2 | string | null;
+        recoveryState?: string | null;
+        retainedReason?: string | null;
+        lastError?: string | null;
+        startedAt?: number | null;
+        finishedAt?: number | null;
         updatedAt?: number;
+        phase: ExecutionPhase;
       }
     >();
     for (const t of detail?.linkedTickets ?? []) {
+      const matchedJob = jobById.get(t.id);
+      const liveTelemetry = liveTelemetryMap[t.id] ?? null;
+      const baseTelemetry = t.telemetry ?? matchedJob?.telemetry ?? null;
+      const telemetry =
+        liveTelemetry && baseTelemetry
+          ? liveTelemetry.updatedAt >= baseTelemetry.updatedAt
+            ? liveTelemetry
+            : baseTelemetry
+          : (liveTelemetry ?? baseTelemetry);
+      const recoveryState = matchedJob?.recovery?.state ?? null;
+      const retainedReason = matchedJob?.recovery?.reason ?? matchedJob?.blockedReason ?? null;
+      const lastError = t.errorSummary ?? matchedJob?.lastError ?? null;
+      const errorCategory = t.errorCategory ?? matchedJob?.errorCategory ?? null;
+      const phase = deriveExecutionPhaseFromLegacy({
+        telemetry,
+        ticketStatus: t.ticketStatus ?? matchedJob?.ticketStatus ?? null,
+        jobStatus: t.status,
+        recoveryState,
+        retainedReason,
+        lastError,
+        liveActivity: matchedJob?.liveActivity ?? null,
+        errorCategory,
+      });
       byId.set(t.id, {
         id: t.id,
         title: t.title,
         status: t.status,
+        ticketStatus: t.ticketStatus ?? matchedJob?.ticketStatus ?? null,
         roleLabel: t.roleLabel || "执行工单",
+        agentId: t.agentId || matchedJob?.agentId || "",
         modelLabel: t.effectiveModelLabel || t.modelId || t.agentId || "",
         explorePlanId: t.explorePlanId ?? null,
         branchName: t.branchName ?? null,
         mergeCommitSha: t.mergeCommitSha ?? null,
         hasReport: t.hasReport,
+        telemetry,
+        errorCategory,
+        errorSummary: t.errorSummary ?? matchedJob?.errorSummary ?? null,
+        workspaceMode: t.workspaceMode ?? matchedJob?.workspaceMode ?? matchedJob?.worktreeMode ?? null,
+        recoveryState,
+        retainedReason,
+        lastError,
+        startedAt: t.startedAt ?? matchedJob?.startedAt ?? null,
+        finishedAt: t.finishedAt ?? matchedJob?.finishedAt ?? null,
         updatedAt: t.updatedAt,
+        phase,
       });
     }
     for (const j of linkedJobsForItem) {
       if (!byId.has(j.id)) {
+        const liveTelemetry = liveTelemetryMap[j.id] ?? null;
+        const baseTelemetry = j.telemetry ?? null;
+        const telemetry =
+          liveTelemetry && baseTelemetry
+            ? liveTelemetry.updatedAt >= baseTelemetry.updatedAt
+              ? liveTelemetry
+              : baseTelemetry
+            : (liveTelemetry ?? baseTelemetry);
+        const recoveryState = j.recovery?.state ?? null;
+        const retainedReason = j.recovery?.reason ?? j.blockedReason ?? null;
+        const lastError = j.errorSummary ?? j.lastError ?? null;
+        const errorCategory = j.errorCategory ?? null;
+        const phase = deriveExecutionPhaseFromLegacy({
+          telemetry,
+          ticketStatus: j.ticketStatus ?? null,
+          jobStatus: j.status,
+          recoveryState,
+          retainedReason,
+          lastError,
+          liveActivity: j.liveActivity ?? null,
+          errorCategory,
+        });
         byId.set(j.id, {
           id: j.id,
           title: j.taskTitle,
           status: j.status,
+          ticketStatus: j.ticketStatus ?? null,
           roleLabel: j.roleLabel || "执行工单",
+          agentId: j.agentId || "",
           modelLabel: j.modelId || j.agentId || "",
+          telemetry,
+          errorCategory,
+          errorSummary: j.errorSummary ?? null,
+          workspaceMode: j.workspaceMode ?? j.worktreeMode ?? null,
+          recoveryState,
+          retainedReason,
+          lastError,
+          startedAt: j.startedAt ?? null,
+          finishedAt: j.finishedAt ?? null,
           updatedAt: j.finishedAt ?? j.startedAt ?? j.createdAt,
+          phase,
         });
       }
     }
     return Array.from(byId.values());
-  }, [detail?.linkedTickets, linkedJobsForItem]);
+  }, [detail?.linkedTickets, linkedJobsForItem, studio?.executionTelemetryByTicketId]);
 
   // Default selectedTicketId to active (running/starting) else latest updated ticket
   useEffect(() => {
@@ -1211,6 +1302,32 @@ export function WorkItemDetailCanvas({
     }
   };
 
+  const handleRetryTicket = async (ticket: { id: string; status: string; phase: ExecutionPhase }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (
+        ticket.phase === "waiting_auth_recovery" &&
+        typeof api.resumeTicketRecovery === "function"
+      ) {
+        await api.resumeTicketRecovery(project.id, ticket.id, { mode: "auth_recovered" });
+      } else if (
+        ticket.status !== "stopped" &&
+        typeof api.resumeTicketRecovery === "function"
+      ) {
+        await api.resumeTicketRecovery(project.id, ticket.id, { mode: "retry_now" });
+      } else {
+        await api.retryDispatchWorker(project.id, ticket.id, "incremental");
+      }
+      notifyChanged();
+      await loadDetail();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重试工单失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleAnswer = async (choice?: string) => {
     if (!detail?.item) return;
     setBusy(true);
@@ -1618,13 +1735,16 @@ export function WorkItemDetailCanvas({
   ].join(":");
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
-  const assigneeDisplay = currentItem?.assigneeMemberId
-    ? resolveMemberDisplay(currentItem.assigneeMemberId, memberMap, {
-        preferredName: currentItem.assignee?.displayName,
-        kind: currentItem.assignee?.kind,
-        currentMemberId: studio?.currentMemberId ?? null,
-      })
-    : null;
+  const effectiveAssigneeDisplay = useMemo(
+    () =>
+      currentItem
+        ? resolveWorkItemAssigneeDisplay(currentItem, memberMap, {
+            currentMemberId: studio?.currentMemberId ?? null,
+            fallbackJobs: linkedJobsForItem,
+          })
+        : null,
+    [currentItem, linkedJobsForItem, memberMap, studio?.currentMemberId],
+  );
 
   const handleOpenPreview = () => {
     const href = buildGamePreviewHref(project.id);
@@ -2704,9 +2824,20 @@ export function WorkItemDetailCanvas({
                               {ticket.title}
                             </span>
                           </span>
-                          <span className="shrink-0 font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            {ticket.status}
-                          </span>
+                          <ExecutionTelemetryStrip
+                            variant="compact"
+                            projectId={project.id}
+                            ticketId={ticket.id}
+                            telemetry={ticket.telemetry}
+                            ticketStatus={ticket.ticketStatus}
+                            jobStatus={ticket.status}
+                            recoveryState={ticket.recoveryState}
+                            retainedReason={ticket.retainedReason}
+                            lastError={ticket.lastError}
+                            errorCategory={ticket.errorCategory}
+                            workspaceMode={ticket.workspaceMode}
+                            className="shrink-0"
+                          />
                         </button>
                       ))}
                     </div>
@@ -3015,18 +3146,29 @@ export function WorkItemDetailCanvas({
                       <div className="min-w-0 space-y-1">
                         <h2 className="gs-report-h1">{currentItem.title}</h2>
                         <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                          {assigneeDisplay && !assigneeDisplay.isUnknown ? (
+                          {effectiveAssigneeDisplay?.kind === "member" ? (
                             <button
                               type="button"
-                              onClick={() => openMemberInCol4(currentItem.assigneeMemberId!)}
+                              onClick={() =>
+                                currentItem.assigneeMemberId &&
+                                openMemberInCol4(currentItem.assigneeMemberId)
+                              }
                               className="border-0 bg-transparent p-0 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                             >
                               <MemberMicroBadge
                                 member={currentItem.assignee}
                                 memberId={currentItem.assigneeMemberId}
-                                isCurrentUser={assigneeDisplay.isCurrentUser}
+                                isCurrentUser={effectiveAssigneeDisplay.isCurrentUser}
                               />
                             </button>
+                          ) : effectiveAssigneeDisplay?.kind === "delegated_worker" ? (
+                            <span
+                              data-testid="work-detail-effective-assignee"
+                              className="inline-flex min-w-0 items-center gap-1 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                            >
+                              <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                              <span className="truncate">{effectiveAssigneeDisplay.displayName}</span>
+                            </span>
                           ) : (
                             <span>未指派</span>
                           )}
@@ -3203,7 +3345,7 @@ export function WorkItemDetailCanvas({
                             <div className="truncate font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                               {activeTicket.roleLabel}
                               {activeTicket.modelLabel ? ` · ${activeTicket.modelLabel}` : ""} ·{" "}
-                              {activeTicket.status}
+                              {EXECUTION_PHASE_META[activeTicket.phase].labelZh}
                               {activeTicket.branchName ? ` · ${activeTicket.branchName}` : ""}
                               {activeTicket.mergeCommitSha
                                 ? ` @ ${activeTicket.mergeCommitSha.slice(0, 7)}`
@@ -3228,19 +3370,46 @@ export function WorkItemDetailCanvas({
                               轨迹
                             </Button>
                             {activeTicket.status === "failed" ||
-                            activeTicket.status === "stopped" ? (
+                            activeTicket.status === "stopped" ||
+                            activeTicket.phase === "waiting_auth_recovery" ||
+                            activeTicket.phase === "waiting_auto_retry" ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 leadingIcon="retry"
+                                testId="work-detail-ticket-retry-btn"
                                 disabled={busy}
-                                onClick={() => void handleDispatchTicket()}
+                                onClick={() => void handleRetryTicket(activeTicket)}
                               >
                                 重试
                               </Button>
                             ) : null}
                           </div>
                         </div>
+                        <ExecutionTelemetryStrip
+                          variant="full"
+                          projectId={project.id}
+                          ticketId={activeTicket.id}
+                          telemetry={activeTicket.telemetry}
+                          ticketStatus={activeTicket.ticketStatus}
+                          jobStatus={activeTicket.status}
+                          recoveryState={activeTicket.recoveryState}
+                          retainedReason={activeTicket.retainedReason}
+                          lastError={activeTicket.lastError}
+                          errorCategory={activeTicket.errorCategory}
+                          liveActivity={activeTicketJob?.liveActivity ?? null}
+                          executorLabel={activeTicket.agentId || null}
+                          modelLabel={activeTicket.modelLabel || null}
+                          workspaceMode={activeTicket.workspaceMode}
+                          startedAt={activeTicket.startedAt}
+                          updatedAt={activeTicket.updatedAt}
+                          finishedAt={activeTicket.finishedAt}
+                          onRetryFallback={() => handleRetryTicket(activeTicket)}
+                          onRecovered={() => {
+                            notifyChanged();
+                            void loadDetail();
+                          }}
+                        />
                         {activeTicketJob?.liveActivity ? (
                           <div className="text-[12px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                             {formatLiveActivityHeadline(activeTicketJob.liveActivity)}

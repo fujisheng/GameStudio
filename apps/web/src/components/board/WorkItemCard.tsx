@@ -14,6 +14,7 @@ import {
   looksLikeRawMemberId,
 } from "../../lib/member-display";
 import { formatWorkItemKey, isFocusWorkItem } from "../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../lib/work-item-assignee";
 import { StudioIcon } from "../icons";
 import { MemberAvatar } from "../MemberAvatar";
 import { HighlightedText } from "../ui/HighlightedText";
@@ -601,26 +602,46 @@ export function WorkItemCard({
         className="flex min-h-[20px] items-center justify-between gap-2 pt-0.5 text-[11px] leading-[15px]"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {item.assignee || item.assigneeMemberId ? (
-            <MemberMicroBadge
-              member={item.assignee}
-              memberId={item.assigneeMemberId}
-              isCurrentUser={Boolean(
-                currentMemberId && item.assigneeMemberId === currentMemberId,
-              )}
-              roleHint="执行"
-            />
-          ) : (
-            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-              <span
-                aria-hidden="true"
-                className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
-              />
-              <span data-testid="work-item-member-name" className="truncate">
-                未指派
+          {(() => {
+            const resolvedAssignee = resolveWorkItemAssigneeDisplay(item, null, {
+              currentMemberId,
+              fallbackJobs: linkedJobs,
+            });
+            if (resolvedAssignee.kind === "member") {
+              return (
+                <MemberMicroBadge
+                  member={item.assignee}
+                  memberId={item.assigneeMemberId}
+                  isCurrentUser={resolvedAssignee.isCurrentUser}
+                  roleHint="执行"
+                />
+              );
+            }
+            if (resolvedAssignee.kind === "delegated_worker") {
+              return (
+                <span
+                  data-testid={`work-item-effective-assignee-${item.id}`}
+                  className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+                >
+                  <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                  <span data-testid="work-item-member-name" className="truncate">
+                    {resolvedAssignee.displayName}
+                  </span>
+                </span>
+              );
+            }
+            return (
+              <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-3.5 w-3.5 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
+                />
+                <span data-testid="work-item-member-name" className="truncate">
+                  未指派
+                </span>
               </span>
-            </span>
-          )}
+            );
+          })()}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 text-[11px] leading-[15px] font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-muted))]">

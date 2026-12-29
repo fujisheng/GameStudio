@@ -1,5 +1,12 @@
 import dns from "node:dns";
-import { isModelFreeTier } from "@gamestudio/protocol";
+import {
+  SCHEDULING_ERROR_META,
+  classifySchedulingError,
+  isModelFreeTier,
+  redactSensitiveText,
+  type SchedulingErrorCategory,
+} from "@gamestudio/protocol";
+import { AcpRpcError } from "./acp-client.js";
 import type { TicketRecoveryInfo } from "./types.js";
 
 export type { TicketRecoveryInfo } from "./types.js";
@@ -31,19 +38,44 @@ export interface ConnectivityProbe {
 export type RecoveryDecision =
   | {
       action: "failover_quota";
+      category?: SchedulingErrorCategory;
       reason: string;
       resetHint: string | null;
       suggestedCooldownMs: number;
       userMessage: string;
     }
   | {
+      action: "waiting_auth_recovery";
+      category: "auth_failed" | "credential_expired";
+      retryable: false;
+      requiresUserAction: true;
+      summary: string;
+      recoveryHint: string;
+      reason: string;
+      userMessage: string;
+      rpcCode?: number | string;
+    }
+  | {
+      action: "fail_fast";
+      category: SchedulingErrorCategory;
+      retryable: false;
+      requiresUserAction: true;
+      summary: string;
+      recoveryHint: string;
+      reason: string;
+      userMessage: string;
+      rpcCode?: number | string;
+    }
+  | {
       action: "wait_network";
+      category?: SchedulingErrorCategory;
       delayMs: number;
       reason: string;
       userMessage: string;
     }
   | {
       action: "retry_auto_heal";
+      category?: SchedulingErrorCategory;
       delayMs: number;
       reason: string;
       userMessage: string;
@@ -51,6 +83,7 @@ export type RecoveryDecision =
   | {
       action: "fail_terminal";
       category: RecoveryTerminalCategory;
+      errorCategory?: SchedulingErrorCategory;
       reason: string;
       userMessage: string;
     };
@@ -59,6 +92,11 @@ export interface EvaluateRecoveryParams {
   key: string;
   rateLimitKey?: string;
   errorMessage: string;
+  rawError?: unknown;
+  providerId?: string | null;
+  modelId?: string | null;
+  rpcCode?: number | string | null;
+  rpcData?: unknown;
   tracker: RecoveryTracker;
   connectivityProbe: ConnectivityProbe;
   maxAutoHealRounds: number;
@@ -113,20 +151,21 @@ const TERMINAL_PATTERNS: ReadonlyArray<RegExp> = [
   /silent\s+exit\s+after\s+reminder/i,
 ];
 
-const AMBIGUOUS_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
+const AMBIGUOUS_AUTH_PATTERNS: ReadonlyArray<RegExp> = [];
+
+const FATAL_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
+  /ACP\s+error\s*\(\s*-32000\s*\)/i,
+  /provider\s+authentication\s+required/i,
   /authentication\s+required/i,
-  /auth_required/i,
+  /\bauth_required\b|\bauth_failed\b|\bcredential_expired\b|\bno_authenticated_model\b/i,
   /silent\s+sign-?in\s+failed/i,
   /token\s+refresh\s+failed/i,
   /error\s+getting\s+token\s+source/i,
   /not\s+logged\s+into\s+antigravity/i,
-  /\bunauthenticated\b|\bunauthorized\b/i,
-];
-
-const FATAL_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
-  /\b(?:invalid_api_key|authentication_error)\b/i,
+  /\b(?:invalid_api_key|authentication_error|invalid_grant)\b/i,
   /invalid\s+(?:x-)?api[- ]?key|incorrect\s+api[- ]?key|api\s+key\s+not\s+valid|expired\s+(?:api[- ]?key|token)/i,
   /(?:AI_APICallError|APICallError|ACP provider error)[\s\S]*(?:\b401\b|\bunauthorized\b)/i,
+  /\bunauthenticated\b|\bunauthorized\b/i,
 ];
 
 const QUOTA_EXHAUSTED_PATTERNS: ReadonlyArray<RegExp> = [
@@ -227,7 +266,10 @@ export function formatActionableProviderError(input: {
   const targetName =
     input.modelId?.trim() || input.providerId?.trim() || "";
   const modelLabel = targetName ? `（${targetName}）` : "";
-  const compactRaw = String(input.errorMessage ?? "").replace(/\s+/g, " ").trim().slice(0, 180);
+  const compactRaw = redactSensitiveText(String(input.errorMessage ?? ""))
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
   const compactDetail = compactRaw ? `\n原始信息：${compactRaw}` : "";
   const failoverDetail = input.failoverDetail?.trim();
 
@@ -264,36 +306,71 @@ export function classifyFailure(errorMessage: string): FailureKind {
   return "retryable_execution";
 }
 
+const DEFAULT_NEUTRAL_CONNECTIVITY_PROBE_HOSTS = [
+  "dns.alidns.com",
+  "1.1.1.1",
+  "cloudflare-dns.com",
+] as const;
+
+export function resolveConnectivityProbeHosts(
+  hostsOrHost?: string | readonly string[],
+): string[] {
+  if (typeof hostsOrHost === "string" && hostsOrHost.trim().length > 0) {
+    return [hostsOrHost.trim()];
+  }
+  if (Array.isArray(hostsOrHost) && hostsOrHost.length > 0) {
+    const cleaned = hostsOrHost
+      .map((h) => (typeof h === "string" ? h.trim() : ""))
+      .filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  const envHosts = (process.env.STUDIO_CONNECTIVITY_PROBE_HOSTS ?? "")
+    .split(",")
+    .map((h) => h.trim())
+    .filter(Boolean);
+  if (envHosts.length > 0) {
+    return envHosts;
+  }
+  return [...DEFAULT_NEUTRAL_CONNECTIVITY_PROBE_HOSTS];
+}
+
 /**
- * Default lightweight connectivity probe checking DNS resolution for Google OAuth endpoints
- * with a bounded timeout so local server loops never stall.
+ * Default lightweight connectivity probe checking DNS resolution against configurable
+ * neutral hosts (never hardcoded to a single vendor OAuth endpoint).
  */
 export function createDefaultConnectivityProbe(
-  host = "oauth2.googleapis.com",
+  hostsOrHost?: string | readonly string[],
   timeoutMs = 2_500,
 ): ConnectivityProbe {
+  const hosts = resolveConnectivityProbeHosts(hostsOrHost);
   return {
     async check(): Promise<ConnectivityProbeResult> {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      try {
-        await Promise.race([
-          dns.promises.lookup(host),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              reject(new Error(`DNS probe timeout (${timeoutMs}ms)`));
-            }, timeoutMs);
-            timer.unref?.();
-          }),
-        ]);
-        return { reachable: true, detail: "ok" };
-      } catch (err) {
-        return {
-          reachable: false,
-          detail: err instanceof Error ? err.message : String(err),
-        };
-      } finally {
-        if (timer) clearTimeout(timer);
+      let lastDetail = "no probe hosts configured";
+      for (const host of hosts) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            dns.promises.lookup(host),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => {
+                reject(new Error(`DNS probe timeout (${timeoutMs}ms) for ${host}`));
+              }, timeoutMs);
+              timer.unref?.();
+            }),
+          ]);
+          return { reachable: true, detail: `ok:${host}` };
+        } catch (err) {
+          lastDetail = redactSensitiveText(
+            err instanceof Error ? err.message : String(err),
+          );
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
       }
+      return {
+        reachable: false,
+        detail: lastDetail,
+      };
     },
   };
 }
@@ -392,7 +469,10 @@ function deferForNetwork(
   params: EvaluateRecoveryParams,
   now: number,
   userMessage: string,
+  category: SchedulingErrorCategory = "network_error",
 ): RecoveryDecision {
+  const safeErr = redactSensitiveText(params.errorMessage);
+  const safeUserMessage = redactSensitiveText(userMessage);
   const baseMs = Math.max(10, params.networkBackoffBaseMs ?? DEFAULT_NETWORK_BASE_MS);
   const maxMs = Math.max(baseMs, params.networkBackoffMaxMs ?? DEFAULT_NETWORK_MAX_MS);
   const maxWaitMs = Math.max(maxMs, params.maxNetworkWaitMs ?? DEFAULT_MAX_NETWORK_WAIT_MS);
@@ -404,8 +484,9 @@ function deferForNetwork(
     return {
       action: "fail_terminal",
       category: "network_timeout",
-      reason: params.errorMessage,
-      userMessage: `网络持续中断超过等待上限，任务已暂停保留现场（最后错误：${params.errorMessage.slice(0, 180)}）`,
+      errorCategory: category,
+      reason: safeErr,
+      userMessage: `网络持续中断超过等待上限，任务已暂停保留现场（最后错误：${safeErr.slice(0, 180)}）`,
     };
   }
 
@@ -419,7 +500,7 @@ function deferForNetwork(
     autoHealAttempts: existing?.autoHealAttempts ?? 0,
     info: {
       state: "waiting_network",
-      reason: userMessage,
+      reason: safeUserMessage,
       attempt: nextAttempt,
       nextRetryAt: now + delayMs,
     },
@@ -427,62 +508,147 @@ function deferForNetwork(
 
   return {
     action: "wait_network",
+    category,
     delayMs,
-    reason: params.errorMessage,
-    userMessage,
+    reason: safeErr,
+    userMessage: safeUserMessage,
   };
 }
 
+function extractRpcCodeAndData(params: EvaluateRecoveryParams): {
+  code?: number | string;
+  data?: unknown;
+} {
+  let code: number | string | undefined =
+    params.rpcCode !== null && params.rpcCode !== undefined ? params.rpcCode : undefined;
+  let data: unknown = params.rpcData;
+
+  if (params.rawError instanceof AcpRpcError) {
+    if (code === undefined) code = params.rawError.code;
+    if (data === undefined) data = params.rawError.data;
+  } else if (params.rawError && typeof params.rawError === "object") {
+    const rec = params.rawError as Record<string, unknown>;
+    if (
+      code === undefined &&
+      (typeof rec.code === "number" || typeof rec.code === "string")
+    ) {
+      code = rec.code;
+    }
+    if (data === undefined && "data" in rec) {
+      data = rec.data;
+    }
+  }
+  return { code, data };
+}
+
 /**
- * Evaluates an execution failure against network connectivity, -32000 OAuth/network disambiguation,
- * and configured `maxAutoHealRounds`.
+ * Evaluates an execution failure using the unified 12-category scheduling error
+ * taxonomy. Auth/credential/capability/CLI/disk/permission errors with
+ * `retryable === false && requiresUserAction === true` NEVER enter `waiting_network`
+ * and NEVER trigger connectivity probes.
  */
 export async function evaluateRecoveryDecision(
   params: EvaluateRecoveryParams,
 ): Promise<RecoveryDecision> {
   const now = params.now ?? Date.now();
-  const kind = classifyFailure(params.errorMessage);
+  const safeErrorMessage = redactSensitiveText(params.errorMessage);
+  const { code, data } = extractRpcCodeAndData(params);
 
-  if (kind === "quota_exhausted") {
-    const hint = parseQuotaResetHint(params.errorMessage);
+  // Check quota exhaustion first (covers free-limit & provider billing wording)
+  if (QUOTA_EXHAUSTED_PATTERNS.some((re) => re.test(params.errorMessage.trim()))) {
+    const hint = parseQuotaResetHint(safeErrorMessage);
     params.tracker.clear(params.key);
     return {
       action: "failover_quota",
-      reason: params.errorMessage,
+      category: "quota_exhausted",
+      reason: safeErrorMessage,
       resetHint: hint.resetHint,
       suggestedCooldownMs: hint.suggestedCooldownMs,
-      userMessage: `当前订阅/模型达到使用上限（${params.errorMessage.slice(0, 180)}）`,
+      userMessage: `当前订阅/模型达到使用上限（${safeErrorMessage.slice(0, 180)}）`,
     };
   }
 
-  if (kind === "fatal_auth") {
+  const classified = classifySchedulingError({
+    message: params.errorMessage,
+    code,
+    data,
+    providerId: params.providerId,
+    modelId: params.modelId,
+  });
+
+  // Hard rule: auth/credential failures NEVER enter waiting_network or probe connectivity
+  if (
+    classified.category === "auth_failed" ||
+    classified.category === "credential_expired"
+  ) {
     params.tracker.clear(params.key);
+    const actionable = formatActionableProviderError({
+      kind: "fatal_auth",
+      errorMessage: classified.summary,
+      providerId: params.providerId,
+      modelId: params.modelId,
+    });
     return {
-      action: "fail_terminal",
-      category: "fatal_auth",
-      reason: params.errorMessage,
-      userMessage: formatActionableProviderError({
-        kind: "fatal_auth",
-        errorMessage: params.errorMessage,
-      }),
+      action: "waiting_auth_recovery",
+      category: classified.category,
+      retryable: false,
+      requiresUserAction: true,
+      summary: classified.summary,
+      recoveryHint: classified.recoveryHint,
+      reason: classified.summary,
+      userMessage: actionable || classified.recoveryHint,
+      ...(classified.rpcCode !== undefined ? { rpcCode: classified.rpcCode } : {}),
     };
   }
 
-  if (kind === "terminal_failure") {
+  // Legacy silent-exit sentinel remains fail_terminal
+  if (/silent\s+exit\s+after\s+reminder/i.test(params.errorMessage)) {
     params.tracker.clear(params.key);
     return {
       action: "fail_terminal",
       category: "terminal_failure",
-      reason: params.errorMessage,
-      userMessage: params.errorMessage,
+      errorCategory: "execution_timeout",
+      reason: safeErrorMessage,
+      userMessage: safeErrorMessage,
     };
   }
 
-  if (kind === "transient_network") {
-    if (
-      params.treatRepeatedRateLimitAsCooldown !== false &&
-      isRateLimitError(params.errorMessage)
-    ) {
+  // Hard rule: non-retryable user-action errors fail fast (NEVER waiting_network!)
+  if (classified.retryable === false && classified.requiresUserAction === true) {
+    params.tracker.clear(params.key);
+    const meta = SCHEDULING_ERROR_META[classified.category];
+    return {
+      action: "fail_fast",
+      category: classified.category,
+      retryable: false,
+      requiresUserAction: true,
+      summary: classified.summary,
+      recoveryHint: classified.recoveryHint,
+      reason: classified.summary,
+      userMessage: `${meta.labelZh}：${classified.summary}\n${classified.recoveryHint}`,
+      ...(classified.rpcCode !== undefined ? { rpcCode: classified.rpcCode } : {}),
+    };
+  }
+
+  if (classified.category === "quota_exhausted") {
+    const hint = parseQuotaResetHint(safeErrorMessage);
+    params.tracker.clear(params.key);
+    return {
+      action: "failover_quota",
+      category: "quota_exhausted",
+      reason: classified.summary,
+      resetHint: hint.resetHint,
+      suggestedCooldownMs: hint.suggestedCooldownMs,
+      userMessage: `当前订阅/模型达到使用上限（${classified.summary.slice(0, 180)}）`,
+    };
+  }
+
+  if (
+    classified.category === "rate_limited" ||
+    (params.treatRepeatedRateLimitAsCooldown !== false &&
+      isRateLimitError(params.errorMessage))
+  ) {
+    if (params.treatRepeatedRateLimitAsCooldown !== false) {
       const bucketKey = params.rateLimitKey?.trim() || params.key;
       const windowMs = params.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
       const threshold = Math.max(
@@ -496,7 +662,8 @@ export async function evaluateRecoveryDecision(
         params.tracker.clearRateLimitHits(bucketKey);
         return {
           action: "failover_quota",
-          reason: params.errorMessage,
+          category: "rate_limited",
+          reason: classified.summary,
           resetHint: "rate_limit_429",
           suggestedCooldownMs: cooldownMs,
           userMessage: `连续触发 429 限流（${hitCount} 次），已标记池短冷却 ${Math.round(cooldownMs / 60_000)} 分钟并触发自动切换`,
@@ -506,58 +673,53 @@ export async function evaluateRecoveryDecision(
     return deferForNetwork(
       params,
       now,
-      `网络异常或连接中断（${params.errorMessage.slice(0, 140)}），等待恢复后自动续跑`,
+      `触发限流或暂时不可用（${classified.summary.slice(0, 140)}），等待恢复后自动续跑`,
+      "rate_limited",
     );
   }
 
-  if (kind === "auth_or_network_ambiguous") {
-    const probeRes = await params.connectivityProbe.check();
-    if (!probeRes.reachable) {
-      return deferForNetwork(
-        params,
-        now,
-        `网络未连通或代理未就绪（${probeRes.detail ?? "认证服务不可达"}），等待网络恢复后自动续跑`,
-      );
-    }
-
-    const reprobeDelays =
-      params.authReprobeDelaysMs ?? DEFAULT_AUTH_REPROBE_DELAYS_MS;
-    const existing = params.tracker.getInternal(params.key);
-    const authAttempts = existing?.authReprobeAttempts ?? 0;
-    if (authAttempts < reprobeDelays.length) {
-      const delayMs = reprobeDelays[authAttempts]!;
-      const nextAttempt = authAttempts + 1;
-      params.tracker.setInternal(params.key, {
-        startedAt: existing?.startedAt ?? now,
-        networkAttempts: existing?.networkAttempts ?? 0,
-        authReprobeAttempts: nextAttempt,
-        autoHealAttempts: existing?.autoHealAttempts ?? 0,
-        info: {
-          state: "waiting_network",
-          reason: "网络已恢复但认证刷新抖动，等待短暂确认重试",
-          attempt: nextAttempt,
-          nextRetryAt: now + delayMs,
-        },
-      });
-      return {
-        action: "wait_network",
-        delayMs,
-        reason: params.errorMessage,
-        userMessage: "网络刚恢复，ACP 认证刷新暂未就绪，将在数秒后自动重试",
-      };
-    }
-
+  const kind = classifyFailure(params.errorMessage);
+  if (kind === "fatal_auth") {
     params.tracker.clear(params.key);
     return {
-      action: "fail_terminal",
-      category: "fatal_auth",
-      reason: params.errorMessage,
-      userMessage:
-        "CLI 登录认证已失效（当前网络可达但连续认证失败），请重新登录后点击重试。",
+      action: "waiting_auth_recovery",
+      category: "auth_failed",
+      retryable: false,
+      requiresUserAction: true,
+      summary: safeErrorMessage.slice(0, 500),
+      recoveryHint: SCHEDULING_ERROR_META.auth_failed.defaultRecoveryHintZh,
+      reason: safeErrorMessage.slice(0, 500),
+      userMessage: formatActionableProviderError({
+        kind: "fatal_auth",
+        errorMessage: safeErrorMessage,
+        providerId: params.providerId,
+        modelId: params.modelId,
+      }),
     };
   }
 
-  // retryable_execution
+  if (kind === "terminal_failure") {
+    params.tracker.clear(params.key);
+    return {
+      action: "fail_terminal",
+      category: "terminal_failure",
+      errorCategory: classified.category,
+      reason: safeErrorMessage,
+      userMessage: safeErrorMessage,
+    };
+  }
+
+  // Only explicit transient network errors enter waiting_network (never unmatched runtime errors)
+  if (kind === "transient_network") {
+    return deferForNetwork(
+      params,
+      now,
+      `网络异常或连接中断（${safeErrorMessage.slice(0, 140)}），等待恢复后自动续跑`,
+      "network_error",
+    );
+  }
+
+  // retryable_execution / execution_timeout
   const existing = params.tracker.getInternal(params.key);
   const autoAttempts = existing?.autoHealAttempts ?? 0;
   if (autoAttempts < params.maxAutoHealRounds) {
@@ -571,16 +733,17 @@ export async function evaluateRecoveryDecision(
       autoHealAttempts: nextAttempt,
       info: {
         state: "auto_retrying",
-        reason: params.errorMessage.slice(0, 160),
+        reason: safeErrorMessage.slice(0, 160),
         attempt: nextAttempt,
         nextRetryAt: now + delayMs,
       },
     });
     return {
       action: "retry_auto_heal",
+      category: classified.category === "execution_timeout" ? "execution_timeout" : undefined,
       delayMs,
-      reason: params.errorMessage,
-      userMessage: `执行异常（${params.errorMessage.slice(0, 140)}），正在自动退避重跑`,
+      reason: safeErrorMessage,
+      userMessage: `执行异常（${safeErrorMessage.slice(0, 140)}），正在自动退避重跑`,
     };
   }
 
@@ -588,7 +751,9 @@ export async function evaluateRecoveryDecision(
   return {
     action: "fail_terminal",
     category: "execution_failed",
-    reason: params.errorMessage,
-    userMessage: params.errorMessage,
+    errorCategory:
+      classified.category === "execution_timeout" ? "execution_timeout" : undefined,
+    reason: safeErrorMessage,
+    userMessage: safeErrorMessage,
   };
 }

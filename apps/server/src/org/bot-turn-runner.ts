@@ -9,11 +9,14 @@ import {
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   OrgProjectCostSummarySchema,
   isBotMemberKind,
+  isGreetingOrSmalltalkMessage,
   isNoReplyResponse,
   modelTierRank,
   normalizeModelCatalogOverrides,
   normalizeModelPoolConfig,
+  redactSensitiveText,
   resolveEffectiveModelCatalogEntry,
+  type BotReplyPolicy,
   type BotTurn,
   type BotTurnActionRecord,
   type BotTurnContextRef,
@@ -633,6 +636,10 @@ export class BotTurnRunner {
       recordAction: (r: BotTurnActionRecord) => void;
       recordRef: (kind: string, id: string, label?: string) => void;
       nextCallIndex: () => number;
+      getMissionId: () => string | null;
+      ensureActiveMission: (titleHint: string) => string | null;
+      onMissionWorkBound: (missionId: string) => void;
+      replyPolicy: BotReplyPolicy;
     }
   >();
 
@@ -678,14 +685,45 @@ export class BotTurnRunner {
     threadId?: string | null;
     itemId?: string | null;
     ticketId?: string | null;
+    triggerMessageId?: string | null;
   }): string | null {
     if (input.projectId && getOrgScopedTables(input.projectId).isGlobal) return null;
     if (input.explicitMissionId?.trim()) return input.explicitMissionId.trim();
+    if (input.triggerMessageId && input.projectId) {
+      const t = getOrgScopedTables(input.projectId);
+      const msgRow = this.db
+        .prepare(`SELECT payload_json FROM ${t.orgMessages} WHERE id = ? AND project_id = ? LIMIT 1`)
+        .get(input.triggerMessageId, input.projectId) as { payload_json?: string | null } | undefined;
+      if (msgRow?.payload_json) {
+        const msgPayload = parseJson<Record<string, unknown>>(msgRow.payload_json, {});
+        if (typeof msgPayload.missionId === "string" && msgPayload.missionId.trim()) {
+          return msgPayload.missionId.trim();
+        }
+        if (msgPayload.skipMissionInherit === true) {
+          return null;
+        }
+      }
+    }
     if (input.threadId) {
       const tr = this.db
-        .prepare("SELECT mission_id FROM org_threads WHERE id = ? LIMIT 1")
-        .get(input.threadId) as { mission_id?: string | null } | undefined;
-      if (tr?.mission_id) return tr.mission_id;
+        .prepare(
+          `SELECT ot.mission_id, sm.status AS mission_status
+           FROM org_threads ot
+           LEFT JOIN supervisor_missions sm ON sm.id = ot.mission_id
+           WHERE ot.id = ?
+           LIMIT 1`,
+        )
+        .get(input.threadId) as
+        | { mission_id?: string | null; mission_status?: string | null }
+        | undefined;
+      if (
+        tr?.mission_id &&
+        (tr.mission_status === "open" ||
+          tr.mission_status === "in_progress" ||
+          tr.mission_status === "awaiting_summary")
+      ) {
+        return tr.mission_id;
+      }
     }
     if (input.itemId) {
       const wi = this.db
@@ -700,6 +738,133 @@ export class BotTurnRunner {
       if (st?.mission_id) return st.mission_id;
     }
     return null;
+  }
+
+  private settleUnboundOpenMissionOnTurnEnd(
+    projectId: string,
+    missionId: string | null,
+    threadId: string | null,
+    turnStartedAt: number,
+    outcome: BotTurnOutcome,
+    endedAt: number,
+  ): void {
+    if (!missionId || getOrgScopedTables(projectId).isGlobal) return;
+    const mission = this.missionService.getMission(projectId, missionId);
+    if (!mission || mission.status !== "open") return;
+    const ticketCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM scheduling_tickets
+           WHERE mission_id = ? AND archived_at IS NULL`,
+        )
+        .get(missionId) as { cnt: number }
+    ).cnt;
+    const workItemCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM work_items
+           WHERE mission_id = ? AND archived_at IS NULL`,
+        )
+        .get(missionId) as { cnt: number }
+    ).cnt;
+    const activeDynamicGroupCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM org_threads
+           WHERE mission_id = ? AND is_dynamic_group = 1 AND group_status = 'active'`,
+        )
+        .get(missionId) as { cnt: number }
+    ).cnt;
+    const pendingDecisionCount = threadId
+      ? (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM org_messages
+               WHERE project_id = ? AND thread_id = ? AND msg_type = 'decision'
+                 AND created_at >= ?`,
+            )
+            .get(projectId, threadId, turnStartedAt) as { cnt: number }
+        ).cnt
+      : 0;
+    if (
+      ticketCount > 0 ||
+      workItemCount > 0 ||
+      activeDynamicGroupCount > 0 ||
+      pendingDecisionCount > 0
+    ) {
+      this.missionService.updateMissionStatus(projectId, missionId, "in_progress", {
+        now: endedAt,
+      });
+      return;
+    }
+    if (outcome === "acted" || outcome === "no_reply") {
+      this.missionService.updateMissionStatus(projectId, missionId, "completed", {
+        now: endedAt,
+      });
+    } else if (outcome === "held" || outcome === "failed" || outcome === "empty_turn") {
+      this.missionService.updateMissionStatus(projectId, missionId, "blocked", {
+        now: endedAt,
+      });
+    }
+  }
+
+  markTurnDeadLetterFailed(turnId: string, errorMessage: string): BotTurn | null {
+    const existing = this.getTurnRow(turnId);
+    if (!existing) return null;
+    if (existing.status !== "queued" && existing.status !== "running") {
+      return mapBotTurnRow(existing);
+    }
+    const t = getOrgScopedTables(existing.project_id);
+    const now = Date.now();
+    const redactedError = redactSensitiveText(errorMessage).slice(0, 1000);
+    const durationMs = existing.started_at
+      ? Math.max(0, now - existing.started_at)
+      : 0;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE ${t.botTurns}
+           SET status = 'failed',
+               outcome = 'failed',
+               error_message = ?,
+               duration_ms = ?,
+               ended_at = COALESCE(ended_at, ?),
+               updated_at = ?
+           WHERE id = ? AND status IN ('queued', 'running')`,
+        )
+        .run(redactedError, durationMs, now, now, turnId);
+      if (existing.trigger_delivery_id) {
+        this.db
+          .prepare(
+            `UPDATE ${t.orgDeliveries}
+             SET status = 'held', held_reason = 'bot_turn_failed', wake_requested = 0, updated_at = ?
+             WHERE id = ? AND status = 'unread'`,
+          )
+          .run(now, existing.trigger_delivery_id);
+      }
+    })();
+    const resolvedMissionId =
+      existing.mission_id ??
+      this.resolveTurnMissionId({
+        projectId: existing.project_id,
+        threadId: existing.thread_id,
+        itemId: existing.trigger_item_id,
+        ticketId: existing.trigger_ticket_id,
+        triggerMessageId: existing.trigger_message_id,
+      });
+    this.settleUnboundOpenMissionOnTurnEnd(
+      existing.project_id,
+      resolvedMissionId,
+      existing.thread_id,
+      existing.started_at ?? existing.created_at,
+      "failed",
+      now,
+    );
+    const updatedRow = this.getTurnRow(turnId);
+    if (!updatedRow) return null;
+    const failedTurn = mapBotTurnRow(updatedRow);
+    this.options.onTurnUpdated?.(failedTurn);
+    return failedTurn;
   }
 
   private getTurnRow(turnId: string): BotTurnRow | undefined {
@@ -1206,6 +1371,7 @@ export class BotTurnRunner {
       threadId: input.threadId,
       itemId: input.triggerItemId,
       ticketId: input.triggerTicketId,
+      triggerMessageId: input.triggerMessageId,
     });
 
     this.db.transaction(() => {
@@ -1283,6 +1449,16 @@ export class BotTurnRunner {
     })();
 
     const turn = mapBotTurnRow(this.getTurnRow(turnId)!);
+    if (!check.allowed) {
+      this.settleUnboundOpenMissionOnTurnEnd(
+        input.projectId,
+        resolvedMissionId,
+        input.threadId ?? null,
+        now,
+        "held",
+        now,
+      );
+    }
     this.options.onTurnUpdated?.(turn);
 
     if (!check.allowed) {
@@ -1418,6 +1594,9 @@ export class BotTurnRunner {
     const actions: BotTurnActionRecord[] = [];
     let callCounter = 0;
     let mcpToken: string | null = null;
+    let turnReplyPolicy: BotReplyPolicy | undefined;
+    let turnReplyScenario: string | undefined;
+    let turnMissionId: string | null = initial.mission_id ?? null;
 
     try {
       // Dynamic group termination guard before executing or consuming any tokens
@@ -1468,6 +1647,23 @@ export class BotTurnRunner {
               },
             });
           })();
+          const heldMissionId =
+            initial.mission_id ??
+            this.resolveTurnMissionId({
+              projectId: initial.project_id,
+              threadId: initial.thread_id,
+              itemId: initial.trigger_item_id,
+              ticketId: initial.trigger_ticket_id,
+              triggerMessageId: initial.trigger_message_id,
+            });
+          this.settleUnboundOpenMissionOnTurnEnd(
+            initial.project_id,
+            heldMissionId,
+            initial.thread_id,
+            startedAt,
+            "held",
+            endedAt,
+          );
           const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
           this.options.onTurnUpdated?.(heldTurn);
           return heldTurn;
@@ -1560,7 +1756,60 @@ export class BotTurnRunner {
           })
         : null;
       const triggerIsPrivateDm = Boolean(coldAssembled.inputSnapshot.triggerIsPrivateDm);
+      turnReplyPolicy = coldAssembled.replyPolicy;
+      turnReplyScenario = coldAssembled.replyScenario;
       const contextRefs: BotTurnContextRef[] = [...coldAssembled.contextRefs];
+      let activeTurnMissionId =
+        initial.mission_id ??
+        this.resolveTurnMissionId({
+          projectId: initial.project_id,
+          threadId: initial.thread_id,
+          itemId: initial.trigger_item_id,
+          ticketId: initial.trigger_ticket_id,
+          triggerMessageId: initial.trigger_message_id,
+        });
+      turnMissionId = activeTurnMissionId;
+      const ensureActiveMission = (titleHint: string): string | null => {
+        if (t.isGlobal) return null;
+        if (activeTurnMissionId) {
+          this.missionService.markMissionInProgressIfOpen(
+            initial.project_id,
+            activeTurnMissionId,
+          );
+          return activeTurnMissionId;
+        }
+        const cleanTitle = titleHint.replace(/\s+/g, " ").trim().slice(0, 80) || "新任务";
+        const created = this.missionService.createMission({
+          projectId: initial.project_id,
+          scopeKind: "project",
+          originThreadId: initial.thread_id ?? null,
+          originMessageId: initial.trigger_message_id ?? null,
+          ownerMemberId: initial.member_id,
+          requestedByUserId: initial.on_behalf_of_user_id ?? null,
+          title: cleanTitle,
+          originalRequestText:
+            coldAssembled.triggerBodyMd || String(coldAssembled.inputSnapshot.triggerSummary ?? cleanTitle),
+          status: "in_progress",
+        });
+        activeTurnMissionId = created.id;
+        turnMissionId = created.id;
+        if (initial.thread_id) {
+          this.db
+            .prepare(
+              `UPDATE ${t.orgThreads}
+               SET mission_id = ?, updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(created.id, Date.now(), initial.thread_id, initial.project_id);
+        }
+        this.db
+          .prepare(`UPDATE ${t.botTurns} SET mission_id = ?, updated_at = ? WHERE id = ?`)
+          .run(created.id, Date.now(), turnId);
+        return created.id;
+      };
+      const onMissionWorkBound = (missionId: string): void => {
+        this.missionService.markMissionInProgressIfOpen(initial.project_id, missionId);
+      };
 
       const recordRef = (kind: string, id: string, label?: string) => {
         if (!contextRefs.some((r) => r.kind === kind && r.id === id)) {
@@ -1572,6 +1821,10 @@ export class BotTurnRunner {
         recordAction: (rec) => actions.push(rec),
         recordRef,
         nextCallIndex: () => callCounter++,
+        getMissionId: () => activeTurnMissionId,
+        ensureActiveMission,
+        onMissionWorkBound,
+        replyPolicy: coldAssembled.replyPolicy,
       });
 
       const callTool = async (toolName: string, args: Record<string, unknown>) => {
@@ -1589,6 +1842,10 @@ export class BotTurnRunner {
             triggerIsPrivateDm,
             hopCount: initial.hop_count,
             callIndex: idx,
+            missionId: activeTurnMissionId,
+            replyPolicy: coldAssembled.replyPolicy,
+            ensureActiveMission,
+            onMissionWorkBound,
             onActionRecorded: (rec) => actions.push(rec),
             onContextRefRead: recordRef,
           },
@@ -1700,17 +1957,26 @@ export class BotTurnRunner {
         : null;
       if (resolvedModel && !resolvedModel.ok) {
         const endedAt = Date.now();
+        const redactedDetail = redactSensitiveText(resolvedModel.detail);
+        const heldSnapshot = {
+          ...coldAssembled.inputSnapshot,
+          missionId: activeTurnMissionId,
+          reasonSummary: redactedDetail.slice(0, 300),
+          replyPolicy: coldAssembled.replyPolicy,
+        };
         this.db.transaction(() => {
           this.db
             .prepare(
               `UPDATE ${t.botTurns}
                SET status = 'held', outcome = 'held', held_reason = ?, error_message = ?,
+                   input_snapshot_json = ?,
                    model_tier = ?, duration_ms = ?, ended_at = ?, updated_at = ?
                WHERE id = ?`,
             )
             .run(
               resolvedModel.heldReason,
-              resolvedModel.detail,
+              redactedDetail.slice(0, 1000),
+              stringifyJson(heldSnapshot),
               modelTier,
               Math.max(0, endedAt - startedAt),
               endedAt,
@@ -1736,9 +2002,17 @@ export class BotTurnRunner {
             guardrailCode: resolvedModel.heldReason,
             severity: "warning",
             summary: `Bot 回合已挂起 (${resolvedModel.heldReason})`,
-            detail: { detail: resolvedModel.detail },
+            detail: { detail: redactedDetail },
           });
         })();
+        this.settleUnboundOpenMissionOnTurnEnd(
+          initial.project_id,
+          activeTurnMissionId,
+          initial.thread_id,
+          startedAt,
+          "held",
+          endedAt,
+        );
         const heldTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
         this.options.onTurnUpdated?.(heldTurn);
         return heldTurn;
@@ -1797,8 +2071,132 @@ export class BotTurnRunner {
         callTool,
       });
 
+      let outputText = (result.outputText ?? "").trim();
+      let inTok = Math.max(0, Math.floor(result.inputTokens ?? 0));
+      let cachedTok = Math.max(0, Math.floor(result.cachedInputTokens ?? 0));
+      let outTok = Math.max(0, Math.floor(result.outputTokens ?? 0));
+      let totTok = Math.max(0, Math.floor(result.totalTokens ?? inTok + outTok));
+      let costUsd = Math.max(0, Number((result.estimatedCostUsd ?? 0).toFixed(6)));
+      let usedMandatoryFallback = false;
+
+      const hasAuthoredMsgInDb = (): boolean => {
+        if (!initial.thread_id) return false;
+        const row = this.db
+          .prepare(
+            `SELECT id FROM ${t.orgMessages}
+             WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
+               AND created_at >= ? AND msg_type <> 'system'
+             LIMIT 1`,
+          )
+          .get(initial.project_id, initial.thread_id, initial.member_id, startedAt) as
+          | { id: string }
+          | undefined;
+        return Boolean(row?.id);
+      };
+
+      let hasPostedMessageInTurn =
+        actions.some(
+          (a) =>
+            a.ok &&
+            (a.toolName === "org_send" ||
+              a.toolName === "org_reply" ||
+              a.toolName === "org_ask_human" ||
+              a.toolName === "org_conclude_group"),
+        ) || hasAuthoredMsgInDb();
+
+      const hasWorkAction = actions.some(
+        (a) =>
+          a.ok &&
+          (a.toolName === "org_route_ticket" ||
+            a.toolName === "org_explore" ||
+            a.toolName === "org_item_add" ||
+            a.toolName === "org_send" ||
+            a.toolName === "org_reply" ||
+            a.toolName === "org_ask_human" ||
+            a.toolName === "org_conclude_group"),
+      );
+
+      // At most 1 short re-prompt + deterministic polite fallback for mandatory human turns
+      if (
+        coldAssembled.replyPolicy === "mandatory_reply" &&
+        !hasPostedMessageInTurn &&
+        isNoReplyResponse(outputText) &&
+        !hasWorkAction
+      ) {
+        const repromptPrompt = [
+          "提醒：这是一条人类成员直接发给你的消息或点名提及，严禁输出 NO_REPLY。",
+          "请直接用简短、自然、友好的中文回复用户（若是问候，直接打招呼并询问需要协助什么）。",
+          coldAssembled.triggerBodyMd
+            ? `原消息：${redactSensitiveText(coldAssembled.triggerBodyMd).slice(0, 400)}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n");
+        try {
+          const repromptRes = await this.botDriver.executeTurn({
+            turnId,
+            projectId: initial.project_id,
+            memberId: initial.member_id,
+            prompt: repromptPrompt,
+            coldFallbackPrompt: repromptPrompt,
+            savedDriverSessionId: result.driverSessionId ?? (forceFreshSession ? null : residentSession.driverSessionId),
+            forceFreshSession: false,
+            warmSessionPoolMaxEntries: runtimePolicy.warmSessionPoolMaxEntries,
+            warmSessionRotationTurns: runtimePolicy.warmSessionRotationTurns,
+            warmSessionMaxIdleMs: runtimePolicy.warmSessionMaxIdleMs,
+            mcpContext: {
+              botTurnId: turnId,
+              onBehalfOfMemberId: initial.on_behalf_of_member_id ?? null,
+              onBehalfOfUserId: initial.on_behalf_of_user_id ?? null,
+              readScopeTier: coldAssembled.readScopeTier,
+              botAutonomy: coldAssembled.botAutonomy,
+              canCreateGroup: coldAssembled.canCreateGroup,
+              triggerThreadId: initial.thread_id ?? null,
+              triggerMessageId: initial.trigger_message_id ?? null,
+              triggerIsPrivateDm,
+              hopCount: initial.hop_count,
+            },
+            providerId: result.providerId ?? effectiveProviderId,
+            modelId: result.modelId ?? effectiveModelId,
+            modelEffort: effectiveModelEffort,
+            readScopeTier: coldAssembled.readScopeTier,
+            mcpToken,
+            mcpHttpUrl,
+            callTool,
+          });
+          const rpIn = Math.max(0, Math.floor(repromptRes.inputTokens ?? 0));
+          const rpCached = Math.max(0, Math.floor(repromptRes.cachedInputTokens ?? 0));
+          const rpOut = Math.max(0, Math.floor(repromptRes.outputTokens ?? 0));
+          const rpTot = Math.max(0, Math.floor(repromptRes.totalTokens ?? rpIn + rpOut));
+          const rpCost = Math.max(0, Number((repromptRes.estimatedCostUsd ?? 0).toFixed(6)));
+          inTok += rpIn;
+          cachedTok += rpCached;
+          outTok += rpOut;
+          totTok += rpTot;
+          costUsd = Math.max(0, Number((costUsd + rpCost).toFixed(6)));
+          outputText = (repromptRes.outputText ?? "").trim();
+          hasPostedMessageInTurn =
+            actions.some(
+              (a) =>
+                a.ok &&
+                (a.toolName === "org_send" ||
+                  a.toolName === "org_reply" ||
+                  a.toolName === "org_ask_human" ||
+                  a.toolName === "org_conclude_group"),
+            ) || hasAuthoredMsgInDb();
+        } catch {
+          // Fall through to deterministic polite fallback below
+        }
+
+        if (!hasPostedMessageInTurn && isNoReplyResponse(outputText)) {
+          outputText = isGreetingOrSmalltalkMessage(coldAssembled.triggerBodyMd)
+            ? "你好，我在的，请问需要我协助什么？"
+            : "已收到你的消息，本轮暂未生成完整回复，请补充需求或重试。";
+          usedMandatoryFallback = true;
+        }
+      }
+
       const endedAt = Date.now();
-      const outputText = (result.outputText ?? "").trim();
       const hasSuccessfulTool = actions.some((a) => a.ok);
       const isNoReply = isNoReplyResponse(outputText);
       const outcome: BotTurnOutcome = hasSuccessfulTool
@@ -1810,22 +2208,20 @@ export class BotTurnRunner {
             : "empty_turn";
       const status: BotTurn["status"] = outcome === "no_reply" ? "noop" : "completed";
 
-      const inTok = Math.max(0, Math.floor(result.inputTokens ?? 0));
-      const cachedTok = Math.max(0, Math.floor(result.cachedInputTokens ?? 0));
-      const outTok = Math.max(0, Math.floor(result.outputTokens ?? 0));
-      const totTok = Math.max(0, Math.floor(result.totalTokens ?? inTok + outTok));
-      const costUsd = Math.max(0, Number((result.estimatedCostUsd ?? 0).toFixed(6)));
       const usageSource: MemberUsageSource =
         result.usageSource === "provider_actual" ? "provider_actual" : "estimated";
       const warmReused = Boolean(result.warmSessionReused);
       const effectiveAssembled = warmReused && warmAssembled ? warmAssembled : coldAssembled;
       const effectiveModelTier: RuntimeModelTier = result.modelTier ?? modelTier;
       const resolvedMissionId =
+        activeTurnMissionId ??
         initial.mission_id ??
         this.resolveTurnMissionId({
           projectId: initial.project_id,
           threadId: initial.thread_id,
           itemId: initial.trigger_item_id,
+          ticketId: initial.trigger_ticket_id,
+          triggerMessageId: initial.trigger_message_id,
         });
       const snapshotPayload = {
         ...effectiveAssembled.inputSnapshot,
@@ -1835,6 +2231,12 @@ export class BotTurnRunner {
         missionId: resolvedMissionId,
         warmSessionReused: warmReused,
         explicitModelPin: hasExplicitPin,
+        replyPolicy: coldAssembled.replyPolicy,
+        replyScenario: coldAssembled.replyScenario,
+        ...(usedMandatoryFallback ? { mandatoryFallback: true } : {}),
+        ...(resolvedModel?.ok && resolvedModel.reason
+          ? { reasonSummary: redactSensitiveText(resolvedModel.reason).slice(0, 300) }
+          : {}),
       };
 
       let streakRes = { streak: 0, autoPaused: false };
@@ -2005,22 +2407,77 @@ export class BotTurnRunner {
           finalStatus: closureMeta.finalStatus,
           now: endedAt,
         });
+      } else {
+        // Plain-text auto-post fix (outside closureMeta): never silently discard visible Bot replies
+        if (
+          initial.thread_id &&
+          outputText.length > 0 &&
+          !isNoReply &&
+          !hasPostedMessageInTurn
+        ) {
+          try {
+            this.orgMessageBus.postMessage(
+              initial.project_id,
+              initial.thread_id,
+              {
+                msgType: "chat",
+                subject: "",
+                bodyMd: outputText.slice(0, 8000),
+                replyToMessageId: initial.trigger_message_id ?? undefined,
+                payload: {
+                  botTurnId: turnId,
+                  triggerHopCount: initial.hop_count,
+                  autoPostedPlainText: true,
+                  replyPolicy: coldAssembled.replyPolicy,
+                  ...(usedMandatoryFallback ? { mandatoryFallback: true } : {}),
+                  ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
+                },
+                idempotencyKey: `bot-turn-reply:${turnId}`,
+              },
+              { memberId: initial.member_id, isBot: true },
+            );
+          } catch {
+            // Non-fatal: thread may have been archived or concluded concurrently
+          }
+        }
+        this.settleUnboundOpenMissionOnTurnEnd(
+          initial.project_id,
+          resolvedMissionId,
+          initial.thread_id,
+          startedAt,
+          outcome,
+          endedAt,
+        );
       }
       this.options.onTurnUpdated?.(doneTurn);
       return doneTurn;
     } catch (err) {
       const endedAt = Date.now();
-      const message = err instanceof Error ? err.message : String(err);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const redactedMessage = redactSensitiveText(rawMessage).slice(0, 1000);
+      const prevSnap = parseJson<Record<string, unknown>>(
+        this.getTurnRow(turnId)?.input_snapshot_json ?? initial.input_snapshot_json ?? "{}",
+        {},
+      );
+      const failedSnap = {
+        ...prevSnap,
+        ...(turnReplyPolicy ? { replyPolicy: turnReplyPolicy } : {}),
+        ...(turnReplyScenario ? { replyScenario: turnReplyScenario } : {}),
+        ...(turnMissionId ? { missionId: turnMissionId } : {}),
+        reasonSummary: redactedMessage.slice(0, 300),
+      };
       this.db.transaction(() => {
         this.db
           .prepare(
             `UPDATE ${t.botTurns}
              SET status = 'failed', outcome = 'failed', error_message = ?,
+                 input_snapshot_json = ?,
                  actions_json = ?, tool_call_count = ?, duration_ms = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
           )
           .run(
-            message.slice(0, 1000),
+            redactedMessage,
+            stringifyJson(failedSnap),
             stringifyJson(actions),
             actions.length,
             Math.max(0, endedAt - startedAt),
@@ -2038,6 +2495,23 @@ export class BotTurnRunner {
             .run(endedAt, initial.trigger_delivery_id);
         }
       })();
+      const failedMissionId =
+        initial.mission_id ??
+        this.resolveTurnMissionId({
+          projectId: initial.project_id,
+          threadId: initial.thread_id,
+          itemId: initial.trigger_item_id,
+          ticketId: initial.trigger_ticket_id,
+          triggerMessageId: initial.trigger_message_id,
+        });
+      this.settleUnboundOpenMissionOnTurnEnd(
+        initial.project_id,
+        failedMissionId,
+        initial.thread_id,
+        startedAt,
+        "failed",
+        endedAt,
+      );
       const failedTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
       this.options.onTurnUpdated?.(failedTurn);
       return failedTurn;
@@ -2085,6 +2559,10 @@ export class BotTurnRunner {
         triggerIsPrivateDm: Boolean(session.triggerIsPrivateDm),
         hopCount: session.hopCount ?? 0,
         callIndex: recorder ? recorder.nextCallIndex() : 0,
+        missionId: recorder?.getMissionId() ?? null,
+        replyPolicy: recorder?.replyPolicy,
+        ensureActiveMission: recorder?.ensureActiveMission,
+        onMissionWorkBound: recorder?.onMissionWorkBound,
         onActionRecorded: recorder ? recorder.recordAction : undefined,
         onContextRefRead: recorder ? recorder.recordRef : undefined,
       },

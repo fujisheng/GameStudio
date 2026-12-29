@@ -1374,6 +1374,7 @@ export class CapabilityDispatchResolver {
         matrix_quality_bias: "质量优先升档",
         matrix_economy_fast: "省流轻量优先",
         matrix_retry_effort_bump: "高难重试升强度",
+        matrix_downgrade_fallback: "矩阵池内可控降级",
         stopped_matrix_empty: "尚未选择模型",
       };
 

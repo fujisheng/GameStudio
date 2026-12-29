@@ -77,6 +77,22 @@ const DROPPABLE_STREAM_EVENT_TYPES: ReadonlySet<string> = new Set([
   "discussion.delta",
 ]);
 
+/**
+ * Determines whether a WebSocket event may be dropped when a slow client exceeds
+ * the 4 MB `bufferedAmount` watermark. `execution.telemetry` is droppable ONLY
+ * for throttled progress ticks (`isProgressTick === true`); phase transitions
+ * must NEVER be dropped.
+ */
+export function isDroppableEvent(ev: ServerToWebEvent): boolean {
+  if (DROPPABLE_STREAM_EVENT_TYPES.has(ev.type)) {
+    return true;
+  }
+  if (ev.type === "execution.telemetry") {
+    return ev.isProgressTick === true;
+  }
+  return false;
+}
+
 type RunStartMsg = Extract<ServerToRunnerMessage, { type: "run.start" }>;
 type RunMessageMsg = Extract<ServerToRunnerMessage, { type: "run.message" }>;
 
@@ -898,13 +914,14 @@ export class WsHub {
       if (payload === null) {
         payload = JSON.stringify(ev);
       }
+      const droppable = isDroppableEvent(ev);
       this.safeWsSend(
         ws,
         payload,
         () => {
           this.clientSockets.delete(ws);
         },
-        ev.type,
+        droppable,
       );
     }
   }
@@ -912,6 +929,7 @@ export class WsHub {
   /** 按目标用户 ID 精确推送实时事件（不广播给其他用户，适用于按人收件箱与 @ 提醒） */
   broadcastToUser(userId: string, ev: ServerToWebEvent): void {
     let payload: string | null = null;
+    const droppable = isDroppableEvent(ev);
     for (const [ws, state] of this.clientSockets) {
       if (ws.readyState !== WebSocket.OPEN) {
         continue;
@@ -928,7 +946,7 @@ export class WsHub {
         () => {
           this.clientSockets.delete(ws);
         },
-        ev.type,
+        droppable,
       );
     }
   }
@@ -2454,12 +2472,12 @@ export class WsHub {
     ws: WebSocket,
     payload: string,
     onFailure?: () => void,
-    eventType?: string,
+    droppable = false,
   ): boolean {
     if (ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    if (eventType && DROPPABLE_STREAM_EVENT_TYPES.has(eventType)) {
+    if (droppable) {
       const buffered =
         typeof ws.bufferedAmount === "number" && Number.isFinite(ws.bufferedAmount)
           ? ws.bufferedAmount

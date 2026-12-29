@@ -6,6 +6,7 @@ import {
   type GanttZoomLevel,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
+import { resolveWorkItemAssigneeDisplay } from "../../lib/work-item-assignee";
 import {
   GANTT_ZOOM_PX_PER_DAY,
   bucketTimelineRowsForAgenda,
@@ -192,7 +193,12 @@ export function ProjectBoardGanttView({
       const key =
         groupBy === "phase"
           ? row.phaseName?.trim() || "未分阶段"
-          : row.assignee?.displayName || row.owner?.displayName || "未指派";
+          : (() => {
+              const eff = resolveWorkItemAssigneeDisplay(row);
+              return eff.kind !== "unassigned"
+                ? eff.displayName
+                : row.owner?.displayName || "未指派";
+            })();
       const list = groups.get(key) ?? [];
       list.push(row);
       groups.set(key, list);

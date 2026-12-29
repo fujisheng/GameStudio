@@ -29,9 +29,13 @@ import {
   groupTasksForExpansion,
   hasSendableChatQuoteContent,
   inferBuiltinModelProfile,
+  deriveExecutionPhaseFromLegacy,
+  isActivelyExecutingPhase,
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
+  mapLegacyWorkspaceMode,
+  mapWorkspaceModeV2ToLegacy,
   modelTierToLegacyTier,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
@@ -42,8 +46,10 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
+  type FileAccessMode,
   type BlindReviewResult,
   type ChatInteractionMode,
   type ChatQuote,
@@ -196,6 +202,7 @@ import {
   INTEGRATOR_SANDBOX_POLICY,
   PEER_READONLY_SANDBOX_POLICY,
   STUDIO_GLOBAL_COORD_KEY,
+  WORKER_READONLY_SANDBOX_POLICY,
   WORKER_SANDBOX_POLICY,
   resolveMcpServerName,
   type AgentRuntimeDriver,
@@ -204,7 +211,13 @@ import {
   type DriverUpdateEvent,
   type PromptImageInput,
   type RuntimeStatus,
+  type WorkerRuntimeEnvSpec,
 } from "../runtime-driver.js";
+import { markProviderAuthDirty } from "../preflight-checker.js";
+import type {
+  WorkspaceLeaseRecord,
+  WorkspaceProgressEvent,
+} from "../workspace/index.js";
 import {
   ensureGlobalThreadRow,
   insertGlobalDispatchMessage,
@@ -559,33 +572,37 @@ export function getWorkerSessionSummaries(
   if (!ticket) return [];
   const assignments = host.engine.listAssignments(ticketId);
   const liveActivity = host.state.activityTracker.get(ticketId);
+  const telemetry = host.telemetryTracker.getTelemetry(ticketId) ?? ticket.telemetry ?? null;
+  const recovery = host.state.recoveryTracker.get(ticketId);
   const sendCap = host.getWorkerSendCapability(ticket);
   const latestAttemptNo = assignments.reduce((m, a) => Math.max(m, a.attemptNo), 0);
-  const isTicketActive =
-    ticket.archivedAt == null &&
-    ticket.endedAt == null &&
-    [
-      "queued",
-      "running",
-      "waiting_human",
-      "ready_to_merge",
-      "merging",
-      "merge_blocked",
-    ].includes(ticket.status);
+  const workspaceMode = mapLegacyWorkspaceMode(
+    ticket.requestedWorkspaceMode ?? ticket.workspaceMode,
+  );
 
   return assignments
     .map((asg): WorkerSessionSummary => {
+      const derivedPhase = deriveExecutionPhaseFromLegacy({
+        telemetry,
+        ticketStatus: ticket.status,
+        recoveryState: recovery?.state ?? null,
+        retainedReason: ticket.retainedReason,
+        lastError: asg.lastError,
+        liveActivity,
+        errorCategory: ticket.errorCategory ?? asg.errorCategory ?? null,
+      });
       const isCurrentActive =
-        isTicketActive &&
-        (ticket.activeAssignmentId === asg.id ||
-          asg.status === "running" ||
-          asg.status === "pending");
+        ticket.archivedAt == null &&
+        ticket.endedAt == null &&
+        isActivelyExecutingPhase(derivedPhase) &&
+        (ticket.activeAssignmentId === asg.id || asg.status === "running");
       const canSendForAssignment =
         sendCap.canSendMessage &&
         (isCurrentActive ||
           (sendCap.sendMode === "reopen_session" &&
             (ticket.activeAssignmentId === asg.id ||
               asg.attemptNo === latestAttemptNo)));
+      const safeLastError = asg.lastError ?? ticket.retainedReason ?? null;
       return {
         assignmentId: asg.id,
         ticketId: ticket.id,
@@ -607,8 +624,12 @@ export function getWorkerSessionSummaries(
         worktreeMode: ticket.worktreePath
           ? `path:${ticket.worktreePath}`
           : ticket.workspaceMode,
+        workspaceMode,
         branchName: ticket.branchName,
-        lastError: asg.lastError ?? ticket.retainedReason ?? null,
+        lastError: safeLastError ? redactSensitiveText(safeLastError).slice(0, 500) : null,
+        errorCategory: asg.errorCategory ?? ticket.errorCategory ?? null,
+        errorSummary: safeLastError ? redactSensitiveText(safeLastError).slice(0, 500) : null,
+        telemetry: ticket.activeAssignmentId === asg.id ? telemetry : null,
         startedAt: asg.startedAt,
         endedAt: asg.endedAt,
         createdAt: asg.createdAt,
@@ -880,6 +901,21 @@ export async function handleLaunchAssignmentEffect(
     return;
   }
 
+  // 1. Emit checking_environment immediately (before any worktree or snapshot!)
+  host.telemetryTracker.transitionPhase(ticket.id, "checking_environment", {
+    projectId: ticket.projectId,
+    assignmentId: assignment.id,
+    workItemId: ticket.itemId ?? null,
+    missionId: ticket.missionId ?? null,
+    executorId: ticket.providerId,
+    modelId: ticket.modelId,
+    modelEffort: ticket.modelEffort ?? null,
+    attemptNo: assignment.attemptNo,
+    workspaceMode: mapLegacyWorkspaceMode(
+      ticket.requestedWorkspaceMode ?? ticket.workspaceMode,
+    ),
+  });
+
   // Proactive quota & capability avoidance: skip cooled/below-buffer/incapable pools before spawning a doomed CLI process
   const preLaunchSettings = host.readSettingsSnapshot();
   const prePendingInputs = host.engine.listPendingInputs(ticket.id);
@@ -997,16 +1033,25 @@ export async function handleLaunchAssignmentEffect(
     if (fo.dispatchDecision) {
       host.engine.updateTicketDispatchDecision(ticket.id, fo.dispatchDecision);
     }
+    const safeUserMsg = redactSensitiveText(fo.userMessage);
     const terminalTicket = host.engine.workerReport(ticket.id, {
       state: "failed",
-      summary: fo.userMessage,
+      summary: safeUserMsg,
+    });
+    host.telemetryTracker.transitionPhase(ticket.id, "failed", {
+      projectId: ticket.projectId,
+      assignmentId: assignment.id,
+      workItemId: ticket.itemId ?? null,
+      missionId: ticket.missionId ?? null,
+      errorCategory: proactiveCooldown ? "quota_exhausted" : "model_capability_mismatch",
+      errorSummary: safeUserMsg,
     });
     host.recordTerminalFailureArtifacts(
       ticket.projectId,
       ticket.id,
       terminalTicket,
       "failed",
-      fo.userMessage,
+      safeUserMsg,
       proactiveCooldown ? "quota_exhausted" : "terminal_failure",
     );
     host.projectTicketState(ticket.id);
@@ -1015,18 +1060,142 @@ export async function handleLaunchAssignmentEffect(
 
   const project = host.deps.projectService.requireProjectById(ticket.projectId);
   const projectRoot = host.resolveProjectRoot(ticket.projectId);
+  const augmentedPreLaunchProviders = host.augmentProvidersWithCapabilities(
+    rawPreLaunchProviders,
+  );
+
+  // 2. Cached 0-LLM-token Pre-Flight check BEFORE planWorkspaceMode, WorkerSlots, createWorktree, or dirty snapshots!
+  host.telemetryTracker.transitionPhase(ticket.id, "verifying_auth", {
+    projectId: ticket.projectId,
+    assignmentId: assignment.id,
+    workItemId: ticket.itemId ?? null,
+    missionId: ticket.missionId ?? null,
+    executorId: ticket.providerId,
+    modelId: effectiveTicketModel ?? ticket.modelId,
+  });
+  const preflight = await host.preflightChecker.run({
+    ticket,
+    projectRoot,
+    dataDir: host.deps.config.dataDir,
+    settings: preLaunchSettings,
+    providers: augmentedPreLaunchProviders,
+    cooldowns: host.quotaCooldowns,
+    hasImages: hasPreLaunchImages,
+    effectiveModelId: effectiveTicketModel,
+  });
+  if (!preflight.ok) {
+    if (
+      preflight.category === "auth_failed" ||
+      preflight.category === "credential_expired"
+    ) {
+      const updated = host.engine.markTicketWaitingAuthRecovery(ticket.id, {
+        category: preflight.category,
+        summary: preflight.summary,
+        recoveryHint: preflight.recoveryHint,
+        detail: {
+          failedStep: preflight.failedStep,
+          providerId: ticket.providerId,
+          modelId: effectiveTicketModel ?? ticket.modelId,
+        },
+      });
+      host.telemetryTracker.transitionPhase(ticket.id, "waiting_auth_recovery", {
+        projectId: ticket.projectId,
+        assignmentId: assignment.id,
+        workItemId: ticket.itemId ?? null,
+        missionId: ticket.missionId ?? null,
+        executorId: ticket.providerId,
+        modelId: effectiveTicketModel ?? ticket.modelId,
+        errorCategory: preflight.category,
+        errorSummary: preflight.summary,
+        waitingReason: preflight.recoveryHint,
+        workspaceMode: preflight.estimatedWorkspaceMode ?? null,
+      });
+      host.recordTerminalFailureArtifacts(
+        ticket.projectId,
+        ticket.id,
+        updated,
+        "blocked",
+        preflight.summary,
+        preflight.category,
+      );
+      host.projectTicketState(ticket.id);
+      return;
+    }
+    const updated = host.engine.markTicketFastFailed(ticket.id, {
+      category: preflight.category,
+      summary: preflight.summary,
+      recoveryHint: preflight.recoveryHint,
+      detail: {
+        failedStep: preflight.failedStep,
+        providerId: ticket.providerId,
+        modelId: effectiveTicketModel ?? ticket.modelId,
+      },
+      requiresUserAction: true,
+    });
+    host.telemetryTracker.transitionPhase(ticket.id, "failed", {
+      projectId: ticket.projectId,
+      assignmentId: assignment.id,
+      workItemId: ticket.itemId ?? null,
+      missionId: ticket.missionId ?? null,
+      executorId: ticket.providerId,
+      modelId: effectiveTicketModel ?? ticket.modelId,
+      errorCategory: preflight.category,
+      errorSummary: preflight.summary,
+      waitingReason: preflight.recoveryHint,
+      workspaceMode: preflight.estimatedWorkspaceMode ?? null,
+    });
+    host.recordTerminalFailureArtifacts(
+      ticket.projectId,
+      ticket.id,
+      updated,
+      "failed",
+      preflight.summary,
+      preflight.category,
+    );
+    cleanupTicketRuntimeState(host, ticket.id, {
+      reason: "fail",
+      projectId: ticket.projectId,
+    });
+    host.projectTicketState(ticket.id);
+    return;
+  }
+
+  // 3. Emit analyzing_scope with estimated workspace mode & optional degradedFrom notice
+  host.telemetryTracker.transitionPhase(ticket.id, "analyzing_scope", {
+    projectId: ticket.projectId,
+    assignmentId: assignment.id,
+    workItemId: ticket.itemId ?? null,
+    missionId: ticket.missionId ?? null,
+    executorId: preflight.providerId,
+    modelId: preflight.modelId,
+    modelEffort: preflight.modelEffort,
+    workspaceMode: preflight.estimatedWorkspaceMode,
+    degradedFrom: preflight.degradedFrom,
+  });
+
   const unityExclusiveSerial =
     project.engineType === "unity" && requiresUnityEditorExclusiveSerial(ticket);
-  const explicitSerial = ticket.workspaceMode === "serial_shared" || unityExclusiveSerial;
+  const explicitSerial =
+    (ticket.workspaceMode === "serial_shared" && !preflight.isReadOnlyIntent) ||
+    unityExclusiveSerial;
+  const wantSharedReadOnly =
+    preflight.estimatedWorkspaceMode === "shared_readonly" &&
+    preflight.estimatedAccessMode === "readonly" &&
+    !unityExclusiveSerial;
   const unitySafeParallel =
     project.engineType === "unity" ? isUnitySafeParallelTicket(ticket) : true;
   const allowConcurrentReadOnly =
-    !explicitSerial && isParallelResearchTicket(ticket);
+    !explicitSerial && (wantSharedReadOnly || isParallelResearchTicket(ticket));
   let acquiredSerialLease = false;
   let enteredConcurrentReadOnly = false;
+  let activeLease: WorkspaceLeaseRecord | null = null;
   if (explicitSerial) {
     const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
     if (leaseHolder && leaseHolder !== ticket.id) {
+      host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
+        projectId: ticket.projectId,
+        waitingReason: `serial_shared lease held by ${leaseHolder}`,
+      });
       throw new EffectLaterError(300, `serial_shared lease held by ${leaseHolder}`);
     }
     host.state.serialSharedLeases.set(ticket.projectId, ticket.id);
@@ -1034,21 +1203,32 @@ export async function handleLaunchAssignmentEffect(
   }
 
   try {
-    const plan = await host.worktrees.planWorkspaceMode(projectRoot, {
-      engineType: project.engineType,
-      forceSerial: explicitSerial,
-      hasExclusiveLock: unityExclusiveSerial && !unitySafeParallel,
-      allowDirtySnapshot: !explicitSerial,
-    });
-
-    const effectiveMode: WorkspaceMode =
-      plan.mode === "serial_shared" ? "serial_shared" : ticket.workspaceMode;
+    let effectiveMode: WorkspaceMode = explicitSerial
+      ? "serial_shared"
+      : wantSharedReadOnly
+        ? "serial_shared"
+        : ticket.workspaceMode;
+    let plan: Awaited<ReturnType<typeof host.worktrees.planWorkspaceMode>> | null = null;
+    if (!wantSharedReadOnly) {
+      plan = await host.worktrees.planWorkspaceMode(projectRoot, {
+        engineType: project.engineType,
+        forceSerial: explicitSerial,
+        hasExclusiveLock: unityExclusiveSerial && !unitySafeParallel,
+        allowDirtySnapshot: !explicitSerial,
+      });
+      effectiveMode =
+        plan.mode === "serial_shared" ? "serial_shared" : ticket.workspaceMode;
+    }
     const runAsConcurrentReadOnly =
       effectiveMode === "serial_shared" && allowConcurrentReadOnly;
 
     if (effectiveMode === "serial_shared" && !runAsConcurrentReadOnly) {
       const leaseHolder = host.state.serialSharedLeases.get(ticket.projectId);
       if (leaseHolder && leaseHolder !== ticket.id) {
+        host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
+          projectId: ticket.projectId,
+          waitingReason: `serial_shared lease held by ${leaseHolder}`,
+        });
         throw new EffectLaterError(
           300,
           `serial_shared lease held by ${leaseHolder}`,
@@ -1064,6 +1244,10 @@ export async function handleLaunchAssignmentEffect(
             !host.state.concurrentReadOnlyTickets.has(other.id),
         );
       if (otherRunning) {
+        host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
+          projectId: ticket.projectId,
+          waitingReason: `serial_shared busy (${otherRunning.id})`,
+        });
         throw new EffectLaterError(
           300,
           `serial_shared busy (${otherRunning.id})`,
@@ -1081,6 +1265,10 @@ export async function handleLaunchAssignmentEffect(
         priorityHuman: payload.priorityHuman === true,
       })
     ) {
+      host.telemetryTracker.transitionPhase(ticket.id, "waiting_executor", {
+        projectId: ticket.projectId,
+        waitingReason: "WorkerSlots capacity reached",
+      });
       throw new EffectLaterError(400, "WorkerSlots capacity reached");
     }
 
@@ -1092,32 +1280,136 @@ export async function handleLaunchAssignmentEffect(
     let workerCwd =
       projectRoot ??
       resolveUnboundProjectScratchDir(host.deps.config.dataDir, ticket.projectId);
+    let runtimeEnv: WorkerRuntimeEnvSpec = host.workspaceManager.resolveWorkerRuntimeEnv(
+      ticket.projectId,
+      ticket.id,
+      assignment.attemptNo,
+    );
+    let effectiveAccessMode: FileAccessMode = preflight.estimatedAccessMode;
     let workerToken = "";
     let sessionId: string | null = null;
     let staleLaunchAborted = false;
     let createdFreshWorktree = false;
+    let lastReportedProgressPhase: string | null = null;
+    const onWorkspaceProgress = (ev: WorkspaceProgressEvent) => {
+      if (ev.phase !== lastReportedProgressPhase) {
+        lastReportedProgressPhase = ev.phase;
+        host.telemetryTracker.transitionPhase(ticket.id, ev.phase, {
+          projectId: ticket.projectId,
+          assignmentId: assignment.id,
+          workItemId: ticket.itemId ?? null,
+          missionId: ticket.missionId ?? null,
+          workspaceMode: ev.mode,
+          checkoutProgress: ev.progress ?? null,
+          lastActivitySummary: ev.detail ?? undefined,
+        });
+      } else if (ev.progress || ev.detail) {
+        host.telemetryTracker.updateProgress(ticket.id, {
+          projectId: ticket.projectId,
+          assignmentId: assignment.id,
+          workItemId: ticket.itemId ?? null,
+          missionId: ticket.missionId ?? null,
+          checkoutProgress: ev.progress,
+          lastActivitySummary: ev.detail ?? undefined,
+        });
+      }
+    };
 
     try {
-      if (effectiveMode === "isolated_worktree" && projectRoot) {
+      if (wantSharedReadOnly && projectRoot && fs.existsSync(projectRoot)) {
+        const lease = await host.workspaceManager.prepareWorkspace({
+          projectId: ticket.projectId,
+          projectRoot,
+          ticketId: ticket.id,
+          attemptNo: assignment.attemptNo,
+          requestedMode: "shared_readonly",
+          accessMode: "readonly",
+          slug: ticket.title,
+          readOnlySandboxLevel: preflight.readOnlySandboxLevel,
+          onProgress: onWorkspaceProgress,
+        });
+        activeLease = lease;
+        runtimeEnv = lease.runtimeEnv;
+        workerCwd = lease.rootPath;
+        effectiveAccessMode = lease.accessMode;
+        if (lease.mode === "shared_readonly") {
+          enteredConcurrentReadOnly = true;
+          host.state.concurrentReadOnlyTickets.add(ticket.id);
+        }
+        host.engine.assignWorkspace(ticket.id, {
+          workspaceMode: mapWorkspaceModeV2ToLegacy(lease.mode),
+          worktreePath: lease.mode === "shared_readonly" ? null : lease.rootPath,
+          branchName: lease.branchName,
+          baseGitRef: lease.baseCommitSha,
+          targetBranch: lease.targetBranch,
+          workspaceId: lease.workspaceId,
+          accessMode: lease.accessMode,
+          requestedWorkspaceMode: lease.mode,
+          fullCheckoutReason: lease.fullCheckoutReason,
+        });
+      } else if (effectiveMode === "isolated_worktree" && projectRoot && plan) {
         if (ticket.worktreePath && fs.existsSync(ticket.worktreePath)) {
           workerCwd = ticket.worktreePath;
+          const existingLease = ticket.workspaceId
+            ? host.workspaceManager.getLease(ticket.workspaceId)
+            : host.workspaceManager.getActiveLeaseForTicket(ticket.id);
+          if (existingLease) {
+            activeLease = existingLease;
+            runtimeEnv = existingLease.runtimeEnv;
+            effectiveAccessMode = existingLease.accessMode;
+          }
         } else {
-          const wt = await host.worktrees.createWorktree({
+          const requestedWsMode =
+            preflight.estimatedWorkspaceMode === "shared_readonly"
+              ? "sparse_worktree"
+              : preflight.estimatedWorkspaceMode;
+          host.telemetryTracker.transitionPhase(ticket.id, "preparing_workspace", {
+            projectId: ticket.projectId,
+            assignmentId: assignment.id,
+            workspaceMode: requestedWsMode,
+          });
+          const candidateTargetPaths = extractCandidateTargetPathsFromTicket(ticket);
+          const lease = await host.workspaceManager.prepareWorkspace({
+            projectId: ticket.projectId,
             projectRoot,
             ticketId: ticket.id,
-            slug: ticket.title,
+            attemptNo: assignment.attemptNo,
+            requestedMode: requestedWsMode,
+            accessMode:
+              requestedWsMode === "full_worktree"
+                ? "full_write"
+                : preflight.estimatedAccessMode === "readonly"
+                  ? "readonly"
+                  : "scoped_write",
+            ...(candidateTargetPaths.length > 0
+              ? { targetPaths: candidateTargetPaths }
+              : {}),
             targetBranch: plan.targetBranch,
             baseCommitSha: plan.baseCommitSha,
-            snapshotUsed: plan.snapshotUsed,
+            slug: ticket.title,
+            fullCheckoutReason:
+              requestedWsMode === "full_worktree"
+                ? ticket.fullCheckoutReason || "user_explicit"
+                : null,
+            userAuthorizedWrite: preflight.estimatedAccessMode !== "readonly",
+            readOnlySandboxLevel: preflight.readOnlySandboxLevel,
+            onProgress: onWorkspaceProgress,
           });
+          activeLease = lease;
+          runtimeEnv = lease.runtimeEnv;
+          effectiveAccessMode = lease.accessMode;
           createdFreshWorktree = true;
-          workerCwd = wt.worktreePath;
+          workerCwd = lease.rootPath;
           host.engine.assignWorkspace(ticket.id, {
             workspaceMode: "isolated_worktree",
-            worktreePath: wt.worktreePath,
-            branchName: wt.branchName,
-            baseGitRef: wt.baseCommitSha,
-            targetBranch: wt.targetBranch,
+            worktreePath: lease.rootPath,
+            branchName: lease.branchName,
+            baseGitRef: lease.baseCommitSha,
+            targetBranch: lease.targetBranch,
+            workspaceId: lease.workspaceId,
+            accessMode: lease.accessMode,
+            requestedWorkspaceMode: lease.mode,
+            fullCheckoutReason: lease.fullCheckoutReason,
           });
         }
       } else {
@@ -1125,8 +1417,10 @@ export async function handleLaunchAssignmentEffect(
           workspaceMode: "serial_shared",
           worktreePath: null,
           branchName: null,
-          baseGitRef: plan.baseCommitSha,
-          targetBranch: plan.targetBranch,
+          baseGitRef: plan?.baseCommitSha ?? null,
+          targetBranch: plan?.targetBranch ?? null,
+          accessMode: effectiveAccessMode,
+          requestedWorkspaceMode: preflight.estimatedWorkspaceMode,
         });
       }
 
@@ -1215,6 +1509,10 @@ export async function handleLaunchAssignmentEffect(
             progressiveSkillsSection = materializeAndCompileProgressiveSkills(
               skillPick.selected,
               workerCwd,
+              {
+                skillsDirOverride:
+                  effectiveAccessMode === "readonly" ? runtimeEnv.skillsDir : null,
+              },
             );
           }
         } catch {
@@ -1652,6 +1950,26 @@ export async function handleLaunchAssignmentEffect(
 
     if (!handle) {
       const freshMcpHttpUrl = host.mcpGateway.getHttpMcpUrl(workerToken);
+      const isReadOnlySandbox = effectiveAccessMode === "readonly";
+      const readOnlyPaths = [
+        ...workerImages.map((img) => img.absPath),
+        ...(isReadOnlySandbox ? [runtimeEnv.skillsDir] : []),
+      ];
+      host.telemetryTracker.transitionPhase(ticket.id, "starting_cli", {
+        projectId: refreshedTicket.projectId,
+        assignmentId: assignment.id,
+        workItemId: refreshedTicket.itemId ?? null,
+        missionId: refreshedTicket.missionId ?? null,
+        executorId: refreshedTicket.providerId,
+        modelId: refreshedTicket.modelId,
+        workspaceMode: activeLease?.mode ?? preflight.estimatedWorkspaceMode,
+        workspacePath: workerCwd,
+        branchName: refreshedTicket.branchName,
+      });
+      host.telemetryTracker.transitionPhase(ticket.id, "creating_session", {
+        projectId: refreshedTicket.projectId,
+        assignmentId: assignment.id,
+      });
       handle = await host.driver.startSession({
         projectId: refreshedTicket.projectId,
         role: "worker",
@@ -1665,15 +1983,25 @@ export async function handleLaunchAssignmentEffect(
         ...(workerImages.length > 0 ? { images: workerImages } : {}),
         resumeSessionId: priorSessionId,
         resumePrompt: finalResumePrompt,
+        accessMode: effectiveAccessMode,
+        runtimeEnv,
         mcpToken: workerToken,
         mcpHttpUrl: freshMcpHttpUrl,
-      sandboxPolicy: {
-        ...WORKER_SANDBOX_POLICY,
-        allowedWorkspaceRoot: workerCwd,
-        ...(workerImages.length > 0
-          ? { allowedReadOnlyPaths: workerImages.map((img) => img.absPath) }
-          : {}),
-      },
+        sandboxPolicy: isReadOnlySandbox
+          ? {
+              ...WORKER_READONLY_SANDBOX_POLICY,
+              allowedWorkspaceRoot: workerCwd,
+              ...(readOnlyPaths.length > 0
+                ? { allowedReadOnlyPaths: readOnlyPaths }
+                : {}),
+            }
+          : {
+              ...WORKER_SANDBOX_POLICY,
+              allowedWorkspaceRoot: workerCwd,
+              ...(readOnlyPaths.length > 0
+                ? { allowedReadOnlyPaths: readOnlyPaths }
+                : {}),
+            },
       onModelResolved: (resolvedModel) => {
         if (!refreshedTicket.modelId && resolvedModel) {
           host.engine.updateAssignmentModel(
@@ -1700,6 +2028,17 @@ export async function handleLaunchAssignmentEffect(
         host.state.activeSessionTokens.set(sid, workerToken);
         host.state.ticketActiveSessionId.set(ticket.id, sid);
         host.state.activityTracker.start(ticket.id);
+        host.telemetryTracker.transitionPhase(ticket.id, "executing", {
+          projectId: refreshedTicket.projectId,
+          assignmentId: assignment.id,
+          workItemId: refreshedTicket.itemId ?? null,
+          missionId: refreshedTicket.missionId ?? null,
+          executorId: refreshedTicket.providerId,
+          modelId: refreshedTicket.modelId,
+          workspaceMode: activeLease?.mode ?? preflight.estimatedWorkspaceMode,
+          workspacePath: workerCwd,
+          branchName: refreshedTicket.branchName,
+        });
         host.engine.markInputsDelivered(ticket.id, pendingIds);
         host.workerStreams.updateDeliveryStatusByTriggers(
           refreshedTicket.projectId,
@@ -1814,6 +2153,20 @@ export async function handleLaunchAssignmentEffect(
         }
 
         if (tracked.changed) {
+          const nextPhase =
+            tracked.activity.phase === "thinking" ||
+            tracked.activity.phase === "responding"
+              ? "waiting_model"
+              : tracked.activity.phase === "waiting_human"
+                ? "waiting_user_approval"
+                : "executing";
+          host.telemetryTracker.updateProgress(ticket.id, {
+            projectId: ticket.projectId,
+            assignmentId: assignment.id,
+            phase: nextPhase,
+            lastActivityAt: tracked.activity.lastEventAt,
+            lastActivitySummary: tracked.activity.currentToolTitle ?? undefined,
+          });
           notifyLiveLogUpdate();
         }
       },
@@ -2109,6 +2462,9 @@ export async function handleLaunchAssignmentEffect(
     );
     }
   } finally {
+    if (activeLease?.lockMode === "shared_read") {
+      host.workspaceManager.releaseLeaseLock(activeLease.workspaceId);
+    }
     if (enteredConcurrentReadOnly) {
       host.state.concurrentReadOnlyTickets.delete(ticket.id);
     }
@@ -2421,12 +2777,121 @@ export async function handleDeliverInputEffect(
             key: `deliver:${ticketId}`,
             rateLimitKey: host.quotaCooldowns.buildPoolKey(latest.providerId, deliverPoolId),
             errorMessage: errMsg,
+            rawError: err,
+            providerId: latest.providerId,
+            modelId: latest.modelId,
             tracker: host.state.recoveryTracker,
             connectivityProbe: host.connectivityProbe,
             maxAutoHealRounds: 0,
             treatRepeatedRateLimitAsCooldown:
               deliverSettings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
           });
+    if (deliverRecovery.action === "waiting_auth_recovery") {
+      if (dispatched) {
+        host.engine.markInputsUndelivered(ticketId, inputIds);
+      }
+      host.clearWaitingHumanTimer(ticketId);
+      host.state.activityTracker.clear(ticketId);
+      markProviderAuthDirty(
+        latest.providerId,
+        deliverRecovery.summary,
+        deliverRecovery.category,
+      );
+      const updated = host.engine.markTicketWaitingAuthRecovery(ticketId, {
+        category: deliverRecovery.category,
+        summary: deliverRecovery.summary,
+        recoveryHint: deliverRecovery.recoveryHint,
+        detail: {
+          providerId: latest.providerId,
+          modelId: latest.modelId,
+          ...(deliverRecovery.rpcCode !== undefined
+            ? { rpcCode: deliverRecovery.rpcCode }
+            : {}),
+        },
+      });
+      host.telemetryTracker.transitionPhase(ticketId, "waiting_auth_recovery", {
+        projectId: latest.projectId,
+        assignmentId: asg.id,
+        workItemId: latest.itemId ?? null,
+        missionId: latest.missionId ?? null,
+        executorId: latest.providerId,
+        modelId: latest.modelId,
+        errorCategory: deliverRecovery.category,
+        errorSummary: deliverRecovery.summary,
+        waitingReason: deliverRecovery.recoveryHint,
+        workspaceMode: mapLegacyWorkspaceMode(
+          latest.requestedWorkspaceMode ?? latest.workspaceMode,
+        ),
+        workspacePath: latest.worktreePath,
+        branchName: latest.branchName,
+      });
+      host.recordTerminalFailureArtifacts(
+        latest.projectId,
+        ticketId,
+        updated,
+        "blocked",
+        deliverRecovery.userMessage || deliverRecovery.summary,
+        deliverRecovery.category,
+      );
+      host.projectTicketState(ticketId);
+      return;
+    }
+    if (deliverRecovery.action === "fail_fast") {
+      if (dispatched) {
+        host.engine.markInputsUndelivered(ticketId, inputIds);
+      }
+      host.clearWaitingHumanTimer(ticketId);
+      host.state.activityTracker.clear(ticketId);
+      if (asg.driverSessionId) {
+        host.state.activeSessionTokens.delete(asg.driverSessionId);
+        await host.driver.stopSession(asg.driverSessionId).catch(() => undefined);
+      }
+      host.slots.release(ticketId);
+      const updated = host.engine.markTicketFastFailed(ticketId, {
+        category: deliverRecovery.category,
+        summary: deliverRecovery.summary,
+        recoveryHint: deliverRecovery.recoveryHint,
+        detail: {
+          providerId: latest.providerId,
+          modelId: latest.modelId,
+          ...(deliverRecovery.rpcCode !== undefined
+            ? { rpcCode: deliverRecovery.rpcCode }
+            : {}),
+        },
+        requiresUserAction: true,
+      });
+      host.telemetryTracker.transitionPhase(ticketId, "failed", {
+        projectId: latest.projectId,
+        assignmentId: asg.id,
+        workItemId: latest.itemId ?? null,
+        missionId: latest.missionId ?? null,
+        executorId: latest.providerId,
+        modelId: latest.modelId,
+        errorCategory: deliverRecovery.category,
+        errorSummary: deliverRecovery.summary,
+        waitingReason: deliverRecovery.recoveryHint,
+        workspaceMode: mapLegacyWorkspaceMode(
+          latest.requestedWorkspaceMode ?? latest.workspaceMode,
+        ),
+        workspacePath: latest.worktreePath,
+        branchName: latest.branchName,
+      });
+      host.recordTerminalFailureArtifacts(
+        latest.projectId,
+        ticketId,
+        updated,
+        "failed",
+        deliverRecovery.userMessage || deliverRecovery.summary,
+        deliverRecovery.category,
+      );
+      cleanupTicketRuntimeState(host, ticketId, {
+        reason: "fail",
+        projectId: latest.projectId,
+        sessionId: asg.driverSessionId,
+      });
+      host.projectTicketState(ticketId);
+      return;
+    }
     if (deliverRecovery.action === "failover_quota") {
       const effectiveWorkerModel = effectiveWorkerModelForCheck;
       const poolId = deliverPoolId;
@@ -2595,6 +3060,7 @@ export function recordTerminalFailureArtifacts(
   summary: string,
   category?: string,
 ): void {
+  const safeSummary = redactSensitiveText(summary);
   recordExecutionEvent(host.deps.db, {
     projectId,
     capsuleMessageId: host.getTicketCapsuleId(ticketId),
@@ -2607,16 +3073,72 @@ export function recordTerminalFailureArtifacts(
     modelId: ticket?.modelId ?? null,
     effectiveModelLabel: ticket?.modelId || "默认模型",
     title: `工单受阻：${ticket?.title ?? ticketId}`,
-    detailMd: summary.slice(0, 320),
+    detailMd: safeSummary.slice(0, 320),
     status: statusLabel,
   });
   host.insertDispatchMessage(projectId, {
     role: "system",
     kind: "error",
-    contentMd: `工单 ${ticketId}（${ticket?.title ?? ticketId}）失败：${summary}`,
+    contentMd: `工单 ${ticketId}（${ticket?.title ?? ticketId}）失败：${safeSummary}`,
     status: "sent",
     payload: { ticketId, ...(category ? { category } : {}) },
   });
+}
+
+const CANDIDATE_PATH_ROOT_PREFIXES = new Set([
+  "src",
+  "apps",
+  "packages",
+  "docs",
+  "scripts",
+  "assets",
+  "Assets",
+  "Packages",
+  "ProjectSettings",
+  "tests",
+  "plugins",
+  "config",
+]);
+
+function extractCandidateTargetPathsFromTicket(
+  ticket: Pick<SchedulingTicket, "title" | "mandate" | "sprintContract">,
+): string[] {
+  const seen = new Set<string>();
+  const addNormalized = (raw: string) => {
+    const trimmed = raw
+      .trim()
+      .replace(/\\/g, "/")
+      .replace(/^\.\//, "")
+      .replace(/[.,;:!?)'"`]+$/, "")
+      .replace(/\/+$/, "");
+    if (
+      !trimmed ||
+      trimmed.startsWith("/") ||
+      trimmed.includes("://") ||
+      trimmed.split("/").some((seg) => !seg || seg === ".." || seg === ".") ||
+      trimmed.startsWith("gs/ticket/")
+    ) {
+      return;
+    }
+    const base = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+    const root = trimmed.split("/")[0] ?? "";
+    const hasExt = /\.[A-Za-z0-9]{1,8}$/.test(base);
+    if (!hasExt && !CANDIDATE_PATH_ROOT_PREFIXES.has(root)) {
+      return;
+    }
+    seen.add(trimmed);
+  };
+
+  for (const tf of ticket.sprintContract?.targetFiles ?? []) {
+    if (typeof tf === "string") addNormalized(tf);
+  }
+  const combined = `${ticket.title ?? ""}\n${ticket.mandate ?? ""}`;
+  const pathRe = /(?<![:/\w.-])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)/g;
+  for (const match of combined.matchAll(pathRe)) {
+    if (seen.size >= 16) break;
+    if (match[1]) addNormalized(match[1]);
+  }
+  return Array.from(seen).slice(0, 16);
 }
 
 export function isTicketImmuneToFailure(
@@ -2631,6 +3153,7 @@ export function isTicketImmuneToFailure(
   if (
     ticket.status === "stopped" ||
     ticket.status === "failed" ||
+    ticket.status === "blocked" ||
     ticket.status === "merged" ||
     ticket.status === "ready_to_merge" ||
     ticket.status === "merging" ||
@@ -2650,9 +3173,17 @@ export function isTicketImmuneToFailure(
     if (
       asg &&
       (asg.status === "completed" ||
-        asg.status === "interrupted" ||
         asg.status === "failed" ||
         asg.status === "stopped")
+    ) {
+      return true;
+    }
+    // Fix 5-step retry deadlock: an 'interrupted' assignment is ONLY immune when the ticket
+    // is no longer queued on that active assignment (e.g. watchdog-aborted or superseded).
+    if (
+      asg &&
+      asg.status === "interrupted" &&
+      (ticket.status !== "queued" || ticket.activeAssignmentId !== assignmentId)
     ) {
       return true;
     }
@@ -2723,6 +3254,9 @@ export async function handleWorkerFailure(
     key: ticketId,
     rateLimitKey: host.quotaCooldowns.buildPoolKey(ticket.providerId, workerPoolId),
     errorMessage,
+    rawError: rawErr,
+    providerId: ticket.providerId,
+    modelId: ticket.modelId,
     tracker: host.state.recoveryTracker,
     connectivityProbe: host.connectivityProbe,
     maxAutoHealRounds: settings.maxAutoHealRounds,
@@ -2734,6 +3268,91 @@ export async function handleWorkerFailure(
     authReprobeDelaysMs: host.deps.authReprobeDelaysMs,
     autoHealBackoffBaseMs: host.deps.autoHealBackoffBaseMs,
   });
+
+  if (decision.action === "waiting_auth_recovery") {
+    markProviderAuthDirty(ticket.providerId, decision.summary, decision.category);
+    const updated = host.engine.markTicketWaitingAuthRecovery(ticketId, {
+      category: decision.category,
+      summary: decision.summary,
+      recoveryHint: decision.recoveryHint,
+      detail: {
+        providerId: ticket.providerId,
+        modelId: ticket.modelId,
+        ...(decision.rpcCode !== undefined ? { rpcCode: decision.rpcCode } : {}),
+      },
+    });
+    host.telemetryTracker.transitionPhase(ticketId, "waiting_auth_recovery", {
+      projectId: ticket.projectId,
+      assignmentId: assignmentId ?? ticket.activeAssignmentId ?? null,
+      workItemId: ticket.itemId ?? null,
+      missionId: ticket.missionId ?? null,
+      executorId: ticket.providerId,
+      modelId: ticket.modelId,
+      errorCategory: decision.category,
+      errorSummary: decision.summary,
+      waitingReason: decision.recoveryHint,
+      workspaceMode: mapLegacyWorkspaceMode(
+        ticket.requestedWorkspaceMode ?? ticket.workspaceMode,
+      ),
+      workspacePath: ticket.worktreePath,
+      branchName: ticket.branchName,
+    });
+    host.recordTerminalFailureArtifacts(
+      ticket.projectId,
+      ticketId,
+      updated,
+      "blocked",
+      decision.userMessage || decision.summary,
+      decision.category,
+    );
+    host.projectTicketState(ticketId);
+    return;
+  }
+
+  if (decision.action === "fail_fast") {
+    const updated = host.engine.markTicketFastFailed(ticketId, {
+      category: decision.category,
+      summary: decision.summary,
+      recoveryHint: decision.recoveryHint,
+      detail: {
+        providerId: ticket.providerId,
+        modelId: ticket.modelId,
+        ...(decision.rpcCode !== undefined ? { rpcCode: decision.rpcCode } : {}),
+      },
+      requiresUserAction: true,
+    });
+    host.telemetryTracker.transitionPhase(ticketId, "failed", {
+      projectId: ticket.projectId,
+      assignmentId: assignmentId ?? ticket.activeAssignmentId ?? null,
+      workItemId: ticket.itemId ?? null,
+      missionId: ticket.missionId ?? null,
+      executorId: ticket.providerId,
+      modelId: ticket.modelId,
+      errorCategory: decision.category,
+      errorSummary: decision.summary,
+      waitingReason: decision.recoveryHint,
+      workspaceMode: mapLegacyWorkspaceMode(
+        ticket.requestedWorkspaceMode ?? ticket.workspaceMode,
+      ),
+      workspacePath: ticket.worktreePath,
+      branchName: ticket.branchName,
+    });
+    host.recordTerminalFailureArtifacts(
+      ticket.projectId,
+      ticketId,
+      updated,
+      "failed",
+      decision.userMessage || decision.summary,
+      decision.category,
+    );
+    cleanupTicketRuntimeState(host, ticketId, {
+      reason: "fail",
+      projectId: ticket.projectId,
+      sessionId,
+    });
+    host.projectTicketState(ticketId);
+    return;
+  }
 
   if (decision.action === "failover_quota") {
     host.state.recoveryTracker.clear(ticketId);
@@ -2831,17 +3450,41 @@ export async function handleWorkerFailure(
   }
 
   if (decision.action === "wait_network") {
+    const safeUserMsg = redactSensitiveText(decision.userMessage);
+    const safeReason = redactSensitiveText(decision.reason);
     host.engine.markTicketWaitingRecovery(
       ticketId,
-      `waiting_network:${decision.userMessage}`,
+      `waiting_network:${safeUserMsg}`,
+      { category: decision.category ?? "network_error", detail: { reason: safeReason } },
     );
+    host.telemetryTracker.transitionPhase(ticketId, "waiting_auto_retry", {
+      projectId: ticket.projectId,
+      assignmentId: assignmentId ?? ticket.activeAssignmentId ?? null,
+      workItemId: ticket.itemId ?? null,
+      missionId: ticket.missionId ?? null,
+      errorCategory: decision.category ?? "network_error",
+      errorSummary: safeUserMsg,
+      waitingReason: safeUserMsg,
+      nextRetryAt: Date.now() + decision.delayMs,
+    });
     host.projectTicketState(ticketId);
-    throw new EffectLaterError(decision.delayMs, decision.reason);
+    throw new EffectLaterError(decision.delayMs, safeReason);
   }
 
   if (decision.action === "retry_auto_heal") {
+    const safeUserMsg = redactSensitiveText(decision.userMessage);
     const updated = host.engine.retryTicket(ticketId, {
       delayMs: decision.delayMs,
+    });
+    host.telemetryTracker.transitionPhase(ticketId, "waiting_auto_retry", {
+      projectId: updated.projectId,
+      assignmentId: updated.activeAssignmentId,
+      workItemId: updated.itemId ?? null,
+      missionId: updated.missionId ?? null,
+      errorCategory: decision.category ?? null,
+      errorSummary: safeUserMsg,
+      waitingReason: safeUserMsg,
+      nextRetryAt: Date.now() + decision.delayMs,
     });
     recordExecutionEvent(host.deps.db, {
       projectId: updated.projectId,
@@ -2855,7 +3498,7 @@ export async function handleWorkerFailure(
       modelId: updated.modelId,
       effectiveModelLabel: updated.modelId || "默认模型",
       title: `自动自愈重排：${updated.title}`,
-      detailMd: decision.userMessage.slice(0, 320),
+      detailMd: safeUserMsg.slice(0, 320),
       status: "queued",
     });
     host.projectTicketState(ticketId);

@@ -79,6 +79,32 @@ const MEDIUM_FEATURE_OR_GUARD_RE =
 const CONTINUE_EXPLORE_HINT_RE =
   /继续探讨|按方案|第[0-9一二三]题|全按默认|拆成|任务清单|todo|调整方案|补充说明/i;
 
+const NEGATED_WRITE_CLAUSE_RE =
+  /(?:不要|严禁|禁止|别|无需|不需要|勿|切勿)\s*(?:修改|改动|更改|编辑|写|改写|重构|修复|开发|新增|删除|动)[^，,。.;；\n]{0,16}|只查不改|仅分析不改|仅调研|\b(?:do\s+not|don't|without|never)\s+(?:modify|edit|change|write|refactor|fix|touch|delete|create)\b[^.,;\n]{0,32}/gi;
+
+const EXPLICIT_WRITE_INTENT_RE =
+  /修改|改动|更改|编写|实现|重构|修复|开发|新增|添加|增加|删除|移除|重命名|移动|升级|安装|卸载|迁移|提交|合并|推送|发布|部署|打包|改造|重写|替换|调整代码|落盘|\b(?:fix|implement|refactor|edit|modify|write|create|add|remove|delete|rename|update|upgrade|install|migrate|commit|merge|push|deploy|build|patch|rewrite|change)\b/i;
+
+const READ_ONLY_ANALYSIS_INTENT_RE =
+  /总结|架构分析|梳理|解读|查看|分析|走读|调研|排查(?:[^，,。.;；\n]{0,16}原因|一下|问题|故障)|根因|定位问题|代码审查|审查|评审|设计方案|方案设计|项目结构|目录结构|问答|解释|说明|对比|盘点|阅读|检查|了解|介绍|是什么|怎么工作|如何运行|原理|现状|\b(?:summary|summarize|overview|architecture|explain|analyze|analyse|review|read[- ]?only|inspect|investigate|walkthrough|audit|describe|how\s+does|what\s+is|structure|research|compare)\b/i;
+
+/**
+ * Detects pure read-only analysis requests across CN/EN prompts while returning
+ * `false` whenever explicit write/modification intent is present.
+ */
+export function isReadOnlyAnalysisRequest(
+  text: string | null | undefined,
+): boolean {
+  if (typeof text !== "string") return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const withoutNegations = trimmed.replace(NEGATED_WRITE_CLAUSE_RE, " ");
+  if (EXPLICIT_WRITE_INTENT_RE.test(withoutNegations)) {
+    return false;
+  }
+  return READ_ONLY_ANALYSIS_INTENT_RE.test(withoutNegations);
+}
+
 function extractNonGoalHints(text: string): string[] {
   const hints: string[] = [];
   const clauses = text
@@ -336,6 +362,7 @@ export const ExplorePlanStatusSchema = z.enum([
   "saved",
   "expanded",
   "archived",
+  "failed",
 ]);
 export type ExplorePlanStatus = z.infer<typeof ExplorePlanStatusSchema>;
 
@@ -402,6 +429,8 @@ export const ExplorePlanSchema = z.object({
   tasks: z.array(ExploreTodoTaskSchema).max(30).default([]),
   writeScopeWarnings: z.array(z.string()).default([]),
   expandedTicketIds: z.array(z.string()).default([]),
+  failureReason: z.string().max(1000).nullable().optional(),
+  failedAt: z.number().int().nullable().optional(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });

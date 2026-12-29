@@ -148,6 +148,7 @@ import {
   parseQuotaResetHint,
   type ConnectivityProbe,
 } from "../failure-recovery.js";
+import { markProviderAuthDirty } from "../preflight-checker.js";
 import {
   COORDINATOR_INTERACTION_TICKET_ID,
   buildCoordinatorHandoffContext,
@@ -966,8 +967,19 @@ export async function finalizeMergeOutcome(
         tier: result.tier,
       },
     });
+    host.telemetryTracker.transitionPhase(ticketId, "completed", {
+      projectId,
+      workItemId: t.itemId,
+      missionId: t.missionId,
+    });
     await host.evaluateAndEnqueueMergedHooks(projectId, t, result.mergedCommitSha);
   } else if (result.status === "needs_human" && t) {
+    host.telemetryTracker.transitionPhase(ticketId, "waiting_user_approval", {
+      projectId,
+      workItemId: t.itemId,
+      missionId: t.missionId,
+      waitingReason: result.lastError ?? "合并审批或冲突裁决",
+    });
     const conflictBrief = buildMergeConflictBrief({
       db: host.deps.db,
       projectId,
@@ -1288,6 +1300,9 @@ export async function runIntegratorSession(
         integPoolId,
       ),
       errorMessage: msg,
+      rawError: err,
+      providerId: resolvedTarget.providerId,
+      modelId: resolvedTarget.modelId,
       tracker: host.state.recoveryTracker,
       connectivityProbe: host.connectivityProbe,
       maxAutoHealRounds: 0,
@@ -1298,6 +1313,17 @@ export async function runIntegratorSession(
       maxNetworkWaitMs: host.deps.maxNetworkWaitMs,
       authReprobeDelaysMs: host.deps.authReprobeDelaysMs,
     });
+    if (decision.action === "waiting_auth_recovery" || decision.action === "fail_fast") {
+      if (decision.action === "waiting_auth_recovery") {
+        markProviderAuthDirty(resolvedTarget.providerId, decision.summary, decision.category);
+      }
+      return {
+        resolved: false,
+        conflictType: "technical_unresolved",
+        summary: decision.userMessage,
+        modelInfo,
+      };
+    }
     if (decision.action === "wait_network") {
       throw new EffectLaterError(decision.delayMs, decision.reason);
     }
@@ -1513,6 +1539,11 @@ export async function finalizeSerialMergedTicket(
     detailMd: summary.slice(0, 320) || "已完成串行直出变更",
     outcomeCardMd: `串行工单「${ticket.title}」已执行完成：${summary.slice(0, 200)}`,
     payloadExtra: { workspaceMode: ticket.workspaceMode },
+  });
+  host.telemetryTracker.transitionPhase(ticket.id, "completed", {
+    projectId,
+    workItemId: ticket.itemId,
+    missionId: ticket.missionId,
   });
   await host.evaluateAndEnqueueMergedHooks(projectId, ticket, null);
 }

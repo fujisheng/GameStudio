@@ -386,8 +386,43 @@ import type {
   OnboardingStepStatus,
   OnboardingSummary,
   PatchOnboardingBody,
+  BotReplyPolicy,
+  BotTurnOutcome,
+  CheckoutProgress,
+  ExecutionAssigneeDisplay,
+  ExecutionBucketCounts,
+  ExecutionPhase,
+  ExecutionPhaseBucket,
+  ExecutionPhaseMeta,
+  ExecutionRecoveryAction,
+  ExecutionRecoveryActionKind,
+  ExecutionTelemetry,
+  ModelDegradationNotice,
+  SchedulingErrorCategory,
+  WorkspaceAlwaysIncludePreset,
+  WorkspaceLfsMode,
+  WorkspaceModeV2,
+  WorkspacePolicyConfig,
 } from "@gamestudio/protocol";
-import { UNITY_LIVE_WS_PATH } from "@gamestudio/protocol";
+import {
+  UNITY_LIVE_WS_PATH,
+  DEFAULT_WORKSPACE_POLICY_CONFIG,
+  EXECUTION_PHASE_META,
+  SCHEDULING_ERROR_META,
+  classifySchedulingError,
+  countExecutionBuckets,
+  deriveExecutionPhaseFromLegacy,
+  getAlwaysIncludePathsForPreset,
+  isActivelyExecutingPhase,
+  isAgentWorkingPhase,
+  isAttentionPhase,
+  isPreparingPhase,
+  isQueuedOrWaitingPhase,
+  isTerminalExecutionPhase,
+  mapLegacyWorkspaceMode,
+  normalizeWorkspacePolicyConfig,
+  redactSensitiveText,
+} from "@gamestudio/protocol";
 import {
   getAppSessionToken,
   getRelayAccessToken,
@@ -411,6 +446,42 @@ export {
   WINDOWS_DRIVES_VIRTUAL_ROOT,
   extractChatQuotesFromPayload,
   hasSendableChatQuoteContent,
+  DEFAULT_WORKSPACE_POLICY_CONFIG,
+  EXECUTION_PHASE_META,
+  SCHEDULING_ERROR_META,
+  classifySchedulingError,
+  countExecutionBuckets,
+  deriveExecutionPhaseFromLegacy,
+  getAlwaysIncludePathsForPreset,
+  isActivelyExecutingPhase,
+  isAgentWorkingPhase,
+  isAttentionPhase,
+  isPreparingPhase,
+  isQueuedOrWaitingPhase,
+  isTerminalExecutionPhase,
+  mapLegacyWorkspaceMode,
+  normalizeWorkspacePolicyConfig,
+  redactSensitiveText,
+};
+
+export type {
+  BotReplyPolicy,
+  BotTurnOutcome,
+  CheckoutProgress,
+  ExecutionAssigneeDisplay,
+  ExecutionBucketCounts,
+  ExecutionPhase,
+  ExecutionPhaseBucket,
+  ExecutionPhaseMeta,
+  ExecutionRecoveryAction,
+  ExecutionRecoveryActionKind,
+  ExecutionTelemetry,
+  ModelDegradationNotice,
+  SchedulingErrorCategory,
+  WorkspaceAlwaysIncludePreset,
+  WorkspaceLfsMode,
+  WorkspaceModeV2,
+  WorkspacePolicyConfig,
 };
 
 export type {
@@ -869,6 +940,10 @@ export interface SchedulingTicket {
   handedBackTriggers: string[];
   liveActivity?: WorkerLiveActivity | null;
   recovery?: TicketRecoveryInfo | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  requestedWorkspaceMode?: WorkspaceModeV2 | null;
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
@@ -1129,6 +1204,11 @@ export interface WorkerJob {
   deliverables?: KnowledgeItemRef[];
   referencedDocs?: KnowledgeItemRef[];
   liveActivity?: WorkerLiveActivity | null;
+  recovery?: TicketRecoveryInfo | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  workspaceMode?: WorkspaceModeV2 | null;
   activeWorkersCount?: number;
   workerSessions?: WorkerSessionSummary[];
 }
@@ -1610,6 +1690,7 @@ export interface WorkerLogsResponse {
   sendMode?: WorkerSendMode;
   cannotSendReason?: string | null;
   liveActivity?: WorkerLiveActivity | null;
+  telemetry?: ExecutionTelemetry | null;
   entries?: WorkerStreamEntry[];
   messages: WorkerLogEntry[];
 }
@@ -4301,6 +4382,20 @@ export const api = {
     );
   },
 
+  resumeTicketRecovery(
+    projectId: string,
+    ticketId: string,
+    payload: ResumeTicketRecoveryInput,
+  ) {
+    return requestJson<ResumeTicketRecoveryResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/resume-recovery`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
   archiveDispatchWorker(
     projectId: string,
     jobId: string,
@@ -6613,6 +6708,11 @@ export interface MemberAgentRecord {
   dependsOnTicketIds: string[];
   dependencyProgress: TicketDependencyProgress | null;
   liveActivity: Partial<WorkerLiveActivity> | null;
+  recovery?: TicketRecoveryInfo | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  workspaceMode?: WorkspaceModeV2 | null;
   reportSummary: {
     reportType: string | null;
     executiveSummary: string;
@@ -6722,12 +6822,26 @@ export interface ProjectMissionDetailResponse {
   }>;
 }
 
+export interface ResumeTicketRecoveryInput {
+  mode: "auth_recovered" | "retry_now" | "upgrade_workspace";
+  targetWorkspaceMode?: WorkspaceModeV2;
+}
+
+export interface ResumeTicketRecoveryResponse {
+  ok?: boolean;
+  ticketId?: string;
+  phase?: ExecutionPhase;
+  telemetry?: ExecutionTelemetry | null;
+  ticket?: SchedulingTicket | null;
+}
+
 export interface ResolvedProjectRuntimeConfig {
   projectId: string;
   tokenEconomyMode: TokenEconomyMode;
   delegationMode: DelegationPolicyMode;
   autoGroupMode: AutoGroupPolicyMode;
   summaryCadence: SummaryCadenceMode;
+  workspacePolicy?: WorkspacePolicyConfig | null;
   overrides: ProjectOrgRuntimeConfig;
   policy: MemberRuntimeTokenPolicy;
   updatedAt: number;
@@ -6738,4 +6852,5 @@ export interface UpdateProjectRuntimeConfigPatch {
   delegationMode?: DelegationPolicyMode | null;
   autoGroupMode?: AutoGroupPolicyMode | null;
   summaryCadence?: SummaryCadenceMode | null;
+  workspacePolicy?: WorkspacePolicyConfig | null;
 }

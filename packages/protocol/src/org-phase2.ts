@@ -80,6 +80,190 @@ export function isBotAckOnlyMessage(text: string): boolean {
   return parts.length > 0 && parts.every((p) => ACK_ONLY_PHRASES.has(p));
 }
 
+// ==================== 5-Scenario Reply Policy & Greeting Guard ====================
+
+export const BotReplyPolicySchema = z.enum([
+  "mandatory_reply",
+  "optional_no_reply",
+]);
+export type BotReplyPolicy = z.infer<typeof BotReplyPolicySchema>;
+
+export const BotReplyScenarioSchema = z.enum([
+  "human_direct_dm",
+  "human_group_mention",
+  "group_unmentioned",
+  "agent_internal",
+  "system_event",
+]);
+export type BotReplyScenario = z.infer<typeof BotReplyScenarioSchema>;
+
+export interface ResolveBotReplyPolicyInput {
+  authorKind?: "human" | "bot" | "agent" | "system" | string | null;
+  threadKind?: "dm" | "home" | "group" | "channel" | string | null;
+  msgType?: string | null;
+  mentionedMemberIds?: ReadonlyArray<string> | null;
+  targetMemberId?: string | null;
+  isExplicitlyMentioned?: boolean;
+}
+
+export interface ResolveBotReplyPolicyResult {
+  scenario: BotReplyScenario;
+  replyPolicy: BotReplyPolicy;
+  allowNoReply: boolean;
+  allowSuppressAck: boolean;
+}
+
+/**
+ * Resolves the canonical 5-scenario reply policy governing `NO_REPLY`
+ * allowance and `suppress_ack` exemption.
+ */
+export function resolveBotReplyPolicy(
+  input: ResolveBotReplyPolicyInput,
+): ResolveBotReplyPolicyResult {
+  const author = (input.authorKind ?? "").trim().toLowerCase();
+  const thread = (input.threadKind ?? "").trim().toLowerCase();
+  const msgType = (input.msgType ?? "").trim().toLowerCase();
+
+  if (author === "system" || msgType === "status") {
+    return {
+      scenario: "system_event",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    };
+  }
+  if (author === "bot" || author === "agent") {
+    return {
+      scenario: "agent_internal",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    };
+  }
+  if (author === "human") {
+    if (thread === "dm" || thread === "home") {
+      return {
+        scenario: "human_direct_dm",
+        replyPolicy: "mandatory_reply",
+        allowNoReply: false,
+        allowSuppressAck: false,
+      };
+    }
+    const mentioned =
+      input.isExplicitlyMentioned === true ||
+      Boolean(
+        input.targetMemberId &&
+          input.mentionedMemberIds?.includes(input.targetMemberId),
+      );
+    if (mentioned) {
+      return {
+        scenario: "human_group_mention",
+        replyPolicy: "mandatory_reply",
+        allowNoReply: false,
+        allowSuppressAck: false,
+      };
+    }
+    return {
+      scenario: "group_unmentioned",
+      replyPolicy: "optional_no_reply",
+      allowNoReply: true,
+      allowSuppressAck: true,
+    };
+  }
+  return {
+    scenario: "system_event",
+    replyPolicy: "optional_no_reply",
+    allowNoReply: true,
+    allowSuppressAck: true,
+  };
+}
+
+const GREETING_SMALLTALK_PHRASES = new Set([
+  "你好",
+  "你好呀",
+  "你好啊",
+  "您好",
+  "嗨",
+  "嗨呀",
+  "嘿",
+  "哈喽",
+  "在吗",
+  "在么",
+  "在不在",
+  "早上好",
+  "早安",
+  "上午好",
+  "中午好",
+  "下午好",
+  "晚上好",
+  "晚安",
+  "谢谢",
+  "谢谢你",
+  "感谢",
+  "多谢",
+  "辛苦了",
+  "好的",
+  "好",
+  "收到",
+  "明白",
+  "了解",
+  "知道了",
+  "拜拜",
+  "再见",
+  "hi",
+  "hello",
+  "hey",
+  "yo",
+  "hola",
+  "gm",
+  "gn",
+  "good morning",
+  "good afternoon",
+  "good evening",
+  "good night",
+  "thanks",
+  "thank you",
+  "thx",
+  "ok",
+  "okay",
+  "got it",
+  "bye",
+  "how are you",
+]);
+
+const SMALLTALK_DISQUALIFY_RE =
+  /@|item:|WI-\d+|https?:\/\/|[A-Za-z]:\\|\/[A-Za-z0-9._-]+\/|\b\w+\.(?:ts|tsx|js|jsx|cs|json|md|sql|py|png|jpg)\b|修改|实现|重构|修复|开发|新增|删除|总结|分析|查看|帮我|请帮|设计|创建|派单|执行|部署|打包|测试|报错|\b(?:fix|implement|refactor|edit|modify|create|delete|analyze|summary|summarize|build|deploy|run)\b/i;
+
+/**
+ * Detects concise CN/EN greetings and smalltalk that must NOT materialize a
+ * `supervisor_missions(status='open')` row before actionable intent appears.
+ */
+export function isGreetingOrSmalltalkMessage(
+  text: string | null | undefined,
+): boolean {
+  if (typeof text !== "string") return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (SMALLTALK_DISQUALIFY_RE.test(trimmed)) return false;
+
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/^[。.!！,，;；:：?？~～\s]+/g, "")
+    .replace(/[。.!！,，;；:：?？~～\s]+$/g, "")
+    .replace(/\s+/g, " ");
+  if (!normalized || normalized.length > 16) return false;
+  if (GREETING_SMALLTALK_PHRASES.has(normalized)) return true;
+
+  const parts = normalized
+    .split(/[。.!！,，;；:：?？~～\s]+/)
+    .filter(Boolean);
+  return (
+    parts.length > 0 &&
+    parts.length <= 2 &&
+    parts.every((p) => GREETING_SMALLTALK_PHRASES.has(p))
+  );
+}
+
 // ==================== Bot Effective Permission Intersection ====================
 
 export const BotAutonomyLevelSchema = z.enum([

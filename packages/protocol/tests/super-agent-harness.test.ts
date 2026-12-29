@@ -6,6 +6,7 @@ import {
   ExploreOpenQuestionSchema,
   ExplorePlanRevisionSchema,
   ExplorePlanSchema,
+  ExplorePlanStatusSchema,
   IntentLaneSchema,
   MAX_DECISION_QUESTIONS,
   MAX_HOOK_CHAIN_DEPTH,
@@ -25,6 +26,7 @@ import {
   formatSprintContractPromptSection,
   groupTasksForExpansion,
   isExplorePlanConverted,
+  isReadOnlyAnalysisRequest,
   normalizeModelFallbackPolicy,
   normalizeProductDecisionCard,
   resolveLaneExecutionPolicy,
@@ -137,6 +139,49 @@ describe("Super Agent Harness v2 protocol & pure engines (TDD)", () => {
       trustLevel: "full_auto",
     });
     expect(fullAutoVisual.shouldEnterExplore).toBe(false);
+  });
+
+  it("detects pure read-only analysis requests and extends ExplorePlanStatus with failed", () => {
+    for (const ro of [
+      "请帮我总结当前项目的 UI 架构",
+      "架构分析：梳理一下调度模块",
+      "解读 src/index.ts 的作用",
+      "不要修改代码，帮我总结 UI 架构",
+      "只查不改，排查一下启动卡顿原因",
+      "Please summarize the architecture and explain how dispatch works",
+      "Read-only code review of the auth module without modifying files",
+    ]) {
+      expect(isReadOnlyAnalysisRequest(ro), ro).toBe(true);
+    }
+
+    for (const rw of [
+      "修复登录报错 401",
+      "实现一个新的工作区缓存模块",
+      "重构 scheduler 状态机",
+      "新增一个设置项",
+      "删除无用文件",
+      "Please fix the auth bug and explain why it happened",
+      "Implement caching and summarize your changes",
+      "你好",
+    ]) {
+      expect(isReadOnlyAnalysisRequest(rw), rw).toBe(false);
+    }
+
+    expect(ExplorePlanStatusSchema.options).toContain("failed");
+    const now = 1_760_000_000_000;
+    const failedPlan = ExplorePlanSchema.parse({
+      id: "plan-fail-1",
+      projectId: "proj-1",
+      status: "failed",
+      title: "Failed Explore",
+      failureReason: "model_capability_mismatch",
+      failedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    expect(failedPlan.status).toBe("failed");
+    expect(failedPlan.failureReason).toBe("model_capability_mismatch");
+    expect(failedPlan.failedAt).toBe(now);
   });
 
   it("resolves lane execution policy honoring trustLevel and preMergeReviewMode backward compatibility", () => {

@@ -6,12 +6,16 @@ import type {
   DispatchActivityId,
   DispatchDecisionRecord,
   ExecutionModelSource,
+  ExecutionPhase,
+  ExecutionTelemetry,
+  FileAccessMode,
   IntentLane,
   MandateFidelityMetadata,
   MergeConflictCategory,
   MergeEscalationDecision,
   MergeResolutionAttemptRecord,
   ModelCapabilityId,
+  SchedulingErrorCategory,
   SchedulingTaskType,
   SprintContract,
   TaskDifficulty,
@@ -19,6 +23,7 @@ import type {
   TicketDependencyBlockedState,
   TicketDependencyProgress,
   TicketDependencySpec,
+  WorkspaceModeV2,
 } from "@gamestudio/protocol";
 
 export type TicketStatus =
@@ -130,6 +135,10 @@ export interface SchedulingTicket {
   dispatchDecision?: DispatchDecisionRecord | null;
   status: TicketStatus;
   workspaceMode: WorkspaceMode;
+  workspaceId?: string | null;
+  accessMode?: FileAccessMode | null;
+  requestedWorkspaceMode?: WorkspaceModeV2 | null;
+  fullCheckoutReason?: string | null;
   worktreePath: string | null;
   branchName: string | null;
   baseGitRef: string | null;
@@ -166,6 +175,12 @@ export interface SchedulingTicket {
   hookDepth?: number;
   liveActivity?: WorkerLiveActivity | null;
   recovery?: TicketRecoveryInfo | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorDetail?: Record<string, unknown> | null;
+  errorSummary?: string | null;
+  requiresUserAction?: boolean;
+  executionPhase?: ExecutionPhase | null;
+  telemetry?: ExecutionTelemetry | null;
   archivedAt?: number | null;
   archivedReason?: string | null;
   createdAt: number;
@@ -184,6 +199,8 @@ export interface SchedulingAssignment {
   driverSessionId: string | null;
   status: AssignmentStatus;
   lastError: string | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorDetail?: Record<string, unknown> | null;
   startedAt: number | null;
   endedAt: number | null;
   createdAt: number;
@@ -235,6 +252,9 @@ export type RouteDecisionItem =
       difficulty?: TaskDifficulty;
       requiredCapabilities?: ModelCapabilityId[];
       workspaceMode?: WorkspaceMode;
+      requestedWorkspaceMode?: WorkspaceModeV2 | null;
+      accessMode?: FileAccessMode | null;
+      fullCheckoutReason?: string | null;
       localKey?: string;
       dependsOn?: string[];
       dependsOnKeys?: string[];

@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  EXECUTION_PHASE_META,
+  deriveExecutionPhaseFromLegacy,
+} from "@gamestudio/protocol";
 import { api, type WorkerJob } from "../../../../lib/api";
 import type { MemberAgentRecord } from "../../../../lib/api-v3/member-agents";
 import { formatElapsedCompact } from "../../../../lib/dispatch-turn-status";
@@ -11,47 +15,7 @@ import { StudioIcon } from "../../../icons";
 import { WorkerLiveChatPanel } from "../../../WorkerLiveChatPanel";
 import { UnifiedChatHeader } from "../../../chat/UnifiedChatHeader";
 import { useMenuTrigger, type MenuItem } from "../../../ui/Menu";
-import { StatusDot, type StatusDotTone } from "../../../ui/StatusDot";
-
-const STATUS_LABELS_ZH: Readonly<Record<string, string>> = {
-  queued: "排队中",
-  starting: "启动中",
-  running: "运行中",
-  needs_input: "等待输入",
-  ready_to_merge: "待合入",
-  merging: "合入中",
-  merge_blocked: "合入阻塞",
-  done: "已完成",
-  completed: "已完成",
-  succeeded: "已成功",
-  merged: "已合入",
-  failed: "失败",
-  stopped: "已停止",
-  cancelled: "已取消",
-};
-
-function statusToTone(status: string): StatusDotTone {
-  switch (status.toLowerCase()) {
-    case "done":
-    case "completed":
-    case "succeeded":
-    case "merged":
-      return "success";
-    case "needs_input":
-    case "ready_to_merge":
-      return "warning";
-    case "failed":
-    case "merge_blocked":
-      return "danger";
-    case "queued":
-    case "starting":
-    case "running":
-    case "merging":
-      return "accent";
-    default:
-      return "neutral";
-  }
-}
+import { StatusDot } from "../../../ui/StatusDot";
 
 /** Merges dispatch Worker jobs with personal AI Agent records for live session rendering. */
 export function mergeWorkerJobsWithMemberAgents(
@@ -81,6 +45,11 @@ export function mergeWorkerJobsWithMemberAgents(
         status: agent.status,
         ownerMemberId: agent.ownerMemberId,
         liveActivity: agent.liveActivity,
+        recovery: agent.recovery ?? null,
+        telemetry: agent.telemetry ?? null,
+        errorCategory: agent.errorCategory ?? null,
+        errorSummary: agent.errorSummary ?? null,
+        workspaceMode: agent.workspaceMode ?? null,
         createdAt: agent.createdAt,
         updatedAt: agent.updatedAt,
         finishedAt: agent.endedAt,
@@ -143,6 +112,7 @@ export function MobileWorkerLiveView({
     entries,
     rawLogs,
     liveActivity,
+    telemetry,
     capability,
     loading,
     draftText,
@@ -159,9 +129,28 @@ export function MobileWorkerLiveView({
     sendMessage,
   } = session;
 
+  const liveStoreTelemetry = studio?.executionTelemetryByTicketId?.[jobId] ?? null;
+  const effectiveTelemetry =
+    liveStoreTelemetry && (telemetry ?? activeJob?.telemetry)
+      ? liveStoreTelemetry.updatedAt >= (telemetry ?? activeJob?.telemetry)!.updatedAt
+        ? liveStoreTelemetry
+        : (telemetry ?? activeJob?.telemetry ?? null)
+      : (liveStoreTelemetry ?? telemetry ?? activeJob?.telemetry ?? null);
+  const effectivePhase = deriveExecutionPhaseFromLegacy({
+    telemetry: effectiveTelemetry,
+    ticketStatus: activeJob?.ticketStatus ?? null,
+    jobStatus: effectiveStatus,
+    recoveryState: activeJob?.recovery?.state ?? null,
+    retainedReason: activeJob?.recovery?.reason ?? activeJob?.blockedReason ?? null,
+    lastError: activeJob?.lastError ?? null,
+    liveActivity: liveActivity ?? activeJob?.liveActivity ?? null,
+    errorCategory: activeJob?.errorCategory ?? null,
+  });
+  const effectivePhaseMeta = EXECUTION_PHASE_META[effectivePhase];
+
   const taskTitle = activeJob?.taskTitle || jobId;
   const roleLabel = activeJob?.roleLabel || "AI 助手";
-  const statusText = STATUS_LABELS_ZH[effectiveStatus.toLowerCase()] ?? effectiveStatus;
+  const statusText = effectivePhaseMeta.labelZh;
   const isPreMergeActive =
     ["queued", "starting", "running", "needs_input"].includes(effectiveStatus);
   const canStop = Boolean(isPreMergeActive && !busyAction);
@@ -282,7 +271,7 @@ export function MobileWorkerLiveView({
         onBack={onBack}
         backLabel={backLabel}
         showRightDockTools={false}
-        leading={<StatusDot tone={statusToTone(effectiveStatus)} size={8} />}
+        leading={<StatusDot tone={effectivePhaseMeta.tone} pulse={effectivePhaseMeta.pulse} size={8} />}
         title={taskTitle}
         mobileSubtitle={subtitleParts.join(" · ")}
         actions={
@@ -323,12 +312,14 @@ export function MobileWorkerLiveView({
           key={`${projectId}:${jobId}`}
           session={{
             projectId,
+            ticketId: jobId,
             taskTitle,
             roleLabel,
             jobStatus:
               activeJob?.ticketStatus === "merge_blocked"
                 ? "merge_blocked"
                 : effectiveStatus,
+            ticketStatus: activeJob?.ticketStatus ?? null,
             runtimeMetaLabel,
             elapsedLabel,
             showRawLogs,
@@ -341,6 +332,19 @@ export function MobileWorkerLiveView({
             rawLogs,
             loading,
             liveActivity: liveActivity ?? activeJob?.liveActivity ?? null,
+            telemetry: effectiveTelemetry,
+            recoveryState: activeJob?.recovery?.state ?? null,
+            retainedReason: activeJob?.recovery?.reason ?? activeJob?.blockedReason ?? null,
+            lastError: activeJob?.lastError ?? null,
+            errorCategory: activeJob?.errorCategory ?? null,
+            workspaceMode: activeJob?.workspaceMode ?? activeJob?.worktreeMode ?? null,
+            startedAt: activeJob?.startedAt ?? null,
+            updatedAt: activeJob?.updatedAt ?? null,
+            finishedAt: activeJob?.finishedAt ?? null,
+            onRecovered: () => {
+              void loadLogs();
+              void onRefresh?.();
+            },
           }}
           composer={{
             canSendMessage: capability.canSendMessage,

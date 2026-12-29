@@ -255,6 +255,238 @@ export interface MergeProcessContext {
  *   L1: Dedicated Integrator Worker spawned only on git conflicts or gate failure
  *   L2: Producer decision card fallback preserving the unmerged worktree
  */
+import { lfsPatternMatchesPath } from "./workspace/index.js";
+
+export interface SpuriousSparseDeletionCheckResult {
+  ok: boolean;
+  spuriousDeletions: string[];
+}
+
+export interface UnityMetaIntegrityCheckResult {
+  ok: boolean;
+  missingMetaForAssets: string[];
+  orphanedMetaDeletions: string[];
+}
+
+function normalizePosixMergePath(raw: string): string {
+  return raw
+    .replace(/\\/g, "/")
+    .trim()
+    .replace(/^\.\//, "")
+    .replace(/\/+/g, "/")
+    .replace(/\/$/, "");
+}
+
+function isInsideSparsePatterns(
+  relPath: string,
+  sparsePaths: ReadonlyArray<string>,
+  useNoCone: boolean,
+): boolean {
+  const clean = normalizePosixMergePath(relPath);
+  if (!clean) return false;
+  if (!useNoCone) {
+    if (!clean.includes("/")) return true;
+    const parent = path.posix.dirname(clean);
+    for (const rawPat of sparsePaths) {
+      const pat = normalizePosixMergePath(rawPat);
+      if (!pat) continue;
+      if (clean === pat || clean.startsWith(`${pat}/`)) return true;
+      if (pat === parent || pat.startsWith(`${parent}/`)) return true;
+    }
+    return false;
+  }
+  for (const rawPat of sparsePaths) {
+    const pat = rawPat.trim();
+    if (!pat || pat.startsWith("!")) continue;
+    const norm = normalizePosixMergePath(pat.replace(/^\/+/, ""));
+    if (!norm) continue;
+    if (clean === norm || clean.startsWith(`${norm}/`) || lfsPatternMatchesPath(norm, clean)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks both staged changes and `<baseRef>..HEAD` for files marked `D` (deleted)
+ * outside active sparse-checkout patterns (never treating `S` skip-worktree entries as deletions).
+ */
+export async function checkSpuriousSparseDeletions(
+  wtReal: string,
+  sparsePaths: ReadonlyArray<string>,
+  options: { baseRef?: string | null; useNoCone?: boolean } = {},
+): Promise<SpuriousSparseDeletionCheckResult> {
+  if (sparsePaths.length === 0) {
+    return { ok: true, spuriousDeletions: [] };
+  }
+  const useNoCone =
+    options.useNoCone ??
+    sparsePaths.some((p) => p.includes("*") || p.startsWith("/"));
+
+  const lsTypes = await runGitExec(wtReal, ["ls-files", "-t"], {
+    throwOnError: false,
+  });
+  const skipWorktreeSet = new Set<string>();
+  if (lsTypes.exitCode === 0 && lsTypes.stdout) {
+    for (const line of lsTypes.stdout.split(/\r?\n/)) {
+      if (!line.startsWith("S ")) continue;
+      const rel = normalizePosixMergePath(line.slice(2));
+      if (rel) skipWorktreeSet.add(rel);
+    }
+  }
+
+  const deletedSet = new Set<string>();
+  const collectDeletions = (stdout: string) => {
+    for (const raw of stdout.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const parts = line.split("\t");
+      if (parts[0]?.startsWith("D") && parts[1]) {
+        const rel = normalizePosixMergePath(parts[1]);
+        if (rel) deletedSet.add(rel);
+      }
+    }
+  };
+
+  const cachedDiff = await runGitExec(
+    wtReal,
+    ["diff", "--cached", "--name-status"],
+    { throwOnError: false },
+  );
+  if (cachedDiff.exitCode === 0 && cachedDiff.stdout) {
+    collectDeletions(cachedDiff.stdout);
+  }
+  if (options.baseRef) {
+    const commitDiff = await runGitExec(
+      wtReal,
+      ["diff", "--name-status", `${options.baseRef}..HEAD`],
+      { throwOnError: false },
+    );
+    if (commitDiff.exitCode === 0 && commitDiff.stdout) {
+      collectDeletions(commitDiff.stdout);
+    }
+  }
+
+  const spuriousDeletions: string[] = [];
+  for (const rel of deletedSet) {
+    if (
+      skipWorktreeSet.has(rel) ||
+      !isInsideSparsePatterns(rel, sparsePaths, useNoCone)
+    ) {
+      spuriousDeletions.push(rel);
+    }
+  }
+  return {
+    ok: spuriousDeletions.length === 0,
+    spuriousDeletions,
+  };
+}
+
+export async function assertNoSpuriousSparseDeletions(
+  wtReal: string,
+  sparsePaths: ReadonlyArray<string>,
+  options: { baseRef?: string | null; useNoCone?: boolean } = {},
+): Promise<void> {
+  const res = await checkSpuriousSparseDeletions(wtReal, sparsePaths, options);
+  if (!res.ok) {
+    throw new Error(
+      `SPURIOUS_SPARSE_DELETION_DETECTED: refused to merge deletion of sparse-omitted file(s): ${res.spuriousDeletions.join(", ")}`,
+    );
+  }
+}
+
+/**
+ * Unity `.meta` companion merge guard: detects newly added Assets files lacking `.meta`
+ * companions and deleted `.meta` files whose owning asset still exists.
+ */
+export async function checkUnityMetaCompanionIntegrity(
+  wtReal: string,
+  baseRef: string,
+): Promise<UnityMetaIntegrityCheckResult> {
+  const isUnity =
+    fs.existsSync(path.join(wtReal, "ProjectSettings", "ProjectVersion.txt")) &&
+    fs.existsSync(path.join(wtReal, "Packages", "manifest.json"));
+  if (!isUnity) {
+    return { ok: true, missingMetaForAssets: [], orphanedMetaDeletions: [] };
+  }
+
+  const diffRes = await runGitExec(
+    wtReal,
+    ["diff", "--name-status", `${baseRef}..HEAD`],
+    { throwOnError: false },
+  );
+  const addedAssets = new Set<string>();
+  const addedMetas = new Set<string>();
+  const deletedAssets = new Set<string>();
+  const deletedMetas = new Set<string>();
+
+  if (diffRes.exitCode === 0 && diffRes.stdout) {
+    for (const raw of diffRes.stdout.split(/\r?\n/)) {
+      const parts = raw.trim().split("\t");
+      const status = parts[0] ?? "";
+      const rel = parts[1] ? normalizePosixMergePath(parts[1]) : "";
+      if (!rel || !rel.startsWith("Assets/")) continue;
+      if (status.startsWith("A")) {
+        if (rel.toLowerCase().endsWith(".meta")) addedMetas.add(rel);
+        else addedAssets.add(rel);
+      } else if (status.startsWith("D")) {
+        if (rel.toLowerCase().endsWith(".meta")) deletedMetas.add(rel);
+        else deletedAssets.add(rel);
+      }
+    }
+  }
+
+  const missingMetaForAssets: string[] = [];
+  for (const asset of addedAssets) {
+    const metaRel = `${asset}.meta`;
+    if (!addedMetas.has(metaRel) && !fs.existsSync(path.join(wtReal, metaRel))) {
+      missingMetaForAssets.push(asset);
+    }
+  }
+
+  const orphanedMetaDeletions: string[] = [];
+  for (const metaRel of deletedMetas) {
+    const assetRel = metaRel.slice(0, -5);
+    if (!deletedAssets.has(assetRel) && fs.existsSync(path.join(wtReal, assetRel))) {
+      orphanedMetaDeletions.push(metaRel);
+    }
+  }
+
+  return {
+    ok: missingMetaForAssets.length === 0 && orphanedMetaDeletions.length === 0,
+    missingMetaForAssets,
+    orphanedMetaDeletions,
+  };
+}
+
+function readActiveSparsePaths(wtReal: string): string[] {
+  try {
+    const dotGit = path.join(wtReal, ".git");
+    if (!fs.existsSync(dotGit)) return [];
+    let gitDir = dotGit;
+    if (fs.lstatSync(dotGit).isFile()) {
+      const text = fs.readFileSync(dotGit, "utf8");
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(text);
+      if (!m?.[1]) return [];
+      gitDir = path.isAbsolute(m[1]) ? m[1] : path.resolve(wtReal, m[1]);
+    }
+    const cfgCandidates = [path.join(gitDir, "config.worktree"), path.join(gitDir, "config")];
+    const enabled = cfgCandidates.some(
+      (p) => fs.existsSync(p) && /sparseCheckout\s*=\s*true/i.test(fs.readFileSync(p, "utf8")),
+    );
+    if (!enabled) return [];
+    const scPath = path.join(gitDir, "info", "sparse-checkout");
+    if (!fs.existsSync(scPath)) return [];
+    return fs
+      .readFileSync(scPath, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => Boolean(l) && !l.startsWith("#"));
+  } catch {
+    return [];
+  }
+}
+
 export class MergeQueueService {
   private readonly projectChains = new Map<string, Promise<unknown>>();
 
@@ -528,6 +760,7 @@ export class MergeQueueService {
           worktreePath: ticket.worktreePath,
           branchName: ticket.branchName,
           forceDeleteBranch: true,
+          forceUserDiscard: true,
         });
       } catch {
         // Non-fatal if already removed externally
@@ -632,6 +865,7 @@ export class MergeQueueService {
         worktreePath: ticket.worktreePath,
         branchName: ticket.branchName,
         forceDeleteBranch: true,
+        forceUserDiscard: true,
       });
       this.db.transaction(() => {
         this.db
@@ -946,6 +1180,7 @@ export class MergeQueueService {
         worktreePath: wtReal,
         branchName: ticket.branchName,
         forceDeleteBranch: true,
+        forceUserDiscard: true,
       });
       this.engine.markWorktreeCleaned(ticketId);
       return this.getItem(ticketId)!;
@@ -1002,6 +1237,7 @@ export class MergeQueueService {
           worktreePath: wtReal,
           branchName: ticket.branchName,
           forceDeleteBranch: true,
+          forceUserDiscard: true,
         });
         this.engine.markWorktreeCleaned(ticketId);
         return this.getItem(ticketId)!;
@@ -1095,6 +1331,53 @@ export class MergeQueueService {
             },
           );
         }
+      }
+    }
+
+    // Guard against spurious sparse-checkout deletions and broken Unity .meta companions before rebase/merge
+    const activeSparsePaths = readActiveSparsePaths(wtReal);
+    if (activeSparsePaths.length > 0) {
+      const sparseCheck = await checkSpuriousSparseDeletions(wtReal, activeSparsePaths, {
+        baseRef: diffBase,
+      });
+      if (!sparseCheck.ok) {
+        return this.escalateToL2(
+          ticketId,
+          `检测到稀疏检出范围外的文件被异常标记为删除 (${sparseCheck.spuriousDeletions.join(", ")})，已阻断合入`,
+          sparseCheck.spuriousDeletions,
+          undefined,
+          {
+            conflictClassification: "environment_or_policy",
+            escalationReason: "environment_blocked",
+          },
+        );
+      }
+    }
+
+    if (!context.producerApproved) {
+      const metaCheck = await checkUnityMetaCompanionIntegrity(wtReal, diffBase);
+      if (!metaCheck.ok) {
+        const offending = [
+          ...metaCheck.missingMetaForAssets,
+          ...metaCheck.orphanedMetaDeletions,
+        ];
+        const parts: string[] = [];
+        if (metaCheck.missingMetaForAssets.length > 0) {
+          parts.push(`缺少 .meta: ${metaCheck.missingMetaForAssets.join(", ")}`);
+        }
+        if (metaCheck.orphanedMetaDeletions.length > 0) {
+          parts.push(`孤立删除 .meta: ${metaCheck.orphanedMetaDeletions.join(", ")}`);
+        }
+        return this.escalateToL2(
+          ticketId,
+          `Unity .meta 伴生校验未通过（${parts.join("；")}），已阻断合入以防 GUID 损坏`,
+          offending,
+          undefined,
+          {
+            conflictClassification: "environment_or_policy",
+            escalationReason: "environment_blocked",
+          },
+        );
       }
     }
 
@@ -1422,6 +1705,7 @@ export class MergeQueueService {
       worktreePath: wtReal,
       branchName: ticket.branchName,
       forceDeleteBranch: latestQueue.mergeStrategy === "squash",
+      forceUserDiscard: true,
     });
     this.engine.markWorktreeCleaned(ticketId);
 
@@ -2904,6 +3188,7 @@ export class MergeQueueService {
         worktreePath: wtReal,
         branchName: ticket.branchName,
         forceDeleteBranch: true,
+        forceUserDiscard: true,
       });
       this.engine.markWorktreeCleaned(ticketId);
       return this.getItem(ticketId)!;

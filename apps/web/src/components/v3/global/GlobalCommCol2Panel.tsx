@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import { type Project } from "@gamestudio/protocol";
 import { STUDIO_GLOBAL_SCOPE_ID } from "../../../lib/api";
 import {
+  formatHonestWorkerBucketLabel,
   formatRelativeCommTime,
 } from "../../../lib/v3/chat-bot-tree";
 import { GLOBAL_COMM_SCOPE } from "../../../lib/v3/use-scoped-comm-data";
@@ -173,8 +174,7 @@ function GlobalMemberRowWithMenu({ item }: { item: CommBotTreeItemVM }) {
                 const session = entry.thread;
                 const isSessionActive = selectedThreadId === session.id;
                 const sessionTime = formatRelativeCommTime(session.updatedAt);
-                const isSessionRunning =
-                  session.activeTurnStatus === "running" || session.activeTurnStatus === "queued";
+                const isSessionRunning = session.activeTurnStatus === "running";
                 return (
                   <button
                     key={session.id}
@@ -230,9 +230,12 @@ function GlobalMemberRowWithMenu({ item }: { item: CommBotTreeItemVM }) {
               >
                 <span>AI Agents</span>
                 <span className="font-mono tabular-nums">
-                  {node.runningWorkerCount > 0
-                    ? `${node.runningWorkerCount} 运行中 · ${node.workers.length}`
-                    : `${node.workers.length}`}
+                  {(() => {
+                    const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
+                    return bucketLabel
+                      ? `${bucketLabel.text} · ${node.workers.length}`
+                      : `${node.workers.length}`;
+                  })()}
                 </span>
               </div>
               {workerSlice.visible.map((entry) => {
@@ -261,10 +264,24 @@ function GlobalMemberRowWithMenu({ item }: { item: CommBotTreeItemVM }) {
                     </span>
                     {worker.isRunning ? (
                       <span
-                        aria-label="运行中"
+                        aria-label={worker.isPreparing ? "准备中" : "运行中"}
                         className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
                       >
                         <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                      </span>
+                    ) : worker.isWaitingAuth || worker.isWaitingApproval ? (
+                      <span
+                        aria-label={worker.isWaitingAuth ? "待恢复认证" : "待确认"}
+                        className="inline-flex shrink-0 items-center"
+                      >
+                        <StatusDot tone="warning" size={6} />
+                      </span>
+                    ) : worker.isQueued || worker.isRetrying ? (
+                      <span
+                        aria-label={worker.isRetrying ? "等待重试" : "排队中"}
+                        className="inline-flex shrink-0 items-center text-[var(--faint-foreground)]"
+                      >
+                        <StudioIcon name="clock" size="xs" strokeWidth={1.6} />
                       </span>
                     ) : workerTime ? (
                       <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">
@@ -410,9 +427,12 @@ function GlobalMyAgentsRow({ item }: { item: CommPersonalAgentsItemVM }) {
           >
             <span>AI Agents</span>
             <span className="font-mono tabular-nums">
-              {node.runningWorkerCount > 0
-                ? `${node.runningWorkerCount} 运行中 · ${node.workers.length}`
-                : `${node.workers.length}`}
+              {(() => {
+                const bucketLabel = formatHonestWorkerBucketLabel(node.workerBuckets);
+                return bucketLabel
+                  ? `${bucketLabel.text} · ${node.workers.length}`
+                  : `${node.workers.length}`;
+              })()}
             </span>
           </div>
           {workerSlice.visible.map((entry) => {
@@ -442,10 +462,24 @@ function GlobalMyAgentsRow({ item }: { item: CommPersonalAgentsItemVM }) {
                 </span>
                 {worker.isRunning ? (
                   <span
-                    aria-label="运行中"
+                    aria-label={worker.isPreparing ? "准备中" : "运行中"}
                     className="inline-flex shrink-0 items-center text-[var(--brand,var(--gs-accent))]"
                   >
                     <StudioIcon name="loader" size="xs" spin strokeWidth={1.8} />
+                  </span>
+                ) : worker.isWaitingAuth || worker.isWaitingApproval ? (
+                  <span
+                    aria-label={worker.isWaitingAuth ? "待恢复认证" : "待确认"}
+                    className="inline-flex shrink-0 items-center"
+                  >
+                    <StatusDot tone="warning" size={6} />
+                  </span>
+                ) : worker.isQueued || worker.isRetrying ? (
+                  <span
+                    aria-label={worker.isRetrying ? "等待重试" : "排队中"}
+                    className="inline-flex shrink-0 items-center text-[var(--faint-foreground)]"
+                  >
+                    <StudioIcon name="clock" size="xs" strokeWidth={1.6} />
                   </span>
                 ) : workerTime ? (
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">

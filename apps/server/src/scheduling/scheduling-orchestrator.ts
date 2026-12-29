@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import {
   MAX_HOOK_CHAIN_DEPTH,
+  isExplorePlanConverted,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   type ChatInteractionMode,
   type ChatQuote,
@@ -24,8 +26,11 @@ import {
   type UpdateTicketDependenciesRequest,
   type WorkerSessionSummary,
   type WorkerStreamEntry,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import type { OrgDecisionActor, OrgLifecycleHooks, OrgMessageAuthor } from "../org/org-hooks.js";
+import { upsertStructuredCardMessageInDb } from "../org/org-message-bus.js";
+import { isGlobalOrgScopeId } from "../org/org-scope.js";
 import { DispatchAttachmentService } from "../services/dispatch-attachment-service.js";
 import type { EvolutionService } from "../services/evolution-service.js";
 import { ReportAnnotationService } from "../services/report-annotation-service.js";
@@ -36,7 +41,15 @@ import { AcpRuntimeDriver } from "./acp-runtime-driver.js";
 import { CapabilityDispatchResolver, type EffectiveModelCatalogResult } from "./capability-dispatch.js";
 import { reconcileStaleDecisionCards } from "./decision-card-lifecycle.js";
 import type { DependencyEvalAction } from "./dependency-manager.js";
-import { EffectsQueue, type EffectRecord } from "./effects-queue.js";
+import {
+  EffectPermanentFailureError,
+  EffectsQueue,
+  type EffectRecord,
+} from "./effects-queue.js";
+import {
+  ExecutionTelemetryTracker,
+  type ExecutionTelemetryWsEvent,
+} from "./execution-telemetry-tracker.js";
 import {
   RecoveryTracker,
   createDefaultConnectivityProbe,
@@ -51,6 +64,7 @@ import {
   type MergeStageProgressEvent,
 } from "./merge-queue-service.js";
 import { ModelFailoverResolver, QuotaCooldownRegistry } from "./model-failover.js";
+import { PreflightChecker, invalidatePreflightCache } from "./preflight-checker.js";
 import {
   STUDIO_GLOBAL_COORD_KEY,
   type AgentRuntimeDriver,
@@ -64,6 +78,7 @@ import { WorkerActivityTracker } from "./worker-activity-tracker.js";
 import { WorkerSlots } from "./worker-slots.js";
 import { WorkerStreamStore } from "./worker-stream-store.js";
 import { WorktreeManager } from "./worktree-manager.js";
+import { WorkspaceManager } from "./workspace/index.js";
 import * as chatDecisions from "./orchestrator/chat-decisions.js";
 import * as chatTurns from "./orchestrator/chat-turns.js";
 import {
@@ -73,7 +88,10 @@ import {
   shouldEnableStartupWarmup,
 } from "./orchestrator/git-helpers.js";
 import * as harnessFacade from "./orchestrator/harness-facade.js";
-import { buildSchedulingMcpCallbacks } from "./orchestrator/mcp-handlers.js";
+import {
+  buildSchedulingMcpCallbacks,
+  handleWorkspaceUpgradeApprovalRequired,
+} from "./orchestrator/mcp-handlers.js";
 import * as mergeRunner from "./orchestrator/merge-runner.js";
 import * as projections from "./orchestrator/projections.js";
 import * as routingAndCollab from "./orchestrator/routing-and-collab.js";
@@ -117,6 +135,9 @@ export class SchedulingOrchestrator {
   readonly slots: WorkerSlots;
   readonly engine: SchedulingEngine;
   readonly worktrees: WorktreeManager;
+  readonly workspaceManager: WorkspaceManager;
+  readonly telemetryTracker: ExecutionTelemetryTracker;
+  readonly preflightChecker: PreflightChecker;
   readonly mergeQueue: MergeQueueService;
   readonly mcpGateway: SchedulingMcpGateway;
   readonly driver: AgentRuntimeDriver;
@@ -131,6 +152,9 @@ export class SchedulingOrchestrator {
   readonly imageGenRegistry = new ImageGenCapabilityRegistry();
   readonly connectivityProbe: ConnectivityProbe;
   readonly state: OrchestratorRuntimeState;
+  private botTurnDeadLetterHandler:
+    | ((input: { turnId: string; projectId: string | null; errorMessage: string }) => void)
+    | null = null;
 
   constructor(readonly deps: SchedulingOrchestratorDeps) {
     this.connectivityProbe = deps.connectivityProbe ?? createDefaultConnectivityProbe();
@@ -155,7 +179,14 @@ export class SchedulingOrchestrator {
           assignmentId: entry.assignmentId,
           entry,
           liveActivity,
+          telemetry: this.telemetryTracker.getTelemetry(entry.ticketId),
         });
+      },
+    });
+    this.telemetryTracker = new ExecutionTelemetryTracker({
+      db: deps.db,
+      onBroadcast: (ev: ExecutionTelemetryWsEvent) => {
+        deps.onBroadcastExecutionTelemetry?.(ev);
       },
     });
     const initialSettings = this.readSettingsSnapshot();
@@ -164,6 +195,9 @@ export class SchedulingOrchestrator {
       sweepIntervalMs: 2000,
       baseBackoffMs: 1000,
       maxBackoffMs: 60_000,
+      onDeadLetter: (item, error) => {
+        this.handleEffectDeadLetter(item, error);
+      },
     });
     this.slots = new WorkerSlots(initialSettings.maxConcurrentWorkers, () => {
       this.effects.rescheduleMatchingDueNow(
@@ -230,7 +264,14 @@ export class SchedulingOrchestrator {
         this.handleDependencyEvaluationActions(actions);
       },
     });
-    this.worktrees = new WorktreeManager();
+    this.worktrees = new WorktreeManager({ db: deps.db });
+    this.workspaceManager = new WorkspaceManager({
+      db: deps.db,
+      dataDir: deps.config.dataDir,
+      worktrees: this.worktrees,
+      statfs: deps.statfs,
+      minFreeDiskGbOverride: deps.minFreeDiskGbOverride,
+    });
     this.mergeQueue = new MergeQueueService(deps.db, this.engine, this.worktrees);
     this.mcpGateway = new SchedulingMcpGateway({
       engine: this.engine,
@@ -239,6 +280,9 @@ export class SchedulingOrchestrator {
       dataDir: deps.config.dataDir,
       getOutputLanguage: () => this.readSettingsSnapshot().outputLanguage,
       callbacks: buildSchedulingMcpCallbacks(this),
+      workspaceManager: this.workspaceManager,
+      resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
+      onUpgradeApprovalRequired: (req) => this.handleWorkspaceUpgradeApprovalRequired(req),
     });
     this.driver =
       deps.driver ??
@@ -247,11 +291,198 @@ export class SchedulingOrchestrator {
         mcpGateway: this.mcpGateway,
         resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
       });
+    this.preflightChecker = new PreflightChecker({
+      driver: this.driver,
+      workspaceManager: this.workspaceManager,
+      statfs: deps.statfs,
+      resolveCliBinary: deps.resolveCliBinary,
+      checkAuthReadiness: deps.checkAuthReadiness,
+    });
     this.registerEffectHandlers(initialSettings.maxConcurrentWorkers);
   }
 
   setOrgLifecycleHooks(hooks: OrgLifecycleHooks | null): void {
     this.state.orgHooks = hooks;
+  }
+
+  setBotTurnDeadLetterHandler(
+    handler:
+      | ((input: { turnId: string; projectId: string | null; errorMessage: string }) => void)
+      | null,
+  ): void {
+    this.botTurnDeadLetterHandler = handler;
+  }
+
+  private handleEffectDeadLetter(item: EffectRecord, error: unknown): void {
+    const now = Date.now();
+    const rawMsg = error instanceof Error ? error.message : String(error ?? item.lastError ?? "Unknown error");
+    const redactedReason = redactSensitiveText(rawMsg).slice(0, 500);
+    const errorCategory =
+      error instanceof EffectPermanentFailureError ? error.category : null;
+
+    if (item.kind === "explore_turn") {
+      const payload = item.payload as { projectId?: string; planId?: string };
+      const projectId = typeof payload.projectId === "string" ? payload.projectId : null;
+      if (!projectId) return;
+      const planId =
+        typeof payload.planId === "string" && payload.planId.trim()
+          ? payload.planId.trim()
+          : (this.state.activeExplorePlanIdsByProject.get(projectId) ?? null);
+      this.state.activeExploreTurns.delete(projectId);
+      this.state.exploreTurnActedProjects.delete(projectId);
+      this.state.activeExplorePlanIdsByProject.delete(projectId);
+      this.state.activeExploreRevisionContext.delete(projectId);
+
+      if (planId) {
+        const existingPlan = this.harness.getPlan(planId);
+        if (existingPlan && !isExplorePlanConverted(existingPlan)) {
+          const failedPlan: ExplorePlan = {
+            ...existingPlan,
+            status: "failed",
+            revising: false,
+            failureReason: redactedReason,
+            failedAt: now,
+            latestExplorerNote: redactedReason,
+            updatedAt: now,
+          };
+          this.deps.db
+            .prepare(
+              `UPDATE explore_plans
+               SET status = 'failed', failure_reason = ?, failed_at = ?, plan_json = ?, updated_at = ?
+               WHERE id = ? AND status != 'expanded'`,
+            )
+            .run(redactedReason, now, JSON.stringify(failedPlan), now, planId);
+          this.upsertCreativeReportAnchorMessage(projectId, failedPlan, {
+            revising: false,
+          });
+          try {
+            const cardPayload = this.buildCreativeReportCardPayload(
+              projectId,
+              failedPlan,
+              false,
+            );
+            upsertStructuredCardMessageInDb(
+              this.deps.db,
+              {
+                projectId,
+                cardKind: "explore_plan_card",
+                subject: `方案探索失败 · ${existingPlan.title}`.slice(0, 160),
+                bodyMd: `方案探索无法继续：${redactedReason}`,
+                payload: {
+                  planId,
+                  cardStatus: "failed",
+                  exploreTurn: true,
+                  ...(errorCategory ? { errorCategory } : {}),
+                  failureReason: redactedReason,
+                  failedAt: now,
+                  creativeReportCard: cardPayload,
+                },
+                idempotencyKey: `card:explore_plan_card:${planId}`,
+                onDuplicate: "update",
+              },
+              {
+                onCardPersisted: (ev) => {
+                  this.deps.onBroadcastOrgMessageCreated?.(ev.projectId, {
+                    threadId: ev.threadId,
+                    messageId: ev.messageId,
+                    msgType: ev.msgType,
+                    ts: ev.ts,
+                  });
+                },
+              },
+            );
+          } catch {
+            // Non-fatal: plan status and anchor card already updated
+          }
+        }
+      }
+      this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+      return;
+    }
+
+    if (item.kind === "launch_assignment") {
+      const payload = item.payload as { ticketId?: string; projectId?: string };
+      const ticketId =
+        typeof payload.ticketId === "string" && payload.ticketId.trim()
+          ? payload.ticketId.trim()
+          : item.effectKey;
+      const ticket = this.engine.getTicket(ticketId);
+      if (!ticket || ticket.status !== "queued") return;
+      const reportJson = JSON.stringify({ state: "failed", summary: redactedReason });
+      const res = this.deps.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'failed',
+               error_category = COALESCE(?, error_category),
+               requires_user_action = 1,
+               execution_phase = 'failed',
+               retained_reason = ?,
+               latest_report_json = ?,
+               updated_at = ?
+           WHERE id = ? AND status = 'queued'`,
+        )
+        .run(
+          errorCategory,
+          `failed:${redactedReason.slice(0, 120)}`,
+          reportJson,
+          now,
+          ticketId,
+        );
+      if (res.changes > 0) {
+        this.deps.db
+          .prepare(
+            `UPDATE scheduling_assignments
+             SET status = 'failed',
+                 error_category = COALESCE(?, error_category),
+                 last_error = ?,
+                 ended_at = COALESCE(ended_at, ?)
+             WHERE ticket_id = ? AND status IN ('pending', 'running')`,
+          )
+          .run(errorCategory, redactedReason, now, ticketId);
+        this.syncTicketProjection(ticketId);
+        this.state.orgHooks?.onTicketChanged?.(ticketId);
+        this.syncProjectThreadState(ticket.projectId);
+        this.deps.onBroadcastDispatchUpdated?.(ticket.projectId);
+      }
+      return;
+    }
+
+    if (item.kind === "bot_turn") {
+      const payload = item.payload as { turnId?: string; projectId?: string };
+      const turnId =
+        typeof payload.turnId === "string" && payload.turnId.trim()
+          ? payload.turnId.trim()
+          : null;
+      const projectId =
+        typeof payload.projectId === "string" && payload.projectId.trim()
+          ? payload.projectId.trim()
+          : null;
+      if (!turnId) return;
+      if (this.botTurnDeadLetterHandler) {
+        this.botTurnDeadLetterHandler({
+          turnId,
+          projectId,
+          errorMessage: redactedReason,
+        });
+        return;
+      }
+      const turnTable =
+        projectId && isGlobalOrgScopeId(projectId)
+          ? "studio_global_bot_turns"
+          : "bot_turns";
+      this.deps.db
+        .prepare(
+          `UPDATE ${turnTable}
+           SET status = 'failed',
+               outcome = 'failed',
+               error_message = ?,
+               ended_at = COALESCE(ended_at, ?),
+               updated_at = ?
+           WHERE id = ? AND status IN ('queued', 'running')`,
+        )
+        .run(redactedReason, now, now, turnId);
+    }
   }
 
   private get orgHooks(): OrgLifecycleHooks | null {
@@ -489,7 +720,41 @@ export class SchedulingOrchestrator {
             tickets: this.engine.listTickets(row.project_id),
           });
         } catch {}
+        try {
+          this.workspaceManager.reconcileOrphanWorktrees(
+            row.project_id,
+            row.orca_repo_path,
+          );
+        } catch {}
+        try {
+          await this.workspaceManager.gcExpiredLeases(
+            row.project_id,
+            row.orca_repo_path,
+          );
+        } catch {}
       }
+    }
+
+    if (!this.state.closed && !this.state.workspaceGcTimer) {
+      const gcTimer = setInterval(() => {
+        if (this.state.closed || !this.deps.db.open) return;
+        try {
+          const rows = this.deps.db
+            .prepare(
+              "SELECT project_id, orca_repo_path FROM project_dispatch_threads WHERE orca_repo_path IS NOT NULL",
+            )
+            .all() as Array<{ project_id: string; orca_repo_path: string | null }>;
+          for (const r of rows) {
+            if (r.orca_repo_path && fs.existsSync(r.orca_repo_path)) {
+              void this.workspaceManager
+                .gcExpiredLeases(r.project_id, r.orca_repo_path)
+                .catch(() => undefined);
+            }
+          }
+        } catch {}
+      }, 10 * 60_000);
+      gcTimer.unref?.();
+      this.state.workspaceGcTimer = gcTimer;
     }
 
     try {
@@ -661,6 +926,12 @@ export class SchedulingOrchestrator {
       clearInterval(this.state.stallWatchdogTimer);
       this.state.stallWatchdogTimer = null;
     }
+    if (this.state.workspaceGcTimer) {
+      clearInterval(this.state.workspaceGcTimer);
+      this.state.workspaceGcTimer = null;
+    }
+    this.telemetryTracker.close();
+    invalidatePreflightCache();
     for (const timer of this.state.waitingHumanTimers.values()) {
       clearTimeout(timer);
     }
@@ -824,6 +1095,22 @@ export class SchedulingOrchestrator {
   }
   retryTicket(projectId: string, ticketId: string): Promise<SchedulingTicket> {
     return ticketControl.retryTicket(this, projectId, ticketId);
+  }
+  resumeTicketRecovery(
+    projectId: string,
+    ticketId: string,
+    input: {
+      mode: "auth_recovered" | "retry_now" | "upgrade_workspace";
+      targetWorkspaceMode?: WorkspaceModeV2;
+      actorUserId?: string | null;
+    },
+  ) {
+    return ticketControl.resumeTicketRecovery(this, projectId, ticketId, input);
+  }
+  handleWorkspaceUpgradeApprovalRequired(
+    req: Parameters<typeof handleWorkspaceUpgradeApprovalRequired>[1],
+  ) {
+    return handleWorkspaceUpgradeApprovalRequired(this, req);
   }
   stopTicket(projectId: string, ticketId: string): Promise<SchedulingTicket> {
     return ticketControl.stopTicket(this, projectId, ticketId);

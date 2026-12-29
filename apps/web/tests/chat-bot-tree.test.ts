@@ -292,7 +292,9 @@ describe("chat-bot-tree pure helper", () => {
     expect(grouped.totalWorkers).toBe(6);
     const totalCounted = Object.values(grouped.byBotKey).reduce((sum, list) => sum + list.length, 0);
     expect(totalCounted).toBe(grouped.totalWorkers);
-    expect(grouped.totalRunning).toBe(3);
+    // Honest counts: queued j-human-owned does NOT inflate running count
+    expect(grouped.totalRunning).toBe(2);
+    expect(grouped.totalBuckets.queued).toBe(1);
 
     expect(grouped.byBotKey[KIRO.memberId]?.map((w) => w.id)).toEqual([
       "j-kiro-running",
@@ -302,13 +304,14 @@ describe("chat-bot-tree pure helper", () => {
     expect(grouped.byBotKey[KIRO.memberId]?.[0]?.liveSummary).toBe("edit Player.cs");
     expect(grouped.byBotKey[KIRO.memberId]?.[0]?.activityTimestamp).toBe(NOW - 30_000);
 
-    // Orphaned, human-owned, and active DAG task all fall under supervisor
+    // Orphaned, human-owned, and active DAG task all fall under supervisor; running pinned ahead of queued
     expect(grouped.byBotKey[DIRECTOR.memberId]?.map((w) => w.id)).toEqual([
-      "j-human-owned",
       "dag-live",
+      "j-human-owned",
       "j-orphan",
     ]);
-    expect(grouped.runningCountByBotKey[DIRECTOR.memberId]).toBe(2);
+    expect(grouped.runningCountByBotKey[DIRECTOR.memberId]).toBe(1);
+    expect(grouped.bucketCountsByBotKey[DIRECTOR.memberId]?.queued).toBe(1);
     expect(grouped.runningCountByBotKey[KIRO.memberId]).toBe(1);
   });
 
@@ -442,7 +445,13 @@ describe("chat-bot-tree pure helper", () => {
             title: "worker",
             roleLabel: "程序",
             status: "done",
+            executionPhase: "completed",
             isRunning: false,
+            isPreparing: false,
+            isQueued: false,
+            isWaitingAuth: false,
+            isWaitingApproval: false,
+            isRetrying: false,
             liveSummary: "",
             activityTimestamp: NOW,
             parentBotKey: idleArt.memberId,

@@ -42,6 +42,7 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
   type BlindReviewResult,
@@ -137,7 +138,12 @@ import {
   supersedePendingDecisionCards,
 } from "../decision-card-lifecycle.js";
 import type { DependencyEvalAction } from "../dependency-manager.js";
-import { EffectLaterError, EffectShutdownAbortError, EffectsQueue } from "../effects-queue.js";
+import {
+  EffectLaterError,
+  EffectPermanentFailureError,
+  EffectShutdownAbortError,
+  EffectsQueue,
+} from "../effects-queue.js";
 import {
   RecoveryTracker,
   classifyFailure,
@@ -148,6 +154,7 @@ import {
   parseQuotaResetHint,
   type ConnectivityProbe,
 } from "../failure-recovery.js";
+import { markProviderAuthDirty } from "../preflight-checker.js";
 import {
   COORDINATOR_INTERACTION_TICKET_ID,
   buildCoordinatorHandoffContext,
@@ -919,6 +926,9 @@ export async function handleRouteGlobalTurnEffect(
             ),
           ),
           errorMessage: msg,
+          rawError: err,
+          providerId: effectiveDispatcherAgent,
+          modelId: effectiveDispatcherModel || null,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -1047,7 +1057,13 @@ export async function handleRouteGlobalTurnEffect(
           return;
         }
 
-        if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+        if (
+          decision.action === "waiting_auth_recovery" ||
+          (decision.action === "fail_terminal" && decision.category === "fatal_auth")
+        ) {
+          if (decision.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(effectiveDispatcherAgent, decision.summary, decision.category);
+          }
           const actionableMsg = formatActionableProviderError({
             kind: "fatal_auth",
             errorMessage: msg,
@@ -1065,11 +1081,27 @@ export async function handleRouteGlobalTurnEffect(
             contentMd: `通用总控调度异常：${actionableMsg}`,
             status: "sent",
             payload: {
-              category: "fatal_auth",
+              category: decision.action === "waiting_auth_recovery" ? decision.category : "fatal_auth",
               actionHint: "switch_model",
               providerId: effectiveDispatcherAgent,
               failedModelId: globalFailedModelId ?? null,
             },
+          });
+          return;
+        }
+        if (decision.action === "fail_fast") {
+          const safeMsg = redactSensitiveText(decision.userMessage);
+          host.deps.db
+            .prepare(
+              "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+            )
+            .run(safeMsg.slice(0, 500), Date.now());
+          insertGlobalDispatchMessage(host.deps.db, {
+            role: "system",
+            kind: "error",
+            contentMd: `通用总控调度异常：${safeMsg}`,
+            status: "sent",
+            payload: { category: decision.category },
           });
           return;
         }
@@ -1827,6 +1859,9 @@ export async function handleRouteTurnEffect(
             ),
           ),
           errorMessage: msg,
+          rawError: err,
+          providerId: effectiveDispatcherAgent,
+          modelId: effectiveDispatcherModel || null,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -1986,7 +2021,13 @@ export async function handleRouteTurnEffect(
           return;
         }
 
-        if (decision.action === "fail_terminal" && decision.category === "fatal_auth") {
+        if (
+          decision.action === "waiting_auth_recovery" ||
+          (decision.action === "fail_terminal" && decision.category === "fatal_auth")
+        ) {
+          if (decision.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(effectiveDispatcherAgent, decision.summary, decision.category);
+          }
           const actionableMsg = formatActionableProviderError({
             kind: "fatal_auth",
             errorMessage: msg,
@@ -2009,11 +2050,32 @@ export async function handleRouteTurnEffect(
             contentMd: `总控调度异常：${actionableMsg}`,
             status: "sent",
             payload: {
-              category: "fatal_auth",
+              category: decision.action === "waiting_auth_recovery" ? decision.category : "fatal_auth",
               actionHint: "switch_model",
               providerId: effectiveDispatcherAgent,
               failedModelId: coordFailedModelId ?? null,
             },
+          });
+          return;
+        }
+        if (decision.action === "fail_fast") {
+          const safeMsg = redactSensitiveText(decision.userMessage);
+          host.deps.db
+            .prepare(
+              "UPDATE dispatch_execution_events SET status = 'failed', detail_md = ? WHERE id = ?",
+            )
+            .run(safeMsg.slice(0, 240), planStartEventId);
+          host.deps.db
+            .prepare(
+              "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
+            )
+            .run(safeMsg.slice(0, 500), Date.now(), payload.projectId);
+          host.insertDispatchMessage(payload.projectId, {
+            role: "system",
+            kind: "error",
+            contentMd: `总控调度异常：${safeMsg}`,
+            status: "sent",
+            payload: { category: decision.category },
           });
           return;
         }
@@ -2164,9 +2226,11 @@ export function upsertCreativeReportAnchorMessage(
   );
   const contentMd = isExplorePlanConverted(plan)
     ? `创意报告已定稿并转为 ${plan.expandedTicketIds.length} 个执行工单：《${plan.title}》`
-    : card.revising
-      ? `正在整理创意报告 v${plan.revision}：《${plan.title}》`
-      : `创意报告 v${plan.revision} 已就绪：《${plan.title}》`;
+    : plan.status === "failed"
+      ? `创意报告探索失败：《${plan.title}》${plan.failureReason ? `（${redactSensitiveText(plan.failureReason).slice(0, 160)}）` : ""}`
+      : card.revising
+        ? `正在整理创意报告 v${plan.revision}：《${plan.title}》`
+        : `创意报告 v${plan.revision} 已就绪：《${plan.title}》`;
 
   let existingRow: { id: string; payload_json: string } | undefined;
   if (plan.anchorMessageId) {
@@ -2274,107 +2338,6 @@ export async function handleExploreTurnEffect(
     [payload.triggerId],
     payload.attachmentIds,
   );
-  const explorerTargetDecision = await host.resolveCapabilityDispatch({
-    settings,
-    request: {
-      activity: "explore_decide",
-      ...(settings.dispatchSchemaVersion === 3
-        ? { requiredTags: ["reasoning"] as ModelCapabilityId[], difficulty: "high" as const }
-        : {}),
-      phase: "initial",
-      contextHints: {
-        ...(promptImages.length > 0 ? { hasImages: true } : {}),
-      },
-    },
-  });
-  const t3Target = (() => {
-    if (
-      (settings.dispatchSchemaVersion === 2 || settings.dispatchSchemaVersion === 3) &&
-      explorerTargetDecision.resolved &&
-      explorerTargetDecision.selected
-    ) {
-      return {
-        providerId: explorerTargetDecision.selected.providerId,
-        modelId: explorerTargetDecision.selected.modelId || null,
-        modelEffort: explorerTargetDecision.selected.effort,
-        decision: explorerTargetDecision,
-      };
-    }
-    if (settings.dispatchSchemaVersion === 3) {
-      throw new Error(`方案探索无法启动：${explorerTargetDecision.reasonSummary}`);
-    }
-    const requestedModel = settings.tierT3Model.trim();
-    if (requestedModel) {
-      const matchedProvider = providers.find(
-        (p) =>
-          p.available &&
-          Array.isArray(p.models) &&
-          p.models.some((m) => m.id === requestedModel),
-      );
-      if (matchedProvider) {
-        return {
-          providerId: matchedProvider.id,
-          modelId: requestedModel,
-          modelEffort: null as string | null,
-          decision: explorerTargetDecision,
-        };
-      }
-      return {
-        providerId: settings.taskRouting.design?.providerId || settings.workerAgent,
-        modelId: requestedModel,
-        modelEffort: settings.taskRouting.design?.effort?.trim() || null,
-        decision: explorerTargetDecision,
-      };
-    }
-    if (settings.taskRouting.design?.enabled && settings.taskRouting.design.providerId) {
-      const designProvider = settings.taskRouting.design.providerId;
-      const designModel = settings.taskRouting.design.modelId.trim();
-      return {
-        providerId: designProvider,
-        modelId:
-          designModel ||
-          (designProvider === settings.workerAgent
-            ? settings.workerModel || null
-            : null),
-        modelEffort: settings.taskRouting.design.effort?.trim() || null,
-        decision: explorerTargetDecision,
-      };
-    }
-    return {
-      providerId: explorerTargetDecision.resolved && explorerTargetDecision.selected
-        ? explorerTargetDecision.selected.providerId
-        : settings.workerAgent,
-      modelId: explorerTargetDecision.resolved && explorerTargetDecision.selected
-        ? explorerTargetDecision.selected.modelId || null
-        : settings.workerModel || null,
-      modelEffort: explorerTargetDecision.resolved && explorerTargetDecision.selected
-        ? explorerTargetDecision.selected.effort
-        : settings.workerEffort || null,
-      decision: explorerTargetDecision,
-    };
-  })();
-
-  const explorerToken = host.mcpGateway.issueToken({
-    role: "explorer",
-    projectId: payload.projectId,
-  });
-  const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(explorerToken);
-  const constraintsExcerpt = readLedgerExcerptReadOnly(projectRoot, "CONSTRAINTS.md", 2500);
-  const stateDigestExcerpt = readLedgerExcerptReadOnly(projectRoot, "STATE_DIGEST.md", 2500);
-  const repoMapExcerpt = (() => {
-    if (!projectRoot || !fs.existsSync(projectRoot)) return "";
-    for (const candidate of resolveLedgerFileCandidates(projectRoot, "REPO_MAP.md")) {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        try {
-          return fs.readFileSync(candidate, "utf8").slice(0, 2000);
-        } catch {
-          return "";
-        }
-      }
-    }
-    return "";
-  })();
-  const tasteBlock = host.harness.buildTastePromptBlock(projectRoot);
   const editablePlanId = host.resolveEditableExplorePlanId(
     payload.projectId,
     payload.planId,
@@ -2382,57 +2345,11 @@ export async function handleExploreTurnEffect(
   const activePlan = editablePlanId ? host.harness.getPlan(editablePlanId) : null;
   const lane = payload.lane ?? activePlan?.lane ?? "L3_tech_explore";
 
-  const attachedQuotes = host.resolveQuotesFromTrigger(
-    "project",
-    payload.triggerId,
-    payload.quotes,
-  );
-  const quotesContextBlock = formatChatQuotesForPrompt(attachedQuotes, {
-    channel: "explorer",
-  });
-  const explorerInputText =
-    payload.text.trim() ||
-    (attachedQuotes.length > 0
-      ? deriveEffectiveTextWithQuotes("", attachedQuotes)
-      : "（请先研读现有工程与创意报告草案并给出方案建议）");
-
-  const initialPrompt = [
-    `你正在 GameStudio C2 只读创意探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的创意报告。`,
-    "- **严格只读纪律**：你只能读取工程源码、配置和项目账本以核实事实，**严禁修改任何文件、严禁执行命令或直接派单**。",
-    "- **结构化工具（严禁在主总控对话堆叠长回复）**：",
-    "  1. 使用 `explorer_update_plan` 创建或原地修订创意报告：将完整创意构想、方案对比与关键权衡以 Markdown 写入 `proposalMd`；将待制作人拍板的关键分歧（最多 3 题，首个选项带推荐默认）写入 `openQuestions`；同时维护文件级 `targetFiles` Task Todo 清单（同文件耦合步骤标注 `executionGranularity='substep'`，独立文件设为 `ticket`）。",
-    "  2. 如为批注修订轮次，请在 `changeSummary` 简述本版修改要点，并在 `resolvedAnnotationIds` 回传本轮已吸纳的批注 ID。",
-    "  3. `explorer_ask_user` 与 `explorer_reply` 均会被自动收纳进创意报告内部，不会刷屏到主总控对话流。",
-    lane === "L3_visual_anchor"
-      ? "- **视觉锚点优先（L3_visual_anchor）**：优先确定画风/布局方向与关键约束，给出 `visualAnchorRefs` / `previewHtmlPath` 建议并锁死 Non-Goals 后再允许展开施工工单。"
-      : "",
-    "",
-    buildOutputLanguageDirective(settings.outputLanguage, "worker"),
-    ...(constraintsExcerpt ? ["", "## 项目硬约束（CONSTRAINTS.md）", constraintsExcerpt] : []),
-    ...(stateDigestExcerpt ? ["", "## 现状摘要（STATE_DIGEST.md）", stateDigestExcerpt] : []),
-    ...(repoMapExcerpt ? ["", "## 目录索引（REPO_MAP.md）", repoMapExcerpt] : []),
-    ...(tasteBlock ? ["", tasteBlock] : []),
-    ...(activePlan
-      ? ["", "## 当前创意报告草案", JSON.stringify(activePlan, null, 2)]
-      : []),
-    ...(promptImages.length > 0
-      ? [
-          "",
-          "## 制作人附带图片参考（只读路径）",
-          ...promptImages.map((img) => `- ${img.name}: ${img.absPath}`),
-        ]
-      : []),
-    "",
-    "## 本轮制作人输入",
-    explorerInputText,
-    ...(quotesContextBlock ? ["", quotesContextBlock] : []),
-    "",
-    buildOutputLanguageReminder(settings.outputLanguage),
-  ]
-    .filter(Boolean)
-    .join("\n");
-
+  let explorerToken: string | null = null;
   let explorerSessionId: string | null = null;
+  let permanentFailureReason: string | null = null;
+  let downgradeNoticeText: string | null = null;
+
   host.state.activeExploreTurns.add(payload.projectId);
   host.state.exploreTurnActedProjects.delete(payload.projectId);
   if (activePlan) {
@@ -2451,14 +2368,177 @@ export async function handleExploreTurnEffect(
   host.syncProjectThreadState(payload.projectId);
   host.deps.onBroadcastDispatchUpdated?.(payload.projectId);
 
-  const explorerRecoveryKey = `explorer:${payload.projectId}`;
-  const explorerVisitedPools = new Set<string>();
-  let expProviderId = t3Target.providerId;
-  let expModelId = t3Target.modelId;
-  let expEffort: string | null = t3Target.modelEffort ?? null;
-  let expDecision: DispatchDecisionRecord | null = t3Target.decision ?? null;
-
   try {
+    const explorerTargetDecision = await host.resolveCapabilityDispatch({
+      settings,
+      request: {
+        activity: "explore_decide",
+        ...(settings.dispatchSchemaVersion === 3
+          ? {
+              requiredTags: ["reasoning"] as ModelCapabilityId[],
+              difficulty: "high" as const,
+              allowDifficultyDowngradeInPool: true,
+            }
+          : {}),
+        phase: "initial",
+        contextHints: {
+          ...(promptImages.length > 0 ? { hasImages: true } : {}),
+        },
+      },
+    });
+    const t3Target = (() => {
+      if (
+        (settings.dispatchSchemaVersion === 2 || settings.dispatchSchemaVersion === 3) &&
+        explorerTargetDecision.resolved &&
+        explorerTargetDecision.selected
+      ) {
+        return {
+          providerId: explorerTargetDecision.selected.providerId,
+          modelId: explorerTargetDecision.selected.modelId || null,
+          modelEffort: explorerTargetDecision.selected.effort,
+          decision: explorerTargetDecision,
+        };
+      }
+      if (settings.dispatchSchemaVersion === 3) {
+        throw new EffectPermanentFailureError(
+          "model_capability_mismatch",
+          redactSensitiveText(`方案探索无法启动：${explorerTargetDecision.reasonSummary}`),
+          { decision: explorerTargetDecision },
+        );
+      }
+      const requestedModel = settings.tierT3Model.trim();
+      if (requestedModel) {
+        const matchedProvider = providers.find(
+          (p) =>
+            p.available &&
+            Array.isArray(p.models) &&
+            p.models.some((m) => m.id === requestedModel),
+        );
+        if (matchedProvider) {
+          return {
+            providerId: matchedProvider.id,
+            modelId: requestedModel,
+            modelEffort: null as string | null,
+            decision: explorerTargetDecision,
+          };
+        }
+        return {
+          providerId: settings.taskRouting.design?.providerId || settings.workerAgent,
+          modelId: requestedModel,
+          modelEffort: settings.taskRouting.design?.effort?.trim() || null,
+          decision: explorerTargetDecision,
+        };
+      }
+      if (settings.taskRouting.design?.enabled && settings.taskRouting.design.providerId) {
+        const designProvider = settings.taskRouting.design.providerId;
+        const designModel = settings.taskRouting.design.modelId.trim();
+        return {
+          providerId: designProvider,
+          modelId:
+            designModel ||
+            (designProvider === settings.workerAgent
+              ? settings.workerModel || null
+              : null),
+          modelEffort: settings.taskRouting.design.effort?.trim() || null,
+          decision: explorerTargetDecision,
+        };
+      }
+      return {
+        providerId: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.providerId
+          : settings.workerAgent,
+        modelId: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.modelId || null
+          : settings.workerModel || null,
+        modelEffort: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.effort
+          : settings.workerEffort || null,
+        decision: explorerTargetDecision,
+      };
+    })();
+
+    explorerToken = host.mcpGateway.issueToken({
+      role: "explorer",
+      projectId: payload.projectId,
+    });
+    const mcpHttpUrl = host.mcpGateway.getHttpMcpUrl(explorerToken);
+    const constraintsExcerpt = readLedgerExcerptReadOnly(projectRoot, "CONSTRAINTS.md", 2500);
+    const stateDigestExcerpt = readLedgerExcerptReadOnly(projectRoot, "STATE_DIGEST.md", 2500);
+    const repoMapExcerpt = (() => {
+      if (!projectRoot || !fs.existsSync(projectRoot)) return "";
+      for (const candidate of resolveLedgerFileCandidates(projectRoot, "REPO_MAP.md")) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          try {
+            return fs.readFileSync(candidate, "utf8").slice(0, 2000);
+          } catch {
+            return "";
+          }
+        }
+      }
+      return "";
+    })();
+    const tasteBlock = host.harness.buildTastePromptBlock(projectRoot);
+
+    const attachedQuotes = host.resolveQuotesFromTrigger(
+      "project",
+      payload.triggerId,
+      payload.quotes,
+    );
+    const quotesContextBlock = formatChatQuotesForPrompt(attachedQuotes, {
+      channel: "explorer",
+    });
+    const explorerInputText =
+      payload.text.trim() ||
+      (attachedQuotes.length > 0
+        ? deriveEffectiveTextWithQuotes("", attachedQuotes)
+        : "（请先研读现有工程与创意报告草案并给出方案建议）");
+
+    const initialPrompt = [
+      `你正在 GameStudio C2 只读创意探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的创意报告。`,
+      "- **严格只读纪律**：你只能读取工程源码、配置和项目账本以核实事实，**严禁修改任何文件、严禁执行命令或直接派单**。",
+      "- **结构化工具（严禁在主总控对话堆叠长回复）**：",
+      "  1. 使用 `explorer_update_plan` 创建或原地修订创意报告：将完整创意构想、方案对比与关键权衡以 Markdown 写入 `proposalMd`；将待制作人拍板的关键分歧（最多 3 题，首个选项带推荐默认）写入 `openQuestions`；同时维护文件级 `targetFiles` Task Todo 清单（同文件耦合步骤标注 `executionGranularity='substep'`，独立文件设为 `ticket`）。",
+      "  2. 如为批注修订轮次，请在 `changeSummary` 简述本版修改要点，并在 `resolvedAnnotationIds` 回传本轮已吸纳的批注 ID。",
+      "  3. `explorer_ask_user` 与 `explorer_reply` 均会被自动收纳进创意报告内部，不会刷屏到主总控对话流。",
+      lane === "L3_visual_anchor"
+        ? "- **视觉锚点优先（L3_visual_anchor）**：优先确定画风/布局方向与关键约束，给出 `visualAnchorRefs` / `previewHtmlPath` 建议并锁死 Non-Goals 后再允许展开施工工单。"
+        : "",
+      "",
+      buildOutputLanguageDirective(settings.outputLanguage, "worker"),
+      ...(constraintsExcerpt ? ["", "## 项目硬约束（CONSTRAINTS.md）", constraintsExcerpt] : []),
+      ...(stateDigestExcerpt ? ["", "## 现状摘要（STATE_DIGEST.md）", stateDigestExcerpt] : []),
+      ...(repoMapExcerpt ? ["", "## 目录索引（REPO_MAP.md）", repoMapExcerpt] : []),
+      ...(tasteBlock ? ["", tasteBlock] : []),
+      ...(activePlan
+        ? ["", "## 当前创意报告草案", JSON.stringify(activePlan, null, 2)]
+        : []),
+      ...(promptImages.length > 0
+        ? [
+            "",
+            "## 制作人附带图片参考（只读路径）",
+            ...promptImages.map((img) => `- ${img.name}: ${img.absPath}`),
+          ]
+        : []),
+      "",
+      "## 本轮制作人输入",
+      explorerInputText,
+      ...(quotesContextBlock ? ["", quotesContextBlock] : []),
+      "",
+      buildOutputLanguageReminder(settings.outputLanguage),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const explorerRecoveryKey = `explorer:${payload.projectId}`;
+    const explorerVisitedPools = new Set<string>();
+    let expProviderId = t3Target.providerId;
+    let expModelId = t3Target.modelId;
+    let expEffort: string | null = t3Target.modelEffort ?? null;
+    let expDecision: DispatchDecisionRecord | null = t3Target.decision ?? null;
+    if (expDecision?.degradedFrom?.reasonSummary) {
+      downgradeNoticeText = expDecision.degradedFrom.reasonSummary;
+    }
+
     const explorerInitialPrompt = appendPluginMcpPromptHints(
       initialPrompt,
       "explorer",
@@ -2509,7 +2589,14 @@ export async function handleExploreTurnEffect(
           title: "方案探索会话启动",
           detailMd: payload.text.slice(0, 200),
           status: "running",
-          ...(expDecision ? { payload: { dispatchDecision: expDecision } } : {}),
+          ...(expDecision
+            ? {
+                payload: {
+                  dispatchDecision: expDecision,
+                  ...(expDecision.degradedFrom ? { degradedFrom: expDecision.degradedFrom } : {}),
+                },
+              }
+            : {}),
         });
         handle = await host.driver.startSession({
           projectId: payload.projectId,
@@ -2545,6 +2632,9 @@ export async function handleExploreTurnEffect(
           key: explorerRecoveryKey,
           rateLimitKey: host.quotaCooldowns.buildPoolKey(expProviderId, poolId),
           errorMessage: msg,
+          rawError: expErr,
+          providerId: expProviderId,
+          modelId: effExpModel,
           tracker: host.state.recoveryTracker,
           connectivityProbe: host.connectivityProbe,
           maxAutoHealRounds: 0,
@@ -2555,6 +2645,12 @@ export async function handleExploreTurnEffect(
           maxNetworkWaitMs: host.deps.maxNetworkWaitMs,
           authReprobeDelaysMs: host.deps.authReprobeDelaysMs,
         });
+        if (dec.action === "waiting_auth_recovery" || dec.action === "fail_fast") {
+          if (dec.action === "waiting_auth_recovery") {
+            markProviderAuthDirty(expProviderId, dec.summary, dec.category);
+          }
+          throw new EffectPermanentFailureError(dec.category, dec.summary);
+        }
         if (dec.action === "wait_network") {
           throw new EffectLaterError(dec.delayMs, dec.reason);
         }
@@ -2608,6 +2704,9 @@ export async function handleExploreTurnEffect(
         revCtx?.planId ?? activePlan?.id,
       );
       const existingTarget = targetId ? host.harness.getPlan(targetId) : null;
+      const explorerNoteText = downgradeNoticeText
+        ? `${fallbackText.slice(0, 1700)}\n\n> ${downgradeNoticeText}`
+        : fallbackText.slice(0, 2000);
       const nextPlan = existingTarget
         ? host.harness.createOrUpdatePlan({
             id: existingTarget.id,
@@ -2616,7 +2715,7 @@ export async function handleExploreTurnEffect(
             proposalMd: existingTarget.proposalMd.trim()
               ? existingTarget.proposalMd
               : fallbackText,
-            latestExplorerNote: fallbackText.slice(0, 2000),
+            latestExplorerNote: explorerNoteText,
             ...(revCtx
               ? {
                   bumpRevision: true,
@@ -2634,7 +2733,7 @@ export async function handleExploreTurnEffect(
             title: payload.text.trim().slice(0, 60) || "创意方案报告",
             summary: fallbackText.slice(0, 220),
             proposalMd: fallbackText,
-            latestExplorerNote: fallbackText.slice(0, 2000),
+            latestExplorerNote: explorerNoteText,
             revising: false,
           });
       host.state.activeExplorePlanIdsByProject.set(payload.projectId, nextPlan.id);
@@ -2667,6 +2766,9 @@ export async function handleExploreTurnEffect(
         ? err
         : new EffectShutdownAbortError("Server shutting down");
     }
+    if (err instanceof EffectPermanentFailureError) {
+      permanentFailureReason = redactSensitiveText(err.message).slice(0, 500);
+    }
     throw err;
   } finally {
     const trackedPlanId =
@@ -2681,22 +2783,50 @@ export async function handleExploreTurnEffect(
     if (trackedPlanId) {
       const latestPlan = host.harness.getPlan(trackedPlanId);
       if (latestPlan && !isExplorePlanConverted(latestPlan)) {
-        const settled = host.harness.createOrUpdatePlan({
-          id: latestPlan.id,
-          projectId: payload.projectId,
-          title: latestPlan.title,
-          status:
-            latestPlan.status === "exploring" &&
-            (latestPlan.proposalMd.trim().length > 0 ||
-              latestPlan.tasks.length > 0 ||
-              latestPlan.openQuestions.length > 0)
-              ? "ready"
-              : latestPlan.status,
-          revising: false,
-        });
-        host.upsertCreativeReportAnchorMessage(payload.projectId, settled, {
-          revising: false,
-        });
+        const isEmptyExploring =
+          latestPlan.status === "exploring" &&
+          latestPlan.proposalMd.trim().length === 0 &&
+          latestPlan.tasks.length === 0 &&
+          latestPlan.openQuestions.length === 0;
+        if (permanentFailureReason && isEmptyExploring) {
+          const now = Date.now();
+          const failedPlan: ExplorePlan = {
+            ...latestPlan,
+            status: "failed",
+            revising: false,
+            failureReason: permanentFailureReason,
+            failedAt: now,
+            latestExplorerNote: permanentFailureReason,
+            updatedAt: now,
+          };
+          host.deps.db
+            .prepare(
+              `UPDATE explore_plans
+               SET status = 'failed', failure_reason = ?, failed_at = ?, plan_json = ?, updated_at = ?
+               WHERE id = ? AND status != 'expanded'`,
+            )
+            .run(permanentFailureReason, now, JSON.stringify(failedPlan), now, latestPlan.id);
+          host.upsertCreativeReportAnchorMessage(payload.projectId, failedPlan, {
+            revising: false,
+          });
+        } else {
+          const settled = host.harness.createOrUpdatePlan({
+            id: latestPlan.id,
+            projectId: payload.projectId,
+            title: latestPlan.title,
+            status:
+              latestPlan.status === "exploring" &&
+              (latestPlan.proposalMd.trim().length > 0 ||
+                latestPlan.tasks.length > 0 ||
+                latestPlan.openQuestions.length > 0)
+                ? "ready"
+                : latestPlan.status,
+            revising: false,
+          });
+          host.upsertCreativeReportAnchorMessage(payload.projectId, settled, {
+            revising: false,
+          });
+        }
       } else if (latestPlan) {
         host.upsertCreativeReportAnchorMessage(payload.projectId, latestPlan, {
           revising: false,
@@ -2706,7 +2836,9 @@ export async function handleExploreTurnEffect(
     if (explorerSessionId) {
       await host.driver.stopSession(explorerSessionId).catch(() => undefined);
     }
-    host.mcpGateway.revokeToken(explorerToken);
+    if (explorerToken) {
+      host.mcpGateway.revokeToken(explorerToken);
+    }
     if (!host.state.closed) {
       host.syncProjectThreadState(payload.projectId);
       host.deps.onBroadcastDispatchUpdated?.(payload.projectId);

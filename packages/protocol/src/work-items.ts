@@ -1,11 +1,19 @@
 import { z } from "zod";
 import type { Task } from "./entities.js";
 import type { TaskStatus } from "./enums.js";
+import {
+  ExecutionAssigneeDisplaySchema,
+  ExecutionTelemetrySchema,
+  isActivelyExecutingPhase,
+  type ExecutionPhase,
+} from "./execution-telemetry.js";
 import { OrgMemberSummarySchema } from "./org.js";
+import { SchedulingErrorCategorySchema } from "./scheduling-errors.js";
 import {
   TaskReportDiffFilesResponseSchema,
   TaskReportTypeSchema,
 } from "./task-reports.js";
+import { WorkspaceModeV2Schema } from "./workspace-policy.js";
 
 export const WorkItemStatusSchema = z.enum([
   "planned",
@@ -143,6 +151,9 @@ export interface DeriveTaskLifecycleTicketLike {
   ticketStatus?: string | null;
   hasReport?: boolean;
   dependencyBlocked?: unknown | null;
+  telemetry?: { phase?: ExecutionPhase | string | null } | null;
+  executionPhase?: ExecutionPhase | string | null;
+  errorCategory?: string | null;
 }
 
 export interface DeriveTaskLifecyclePlanLike {
@@ -181,7 +192,6 @@ const STAGE_STEP_INDEX: Readonly<Record<TaskLifecycleStage, number>> = {
 const ACTIVE_WORKING_TICKET_STATUSES = new Set([
   "running",
   "starting",
-  "queued",
   "waiting_human",
   "needs_input",
   "ready_to_merge",
@@ -194,6 +204,16 @@ const ACTIVE_NON_REVIEW_TICKET_STATUSES = new Set([
   "queued",
   "waiting_human",
   "needs_input",
+]);
+
+const NON_ACTIVE_TELEMETRY_PHASES = new Set([
+  "waiting_schedule",
+  "waiting_executor",
+  "waiting_auth_recovery",
+  "waiting_auto_retry",
+  "failed",
+  "completed",
+  "canceled",
 ]);
 
 const REVIEW_TICKET_STATUSES = new Set([
@@ -219,6 +239,44 @@ function effectiveTicketStatus(ticket: DeriveTaskLifecycleTicketLike): string {
   return normalizeCanceledSpelling(ticket.ticketStatus ?? ticket.status);
 }
 
+function effectiveTicketPhase(ticket: DeriveTaskLifecycleTicketLike): string {
+  return String(ticket.telemetry?.phase ?? ticket.executionPhase ?? "")
+    .trim()
+    .toLowerCase();
+}
+
+function isTicketWaitingAuth(
+  ticket: DeriveTaskLifecycleTicketLike,
+  status: string,
+): boolean {
+  const phase = effectiveTicketPhase(ticket);
+  if (phase === "waiting_auth_recovery") return true;
+  const errCat = (ticket.errorCategory ?? "").trim().toLowerCase();
+  return (
+    status === "blocked" &&
+    (errCat === "auth_failed" || errCat === "credential_expired")
+  );
+}
+
+function isTicketEffectivelyFailed(
+  ticket: DeriveTaskLifecycleTicketLike,
+  status: string,
+): boolean {
+  return status === "failed" || effectiveTicketPhase(ticket) === "failed";
+}
+
+function isTicketActivelyWorking(
+  ticket: DeriveTaskLifecycleTicketLike,
+  status: string,
+): boolean {
+  const phase = effectiveTicketPhase(ticket);
+  if (phase) {
+    if (NON_ACTIVE_TELEMETRY_PHASES.has(phase)) return false;
+    if (isActivelyExecutingPhase(phase as ExecutionPhase)) return true;
+  }
+  return ACTIVE_WORKING_TICKET_STATUSES.has(status);
+}
+
 /**
  * Single source of truth deriving the 5-stage task lifecycle backbone,
  * 3 exception branches, and orthogonal needsYou intervention signal.
@@ -238,6 +296,16 @@ export function deriveTaskLifecycleStage(
   const explorePlans = input.explorePlans ?? [];
   const archived = input.archivedAt != null;
 
+  const hasAuthBlockedTicket = linkedTickets.some((t, idx) =>
+    isTicketWaitingAuth(t, ticketStatuses[idx]!),
+  );
+  const hasFailedTicket = linkedTickets.some((t, idx) =>
+    isTicketEffectivelyFailed(t, ticketStatuses[idx]!),
+  );
+  const hasActivelyWorkingTicket = linkedTickets.some((t, idx) =>
+    isTicketActivelyWorking(t, ticketStatuses[idx]!),
+  );
+
   // 1. Exception state
   let exception: TaskExceptionState = "none";
   if (
@@ -253,6 +321,7 @@ export function deriveTaskLifecycleStage(
     status === "waiting" ||
     Boolean(input.hasOpenBlocker) ||
     legacyStatus === "blocked" ||
+    hasAuthBlockedTicket ||
     ticketStatuses.some((s) => s === "blocked") ||
     linkedTickets.some(
       (t, idx) =>
@@ -265,8 +334,7 @@ export function deriveTaskLifecycleStage(
   ) {
     exception = "blocked";
   } else if (
-    (ticketStatuses.some((s) => s === "failed") &&
-      !ticketStatuses.some((s) => ACTIVE_WORKING_TICKET_STATUSES.has(s))) ||
+    (hasFailedTicket && !hasActivelyWorkingTicket) ||
     (!status && (standaloneTicketStatus === "failed" || standaloneJobStatus === "failed"))
   ) {
     exception = "failed";
@@ -279,6 +347,9 @@ export function deriveTaskLifecycleStage(
     if (status === "needs_you") {
       needsYou = true;
       needsYouReason = input.needsYouPayload?.question?.trim() || "等待人工拍板";
+    } else if (hasAuthBlockedTicket) {
+      needsYou = true;
+      needsYouReason = "等待模型认证恢复";
     } else if (
       ticketStatuses.some((s) => s === "merge_blocked") ||
       standaloneTicketStatus === "merge_blocked" ||
@@ -303,9 +374,20 @@ export function deriveTaskLifecycleStage(
   }
 
   // 3. Backbone 5-stage lifecycle (highest priority first)
-  const hasActiveNonReviewTicket = ticketStatuses.some((s) =>
-    ACTIVE_NON_REVIEW_TICKET_STATUSES.has(s),
-  );
+  const hasActiveNonReviewTicket = linkedTickets.some((t, idx) => {
+    const s = ticketStatuses[idx]!;
+    const p = effectiveTicketPhase(t);
+    if (
+      p &&
+      NON_ACTIVE_TELEMETRY_PHASES.has(p) &&
+      p !== "waiting_schedule" &&
+      p !== "waiting_executor"
+    ) {
+      return false;
+    }
+    if (p && isActivelyExecutingPhase(p as ExecutionPhase)) return true;
+    return ACTIVE_NON_REVIEW_TICKET_STATUSES.has(s);
+  });
   const allLinkedTicketsFinishedOrReported =
     linkedTickets.length > 0 &&
     linkedTickets.every(
@@ -347,6 +429,8 @@ export function deriveTaskLifecycleStage(
     input.lifecycleStage === "executing" ||
     status === "in_progress" ||
     status === "waiting" ||
+    hasFailedTicket ||
+    hasActivelyWorkingTicket ||
     ticketStatuses.some(
       (s) =>
         s === "running" ||
@@ -407,6 +491,10 @@ export const WorkItemLinkedTicketSummarySchema = z.object({
   createdAt: z.number().int().nonnegative().default(0),
   updatedAt: z.number().int().nonnegative().default(0),
   finishedAt: z.number().int().nullable().optional(),
+  telemetry: ExecutionTelemetrySchema.nullable().optional(),
+  errorCategory: SchedulingErrorCategorySchema.nullable().optional(),
+  errorSummary: z.string().max(500).nullable().optional(),
+  workspaceMode: WorkspaceModeV2Schema.nullable().optional(),
 });
 export type WorkItemLinkedTicketSummary = z.infer<
   typeof WorkItemLinkedTicketSummarySchema
@@ -457,6 +545,7 @@ export const WorkItemSchema = z.object({
   // Optional hydrated summaries
   owner: OrgMemberSummarySchema.nullable().optional(),
   assignee: OrgMemberSummarySchema.nullable().optional(),
+  effectiveAssignee: ExecutionAssigneeDisplaySchema.nullable().optional(),
   requester: OrgMemberSummarySchema.nullable().optional(),
   reviewer: OrgMemberSummarySchema.nullable().optional(),
   linkedTickets: z.array(WorkItemLinkedTicketSummarySchema).optional(),

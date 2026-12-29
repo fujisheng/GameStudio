@@ -4,18 +4,24 @@ import { ServiceError } from "../services/json-helpers.js";
 import {
   DEFAULT_MEMBER_RUNTIME_POLICY,
   DEFAULT_TICKET_DEPENDENCY_SPEC,
+  DEFAULT_WORKSPACE_POLICY_CONFIG,
   DispatchActivityIdSchema,
   DispatchDecisionRecordSchema,
   ExecutionModelSourceSchema,
+  ExecutionPhaseSchema,
+  ExecutionTelemetrySchema,
+  FileAccessModeSchema,
   IntentLaneSchema,
   MAX_HOOK_CHAIN_DEPTH,
   MandateFidelityMetadataSchema,
   ModelCapabilityIdSchema,
+  SchedulingErrorCategorySchema,
   SchedulingTaskTypeSchema,
   SprintContractSchema,
   TaskDifficultySchema,
   TicketDependencySpecSchema,
   TokenEconomyModeSchema,
+  WorkspaceModeV2Schema,
   auditCoordinatorBoundary,
   auditDependencyIntent,
   classifyDispatchActivity,
@@ -24,25 +30,34 @@ import {
   formatCoordinatorBoundaryRejection,
   formatDependencyIntentRejection,
   formatProducerUtterancesVerbatim,
+  isReadOnlyAnalysisRequest,
+  mapLegacyWorkspaceMode,
+  mapWorkspaceModeV2ToLegacy,
+  normalizeWorkspacePolicyConfig,
+  redactSensitiveText,
   resolveMemberRuntimePolicy,
   type DispatchActivityId,
   type DispatchDecisionRecord,
   type ExecutionModelSource,
+  type ExecutionPhase,
   type ExpandedTicketGroup,
   type ExplorePlan,
   type ExploreTodoTask,
+  type FileAccessMode,
   type IntentLane,
   type MandateFidelityMetadata,
   type MemberRuntimeTokenPolicy,
   type ModelCapabilityId,
   type ProducerUtterance,
   type ProjectHookRule,
+  type SchedulingErrorCategory,
   type SchedulingTaskType,
   type SprintContract,
   type TaskDifficulty,
   type TicketDependencyProgress,
   type TicketDependencySpec,
   type UpdateTicketDependenciesRequest,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import {
   resolveWorkerRouting,
@@ -100,6 +115,10 @@ interface TicketRow {
   dispatch_decision_json?: string | null;
   status: TicketStatus;
   workspace_mode: WorkspaceMode;
+  workspace_id?: string | null;
+  access_mode?: string | null;
+  requested_workspace_mode?: string | null;
+  full_checkout_reason?: string | null;
   worktree_path: string | null;
   branch_name: string | null;
   base_git_ref: string | null;
@@ -133,6 +152,11 @@ interface TicketRow {
   sprint_contract_json?: string | null;
   explore_plan_id?: string | null;
   hook_depth?: number | null;
+  error_category?: string | null;
+  error_detail_json?: string | null;
+  requires_user_action?: number | null;
+  execution_phase?: string | null;
+  execution_telemetry_json?: string | null;
   archived_at?: number | null;
   archived_reason?: string | null;
   created_at: number;
@@ -151,6 +175,8 @@ interface AssignmentRow {
   driver_session_id: string | null;
   status: AssignmentStatus;
   last_error: string | null;
+  error_category?: string | null;
+  error_detail_json?: string | null;
   started_at: number | null;
   ended_at: number | null;
   created_at: number;
@@ -230,6 +256,34 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
   const parsedDecision = rawDecision
     ? DispatchDecisionRecordSchema.safeParse(rawDecision)
     : null;
+  const parsedErrorCategory = row.error_category
+    ? SchedulingErrorCategorySchema.safeParse(row.error_category)
+    : null;
+  const parsedErrorDetailRaw = parseJsonSafe<Record<string, unknown> | null>(
+    row.error_detail_json,
+    null,
+  );
+  const parsedExecutionPhase = row.execution_phase
+    ? ExecutionPhaseSchema.safeParse(row.execution_phase)
+    : null;
+  const rawTelemetry = parseJsonSafe<unknown>(row.execution_telemetry_json, null);
+  const parsedTelemetry = rawTelemetry
+    ? ExecutionTelemetrySchema.safeParse(rawTelemetry)
+    : null;
+  const parsedAccessMode = row.access_mode
+    ? FileAccessModeSchema.safeParse(row.access_mode)
+    : null;
+  const parsedRequestedWsMode = row.requested_workspace_mode
+    ? WorkspaceModeV2Schema.safeParse(row.requested_workspace_mode)
+    : null;
+  const safeRetainedReason = row.retained_reason
+    ? redactSensitiveText(row.retained_reason)
+    : null;
+  const safeErrorSummary = parsedTelemetry?.success && parsedTelemetry.data.errorSummary
+    ? redactSensitiveText(parsedTelemetry.data.errorSummary).slice(0, 500)
+    : safeRetainedReason
+      ? safeRetainedReason.slice(0, 500)
+      : null;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -246,12 +300,18 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     dispatchDecision: parsedDecision?.success ? parsedDecision.data : null,
     status: row.status,
     workspaceMode: row.workspace_mode,
+    workspaceId: row.workspace_id ?? null,
+    accessMode: parsedAccessMode?.success ? parsedAccessMode.data : null,
+    requestedWorkspaceMode: parsedRequestedWsMode?.success
+      ? parsedRequestedWsMode.data
+      : null,
+    fullCheckoutReason: row.full_checkout_reason ?? null,
     worktreePath: row.worktree_path,
     branchName: row.branch_name,
     baseGitRef: row.base_git_ref,
     targetBranch: row.target_branch,
     mergeCommitSha: row.merge_commit_sha,
-    retainedReason: row.retained_reason,
+    retainedReason: safeRetainedReason,
     dependsOn: parseJsonSafe<string[]>(row.depends_on_json, []),
     dependencySpec: row.dependency_spec_json
       ? parseDependencySpec(row.dependency_spec_json)
@@ -284,6 +344,12 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     sprintContract: parsedSprintContract?.success ? parsedSprintContract.data : null,
     explorePlanId: row.explore_plan_id ?? null,
     hookDepth: typeof row.hook_depth === "number" ? row.hook_depth : 0,
+    errorCategory: parsedErrorCategory?.success ? parsedErrorCategory.data : null,
+    errorDetail: parsedErrorDetailRaw && typeof parsedErrorDetailRaw === "object" ? parsedErrorDetailRaw : null,
+    errorSummary: safeErrorSummary,
+    requiresUserAction: Number(row.requires_user_action ?? 0) === 1,
+    executionPhase: parsedExecutionPhase?.success ? parsedExecutionPhase.data : null,
+    telemetry: parsedTelemetry?.success ? parsedTelemetry.data : null,
     archivedAt: row.archived_at ?? null,
     archivedReason: row.archived_reason ?? null,
     createdAt: row.created_at,
@@ -293,6 +359,13 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
 }
 
 function mapAssignmentRow(row: AssignmentRow): SchedulingAssignment {
+  const parsedErrCat = row.error_category
+    ? SchedulingErrorCategorySchema.safeParse(row.error_category)
+    : null;
+  const parsedErrDetail = parseJsonSafe<Record<string, unknown> | null>(
+    row.error_detail_json,
+    null,
+  );
   return {
     id: row.id,
     ticketId: row.ticket_id,
@@ -303,7 +376,9 @@ function mapAssignmentRow(row: AssignmentRow): SchedulingAssignment {
     modelEffort: row.model_effort?.trim() || null,
     driverSessionId: row.driver_session_id,
     status: row.status,
-    lastError: row.last_error,
+    lastError: row.last_error ? redactSensitiveText(row.last_error) : null,
+    errorCategory: parsedErrCat?.success ? parsedErrCat.data : null,
+    errorDetail: parsedErrDetail && typeof parsedErrDetail === "object" ? parsedErrDetail : null,
     startedAt: row.started_at,
     endedAt: row.ended_at,
     createdAt: row.created_at,
@@ -399,6 +474,118 @@ export function isReadOnlyNonCodingTicket(
     return false;
   }
   return READ_ONLY_REVIEW_OR_DOC_RE.test(combined);
+}
+
+function readProjectWorkspacePolicyFromDb(db: Database.Database, projectId: string) {
+  try {
+    const row = db
+      .prepare("SELECT workspace_policy_json FROM project_org_configs WHERE project_id = ?")
+      .get(projectId) as { workspace_policy_json?: string | null } | undefined;
+    if (!row?.workspace_policy_json) return DEFAULT_WORKSPACE_POLICY_CONFIG;
+    return normalizeWorkspacePolicyConfig(JSON.parse(row.workspace_policy_json));
+  } catch {
+    return DEFAULT_WORKSPACE_POLICY_CONFIG;
+  }
+}
+
+function resolveInitialWorkspaceSpec(
+  db: Database.Database,
+  projectId: string,
+  params: {
+    title: string;
+    mandate: string;
+    roleLabel: string;
+    taskType?: SchedulingTaskType;
+    workspaceMode?: WorkspaceMode;
+    requestedWorkspaceMode?: WorkspaceModeV2 | null;
+    accessMode?: FileAccessMode | null;
+    fullCheckoutReason?: string | null;
+  },
+): {
+  workspaceMode: WorkspaceMode;
+  requestedWorkspaceMode: WorkspaceModeV2 | null;
+  accessMode: FileAccessMode;
+  fullCheckoutReason: string | null;
+} {
+  const policy = readProjectWorkspacePolicyFromDb(db, projectId);
+  const explicitV2 = params.requestedWorkspaceMode ?? null;
+  if (explicitV2) {
+    const accessMode: FileAccessMode =
+      params.accessMode ??
+      (explicitV2 === "shared_readonly"
+        ? "readonly"
+        : explicitV2 === "full_worktree"
+          ? "full_write"
+          : "scoped_write");
+    return {
+      workspaceMode: mapWorkspaceModeV2ToLegacy(explicitV2),
+      requestedWorkspaceMode: explicitV2,
+      accessMode,
+      fullCheckoutReason: params.fullCheckoutReason ?? null,
+    };
+  }
+  if (params.workspaceMode === "isolated_worktree") {
+    const mode = policy.defaultMode === "shared_readonly" ? "adaptive_worktree" : policy.defaultMode;
+    return {
+      workspaceMode: "isolated_worktree",
+      requestedWorkspaceMode: mode,
+      accessMode:
+        params.accessMode ?? (mode === "full_worktree" ? "full_write" : "scoped_write"),
+      fullCheckoutReason: params.fullCheckoutReason ?? null,
+    };
+  }
+  if (params.workspaceMode === "serial_shared") {
+    const explicitWrite =
+      params.accessMode === "scoped_write" || params.accessMode === "full_write";
+    const readOnly =
+      params.accessMode === "readonly" ||
+      (!explicitWrite &&
+        params.taskType !== "coding" &&
+        (isReadOnlyAnalysisRequest(`${params.title}\n${params.mandate}`) ||
+          isParallelResearchTicket(params)));
+    return {
+      workspaceMode: "serial_shared",
+      requestedWorkspaceMode: readOnly
+        ? (policy.readonlyMode ?? "shared_readonly")
+        : null,
+      accessMode: params.accessMode ?? (readOnly ? "readonly" : "scoped_write"),
+      fullCheckoutReason: params.fullCheckoutReason ?? null,
+    };
+  }
+  const combined = `${params.title}\n${params.mandate}`;
+  const explicitWrite =
+    params.accessMode === "scoped_write" || params.accessMode === "full_write";
+  if (
+    !explicitWrite &&
+    (params.accessMode === "readonly" ||
+      isReadOnlyAnalysisRequest(combined) ||
+      isParallelResearchTicket(params))
+  ) {
+    const roMode = policy.readonlyMode ?? "shared_readonly";
+    return {
+      workspaceMode: mapWorkspaceModeV2ToLegacy(roMode),
+      requestedWorkspaceMode: roMode,
+      accessMode: "readonly",
+      fullCheckoutReason: params.fullCheckoutReason ?? null,
+    };
+  }
+  const defMode = mapLegacyWorkspaceMode(policy.defaultMode) ?? "adaptive_worktree";
+  return {
+    workspaceMode: mapWorkspaceModeV2ToLegacy(defMode),
+    requestedWorkspaceMode: defMode,
+    accessMode:
+      params.accessMode ?? (defMode === "full_worktree" ? "full_write" : "scoped_write"),
+    fullCheckoutReason: params.fullCheckoutReason ?? null,
+  };
+}
+
+function serializeRedactedErrorDetail(detail: unknown): string | null {
+  if (detail === undefined || detail === null) return null;
+  try {
+    return redactSensitiveText(JSON.stringify(detail)).slice(0, 2000);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -600,6 +787,10 @@ export class SchedulingEngine {
     providerId?: string;
     modelId?: string | null;
     modelEffort?: string | null;
+    workspaceMode?: WorkspaceMode;
+    requestedWorkspaceMode?: WorkspaceModeV2 | null;
+    accessMode?: FileAccessMode | null;
+    fullCheckoutReason?: string | null;
     ownerMemberId: string;
     itemId?: string | null;
     missionId?: string | null;
@@ -688,6 +879,16 @@ export class SchedulingEngine {
       }
     }
     const initialStatus: TicketStatus = hasUnmetDep ? "waiting_deps" : "queued";
+    const initialWorkspace = resolveInitialWorkspaceSpec(this.db, input.projectId, {
+      title: input.title.trim(),
+      mandate: input.mandate.trim(),
+      roleLabel,
+      taskType: liveRouting.taskType,
+      workspaceMode: input.workspaceMode,
+      requestedWorkspaceMode: input.requestedWorkspaceMode,
+      accessMode: input.accessMode,
+      fullCheckoutReason: input.fullCheckoutReason,
+    });
     let postCreateDepActions: DependencyEvalAction[] = [];
 
     this.db.transaction(() => {
@@ -696,10 +897,11 @@ export class SchedulingEngine {
           `INSERT INTO scheduling_tickets (
              id, project_id, title, mandate, producer_verbatim, coordinator_summary,
              role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
-             status, workspace_mode, depends_on_json, active_assignment_id,
+             status, workspace_mode, requested_workspace_mode, access_mode, full_checkout_reason,
+             depends_on_json, active_assignment_id,
              provider_id, model_id, model_effort, model_tier, model_source,
              owner_member_id, item_id, mission_id, batch_id, worktree_gc_after, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           ticketId,
@@ -715,6 +917,10 @@ export class SchedulingEngine {
           JSON.stringify(liveRouting.requiredCapabilities ?? []),
           liveRouting.dispatchDecision ? JSON.stringify(liveRouting.dispatchDecision) : null,
           initialStatus,
+          initialWorkspace.workspaceMode,
+          initialWorkspace.requestedWorkspaceMode,
+          initialWorkspace.accessMode,
+          initialWorkspace.fullCheckoutReason,
           JSON.stringify(resolvedDependsOn),
           hasUnmetDep ? null : assignmentId,
           liveRouting.providerId,
@@ -1772,8 +1978,18 @@ export class SchedulingEngine {
         const ticketId = batchCtx?.preAllocatedIds.get(batchIndex) ?? shortId("tkt");
         const assignmentId = shortId("asg");
         const inputId = shortId("inp");
-        const workspaceMode: WorkspaceMode = item.workspaceMode ?? "isolated_worktree";
         const roleLabel = item.roleLabel?.trim() || "开发";
+        const initialWorkspace = resolveInitialWorkspaceSpec(this.db, projectId, {
+          title: item.title.trim(),
+          mandate: finalMandate,
+          roleLabel,
+          taskType: item.taskType ?? "coding",
+          workspaceMode: item.workspaceMode,
+          requestedWorkspaceMode: item.requestedWorkspaceMode,
+          accessMode: item.accessMode,
+          fullCheckoutReason: item.fullCheckoutReason,
+        });
+        const workspaceMode: WorkspaceMode = initialWorkspace.workspaceMode;
         const depSpec: TicketDependencySpec = TicketDependencySpecSchema.parse(
           item.dependencySpec ?? DEFAULT_TICKET_DEPENDENCY_SPEC,
         );
@@ -2003,14 +2219,14 @@ export class SchedulingEngine {
               `INSERT INTO scheduling_tickets (
                  id, project_id, title, mandate, producer_verbatim, coordinator_summary, mandate_fidelity_json,
                  role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
-                 status, workspace_mode,
+                 status, workspace_mode, requested_workspace_mode, access_mode, full_checkout_reason,
                  depends_on_json, dependency_spec_json, origin_message_id, origin_scope, origin_global_message_id,
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                  owner_member_id, item_id, mission_id, batch_id, worktree_gc_after,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -2028,6 +2244,9 @@ export class SchedulingEngine {
               dispatchDecisionJson,
               initialStatus,
               workspaceMode,
+              initialWorkspace.requestedWorkspaceMode,
+              initialWorkspace.accessMode,
+              initialWorkspace.fullCheckoutReason,
               JSON.stringify(resolvedDependsOn),
               depSpecJson,
               item.triggerId,
@@ -2321,6 +2540,10 @@ export class SchedulingEngine {
     ticketId: string,
     workspace: {
       workspaceMode?: WorkspaceMode;
+      workspaceId?: string | null;
+      accessMode?: FileAccessMode | null;
+      requestedWorkspaceMode?: WorkspaceModeV2 | null;
+      fullCheckoutReason?: string | null;
       worktreePath: string | null;
       branchName: string | null;
       baseGitRef: string | null;
@@ -2332,6 +2555,10 @@ export class SchedulingEngine {
       .prepare(
         `UPDATE scheduling_tickets
          SET workspace_mode = COALESCE(?, workspace_mode),
+             workspace_id = COALESCE(?, workspace_id),
+             access_mode = COALESCE(?, access_mode),
+             requested_workspace_mode = COALESCE(?, requested_workspace_mode),
+             full_checkout_reason = COALESCE(?, full_checkout_reason),
              worktree_path = ?,
              branch_name = ?,
              base_git_ref = ?,
@@ -2341,6 +2568,10 @@ export class SchedulingEngine {
       )
       .run(
         workspace.workspaceMode ?? null,
+        workspace.workspaceId ?? null,
+        workspace.accessMode ?? null,
+        workspace.requestedWorkspaceMode ?? null,
+        workspace.fullCheckoutReason ?? null,
         workspace.worktreePath,
         workspace.branchName,
         workspace.baseGitRef,
@@ -2728,7 +2959,11 @@ export class SchedulingEngine {
   markTicketWaitingRecovery(
     ticketId: string,
     retainedReason: string,
+    errorMeta?: { category?: SchedulingErrorCategory | null; detail?: unknown },
   ): SchedulingTicket {
+    const safeReason = redactSensitiveText(retainedReason).slice(0, 500);
+    const safeDetailJson = serializeRedactedErrorDetail(errorMeta?.detail);
+    const category = errorMeta?.category ?? null;
     const updated = this.db.transaction(() => {
       const ticket = this.getTicket(ticketId);
       if (!ticket) {
@@ -2742,19 +2977,288 @@ export class SchedulingEngine {
         this.db
           .prepare(
             `UPDATE scheduling_assignments
-             SET status = 'interrupted', last_error = ?, ended_at = COALESCE(ended_at, ?)
+             SET status = 'interrupted',
+                 last_error = ?,
+                 error_category = COALESCE(?, error_category),
+                 error_detail_json = COALESCE(?, error_detail_json),
+                 ended_at = COALESCE(ended_at, ?)
              WHERE id = ? AND status IN ('pending', 'running')`,
           )
-          .run(retainedReason.slice(0, 500), now, ticket.activeAssignmentId);
+          .run(safeReason, category, safeDetailJson, now, ticket.activeAssignmentId);
       }
       this.db
         .prepare(
           `UPDATE scheduling_tickets
-           SET status = 'queued', retained_reason = ?, human_action = NULL,
-               worktree_gc_after = NULL, updated_at = ?
+           SET status = 'queued',
+               retained_reason = ?,
+               error_category = COALESCE(?, error_category),
+               error_detail_json = COALESCE(?, error_detail_json),
+               human_action = NULL,
+               worktree_gc_after = NULL,
+               updated_at = ?
            WHERE id = ?`,
         )
-        .run(retainedReason.slice(0, 500), now, ticketId);
+        .run(safeReason, category, safeDetailJson, now, ticketId);
+      this.onTicketChanged?.(ticketId);
+      return this.getTicket(ticketId)!;
+    })();
+    this.slots.release(ticketId);
+    return updated;
+  }
+
+  /** Transitions a ticket immediately to `blocked` / `waiting_auth_recovery`, preserving workspace. */
+  markTicketWaitingAuthRecovery(
+    ticketId: string,
+    input: {
+      category: "auth_failed" | "credential_expired";
+      summary: string;
+      recoveryHint?: string | null;
+      detail?: unknown;
+    },
+  ): SchedulingTicket {
+    const safeSummary = redactSensitiveText(input.summary).slice(0, 440);
+    const safeHint = input.recoveryHint
+      ? redactSensitiveText(input.recoveryHint).slice(0, 400)
+      : null;
+    const safeDetailJson = serializeRedactedErrorDetail(input.detail);
+    const retainedReason = `auth_recovery:${safeSummary}`.slice(0, 500);
+    const updated = this.db.transaction(() => {
+      const ticket = this.getTicket(ticketId);
+      if (!ticket) {
+        throw new Error(`Ticket '${ticketId}' not found`);
+      }
+      if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
+        return ticket;
+      }
+      const now = Date.now();
+      if (ticket.activeAssignmentId) {
+        this.db
+          .prepare(
+            `UPDATE scheduling_assignments
+             SET status = 'interrupted',
+                 last_error = ?,
+                 error_category = ?,
+                 error_detail_json = COALESCE(?, error_detail_json),
+                 ended_at = COALESCE(ended_at, ?)
+             WHERE id = ? AND status IN ('pending', 'running')`,
+          )
+          .run(safeSummary, input.category, safeDetailJson, now, ticket.activeAssignmentId);
+      }
+      this.db
+        .prepare("DELETE FROM scheduling_effects WHERE kind = 'launch_assignment' AND effect_key = ?")
+        .run(ticketId);
+      this.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'blocked',
+               execution_phase = 'waiting_auth_recovery',
+               error_category = ?,
+               error_detail_json = COALESCE(?, error_detail_json),
+               requires_user_action = 1,
+               retained_reason = ?,
+               human_action = ?,
+               worktree_gc_after = NULL,
+               ended_at = NULL,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(input.category, safeDetailJson, retainedReason, safeHint, now, ticketId);
+      this.onTicketChanged?.(ticketId);
+      return this.getTicket(ticketId)!;
+    })();
+    this.slots.release(ticketId);
+    return updated;
+  }
+
+  /** Fast-fails a ticket on non-retryable config/CLI/disk/permission errors with redacted details. */
+  markTicketFastFailed(
+    ticketId: string,
+    input: {
+      category: SchedulingErrorCategory;
+      summary: string;
+      recoveryHint?: string | null;
+      detail?: unknown;
+      requiresUserAction?: boolean;
+    },
+  ): SchedulingTicket {
+    const safeSummary = redactSensitiveText(input.summary).slice(0, 500);
+    const safeHint = input.recoveryHint
+      ? redactSensitiveText(input.recoveryHint).slice(0, 400)
+      : null;
+    const safeDetailJson = serializeRedactedErrorDetail(input.detail);
+    const reportJson = JSON.stringify({
+      state: "failed",
+      summary: safeSummary,
+      ...(safeHint ? { humanAction: safeHint } : {}),
+    });
+    const updated = this.db.transaction(() => {
+      const ticket = this.getTicket(ticketId);
+      if (!ticket) {
+        throw new Error(`Ticket '${ticketId}' not found`);
+      }
+      if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
+        return ticket;
+      }
+      const now = Date.now();
+      const failedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "failed", now);
+      if (ticket.activeAssignmentId) {
+        this.db
+          .prepare(
+            `UPDATE scheduling_assignments
+             SET status = 'failed',
+                 last_error = ?,
+                 error_category = ?,
+                 error_detail_json = COALESCE(?, error_detail_json),
+                 ended_at = COALESCE(ended_at, ?)
+             WHERE id = ? AND status IN ('pending', 'running', 'interrupted')`,
+          )
+          .run(safeSummary, input.category, safeDetailJson, now, ticket.activeAssignmentId);
+      }
+      this.db
+        .prepare("DELETE FROM scheduling_effects WHERE kind = 'launch_assignment' AND effect_key = ?")
+        .run(ticketId);
+      this.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'failed',
+               execution_phase = 'failed',
+               error_category = ?,
+               error_detail_json = COALESCE(?, error_detail_json),
+               requires_user_action = ?,
+               latest_report_json = ?,
+               retained_reason = ?,
+               human_action = ?,
+               worktree_gc_after = ?,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          input.category,
+          safeDetailJson,
+          input.requiresUserAction === false ? 0 : 1,
+          reportJson,
+          `failed:${safeSummary.slice(0, 480)}`,
+          safeHint,
+          failedGcAfter,
+          now,
+          ticketId,
+        );
+      this.onTicketChanged?.(ticketId);
+      return this.getTicket(ticketId)!;
+    })();
+    this.slots.release(ticketId);
+    return updated;
+  }
+
+  /** Resumes a ticket in place, preserving ticket ID, work item ID, and existing workspace. */
+  resumeTicketFromRecovery(
+    ticketId: string,
+    opts: {
+      mode: "auth_recovered" | "retry_now" | "upgrade_workspace";
+      nextExecutionPhase: ExecutionPhase;
+      workspacePatch?: {
+        workspaceId?: string;
+        workspaceMode?: WorkspaceMode;
+        worktreePath?: string | null;
+        branchName?: string | null;
+        baseGitRef?: string | null;
+        targetBranch?: string | null;
+        accessMode?: FileAccessMode;
+        requestedWorkspaceMode?: WorkspaceModeV2;
+        fullCheckoutReason?: string | null;
+      };
+    },
+  ): SchedulingTicket {
+    const updated = this.db.transaction(() => {
+      const ticket = this.getTicket(ticketId);
+      if (!ticket) {
+        throw new Error(`Ticket '${ticketId}' not found`);
+      }
+      if (
+        ticket.status === "merged" ||
+        ticket.status === "merging" ||
+        ticket.status === "ready_to_merge"
+      ) {
+        throw new Error(`Ticket '${ticketId}' is in status '${ticket.status}' and cannot resume`);
+      }
+      const now = Date.now();
+      this.db
+        .prepare("DELETE FROM scheduling_effects WHERE kind = 'stop_session' AND effect_key = ?")
+        .run(ticketId);
+      this.db
+        .prepare("DELETE FROM scheduling_effects WHERE kind = 'launch_assignment' AND effect_key = ?")
+        .run(ticketId);
+      const maxRow = this.db
+        .prepare(
+          "SELECT COALESCE(MAX(attempt_no), 0) AS max_attempt FROM scheduling_assignments WHERE ticket_id = ?",
+        )
+        .get(ticketId) as { max_attempt: number };
+      const assignmentId = shortId("asg");
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_assignments (
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, ?, 'worker', ?, ?, ?, 'pending', ?)`,
+        )
+        .run(
+          assignmentId,
+          ticketId,
+          maxRow.max_attempt + 1,
+          ticket.providerId,
+          ticket.modelId,
+          ticket.modelEffort ?? "",
+          now,
+        );
+      const wp = opts.workspacePatch;
+      this.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'queued',
+               execution_phase = ?,
+               active_assignment_id = ?,
+               error_category = NULL,
+               error_detail_json = NULL,
+               requires_user_action = 0,
+               retained_reason = NULL,
+               human_action = NULL,
+               worktree_gc_after = NULL,
+               ended_at = NULL,
+               workspace_id = COALESCE(?, workspace_id),
+               workspace_mode = COALESCE(?, workspace_mode),
+               worktree_path = CASE WHEN ? THEN ? ELSE worktree_path END,
+               branch_name = CASE WHEN ? THEN ? ELSE branch_name END,
+               base_git_ref = COALESCE(?, base_git_ref),
+               target_branch = COALESCE(?, target_branch),
+               access_mode = COALESCE(?, access_mode),
+               requested_workspace_mode = COALESCE(?, requested_workspace_mode),
+               full_checkout_reason = COALESCE(?, full_checkout_reason),
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          opts.nextExecutionPhase,
+          assignmentId,
+          wp?.workspaceId ?? null,
+          wp?.workspaceMode ?? null,
+          wp && "worktreePath" in wp ? 1 : 0,
+          wp?.worktreePath ?? null,
+          wp && "branchName" in wp ? 1 : 0,
+          wp?.branchName ?? null,
+          wp?.baseGitRef ?? null,
+          wp?.targetBranch ?? null,
+          wp?.accessMode ?? null,
+          wp?.requestedWorkspaceMode ?? null,
+          wp?.fullCheckoutReason ?? null,
+          now,
+          ticketId,
+        );
+      this.effects.enqueue("launch_assignment", ticketId, {
+        projectId: ticket.projectId,
+        ticketId,
+        assignmentId,
+        priorityHuman: true,
+        recovery: true,
+      });
       this.onTicketChanged?.(ticketId);
       return this.getTicket(ticketId)!;
     })();
@@ -3216,6 +3720,7 @@ export class SchedulingEngine {
 
       if (report.state === "blocked") {
         shouldReleaseSlot = true;
+        const safeBlockedSummary = redactSensitiveText(report.summary);
         const nextStatus: TicketStatus = hasHumanQuestion ? "waiting_human" : "blocked";
         this.db
           .prepare(
@@ -3226,9 +3731,9 @@ export class SchedulingEngine {
           )
           .run(
             nextStatus,
-            reportJson,
+            JSON.stringify({ ...report, summary: safeBlockedSummary }),
             report.humanAction ?? null,
-            `blocked:${report.summary.slice(0, 120)}`,
+            `blocked:${safeBlockedSummary.slice(0, 120)}`,
             now,
             ticketId,
           );
@@ -3237,6 +3742,7 @@ export class SchedulingEngine {
 
       if (report.state === "failed") {
         shouldReleaseSlot = true;
+        const safeFailSummary = redactSensitiveText(report.summary);
         const failedGcAfter = this.computeWorktreeGcAfter(ticket.projectId, "failed", now);
         if (ticket.activeAssignmentId) {
           enqueueStopForActiveAssignment();
@@ -3246,19 +3752,20 @@ export class SchedulingEngine {
                SET status = 'failed', last_error = ?, ended_at = ?
                WHERE id = ?`,
             )
-            .run(report.summary.slice(0, 500), now, ticket.activeAssignmentId);
+            .run(safeFailSummary.slice(0, 500), now, ticket.activeAssignmentId);
         }
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = 'failed', latest_report_json = ?, human_action = ?,
+             SET status = 'failed', execution_phase = 'failed',
+                 latest_report_json = ?, human_action = ?,
                  retained_reason = ?, worktree_gc_after = ?, updated_at = ?
              WHERE id = ?`,
           )
           .run(
-            reportJson,
+            JSON.stringify({ ...report, summary: safeFailSummary }),
             report.humanAction ?? null,
-            `failed:${report.summary.slice(0, 120)}`,
+            `failed:${safeFailSummary.slice(0, 120)}`,
             failedGcAfter,
             now,
             ticketId,
@@ -3292,14 +3799,22 @@ export class SchedulingEngine {
 
       // state === 'ready'
       shouldReleaseSlot = true;
+      const isSharedReadOnly =
+        (ticket.accessMode === "readonly" ||
+          (ticket.requestedWorkspaceMode === "shared_readonly" &&
+            ticket.accessMode !== "scoped_write" &&
+            ticket.accessMode !== "full_write")) &&
+        !ticket.branchName;
       const needsWorktreeMerge =
-        ticket.workspaceMode === "isolated_worktree" || Boolean(ticket.branchName);
-      const isReadOnlyTask = isReadOnlyNonCodingTicket(ticket);
+        !isSharedReadOnly &&
+        (ticket.workspaceMode === "isolated_worktree" || Boolean(ticket.branchName));
+      const isReadOnlyTask = isSharedReadOnly || isReadOnlyNonCodingTicket(ticket);
       const needsSerialGate =
+        !isSharedReadOnly &&
         !needsWorktreeMerge &&
         (ticket.hookDepth ?? 0) < MAX_HOOK_CHAIN_DEPTH &&
         (!isReadOnlyTask || Boolean(this.shouldRunSerialPostReviewOrApproval?.(ticket)));
-      const enteringMergeGate = needsWorktreeMerge || needsSerialGate;
+      const enteringMergeGate = !isSharedReadOnly && (needsWorktreeMerge || needsSerialGate);
       const runtimePolicy = this.resolveProjectRuntimePolicy(ticket.projectId);
       const stopDelayMs =
         enteringMergeGate && !isReadOnlyTask && runtimePolicy.workerReviewGraceMs > 0
@@ -3333,11 +3848,12 @@ export class SchedulingEngine {
         this.db
           .prepare(
             `UPDATE scheduling_tickets
-             SET status = 'merged', latest_report_json = ?, human_action = NULL,
+             SET status = 'merged', execution_phase = 'completed',
+                 latest_report_json = ?, human_action = NULL,
                  worktree_gc_after = ?, ended_at = ?, updated_at = ?
              WHERE id = ?`,
           )
-          .run(reportJson, now, now, now, ticketId);
+          .run(reportJson, isSharedReadOnly ? null : now, now, now, ticketId);
       }
       return this.getTicket(ticketId)!;
     })();
@@ -4621,6 +5137,12 @@ export class SchedulingEngine {
           }
         }
         const initialStatus: TicketStatus = hasUnmet ? "waiting_deps" : "queued";
+        const expandedWorkspace = resolveInitialWorkspaceSpec(this.db, projectId, {
+          title: t.title,
+          mandate,
+          roleLabel: t.roleLabel || "开发",
+          taskType: t.taskType,
+        });
         const boundItemId =
           options?.itemIdByTaskKey?.get(t.key) ?? planWorkItemId ?? null;
 
@@ -4629,13 +5151,13 @@ export class SchedulingEngine {
             `INSERT INTO scheduling_tickets (
                id, project_id, item_id, title, mandate, producer_verbatim, coordinator_summary,
                role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
-               status, workspace_mode,
+               status, workspace_mode, requested_workspace_mode, access_mode, full_checkout_reason,
                depends_on_json, origin_message_id, origin_scope,
                active_assignment_id, provider_id, model_id,
                model_tier, model_source,
                intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           )
           .run(
             ticketId,
@@ -4652,6 +5174,10 @@ export class SchedulingEngine {
             expandedReqCapsJson,
             expandedDecisionJson,
             initialStatus,
+            expandedWorkspace.workspaceMode,
+            expandedWorkspace.requestedWorkspaceMode,
+            expandedWorkspace.accessMode,
+            expandedWorkspace.fullCheckoutReason,
             JSON.stringify(dependsOnIds),
             plan.id,
             hasUnmet ? null : assignmentId,

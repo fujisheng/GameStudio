@@ -1,11 +1,22 @@
 import { useState } from "react";
-import type { OrgMessage, StructuredMention } from "@gamestudio/protocol";
+import {
+  EXECUTION_PHASE_META,
+  deriveExecutionPhaseFromLegacy,
+  type ExecutionTelemetry,
+  type ModelDegradationNotice,
+  type OrgMessage,
+  type SchedulingErrorCategory,
+  type StructuredMention,
+  type WorkspaceModeV2,
+} from "@gamestudio/protocol";
 import { api } from "../../../lib/api";
 import { extractMentionsFromOrgMessage } from "../../../lib/mentions/parser";
 import type { MentionMemberLike } from "../../../lib/mentions/types";
 import { splitDiffFilePath } from "../../../lib/report-diff-utils";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
+import { useOptionalStudio } from "../../../lib/store";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
+import { StudioTooltip } from "../../ui/StudioTooltip";
 import { Button } from "../../ui/Button";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -55,6 +66,14 @@ interface ParsedProgressItem {
   title: string;
   roleLabel: string | null;
   status: string;
+  ticketStatus: string | null;
+  recoveryState: string | null;
+  lastError: string | null;
+  errorCategory: SchedulingErrorCategory | null;
+  workspaceMode: WorkspaceModeV2 | null;
+  telemetry: ExecutionTelemetry | null;
+  degradedFrom: ModelDegradationNotice | null;
+  checkoutPercent: number | null;
 }
 
 interface ParsedDecisionOption {
@@ -147,11 +166,39 @@ function parseProgressItems(payload: Record<string, unknown>): ParsedProgressIte
     const rec = entry as Record<string, unknown>;
     const jobId = readString(rec, ["jobId", "ticketId", "id"]);
     if (!jobId) continue;
+    const telemetry =
+      rec.telemetry && typeof rec.telemetry === "object"
+        ? (rec.telemetry as ExecutionTelemetry)
+        : null;
+    const rawDegraded =
+      rec.degradedFrom && typeof rec.degradedFrom === "object"
+        ? (rec.degradedFrom as ModelDegradationNotice)
+        : (telemetry?.degradedFrom ?? null);
+    const rawCheckout =
+      rec.checkoutProgress && typeof rec.checkoutProgress === "object"
+        ? (rec.checkoutProgress as { percent?: unknown })
+        : (telemetry?.checkoutProgress ?? null);
+    const checkoutPercent =
+      rawCheckout && typeof rawCheckout.percent === "number" && Number.isFinite(rawCheckout.percent)
+        ? Math.max(0, Math.min(100, Math.round(rawCheckout.percent)))
+        : null;
+    const recoveryRec =
+      rec.recovery && typeof rec.recovery === "object"
+        ? (rec.recovery as Record<string, unknown>)
+        : null;
     out.push({
       jobId,
       title: readString(rec, ["title", "taskTitle", "label", "name"]) || jobId,
       roleLabel: readString(rec, ["roleLabel", "role"]),
       status: readString(rec, ["status", "ticketStatus"]) || "in_progress",
+      ticketStatus: readString(rec, ["ticketStatus"]),
+      recoveryState: readString(rec, ["recoveryState"]) || (recoveryRec ? readString(recoveryRec, ["state"]) : null),
+      lastError: readString(rec, ["lastError", "errorSummary"]) || (recoveryRec ? readString(recoveryRec, ["reason"]) : null),
+      errorCategory: (readString(rec, ["errorCategory"]) as SchedulingErrorCategory | null) ?? telemetry?.errorCategory ?? null,
+      workspaceMode: (readString(rec, ["workspaceMode"]) as WorkspaceModeV2 | null) ?? telemetry?.workspaceMode ?? null,
+      telemetry,
+      degradedFrom: rawDegraded,
+      checkoutPercent,
     });
   }
   return out;
@@ -345,9 +392,11 @@ export function OrgMessageCard({
   onActionDone,
 }: OrgMessageCardProps) {
   const rightDock = useOptionalRightDockActions();
+  const studio = useOptionalStudio();
   const isCompact = useIsCompactViewport();
   const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
+  const [busyRecoveryJobId, setBusyRecoveryJobId] = useState<string | null>(null);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
   const [busyDecisionChoice, setBusyDecisionChoice] = useState<string | null>(null);
   const [localDecisionChoice, setLocalDecisionChoice] = useState<string | null>(null);
@@ -866,32 +915,138 @@ export function OrgMessageCard({
             </div>
           </div>
 
-          {progressItems.length > 0 ? (
-            <div className="space-y-0.5 pt-0.5">
-              {progressItems.map((item) => (
-                <button
-                  key={item.jobId}
-                  type="button"
-                  data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
-                  onClick={() => openAgentSession(item.jobId)}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[28px] sm:py-1"
-                >
-                  <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
-                    <StatusDot tone={statusToTone(item.status)} size={6} />
-                    <span className="truncate">{item.title}</span>
-                    {item.roleLabel ? (
-                      <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        · {item.roleLabel}
+          {progressItems.length > 0 ? (() => {
+            const liveTelemetryMap = studio?.executionTelemetryByTicketId ?? {};
+            const enrichedItems = progressItems.map((item) => {
+              const live = liveTelemetryMap[item.jobId] ?? null;
+              const effectiveTelemetry =
+                live && item.telemetry
+                  ? live.updatedAt >= item.telemetry.updatedAt
+                    ? live
+                    : item.telemetry
+                  : (live ?? item.telemetry);
+              const phase = deriveExecutionPhaseFromLegacy({
+                telemetry: effectiveTelemetry,
+                ticketStatus: item.ticketStatus,
+                jobStatus: item.status,
+                recoveryState: item.recoveryState,
+                lastError: item.lastError,
+                errorCategory: effectiveTelemetry?.errorCategory ?? item.errorCategory,
+              });
+              const meta = EXECUTION_PHASE_META[phase];
+              const pct =
+                effectiveTelemetry?.checkoutProgress?.percent != null
+                  ? Math.max(0, Math.min(100, Math.round(effectiveTelemetry.checkoutProgress.percent)))
+                  : item.checkoutPercent;
+              const degraded = effectiveTelemetry?.degradedFrom ?? item.degradedFrom;
+              const errorCat = effectiveTelemetry?.errorCategory ?? item.errorCategory;
+              return { item, phase, meta, pct, degraded, errorCat };
+            });
+            const recoveryAuthItem = enrichedItems.find((e) => e.phase === "waiting_auth_recovery");
+            const recoveryModelItem = enrichedItems.find((e) => e.errorCat === "model_capability_mismatch");
+            const handleResumeAuth = async (targetJobId: string) => {
+              if (busyRecoveryJobId) return;
+              setBusyRecoveryJobId(targetJobId);
+              setActionError(null);
+              try {
+                await api.resumeTicketRecovery(projectId, targetJobId, { mode: "auth_recovered" });
+                onActionDone?.();
+              } catch (err) {
+                setActionError(err instanceof Error ? err.message : "恢复执行失败");
+              } finally {
+                setBusyRecoveryJobId(null);
+              }
+            };
+
+            return (
+              <div className="space-y-1 pt-0.5">
+                <div className="space-y-0.5">
+                  {enrichedItems.map(({ item, phase, meta, pct, degraded }) => (
+                    <button
+                      key={item.jobId}
+                      type="button"
+                      data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
+                      data-execution-phase={phase}
+                      onClick={() => openAgentSession(item.jobId)}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[28px] sm:py-1"
+                    >
+                      <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
+                        <StatusDot tone={meta.tone} pulse={meta.pulse} size={6} />
+                        <span className="truncate">{item.title}</span>
+                        {item.roleLabel ? (
+                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            · {item.roleLabel}
+                          </span>
+                        ) : null}
+                        {degraded ? (
+                          <StudioTooltip content={degraded.reasonSummary}>
+                            <span
+                              data-testid={`org-msg-degraded-${item.jobId}`}
+                              className="shrink-0 text-[11px] text-[var(--warning,var(--gs-warning))]"
+                            >
+                              降级自 {degraded.requestedModelId || degraded.requestedProviderId}
+                            </span>
+                          </StudioTooltip>
+                        ) : null}
+                      </span>
+                      <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        {meta.shortLabelZh}
+                        {(phase === "checking_out_files" || phase === "downloading_lfs") && pct !== null
+                          ? ` ${pct}%`
+                          : ""}{" "}
+                        ›
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {recoveryAuthItem || recoveryModelItem ? (
+                  <div
+                    data-testid={`org-msg-progress-recovery-${message.id}`}
+                    className="gs-hairline-t flex flex-wrap items-center justify-end gap-1.5 pt-2"
+                  >
+                    {actionError ? (
+                      <span className="mr-auto text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                        {actionError}
                       </span>
                     ) : null}
-                  </span>
-                  <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {formatStatusZh(item.status)} ›
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      testId={`org-msg-recovery-settings-${message.id}`}
+                      className="min-h-[44px] sm:min-h-[28px]"
+                      onClick={() => studio?.openSettings("models")}
+                    >
+                      {recoveryAuthItem ? "去修复认证" : "模型设置"}
+                    </Button>
+                    {recoveryAuthItem ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        loading={busyRecoveryJobId === recoveryAuthItem.item.jobId}
+                        disabled={Boolean(busyRecoveryJobId)}
+                        testId={`org-msg-recovery-resume-${message.id}`}
+                        className="min-h-[44px] sm:min-h-[28px]"
+                        onClick={() => void handleResumeAuth(recoveryAuthItem.item.jobId)}
+                      >
+                        认证已恢复，继续执行
+                      </Button>
+                    ) : recoveryModelItem ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        testId={`org-msg-recovery-switch-${message.id}`}
+                        className="min-h-[44px] sm:min-h-[28px]"
+                        onClick={() => studio?.openSettings("models")}
+                      >
+                        切换可用模型
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })() : null}
         </div>
       ) : null}
 

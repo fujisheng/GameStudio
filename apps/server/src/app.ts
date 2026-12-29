@@ -11,9 +11,12 @@ import fastify, {
 } from "fastify";
 import {
   DEFAULT_MEMBER_RUNTIME_POLICY,
+  ModelDegradationNoticeSchema,
   TokenEconomyModeSchema,
   isBotMemberKind,
+  redactSensitiveText,
   resolveMemberRuntimePolicy,
+  type BotReplyPolicy,
 } from "@gamestudio/protocol";
 import { AuthService } from "./auth/auth-service.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
@@ -835,6 +838,11 @@ export async function buildServer(
             import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
           >
         >[1]["liveActivity"];
+        telemetry?: Parameters<
+          NonNullable<
+            import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
+          >
+        >[1]["telemetry"];
       },
     ) => {
       wsHubRef.current?.broadcastToWeb(projectId, {
@@ -844,6 +852,7 @@ export async function buildServer(
         assignmentId: payload.assignmentId ?? null,
         entry: payload.entry,
         liveActivity: payload.liveActivity ?? null,
+        telemetry: payload.telemetry ?? null,
         ts: Date.now(),
       });
     };
@@ -935,6 +944,9 @@ export async function buildServer(
       onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
       onBroadcastOrgMessageCreated: broadcastOrgMessageCreated,
       onBroadcastWorkerStream: broadcastWorkerStream,
+      onBroadcastExecutionTelemetry: (ev) => {
+        wsHubRef.current?.broadcastToWeb(ev.projectId, ev);
+      },
       enableStartupWarmup,
       ...options?.schedulingOptions,
     });
@@ -1559,10 +1571,50 @@ export async function buildServer(
       workItemService,
       memoryFreshnessService,
       {
-        createDirectTicketForWorkItem: (input) =>
-          createDirectTicketForMember(schedulingOrchestrator, input),
-        createBatchTicketsForMember: (input) =>
-          createBatchTicketsForMember(schedulingOrchestrator, input),
+        createDirectTicketForWorkItem: (input) => {
+          const created = createDirectTicketForMember(schedulingOrchestrator, input);
+          if (input.workspaceMode || input.accessMode || input.fullCheckoutReason) {
+            db.prepare(
+              `UPDATE scheduling_tickets
+               SET requested_workspace_mode = COALESCE(?, requested_workspace_mode),
+                   access_mode = COALESCE(?, access_mode),
+                   full_checkout_reason = COALESCE(?, full_checkout_reason),
+                   updated_at = ?
+               WHERE id = ?`,
+            ).run(
+              input.workspaceMode ?? null,
+              input.accessMode ?? null,
+              input.fullCheckoutReason ?? null,
+              Date.now(),
+              created.ticketId,
+            );
+          }
+          return created;
+        },
+        createBatchTicketsForMember: (input) => {
+          const created = createBatchTicketsForMember(schedulingOrchestrator, input);
+          for (let i = 0; i < created.tickets.length; i += 1) {
+            const meta = input.items[i];
+            const tkt = created.tickets[i]!;
+            if (meta && (meta.workspaceMode || meta.accessMode || meta.fullCheckoutReason)) {
+              db.prepare(
+                `UPDATE scheduling_tickets
+                 SET requested_workspace_mode = COALESCE(?, requested_workspace_mode),
+                     access_mode = COALESCE(?, access_mode),
+                     full_checkout_reason = COALESCE(?, full_checkout_reason),
+                     updated_at = ?
+                 WHERE id = ?`,
+              ).run(
+                meta.workspaceMode ?? null,
+                meta.accessMode ?? null,
+                meta.fullCheckoutReason ?? null,
+                Date.now(),
+                tkt.ticketId,
+              );
+            }
+          }
+          return created;
+        },
         createExplorePlan: (input) =>
           createExplorePlanForMember(schedulingOrchestrator, input),
         retryTicket: (input) =>
@@ -1622,12 +1674,38 @@ export async function buildServer(
           schedulingOrchestrator.effects.kick();
         },
         onTurnUpdated: (turn) => {
+          const snap = (turn.inputSnapshot ?? {}) as Record<string, unknown>;
+          const rawReplyPolicy = snap.replyPolicy;
+          const replyPolicy: BotReplyPolicy | undefined =
+            rawReplyPolicy === "mandatory_reply" || rawReplyPolicy === "optional_no_reply"
+              ? rawReplyPolicy
+              : undefined;
+          const reasonSummary =
+            typeof snap.reasonSummary === "string" && snap.reasonSummary.trim()
+              ? redactSensitiveText(snap.reasonSummary).slice(0, 300)
+              : undefined;
+          const errorSummary = turn.errorMessage
+            ? redactSensitiveText(turn.errorMessage).slice(0, 500)
+            : null;
+          const degradedParsed =
+            snap.degradedFrom && typeof snap.degradedFrom === "object"
+              ? ModelDegradationNoticeSchema.safeParse(snap.degradedFrom)
+              : null;
           wsHub.broadcastToWeb(isGlobalOrgScopeId(turn.projectId) ? null : turn.projectId, {
             type: "bot_turn.updated",
             projectId: turn.projectId,
             memberId: turn.memberId,
             turnId: turn.id,
             status: turn.status,
+            threadId: turn.threadId ?? null,
+            triggerMessageId: turn.triggerMessageId ?? null,
+            missionId: turn.missionId ?? null,
+            outcome: turn.outcome,
+            ...(replyPolicy ? { replyPolicy } : {}),
+            heldReason: turn.heldReason ?? null,
+            ...(reasonSummary !== undefined ? { reasonSummary } : {}),
+            errorSummary,
+            ...(degradedParsed?.success ? { degradedFrom: degradedParsed.data } : {}),
             ts: Date.now(),
           });
         },
@@ -1643,6 +1721,9 @@ export async function buildServer(
       },
     );
     botTurnRunnerRef = botTurnRunner;
+    schedulingOrchestrator.setBotTurnDeadLetterHandler(({ turnId, errorMessage }) => {
+      botTurnRunner.markTurnDeadLetterFailed(turnId, errorMessage);
+    });
     const studioMemberService = new StudioMemberService(
       db,
       orgSettingsService,
@@ -2034,6 +2115,13 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
+    unityPreviewService.setWorkspaceGuard((projectId, targetDir, opts) => {
+      schedulingOrchestrator.workspaceManager.assertUnityEditorSafe(
+        projectId,
+        targetDir,
+        opts,
+      );
+    });
     cleanupUnityPreview = unityPreviewService;
     const systemFontsService = new SystemFontsService();
     const onboardingService = new OnboardingService({ db, config });

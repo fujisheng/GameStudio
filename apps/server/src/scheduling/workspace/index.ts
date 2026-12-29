@@ -1,0 +1,61 @@
+export {
+  AsyncSemaphore,
+  DEFAULT_LARGE_REPO_PREP_CONCURRENCY,
+  DEFAULT_LIGHT_REPO_PREP_CONCURRENCY,
+  WorkspacePrepSemaphorePool,
+  WorkspaceWriteLock,
+  checkFreeDiskSpace,
+  type DiskSpaceCheckOptions,
+  type DiskSpaceCheckResult,
+  type StatfsFn,
+  type WorkspaceLockState,
+} from "./disk-and-locks.js";
+
+export {
+  UnityAsmdefGraphResolver,
+  UnityMetaCompanionResolver,
+  clearWorkspaceProfileCache,
+  computeAlwaysIncludeForProfile,
+  detectProjectWorkspaceProfile,
+  expandPathsWithMetaCompanions,
+  lfsPatternMatchesPath,
+  type AsmdefDependencyGraph,
+  type AsmdefNode,
+  type AsmdefResolutionResult,
+  type ProjectWorkspaceProfile,
+} from "./unity-workspace-analyzer.js";
+
+export {
+  PROTECTED_GC_TICKET_STATUSES,
+  canSafelyDeleteWorkspace,
+  captureWorkspaceIntegritySnapshot,
+  verifyReadOnlyIntegrity,
+  type FileFingerprint,
+  type IntegrityCheckResult,
+  type IntegrityViolation,
+  type SafeDeleteWorkspaceDeps,
+  type SafeDeleteWorkspaceLeaseInput,
+  type SafeDeleteWorkspaceResult,
+  type WorkspaceIntegritySnapshot,
+} from "./integrity-guard.js";
+
+export {
+  WorkspaceManager,
+  assertSafeRepoRelPath,
+  assertUnityWorkspaceSafetyFromDb,
+  clearGitCapabilityCache,
+  detectGitLfsAvailable,
+  ensureGitCapabilities,
+  isForbiddenSecretPath,
+  normalizeRepoRelPath,
+  type ExpandWorkspacePathsOptions,
+  type ExpandWorkspacePathsResult,
+  type GitCapabilitiesInfo,
+  type PrepareWorkspaceParams,
+  type UpgradeWorkspaceParams,
+  type UpgradeWorkspaceResult,
+  type WorkerRuntimeEnv,
+  type WorkspaceLeaseRecord,
+  type WorkspaceManagerOptions,
+  type WorkspaceProgressEvent,
+} from "./workspace-manager.js";

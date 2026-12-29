@@ -22,9 +22,9 @@ describe("Failure Classification & Unified Recovery Policy (TDD)", () => {
 
     expect(
       classifyFailure("启动或运行异常：ACP error (-32000): Authentication required"),
-    ).toBe("auth_or_network_ambiguous");
+    ).toBe("fatal_auth");
     expect(classifyFailure("Silent sign-in failed; token refresh failed")).toBe(
-      "auth_or_network_ambiguous",
+      "fatal_auth",
     );
 
     expect(
@@ -89,17 +89,16 @@ describe("Failure Classification & Unified Recovery Policy (TDD)", () => {
     expect(expired.category).toBe("network_timeout");
   });
 
-  it("disambiguates ACP -32000 Authentication required using ConnectivityProbe + short buffer before failing", async () => {
+  it("routes ACP -32000 Authentication required immediately to waiting_auth_recovery without probing connectivity", async () => {
     const tracker = new RecoveryTracker();
-    let online = false;
+    let probeCalls = 0;
     const probe: ConnectivityProbe = {
-      check: async () =>
-        online
-          ? { reachable: true, detail: "ok" }
-          : { reachable: false, detail: "ENOTFOUND" },
+      check: async () => {
+        probeCalls += 1;
+        return { reachable: false, detail: "ENOTFOUND" };
+      },
     };
 
-    // Offline -> classified as waiting_network, never fatal auth
     const offlineAuth = await evaluateRecoveryDecision({
       key: "tkt-auth-1",
       errorMessage: "ACP error (-32000): Authentication required",
@@ -108,45 +107,31 @@ describe("Failure Classification & Unified Recovery Policy (TDD)", () => {
       maxAutoHealRounds: 2,
       now: 10_000,
     });
-    expect(offlineAuth.action).toBe("wait_network");
-    expect(offlineAuth.userMessage).toContain("网络");
+    expect(offlineAuth.action).toBe("waiting_auth_recovery");
+    if (offlineAuth.action === "waiting_auth_recovery") {
+      expect(offlineAuth.category).toBe("auth_failed");
+      expect(offlineAuth.retryable).toBe(false);
+      expect(offlineAuth.requiresUserAction).toBe(true);
+      expect(offlineAuth.userMessage).toContain("登录");
+    }
+    expect(probeCalls).toBe(0);
 
-    // Online -> allows 2 short re-probe buffers to absorb post-reconnect OAuth/proxy jitter
-    online = true;
-    const buf1 = await evaluateRecoveryDecision({
+    const tokenRefreshAuth = await evaluateRecoveryDecision({
       key: "tkt-auth-2",
-      errorMessage: "ACP error (-32000): Authentication required",
+      errorMessage: "Silent sign-in failed; token refresh failed",
       tracker,
       connectivityProbe: probe,
       maxAutoHealRounds: 0,
       now: 20_000,
     });
-    expect(buf1.action).toBe("wait_network");
-    expect(buf1.delayMs).toBe(5_000);
-
-    const buf2 = await evaluateRecoveryDecision({
-      key: "tkt-auth-2",
-      errorMessage: "ACP error (-32000): Authentication required",
-      tracker,
-      connectivityProbe: probe,
-      maxAutoHealRounds: 0,
-      now: 25_000,
-    });
-    expect(buf2.action).toBe("wait_network");
-    expect(buf2.delayMs).toBe(15_000);
-
-    // 3rd failure while network IS online -> fatal_auth terminal error with clear instruction
-    const fatal = await evaluateRecoveryDecision({
-      key: "tkt-auth-2",
-      errorMessage: "ACP error (-32000): Authentication required",
-      tracker,
-      connectivityProbe: probe,
-      maxAutoHealRounds: 0,
-      now: 40_000,
-    });
-    expect(fatal.action).toBe("fail_terminal");
-    expect(fatal.category).toBe("fatal_auth");
-    expect(fatal.userMessage).toContain("登录");
+    expect(tokenRefreshAuth.action).toBe("waiting_auth_recovery");
+    if (tokenRefreshAuth.action === "waiting_auth_recovery") {
+      expect(tokenRefreshAuth.category).toBe("credential_expired");
+      expect(tokenRefreshAuth.retryable).toBe(false);
+      expect(tokenRefreshAuth.requiresUserAction).toBe(true);
+      expect(tokenRefreshAuth.userMessage).toContain("登录");
+    }
+    expect(probeCalls).toBe(0);
   });
 
   it("enforces maxAutoHealRounds for retryable execution failures before terminating", async () => {

@@ -132,6 +132,11 @@ export class UnityGamePreviewProvider
       },
       install: (projectId, options) => {
         const { unityDir, workspacePath, storageRoot } = this.requireUnityDir(projectId);
+        this.deps.unityPreviewService.assertUnityEditorWorkspaceSafe(
+          projectId,
+          unityDir,
+          { operation: "modify_manifest" },
+        );
         return installUnityLivePreviewUpmPackage(unityDir, workspacePath, {
           stageDir: path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME),
           ...options,
@@ -139,6 +144,11 @@ export class UnityGamePreviewProvider
       },
       update: (projectId, options) => {
         const { unityDir, storageRoot } = this.requireUnityDir(projectId);
+        this.deps.unityPreviewService.assertUnityEditorWorkspaceSafe(
+          projectId,
+          unityDir,
+          { operation: "modify_manifest" },
+        );
         return updateUnityLivePreviewUpmPackage(unityDir, {
           stageDir: path.join(storageRoot, "upm", UNITY_UPM_PACKAGE_NAME),
           ...options,
@@ -146,14 +156,29 @@ export class UnityGamePreviewProvider
       },
       uninstall: (projectId) => {
         const { unityDir } = this.requireUnityDir(projectId);
+        this.deps.unityPreviewService.assertUnityEditorWorkspaceSafe(
+          projectId,
+          unityDir,
+          { operation: "modify_manifest" },
+        );
         return uninstallUnityLivePreviewUpmPackage(unityDir);
       },
       rollback: (projectId) => {
         const { unityDir } = this.requireUnityDir(projectId);
+        this.deps.unityPreviewService.assertUnityEditorWorkspaceSafe(
+          projectId,
+          unityDir,
+          { operation: "modify_manifest" },
+        );
         return rollbackUnityLivePreviewUpmPackage(unityDir);
       },
       cleanupLegacyAssets: (projectId) => {
         const { unityDir } = this.requireUnityDir(projectId);
+        this.deps.unityPreviewService.assertUnityEditorWorkspaceSafe(
+          projectId,
+          unityDir,
+          { operation: "modify_manifest" },
+        );
         return cleanupLegacyAssetsBridge(unityDir);
       },
     };

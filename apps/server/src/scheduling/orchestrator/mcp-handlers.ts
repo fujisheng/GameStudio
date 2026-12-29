@@ -32,6 +32,7 @@ import {
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
+  mapLegacyWorkspaceMode,
   modelTierToLegacyTier,
   normalizeActivityRoutingConfig,
   normalizeCapabilityPoolsConfig,
@@ -42,8 +43,10 @@ import {
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  redactSensitiveText,
   resolveLaneExecutionPolicy,
   resolveModelPoolDispatch,
+  type WorkspaceModeV2,
   type BlindReviewResult,
   type ChatInteractionMode,
   type ChatQuote,
@@ -336,6 +339,116 @@ function mirrorExplorePlanCardToOrg(
   } catch {
     // Non-fatal: never block scheduling/explorer flow
   }
+}
+
+export async function handleWorkspaceUpgradeApprovalRequired(
+  host: OrchestratorHost,
+  req: {
+    projectId: string;
+    ticketId: string | null;
+    upgradeEventId: string;
+    fromWorkspaceId: string;
+    fromMode: string;
+    toMode: string;
+    estimatedDeltaBytes: number;
+    estimatedDeltaFiles: number;
+    reason: string;
+    fullCheckoutReason: string | null;
+  },
+): Promise<void> {
+  const { projectId, ticketId } = req;
+  if (!ticketId) return;
+  const t = host.engine.getTicket(ticketId);
+  if (!t || t.projectId !== projectId) return;
+
+  const safeReason = redactSensitiveText(req.reason).slice(0, 300);
+  const question = `工单「${t.title}」请求将工作区从 ${req.fromMode} 升级为 ${req.toMode}：${safeReason}`;
+  const targetMode = (
+    req.toMode === "shared_readonly" ||
+    req.toMode === "sparse_worktree" ||
+    req.toMode === "adaptive_worktree" ||
+    req.toMode === "full_worktree"
+      ? req.toMode
+      : "adaptive_worktree"
+  ) as WorkspaceModeV2;
+
+  host.engine.workerReport(ticketId, {
+    state: "blocked",
+    summary: question,
+    humanAction: question,
+  });
+  host.telemetryTracker.transitionPhase(ticketId, "waiting_user_approval", {
+    projectId,
+    workItemId: t.itemId ?? null,
+    missionId: t.missionId ?? null,
+    waitingReason: question.slice(0, 300),
+    recoveryActions: [
+      {
+        kind: "upgrade_workspace",
+        label: "批准升级工作区",
+        primary: true,
+        targetWorkspaceMode: targetMode,
+      },
+    ],
+  });
+
+  supersedePendingDecisionCards(host.deps.db, projectId, {
+    ticketId,
+    reason: "已被新的工作区升级审批请求替代",
+  });
+  const options = ["批准升级并继续", "保持只读模式"];
+  const decisionOptions = options.map((label, idx) => ({
+    id: `opt_${idx + 1}`,
+    label,
+  }));
+  const payload = {
+    ticketId,
+    workerJobId: ticketId,
+    workspaceUpgradeApproval: true,
+    upgradeEventId: req.upgradeEventId,
+    fromWorkspaceId: req.fromWorkspaceId,
+    fromMode: req.fromMode,
+    toMode: req.toMode,
+    reason: safeReason,
+    fullCheckoutReason: req.fullCheckoutReason,
+    estimatedDeltaBytes: req.estimatedDeltaBytes,
+    estimatedDeltaFiles: req.estimatedDeltaFiles,
+    title: `工作区升级审批：${t.title}`,
+    question,
+    cardStatus: "pending_decision",
+    options: decisionOptions,
+  };
+  const projectDecisionMsgId = host.insertDispatchMessage(projectId, {
+    role: "dispatcher",
+    kind: "decision_card",
+    contentMd: question,
+    status: "pending_decision",
+    payload,
+  });
+  if (t.missionId || t.ownerMemberId) {
+    try {
+      upsertStructuredCardMessageInDb(
+        host.deps.db,
+        {
+          projectId,
+          missionId: t.missionId ?? null,
+          ownerMemberId: t.ownerMemberId ?? null,
+          workItemId: t.itemId ?? null,
+          cardKind: "decision_card",
+          subject: `工作区升级审批：${t.title}`,
+          bodyMd: question,
+          payload,
+          idempotencyKey: `card:workspace_upgrade:${req.upgradeEventId}`,
+          sourceDispatchMessageId: projectDecisionMsgId,
+          onDuplicate: "update",
+        },
+        { onCardPersisted: (ev) => notifyStructuredCardPersisted(host, ev) },
+      );
+    } catch {
+      // Non-fatal: never block MCP handler response
+    }
+  }
+  host.projectTicketState(ticketId);
 }
 
 export function buildSchedulingMcpCallbacks(host: OrchestratorHost): SchedulingMcpCallbacks {
@@ -1215,6 +1328,17 @@ return {
           }
           if (taskReport) {
             try {
+              const activeLease = t?.workspaceId
+                ? host.workspaceManager.getLease(t.workspaceId)
+                : host.workspaceManager.getActiveLeaseForTicket(ticketId);
+              const isReadOnlyReport =
+                t?.accessMode === "readonly" ||
+                t?.requestedWorkspaceMode === "shared_readonly" ||
+                activeLease?.accessMode === "readonly";
+              const reportsDirOverride = isReadOnlyReport
+                ? activeLease?.runtimeEnv.reportsDir ??
+                  host.workspaceManager.resolveWorkerRuntimeEnv(projectId, ticketId).reportsDir
+                : null;
               host.taskReports.upsertTaskReport({
                 projectId,
                 taskId: ticketId,
@@ -1228,6 +1352,7 @@ return {
                 roleLabel: t?.roleLabel,
                 taskType: t?.taskType,
                 workspaceRoot: host.resolveProjectRoot(projectId),
+                ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });
             } catch {
               // 报告快照落盘异常不应阻塞主调度流程
@@ -1261,6 +1386,12 @@ return {
           }
 
           if (humanAction?.trim()) {
+            host.telemetryTracker.transitionPhase(ticketId, "waiting_user_approval", {
+              projectId,
+              workItemId: t?.itemId ?? null,
+              missionId: t?.missionId ?? null,
+              waitingReason: redactSensitiveText(humanAction.trim()).slice(0, 300),
+            });
             supersedePendingDecisionCards(host.deps.db, projectId, {
               ticketId,
               reason: "已被更新的工单确认替代",
@@ -1357,6 +1488,18 @@ return {
               });
             }
           } else if (state === "failed" || state === "blocked") {
+            const safeSummary = redactSensitiveText(summary);
+            host.telemetryTracker.transitionPhase(
+              ticketId,
+              state === "failed" ? "failed" : "waiting_user_approval",
+              {
+                projectId,
+                workItemId: t?.itemId ?? null,
+                missionId: t?.missionId ?? null,
+                errorSummary: state === "failed" ? safeSummary.slice(0, 500) : null,
+                waitingReason: state === "blocked" ? safeSummary.slice(0, 300) : null,
+              },
+            );
             supersedePendingDecisionCards(host.deps.db, projectId, {
               ticketId,
               reason: "关联工单已受阻或失败",
@@ -1369,11 +1512,16 @@ return {
               ticketId,
               t ?? null,
               state,
-              summary,
+              safeSummary,
               state === "failed" ? "worker_report" : "blocked",
             );
             cleanupTicketRuntimeState(host, ticketId, { reason: "fail", projectId });
           } else if (state === "dropped") {
+            host.telemetryTracker.transitionPhase(ticketId, "canceled", {
+              projectId,
+              workItemId: t?.itemId ?? null,
+              missionId: t?.missionId ?? null,
+            });
             supersedePendingDecisionCards(host.deps.db, projectId, {
               ticketId,
               reason: "关联工单已取消",
@@ -1390,6 +1538,25 @@ return {
             host.state.activityTracker.clear(ticketId);
             host.state.recoveryTracker.clear(ticketId);
             if (t?.status === "merged") {
+              const lease = t.workspaceId
+                ? host.workspaceManager.getLease(t.workspaceId)
+                : host.workspaceManager.getActiveLeaseForTicket(ticketId);
+              if (lease?.mode === "shared_readonly") {
+                try {
+                  await host.workspaceManager.verifyReadOnlyLeaseIntegrity(lease.workspaceId);
+                } catch {
+                  // Integrity check violations are logged by WorkspaceManager
+                }
+                host.workspaceManager.releaseLeaseLock(lease.workspaceId);
+              }
+              host.telemetryTracker.transitionPhase(ticketId, "completed", {
+                projectId,
+                workItemId: t.itemId ?? null,
+                missionId: t.missionId ?? null,
+                workspaceMode: mapLegacyWorkspaceMode(
+                  t.requestedWorkspaceMode ?? t.workspaceMode,
+                ),
+              });
               await host.finalizeSerialMergedTicket(projectId, t, summary);
               cleanupTicketRuntimeState(host, ticketId, { reason: "complete", projectId });
             }
@@ -1442,6 +1609,17 @@ return {
           );
           if (taskReport) {
             try {
+              const activeLease = t?.workspaceId
+                ? host.workspaceManager.getLease(t.workspaceId)
+                : host.workspaceManager.getActiveLeaseForTicket(ticketId);
+              const isReadOnlyReport =
+                t?.accessMode === "readonly" ||
+                t?.requestedWorkspaceMode === "shared_readonly" ||
+                activeLease?.accessMode === "readonly";
+              const reportsDirOverride = isReadOnlyReport
+                ? activeLease?.runtimeEnv.reportsDir ??
+                  host.workspaceManager.resolveWorkerRuntimeEnv(projectId, ticketId).reportsDir
+                : null;
               host.taskReports.upsertTaskReport({
                 projectId,
                 taskId: ticketId,
@@ -1462,6 +1640,7 @@ return {
                 roleLabel: t?.roleLabel,
                 taskType: t?.taskType,
                 workspaceRoot: host.resolveProjectRoot(projectId),
+                ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });
             } catch {
               // 报告快照落盘异常不应阻塞合入队列

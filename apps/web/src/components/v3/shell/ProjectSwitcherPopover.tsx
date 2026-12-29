@@ -287,7 +287,10 @@ export function ProjectSwitcherPopover({
             const isSelected = !effectiveAllScope && proj.id === activeProjectId;
             const attn = attentionById[proj.id];
             const needsCount = attn?.needsYouCount ?? 0;
-            const runningCount = runningCountById[proj.id] ?? (attn?.isRunning ? 1 : 0);
+            const runningCount =
+              typeof runningCountById[proj.id] === "number"
+                ? runningCountById[proj.id]!
+                : (attn?.runningCount ?? 0);
             const hasNeedsYou = needsCount > 0;
             const isRunning = runningCount > 0;
             const engineLabel = getProjectEngineLabel(proj.engineType);

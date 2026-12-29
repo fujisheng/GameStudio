@@ -18,6 +18,7 @@ import {
   hasSendableChatQuoteContent,
   isBotMemberKind,
   isExplorePlanConverted,
+  isGreetingOrSmalltalkMessage,
 } from "@gamestudio/protocol";
 import { PostOrgMessageWithMentionsInputSchema } from "../../../org/org-message-bus.js";
 import { formatDispatchAttachmentSummary } from "../../../services/dispatch-attachment-service.js";
@@ -602,6 +603,7 @@ export function registerOrgMessagingRoutes(
           : null);
       let missionId: string | null = null;
       let createdMission = false;
+      let skipMissionInherit = false;
       if (rawMissionId) {
         const existingMission = missionService.getMission(projectId, rawMissionId);
         if (!existingMission) {
@@ -613,18 +615,28 @@ export function registerOrgMessagingRoutes(
         }
         missionId = existingMission.id;
       } else if (ACTIONABLE_HOME_MSG_TYPES.has(body.msgType)) {
-        const mission = missionService.createMission({
-          projectId,
-          scopeKind: "project",
-          originThreadId: threadId,
-          ownerMemberId: director.memberId,
-          requestedByUserId: actor.userId,
-          title: effectiveBodyMd.replace(/\s+/g, " ").trim().slice(0, 80) || "新任务",
-          originalRequestText: effectiveBodyMd,
-          status: "open",
-        });
-        missionId = mission.id;
-        createdMission = true;
+        const isExplicitTaskMsg = body.msgType === "assign" || body.msgType === "handoff";
+        const isSmalltalk =
+          !isExplicitTaskMsg &&
+          quotes.length === 0 &&
+          uniqueAttachmentIds.length === 0 &&
+          isGreetingOrSmalltalkMessage(effectiveBodyMd);
+        if (isSmalltalk) {
+          skipMissionInherit = true;
+        } else {
+          const mission = missionService.createMission({
+            projectId,
+            scopeKind: "project",
+            originThreadId: threadId,
+            ownerMemberId: director.memberId,
+            requestedByUserId: actor.userId,
+            title: effectiveBodyMd.replace(/\s+/g, " ").trim().slice(0, 80) || "新任务",
+            originalRequestText: effectiveBodyMd,
+            status: "open",
+          });
+          missionId = mission.id;
+          createdMission = true;
+        }
       }
 
       if (missionId) {
@@ -651,6 +663,7 @@ export function registerOrgMessagingRoutes(
             ...mergedPayloadBase,
             intentLane: classification.lane,
             ...(missionId ? { missionId } : {}),
+            ...(skipMissionInherit ? { skipMissionInherit: true } : {}),
           },
           idempotencyKey: body.idempotencyKey,
           expectedThreadVersion: body.expectedThreadVersion,

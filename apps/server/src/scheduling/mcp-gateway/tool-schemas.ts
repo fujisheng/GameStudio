@@ -73,7 +73,17 @@ export const COORDINATOR_TOOLS: McpToolDefinition[] = [
                 items: { type: "string" },
                 description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
               },
-              workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
+              workspaceMode: {
+                type: "string",
+                enum: [
+                  "shared_readonly",
+                  "sparse_worktree",
+                  "adaptive_worktree",
+                  "full_worktree",
+                  "isolated_worktree",
+                  "serial_shared",
+                ],
+              },
               localKey: {
                 type: "string",
                 description: "可选：同批次内临时标识，供同批后续决策通过 dependsOnKeys 引用建立先后依赖",
@@ -340,7 +350,17 @@ export const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
                 items: { type: "string" },
                 description: "可选矩阵能力列标签（核心 6 列：text / reasoning / coding / vision / image_generation / video_generation，或工作台已定义的 custom:* 自定义列）",
               },
-              workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
+              workspaceMode: {
+                type: "string",
+                enum: [
+                  "shared_readonly",
+                  "sparse_worktree",
+                  "adaptive_worktree",
+                  "full_worktree",
+                  "isolated_worktree",
+                  "serial_shared",
+                ],
+              },
               localKey: { type: "string", description: "可选：同项目同批临时键，供 dependsOnKeys 引用" },
               dependsOn: {
                 type: "array",
@@ -713,6 +733,112 @@ export function buildTaskReportMcpJsonSchema(extraDescription?: string): Record<
   };
 }
 
+export const WORKSPACE_READONLY_TOOLS: McpToolDefinition[] = [
+  {
+    name: "workspace_list_repo_tree",
+    description:
+      "列出仓库目录树（基于 git ls-tree），每项明确标注 checkedOut / isLfs / sizeBytes，防止把稀疏未检出文件误判为缺失。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspaceId: { type: "string" },
+        prefix: { type: "string" },
+        maxDepth: { type: "integer", minimum: 1, maximum: 20 },
+        includeMeta: { type: "boolean" },
+        limit: { type: "integer", minimum: 1, maximum: 1000 },
+      },
+    },
+  },
+  {
+    name: "workspace_read_repo_file",
+    description:
+      "安全只读读取仓库文件；若目标文件尚未在稀疏工作树检出或处于 pinned_commit 模式，则通过 git show 透明读取（零写盘，自动脱敏）。",
+    inputSchema: {
+      type: "object",
+      required: ["path"],
+      properties: {
+        workspaceId: { type: "string" },
+        path: { type: "string" },
+        startLine: { type: "integer", minimum: 1 },
+        endLine: { type: "integer", minimum: 1 },
+      },
+    },
+  },
+  {
+    name: "workspace_search_repo",
+    description: "通过只读 git grep 在仓库中检索字面文本（自动过滤敏感文件并脱敏）。",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        workspaceId: { type: "string" },
+        query: { type: "string" },
+        pathPrefix: { type: "string" },
+        caseSensitive: { type: "boolean" },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+    },
+  },
+  {
+    name: "workspace_git_info",
+    description: "返回当前工作区分支、HEAD 提交、脏状态、工作区模式、稀疏范围与 Unity/LFS/子模块探测信息。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        workspaceId: { type: "string" },
+      },
+    },
+  },
+];
+
+export const WORKSPACE_WRITE_TOOLS: McpToolDefinition[] = [
+  {
+    name: "workspace_expand_paths",
+    description:
+      "在 sparse_worktree / adaptive_worktree 模式下按需增量扩展稀疏检出路径（自动补齐 .meta 与 .asmdef 依赖，受 maxSparseCheckoutMb 预算保护）。",
+    inputSchema: {
+      type: "object",
+      required: ["paths"],
+      properties: {
+        workspaceId: { type: "string" },
+        paths: { type: "array", minItems: 1, maxItems: 64, items: { type: "string" } },
+        includeMeta: { type: "boolean" },
+        resolveAsmdef: { type: "boolean" },
+        pullLfs: { type: "boolean" },
+        reason: { type: "string" },
+      },
+    },
+  },
+];
+
+export const WORKSPACE_UPGRADE_TOOLS: McpToolDefinition[] = [
+  {
+    name: "workspace_request_upgrade",
+    description:
+      "申请单调升级工作区模式（如 shared_readonly -> sparse_worktree 或 sparse/adaptive -> full_worktree）。只读升可写未获人类授权时会返回 approval_required 决策卡，严禁自行提权。",
+    inputSchema: {
+      type: "object",
+      required: ["targetMode", "reason"],
+      properties: {
+        workspaceId: { type: "string" },
+        targetMode: {
+          type: "string",
+          enum: ["shared_readonly", "sparse_worktree", "adaptive_worktree", "full_worktree"],
+        },
+        reason: { type: "string" },
+        targetPaths: { type: "array", items: { type: "string" } },
+        fullCheckoutReason: { type: "string" },
+      },
+    },
+  },
+];
+
+export const WORKSPACE_TOOLS: McpToolDefinition[] = [
+  ...WORKSPACE_READONLY_TOOLS,
+  ...WORKSPACE_WRITE_TOOLS,
+  ...WORKSPACE_UPGRADE_TOOLS,
+];
+
 const TASK_REPORT_MCP_JSON_SCHEMA: Record<string, unknown> = buildTaskReportMcpJsonSchema();
 
 export const WORKER_TOOLS: McpToolDefinition[] = [
@@ -874,6 +1000,7 @@ export const WORKER_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  ...WORKSPACE_TOOLS,
 ];
 
 export const PEER_TOOLS: McpToolDefinition[] = [
@@ -1355,7 +1482,21 @@ export function buildWorkerToolsForSession(
   const dynamicTaskReportSchema = buildTaskReportMcpJsonSchema(
     `本工单推荐报告类型：${spec.id}（${spec.label}）。${spec.workerGuidance}`,
   );
-  return WORKER_TOOLS.map((tool) => {
+  const ticketRow = ticket as unknown as {
+    accessMode?: string | null;
+    requestedWorkspaceMode?: string | null;
+  };
+  const isReadOnlyTicket =
+    ticketRow.accessMode === "readonly" ||
+    ticketRow.requestedWorkspaceMode === "shared_readonly";
+  const baseTools = isReadOnlyTicket
+    ? WORKER_TOOLS.filter(
+        (t) =>
+          t.name !== "workspace_expand_paths" &&
+          t.name !== "worker_request_merge",
+      )
+    : WORKER_TOOLS;
+  return baseTools.map((tool) => {
     if (tool.name !== "worker_report" && tool.name !== "worker_request_merge") {
       return tool;
     }

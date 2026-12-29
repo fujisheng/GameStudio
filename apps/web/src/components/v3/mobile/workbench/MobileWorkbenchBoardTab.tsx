@@ -14,6 +14,7 @@ import {
 } from "../../../../lib/mobile-navigation";
 import { useOptionalStudio } from "../../../../lib/store";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../../../lib/work-item-assignee";
 import { clearProjectOverviewCache } from "../../../../lib/v3/use-project-overview-data";
 import {
   invalidateScopedWorkItemsCache,
@@ -467,6 +468,9 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                   item,
                   linkedJobsByWorkItemId.get(item.id),
                 );
+                const resolvedAssignee = resolveWorkItemAssigneeDisplay(item, memberById, {
+                  fallbackJobs: linkedJobsByWorkItemId.get(item.id),
+                });
                 const assignee = item.assigneeMemberId
                   ? (memberById.get(item.assigneeMemberId) ?? null)
                   : null;
@@ -523,7 +527,7 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                         ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {assignee ? (
+                        {resolvedAssignee.kind === "member" && assignee ? (
                           <>
                             <MemberAvatar
                               size="xs"
@@ -536,6 +540,11 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                               {assignee.displayName}
                             </span>
                           </>
+                        ) : resolvedAssignee.kind === "delegated_worker" ? (
+                          <span className="inline-flex max-w-[120px] items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                            <span className="truncate">{resolvedAssignee.displayName}</span>
+                          </span>
                         ) : (
                           <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                             未指派
