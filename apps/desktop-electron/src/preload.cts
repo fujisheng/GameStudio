@@ -13,6 +13,7 @@ const ALLOWED_COMMANDS = new Set([
   "relaunch_client_only",
   "get_desktop_diagnostics",
   "open_log_directory",
+  "pick_directory",
   "check_desktop_update",
   "install_desktop_update",
   "set_tray_badge",

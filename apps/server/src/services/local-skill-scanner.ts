@@ -503,7 +503,11 @@ export function scanLocalProject(
   rawLocalPath: string,
   scanSkills = true,
 ): LocalProjectInspection {
-  const resolvedPath = path.resolve(rawLocalPath.trim());
+  let trimmed = rawLocalPath.trim();
+  if (process.platform === "win32" && /^[A-Za-z]:$/.test(trimmed)) {
+    trimmed = `${trimmed[0]!.toUpperCase()}:\\`;
+  }
+  const resolvedPath = path.resolve(trimmed);
   if (!fs.existsSync(resolvedPath)) {
     return {
       localPath: resolvedPath,

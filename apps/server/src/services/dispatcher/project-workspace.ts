@@ -16,7 +16,10 @@ import {
   scaffoldStarterWebGame,
   type StarterGameGenre,
 } from "../starter-game-generator.js";
-import { resolveValidatedParentDir } from "../workspace-browser-service.js";
+import {
+  normalizeUserWorkspacePath,
+  resolveValidatedParentDir,
+} from "../workspace-browser-service.js";
 import {
   formatModelNotSelectedError,
   inferStarterGenre,
@@ -220,7 +223,7 @@ export async function createCraftProject(
   }
 
   let resolvedDir = input.localPath?.trim()
-    ? path.resolve(input.localPath.trim())
+    ? path.resolve(normalizeUserWorkspacePath(input.localPath.trim()))
     : path.join(gamesRoot, slug);
   let starterWebDir: string | undefined;
 
@@ -323,7 +326,7 @@ export async function bindLocalWorkspace(
   localPath: string,
   activeGoal?: string,
 ): Promise<ProjectDispatchThread> {
-  const resolvedDir = path.resolve(localPath.trim());
+  const resolvedDir = path.resolve(normalizeUserWorkspacePath(localPath.trim()));
   const inspection = scanLocalProject(resolvedDir, true);
   const thread = ctx.db.transaction(() => {
     ensureThread(ctx, projectId);

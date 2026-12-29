@@ -252,10 +252,26 @@ export type StandardizationRollbackResult = z.infer<
   typeof StandardizationRollbackResultSchema
 >;
 
+/** Windows 虚拟磁盘根路径（此电脑视图） */
+export const WINDOWS_DRIVES_VIRTUAL_ROOT = "__gs_drives__";
+
+/** 工作区目录浏览条目类型 */
+export const WorkspaceDirEntryKindSchema = z.enum(["directory", "drive"]);
+export type WorkspaceDirEntryKind = z.infer<typeof WorkspaceDirEntryKindSchema>;
+
+/** Windows 逻辑驱动器元信息 */
+export const WorkspaceDriveInfoSchema = z.object({
+  letter: z.string().regex(/^[A-Z]$/),
+  path: z.string().min(1),
+  label: z.string().min(1),
+});
+export type WorkspaceDriveInfo = z.infer<typeof WorkspaceDriveInfoSchema>;
+
 /** 工作区目录浏览条目 */
 export const WorkspaceDirEntrySchema = z.object({
   name: z.string().min(1),
   path: z.string().min(1),
+  kind: WorkspaceDirEntryKindSchema.optional(),
   isGitRepo: z.boolean(),
   hasGamestudioDir: z.boolean(),
   detectedEngine: ProjectEngineTypeSchema,
@@ -270,6 +286,7 @@ export const WorkspaceQuickRootKindSchema = z.enum([
   "home",
   "common",
   "volume",
+  "drive",
 ]);
 export type WorkspaceQuickRootKind = z.infer<
   typeof WorkspaceQuickRootKindSchema
@@ -287,6 +304,9 @@ export type WorkspaceQuickRoot = z.infer<typeof WorkspaceQuickRootSchema>;
 export const BrowseWorkspaceDirsResponseSchema = z.object({
   currentPath: z.string().min(1),
   parentPath: z.string().nullable(),
+  isVirtualRoot: z.boolean().optional(),
+  platform: z.enum(["win32", "darwin", "linux"]).or(z.string().min(1)).optional(),
+  drives: z.array(WorkspaceDriveInfoSchema).optional(),
   defaultNewProjectParentDir: z.string().min(1),
   quickRoots: z.array(WorkspaceQuickRootSchema),
   entries: z.array(WorkspaceDirEntrySchema),

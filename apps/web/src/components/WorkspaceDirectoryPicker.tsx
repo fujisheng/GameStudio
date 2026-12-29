@@ -8,10 +8,16 @@ import { StudioSelect } from "./ui/StudioSelect";
 import type { StudioSelectOptionOrGroup } from "../lib/select-controls";
 import {
   ApiError,
+  WINDOWS_DRIVES_VIRTUAL_ROOT,
   api,
   type BrowseWorkspaceDirsResponse,
   type WorkspaceDirEntry,
 } from "../lib/api";
+import {
+  isConnectedToLocalDesktopServer,
+  isElectronRuntime,
+  pickNativeDesktopDirectory,
+} from "../lib/runtime";
 import { ENGINE_TYPE_LABELS } from "../lib/format";
 
 export interface WorkspaceDirectoryPickerProps {
@@ -22,6 +28,37 @@ export interface WorkspaceDirectoryPickerProps {
   projectFolderSlugPreview?: string;
   onSelect: (dirPath: string) => void;
   onClose: () => void;
+}
+
+function isWindowsLikePath(rawPath: string): boolean {
+  return /^[A-Za-z]:(?:[\\/]|$)|^\\\\/.test(rawPath.trim());
+}
+
+function normalizePathCompare(rawPath: string, caseInsensitive: boolean): string {
+  let clean = rawPath.trim();
+  if (/^[A-Za-z]:[\\/]+$/.test(clean)) {
+    clean = `${clean[0]!.toUpperCase()}:\\`;
+  } else if (clean !== "/") {
+    clean = clean.replace(/[\\/]+$/, "");
+  }
+  return caseInsensitive ? clean.toLowerCase() : clean;
+}
+
+function joinPreviewPath(base: string, child: string): string {
+  const trimmedBase = base.trim();
+  const trimmedChild = child.trim();
+  if (!trimmedBase) return trimmedChild;
+  if (!trimmedChild) return trimmedBase;
+  const winMode = isWindowsLikePath(trimmedBase);
+  const sep = winMode ? "\\" : "/";
+  const cleanBase = trimmedBase.replace(/[\\/]+$/, "");
+  if (winMode && /^[A-Za-z]:$/.test(cleanBase)) {
+    return `${cleanBase}\\${trimmedChild}`;
+  }
+  if (!winMode && cleanBase === "") {
+    return `/${trimmedChild}`;
+  }
+  return `${cleanBase}${sep}${trimmedChild}`;
 }
 
 export function WorkspaceDirectoryPicker({
@@ -45,28 +82,43 @@ export function WorkspaceDirectoryPicker({
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [submittingFolder, setSubmittingFolder] = useState(false);
+  const [openingNativeDialog, setOpeningNativeDialog] = useState(false);
 
   const loadDirectory = useCallback(
-    async (targetPath?: string, nextShowHidden = showHidden) => {
+    async (
+      targetPath?: string,
+      nextShowHidden = showHidden,
+      options?: { fallbackToDefaultOnError?: boolean },
+    ) => {
+      const requested = targetPath?.trim() || undefined;
       setLoading(true);
       setErrorMsg(null);
       try {
         const res = await api.browseWorkspaceDirectories({
-          path: targetPath?.trim() || undefined,
+          path: requested,
           showHidden: nextShowHidden,
         });
+        const nextIsVirtual =
+          Boolean(res.isVirtualRoot) ||
+          res.currentPath === WINDOWS_DRIVES_VIRTUAL_ROOT;
         setData(res);
-        setPathInput(res.currentPath);
+        setPathInput(nextIsVirtual ? "" : res.currentPath);
         setSelectedEntryPath(null);
+        if (nextIsVirtual) {
+          setCreatingFolder(false);
+        }
       } catch (err) {
-        if (targetPath?.trim()) {
-          // 若记忆的初始路径已失效，自动回退到服务端默认起始目录
+        if (requested && options?.fallbackToDefaultOnError) {
+          // 仅在弹窗首次打开且记忆路径失效时回退默认目录；手动跳转失败保留用户输入
           try {
             const fallback = await api.browseWorkspaceDirectories({
               showHidden: nextShowHidden,
             });
+            const fallbackVirtual =
+              Boolean(fallback.isVirtualRoot) ||
+              fallback.currentPath === WINDOWS_DRIVES_VIRTUAL_ROOT;
             setData(fallback);
-            setPathInput(fallback.currentPath);
+            setPathInput(fallbackVirtual ? "" : fallback.currentPath);
             setSelectedEntryPath(null);
             setErrorMsg(
               err instanceof ApiError
@@ -94,7 +146,9 @@ export function WorkspaceDirectoryPicker({
     setCreatingFolder(false);
     setNewFolderName("");
     setSelectedEntryPath(null);
-    void loadDirectory(initialPath, showHidden);
+    void loadDirectory(initialPath, showHidden, {
+      fallbackToDefaultOnError: true,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialPath]);
 
@@ -116,55 +170,119 @@ export function WorkspaceDirectoryPicker({
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [open, onClose]);
 
+  const drives = useMemo(() => data?.drives ?? [], [data?.drives]);
+  const isVirtualRoot = Boolean(
+    data?.isVirtualRoot || data?.currentPath === WINDOWS_DRIVES_VIRTUAL_ROOT,
+  );
+  const currentPath = data?.currentPath ?? (initialPath?.trim() || "");
+  const isWindowsMode =
+    data?.platform === "win32" ||
+    drives.length > 0 ||
+    isWindowsLikePath(currentPath);
+  const canUseNativePicker =
+    isElectronRuntime() && isConnectedToLocalDesktopServer();
+
   const filteredEntries = useMemo<WorkspaceDirEntry[]>(() => {
     const list = data?.entries ?? [];
     const q = filterText.trim().toLowerCase();
     if (!q) return list;
-    return list.filter((entry) => entry.name.toLowerCase().includes(q));
+    return list.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(q) ||
+        entry.path.toLowerCase().includes(q),
+    );
   }, [data?.entries, filterText]);
 
   const quickRootOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
     const roots = data?.quickRoots ?? [];
     if (roots.length === 0) return [];
+    const driveOpts = roots
+      .filter((r) => r.kind === "drive")
+      .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
     const projectOpts = roots
       .filter((r) => r.kind === "default_games" || r.kind === "existing_projects")
       .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
     const commonOpts = roots
-      .filter((r) => r.kind === "home" || r.kind === "common" || (r.kind !== "default_games" && r.kind !== "existing_projects" && r.kind !== "volume"))
+      .filter(
+        (r) =>
+          r.kind === "home" ||
+          r.kind === "common" ||
+          (r.kind !== "default_games" &&
+            r.kind !== "existing_projects" &&
+            r.kind !== "volume" &&
+            r.kind !== "drive"),
+      )
       .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
     const volumeOpts = roots
       .filter((r) => r.kind === "volume")
       .map((r) => ({ value: r.path, label: r.label, hint: r.path }));
     const groups: StudioSelectOptionOrGroup[] = [];
+    if (driveOpts.length > 0) groups.push({ label: "磁盘驱动器", options: driveOpts });
     if (projectOpts.length > 0) groups.push({ label: "项目目录", options: projectOpts });
     if (commonOpts.length > 0) groups.push({ label: "常用目录", options: commonOpts });
     if (volumeOpts.length > 0) groups.push({ label: "外置卷", options: volumeOpts });
     return groups;
   }, [data?.quickRoots]);
 
-  const currentPath = data?.currentPath ?? (initialPath?.trim() || "");
   const matchedQuickRootPath = useMemo(() => {
+    if (isVirtualRoot) return "";
     const roots = data?.quickRoots ?? [];
-    return roots.find((r) => r.path === currentPath)?.path ?? "";
-  }, [data?.quickRoots, currentPath]);
+    const cmpCurrent = normalizePathCompare(currentPath, isWindowsMode);
+    return (
+      roots.find(
+        (r) => normalizePathCompare(r.path, isWindowsMode) === cmpCurrent,
+      )?.path ?? ""
+    );
+  }, [data?.quickRoots, currentPath, isVirtualRoot, isWindowsMode]);
 
   if (!open) {
     return null;
   }
 
-  const effectiveTarget = selectedEntryPath ?? currentPath;
+  const effectiveTarget =
+    selectedEntryPath ?? (isVirtualRoot ? "" : currentPath);
   const cleanSlugPreview = (projectFolderSlugPreview ?? "").trim();
+  const refreshTarget = isVirtualRoot ? WINDOWS_DRIVES_VIRTUAL_ROOT : currentPath;
+  const resolvedTitle =
+    title ??
+    (mode === "select_existing"
+      ? "选择已有项目工作区文件夹"
+      : "选择新建项目存放目录");
 
   const handleJumpSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!pathInput.trim()) return;
-    void loadDirectory(pathInput.trim(), showHidden);
+    void loadDirectory(pathInput.trim(), showHidden, {
+      fallbackToDefaultOnError: false,
+    });
+  };
+
+  const handleOpenNativeDialog = async () => {
+    if (openingNativeDialog || loading) return;
+    setOpeningNativeDialog(true);
+    setErrorMsg(null);
+    try {
+      const picked = await pickNativeDesktopDirectory({
+        title: resolvedTitle,
+        defaultPath: !isVirtualRoot && currentPath ? currentPath : undefined,
+        buttonLabel: mode === "select_existing" ? "选择此工作区" : "选择此目录",
+      });
+      if (!picked.supported) {
+        setErrorMsg("当前桌面外壳暂不支持系统目录对话框，请直接通过列表或路径栏选择");
+        return;
+      }
+      if (!picked.canceled && picked.path) {
+        onSelect(picked.path);
+      }
+    } finally {
+      setOpeningNativeDialog(false);
+    }
   };
 
   const handleCreateFolderSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = newFolderName.trim();
-    if (!trimmed || !currentPath || submittingFolder) return;
+    if (!trimmed || !currentPath || isVirtualRoot || submittingFolder) return;
     setSubmittingFolder(true);
     setErrorMsg(null);
     try {
@@ -189,11 +307,10 @@ export function WorkspaceDirectoryPicker({
     onSelect(effectiveTarget);
   };
 
-  const resolvedTitle =
-    title ??
-    (mode === "select_existing"
-      ? "选择已有项目工作区文件夹"
-      : "选择新建项目存放目录");
+  const activeDriveLetter =
+    !isVirtualRoot && /^[A-Za-z]:/.test(currentPath)
+      ? currentPath[0]!.toUpperCase()
+      : null;
 
   return (
     <Dialog
@@ -219,7 +336,7 @@ export function WorkspaceDirectoryPicker({
                 data-testid="picker-selected-path"
                 className="font-mono font-semibold text-[var(--foreground,var(--gs-text))] truncate"
               >
-                {effectiveTarget || "未选择"}
+                {effectiveTarget || (isVirtualRoot ? "请先选择一个磁盘" : "未选择")}
               </code>
             </div>
             {mode === "select_parent" &&
@@ -228,7 +345,7 @@ export function WorkspaceDirectoryPicker({
                 <div className="text-[var(--muted-foreground,var(--gs-text-muted))] truncate">
                   将创建项目文件夹：
                   <code className="ml-1 font-mono text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                    {effectiveTarget}/{cleanSlugPreview}
+                    {joinPreviewPath(effectiveTarget, cleanSlugPreview)}
                   </code>
                 </div>
               )}
@@ -288,7 +405,9 @@ export function WorkspaceDirectoryPicker({
               data-testid="picker-path-jump-input"
               value={pathInput}
               onChange={(e) => setPathInput(e.target.value)}
-              placeholder="/Volumes/FData/..."
+              placeholder={
+                isWindowsMode ? "例如：D:\\Games\\MyProject" : "/Volumes/FData/..."
+              }
               className="gs-input h-8 min-w-0 flex-1 rounded-[7px] px-2.5 font-mono text-xs"
             />
             <Button
@@ -305,9 +424,60 @@ export function WorkspaceDirectoryPicker({
               label="刷新目录"
               loading={loading}
               disabled={loading}
-              onClick={() => void loadDirectory(currentPath, showHidden)}
+              onClick={() => void loadDirectory(refreshTarget, showHidden)}
             />
           </form>
+
+          {/* Windows 磁盘快速切换栏（Style v4 无框轻柔底） */}
+          {drives.length > 0 && (
+            <div
+              data-testid="picker-drive-switcher"
+              className="flex flex-wrap items-center gap-1 pt-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                data-testid="picker-computer-root-btn"
+                disabled={loading}
+                onClick={() =>
+                  void loadDirectory(WINDOWS_DRIVES_VIRTUAL_ROOT, showHidden)
+                }
+                className={`inline-flex h-6 items-center gap-1 rounded-[6px] px-2 transition-colors ${
+                  isVirtualRoot
+                    ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text))]"
+                    : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                }`}
+              >
+                <StudioIcon name="hard-drive" size="xs" />
+                <span>此电脑</span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="px-0.5 text-[var(--faint-foreground,var(--gs-text-muted))]"
+              >
+                ·
+              </span>
+              {drives.map((drive) => {
+                const active = activeDriveLetter === drive.letter;
+                return (
+                  <button
+                    key={drive.letter}
+                    type="button"
+                    title={drive.label}
+                    data-testid={`picker-drive-btn-${drive.letter}`}
+                    disabled={loading}
+                    onClick={() => void loadDirectory(drive.path, showHidden)}
+                    className={`inline-flex h-6 items-center rounded-[6px] px-2 font-mono transition-colors ${
+                      active
+                        ? "bg-[var(--surface-selected,var(--gs-accent-soft))] font-semibold text-[var(--foreground,var(--gs-text))]"
+                        : "text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                    }`}
+                  >
+                    {drive.letter}:
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative flex-1 min-w-[160px]">
@@ -322,7 +492,7 @@ export function WorkspaceDirectoryPicker({
                 data-testid="picker-filter-input"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
-                placeholder="筛选当前目录文件夹..."
+                placeholder={isVirtualRoot ? "筛选本地磁盘..." : "筛选当前目录文件夹..."}
                 className="gs-input h-7 w-full rounded-[7px] pl-7 pr-2.5 text-[12px]"
               />
             </div>
@@ -335,18 +505,30 @@ export function WorkspaceDirectoryPicker({
                   onChange={(e) => {
                     const next = e.target.checked;
                     setShowHidden(next);
-                    void loadDirectory(currentPath, next);
+                    void loadDirectory(refreshTarget, next);
                   }}
                   className="gs-checkbox"
                 />
                 <span>显示隐藏目录</span>
               </label>
+              {canUseNativePicker && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon="external-link"
+                  loading={openingNativeDialog}
+                  testId="picker-native-dialog-btn"
+                  onClick={() => void handleOpenNativeDialog()}
+                >
+                  系统选择
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
                 leadingIcon="folder-plus"
                 testId="picker-new-folder-toggle"
-                disabled={!currentPath}
+                disabled={!currentPath || isVirtualRoot}
                 onClick={() => {
                   setCreatingFolder((v) => !v);
                   setNewFolderName("");
@@ -357,7 +539,7 @@ export function WorkspaceDirectoryPicker({
             </div>
           </div>
 
-          {creatingFolder && (
+          {creatingFolder && !isVirtualRoot && (
             <form
               onSubmit={handleCreateFolderSubmit}
               className="flex items-center gap-1.5 rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-2"
@@ -409,14 +591,51 @@ export function WorkspaceDirectoryPicker({
             </div>
           ) : filteredEntries.length === 0 ? (
             <div className="py-12 text-center text-xs text-[var(--muted-foreground,var(--gs-text-muted))] space-y-1">
-              <div>当前目录下没有匹配的子文件夹</div>
-              <div className="text-[11px]">
-                可直接确认当前目录，或点击右上角「新建文件夹」创建目录
+              <div>
+                {isVirtualRoot
+                  ? "未检测到可用本地磁盘"
+                  : "当前目录下没有匹配的子文件夹"}
               </div>
+              {!isVirtualRoot && (
+                <div className="text-[11px]">
+                  可直接确认当前目录，或点击右上角「新建文件夹」创建目录
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-0.5">
               {filteredEntries.map((entry) => {
+                if (entry.kind === "drive") {
+                  const driveLetter = entry.path.slice(0, 1).toUpperCase();
+                  return (
+                    <div
+                      key={entry.path}
+                      className="flex items-center justify-between gap-2 rounded-[8px] px-3 py-2 text-xs transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <button
+                        type="button"
+                        data-testid={`picker-drive-entry-${driveLetter}`}
+                        onClick={() => void loadDirectory(entry.path, showHidden)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <StudioIcon name="hard-drive" size="md" tone="secondary" />
+                        <span className="min-w-0 flex-1 truncate font-medium text-[var(--foreground,var(--gs-text))]">
+                          {entry.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] shrink-0">
+                          {entry.path}
+                        </span>
+                      </button>
+                      <IconActionButton
+                        icon="chevron-right"
+                        size="sm"
+                        label={`打开 ${entry.name}`}
+                        onClick={() => void loadDirectory(entry.path, showHidden)}
+                      />
+                    </div>
+                  );
+                }
+
                 const selected = selectedEntryPath === entry.path;
                 return (
                   <div

@@ -29,6 +29,7 @@ export const DESKTOP_COMMAND_NAMES = [
   "relaunch_client_only",
   "get_desktop_diagnostics",
   "open_log_directory",
+  "pick_directory",
   // Update / UI (6)
   "check_desktop_update",
   "install_desktop_update",
@@ -490,6 +491,17 @@ export interface ElectronImportExecuteResult {
 export interface ElectronImportFilesArgs {
   passwordsCsv?: string;
   bookmarksHtml?: string;
+}
+
+export interface PickDirectoryArgs {
+  title?: string | null;
+  defaultPath?: string | null;
+  buttonLabel?: string | null;
+}
+
+export interface PickDirectoryResult {
+  canceled: boolean;
+  path: string | null;
 }
 
 export interface ElectronImportFilesResult {

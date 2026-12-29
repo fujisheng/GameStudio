@@ -94,10 +94,20 @@ function resolveSafeSubdir(gamesRoot: string, slug: string): string {
   fs.mkdirSync(rootAbs, { recursive: true });
   const rootReal = fs.realpathSync(rootAbs);
   const targetAbs = path.resolve(rootReal, slug);
-  if (
-    targetAbs !== rootReal &&
-    !targetAbs.startsWith(`${rootReal}${path.sep}`)
-  ) {
+  const rootPrefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  const cmpRoot =
+    process.platform === "darwin" || process.platform === "win32"
+      ? rootReal.toLowerCase()
+      : rootReal;
+  const cmpPrefix =
+    process.platform === "darwin" || process.platform === "win32"
+      ? rootPrefix.toLowerCase()
+      : rootPrefix;
+  const cmpTarget =
+    process.platform === "darwin" || process.platform === "win32"
+      ? targetAbs.toLowerCase()
+      : targetAbs;
+  if (cmpTarget !== cmpRoot && !cmpTarget.startsWith(cmpPrefix)) {
     throw new ServiceError(
       "Starter game directory escapes gamesRoot",
       400,
@@ -716,10 +726,20 @@ export function syncBlueprintDocsToWorkspace(
   }
   const rootReal = fs.realpathSync(rootAbs);
   const targetReal = fs.realpathSync(starterWebDir);
-  if (
-    targetReal !== rootReal &&
-    !targetReal.startsWith(`${rootReal}${path.sep}`)
-  ) {
+  const rootPrefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  const cmpRoot =
+    process.platform === "darwin" || process.platform === "win32"
+      ? rootReal.toLowerCase()
+      : rootReal;
+  const cmpPrefix =
+    process.platform === "darwin" || process.platform === "win32"
+      ? rootPrefix.toLowerCase()
+      : rootPrefix;
+  const cmpTarget =
+    process.platform === "darwin" || process.platform === "win32"
+      ? targetReal.toLowerCase()
+      : targetReal;
+  if (cmpTarget !== cmpRoot && !cmpTarget.startsWith(cmpPrefix)) {
     return;
   }
 

@@ -1140,7 +1140,7 @@ export function NodesAndGovernanceView() {
                             type="text"
                             value={bindLocalPath}
                             onChange={(e) => setBindLocalPath(e.target.value)}
-                            placeholder="本机路径，如 /Volumes/FData/FrostTD"
+                            placeholder="本机路径，如 D:\\Games\\FrostTD 或 /Volumes/FData/FrostTD"
                             className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[var(--gs-text)]"
                           />
                           <div className="flex gap-2">
