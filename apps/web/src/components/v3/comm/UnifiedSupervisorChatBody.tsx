@@ -51,6 +51,7 @@ import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
+import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import { OrgMessageCard, formatCompactTokens } from "./OrgMessageCard";
 import {
   formatMissionStatusZh,
@@ -97,6 +98,8 @@ export function UnifiedSupervisorChatBody({
   const rightDock = useOptionalRightDockActions();
   const resolvedScope = useMemo(() => toCommScope(projectId), [projectId]);
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
+  const turnsVersion = studio?.orgTurnsVersionByProject?.[projectId] ?? 0;
+  const latestTurnOutcome = studio?.latestTurnOutcomeByThreadId?.[homeThread.id] ?? null;
 
   const [messages, setMessages] = useState<OrgMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -209,7 +212,7 @@ export function UnifiedSupervisorChatBody({
     return () => {
       active = false;
     };
-  }, [directorMember.memberId, missions, projectId, messagesVersion]);
+  }, [directorMember.memberId, missions, projectId, messagesVersion, turnsVersion]);
 
   const effectiveMissions = missions ?? loadedMissions;
   const activeMission = useMemo(() => {
@@ -240,6 +243,17 @@ export function UnifiedSupervisorChatBody({
       ? sorted.filter((m) => m.bodyMd.toLowerCase().includes(needle))
       : sorted;
   }, [messages, searchQuery]);
+
+  const openTurnReplay = (turnId: string) => {
+    rightDock?.openRightDockPane({
+      kind: "bot_turn_replay",
+      payload: { projectId, turnId },
+    });
+  };
+  const triggerMessageInList = Boolean(
+    latestTurnOutcome?.triggerMessageId &&
+      visibleMessages.some((m) => m.id === latestTurnOutcome.triggerMessageId),
+  );
 
   const currentMemberId = studio?.currentMemberId ?? null;
   const currentUserId = studio?.user?.id ?? null;
@@ -484,6 +498,13 @@ export function UnifiedSupervisorChatBody({
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
+                    {latestTurnOutcome && latestTurnOutcome.triggerMessageId === msg.id ? (
+                      <BotTurnOutcomeNotice
+                        turnOutcome={latestTurnOutcome}
+                        onOpenReplay={openTurnReplay}
+                        onOpenModelSettings={() => studio?.openSettings("models")}
+                      />
+                    ) : null}
                   </div>
                   <div className="mt-0.5 shrink-0">
                     <ChatStreamAvatar identity={currentUserIdentity} />
@@ -560,6 +581,14 @@ export function UnifiedSupervisorChatBody({
             );
           })
         )}
+
+        {latestTurnOutcome && !triggerMessageInList ? (
+          <BotTurnOutcomeNotice
+            turnOutcome={latestTurnOutcome}
+            onOpenReplay={openTurnReplay}
+            onOpenModelSettings={() => studio?.openSettings("models")}
+          />
+        ) : null}
 
         {inlineBriefSlot}
       </UnifiedMessageStream>

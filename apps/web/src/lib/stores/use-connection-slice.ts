@@ -9,6 +9,7 @@ import {
   type SetStateAction,
 } from "react";
 import type {
+  ExecutionTelemetry,
   Project,
   Runner,
   ServerToWebEvent,
@@ -69,6 +70,7 @@ import {
   checkUserPermission,
   summarizeStreamEntrySnippet,
   type AuthStatus,
+  type LatestBotTurnOutcome,
   type LiveWorkerActivitySnapshot,
   type ProjectDagState,
   type StudioConnectionSlice,
@@ -257,6 +259,13 @@ export function useConnectionSlice({
   const liveWorkerActivityByTicketRef = useRef<
     Record<string, LiveWorkerActivitySnapshot>
   >({});
+  const [executionTelemetryByTicketId, setExecutionTelemetryByTicketId] =
+    useState<Record<string, ExecutionTelemetry>>({});
+  const executionTelemetryByTicketRef = useRef<
+    Record<string, ExecutionTelemetry>
+  >({});
+  const [latestTurnOutcomeByThreadId, setLatestTurnOutcomeByThreadId] =
+    useState<Record<string, LatestBotTurnOutcome>>({});
   const workerActivityTrailingTimersRef = useRef<
     Record<string, ReturnType<typeof setTimeout>>
   >({});
@@ -273,6 +282,7 @@ export function useConnectionSlice({
           assignmentId?: string | null;
           entry: WorkerStreamEntry;
           liveActivity?: WorkerLiveActivityProtocol | null;
+          telemetry?: ExecutionTelemetry | null;
           ts: number;
         }) => void
       >
@@ -1155,6 +1165,62 @@ export function useConnectionSlice({
             { domain: "org_turns", scopeKey: ev.projectId, reason: "ws_bot_turn" },
             { domain: "org_members", scopeKey: ev.projectId, reason: "ws_bot_turn" },
           ]);
+          const threadId = typeof ev.threadId === "string" ? ev.threadId.trim() : "";
+          if (threadId) {
+            const record: LatestBotTurnOutcome = {
+              projectId: ev.projectId,
+              memberId: ev.memberId,
+              turnId: ev.turnId,
+              status: ev.status,
+              threadId,
+              triggerMessageId: ev.triggerMessageId ?? null,
+              missionId: ev.missionId ?? null,
+              outcome: ev.outcome ?? null,
+              replyPolicy: ev.replyPolicy ?? null,
+              heldReason: ev.heldReason ?? null,
+              reasonSummary: ev.reasonSummary ?? null,
+              errorSummary: ev.errorSummary ?? null,
+              degradedFrom: ev.degradedFrom ?? null,
+              ts: ev.ts,
+            };
+            setLatestTurnOutcomeByThreadId((prev) => ({
+              ...prev,
+              [threadId]: record,
+            }));
+          }
+          break;
+        }
+        case "execution.telemetry": {
+          executionTelemetryByTicketRef.current = {
+            ...executionTelemetryByTicketRef.current,
+            [ev.ticketId]: ev.telemetry,
+          };
+          setExecutionTelemetryByTicketId((prev) => ({
+            ...prev,
+            [ev.ticketId]: ev.telemetry,
+          }));
+          if (ev.isProgressTick !== true) {
+            const domains: Array<{
+              domain: "dispatch" | "global_board" | "work_items";
+              scopeKey?: string;
+              reason: string;
+            }> = [
+              {
+                domain: "dispatch",
+                scopeKey: ev.projectId,
+                reason: "ws_execution_telemetry",
+              },
+              { domain: "global_board", reason: "ws_execution_telemetry" },
+            ];
+            if (ev.workItemId) {
+              domains.push({
+                domain: "work_items",
+                scopeKey: ev.projectId,
+                reason: "ws_execution_telemetry",
+              });
+            }
+            studioInvalidationBus.invalidateMany(domains);
+          }
           break;
         }
         case "studio_dispatch.updated": {
@@ -1187,6 +1253,16 @@ export function useConnectionSlice({
           break;
         }
         case "worker.stream": {
+          if (ev.telemetry) {
+            executionTelemetryByTicketRef.current = {
+              ...executionTelemetryByTicketRef.current,
+              [ev.ticketId]: ev.telemetry,
+            };
+            setExecutionTelemetryByTicketId((prev) => ({
+              ...prev,
+              [ev.ticketId]: ev.telemetry!,
+            }));
+          }
           const listeners = workerStreamListenersRef.current.get(ev.ticketId);
           if (listeners && listeners.size > 0) {
             const payload = {
@@ -1195,6 +1271,7 @@ export function useConnectionSlice({
               assignmentId: ev.assignmentId ?? null,
               entry: ev.entry,
               liveActivity: ev.liveActivity ?? null,
+              telemetry: ev.telemetry ?? null,
               ts: ev.ts,
             };
             for (const fn of listeners) {
@@ -1596,6 +1673,9 @@ export function useConnectionSlice({
     setLanDiscoveryStatus(null);
     liveWorkerActivityByTicketRef.current = {};
     setLiveWorkerActivityByTicketId({});
+    executionTelemetryByTicketRef.current = {};
+    setExecutionTelemetryByTicketId({});
+    setLatestTurnOutcomeByThreadId({});
     prevLanPendingCountRef.current = null;
   }, [clearScheduledRefreshes]);
 
@@ -1631,6 +1711,8 @@ export function useConnectionSlice({
       rejectLanPairing,
       revokePairedDevice,
       liveWorkerActivityByTicketId,
+      executionTelemetryByTicketId,
+      latestTurnOutcomeByThreadId,
       subscribeWorkerStream,
     }),
     [
@@ -1663,6 +1745,8 @@ export function useConnectionSlice({
       rejectLanPairing,
       revokePairedDevice,
       liveWorkerActivityByTicketId,
+      executionTelemetryByTicketId,
+      latestTurnOutcomeByThreadId,
       subscribeWorkerStream,
     ],
   );

@@ -48,11 +48,14 @@ export interface WorkerResumeCapability {
 export type WorkerLogsResponseCompat = WorkerLogsResponse;
 export type SendWorkerMessageResponseCompat = SendWorkerMessageResponse;
 
+import type { ExecutionTelemetry } from "@gamestudio/protocol";
+
 export interface WorkerStreamEventPayload {
   ticketId?: string;
   assignmentId?: string | null;
   entry: WorkerStreamEntry;
   liveActivity?: WorkerLiveActivity | null;
+  telemetry?: ExecutionTelemetry | null;
 }
 
 export type SubscribeWorkerStreamFn = (
@@ -217,6 +220,7 @@ export interface WorkerLiveSessionController {
   entries: WorkerStreamEntry[];
   rawLogs: WorkerLogEntry[];
   liveActivity: WorkerLiveActivity | null;
+  telemetry: ExecutionTelemetry | null;
   capability: WorkerResumeCapability;
   loading: boolean;
   draftText: string;
@@ -280,6 +284,7 @@ export function useWorkerLiveSession({
   const [entries, setEntries] = useState<WorkerStreamEntry[]>([]);
   const [rawLogs, setRawLogs] = useState<WorkerLogEntry[]>([]);
   const [liveActivity, setLiveActivity] = useState<WorkerLiveActivity | null>(null);
+  const [telemetry, setTelemetry] = useState<ExecutionTelemetry | null>(null);
   const [serverCanSendMessage, setServerCanSendMessage] = useState<boolean | null>(null);
   const [serverSendMode, setServerSendMode] = useState<WorkerSendMode | null>(null);
   const [serverCannotSendReason, setServerCannotSendReason] = useState<string | null>(null);
@@ -380,6 +385,11 @@ export function useWorkerLiveSession({
           preserveIfUnchanged(prev, res.liveActivity ?? null),
         );
       }
+      if (res.telemetry !== undefined) {
+        setTelemetry((prev) =>
+          preserveIfUnchanged(prev, res.telemetry ?? null),
+        );
+      }
       if (typeof res.canSendMessage === "boolean") {
         setServerCanSendMessage(res.canSendMessage);
       }
@@ -450,6 +460,11 @@ export function useWorkerLiveSession({
     return subscribeWorkerStream(jobId, (ev) => {
       if (ev.liveActivity !== undefined) {
         setLiveActivity(ev.liveActivity ?? null);
+      }
+      if (ev.telemetry) {
+        setTelemetry((prev) =>
+          prev && prev.updatedAt > ev.telemetry!.updatedAt ? prev : ev.telemetry!,
+        );
       }
       onStreamEventRef.current?.(ev);
       if (
@@ -667,6 +682,7 @@ export function useWorkerLiveSession({
     entries,
     rawLogs,
     liveActivity,
+    telemetry,
     capability,
     loading,
     draftText,

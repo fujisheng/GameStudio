@@ -1,9 +1,13 @@
 import {
   USER_PERMISSION_PRESETS,
+  type BotReplyPolicy,
+  type BotTurnOutcome,
   type CapabilityRunResult,
   type ChatQuote,
   type Discussion,
+  type ExecutionTelemetry,
   type Member,
+  type ModelDegradationNotice,
   type OnboardingState,
   type PatchOnboardingBody,
   type Project,
@@ -300,6 +304,23 @@ export interface StudioAuthSlice {
   clearAuthNotice: () => void;
 }
 
+export interface LatestBotTurnOutcome {
+  projectId: string;
+  memberId: string;
+  turnId: string;
+  status: string;
+  threadId: string | null;
+  triggerMessageId: string | null;
+  missionId: string | null;
+  outcome: BotTurnOutcome | null;
+  replyPolicy: BotReplyPolicy | null;
+  heldReason: string | null;
+  reasonSummary: string | null;
+  errorSummary: string | null;
+  degradedFrom: ModelDegradationNotice | null;
+  ts: number;
+}
+
 export interface StudioConnectionSlice {
   wsStatus: WsConnectionStatus;
   syncStatus: SyncStatus;
@@ -348,6 +369,8 @@ export interface StudioConnectionSlice {
   rejectLanPairing: (requestId: string) => Promise<void>;
   revokePairedDevice: (deviceRecordId: string) => Promise<void>;
   liveWorkerActivityByTicketId: Record<string, LiveWorkerActivitySnapshot>;
+  executionTelemetryByTicketId?: Record<string, ExecutionTelemetry>;
+  latestTurnOutcomeByThreadId?: Record<string, LatestBotTurnOutcome>;
   subscribeWorkerStream: (
     ticketId: string,
     listener: (ev: {
@@ -356,6 +379,7 @@ export interface StudioConnectionSlice {
       assignmentId?: string | null;
       entry: WorkerStreamEntry;
       liveActivity?: WorkerLiveActivityProtocol | null;
+      telemetry?: ExecutionTelemetry | null;
       ts: number;
     }) => void,
   ) => () => void;

@@ -11,6 +11,7 @@ import {
   type CriticalPathResult,
 } from "../../../lib/v3/critical-path";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../../lib/work-item-assignee";
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -704,7 +705,7 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                 {item.title}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] leading-[15px] text-[var(--gs-text-subtle)]">
-                <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                <span className="truncate">{resolveWorkItemAssigneeDisplay(item).displayName}</span>
                 {upstreamIds.length > 0 ? (
                   <span className="font-mono">前置: {upstreamIds.join(", ")}</span>
                 ) : (
@@ -843,7 +844,7 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                         {item.title}
                       </div>
                       <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                        <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                        <span className="truncate">{resolveWorkItemAssigneeDisplay(item).displayName}</span>
                         {isBlocked ? (
                           <span className="shrink-0 font-medium text-[var(--destructive,var(--gs-danger))]">
                             阻塞
@@ -1107,7 +1108,7 @@ const statusLabel = STATUS_LABELS[statusKey] ?? item.status;
                       {item.title}
                     </div>
                     <div className="flex w-full items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                      <span className="truncate">{item.assignee?.displayName || "未指派"}</span>
+                      <span className="truncate">{resolveWorkItemAssigneeDisplay(item).displayName}</span>
                       <span className="inline-flex shrink-0 items-center gap-1.5">
                         {isBlocked ? (
                           <span className="font-medium text-[var(--destructive,var(--gs-danger))]">阻塞</span>

@@ -3,11 +3,11 @@ import type { ExplorePlan, WorkItem } from "@gamestudio/protocol";
 import { api, type TaskReportRecord } from "../../../../lib/api";
 import {
   buildMemberDisplayMap,
-  resolveMemberDisplay,
 } from "../../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../../lib/right-dock";
 import { useOptionalStudio } from "../../../../lib/store";
 import { formatWorkItemKey } from "../../../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../../../lib/work-item-assignee";
 import { useOptionalWorkspaceV3 } from "../../../../lib/v3/workspace-context";
 import { useScopedWorkItems } from "../../../../lib/v3/use-scoped-work-items";
 import {
@@ -237,16 +237,10 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
   );
 
   const resolveAssigneeShortName = (item: WorkItem): string => {
-    if (!item.assignee && !item.assigneeMemberId) return "未指派";
-    if (item.assigneeMemberId) {
-      const resolved = resolveMemberDisplay(item.assigneeMemberId, memberMap, {
-        preferredName: item.assignee?.displayName,
-        kind: item.assignee?.kind,
-        currentMemberId: studio?.currentMemberId ?? null,
-      });
-      if (!resolved.isUnknown && resolved.displayName) return resolved.displayName;
-    }
-    return item.assignee?.displayName?.trim() || "未指派";
+    const resolved = resolveWorkItemAssigneeDisplay(item, memberMap, {
+      currentMemberId: studio?.currentMemberId ?? null,
+    });
+    return resolved.displayName;
   };
 
   const sortBy = isAllScope ? globalSortBy : workCol2State.sortBy;

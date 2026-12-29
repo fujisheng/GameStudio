@@ -85,10 +85,12 @@ export function MobileProjectsTabView({
   const getRunningCount = (projectId: string) => {
     const ov = overviewByProjectId.get(projectId);
     const attn = v3?.projectAttentionById?.[projectId];
-    return Math.max(
-      ov?.runningCount ?? ov?.activeWorkersCount ?? 0,
-      attn?.runningCount ?? 0,
-    );
+    const ovRunning = ov
+      ? typeof ov.runningCount === "number"
+        ? ov.runningCount
+        : (ov.activeWorkersCount ?? 0)
+      : 0;
+    return Math.max(ovRunning, attn?.runningCount ?? 0);
   };
 
   const getNeedsCount = (projectId: string) => {

@@ -10,7 +10,11 @@ import {
   useMobileShellHeaderMounted,
   useRegisterMobileRootHeaderSlot,
 } from "../../../../lib/mobile-root-header-bridge";
-import { formatRelativeCommTime, getMemberDmSessions } from "../../../../lib/v3/chat-bot-tree";
+import {
+  formatHonestWorkerBucketLabel,
+  formatRelativeCommTime,
+  getMemberDmSessions,
+} from "../../../../lib/v3/chat-bot-tree";
 import {
   getProjectBadgeToneClass,
   getProjectInitial,
@@ -819,9 +823,12 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
                       {pg.isRunning ? <StatusDot tone="accent" size={6} /> : null}
                     </div>
                     <div className="mt-0.5 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-                      {pg.totalRunningWorkers > 0
-                        ? `${pg.engineLabel} · ${pg.totalRunningWorkers} 运行中`
-                        : pg.engineLabel}
+                      {(() => {
+                        const bucketLabel = formatHonestWorkerBucketLabel(pg.workerBuckets);
+                        return bucketLabel
+                          ? `${pg.engineLabel} · ${bucketLabel.text}`
+                          : pg.engineLabel;
+                      })()}
                     </div>
                   </div>
                   <button

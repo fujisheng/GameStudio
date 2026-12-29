@@ -85,6 +85,7 @@ export function ProjectWorkerLiveSessionView({
     entries,
     rawLogs,
     liveActivity,
+    telemetry,
     capability,
     loading,
     draftText,
@@ -511,9 +512,11 @@ export function ProjectWorkerLiveSessionView({
         key={`${projectId}:${jobId}`}
         session={{
           projectId,
+          ticketId: jobId,
           taskTitle,
           roleLabel,
           jobStatus: activeJob?.ticketStatus === "merge_blocked" ? "merge_blocked" : effectiveStatus,
+          ticketStatus: activeJob?.ticketStatus ?? null,
           runtimeMetaLabel,
           elapsedLabel,
           selectedRoundLabel,
@@ -523,6 +526,19 @@ export function ProjectWorkerLiveSessionView({
           rawLogs,
           loading,
           liveActivity: effectiveLiveActivity,
+          telemetry: telemetry ?? activeJob?.telemetry ?? null,
+          recoveryState: activeJob?.recovery?.state ?? null,
+          retainedReason: activeJob?.recovery?.reason ?? activeJob?.blockedReason ?? null,
+          lastError: activeJob?.lastError ?? null,
+          errorCategory: activeJob?.errorCategory ?? null,
+          workspaceMode: activeJob?.workspaceMode ?? activeJob?.worktreeMode ?? null,
+          startedAt: activeJob?.startedAt ?? null,
+          updatedAt: activeJob?.updatedAt ?? null,
+          finishedAt: activeJob?.finishedAt ?? null,
+          onRecovered: () => {
+            void loadLogs();
+            void onRefreshDispatch?.();
+          },
         }}
         composer={{
           canSendMessage: effectiveCanSendMessage,

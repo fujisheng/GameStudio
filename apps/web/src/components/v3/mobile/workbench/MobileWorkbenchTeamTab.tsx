@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_RUNTIME_POLICY_MODES,
+  DEFAULT_WORKSPACE_POLICY_CONFIG,
   isBotMemberKind,
+  normalizeWorkspacePolicyConfig,
   resolveMemberRuntimePolicy,
   type OrgProjectCostSummary,
   type Project,
   type ProjectOrgMember,
   type ProjectOrgSettings,
   type TokenEconomyMode,
+  type WorkspacePolicyConfig,
 } from "@gamestudio/protocol";
 import { api, type ProjectStructureAudit } from "../../../../lib/api";
+import {
+  formatWorkspaceLfsModeLabel,
+  formatWorkspaceModeLabel,
+} from "../../../../lib/org-labels";
 import {
   mobileNavStackActions,
   useMobileNavStack,
@@ -102,6 +109,9 @@ export function MobileWorkbenchTeamTab({
   const [tokenEconomyMode, setTokenEconomyMode] = useState<TokenEconomyMode>(
     DEFAULT_RUNTIME_POLICY_MODES.tokenEconomyMode,
   );
+  const [workspacePolicy, setWorkspacePolicy] = useState<WorkspacePolicyConfig>(() =>
+    normalizeWorkspacePolicyConfig(DEFAULT_WORKSPACE_POLICY_CONFIG),
+  );
   const [policySyncKey, setPolicySyncKey] = useState(0);
   const [advancedPolicyOpen, setAdvancedPolicyOpen] = useState(false);
   const [savingTier, setSavingTier] = useState(false);
@@ -146,6 +156,13 @@ export function MobileWorkbenchTeamTab({
     if (cfgRes?.runtimeConfig?.tokenEconomyMode) {
       setTokenEconomyMode(cfgRes.runtimeConfig.tokenEconomyMode);
       setWarmSessionPreferred(cfgRes.runtimeConfig.tokenEconomyMode !== "ultra_lean");
+    }
+    if (cfgRes?.runtimeConfig) {
+      setWorkspacePolicy(
+        normalizeWorkspacePolicyConfig(
+          cfgRes.runtimeConfig.workspacePolicy ?? cfgRes.runtimeConfig.overrides?.workspacePolicy,
+        ),
+      );
     }
     if (costRes) {
       setCostSummary(costRes as OrgProjectCostSummary);
@@ -567,12 +584,21 @@ export function MobileWorkbenchTeamTab({
               />
             </div>
           </div>
+          <div
+            data-testid="mobile-team-workspace-policy-summary"
+            className="flex items-center justify-between gap-2 border-t border-[var(--border,var(--gs-border))] pt-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+          >
+            <span className="truncate">
+              工作区：{formatWorkspaceModeLabel(workspacePolicy.defaultMode, true)} ·{" "}
+              {formatWorkspaceLfsModeLabel(workspacePolicy.gitLfs.mode, true)}
+            </span>
+          </div>
           <button
             type="button"
             data-testid="mobile-team-advanced-policy-toggle"
             aria-expanded={advancedPolicyOpen}
             onClick={() => setAdvancedPolicyOpen((v) => !v)}
-            className="flex min-h-[42px] w-full items-center justify-between gap-2 border-0 border-t border-[var(--border,var(--gs-border))] bg-transparent px-0 pt-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 border-0 border-t border-[var(--border,var(--gs-border))] bg-transparent px-0 pt-2 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
             <span>高级调度策略</span>
             <StudioIcon

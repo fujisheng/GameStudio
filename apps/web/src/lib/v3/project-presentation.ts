@@ -1,4 +1,4 @@
-import type { Project } from "@gamestudio/protocol";
+import type { ExecutionBucketCounts, Project } from "@gamestudio/protocol";
 
 export const ENGINE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   unity: "Unity",
@@ -58,8 +58,27 @@ export function getProjectInitial(
 export function formatProjectStatusLabel(
   runningCount: number,
   status: string,
+  buckets?: Partial<ExecutionBucketCounts> | null,
 ): string {
-  if (runningCount > 0) return `${runningCount} 运行中`;
+  const waitingAuth = buckets?.waitingAuth ?? 0;
+  const preparing = buckets?.preparing ?? 0;
+  const executing = buckets?.executing ?? 0;
+  const waitingApproval = buckets?.waitingApproval ?? 0;
+  const retrying = buckets?.retrying ?? 0;
+  const queued = buckets?.queued ?? 0;
+
+  if (runningCount > 0) {
+    if (executing === 0 && preparing > 0 && buckets) {
+      return `${preparing} 准备中`;
+    }
+    return waitingAuth > 0
+      ? `${runningCount} 运行中 · ${waitingAuth} 待恢复认证`
+      : `${runningCount} 运行中`;
+  }
+  if (waitingAuth > 0) return `${waitingAuth} 待恢复认证`;
+  if (waitingApproval > 0) return `${waitingApproval} 待确认`;
+  if (retrying > 0) return `${retrying} 等待重试`;
+  if (queued > 0) return `${queued} 排队中`;
   if (status === "paused") return "已暂停";
   return "空闲";
 }
