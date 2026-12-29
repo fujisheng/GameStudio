@@ -985,6 +985,32 @@ export async function openDesktopLogDirectory(): Promise<{
   return res.data;
 }
 
+export async function pickNativeDesktopDirectory(args?: {
+  title?: string;
+  defaultPath?: string;
+  buttonLabel?: string;
+}): Promise<{ supported: boolean; canceled: boolean; path: string | null }> {
+  if (!isElectronRuntime() || !isConnectedToLocalDesktopServer()) {
+    return { supported: false, canceled: true, path: null };
+  }
+  const res = await invokeDesktopCommandResult<{
+    canceled: boolean;
+    path: string | null;
+  }>("pick_directory", {
+    ...(args?.title ? { title: args.title } : {}),
+    ...(args?.defaultPath ? { defaultPath: args.defaultPath } : {}),
+    ...(args?.buttonLabel ? { buttonLabel: args.buttonLabel } : {}),
+  });
+  if (!res.ok) {
+    return { supported: false, canceled: true, path: null };
+  }
+  return {
+    supported: true,
+    canceled: Boolean(res.data?.canceled),
+    path: res.data?.path ?? null,
+  };
+}
+
 export function formatDesktopDiagnosticsReport(
   diag: DesktopDiagnosticsInfo,
   extra?: { clientError?: string | null; targetServerUrl?: string | null },

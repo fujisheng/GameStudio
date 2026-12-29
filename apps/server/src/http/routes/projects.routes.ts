@@ -34,9 +34,9 @@ import {
   type StarterGameGenre,
 } from "../../services/starter-game-generator.js";
 import {
-  browseWorkspaceDirectories,
+  browseWorkspaceDirectoriesAsync,
   createWorkspaceSubdirectory,
-  expandHomePath,
+  normalizeUserWorkspacePath,
   resolveValidatedParentDir,
 } from "../../services/workspace-browser-service.js";
 import type {
@@ -436,7 +436,7 @@ export async function registerProjectRoutes(
       let standardization: StandardizationApplyResult | null = null;
 
       const normalizedLocalPath = body.localPath?.trim()
-        ? expandHomePath(body.localPath.trim())
+        ? normalizeUserWorkspacePath(body.localPath.trim())
         : undefined;
 
       if (normalizedLocalPath) {
@@ -542,7 +542,7 @@ export async function registerProjectRoutes(
         .filter((r) => visibleSet.has(r.project_id))
         .map((r) => r.orca_repo_path);
 
-      return browseWorkspaceDirectories({
+      return browseWorkspaceDirectoriesAsync({
         dirPath: query.path,
         showHidden: query.showHidden === "true" || query.showHidden === "1",
         dataDir: ctx.config.dataDir,
@@ -579,7 +579,7 @@ export async function registerProjectRoutes(
         "INVALID_WORKSPACE_BINDING_INPUT",
       );
 
-      const expanded = expandHomePath(body.localPath);
+      const expanded = normalizeUserWorkspacePath(body.localPath);
       if (!path.isAbsolute(expanded)) {
         throw new ServiceError(
           `工作区路径必须为绝对路径：${body.localPath}`,
@@ -595,7 +595,12 @@ export async function registerProjectRoutes(
           "WORKSPACE_NOT_FOUND",
         );
       }
-      const realPath = fs.realpathSync(resolved);
+      let realPath = resolved;
+      try {
+        realPath = fs.realpathSync(resolved);
+      } catch {
+        realPath = resolved;
+      }
       const thread = await ctx.dispatcherService.bindLocalWorkspace(id, realPath);
 
       let standardization: StandardizationApplyResult | null = null;
@@ -625,7 +630,7 @@ export async function registerProjectRoutes(
         req.body ?? {},
         "INVALID_STANDARDIZATION_PREVIEW_INPUT",
       );
-      const normalizedPath = expandHomePath(body.localPath);
+      const normalizedPath = normalizeUserWorkspacePath(body.localPath);
       const inspection = scanLocalProject(normalizedPath, true);
       const audit = auditProjectStructure(normalizedPath, {
         engineType: body.engineType,

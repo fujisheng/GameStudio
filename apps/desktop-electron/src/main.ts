@@ -23,6 +23,7 @@ import { createGracefulQuitCoordinator } from "./lifecycle.js";
 import { PasswordVaultService } from "./password-vault.js";
 import {
   formatFatalBootstrapErrorMessage,
+  normalizeWindowsVerbatimPath,
   resolveAccessibleStoragePathsAsync,
   resolveBootstrapStoragePaths,
   resolveCurrentAppBundlePath,
@@ -441,6 +442,41 @@ async function bootstrap(): Promise<void> {
           error: err instanceof Error ? err.message : String(err),
         };
       }
+    },
+    pickDirectory: async (args) => {
+      const properties: Array<"openDirectory" | "createDirectory"> = [
+        "openDirectory",
+        "createDirectory",
+      ];
+      let validDefaultPath: string | undefined;
+      if (args.defaultPath) {
+        const candidate = normalizeWindowsVerbatimPath(args.defaultPath.trim());
+        try {
+          if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+            validDefaultPath = candidate;
+          }
+        } catch {
+          validDefaultPath = undefined;
+        }
+      }
+      const options: Electron.OpenDialogOptions = {
+        properties,
+        ...(args.title ? { title: args.title } : {}),
+        ...(args.buttonLabel ? { buttonLabel: args.buttonLabel } : {}),
+        ...(validDefaultPath ? { defaultPath: validDefaultPath } : {}),
+      };
+      const parentWin = windowController.getMainWindow();
+      const result =
+        parentWin && !parentWin.isDestroyed()
+          ? await dialog.showOpenDialog(parentWin, options)
+          : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths[0]) {
+        return { canceled: true, path: null };
+      }
+      return {
+        canceled: false,
+        path: normalizeWindowsVerbatimPath(result.filePaths[0]),
+      };
     },
     checkDesktopUpdate: (endpoints) =>
       checkDesktopUpdate(endpoints, { currentVersion: appVersion }),

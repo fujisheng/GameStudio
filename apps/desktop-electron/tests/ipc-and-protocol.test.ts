@@ -306,6 +306,10 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         path: "C:\\Users\\Alice\\.gamestudio",
         error: null,
       })),
+      pickDirectory: vi.fn(async () => ({
+        canceled: false,
+        path: "D:\\Games\\Demo",
+      })),
     };
 
     const dispatch = createDesktopCommandDispatcher(handlers);
@@ -388,10 +392,31 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("browser_import_files", { passwordsCsv: "url,username,password\n" });
     await dispatch("get_desktop_diagnostics");
     await dispatch("open_log_directory");
+    const pickedDir = await dispatch("pick_directory", {
+      title: "选择目录",
+      defaultPath: "D:\\Games",
+      buttonLabel: "选择",
+    });
 
     expect(handlers.stopStaleServerAndRetry).toHaveBeenCalledWith({ pid: 1234 });
     expect(handlers.getDesktopDiagnostics).toHaveBeenCalledTimes(1);
     expect(handlers.openLogDirectory).toHaveBeenCalledTimes(1);
+    expect(handlers.pickDirectory).toHaveBeenCalledWith({
+      title: "选择目录",
+      defaultPath: "D:\\Games",
+      buttonLabel: "选择",
+    });
+    expect(pickedDir).toEqual({ canceled: false, path: "D:\\Games\\Demo" });
+
+    // Omitted pickDirectory handler returns canceled safely
+    const minimalDispatch = createDesktopCommandDispatcher({
+      ...handlers,
+      pickDirectory: undefined,
+    });
+    expect(await minimalDispatch("pick_directory", {})).toEqual({
+      canceled: true,
+      path: null,
+    });
 
     expect(handlers.browserSubmitHttpAuth).toHaveBeenCalledTimes(1);
     expect(handlers.browserVaultSetLockTimeout).toHaveBeenCalledWith(15);

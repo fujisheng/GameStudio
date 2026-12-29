@@ -352,6 +352,8 @@ import type {
   WorkerLiveActivityProtocol,
   WorkerLivePhaseProtocol,
   WorkspaceDirEntry,
+  WorkspaceDirEntryKind,
+  WorkspaceDriveInfo,
   WorkspaceMode,
   WorkspaceQuickRoot,
   BrowseWorkspaceDirsResponse,
@@ -398,6 +400,7 @@ import {
 } from "./runtime";
 import {
   CHAT_MESSAGE_MAX_QUOTES,
+  WINDOWS_DRIVES_VIRTUAL_ROOT,
   extractChatQuotesFromPayload,
   hasSendableChatQuoteContent,
   validateRelayUrl,
@@ -405,6 +408,7 @@ import {
 
 export {
   CHAT_MESSAGE_MAX_QUOTES,
+  WINDOWS_DRIVES_VIRTUAL_ROOT,
   extractChatQuotesFromPayload,
   hasSendableChatQuoteContent,
 };
@@ -456,6 +460,8 @@ export type {
   ProjectExecutionTrace,
   BrowseWorkspaceDirsResponse,
   WorkspaceDirEntry,
+  WorkspaceDirEntryKind,
+  WorkspaceDriveInfo,
   WorkspaceQuickRoot,
   LanDiscoveryStatusResponse,
   LanPairingRequestPublic,

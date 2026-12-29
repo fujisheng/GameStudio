@@ -64,7 +64,8 @@ function normalizePosix(relPath: string): string {
 }
 
 function isContained(rootReal: string, target: string): boolean {
-  return target === rootReal || target.startsWith(rootReal + path.sep);
+  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  return target === rootReal || target.startsWith(prefix);
 }
 
 function isRealDir(absPath: string): boolean {

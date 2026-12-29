@@ -78,6 +78,7 @@ export const shell = {
 export const dialog = {
   showErrorBox: () => {},
   showMessageBox: async () => ({ response: 0 }),
+  showOpenDialog: async () => ({ canceled: true, filePaths: [] as string[] }),
 };
 
 export const safeStorage = {

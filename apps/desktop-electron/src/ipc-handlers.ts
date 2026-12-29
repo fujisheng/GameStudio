@@ -26,6 +26,8 @@ import {
   type NativeSurfaceAttachResult,
   type NativeSurfaceCapabilities,
   type NativeSurfaceRect,
+  type PickDirectoryArgs,
+  type PickDirectoryResult,
 } from "./contracts.js";
 
 export interface DesktopCommandHandlers {
@@ -36,6 +38,7 @@ export interface DesktopCommandHandlers {
   relaunchClientOnly: () => Promise<void>;
   getDesktopDiagnostics?: () => Promise<DesktopDiagnosticsInfo>;
   openLogDirectory?: () => Promise<{ ok: boolean; path: string; error?: string | null }>;
+  pickDirectory?: (args: PickDirectoryArgs) => Promise<PickDirectoryResult>;
   checkDesktopUpdate: (endpoints: string[]) => Promise<DesktopUpdateCheckResult>;
   installDesktopUpdate: (args: {
     endpoints: string[];
@@ -155,6 +158,24 @@ export function createDesktopCommandDispatcher(
           return { ok: false, path: "", error: "Log directory action unavailable" };
         }
         return handlers.openLogDirectory();
+
+      case "pick_directory": {
+        if (!handlers.pickDirectory) {
+          return { canceled: true, path: null };
+        }
+        const pickArgs: PickDirectoryArgs = {
+          title: typeof args.title === "string" && args.title.trim() ? args.title.trim() : null,
+          defaultPath:
+            typeof args.defaultPath === "string" && args.defaultPath.trim()
+              ? args.defaultPath.trim()
+              : null,
+          buttonLabel:
+            typeof args.buttonLabel === "string" && args.buttonLabel.trim()
+              ? args.buttonLabel.trim()
+              : null,
+        };
+        return handlers.pickDirectory(pickArgs);
+      }
 
       case "check_desktop_update": {
         const endpoints = Array.isArray(args.endpoints)

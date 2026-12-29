@@ -171,10 +171,8 @@ function normalizeRelPath(relPath: string): string {
 }
 
 function isContained(rootReal: string, targetPath: string): boolean {
-  return (
-    targetPath === rootReal ||
-    targetPath.startsWith(rootReal + path.sep)
-  );
+  const prefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+  return targetPath === rootReal || targetPath.startsWith(prefix);
 }
 
 function caseKey(relPath: string): string {

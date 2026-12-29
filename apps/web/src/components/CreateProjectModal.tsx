@@ -15,6 +15,7 @@ import {
   type StarterGameGenre,
 } from "../lib/api";
 import { ENGINE_TYPE_LABELS } from "../lib/format";
+import { isWindowsDesktopPlatform } from "../lib/runtime";
 import { useStudio } from "../lib/store";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
@@ -43,6 +44,8 @@ const GENRE_CARDS: ReadonlyArray<{
 
 function formatMiddlePath(fullPath: string, maxLen = 58): string {
   if (fullPath.length <= maxLen) return fullPath;
+  const isWinPath = /^[A-Za-z]:(?:[\\/]|$)|^\\\\/.test(fullPath.trim());
+  const sep = isWinPath ? "\\" : "/";
   const parts = fullPath.split(/[\\/]+/).filter(Boolean);
   if (parts.length <= 2) {
     return `${fullPath.slice(0, Math.floor(maxLen / 2) - 1)}…${fullPath.slice(-(Math.floor(maxLen / 2) - 1))}`;
@@ -53,10 +56,10 @@ function formatMiddlePath(fullPath: string, maxLen = 58): string {
   if (budget > 2 && parts.length > 3) {
     const parent = parts[parts.length - 2]!;
     if (parent.length + 1 <= budget) {
-      return `${head}/…/${parent}/${tail}`;
+      return `${head}${sep}…${sep}${parent}${sep}${tail}`;
     }
   }
-  return `${head}/…/${tail}`;
+  return `${head}${sep}…${sep}${tail}`;
 }
 
 const ART_STYLE_OPTIONS = [
@@ -356,7 +359,7 @@ export function CreateProjectModal() {
     setLocalPath(pickedPath);
     setErrorMsg(null);
     const folderBase = pickedPath.split(/[\\/]/).filter(Boolean).pop() ?? "";
-    if (!nameEdited && folderBase) {
+    if (!nameEdited && folderBase && !/^[A-Za-z]:$/.test(folderBase)) {
       setName(folderBase);
       if (!slugEdited) {
         setSlug(slugifyName(folderBase));
@@ -458,8 +461,12 @@ export function CreateProjectModal() {
 
   const previewFolderSlug = slugifyName(ideaName || "my-game");
   const isImportTab = createProjectModalTab === "import";
-  const previewFullPath = ideaParentDir.trim()
-    ? `${ideaParentDir.trim().replace(/[\\/]+$/, "")}/${previewFolderSlug}`
+  const isWinDesktop = isWindowsDesktopPlatform();
+  const trimmedParentDir = ideaParentDir.trim();
+  const previewFullPath = trimmedParentDir
+    ? /^[A-Za-z]:(?:[\\/]|$)|^\\\\/.test(trimmedParentDir)
+      ? `${trimmedParentDir.replace(/[\\/]+$/, "")}\\${previewFolderSlug}`
+      : `${trimmedParentDir.replace(/[\\/]+$/, "")}/${previewFolderSlug}`
     : "";
   const activeGenreMeta =
     GENRE_CARDS.find((g) => g.id === genre) ?? GENRE_CARDS[0]!;
@@ -735,7 +742,11 @@ export function CreateProjectModal() {
                     data-testid="import-local-path-input"
                     value={localPath}
                     onChange={(e) => setLocalPath(e.target.value)}
-                    placeholder="例如：/Volumes/FData/MyUnityGame"
+                    placeholder={
+                      isWinDesktop
+                        ? "例如：D:\\Games\\MyUnityGame"
+                        : "例如：/Volumes/FData/MyUnityGame"
+                    }
                     className="gs-input min-w-[200px] flex-1 rounded-[7px] px-3 py-2 font-mono text-[13px]"
                   />
 

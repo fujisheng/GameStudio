@@ -219,6 +219,58 @@ describe("project-standardization protocol schemas", () => {
       standardizationMode: "non_destructive",
     });
 
+    // Windows logical drives metadata & virtual root contract
+    expect(protocol.WINDOWS_DRIVES_VIRTUAL_ROOT).toBe("__gs_drives__");
+    const driveEntry = schemas.WorkspaceDirEntrySchema!.parse({
+      name: "磁盘 (D:)",
+      path: "D:\\",
+      kind: "drive",
+      isGitRepo: false,
+      hasGamestudioDir: false,
+      detectedEngine: "custom",
+      readable: true,
+    });
+    expect(driveEntry).toMatchObject({ kind: "drive", path: "D:\\" });
+
+    const driveInfo = schemas.WorkspaceDriveInfoSchema!.parse({
+      letter: "D",
+      path: "D:\\",
+      label: "磁盘 (D:)",
+    });
+    expect(driveInfo).toMatchObject({ letter: "D", path: "D:\\" });
+    expect(() =>
+      schemas.WorkspaceDriveInfoSchema!.parse({
+        letter: "d",
+        path: "d:\\",
+        label: "磁盘 (d:)",
+      }),
+    ).toThrow();
+
+    const driveQuickRoot = schemas.WorkspaceQuickRootSchema!.parse({
+      id: "drive-d",
+      label: "磁盘 (D:)",
+      path: "D:\\",
+      kind: "drive",
+    });
+    expect(driveQuickRoot).toMatchObject({ kind: "drive" });
+
+    const winVirtualBrowseRes = schemas.BrowseWorkspaceDirsResponseSchema!.parse({
+      currentPath: protocol.WINDOWS_DRIVES_VIRTUAL_ROOT,
+      parentPath: null,
+      isVirtualRoot: true,
+      platform: "win32",
+      drives: [driveInfo],
+      defaultNewProjectParentDir: "C:\\Users\\Dev\\.gamestudio\\games",
+      quickRoots: [driveQuickRoot],
+      entries: [driveEntry],
+      truncated: false,
+    });
+    expect(winVirtualBrowseRes).toMatchObject({
+      isVirtualRoot: true,
+      platform: "win32",
+      drives: [driveInfo],
+    });
+
     expect(
       classifyConflictFeatureArea(".gamestudio/ledger/CONSTRAINTS.md"),
     ).toBe("架构约束账本与规划文档");
