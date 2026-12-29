@@ -203,6 +203,9 @@ function resetTransientState(): void {
     ...createInitialSnapshot(),
     col2MountCount: state.col2MountCount,
     col3MountCount: state.col3MountCount,
+    recentReports: state.recentReports,
+    runningJobs: state.runningJobs,
+    personalInbox: state.personalInbox,
   };
   for (const listener of listeners) {
     listener();

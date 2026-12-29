@@ -765,5 +765,19 @@ describe("Mobile v9.0 Phase C — Inbox Zero & Single-Project Mobile Workbench",
       expect(css).not.toMatch(/border-left\s*:\s*(?:1\.[5-9]|[2-9])/i);
       expect(css).not.toMatch(/font-size\s*:\s*(?:[0-9]|10)px\b/);
     });
+
+    it("keeps mobile inbox update timestamp non-wrapping and Board timeline toggle separated", () => {
+      const inboxSrc = fs.readFileSync(
+        path.join(REPO_ROOT, "apps/web/src/components/v3/inbox/TurnBasedInboxView.tsx"),
+        "utf8",
+      );
+      expect(inboxSrc).toMatch(/shrink-0 whitespace-nowrap[\s\S]{0,120}formatRelativeClock\(item\.timestamp\)/);
+
+      const boardSrc = fs.readFileSync(
+        path.join(REPO_ROOT, "apps/web/src/components/v3/mobile/workbench/MobileWorkbenchBoardTab.tsx"),
+        "utf8",
+      );
+      expect(boardSrc).toContain('gs-hairline-l flex shrink-0 items-center pl-2');
+    });
   });
 });

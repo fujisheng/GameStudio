@@ -370,6 +370,32 @@ export function useCommTreeViewModel(
     return list.map((rec) => memberAgentRecordToWorkerJobLike(rec, projectId));
   }, [isGlobal, projectId, scopedData.memberAgentsByMemberId, selfHumanMember]);
 
+  const botMemberAgentJobs = useMemo(() => {
+    if (isGlobal || !projectId) return [];
+    const selfId = selfHumanMember?.memberId ?? null;
+    const out: ReturnType<typeof memberAgentRecordToWorkerJobLike>[] = [];
+    for (const [mid, list] of Object.entries(scopedData.memberAgentsByMemberId)) {
+      if (!mid || mid === selfId || !Array.isArray(list) || list.length === 0) continue;
+      for (const rec of list) {
+        out.push(memberAgentRecordToWorkerJobLike(rec, projectId));
+      }
+    }
+    return out;
+  }, [isGlobal, projectId, scopedData.memberAgentsByMemberId, selfHumanMember]);
+
+  const jobsForSidebar = useMemo(() => {
+    if (botMemberAgentJobs.length === 0) return jobs;
+    const seen = new Set(jobs.map((j) => j.id));
+    const merged = [...jobs];
+    for (const botJob of botMemberAgentJobs) {
+      if (!seen.has(botJob.id)) {
+        seen.add(botJob.id);
+        merged.push(botJob);
+      }
+    }
+    return merged;
+  }, [botMemberAgentJobs, jobs]);
+
   const projectSelection: CommSelection = v3?.commSelection ?? localSelection;
   const setProjectSelection = useCallback(
     (next: CommSelection) => {
@@ -471,7 +497,7 @@ export function useCommTreeViewModel(
         : buildChatSidebarModel({
             members,
             threads,
-            jobs,
+            jobs: jobsForSidebar,
             personalAgentJobs,
             dagTasks,
             supervisorDispatchState: scopedData.dispatchState?.thread ?? null,
@@ -495,6 +521,7 @@ export function useCommTreeViewModel(
       filter,
       isGlobal,
       jobs,
+      jobsForSidebar,
       liveActivityMap,
       members,
       mode,

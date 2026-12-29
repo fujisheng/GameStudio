@@ -1697,10 +1697,16 @@ export function TurnBasedInboxView({
                               <div className="truncate text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
                                 {item.title}
                               </div>
-                              <div className="mt-0.5 truncate text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
-                                {item.projectName}
-                                {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
-                                {item.timestamp > 0 ? ` · ${formatRelativeClock(item.timestamp)}` : ""}
+                              <div className="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
+                                <span className="min-w-0 truncate">
+                                  {item.projectName}
+                                  {item.summary ? ` · ${stripInlineMarkdownPreview(item.summary)}` : ""}
+                                </span>
+                                {item.timestamp > 0 ? (
+                                  <span className="shrink-0 whitespace-nowrap">
+                                    {`· ${formatRelativeClock(item.timestamp)}`}
+                                  </span>
+                                ) : null}
                               </div>
                             </div>
                           </button>

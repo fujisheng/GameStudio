@@ -662,9 +662,14 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
 
 /* Mobile v9.0 Phase B · 40px composer, filter strip, touch targets, concluded footer */
 @media (max-width: 1023px) {
+  .gs-unified-composer[data-chat-composer-shell="true"] {
+    padding: 6px 8px 6px 10px;
+  }
+
   .gs-unified-composer[data-chat-composer-shell="true"] [data-unified-composer-bar="true"] {
     height: 40px;
     min-height: 40px;
+    margin-top: 2px;
   }
 
   .gs-unified-composer[data-chat-composer-shell="true"] button.gs-composer-plus-trigger {
@@ -679,9 +684,11 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
     height: 40px;
   }
 
+  .gs-unified-composer[data-chat-composer-variant="canvas"] .gs-unified-composer-textarea,
   .gs-unified-composer-textarea,
   .gs-unified-composer[data-chat-composer-variant="drawer"] .gs-unified-composer-textarea,
   .gs-unified-composer[data-chat-composer-variant="compact"] .gs-unified-composer-textarea {
+    min-height: 24px;
     font-size: 16px;
     line-height: 22px;
   }

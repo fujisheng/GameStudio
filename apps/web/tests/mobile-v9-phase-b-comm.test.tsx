@@ -853,4 +853,61 @@ describe("Mobile v9.0 Phase B — Unified 沟通, Full-Screen Chat & v0.9.0 AI A
     expect(screen.getByTestId("all-projects-comm-view")).toBeInTheDocument();
     expect(screen.queryByTestId("mobile-comm-page")).toBeNull();
   });
+
+  it("merges bot scheduling_tickets fetched via listMemberAgents into the AI 助手 (N) pill and sheet", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api, "getProjectDispatch").mockResolvedValue({
+      thread: { projectId: PROJ_A.id, status: "working" } as never,
+      messages: [],
+      jobs: [],
+      skills: [],
+    });
+    vi.spyOn(api, "listMemberAgents").mockImplementation(async (_pid, mid) => {
+      if (mid === DEV_BOT.memberId) {
+        return {
+          agents: [
+            {
+              ticketId: "tkt-bot-run-9",
+              projectId: PROJ_A.id,
+              ownerMemberId: DEV_BOT.memberId,
+              title: "联调连击判定窗口",
+              roleLabel: "战斗程序",
+              status: "running",
+              createdAt: NOW - 2 * MIN,
+              updatedAt: NOW - MIN,
+            } as never,
+          ],
+        };
+      }
+      return { agents: [] };
+    });
+
+    render(
+      <StudioContext.Provider value={makeStudio()}>
+        <ToastProvider>
+          <MobileCommPage
+            projectId={PROJ_A.id}
+            members={[OWNER_MEMBER, DIRECTOR, DEV_BOT]}
+            directorMember={DIRECTOR}
+            threads={[]}
+            onThreadsChange={vi.fn()}
+            onOpenCreateGroup={vi.fn()}
+          />
+        </ToastProvider>
+      </StudioContext.Provider>,
+    );
+
+    const devChildren = await screen.findByTestId(`comm-member-sessions-${DEV_BOT.memberId}`);
+    expect(within(devChildren).getByTestId(`mobile-comm-agents-label-${DEV_BOT.memberId}`)).toHaveTextContent(
+      "1 运行中 · 1",
+    );
+
+    await user.click(within(devChildren).getByTestId(`mobile-comm-bot-main-${DEV_BOT.memberId}`));
+    const pill = await screen.findByTestId("mobile-chat-agents-pill");
+    expect(pill).toHaveTextContent("AI 助手 (1)");
+
+    await user.click(pill);
+    const sheet = await screen.findByTestId("mobile-comm-subagents-sheet");
+    expect(within(sheet).getByTestId("mobile-subagents-worker-tkt-bot-run-9")).toBeInTheDocument();
+  });
 });

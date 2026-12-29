@@ -26,6 +26,7 @@ import { MobileTabBar } from "../src/components/v3/mobile/MobileTabBar";
 import { MobileSettingsHome } from "../src/components/v3/mobile/MobileSettingsHome";
 import { MobileHyperlinkSheet } from "../src/components/v3/mobile/MobileHyperlinkSheet";
 import { MobileGovernanceHubView } from "../src/components/v3/mobile/MobileGovernanceHubView";
+import { MobileHostConnectionCard } from "../src/components/v3/mobile/MobileHostConnectionCard";
 import { ToastProvider } from "../src/components/ui/Toast";
 import { createRightDockPaneRegistry, type RightDockTab } from "../src/lib/right-dock";
 import { StudioContext, type StudioContextValue } from "../src/lib/store";
@@ -556,6 +557,35 @@ describe("Mobile v9.0 Phase A — 4-Tab Shell, Push Stack, Safe Area & Tab 4 「
       fireEvent.touchStart(scroller, { touches: [{ clientX: 100, clientY: 100 }] });
       fireEvent.touchMove(scroller, { touches: [{ clientX: 104, clientY: 160 }] });
       expect(dismissSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it("binds MobileHostConnectionCard dot tone strictly to live reachability and avoids 未连接 on connected same-origin web", () => {
+      vi.spyOn(runtime, "getServerBaseUrl").mockReturnValue("");
+      vi.spyOn(lanDiscovery, "getSavedLanProfile").mockReturnValue(null);
+
+      const { rerender } = render(
+        <MobileHostConnectionCard
+          connectionLabel="内网直连"
+          serverVersion="0.9.0"
+          wsStatus="disconnected"
+          connectionChannel="lan"
+          onOpenNetworkSettings={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId("mobile-host-health-dot")).toHaveAttribute("data-tone", "danger");
+      expect(screen.getByTestId("mobile-host-health-card")).toHaveTextContent("未连接");
+
+      rerender(
+        <MobileHostConnectionCard
+          connectionLabel="内网直连"
+          serverVersion="0.9.0"
+          wsStatus="connected"
+          connectionChannel="lan"
+          onOpenNetworkSettings={vi.fn()}
+        />,
+      );
+      expect(screen.getByTestId("mobile-host-health-dot")).toHaveAttribute("data-tone", "success");
+      expect(screen.getByTestId("mobile-host-health-card")).not.toHaveTextContent("未连接");
     });
   });
 });

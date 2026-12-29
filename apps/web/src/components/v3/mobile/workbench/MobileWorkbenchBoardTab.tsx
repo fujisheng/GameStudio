@@ -306,11 +306,11 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
       {/* Top status switcher pills + light 看板/时间轴 toggle */}
       <div
         data-testid="mobile-board-toolbar"
-        className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-3 py-1.5"
+        className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-2.5 py-1.5"
       >
         <div
           data-testid="mobile-board-lane-switcher"
-          className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-1"
         >
           {MOBILE_BOARD_LANES.map((lane) => {
             const count = lanes[lane.key].length;
@@ -337,18 +337,20 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
           })}
         </div>
 
-        <button
-          type="button"
-          data-testid="mobile-board-view-toggle"
-          data-view-mode={viewMode}
-          onClick={() =>
-            setViewMode((prev) => (prev === "kanban" ? "timeline" : "kanban"))
-          }
-          className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))]"
-        >
-          <StudioIcon name={viewMode === "kanban" ? "gantt-chart" : "kanban"} size="xs" />
-          <span>{viewMode === "kanban" ? "时间轴" : "看板"}</span>
-        </button>
+        <div className="gs-hairline-l flex shrink-0 items-center pl-2">
+          <button
+            type="button"
+            data-testid="mobile-board-view-toggle"
+            data-view-mode={viewMode}
+            onClick={() =>
+              setViewMode((prev) => (prev === "kanban" ? "timeline" : "kanban"))
+            }
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2 text-[12px] font-medium whitespace-nowrap text-[var(--foreground,var(--gs-text-strong))]"
+          >
+            <StudioIcon name={viewMode === "kanban" ? "gantt-chart" : "kanban"} size="xs" />
+            <span>{viewMode === "kanban" ? "时间轴" : "看板"}</span>
+          </button>
+        </div>
       </div>
 
       {moveError ? (

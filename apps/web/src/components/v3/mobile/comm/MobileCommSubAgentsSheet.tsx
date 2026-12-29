@@ -92,7 +92,7 @@ export function MobileCommSubAgentsSheet({
             onSelectMain();
             onClose();
           }}
-          className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left transition-colors ${
+          className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[var(--foreground)]/30 ${
             isMainActive && !selectedThreadId
               ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] font-semibold text-[var(--foreground)]"
               : "bg-transparent text-[var(--foreground)] hover:bg-[var(--surface-hover)]"
@@ -132,7 +132,7 @@ export function MobileCommSubAgentsSheet({
                   onSelectSession(session.id);
                   onClose();
                 }}
-                className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left transition-colors ${
+                className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[var(--foreground)]/30 ${
                   active
                     ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] font-semibold text-[var(--foreground)]"
                     : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
@@ -211,7 +211,7 @@ export function MobileCommSubAgentsSheet({
                   onSelectWorker(worker.id);
                   onClose();
                 }}
-                className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left transition-colors ${
+                className={`flex min-h-[48px] w-full items-center gap-2.5 rounded-[10px] border-0 px-3 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-[var(--foreground)]/30 ${
                   active
                     ? "bg-[var(--surface-selected,var(--gs-sidebar-active))] font-semibold text-[var(--foreground)]"
                     : "bg-transparent text-[var(--foreground)] hover:bg-[var(--surface-hover)]"

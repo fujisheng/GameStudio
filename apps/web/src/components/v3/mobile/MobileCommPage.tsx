@@ -94,7 +94,7 @@ export function MobileCommPage({
   const [activeWorker, setActiveWorker] = useState<ActiveMobileWorker | null>(null);
   const addMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const attemptedMemberAgentsKeyRef = useRef<string>("");
+  const attemptedMemberAgentsKeysRef = useRef<Set<string>>(new Set());
 
   const scope = useMemo(() => ({ kind: "project" as const, projectId }), [projectId]);
   const vm = useCommTreeViewModel(scope, {
@@ -220,18 +220,33 @@ export function MobileCommPage({
   }, []);
 
   const myAgentsMemberId = vm.myAgentsItem?.node.memberId ?? null;
-  const loadedMyAgents = myAgentsMemberId
-    ? Boolean(vm.scopedData.loadedMemberAgentsByMemberId?.[myAgentsMemberId])
-    : false;
-  useEffect(() => {
-    if (!myAgentsMemberId || vm.scopedData.loadedMembersThreads || loadedMyAgents) {
-      return;
+  const botMemberIdsToLoad = useMemo(() => {
+    const ids: string[] = [];
+    if (vm.effectiveDirector?.memberId) {
+      ids.push(vm.effectiveDirector.memberId);
     }
-    const fetchKey = `${projectId}:${myAgentsMemberId}`;
-    if (attemptedMemberAgentsKeyRef.current === fetchKey) return;
-    attemptedMemberAgentsKeyRef.current = fetchKey;
-    void vm.scopedData.refreshMemberAgents(projectId, myAgentsMemberId);
-  }, [loadedMyAgents, myAgentsMemberId, projectId, vm.scopedData]);
+    for (const item of vm.botItems) {
+      const mid = item.member?.memberId;
+      if (mid && !ids.includes(mid)) ids.push(mid);
+    }
+    if (myAgentsMemberId && !ids.includes(myAgentsMemberId)) {
+      ids.push(myAgentsMemberId);
+    }
+    return ids;
+  }, [myAgentsMemberId, vm.botItems, vm.effectiveDirector?.memberId]);
+
+  useEffect(() => {
+    for (const mid of botMemberIdsToLoad) {
+      if (!mid) continue;
+      if (vm.scopedData.loadedMemberAgentsByMemberId?.[mid]) continue;
+      const isHumanSelf = mid === myAgentsMemberId;
+      if (isHumanSelf && vm.scopedData.loadedMembersThreads) continue;
+      const fetchKey = `${projectId}:${mid}`;
+      if (attemptedMemberAgentsKeysRef.current.has(fetchKey)) continue;
+      attemptedMemberAgentsKeysRef.current.add(fetchKey);
+      void vm.scopedData.refreshMemberAgents(projectId, mid);
+    }
+  }, [botMemberIdsToLoad, myAgentsMemberId, projectId, vm.scopedData]);
 
   const mergedJobs = useMemo(
     () =>

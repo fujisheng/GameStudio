@@ -33,7 +33,10 @@ export interface MobileHostConnectionCardProps {
   onRefreshAll?: () => void;
 }
 
-function resolveDisplayHostName(channel: ConnectionChannel): {
+function resolveDisplayHostName(
+  channel: ConnectionChannel,
+  wsStatus: WsConnectionStatus,
+): {
   hostName: string;
   endpoint: string;
 } {
@@ -62,6 +65,12 @@ function resolveDisplayHostName(channel: ConnectionChannel): {
       endpoint: baseUrl,
     };
   } catch {
+    if (wsStatus !== "disconnected" && typeof window !== "undefined" && window.location?.host) {
+      return {
+        hostName: "GameStudio 主机",
+        endpoint: window.location.host,
+      };
+    }
     return {
       hostName: "GameStudio 主机",
       endpoint: baseUrl || "未连接",
@@ -106,7 +115,7 @@ export function MobileHostConnectionCard({
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  const { hostName, endpoint } = resolveDisplayHostName(channel);
+  const { hostName, endpoint } = resolveDisplayHostName(channel, wsStatus);
   const versionText = serverVersion
     ? `v${serverVersion.replace(/^v/, "")}`
     : connection?.healthz?.serverVersion
@@ -115,12 +124,15 @@ export function MobileHostConnectionCard({
 
   const isRelay = channel === "relay";
   const channelText = isRelay ? "中转连接" : "内网直连";
-  const dotTone =
-    wsStatus === "disconnected"
-      ? "danger"
-      : wsStatus === "connecting" || isRelay
-        ? "warning"
-        : "success";
+  const isUnreachable =
+    wsStatus === "disconnected" ||
+    endpoint === "未连接" ||
+    connectionLabel.includes("未连接");
+  const dotTone = isUnreachable
+    ? "danger"
+    : wsStatus === "connecting" || isRelay
+      ? "warning"
+      : "success";
 
   const runLanScan = useCallback(async () => {
     setLanScanning(true);
