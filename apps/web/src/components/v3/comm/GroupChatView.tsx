@@ -75,7 +75,9 @@ import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
-import { OrgMessageCard } from "./OrgMessageCard";
+import { BotLiveTurnRow } from "./BotLiveTurnRow";
+import { OrgMessageCard, hasRenderableOrgMessageCard } from "./OrgMessageCard";
+import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
 
 export type GroupChatThread = OrgThreadV3 & Partial<DynamicGroupMeta>;
 
@@ -410,6 +412,29 @@ export function GroupChatView({
       mentionAutocomplete.resetMentions();
       setPendingLinks([]);
       clearPendingAttachments();
+      const hasBotParticipant = (thread.participants ?? []).some((pid) => {
+        const m = memberById.get(pid);
+        return m ? isBotMemberKind(m.kind) : false;
+      });
+      const mentionedBot = reconciledMentions.find(
+        (mt) =>
+          mt.kind === "member" &&
+          Boolean(memberById.get(mt.id) && isBotMemberKind(memberById.get(mt.id)!.kind)),
+      );
+      const triggersBotReply =
+        (!mentionOnly && hasBotParticipant) ||
+        Boolean(mentionedBot) ||
+        reconciledMentions.some((mt) => mt.kind === "all" || mt.kind === "role");
+      if (triggersBotReply) {
+        const firstBotId =
+          mentionedBot?.id ??
+          (thread.participants ?? []).find((pid) => {
+            const m = memberById.get(pid);
+            return m ? isBotMemberKind(m.kind) : false;
+          }) ??
+          null;
+        liveTurn.beginOptimisticPending(firstBotId);
+      }
       notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       await loadMessages();
@@ -529,6 +554,41 @@ export function GroupChatView({
     pinnedId: highlightedMsgId,
   });
   const lastRootMsg = rootMessages[rootMessages.length - 1];
+  const liveTurn = useBotLiveTurnStream({
+    projectId,
+    threadId: thread.id,
+    persistedMessages: messages,
+    fallbackActiveTurnStatus: threadMeta.activeTurnStatus ?? thread.activeTurnStatus ?? null,
+    enabled: !isDynamicClosed,
+  });
+  useMarkOrgThreadRead({
+    projectId,
+    threadId: thread.id,
+    lastMessageId: messages[messages.length - 1]?.id ?? null,
+    dataReady: !loading && loadedSessionKey === sessionKey,
+  });
+  const liveBotMember = useMemo(() => {
+    if (liveTurn.memberId) {
+      const m = memberById.get(liveTurn.memberId);
+      if (m) return m;
+    }
+    for (const pid of thread.participants ?? []) {
+      const m = memberById.get(pid);
+      if (m && isBotMemberKind(m.kind)) return m;
+    }
+    return null;
+  }, [liveTurn.memberId, memberById, thread.participants]);
+  const liveBotIdentity = useMemo(
+    () =>
+      resolveOtherHumanOrBotIdentity({
+        kind: liveBotMember?.kind ?? "bot",
+        displayName: liveBotMember?.displayName || "AI 伙伴",
+        roleTitle: liveBotMember?.title,
+        defaultRoleTitle: "AI 伙伴",
+        avatar: liveBotMember?.avatar ?? null,
+      }),
+    [liveBotMember],
+  );
   const {
     handleScroll,
     showScrollToBottom,
@@ -541,8 +601,8 @@ export function GroupChatView({
     innerRef,
     sessionKey,
     dataReady: !loading && loadedSessionKey === sessionKey,
-    contentVersion: `${messages.length}:${rootMessages.length}:${lastRootMsg?.id ?? ""}:${lastRootMsg?.bodyMd.length ?? 0}`,
-    tailKey: `${rootMessages.length}:${lastRootMsg?.id ?? ""}`,
+    contentVersion: `${messages.length}:${rootMessages.length}:${lastRootMsg?.id ?? ""}:${lastRootMsg?.bodyMd.length ?? 0}:${liveTurn.streamVersion}`,
+    tailKey: `${rootMessages.length}:${lastRootMsg?.id ?? ""}:${liveTurn.isActive ? 1 : 0}`,
   });
 
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
@@ -949,6 +1009,10 @@ export function GroupChatView({
               avatarUrl: author.avatarUrl,
             });
 
+            if (!msg.bodyMd.trim() && !hasRenderableOrgMessageCard(msg) && replies.length === 0) {
+              return null;
+            }
+
             return (
               <div
                 key={msg.id}
@@ -1060,6 +1124,19 @@ export function GroupChatView({
             );
           })
         )}
+        {liveTurn.isActive ? (
+          <BotLiveTurnRow
+            projectId={projectId}
+            identity={liveBotIdentity}
+            statusLabel={liveTurn.statusLabel}
+            draftText={liveTurn.draftText}
+            onClickAvatar={
+              liveBotMember
+                ? () => openMemberProfile(liveBotMember.memberId, liveBotIdentity.displayName)
+                : undefined
+            }
+          />
+        ) : null}
         {latestTurnOutcome &&
         (!latestTurnOutcome.triggerMessageId ||
           !rootMessages.some((m) => m.id === latestTurnOutcome.triggerMessageId)) ? (
@@ -1095,6 +1172,8 @@ export function GroupChatView({
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,
+          isGenerating: liveTurn.isActive,
+          canSendWhileGenerating: true,
           disabled: isDynamicClosed,
           disabledReason: isDynamicClosed ? "动态讨论已结项，无法继续发言" : null,
           canSubmit,

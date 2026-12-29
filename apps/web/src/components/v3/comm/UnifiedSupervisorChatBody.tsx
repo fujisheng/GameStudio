@@ -57,7 +57,13 @@ import { IconActionButton } from "../../ui/IconActionButton";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
-import { OrgMessageCard, formatCompactTokens } from "./OrgMessageCard";
+import { BotLiveTurnRow } from "./BotLiveTurnRow";
+import {
+  OrgMessageCard,
+  formatCompactTokens,
+  hasRenderableOrgMessageCard,
+} from "./OrgMessageCard";
+import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
 import {
   formatMissionStatusZh,
   missionStatusToTone,
@@ -334,6 +340,19 @@ export function UnifiedSupervisorChatBody({
     pinnedId: highlightedMsgId,
   });
   const lastVisibleMsg = visibleMessages[visibleMessages.length - 1];
+  const liveTurn = useBotLiveTurnStream({
+    projectId,
+    threadId: homeThread.id,
+    persistedMessages: messages,
+    fallbackActiveTurnStatus: homeThread.activeTurnStatus ?? null,
+    fallbackActiveMemberId: directorMember.memberId,
+  });
+  useMarkOrgThreadRead({
+    projectId,
+    threadId: homeThread.id,
+    lastMessageId: messages[messages.length - 1]?.id ?? null,
+    dataReady: !loading && loadedSessionKey === sessionKey,
+  });
   const {
     handleScroll,
     showScrollToBottom,
@@ -346,8 +365,8 @@ export function UnifiedSupervisorChatBody({
     innerRef,
     sessionKey,
     dataReady: !loading && loadedSessionKey === sessionKey,
-    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${inlineBriefSlot ? 1 : 0}`,
-    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}`,
+    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${inlineBriefSlot ? 1 : 0}:${liveTurn.streamVersion}`,
+    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${liveTurn.isActive ? 1 : 0}`,
   });
 
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
@@ -401,6 +420,7 @@ export function UnifiedSupervisorChatBody({
       updateDraft("");
       setPendingLinks([]);
       clearPendingAttachments();
+      liveTurn.beginOptimisticPending(directorMember.memberId);
       notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       studio?.bumpOrgMessagesVersion?.(projectId);
@@ -576,6 +596,9 @@ export function UnifiedSupervisorChatBody({
             }
 
             if (isSystem || (!authorMember && !hasKnownBotSource)) {
+              if (!msg.bodyMd.trim() && !hasRenderableOrgMessageCard(msg)) {
+                return null;
+              }
               return (
                 <div
                   key={msg.id}
@@ -617,6 +640,10 @@ export function UnifiedSupervisorChatBody({
               );
             }
 
+            if (!msg.bodyMd.trim() && !hasRenderableOrgMessageCard(msg)) {
+              return null;
+            }
+
             return (
               <div
                 key={msg.id}
@@ -633,7 +660,7 @@ export function UnifiedSupervisorChatBody({
                 >
                   <ChatStreamAvatar
                     identity={peerIdentity}
-                    status={homeThread.activeTurnStatus === "running" ? "running" : "idle"}
+                    status="idle"
                   />
                 </button>
                 <div className="min-w-0 flex-1">
@@ -686,6 +713,16 @@ export function UnifiedSupervisorChatBody({
           })
         )}
 
+        {liveTurn.isActive ? (
+          <BotLiveTurnRow
+            projectId={projectId}
+            identity={directorIdentity}
+            statusLabel={liveTurn.statusLabel}
+            draftText={liveTurn.draftText}
+            onClickAvatar={openDirectorProfile}
+          />
+        ) : null}
+
         {latestTurnOutcome && !triggerMessageInList ? (
           <BotTurnOutcomeNotice
             turnOutcome={latestTurnOutcome}
@@ -713,7 +750,7 @@ export function UnifiedSupervisorChatBody({
         composerMode={exploreMode ? "explore" : "auto"}
         action={{
           sending,
-          isGenerating: homeThread.activeTurnStatus === "running",
+          isGenerating: liveTurn.isActive,
           canSendWhileGenerating: true,
           canSubmit,
           sendShortcut: studio?.sendShortcut ?? "enter",

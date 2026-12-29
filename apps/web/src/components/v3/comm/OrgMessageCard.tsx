@@ -370,6 +370,51 @@ function statusToTone(status: string | null): StatusDotTone {
   }
 }
 
+export function hasRenderableOrgMessageCard(message: OrgMessage): boolean {
+  const payload = (message.payload ?? {}) as Record<string, unknown>;
+  const cardKind = readString(payload, ["card", "cardKind", "kind"]);
+  const normalizedCardKind = cardKind?.toLowerCase() ?? null;
+  const filePath = readString(payload, ["filePath"]);
+  const diffLines = parseDiffLines(payload.diffLines);
+  const inferredMissionSummary =
+    !normalizedCardKind &&
+    message.msgType === "report" &&
+    Boolean(readString(payload, ["missionId"])) &&
+    (typeof payload.skippedLlm === "boolean" ||
+      typeof payload.hasAnomalies === "boolean" ||
+      Boolean(readString(payload, ["botTurnId"])));
+  const hasMissionOutcomeCard =
+    normalizedCardKind === "mission_summary" ||
+    normalizedCardKind === "outcome_card" ||
+    inferredMissionSummary;
+  const hasProgressCapsuleCard = normalizedCardKind === "progress_capsule";
+  const hasDecisionCard = normalizedCardKind === "decision_card";
+  const hasExplorePlanCard =
+    normalizedCardKind === "explore_plan_card" || normalizedCardKind === "explore_plan";
+  const hasDiffCard =
+    normalizedCardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
+  const workItemId = message.workItemId || readString(payload, ["workItemId"]);
+  const hasWorkItemCard = normalizedCardKind === "work_item" || Boolean(workItemId);
+  const hasReportCard =
+    !hasMissionOutcomeCard &&
+    (normalizedCardKind === "report" ||
+      (!hasDiffCard && Boolean(readString(payload, ["reportTaskId"]))));
+  const artifactObj =
+    payload.artifact && typeof payload.artifact === "object"
+      ? (payload.artifact as Record<string, unknown>)
+      : null;
+  return Boolean(
+    hasMissionOutcomeCard ||
+      hasProgressCapsuleCard ||
+      hasDecisionCard ||
+      hasExplorePlanCard ||
+      hasDiffCard ||
+      hasWorkItemCard ||
+      hasReportCard ||
+      artifactObj,
+  );
+}
+
 /**
  * 群聊 / 1v1 消息内嵌结构化卡片（api-gaps G-09）：
  * - `ticket_merge` / Diff 预览：含 `ticketId` 时支持批准合入/退回修改，否则降级为只读报告/Diff 链接卡

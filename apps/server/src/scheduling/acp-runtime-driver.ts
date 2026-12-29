@@ -909,12 +909,31 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           this.inflightBotClients.add(created);
           created.onUpdate((rawEvent) => {
             const update = (rawEvent.update ?? {}) as Record<string, unknown>;
+            const sessionUpdate = String(update.sessionUpdate ?? "update");
+            const isToolEvent =
+              sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update";
             const content = update.content as { text?: string } | undefined;
+            const resolvedSessionId = String(
+              rawEvent.sessionId ?? capturedEntry?.sessionId ?? "",
+            );
             capturedEntry?.onUpdate?.({
-              sessionId: String(rawEvent.sessionId ?? capturedEntry?.sessionId ?? ""),
-              type: String(update.sessionUpdate ?? "update"),
-              text: typeof content?.text === "string" ? content.text : undefined,
-              raw: rawEvent,
+              sessionId: resolvedSessionId,
+              type: sessionUpdate,
+              text:
+                !isToolEvent && typeof content?.text === "string"
+                  ? content.text
+                  : undefined,
+              raw: isToolEvent
+                ? {
+                    sessionId: resolvedSessionId,
+                    update: {
+                      sessionUpdate,
+                      ...(typeof update.status === "string"
+                        ? { status: update.status }
+                        : {}),
+                    },
+                  }
+                : rawEvent,
             });
           });
           created.onClose(() => {
@@ -1190,6 +1209,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         await this.teardownWarmBotEntry(entry, "rotation", spec.now ?? Date.now(), spec.onBeforeEvict);
         throw err;
       } finally {
+        entry.onUpdate = undefined;
         entry.activeTurnCount = Math.max(0, entry.activeTurnCount - 1);
       }
     });
@@ -2202,12 +2222,29 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         onClientCreated: (created) => {
           created.onUpdate((rawEvent) => {
             const update = (rawEvent.update ?? {}) as Record<string, unknown>;
+            const sessionUpdate = String(update.sessionUpdate ?? "update");
+            const isToolEvent =
+              spec.role === "bot" &&
+              (sessionUpdate === "tool_call" || sessionUpdate === "tool_call_update");
             const content = update.content as { text?: string } | undefined;
             spec.onUpdate?.({
               sessionId: activeSessionId,
-              type: String(update.sessionUpdate ?? "update"),
-              text: typeof content?.text === "string" ? content.text : undefined,
-              raw: rawEvent,
+              type: sessionUpdate,
+              text:
+                !isToolEvent && typeof content?.text === "string"
+                  ? content.text
+                  : undefined,
+              raw: isToolEvent
+                ? {
+                    sessionId: activeSessionId,
+                    update: {
+                      sessionUpdate,
+                      ...(typeof update.status === "string"
+                        ? { status: update.status }
+                        : {}),
+                    },
+                  }
+                : rawEvent,
             });
           });
         },

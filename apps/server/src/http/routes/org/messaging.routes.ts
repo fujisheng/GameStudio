@@ -18,7 +18,6 @@ import {
   hasSendableChatQuoteContent,
   isBotMemberKind,
   isExplorePlanConverted,
-  isGreetingOrSmalltalkMessage,
 } from "@gamestudio/protocol";
 import { PostOrgMessageWithMentionsInputSchema } from "../../../org/org-message-bus.js";
 import { formatDispatchAttachmentSummary } from "../../../services/dispatch-attachment-service.js";
@@ -597,7 +596,7 @@ export function registerOrgMessagingRoutes(
         });
       }
 
-      // 3. Normal director home thread request: attach or auto-create SupervisorMission
+      // 3. Normal director home thread request: only bind explicitly provided missionId (100% lazy materialization otherwise)
       const missionService = ctx.botTurnRunner.getMissionService();
       const rawMissionId =
         body.missionId ??
@@ -605,7 +604,6 @@ export function registerOrgMessagingRoutes(
           ? body.payload.missionId.trim()
           : null);
       let missionId: string | null = null;
-      let createdMission = false;
       let skipMissionInherit = false;
       if (rawMissionId) {
         const existingMission = missionService.getMission(projectId, rawMissionId);
@@ -617,32 +615,6 @@ export function registerOrgMessagingRoutes(
           );
         }
         missionId = existingMission.id;
-      } else if (ACTIONABLE_HOME_MSG_TYPES.has(body.msgType)) {
-        const isExplicitTaskMsg = body.msgType === "assign" || body.msgType === "handoff";
-        const isSmalltalk =
-          !isExplicitTaskMsg &&
-          quotes.length === 0 &&
-          uniqueAttachmentIds.length === 0 &&
-          isGreetingOrSmalltalkMessage(effectiveBodyMd);
-        if (isSmalltalk) {
-          skipMissionInherit = true;
-        } else {
-          const mission = missionService.createMission({
-            projectId,
-            scopeKind: "project",
-            originThreadId: threadId,
-            ownerMemberId: director.memberId,
-            requestedByUserId: actor.userId,
-            title: effectiveBodyMd.replace(/\s+/g, " ").trim().slice(0, 80) || "新任务",
-            originalRequestText: effectiveBodyMd,
-            status: "open",
-          });
-          missionId = mission.id;
-          createdMission = true;
-        }
-      }
-
-      if (missionId) {
         ctx.db
           .prepare(
             `UPDATE org_threads
@@ -650,6 +622,8 @@ export function registerOrgMessagingRoutes(
              WHERE id = ? AND project_id = ?`,
           )
           .run(missionId, Date.now(), threadId, projectId);
+      } else if (ACTIONABLE_HOME_MSG_TYPES.has(body.msgType)) {
+        skipMissionInherit = true;
       }
 
       const res = ctx.orgMessageBus.postMessage(
@@ -675,15 +649,6 @@ export function registerOrgMessagingRoutes(
         },
         actorCtx,
       );
-      if (createdMission && missionId && !res.deduplicated) {
-        ctx.db
-          .prepare(
-            `UPDATE supervisor_missions
-             SET origin_message_id = ?, updated_at = ?
-             WHERE id = ?`,
-          )
-          .run(res.message.id, Date.now(), missionId);
-      }
       if (uniqueAttachmentIds.length > 0 && !res.deduplicated) {
         ctx.schedulingOrchestrator.attachments.bindAttachmentsToWorkerTrigger(
           projectId,
@@ -695,6 +660,31 @@ export function registerOrgMessagingRoutes(
         ...res,
         ...(missionId ? { missionId } : {}),
       });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/org/threads/:threadId/read",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, threadId } = req.params as {
+        projectId: string;
+        threadId: string;
+      };
+      assertOrgScopeVisible(ctx, req.authUser!, projectId);
+      assertOrgScopeUserPermission(ctx, req.authUser!, "view", projectId);
+      const actor = actorFromRequest(ctx, req);
+      ctx.orgMessageBus.getThread(projectId, threadId, {
+        ...actor,
+        user: req.authUser!,
+      });
+      const updatedCount = ctx.orgMessageBus.markThreadDeliveriesRead(
+        projectId,
+        threadId,
+        actor.memberId,
+        actor.userId,
+      );
+      return { ok: true, updatedCount };
     },
   );
 

@@ -969,13 +969,18 @@ export class GsorgToolExecutor {
           );
         }
         const parsed = OrgExploreInputSchema.parse(args);
+        const exploreMissionId =
+          parsed.missionId ?? ctx.missionId ?? ctx.ensureActiveMission?.(parsed.goal) ?? null;
         const created = await this.dispatchBridge.createExplorePlan({
           projectId: ctx.projectId,
           goal: parsed.goal,
           ownerMemberId: ctx.memberId,
           itemId: parsed.itemId ?? null,
-          missionId: parsed.missionId ?? null,
+          missionId: exploreMissionId,
         });
+        if (exploreMissionId) {
+          ctx.onMissionWorkBound?.(exploreMissionId);
+        }
         if (parsed.itemId && this.workItemService.getWorkItem(ctx.projectId, parsed.itemId)) {
           this.workItemService.addLink(
             ctx.projectId,
@@ -1089,16 +1094,22 @@ export class GsorgToolExecutor {
             },
           };
         }
+        const groupMissionId =
+          parsed.missionId ?? ctx.missionId ?? ctx.ensureActiveMission?.(parsed.title) ?? null;
         const created = this.orgMessageBus.createDynamicGroupThread(
           ctx.projectId,
           {
             ...parsed,
+            ...(groupMissionId ? { missionId: groupMissionId } : {}),
             maxMessages: parsed.maxMessages ?? runtimeCfg.policy.maxGroupMessagesPerDynamicGroup,
             maxTurnsPerMember:
               parsed.maxTurnsPerMember ?? runtimeCfg.policy.maxGroupTurnsPerMember,
           },
           { memberId: ctx.memberId, isBot: true },
         );
+        if (created.thread.missionId ?? groupMissionId) {
+          ctx.onMissionWorkBound?.((created.thread.missionId ?? groupMissionId)!);
+        }
         return {
           created: true,
           threadId: created.thread.id,

@@ -1,6 +1,7 @@
 import {
   USER_PERMISSION_PRESETS,
   type BotReplyPolicy,
+  type BotTurnDeltaEvent,
   type BotTurnOutcome,
   type CapabilityRunResult,
   type ChatQuote,
@@ -315,6 +316,18 @@ export interface StudioAuthSlice {
   retryLocalDesktopBootstrap: () => Promise<void>;
 }
 
+export interface ActiveBotTurnSnapshot {
+  projectId: string;
+  memberId: string;
+  turnId: string;
+  threadId: string;
+  status: "queued" | "running";
+  triggerMessageId: string | null;
+  startedAt: number;
+}
+
+export type BotTurnStreamEvent = BotTurnDeltaEvent;
+
 export interface LatestBotTurnOutcome {
   projectId: string;
   memberId: string;
@@ -382,6 +395,11 @@ export interface StudioConnectionSlice {
   liveWorkerActivityByTicketId: Record<string, LiveWorkerActivitySnapshot>;
   executionTelemetryByTicketId?: Record<string, ExecutionTelemetry>;
   latestTurnOutcomeByThreadId?: Record<string, LatestBotTurnOutcome>;
+  activeBotTurnsByThreadId?: Record<string, ActiveBotTurnSnapshot>;
+  subscribeBotTurnStream?: (
+    threadId: string,
+    listener: (ev: BotTurnStreamEvent) => void,
+  ) => () => void;
   subscribeWorkerStream: (
     ticketId: string,
     listener: (ev: {

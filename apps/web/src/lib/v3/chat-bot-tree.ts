@@ -552,6 +552,18 @@ export interface PersonalAgentsTreeNode {
   hasExpandableChildren: boolean;
 }
 
+export interface ActiveBotTurnLike {
+  status?: string | null;
+  turnId?: string | null;
+  startedAt?: number | null;
+}
+
+export interface LatestBotTurnOutcomeLike {
+  status?: string | null;
+  turnId?: string | null;
+  ts?: number | null;
+}
+
 export interface BuildChatSidebarModelInput {
   members: ReadonlyArray<ProjectOrgMember>;
   threads: ReadonlyArray<OrgThreadV3>;
@@ -561,6 +573,8 @@ export interface BuildChatSidebarModelInput {
   supervisorDispatchState?: SupervisorDispatchStateLike | null;
   liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
   telemetryByJobId?: Readonly<Record<string, ExecutionTelemetry | undefined>>;
+  activeBotTurnsByThreadId?: Readonly<Record<string, ActiveBotTurnLike | undefined>>;
+  latestTurnOutcomeByThreadId?: Readonly<Record<string, LatestBotTurnOutcomeLike | undefined>>;
   query?: string;
   filter?: ChatFilterMode;
   activeOnly?: boolean;
@@ -615,8 +629,8 @@ export function getMemberDmSessions(
     .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
 }
 
-function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"]): boolean {
-  return status === "running";
+function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"] | string | null): boolean {
+  return status === "running" || status === "queued";
 }
 
 export function computeEffectiveHumanPrefs(
@@ -651,6 +665,8 @@ export function buildChatSidebarModel({
   supervisorDispatchState = null,
   liveActivityByJobId = {},
   telemetryByJobId = {},
+  activeBotTurnsByThreadId,
+  latestTurnOutcomeByThreadId,
   query = "",
   filter = "all",
   activeOnly = false,
@@ -743,6 +759,19 @@ export function buildChatSidebarModel({
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     });
 
+  const isThreadBotTurnActive = (thread: OrgThreadV3 | null | undefined): boolean => {
+    if (!thread?.id) return false;
+    const liveTurn = activeBotTurnsByThreadId?.[thread.id];
+    if (liveTurn) {
+      return isRunningThreadStatus(liveTurn.status);
+    }
+    const latestOutcome = latestTurnOutcomeByThreadId?.[thread.id];
+    if (latestOutcome?.status) {
+      return isRunningThreadStatus(latestOutcome.status);
+    }
+    return isRunningThreadStatus(thread.activeTurnStatus);
+  };
+
   const buildBotNode = (
     member: ProjectOrgMember | null,
     isSupervisor: boolean,
@@ -754,7 +783,7 @@ export function buildChatSidebarModel({
     const allNodeWorkers = groupedWorkers.byBotKey[botKey] ?? [];
     const nodeBuckets = groupedWorkers.bucketCountsByBotKey[botKey] ?? EMPTY_EXECUTION_BUCKETS;
     const runningWorkerCount = nodeBuckets.running;
-    const hasRunningSession = allSessions.some((s) => isRunningThreadStatus(s.activeTurnStatus));
+    const hasRunningSession = allSessions.some((s) => isThreadBotTurnActive(s));
     const isDispatchRunning =
       isSupervisor &&
       Boolean(
@@ -765,7 +794,7 @@ export function buildChatSidebarModel({
       );
     const hasRunningHome =
       isSupervisor &&
-      (isRunningThreadStatus(homeThread?.activeTurnStatus) || isDispatchRunning);
+      (isThreadBotTurnActive(homeThread) || isDispatchRunning);
     const hasRunningActivity = runningWorkerCount > 0 || hasRunningSession || hasRunningHome;
     const unreadCount =
       allSessions.reduce(
@@ -838,10 +867,8 @@ export function buildChatSidebarModel({
         latestSummary = topWaiting.liveSummary
           ? `${topWaiting.title} · ${topWaiting.liveSummary}`
           : topWaiting.title;
-      } else if (hasRunningHome) {
-        latestSummary = homeThread?.lastMessagePreview?.trim()
-          ? sanitizeSupervisorPreview(homeThread.lastMessagePreview)
-          : "主管处理中…";
+      } else if (hasRunningHome || hasRunningSession) {
+        latestSummary = "正在输入…";
       } else {
         const candidates: Array<{ ts: number; text: string }> = [];
         if (homeThread?.lastMessagePreview?.trim()) {
@@ -880,6 +907,7 @@ export function buildChatSidebarModel({
       latestSummary =
         topRunning?.liveSummary ||
         topRunning?.title ||
+        (hasRunningSession ? "正在输入…" : "") ||
         latestSession?.lastMessagePreview?.trim() ||
         latestSession?.title?.trim() ||
         latestWorker?.title ||

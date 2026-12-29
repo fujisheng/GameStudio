@@ -107,9 +107,11 @@ export {
 export { createDefaultBuiltinPluginRecords };
 export type { ExecutionDrawerTab, SettingsSection };
 export type {
+  ActiveBotTurnSnapshot,
   ActiveWorkerSessionHeaderActions,
   ActiveWorkerSessionHeaderContext,
   AuthStatus,
+  BotTurnStreamEvent,
   DiscussionDeltaEntry,
   GovernanceSection,
   LaunchWorkflowModalState,

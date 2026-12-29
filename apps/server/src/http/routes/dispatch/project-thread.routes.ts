@@ -12,7 +12,6 @@ import {
   hasSendableChatQuoteContent,
   isBotMemberKind,
   isExplorePlanConverted,
-  isGreetingOrSmalltalkMessage,
 } from "@gamestudio/protocol";
 import { formatDispatchAttachmentSummary } from "../../../services/dispatch-attachment-service.js";
 import { mapThreadRow } from "../../../services/dispatcher/mappers.js";
@@ -544,30 +543,11 @@ export function registerProjectThreadRoutes(
           });
         }
 
-        // 3. Unified supervisor single-brain path (NO mirrorDispatchMentions, NO route_turn)
+        // 3. Unified supervisor single-brain path (100% lazy mission materialization)
         const nextGoal = effectiveBodyMd.replace(/\s+/g, " ").trim().slice(0, 180);
-        const isSmalltalk =
-          quotes.length === 0 &&
-          boundAttachments.length === 0 &&
-          isGreetingOrSmalltalkMessage(effectiveBodyMd);
-        const mission = isSmalltalk
-          ? null
-          : ctx.botTurnRunner.getMissionService().createMission({
-              projectId,
-              scopeKind: "project",
-              originThreadId: homeThread.id,
-              ownerMemberId: director.memberId,
-              requestedByUserId: req.authUser!.id,
-              title: nextGoal.slice(0, 80) || "新任务",
-              originalRequestText: effectiveBodyMd,
-              status: "open",
-            });
-        if (mission) {
-          ctx.orgMessageBus.bindThreadMission(projectId, homeThread.id, mission.id, now);
-        }
 
         const userPayload: Record<string, unknown> = {
-          ...(mission ? { missionId: mission.id } : { skipMissionInherit: true }),
+          skipMissionInherit: true,
           intentLane: classification.lane,
           ...(body.mode ? { interactionMode: body.mode } : {}),
           ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
@@ -585,9 +565,6 @@ export function registerProjectThreadRoutes(
           },
           actor,
         );
-        if (mission) {
-          ctx.orgMessageBus.setMissionOriginMessage(mission.id, posted.message.id, Date.now());
-        }
         if (attachmentIdList.length > 0) {
           ctx.schedulingOrchestrator.attachments.bindAttachmentsToWorkerTrigger(
             projectId,
@@ -618,13 +595,12 @@ export function registerProjectThreadRoutes(
             createdAt: posted.message.createdAt,
             resolvedAt: null,
           },
-          thread: readMappedThread(mission ? { missionId: mission.id } : undefined),
+          thread: readMappedThread(),
           receipt: {
             messageId: posted.message.id,
             routeTarget: "coordinator",
             lane: classification.lane,
             reason: classification.reason,
-            ...(mission ? { missionId: mission.id } : {}),
             orgThreadId: homeThread.id,
           },
         });

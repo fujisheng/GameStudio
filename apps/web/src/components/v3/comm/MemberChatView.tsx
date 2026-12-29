@@ -65,11 +65,14 @@ import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
+import { BotLiveTurnRow } from "./BotLiveTurnRow";
 import {
   OrgMessageCard,
   formatCompactTokens,
+  hasRenderableOrgMessageCard,
   type OrgMessageCardProps,
 } from "./OrgMessageCard";
+import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
 import {
   formatMissionStatusZh,
   missionStatusToTone,
@@ -392,6 +395,9 @@ export function MemberChatView({
       updateDraft("");
       setPendingLinks([]);
       clearPendingAttachments();
+      if (isBot) {
+        liveTurn.beginOptimisticPending(member.memberId);
+      }
       notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       studio?.bumpOrgMessagesVersion?.(projectId);
@@ -448,6 +454,20 @@ export function MemberChatView({
     pinnedId: highlightedMsgId,
   });
   const lastVisibleMsg = visibleMessages[visibleMessages.length - 1];
+  const liveTurn = useBotLiveTurnStream({
+    projectId,
+    threadId: activeThread?.id ?? null,
+    persistedMessages: messages,
+    fallbackActiveTurnStatus: activeThread?.activeTurnStatus ?? null,
+    fallbackActiveMemberId: member.memberId,
+    enabled: isBot,
+  });
+  useMarkOrgThreadRead({
+    projectId,
+    threadId: activeThread?.id ?? null,
+    lastMessageId: messages[messages.length - 1]?.id ?? null,
+    dataReady: Boolean(activeThread) && !loading && loadedSessionKey === sessionKey,
+  });
   const {
     handleScroll,
     showScrollToBottom,
@@ -460,8 +480,8 @@ export function MemberChatView({
     innerRef,
     sessionKey,
     dataReady: !loading && loadedSessionKey === sessionKey,
-    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}`,
-    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}`,
+    contentVersion: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${lastVisibleMsg?.bodyMd.length ?? 0}:${liveTurn.streamVersion}`,
+    tailKey: `${visibleMessages.length}:${lastVisibleMsg?.id ?? ""}:${liveTurn.isActive ? 1 : 0}`,
   });
 
   const handleSelectOutlineTurn = useCallback((turnId: string) => {
@@ -556,7 +576,7 @@ export function MemberChatView({
               displayName={member.displayName}
               size="sm"
               status={
-                activeThread?.activeTurnStatus === "running"
+                isBot && liveTurn.isActive
                   ? "running"
                   : isBot
                     ? "idle"
@@ -763,6 +783,10 @@ export function MemberChatView({
               );
             }
 
+            if (!msg.bodyMd.trim() && !hasRenderableOrgMessageCard(msg)) {
+              return null;
+            }
+
             return (
               <div
                 key={msg.id}
@@ -827,6 +851,15 @@ export function MemberChatView({
             );
           })
         )}
+        {isBot && liveTurn.isActive ? (
+          <BotLiveTurnRow
+            projectId={projectId}
+            identity={peerIdentity}
+            statusLabel={liveTurn.statusLabel}
+            draftText={liveTurn.draftText}
+            onClickAvatar={openProfile}
+          />
+        ) : null}
         {latestTurnOutcome &&
         (!latestTurnOutcome.triggerMessageId ||
           !visibleMessages.some((m) => m.id === latestTurnOutcome.triggerMessageId)) ? (
@@ -849,7 +882,7 @@ export function MemberChatView({
         tone={isDraggingImages ? "drag-active" : "default"}
         action={{
           sending,
-          isGenerating: isBot && activeThread?.activeTurnStatus === "running",
+          isGenerating: isBot && liveTurn.isActive,
           canSendWhileGenerating: true,
           canSubmit,
           sendShortcut: studio?.sendShortcut ?? "enter",

@@ -98,6 +98,7 @@ const commCache = new Map<string, InternalCommCacheEntry>();
 const cacheListeners = new Set<() => void>();
 const subscriberCountByKey = new Map<string, number>();
 const inFlightMembersThreads = new Map<string, Promise<void>>();
+const pendingMembersThreadsVerByKey = new Map<string, string>();
 const inFlightJobs = new Map<string, Promise<void>>();
 const inFlightMemberAgents = new Map<string, Promise<void>>();
 const inFlightGlobalDispatch = new Map<string, Promise<void>>();
@@ -180,6 +181,7 @@ function retainScopeKey(key: string): void {
 function evictScopeKey(key: string): void {
   commCache.delete(key);
   inFlightMembersThreads.delete(key);
+  pendingMembersThreadsVerByKey.delete(key);
   inFlightJobs.delete(key);
   inFlightGlobalDispatch.delete(key);
   const prefix = `${key}::`;
@@ -241,6 +243,9 @@ function fetchMembersAndThreads(
 
   const existing = inFlightMembersThreads.get(key);
   if (existing && !force) {
+    if (latestVersionKeyByKey.get(key)?.mt !== versionKey) {
+      pendingMembersThreadsVerByKey.set(key, versionKey);
+    }
     return existing;
   }
   if (existing && force && latestVersionKeyByKey.get(key)?.mt === versionKey && !entry.membersThreadsVersionKey) {
@@ -314,6 +319,13 @@ function fetchMembersAndThreads(
   })().finally(() => {
     if (inFlightMembersThreads.get(key) === promise) {
       inFlightMembersThreads.delete(key);
+    }
+    const pendingVer = pendingMembersThreadsVerByKey.get(key);
+    if (pendingVer) {
+      pendingMembersThreadsVerByKey.delete(key);
+      if ((subscriberCountByKey.get(key) ?? 0) > 0 && pendingVer !== versionKey) {
+        void fetchMembersAndThreads(scope, pendingVer, { force: true });
+      }
     }
   });
 
@@ -759,6 +771,7 @@ export function resetScopedCommDataCacheForTests(): void {
   commCache.clear();
   subscriberCountByKey.clear();
   inFlightMembersThreads.clear();
+  pendingMembersThreadsVerByKey.clear();
   inFlightJobs.clear();
   inFlightMemberAgents.clear();
   inFlightGlobalDispatch.clear();
