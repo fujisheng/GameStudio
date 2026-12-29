@@ -110,6 +110,9 @@ export function registerOrgMessagingRoutes(
       pendingMemberProposals,
       unreadMentions: msgInbox.unreadMentions,
       unreadMessages: msgInbox.unreadMessages,
+      ...(ctx.inboxReadStateService
+        ? { readState: ctx.inboxReadStateService.getReadState(user.id) }
+        : {}),
     };
   });
 

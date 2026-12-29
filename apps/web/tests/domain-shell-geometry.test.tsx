@@ -713,11 +713,11 @@ describe("[layout-3plus1-shell]", () => {
       expect(within(rail).queryByTestId("v1-footer-notifications-btn")).toBeNull();
       expect(within(rail).queryByTestId("v1-footer-settings-btn")).toBeNull();
 
-      // Sole numeric badge on Inbox
+      // Option 2A: Single-project A has 0 unread while B has 1 -> badge hidden in A, other-project dot shown
       await waitFor(() => {
-        expect(within(rail).getByTestId("v1-nav-inbox-badge")).toHaveTextContent("1");
+        expect(within(rail).queryByTestId("v1-nav-inbox-badge")).toBeNull();
+        expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
       });
-      expect(within(rail).getByTestId("project-switcher-other-pending-dot")).toBeInTheDocument();
 
       // Switch through all 7 single-project domains
       expect(await screen.findByTestId("col2-work-panel")).toBeInTheDocument();
@@ -755,6 +755,9 @@ describe("[layout-3plus1-shell]", () => {
         "data-scope",
         "all",
       );
+      await waitFor(() => {
+        expect(within(rail).getByTestId("v1-nav-inbox-badge")).toHaveTextContent("1");
+      });
 
       // All Projects responds across board (GlobalOverview only, no workflows/studio), tasks, docs, preview, comm, and team (5 governance tools incl. 通用能力库 & 工作流编排)
       await user.click(within(rail).getByTestId("project-view-tab-board"));

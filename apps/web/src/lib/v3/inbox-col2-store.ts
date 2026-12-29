@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type {
+  InboxReadState,
   OrgInboxMessageItem,
   OrgMemberProposal,
   WorkItem,
@@ -10,6 +11,7 @@ import {
   INBOX_UNDO_WINDOW_MS,
   markInboxItemRead,
   markInboxItemsRead,
+  normalizeInboxReadItemKey,
   removePendingHiddenInboxId,
   snoozeInboxItem,
   toInboxReadRecord,
@@ -23,6 +25,8 @@ import {
   type TurnBasedInboxItem,
 } from "./inbox-sections";
 import type { NeedsYouSource } from "./needs-you";
+
+export const INBOX_GLOBAL_BOARD_LIMIT = 100;
 
 export interface PersonalInboxStateV5 {
   needsYouItems: WorkItem[];
@@ -49,6 +53,7 @@ export interface InboxPendingUndo {
   choice?: string;
   freeText?: string;
   projectIdScope?: string | null;
+  upToTs?: number;
   previousSelectedId?: string | null;
   onCommitted?: () => Promise<void> | void;
 }
@@ -62,6 +67,7 @@ export interface InboxCol2StoreSnapshot {
   col2MountCount: number;
   col3MountCount: number;
   personalInbox: PersonalInboxStateV5;
+  readState: InboxReadState | null;
   readHistoryOrgDeliveries: OrgInboxMessageItem[];
   readHistoryOrgDigests: OrgInboxMessageItem[];
   readHistoryLoaded: boolean;
@@ -92,6 +98,7 @@ function createInitialSnapshot(): InboxCol2StoreSnapshot {
     col2MountCount: 0,
     col3MountCount: 0,
     personalInbox: EMPTY_PERSONAL_INBOX,
+    readState: null,
     readHistoryOrgDeliveries: [],
     readHistoryOrgDigests: [],
     readHistoryLoaded: false,
@@ -107,7 +114,100 @@ function createInitialSnapshot(): InboxCol2StoreSnapshot {
 
 let state: InboxCol2StoreSnapshot = createInitialSnapshot();
 let undoTimer: ReturnType<typeof setTimeout> | null = null;
+let remoteFetchSeq = 0;
+let latestAppliedSeq = 0;
+let inFlightFetch: Promise<FetchInboxRemoteDataResult> | null = null;
+let inFlightFetchSeq = 0;
 const listeners = new Set<() => void>();
+
+export interface FetchInboxRemoteDataResult {
+  orgRes: Awaited<ReturnType<typeof api.getPersonalOrgInbox>> | null;
+  boardRes: Awaited<ReturnType<typeof api.getGlobalDispatchBoard>> | null;
+}
+
+/**
+ * Single-source inbox remote fetch shared by WorkspaceV3Provider, InboxCol2Panel,
+ * and TurnBasedInboxView. Always uses INBOX_GLOBAL_BOARD_LIMIT (100) and sequence
+ * guards so stale responses can never overwrite fresher data.
+ */
+export function fetchInboxRemoteData(options?: {
+  force?: boolean;
+  setLoading?: boolean;
+}): Promise<FetchInboxRemoteDataResult> {
+  if (!options?.force && inFlightFetch) {
+    return inFlightFetch;
+  }
+  const seq = ++remoteFetchSeq;
+  if (options?.setLoading) {
+    emit({ loading: true, error: null });
+  }
+  const promise = (async (): Promise<FetchInboxRemoteDataResult> => {
+    try {
+      const [orgRes, boardRes] = await Promise.all([
+        typeof api.getPersonalOrgInbox === "function"
+          ? api.getPersonalOrgInbox(false).catch(() => null)
+          : Promise.resolve(null),
+        typeof api.getGlobalDispatchBoard === "function"
+          ? api
+              .getGlobalDispatchBoard({ limit: INBOX_GLOBAL_BOARD_LIMIT })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (seq >= latestAppliedSeq) {
+        latestAppliedSeq = seq;
+        const patch: Partial<InboxCol2StoreSnapshot> = {};
+        if (orgRes && typeof orgRes === "object") {
+          patch.personalInbox = {
+            needsYouItems: Array.isArray(orgRes.needsYouItems)
+              ? orgRes.needsYouItems
+              : [],
+            assignedToMeItems: Array.isArray(orgRes.assignedToMeItems)
+              ? orgRes.assignedToMeItems
+              : [],
+            deliveries: Array.isArray(orgRes.deliveries)
+              ? orgRes.deliveries
+              : [],
+            directorDigests: Array.isArray(orgRes.directorDigests)
+              ? orgRes.directorDigests
+              : [],
+            pendingMemberProposals: Array.isArray(orgRes.pendingMemberProposals)
+              ? orgRes.pendingMemberProposals
+              : [],
+          };
+          if (orgRes.readState && typeof orgRes.readState === "object") {
+            patch.readState = orgRes.readState;
+          }
+        }
+        if (boardRes && typeof boardRes === "object") {
+          patch.runningJobs = Array.isArray(boardRes.tasks)
+            ? boardRes.tasks
+            : [];
+          patch.recentReports = Array.isArray(boardRes.recentReports)
+            ? boardRes.recentReports
+            : [];
+        }
+        if (Object.keys(patch).length > 0) {
+          emit(patch);
+        }
+      }
+
+      return { orgRes, boardRes };
+    } finally {
+      if (inFlightFetchSeq === seq) {
+        inFlightFetch = null;
+        inFlightFetchSeq = 0;
+      }
+      if (options?.setLoading && seq === remoteFetchSeq) {
+        emit({ loading: false });
+      }
+    }
+  })();
+
+  inFlightFetch = promise;
+  inFlightFetchSeq = seq;
+  return promise;
+}
 
 function emit(patch: Partial<InboxCol2StoreSnapshot>): void {
   state = { ...state, ...patch };
@@ -170,11 +270,47 @@ function commitMarkReadUndo(pending: InboxPendingUndo): void {
       });
     return;
   }
+  if (typeof api.setInboxItemReadState === "function") {
+    void Promise.resolve(
+      api.setInboxItemReadState(normalizeInboxReadItemKey(item.id), {
+        state: "read",
+        projectId: item.projectId ?? null,
+      }),
+    )
+      .then((res) => {
+        if (res?.readState) {
+          syncInboxRemoteData({ readState: res.readState });
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        void pending.onCommitted?.();
+      });
+    return;
+  }
   void pending.onCommitted?.();
 }
 
 function commitMarkAllReadUndo(pending: InboxPendingUndo): void {
   if (pending.kind !== "mark_all_read") return;
+  if (typeof api.markAllInboxRead === "function") {
+    void Promise.resolve(
+      api.markAllInboxRead({
+        ...(pending.projectIdScope ? { projectId: pending.projectIdScope } : {}),
+        ...(pending.upToTs !== undefined ? { upToTs: pending.upToTs } : {}),
+      }),
+    )
+      .then((res) => {
+        if (res?.readState) {
+          syncInboxRemoteData({ readState: res.readState });
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        void pending.onCommitted?.();
+      });
+    return;
+  }
   if (typeof api.markAllOrgDeliveriesRead === "function") {
     void Promise.resolve(
       api.markAllOrgDeliveriesRead(pending.projectIdScope ?? undefined),
@@ -206,6 +342,7 @@ function resetTransientState(): void {
     recentReports: state.recentReports,
     runningJobs: state.runningJobs,
     personalInbox: state.personalInbox,
+    readState: state.readState,
   };
   for (const listener of listeners) {
     listener();
@@ -296,6 +433,7 @@ export function syncInboxRemoteData(
     Pick<
       InboxCol2StoreSnapshot,
       | "personalInbox"
+      | "readState"
       | "readHistoryOrgDeliveries"
       | "readHistoryOrgDigests"
       | "readHistoryLoaded"
@@ -384,17 +522,54 @@ export function restoreSnoozedInboxItem(itemId: string): void {
   unsnoozeInboxItem(itemId);
 }
 
-export function restoreReadInboxItem(itemId: string): void {
+export function restoreReadInboxItem(itemId: string, projectId?: string | null): void {
   const current = state.pendingUndo;
   if (current && current.kind === "mark_read" && current.item.id === itemId) {
     clearUndoTimer();
     emit({ pendingUndo: null });
   }
   unmarkInboxItemRead(itemId);
+  const canonicalKey = normalizeInboxReadItemKey(itemId);
+  const now = Date.now();
+  const prevReadState: InboxReadState = state.readState ?? {
+    watermarkByScope: {},
+    itemOverrides: {},
+  };
+  emit({
+    readState: {
+      watermarkByScope: prevReadState.watermarkByScope,
+      itemOverrides: {
+        ...prevReadState.itemOverrides,
+        [canonicalKey]: {
+          state: "unread",
+          updatedAt: now,
+          projectId: projectId ?? null,
+        },
+      },
+    },
+  });
+  if (typeof api.setInboxItemReadState === "function") {
+    void Promise.resolve(
+      api.setInboxItemReadState(canonicalKey, {
+        state: "unread",
+        projectId: projectId ?? null,
+      }),
+    )
+      .then((res) => {
+        if (res?.readState) {
+          syncInboxRemoteData({ readState: res.readState });
+        }
+      })
+      .catch(() => undefined);
+  }
 }
 
 export function resetInboxCol2StoreForTests(): void {
   clearUndoTimer();
+  remoteFetchSeq = 0;
+  latestAppliedSeq = 0;
+  inFlightFetch = null;
+  inFlightFetchSeq = 0;
   state = createInitialSnapshot();
   for (const listener of listeners) {
     listener();

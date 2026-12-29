@@ -23,6 +23,7 @@ import type { DiscussionService } from "../services/discussion-service.js";
 import type { DispatcherService } from "../services/dispatcher-service.js";
 import type { EvolutionService } from "../services/evolution-service.js";
 import type { GateService } from "../services/gate-service.js";
+import type { InboxReadStateService } from "../services/inbox-read-state-service.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type { LockService } from "../services/lock-service.js";
 import type { McpDispatcher } from "../services/mcp-dispatcher.js";
@@ -269,6 +270,8 @@ export interface AppContext {
   lockService: LockService;
   blockerService: BlockerService;
   gateService: GateService;
+  inboxReadStateService?: InboxReadStateService;
+  emitInboxUpdatedForUser?: (userId: string) => void;
   artifactService: ArtifactService;
   conversationService: ConversationService;
   workflowService: WorkflowService;

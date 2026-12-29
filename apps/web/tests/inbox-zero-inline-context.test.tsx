@@ -20,7 +20,6 @@ import {
   INBOX_UNDO_WINDOW_MS,
   resetSnoozedInboxIdsForTests,
   stripInlineMarkdownPreview,
-  useInboxReadIds,
   usePendingHiddenInboxIds,
   useSnoozedInboxIds,
 } from "../src/lib/v3/inbox-sections";
@@ -424,8 +423,15 @@ describe("Inbox Zero & Inline Full Context (Track 3)", () => {
       totals: {},
     } as never);
     const markAllApiSpy = vi
-      .spyOn(api, "markAllOrgDeliveriesRead")
-      .mockResolvedValue({ ok: true, updatedCount: 1 });
+      .spyOn(api, "markAllInboxRead")
+      .mockResolvedValue({
+        ok: true,
+        updatedDeliveriesCount: 0,
+        scopeKey: "*",
+        readAllBeforeTs: NOW,
+        clearedUnreadOverrides: 0,
+        readState: { watermarkByScope: { "*": NOW }, itemOverrides: {} },
+      });
 
     mockV3Ref.current = {
       isAllProjectsScope: true,
@@ -437,8 +443,7 @@ describe("Inbox Zero & Inline Full Context (Track 3)", () => {
     function BadgeProbe() {
       const snoozed = useSnoozedInboxIds();
       const hidden = usePendingHiddenInboxIds();
-      const read = useInboxReadIds();
-      const sup = new Set([...snoozed, ...hidden, ...read]);
+      const sup = new Set([...snoozed, ...hidden]);
       const count = needsYou.filter((i) => !sup.has(i.id)).length;
       return <span data-testid="badge-count">{count}</span>;
     }
@@ -459,14 +464,22 @@ describe("Inbox Zero & Inline Full Context (Track 3)", () => {
     expect(computeNextSelectedInboxId(["a", "b"], new Set(["b"]), "b")).toBe("a");
     expect(computeNextSelectedInboxId(["a"], new Set(["a"]), "a")).toBeNull();
 
-    // Mark all read -> clears immediately, decrements badge to 0, shows undo toast
+    // Option A: Mark all read clears deliveries/reports while keeping actionable needs_me item
     vi.useFakeTimers();
     fireEvent.click(screen.getByTestId("col2-inbox-mark-all-read"));
-    expect(screen.getByTestId("badge-count")).toHaveTextContent("0");
-    expect(screen.getByTestId("col2-inbox-empty-state")).toHaveTextContent("收件箱已清空");
-    expect(screen.getByTestId("inbox-undo-toast")).toHaveTextContent("已将 2 项标为已读");
+    expect(screen.queryByTestId("col2-inbox-item-report:rep-1")).toBeNull();
+    expect(screen.getByTestId("col2-inbox-item-work_item:wi-dec-1")).toBeInTheDocument();
+    expect(screen.getByTestId("badge-count")).toHaveTextContent("1");
+    expect(screen.getByTestId("inbox-undo-toast")).toHaveTextContent(
+      "已将 1 项标为已读（保留 1 项待拍板）",
+    );
+    expect(screen.getByTestId("col2-inbox-mark-all-read")).toBeDisabled();
+    expect(screen.getByTestId("col2-inbox-mark-all-read")).toHaveAttribute(
+      "aria-label",
+      "待拍板项需确认处理",
+    );
 
-    // Undo restores everything immediately
+    // Undo restores the report immediately
     fireEvent.click(screen.getByTestId("inbox-undo-button"));
     expect(screen.getByTestId("badge-count")).toHaveTextContent("1");
     expect(screen.getByTestId("col2-inbox-item-report:rep-1")).toBeInTheDocument();

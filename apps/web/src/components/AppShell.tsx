@@ -2439,7 +2439,12 @@ export function AppShell() {
                       }),
                     mobileDrawerOpen,
                     executionDrawerOpen: rightDockOpen,
-                    triageCount: v3?.needsYouCount ?? triageCount,
+                    triageCount: v3?.scopedInboxBadgeCount ?? v3?.needsYouCount ?? triageCount,
+                    hasOtherProjectPending:
+                      !(v3?.isAllProjectsScope || isAllProjectsMode) &&
+                      (v3?.otherProjectsUnreadCount ?? 0) > 0
+                        ? true
+                        : undefined,
                     activeWorkersCount: topbarRunningCount,
                     wsStatus,
                     showModeSwitcher: true,
@@ -2959,7 +2964,7 @@ export function AppShell() {
         <MobileTabBar
           activeTab={activeMobileRootTab}
           hidden={mobileNavBarHidden}
-          needsYouCount={v3?.needsYouCount ?? triageCount}
+          needsYouCount={v3?.scopedInboxBadgeCount ?? v3?.needsYouCount ?? triageCount}
           runningAgentsCount={mobileGlobalRunningCount}
           serverVersion={healthz?.serverVersion ?? null}
           wsStatus={wsStatus}

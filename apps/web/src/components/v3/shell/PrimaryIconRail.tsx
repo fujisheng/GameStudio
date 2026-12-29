@@ -289,15 +289,17 @@ export function PrimaryIconRail({
   }, [projects, pulseById, v3?.projectAttentionById]);
 
   const hasOtherProjectPending = useMemo(() => {
+    if ((v3?.otherProjectsUnreadCount ?? 0) > 0) return true;
     if (!sidebarProjectId) return false;
     return projects.some(
       (p) =>
         p.id !== sidebarProjectId &&
         (attentionById[p.id]?.needsYouCount ?? 0) > 0,
     );
-  }, [attentionById, projects, sidebarProjectId]);
+  }, [attentionById, projects, sidebarProjectId, v3?.otherProjectsUnreadCount]);
 
   const totalNeedsYouCount =
+    v3?.scopedInboxBadgeCount ??
     v3?.needsYouCount ??
     ((data?.dispatchOverview.pendingDecisions.length ?? 0) +
       (data?.dispatchOverview.pendingEvolutionCount ?? 0) +

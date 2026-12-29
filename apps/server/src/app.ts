@@ -58,6 +58,7 @@ import { DagService } from "./services/dag-service.js";
 import { DiscussionService } from "./services/discussion-service.js";
 import { DispatcherService } from "./services/dispatcher-service.js";
 import { GateService } from "./services/gate-service.js";
+import { InboxReadStateService } from "./services/inbox-read-state-service.js";
 import { LockService } from "./services/lock-service.js";
 import { McpDispatcher } from "./services/mcp-dispatcher.js";
 import { MemberService } from "./services/member-service.js";
@@ -2191,6 +2192,8 @@ export async function buildServer(
       lockService,
       blockerService,
       gateService,
+      inboxReadStateService: new InboxReadStateService(db),
+      emitInboxUpdatedForUser,
       artifactService,
       conversationService,
       workflowService,
