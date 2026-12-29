@@ -1,4 +1,7 @@
-import type { OrgProjectPermissionsMap } from "@gamestudio/protocol";
+import {
+  mapLegacyWorkspaceMode,
+  type OrgProjectPermissionsMap,
+} from "@gamestudio/protocol";
 
 export const ORG_ROLE_LABELS: Readonly<Record<string, string>> = {
   owner: "项目拥有者",
@@ -140,8 +143,12 @@ export const TURN_STATUS_LABELS: Readonly<Record<string, string>> = {
   running: "运行中",
   completed: "已完成",
   succeeded: "已完成",
+  done: "已完成",
+  noop: "无需回复",
+  held: "已挂起",
   failed: "执行失败",
   canceled: "已取消",
+  cancelled: "已取消",
   skipped: "已跳过",
   paused: "已暂停",
 };
@@ -152,13 +159,20 @@ export function formatTurnStatusLabel(status: string | null | undefined): string
 }
 
 export const TURN_OUTCOME_LABELS: Readonly<Record<string, string>> = {
+  pending: "等待处理",
+  acted: "已处理",
+  no_reply: "无需回复",
+  held: "已挂起",
+  failed: "执行失败",
+  canceled: "已取消",
+  empty_turn: "空回合",
+  // Legacy aliases kept for historical rows
   replied: "已回复",
   delegated: "已委派",
   dispatched: "已派单",
   escalated: "已升级",
   no_action: "无需动作",
   blocked: "已阻塞",
-  failed: "失败",
   budget_exceeded: "超出预算",
   rate_limited: "已限流",
 };
@@ -166,6 +180,52 @@ export const TURN_OUTCOME_LABELS: Readonly<Record<string, string>> = {
 export function formatTurnOutcomeLabel(outcome: string | null | undefined): string {
   const key = (outcome ?? "").trim().toLowerCase();
   return TURN_OUTCOME_LABELS[key] ?? (outcome ? "已处理" : "—");
+}
+
+export const WORKSPACE_MODE_V2_LABELS: Readonly<Record<string, string>> = {
+  shared_readonly: "共享只读",
+  sparse_worktree: "稀疏隔离",
+  adaptive_worktree: "自适应工作区",
+  full_worktree: "完整工作区",
+};
+
+export const WORKSPACE_MODE_V2_SHORT_LABELS: Readonly<Record<string, string>> = {
+  shared_readonly: "共享只读",
+  sparse_worktree: "稀疏隔离",
+  adaptive_worktree: "自适应",
+  full_worktree: "完整",
+};
+
+export function formatWorkspaceModeLabel(
+  mode: string | null | undefined,
+  compact = false,
+): string {
+  const mapped = mapLegacyWorkspaceMode(mode) ?? (mode ?? "").trim().toLowerCase();
+  if (!mapped) return "";
+  const table = compact ? WORKSPACE_MODE_V2_SHORT_LABELS : WORKSPACE_MODE_V2_LABELS;
+  return table[mapped] ?? (mode ?? "").trim();
+}
+
+export const WORKSPACE_LFS_MODE_LABELS: Readonly<Record<string, string>> = {
+  skip: "跳过大文件",
+  on_demand: "按需拉取",
+  full: "全量拉取",
+};
+
+export const WORKSPACE_LFS_MODE_SHORT_LABELS: Readonly<Record<string, string>> = {
+  skip: "跳过 LFS",
+  on_demand: "按需 LFS",
+  full: "全量 LFS",
+};
+
+export function formatWorkspaceLfsModeLabel(
+  mode: string | null | undefined,
+  compact = false,
+): string {
+  const key = (mode ?? "").trim().toLowerCase();
+  if (!key) return "";
+  const table = compact ? WORKSPACE_LFS_MODE_SHORT_LABELS : WORKSPACE_LFS_MODE_LABELS;
+  return table[key] ?? (mode ?? "").trim();
 }
 
 export const MEMORY_AUDIT_ACTION_LABELS: Readonly<Record<string, string>> = {

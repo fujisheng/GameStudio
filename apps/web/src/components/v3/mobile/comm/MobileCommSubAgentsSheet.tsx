@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
+import { countExecutionBuckets } from "@gamestudio/protocol";
 import type { OrgThreadV3 } from "../../../../lib/api-v3/threads";
 import {
   CHILD_SESSION_PAGE_STEP,
+  formatHonestWorkerBucketLabel,
   formatRelativeCommTime,
   sliceVisibleChildSessions,
   type BotChildWorkerItem,
@@ -70,7 +72,11 @@ export function MobileCommSubAgentsSheet({
     [activeWorkerId, extraWorkers, workers],
   );
 
-  const runningCount = workers.filter((w) => w.isRunning).length;
+  const workerBuckets = useMemo(
+    () => countExecutionBuckets(workers.map((w) => w.executionPhase)),
+    [workers],
+  );
+  const bucketLabel = formatHonestWorkerBucketLabel(workerBuckets);
 
   return (
     <Sheet
@@ -119,9 +125,7 @@ export function MobileCommSubAgentsSheet({
           sessionSlice.visible.map((session) => {
             const active = selectedThreadId === session.id;
             const timeText = formatRelativeCommTime(session.updatedAt);
-            const running =
-              session.activeTurnStatus === "running" ||
-              session.activeTurnStatus === "queued";
+            const running = session.activeTurnStatus === "running";
             return (
               <button
                 key={session.id}
@@ -188,8 +192,8 @@ export function MobileCommSubAgentsSheet({
         <div className="flex items-center justify-between px-2 text-[11px] font-medium text-[var(--muted-foreground)]">
           <span>并行 AI 助手</span>
           <span className="font-mono tabular-nums">
-            {runningCount > 0
-              ? `${runningCount} 运行中 · ${workers.length}`
+            {bucketLabel
+              ? `${bucketLabel.text} · ${workers.length}`
               : `${workers.length}`}
           </span>
         </div>
@@ -234,6 +238,14 @@ export function MobileCommSubAgentsSheet({
                     size="xs"
                     spin
                     className="shrink-0 text-[var(--brand,var(--gs-accent))]"
+                  />
+                ) : worker.isWaitingAuth || worker.isWaitingApproval ? (
+                  <StatusDot tone="warning" size={7} />
+                ) : worker.isQueued || worker.isRetrying ? (
+                  <StudioIcon
+                    name="clock"
+                    size="xs"
+                    className="shrink-0 text-[var(--faint-foreground)]"
                   />
                 ) : timeText ? (
                   <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground)]">

@@ -8,11 +8,17 @@ import {
   type ReactNode,
 } from "react";
 import {
+  deriveExecutionPhaseFromLegacy,
+  isPreparingPhase,
   parseFidelityMandate,
   type CapabilityRunResult,
+  type ExecutionTelemetry,
   type ProjectEngineType,
+  type SchedulingErrorCategory,
   type Skill,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
+import { ExecutionTelemetryStrip } from "./execution/ExecutionTelemetryStrip";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
 import { ChatTurnMinimapOutline } from "./chat/ChatTurnMinimapOutline";
 import {
@@ -100,13 +106,25 @@ import type { WorkerSendMode } from "../lib/use-worker-live-session";
 
 export interface WorkerLiveChatSessionGroup {
   projectId?: string | null;
+  ticketId?: string | null;
   taskTitle: string;
   roleLabel: string;
   jobStatus: WorkerJobStatus | string;
+  ticketStatus?: string | null;
   entries: WorkerStreamEntry[];
   rawLogs: WorkerLogEntry[];
   loading: boolean;
   liveActivity: WorkerLiveActivity | null;
+  telemetry?: ExecutionTelemetry | null;
+  recoveryState?: string | null;
+  retainedReason?: string | null;
+  lastError?: string | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  workspaceMode?: WorkspaceModeV2 | string | null;
+  startedAt?: number | null;
+  updatedAt?: number | null;
+  finishedAt?: number | null;
+  onRecovered?: () => void;
   showRawLogs?: boolean;
   onToggleRawLogs?: (next: boolean) => void;
   onRefresh?: () => void;
@@ -166,9 +184,11 @@ export interface WorkerLiveChatPanelGroupedProps {
 
 export interface WorkerLiveChatPanelLegacyFlatProps {
   projectId?: string | null;
+  ticketId?: string | null;
   taskTitle: string;
   roleLabel: string;
   jobStatus: WorkerJobStatus | string;
+  ticketStatus?: string | null;
   entries: WorkerStreamEntry[];
   rawLogs: WorkerLogEntry[];
   loading: boolean;
@@ -176,6 +196,16 @@ export interface WorkerLiveChatPanelLegacyFlatProps {
   onToggleRawLogs?: (next: boolean) => void;
   onRefresh?: () => void;
   liveActivity: WorkerLiveActivity | null;
+  telemetry?: ExecutionTelemetry | null;
+  recoveryState?: string | null;
+  retainedReason?: string | null;
+  lastError?: string | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  workspaceMode?: WorkspaceModeV2 | string | null;
+  startedAt?: number | null;
+  updatedAt?: number | null;
+  finishedAt?: number | null;
+  onRecovered?: () => void;
   canSendMessage: boolean;
   cannotSendReason: string | null;
   sendMode?: WorkerSendMode;
@@ -238,13 +268,25 @@ export function normalizeWorkerLiveChatPanelProps(
   return {
     session: {
       projectId: props.projectId,
+      ticketId: props.ticketId,
       taskTitle: props.taskTitle,
       roleLabel: props.roleLabel,
       jobStatus: props.jobStatus,
+      ticketStatus: props.ticketStatus,
       entries: props.entries,
       rawLogs: props.rawLogs,
       loading: props.loading,
       liveActivity: props.liveActivity,
+      telemetry: props.telemetry,
+      recoveryState: props.recoveryState,
+      retainedReason: props.retainedReason,
+      lastError: props.lastError,
+      errorCategory: props.errorCategory,
+      workspaceMode: props.workspaceMode,
+      startedAt: props.startedAt,
+      updatedAt: props.updatedAt,
+      finishedAt: props.finishedAt,
+      onRecovered: props.onRecovered,
       showRawLogs: props.showRawLogs,
       onToggleRawLogs: props.onToggleRawLogs,
       onRefresh: props.onRefresh,
@@ -583,13 +625,25 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
   const { session, composer, slots, ui } = normalizeWorkerLiveChatPanelProps(rawProps);
   const {
     projectId = null,
+    ticketId = null,
     taskTitle,
     roleLabel,
     jobStatus,
+    ticketStatus = null,
     entries,
     rawLogs,
     loading,
     liveActivity,
+    telemetry = null,
+    recoveryState = null,
+    retainedReason = null,
+    lastError = null,
+    errorCategory = null,
+    workspaceMode = null,
+    startedAt = null,
+    updatedAt = null,
+    finishedAt = null,
+    onRecovered,
     runtimeMetaLabel = null,
     elapsedLabel = null,
     selectedRoundLabel = null,
@@ -1105,6 +1159,92 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
   );
 
   const topStatusStripNode = useMemo(() => {
+    const liveStoreTelemetry = ticketId
+      ? (studio?.executionTelemetryByTicketId?.[ticketId] ?? null)
+      : null;
+    const effectiveTelemetry =
+      liveStoreTelemetry && telemetry
+        ? liveStoreTelemetry.updatedAt >= telemetry.updatedAt
+          ? liveStoreTelemetry
+          : telemetry
+        : (liveStoreTelemetry ?? telemetry);
+    const derivedPhase = deriveExecutionPhaseFromLegacy({
+      telemetry: effectiveTelemetry,
+      ticketStatus,
+      jobStatus,
+      recoveryState,
+      retainedReason,
+      lastError: lastError ?? jobErrorBanner,
+      liveActivity,
+      errorCategory,
+    });
+    const showTelemetryStrip =
+      Boolean(ticketId) ||
+      Boolean(effectiveTelemetry) ||
+      isPreparingPhase(derivedPhase) ||
+      derivedPhase === "waiting_auth_recovery" ||
+      derivedPhase === "waiting_auto_retry";
+
+    const extraParts: ReactNode[] = [];
+    if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
+      extraParts.push(
+        <span key="tools" className="shrink-0 whitespace-nowrap">
+          {metrics.totalToolCalls > 0
+            ? `${metrics.totalToolCalls} 步工具`
+            : `${metrics.totalThoughts} 段思考`}
+        </span>,
+      );
+    }
+    if (metrics.planProgress) {
+      extraParts.push(
+        <span key="plan" className="shrink-0 whitespace-nowrap">
+          进度 {metrics.planProgress.done}/{metrics.planProgress.total}
+        </span>,
+      );
+    }
+    if (metrics.failedToolCalls > 0) {
+      extraParts.push(
+        <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
+          {metrics.failedToolCalls} 项失败
+        </span>,
+      );
+    }
+
+    if (showTelemetryStrip) {
+      return (
+        <div
+          data-testid="worker-session-status-strip"
+          className={`shrink-0 gs-hairline-b bg-[var(--page-canvas,var(--gs-bg))] ${
+            isCanvas ? "px-3.5 sm:px-8 py-1.5" : "px-3.5 py-1.5"
+          }`}
+        >
+          <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : "w-full"}>
+            <ExecutionTelemetryStrip
+              variant="full"
+              projectId={projectId}
+              ticketId={ticketId}
+              telemetry={effectiveTelemetry}
+              ticketStatus={ticketStatus}
+              jobStatus={jobStatus}
+              recoveryState={recoveryState}
+              retainedReason={retainedReason}
+              lastError={lastError ?? jobErrorBanner}
+              errorCategory={errorCategory}
+              liveActivity={liveActivity}
+              executorLabel={runtimeMetaLabel ? runtimeMetaLabel.split(" · ")[0] : null}
+              modelLabel={runtimeMetaLabel?.includes(" · ") ? runtimeMetaLabel.split(" · ").slice(1).join(" · ") : null}
+              workspaceMode={workspaceMode}
+              startedAt={startedAt}
+              updatedAt={updatedAt}
+              finishedAt={finishedAt}
+              extraMeta={extraParts.length > 0 ? extraParts : undefined}
+              onRecovered={onRecovered}
+            />
+          </div>
+        </div>
+      );
+    }
+
     const parts: ReactNode[] = [];
     if (runtimeMetaLabel) {
       parts.push(
@@ -1124,29 +1264,7 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
         </span>,
       );
     }
-    if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
-      parts.push(
-        <span key="tools" className="shrink-0 whitespace-nowrap">
-          {metrics.totalToolCalls > 0
-            ? `${metrics.totalToolCalls} 步工具`
-            : `${metrics.totalThoughts} 段思考`}
-        </span>,
-      );
-    }
-    if (metrics.planProgress) {
-      parts.push(
-        <span key="plan" className="shrink-0 whitespace-nowrap">
-          进度 {metrics.planProgress.done}/{metrics.planProgress.total}
-        </span>,
-      );
-    }
-    if (metrics.failedToolCalls > 0) {
-      parts.push(
-        <span key="failed" className="gs-text-muted shrink-0 whitespace-nowrap">
-          {metrics.failedToolCalls} 项失败
-        </span>,
-      );
-    }
+    parts.push(...extraParts);
     if (parts.length === 0) return null;
     return (
       <div
@@ -1166,12 +1284,29 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
     );
   }, [
     elapsedLabel,
+    errorCategory,
+    finishedAt,
     isCanvas,
+    jobErrorBanner,
+    jobStatus,
+    lastError,
+    liveActivity,
     metrics.failedToolCalls,
     metrics.planProgress,
     metrics.totalThoughts,
     metrics.totalToolCalls,
+    onRecovered,
+    projectId,
+    recoveryState,
+    retainedReason,
     runtimeMetaLabel,
+    startedAt,
+    studio?.executionTelemetryByTicketId,
+    telemetry,
+    ticketId,
+    ticketStatus,
+    updatedAt,
+    workspaceMode,
   ]);
 
   const composerStatusHintNode = useMemo(() => {

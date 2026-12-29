@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   isBotMemberKind,
+  type ExecutionBucketCounts,
   type Project,
   type ProjectOrgMember,
 } from "@gamestudio/protocol";
@@ -18,6 +19,7 @@ import { useOptionalRightDockActions } from "../right-dock";
 import { useOptionalStudio } from "../store";
 import {
   CHILD_SESSION_PAGE_STEP,
+  EMPTY_EXECUTION_BUCKETS,
   buildBotChildSectionSlices,
   buildBotChildSessionSlice,
   buildChatSidebarModel,
@@ -133,6 +135,7 @@ export interface GlobalCommProjectTreeVM {
   myAgentsItem: CommPersonalAgentsItemVM | null;
   groups: OrgThreadV3[];
   totalRunningWorkers: number;
+  workerBuckets: ExecutionBucketCounts;
   hasChildMatch: boolean;
   onSelectProjectSupervisor: () => void;
   onToggleProjectExpand: () => void;
@@ -367,6 +370,7 @@ export function useCommTreeViewModel(
   const currentUserId = studio?.user?.id ?? null;
   const currentUser = studio?.user ?? null;
   const liveActivityMap = studio?.liveWorkerActivityByTicketId ?? {};
+  const telemetryMap = studio?.executionTelemetryByTicketId ?? {};
   const dagTasks = projectId ? studio?.dagByProject?.[projectId]?.tasks ?? [] : [];
 
   const selfHumanMember = useMemo(
@@ -520,6 +524,7 @@ export function useCommTreeViewModel(
             dagTasks,
             supervisorDispatchState: scopedData.dispatchState?.thread ?? null,
             liveActivityByJobId: liveActivityMap,
+            telemetryByJobId: telemetryMap,
             query,
             filter: mode === "mobile" ? "all" : filter,
             activeOnly: mode === "mobile" ? false : activeOnly,
@@ -541,6 +546,7 @@ export function useCommTreeViewModel(
       jobs,
       jobsForSidebar,
       liveActivityMap,
+      telemetryMap,
       members,
       mode,
       personalAgentJobs,
@@ -1228,6 +1234,7 @@ export function useCommTreeViewModel(
           dagTasks: pDagTasks,
           supervisorDispatchState: slice?.dispatchState?.thread ?? null,
           liveActivityByJobId: liveActivityMap,
+          telemetryByJobId: telemetryMap,
           query: "",
           filter: "all",
           activeOnly: false,
@@ -1252,6 +1259,12 @@ export function useCommTreeViewModel(
             sessions: model.threadsByMemberId[h.memberId] ?? [],
             workers: [],
             runningWorkerCount: 0,
+            preparingWorkerCount: 0,
+            queuedWorkerCount: 0,
+            waitingAuthCount: 0,
+            waitingApprovalCount: 0,
+            retryingWorkerCount: 0,
+            workerBuckets: EMPTY_EXECUTION_BUCKETS,
             hasRunningActivity: false,
             unreadCount: 0,
             latestActivityAt: 0,
@@ -1302,10 +1315,10 @@ export function useCommTreeViewModel(
           commTarget.kind === "project_supervisor" && commTarget.projectId === proj.id;
         const attn = v3?.projectAttentionById?.[proj.id];
         const isRunning =
-          Boolean(attn?.isRunning) ||
           model.totalRunningWorkers > 0 ||
           visibleNodes.some((n) => n.hasRunningActivity) ||
-          Boolean(model.myAgentsNode?.hasRunningActivity);
+          Boolean(model.myAgentsNode?.hasRunningActivity) ||
+          (Boolean(attn?.isRunning) && model.totalWorkers === 0);
 
         const memberItems: CommBotTreeItemVM[] = visibleNodes.map((node) => {
           const member = node.member!;
@@ -1464,6 +1477,7 @@ export function useCommTreeViewModel(
           myAgentsItem: myAgentsItemForProj,
           groups: visibleGroups,
           totalRunningWorkers: model.totalRunningWorkers,
+          workerBuckets: model.totalBuckets,
           hasChildMatch,
           onSelectProjectSupervisor: () => openSupervisor(proj.id),
           onToggleProjectExpand: () => {
@@ -1494,6 +1508,7 @@ export function useCommTreeViewModel(
     handleOpenMemberProfile,
     isGlobal,
     liveActivityMap,
+    telemetryMap,
     openGroup,
     openMember,
     openSpawnAgentModal,

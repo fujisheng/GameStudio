@@ -1,4 +1,15 @@
-import { isBotMemberKind, type ProjectOrgMember } from "@gamestudio/protocol";
+import {
+  EXECUTION_PHASE_META,
+  countExecutionBuckets,
+  deriveExecutionPhaseFromLegacy,
+  isActivelyExecutingPhase,
+  isBotMemberKind,
+  isPreparingPhase,
+  type ExecutionBucketCounts,
+  type ExecutionPhase,
+  type ExecutionTelemetry,
+  type ProjectOrgMember,
+} from "@gamestudio/protocol";
 import type { WorkerLiveActivity } from "../api";
 import type { OrgThreadV3 } from "../api-v3/threads";
 import {
@@ -12,14 +23,70 @@ import type { CommMemberPrefs } from "./workspace-state";
 export const SUPERVISOR_FALLBACK_KEY = "__supervisor__";
 
 export const ACTIVE_WORKER_JOB_STATUSES: ReadonlySet<string> = new Set([
-  "queued",
   "starting",
   "running",
-  "needs_input",
   "ready_to_merge",
   "merging",
-  "merge_blocked",
 ]);
+
+export const EMPTY_EXECUTION_BUCKETS: ExecutionBucketCounts = Object.freeze({
+  total: 0,
+  running: 0,
+  preparing: 0,
+  executing: 0,
+  queued: 0,
+  waitingAuth: 0,
+  waitingApproval: 0,
+  retrying: 0,
+  failed: 0,
+  completed: 0,
+  canceled: 0,
+  attention: 0,
+});
+
+export interface HonestWorkerBucketLabel {
+  text: string;
+  tone: "success" | "accent" | "warning" | "neutral";
+}
+
+export function formatHonestWorkerBucketLabel(
+  buckets: Partial<ExecutionBucketCounts> | null | undefined,
+): HonestWorkerBucketLabel | null {
+  if (!buckets) return null;
+  const running = buckets.running ?? 0;
+  const preparing = buckets.preparing ?? 0;
+  const executing = buckets.executing ?? 0;
+  const waitingAuth = buckets.waitingAuth ?? 0;
+  const waitingApproval = buckets.waitingApproval ?? 0;
+  const retrying = buckets.retrying ?? 0;
+  const queued = buckets.queued ?? 0;
+
+  if (waitingAuth > 0 && running === 0) {
+    return { text: `${waitingAuth} 待恢复认证`, tone: "warning" };
+  }
+  if (running > 0) {
+    if (executing === 0 && preparing > 0) {
+      return { text: `${preparing} 准备中`, tone: "accent" };
+    }
+    return {
+      text:
+        waitingAuth > 0
+          ? `${running} 运行中 · ${waitingAuth} 待恢复认证`
+          : `${running} 运行中`,
+      tone: "success",
+    };
+  }
+  if (waitingApproval > 0) {
+    return { text: `${waitingApproval} 待确认`, tone: "warning" };
+  }
+  if (retrying > 0) {
+    return { text: `${retrying} 等待重试`, tone: "warning" };
+  }
+  if (queued > 0) {
+    return { text: `${queued} 排队中`, tone: "neutral" };
+  }
+  return null;
+}
 
 const LIVE_PHASE_SHORT_LABELS: Readonly<Record<string, string>> = {
   planning: "规划中",
@@ -41,8 +108,30 @@ const YEAR_MS = 365 * DAY_MS;
 export type ChatFilterMode = "all" | "groups" | "bots" | "workers";
 export type ChatSortMode = "recent" | "name";
 
-export function isRunningWorkerStatus(status?: string | null): boolean {
-  return Boolean(status && ACTIVE_WORKER_JOB_STATUSES.has(status));
+export function isRunningWorkerStatus(
+  status?: string | null,
+  options?: {
+    ticketStatus?: string | null;
+    telemetry?: { phase?: ExecutionPhase | string | null } | null;
+    recoveryState?: string | null;
+    retainedReason?: string | null;
+    lastError?: string | null;
+    errorCategory?: string | null;
+  },
+): boolean {
+  if (!status && !options?.ticketStatus && !options?.telemetry?.phase) {
+    return false;
+  }
+  const phase = deriveExecutionPhaseFromLegacy({
+    telemetry: options?.telemetry ?? null,
+    ticketStatus: options?.ticketStatus ?? null,
+    jobStatus: status ?? null,
+    recoveryState: options?.recoveryState ?? null,
+    retainedReason: options?.retainedReason ?? null,
+    lastError: options?.lastError ?? null,
+    errorCategory: options?.errorCategory ?? null,
+  });
+  return isActivelyExecutingPhase(phase);
 }
 
 export function formatRelativeCommTime(
@@ -85,6 +174,7 @@ export interface WorkerJobLike {
   title?: string | null;
   roleLabel?: string | null;
   status?: string | null;
+  ticketStatus?: string | null;
   parentMemberId?: string | null;
   ownerMemberId?: string | null;
   assignedMemberId?: string | null;
@@ -93,6 +183,13 @@ export interface WorkerJobLike {
   requestedByMemberId?: string | null;
   createdByMemberId?: string | null;
   liveActivity?: Partial<WorkerLiveActivity> | null;
+  telemetry?: ExecutionTelemetry | null;
+  recovery?: { state?: string | null; reason?: string | null } | null;
+  recoveryState?: string | null;
+  retainedReason?: string | null;
+  lastError?: string | null;
+  errorCategory?: string | null;
+  errorSummary?: string | null;
   resultSummary?: string | null;
   startedAt?: number | null;
   createdAt?: number | null;
@@ -114,7 +211,14 @@ export interface BotChildWorkerItem {
   title: string;
   roleLabel: string;
   status: string;
+  executionPhase: ExecutionPhase;
+  telemetry?: ExecutionTelemetry | null;
   isRunning: boolean;
+  isPreparing: boolean;
+  isQueued: boolean;
+  isWaitingAuth: boolean;
+  isWaitingApproval: boolean;
+  isRetrying: boolean;
   liveSummary: string;
   activityTimestamp: number;
   parentBotKey: string;
@@ -157,14 +261,17 @@ export interface GroupWorkersByParentBotInput {
   supervisorKey: string;
   extraOwnerMemberIds?: ReadonlySet<string>;
   liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
+  telemetryByJobId?: Readonly<Record<string, ExecutionTelemetry | undefined>>;
 }
 
 export interface GroupedWorkersByParentBot {
   byBotKey: Record<string, BotChildWorkerItem[]>;
   runningCountByBotKey: Record<string, number>;
+  bucketCountsByBotKey: Record<string, ExecutionBucketCounts>;
   allWorkers: BotChildWorkerItem[];
   totalWorkers: number;
   totalRunning: number;
+  totalBuckets: ExecutionBucketCounts;
 }
 
 function buildWorkerLiveSummary(
@@ -172,24 +279,51 @@ function buildWorkerLiveSummary(
   live: Partial<WorkerLiveActivity> | null,
   latestSnippet: string | null,
   isRunning: boolean,
+  executionPhase: ExecutionPhase,
+  telemetry: ExecutionTelemetry | null,
 ): string {
+  const phaseMeta = EXECUTION_PHASE_META[executionPhase];
+  const pct = telemetry?.checkoutProgress?.percent;
+  if (
+    (executionPhase === "checking_out_files" || executionPhase === "downloading_lfs") &&
+    typeof pct === "number" &&
+    Number.isFinite(pct)
+  ) {
+    return `${phaseMeta.shortLabelZh} ${Math.round(pct)}%`;
+  }
+  if (executionPhase === "waiting_auth_recovery") return phaseMeta.shortLabelZh;
+  if (executionPhase === "waiting_auto_retry") return phaseMeta.shortLabelZh;
+  if (executionPhase === "waiting_user_approval") return phaseMeta.shortLabelZh;
+  if (executionPhase === "waiting_schedule" || executionPhase === "waiting_executor") {
+    return phaseMeta.shortLabelZh;
+  }
   const toolTitle = live?.currentToolTitle?.trim();
-  if (toolTitle) return toolTitle;
+  if (toolTitle && isRunning) return toolTitle;
   const snippet = latestSnippet?.trim();
-  if (snippet) return snippet;
+  if (snippet && isRunning) return snippet;
+  if (isPreparingPhase(executionPhase)) {
+    return phaseMeta.labelZh;
+  }
   const phase = live?.phase?.trim();
-  if (phase) return LIVE_PHASE_SHORT_LABELS[phase] ?? phase;
+  if (phase && isRunning) return LIVE_PHASE_SHORT_LABELS[phase] ?? phaseMeta.shortLabelZh;
   if (!isRunning && job.resultSummary?.trim()) return job.resultSummary.trim();
-  if (job.status === "queued") return "排队中";
-  if (isRunning) return "实时会话";
-  if (job.status === "done") return "已完成";
-  if (job.status === "failed") return "已失败";
-  if (job.status === "stopped") return "已停止";
-  return "";
+  if (isRunning) return phaseMeta.shortLabelZh || "实时会话";
+  if (executionPhase === "completed") return "已完成";
+  if (executionPhase === "failed") return "已失败";
+  if (executionPhase === "canceled") return "已取消";
+  return phaseMeta.shortLabelZh || "";
+}
+
+function workerSortRank(w: BotChildWorkerItem): number {
+  if (w.isRunning) return 0;
+  if (w.isWaitingAuth || w.isWaitingApproval) return 1;
+  if (w.isRetrying || w.isQueued) return 2;
+  return 3;
 }
 
 function compareWorkers(a: BotChildWorkerItem, b: BotChildWorkerItem): number {
-  if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+  const rankDiff = workerSortRank(a) - workerSortRank(b);
+  if (rankDiff !== 0) return rankDiff;
   if (b.activityTimestamp !== a.activityTimestamp) {
     return b.activityTimestamp - a.activityTimestamp;
   }
@@ -203,6 +337,7 @@ export function groupWorkersByParentBot({
   supervisorKey,
   extraOwnerMemberIds,
   liveActivityByJobId = {},
+  telemetryByJobId = {},
 }: GroupWorkersByParentBotInput): GroupedWorkersByParentBot {
   const knownOwnerIdSet = new Set<string>();
   for (const member of bots) {
@@ -236,13 +371,31 @@ export function groupWorkersByParentBot({
     if (!job.id || job.archivedAt != null || seen.has(job.id)) continue;
     seen.add(job.id);
     const status = job.status ?? "done";
-    const isRunning = isRunningWorkerStatus(status);
     const liveEntry = liveActivityByJobId[job.id];
     const live = liveEntry?.activity ?? job.liveActivity ?? null;
     const latestSnippet = liveEntry?.latestSnippet ?? null;
+    const telemetry = telemetryByJobId[job.id] ?? job.telemetry ?? null;
+    const executionPhase = deriveExecutionPhaseFromLegacy({
+      telemetry,
+      ticketStatus: job.ticketStatus ?? null,
+      jobStatus: status,
+      recoveryState: job.recoveryState ?? job.recovery?.state ?? null,
+      retainedReason: job.retainedReason ?? job.recovery?.reason ?? null,
+      lastError: job.lastError ?? null,
+      liveActivity: live,
+      errorCategory: job.errorCategory ?? null,
+    });
+    const isRunning = isActivelyExecutingPhase(executionPhase);
+    const isPreparing = isPreparingPhase(executionPhase);
+    const isQueued =
+      executionPhase === "waiting_schedule" || executionPhase === "waiting_executor";
+    const isWaitingAuth = executionPhase === "waiting_auth_recovery";
+    const isWaitingApproval = executionPhase === "waiting_user_approval";
+    const isRetrying = executionPhase === "waiting_auto_retry";
     const title = job.taskTitle?.trim() || job.title?.trim() || job.id;
     const activityTimestamp =
       job.finishedAt ??
+      telemetry?.lastActivityAt ??
       live?.lastEventAt ??
       job.updatedAt ??
       job.startedAt ??
@@ -258,8 +411,22 @@ export function groupWorkersByParentBot({
       title,
       roleLabel: job.roleLabel?.trim() ?? "",
       status,
+      executionPhase,
+      telemetry,
       isRunning,
-      liveSummary: buildWorkerLiveSummary(job, live, latestSnippet, isRunning),
+      isPreparing,
+      isQueued,
+      isWaitingAuth,
+      isWaitingApproval,
+      isRetrying,
+      liveSummary: buildWorkerLiveSummary(
+        job,
+        live,
+        latestSnippet,
+        isRunning,
+        executionPhase,
+        telemetry,
+      ),
       activityTimestamp,
       parentBotKey,
       attributedExplicitly,
@@ -279,7 +446,14 @@ export function groupWorkersByParentBot({
       title: task.title?.trim() || task.id,
       roleLabel: "",
       status: "running",
+      executionPhase: "executing",
+      telemetry: null,
       isRunning: true,
+      isPreparing: false,
+      isQueued: false,
+      isWaitingAuth: false,
+      isWaitingApproval: false,
+      isRetrying: false,
       liveSummary: "实时会话",
       activityTimestamp: task.updatedAt ?? task.createdAt ?? 0,
       parentBotKey: supervisorKey,
@@ -293,23 +467,26 @@ export function groupWorkersByParentBot({
   }
 
   const runningCountByBotKey: Record<string, number> = {};
-  let totalRunning = 0;
+  const bucketCountsByBotKey: Record<string, ExecutionBucketCounts> = {};
 
   for (const [key, list] of Object.entries(byBotKey)) {
     list.sort(compareWorkers);
-    const runningCount = list.reduce((sum, w) => sum + (w.isRunning ? 1 : 0), 0);
-    runningCountByBotKey[key] = runningCount;
-    totalRunning += runningCount;
+    const buckets = countExecutionBuckets(list.map((w) => w.executionPhase));
+    bucketCountsByBotKey[key] = buckets;
+    runningCountByBotKey[key] = buckets.running;
   }
 
   allWorkers.sort(compareWorkers);
+  const totalBuckets = countExecutionBuckets(allWorkers.map((w) => w.executionPhase));
 
   return {
     byBotKey,
     runningCountByBotKey,
+    bucketCountsByBotKey,
     allWorkers,
     totalWorkers: allWorkers.length,
-    totalRunning,
+    totalRunning: totalBuckets.running,
+    totalBuckets,
   };
 }
 
@@ -322,6 +499,12 @@ export interface ChatBotTreeNode {
   sessions: OrgThreadV3[];
   workers: BotChildWorkerItem[];
   runningWorkerCount: number;
+  preparingWorkerCount: number;
+  queuedWorkerCount: number;
+  waitingAuthCount: number;
+  waitingApprovalCount: number;
+  retryingWorkerCount: number;
+  workerBuckets: ExecutionBucketCounts;
   hasRunningActivity: boolean;
   unreadCount: number;
   latestActivityAt: number;
@@ -356,6 +539,12 @@ export interface PersonalAgentsTreeNode {
   avatarUrl: string | null;
   workers: BotChildWorkerItem[];
   runningWorkerCount: number;
+  preparingWorkerCount: number;
+  queuedWorkerCount: number;
+  waitingAuthCount: number;
+  waitingApprovalCount: number;
+  retryingWorkerCount: number;
+  workerBuckets: ExecutionBucketCounts;
   hasRunningActivity: boolean;
   latestActivityAt: number;
   latestSummary: string;
@@ -371,6 +560,7 @@ export interface BuildChatSidebarModelInput {
   dagTasks?: ReadonlyArray<DagTaskLike>;
   supervisorDispatchState?: SupervisorDispatchStateLike | null;
   liveActivityByJobId?: Readonly<Record<string, WorkerLiveActivityEntryLike | undefined>>;
+  telemetryByJobId?: Readonly<Record<string, ExecutionTelemetry | undefined>>;
   query?: string;
   filter?: ChatFilterMode;
   activeOnly?: boolean;
@@ -397,6 +587,7 @@ export interface ChatSidebarModel {
   showMyAgentsSection: boolean;
   totalWorkers: number;
   totalRunningWorkers: number;
+  totalBuckets: ExecutionBucketCounts;
 }
 
 export function resolveDirectorMember(
@@ -425,7 +616,7 @@ export function getMemberDmSessions(
 }
 
 function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"]): boolean {
-  return status === "running" || status === "queued";
+  return status === "running";
 }
 
 export function computeEffectiveHumanPrefs(
@@ -459,6 +650,7 @@ export function buildChatSidebarModel({
   dagTasks = [],
   supervisorDispatchState = null,
   liveActivityByJobId = {},
+  telemetryByJobId = {},
   query = "",
   filter = "all",
   activeOnly = false,
@@ -527,6 +719,7 @@ export function buildChatSidebarModel({
     supervisorKey,
     extraOwnerMemberIds: selfMemberId ? new Set([selfMemberId]) : undefined,
     liveActivityByJobId,
+    telemetryByJobId,
   });
 
   const threadsByMemberId: Record<string, OrgThreadV3[]> = {};
@@ -557,12 +750,15 @@ export function buildChatSidebarModel({
     const displayName = member?.displayName?.trim() || "项目主管";
     const allSessions = member ? threadsByMemberId[member.memberId] ?? [] : [];
     const allNodeWorkers = groupedWorkers.byBotKey[botKey] ?? [];
-    const runningWorkerCount = groupedWorkers.runningCountByBotKey[botKey] ?? 0;
+    const nodeBuckets = groupedWorkers.bucketCountsByBotKey[botKey] ?? EMPTY_EXECUTION_BUCKETS;
+    const runningWorkerCount = nodeBuckets.running;
     const hasRunningSession = allSessions.some((s) => isRunningThreadStatus(s.activeTurnStatus));
     const isDispatchRunning =
       isSupervisor &&
       Boolean(
         supervisorDispatchState?.status &&
+          supervisorDispatchState.status !== "queued" &&
+          supervisorDispatchState.status !== "waiting_network" &&
           ACTIVE_CHILD_SESSION_STATUSES.has(supervisorDispatchState.status),
       );
     const hasRunningHome =
@@ -620,14 +816,26 @@ export function buildChatSidebarModel({
     let latestSummary: string;
     if (isSupervisor) {
       const topRunning = allNodeWorkers.find((w) => w.isRunning);
+      const topAttention = allNodeWorkers.find((w) => w.isWaitingAuth || w.isWaitingApproval);
+      const topWaiting = allNodeWorkers.find((w) => w.isRetrying || w.isQueued);
       if (topRunning) {
         if (runningWorkerCount > 1) {
           latestSummary = `${runningWorkerCount} 个 Agent 运行中 · ${topRunning.title}`;
+        } else if (nodeBuckets.executing === 0 && nodeBuckets.preparing > 0) {
+          latestSummary = `${topRunning.title} · ${topRunning.liveSummary || "准备中"}`;
         } else {
           latestSummary = topRunning.liveSummary
             ? `${topRunning.title} · ${topRunning.liveSummary}`
             : topRunning.title;
         }
+      } else if (topAttention) {
+        latestSummary = topAttention.liveSummary
+          ? `${topAttention.title} · ${topAttention.liveSummary}`
+          : topAttention.title;
+      } else if (topWaiting) {
+        latestSummary = topWaiting.liveSummary
+          ? `${topWaiting.title} · ${topWaiting.liveSummary}`
+          : topWaiting.title;
       } else if (hasRunningHome) {
         latestSummary = homeThread?.lastMessagePreview?.trim()
           ? sanitizeSupervisorPreview(homeThread.lastMessagePreview)
@@ -689,6 +897,12 @@ export function buildChatSidebarModel({
       sessions: visibleSessions,
       workers: visibleWorkers,
       runningWorkerCount,
+      preparingWorkerCount: nodeBuckets.preparing,
+      queuedWorkerCount: nodeBuckets.queued,
+      waitingAuthCount: nodeBuckets.waitingAuth,
+      waitingApprovalCount: nodeBuckets.waitingApproval,
+      retryingWorkerCount: nodeBuckets.retrying,
+      workerBuckets: nodeBuckets,
       hasRunningActivity,
       unreadCount,
       latestActivityAt,
@@ -763,7 +977,9 @@ export function buildChatSidebarModel({
   let myAgentsNode: PersonalAgentsTreeNode | null = null;
   if (selfMemberId && (filter === "all" || filter === "bots" || filter === "workers")) {
     const allPersonalWorkers = groupedWorkers.byBotKey[selfMemberId] ?? [];
-    const runningPersonalCount = groupedWorkers.runningCountByBotKey[selfMemberId] ?? 0;
+    const personalBuckets =
+      groupedWorkers.bucketCountsByBotKey[selfMemberId] ?? EMPTY_EXECUTION_BUCKETS;
+    const runningPersonalCount = personalBuckets.running;
     const identity = currentUser ? resolveCurrentUserIdentity(currentUser) : null;
     const displayName =
       identity?.displayName ||
@@ -825,6 +1041,12 @@ export function buildChatSidebarModel({
         avatarUrl: identity?.avatarUrl ?? null,
         workers: visibleWorkers,
         runningWorkerCount: runningPersonalCount,
+        preparingWorkerCount: personalBuckets.preparing,
+        queuedWorkerCount: personalBuckets.queued,
+        waitingAuthCount: personalBuckets.waitingAuth,
+        waitingApprovalCount: personalBuckets.waitingApproval,
+        retryingWorkerCount: personalBuckets.retrying,
+        workerBuckets: personalBuckets,
         hasRunningActivity: runningPersonalCount > 0,
         latestActivityAt: latestWorker?.activityTimestamp ?? 0,
         latestSummary,
@@ -850,6 +1072,7 @@ export function buildChatSidebarModel({
     showMyAgentsSection: Boolean(myAgentsNode),
     totalWorkers: groupedWorkers.totalWorkers,
     totalRunningWorkers: groupedWorkers.totalRunning,
+    totalBuckets: groupedWorkers.totalBuckets,
   };
 }
 
@@ -869,13 +1092,10 @@ export const ACTIVE_CHILD_SESSION_STATUSES: ReadonlySet<string> = new Set([
   "active",
   "working",
   "running",
-  "queued",
   "starting",
   "in_progress",
-  "needs_input",
   "ready_to_merge",
   "merging",
-  "merge_blocked",
 ]);
 
 export interface ChildSessionLike {

@@ -9,6 +9,7 @@ import {
 import { buildMemberDisplayMap, resolveMemberDisplay } from "../../lib/member-display";
 import { useOptionalStudio } from "../../lib/store";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
+import { resolveWorkItemAssigneeDisplay } from "../../lib/work-item-assignee";
 import { StudioIcon } from "../icons";
 import { EmptyState } from "../ui/EmptyState";
 import { HighlightedText } from "../ui/HighlightedText";
@@ -333,7 +334,9 @@ export function ProjectBoardListView({
                               <span className="truncate">
                                 {resolved && !resolved.isUnknown
                                   ? resolved.displayName
-                                  : item.assignee?.displayName || "未指派"}
+                                  : resolveWorkItemAssigneeDisplay(item, memberMap, {
+                                      currentMemberId: effectiveCurrentMemberId,
+                                    }).displayName}
                               </span>
                               {subLabel ? (
                                 <span className="shrink-0 font-mono tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
@@ -608,27 +611,40 @@ export function ProjectBoardListView({
                                     />
                                   );
                                 })()
-                              ) : (
-                                <div className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px]">
-                                  <span
-                                    aria-hidden="true"
-                                    className="inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
-                                  />
-                                  <span className="truncate text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                                    未指派
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onClaim(item);
-                                    }}
-                                    className="shrink-0 rounded border-0 bg-transparent px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover:opacity-100 focus-visible:opacity-100"
-                                  >
-                                    认领
-                                  </button>
-                                </div>
-                              )}
+                              ) : (() => {
+                                const effective = resolveWorkItemAssigneeDisplay(item, memberMap, {
+                                  currentMemberId: effectiveCurrentMemberId,
+                                });
+                                if (effective.kind === "delegated_worker") {
+                                  return (
+                                    <div className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                      <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" aria-hidden />
+                                      <span className="truncate">{effective.displayName}</span>
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-[15px]">
+                                    <span
+                                      aria-hidden="true"
+                                      className="inline-block h-4 w-4 shrink-0 rounded-full border border-dashed border-[var(--faint-foreground,var(--gs-border-strong))]"
+                                    />
+                                    <span className="truncate text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                                      未指派
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onClaim(item);
+                                      }}
+                                      className="shrink-0 rounded border-0 bg-transparent px-1 py-0.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover:opacity-100 focus-visible:opacity-100"
+                                    >
+                                      认领
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="gs-bl-col-progress gs-board-progress-track h-[40px] px-2 py-1.5 align-middle">
                               <div className="flex min-w-0 items-center gap-2">

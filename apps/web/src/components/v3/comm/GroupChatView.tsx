@@ -72,6 +72,7 @@ import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
+import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import { OrgMessageCard } from "./OrgMessageCard";
 
 export type GroupChatThread = OrgThreadV3 & Partial<DynamicGroupMeta>;
@@ -120,6 +121,9 @@ export function GroupChatView({
   const isCompact = useIsCompactViewport();
   const draftScope = `thread:${thread.id}`;
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
+  const turnsVersion = studio?.orgTurnsVersionByProject?.[projectId] ?? 0;
+  void turnsVersion;
+  const latestTurnOutcome = studio?.latestTurnOutcomeByThreadId?.[thread.id] ?? null;
 
   const [threadMeta, setThreadMeta] = useState<GroupChatThread>(thread);
   const [messages, setMessages] = useState<OrgMessage[]>([]);
@@ -478,6 +482,12 @@ export function GroupChatView({
     [members],
   );
 
+  const openTurnReplay = (turnId: string) => {
+    rightDock?.openRightDockPane({
+      kind: "bot_turn_replay",
+      payload: { projectId, turnId },
+    });
+  };
   const outlineTurnItems = useMemo(
     () =>
       fromOrgMessages(rootMessages, {
@@ -850,6 +860,13 @@ export function GroupChatView({
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
+                    {latestTurnOutcome && latestTurnOutcome.triggerMessageId === msg.id ? (
+                      <BotTurnOutcomeNotice
+                        turnOutcome={latestTurnOutcome}
+                        onOpenReplay={openTurnReplay}
+                        onOpenModelSettings={() => studio?.openSettings("models")}
+                      />
+                    ) : null}
                     {replies.length > 0 ? (
                       <button
                         type="button"
@@ -996,6 +1013,15 @@ export function GroupChatView({
             );
           })
         )}
+        {latestTurnOutcome &&
+        (!latestTurnOutcome.triggerMessageId ||
+          !rootMessages.some((m) => m.id === latestTurnOutcome.triggerMessageId)) ? (
+          <BotTurnOutcomeNotice
+            turnOutcome={latestTurnOutcome}
+            onOpenReplay={openTurnReplay}
+            onOpenModelSettings={() => studio?.openSettings("models")}
+          />
+        ) : null}
       </UnifiedMessageStream>
 
       {isCompact && isDynamicClosed ? (

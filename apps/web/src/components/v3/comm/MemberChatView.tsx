@@ -62,6 +62,7 @@ import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
+import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import {
   OrgMessageCard,
   formatCompactTokens,
@@ -124,6 +125,7 @@ export function MemberChatView({
   );
   const isBot = isBotMemberKind(member.kind);
   const messagesVersion = studio?.orgMessagesVersionByProject?.[projectId] ?? 0;
+  const turnsVersion = studio?.orgTurnsVersionByProject?.[projectId] ?? 0;
 
   const activeThread = useMemo(
     () =>
@@ -259,7 +261,7 @@ export function MemberChatView({
     return () => {
       active = false;
     };
-  }, [member.memberId, missions, projectId]);
+  }, [member.memberId, missions, projectId, turnsVersion]);
 
   const effectiveMissions = missions ?? loadedMissions;
   const activeMission = useMemo(() => {
@@ -273,6 +275,15 @@ export function MemberChatView({
     return selectPrimaryBriefMission(effectiveMissions);
   }, [activeThread, effectiveMissions]);
 
+  const latestTurnOutcome = activeThread
+    ? (studio?.latestTurnOutcomeByThreadId?.[activeThread.id] ?? null)
+    : null;
+  const openTurnReplay = (turnId: string) => {
+    rightDock?.openRightDockPane({
+      kind: "bot_turn_replay",
+      payload: { projectId, turnId },
+    });
+  };
   const missionCoordTokens = activeMission?.totalCoordTokens ?? 0;
   const missionWorkerTokens = activeMission?.totalWorkerTokens ?? 0;
   const missionTotalTokens = missionCoordTokens + missionWorkerTokens;
@@ -696,6 +707,13 @@ export function MemberChatView({
                         onActionDone={() => void loadMessages()}
                       />
                     </div>
+                    {latestTurnOutcome && latestTurnOutcome.triggerMessageId === msg.id ? (
+                      <BotTurnOutcomeNotice
+                        turnOutcome={latestTurnOutcome}
+                        onOpenReplay={openTurnReplay}
+                        onOpenModelSettings={() => studio?.openSettings("models")}
+                      />
+                    ) : null}
                   </div>
                   <div className="mt-0.5 shrink-0">
                     <ChatStreamAvatar identity={currentUserIdentity} />
@@ -768,6 +786,15 @@ export function MemberChatView({
             );
           })
         )}
+        {latestTurnOutcome &&
+        (!latestTurnOutcome.triggerMessageId ||
+          !visibleMessages.some((m) => m.id === latestTurnOutcome.triggerMessageId)) ? (
+          <BotTurnOutcomeNotice
+            turnOutcome={latestTurnOutcome}
+            onOpenReplay={openTurnReplay}
+            onOpenModelSettings={() => studio?.openSettings("models")}
+          />
+        ) : null}
       </UnifiedMessageStream>
 
       <UnifiedChatComposer

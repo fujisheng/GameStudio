@@ -19,6 +19,7 @@ import {
   useRegisterMobileRootHeaderSlot,
 } from "../../../lib/mobile-root-header-bridge";
 import { useOptionalStudio } from "../../../lib/store";
+import { formatHonestWorkerBucketLabel } from "../../../lib/v3/chat-bot-tree";
 import { useCommTreeViewModel } from "../../../lib/v3/use-comm-tree-view-model";
 import { AddMemberModal } from "../../team/AddMemberModal";
 import { StudioIcon } from "../../icons";
@@ -408,10 +409,10 @@ export function MobileCommPage({
     const badgeCount = runningCount > 0 ? runningCount : workers.length;
     const activeThreadId =
       projectSelection.kind === "member" ? projectSelection.threadId : undefined;
-    const statusSubtitle =
-      runningCount > 0
-        ? `运行中 · ${runningCount} 个助手`
-        : activeMember.title || (isBotMember ? "AI 伙伴" : "协作成员");
+    const bucketLabel = formatHonestWorkerBucketLabel(botItem?.node.workerBuckets);
+    const statusSubtitle = bucketLabel
+      ? bucketLabel.text
+      : activeMember.title || (isBotMember ? "AI 伙伴" : "协作成员");
 
     return (
       <div
@@ -506,8 +507,8 @@ export function MobileCommPage({
     const supSessions = supItem?.node.sessions ?? [];
     const supRunning = supItem?.node.runningWorkerCount ?? 0;
     const badgeCount = supRunning > 0 ? supRunning : supWorkers.length;
-    const statusSubtitle =
-      supRunning > 0 ? `运行中 · ${supRunning} 个助手` : "项目总控 · 主干会话";
+    const supBucketLabel = formatHonestWorkerBucketLabel(supItem?.node.workerBuckets);
+    const statusSubtitle = supBucketLabel ? supBucketLabel.text : "项目总控 · 主干会话";
 
     return (
       <div

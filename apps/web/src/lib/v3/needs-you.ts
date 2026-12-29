@@ -374,7 +374,11 @@ export function buildProjectAttentionMap(
     );
     const hasNeedsYou = needsYouCount > 0;
     const cardBotRunningCount = card?.runningMembers?.length ?? 0;
-    const dpRunningCount = dp ? (dp.runningCount ?? dp.activeWorkersCount ?? 0) : 0;
+    const dpRunningCount = dp
+      ? typeof dp.runningCount === "number"
+        ? dp.runningCount
+        : (dp.activeWorkersCount ?? 0)
+      : 0;
     const runningCount = dp
       ? Math.max(dpRunningCount, cardBotRunningCount)
       : Math.max(card?.pulse.runningCount ?? 0, cardBotRunningCount);

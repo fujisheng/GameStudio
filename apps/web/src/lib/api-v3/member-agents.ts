@@ -1,9 +1,12 @@
 import type {
+  ExecutionTelemetry,
   MemberAgentListQuery,
   MemberAgentSpawnInput,
+  SchedulingErrorCategory,
   TicketDependencyProgress,
+  WorkspaceModeV2,
 } from "@gamestudio/protocol";
-import { api, type WorkerLiveActivity } from "../api";
+import { api, type TicketRecoveryInfo, type WorkerLiveActivity } from "../api";
 import type { WorkerJobLike } from "../v3/chat-bot-tree";
 
 export interface MemberAgentReportSummary {
@@ -28,6 +31,11 @@ export interface MemberAgentRecord {
   dependsOnTicketIds: string[];
   dependencyProgress: TicketDependencyProgress | null;
   liveActivity: Partial<WorkerLiveActivity> | null;
+  recovery?: TicketRecoveryInfo | null;
+  telemetry?: ExecutionTelemetry | null;
+  errorCategory?: SchedulingErrorCategory | null;
+  errorSummary?: string | null;
+  workspaceMode?: WorkspaceModeV2 | null;
   reportSummary: MemberAgentReportSummary | null;
   archivedAt: number | null;
   createdAt: number;
@@ -168,6 +176,10 @@ export function memberAgentRecordToWorkerJobLike(
     status: agent.status,
     ownerMemberId: agent.ownerMemberId,
     liveActivity: agent.liveActivity,
+    recovery: agent.recovery ?? null,
+    telemetry: agent.telemetry ?? null,
+    errorCategory: agent.errorCategory ?? null,
+    errorSummary: agent.errorSummary ?? null,
     resultSummary: agent.reportSummary?.executiveSummary ?? null,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,

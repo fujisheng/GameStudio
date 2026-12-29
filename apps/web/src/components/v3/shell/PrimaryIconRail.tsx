@@ -249,7 +249,11 @@ export function PrimaryIconRail({
     const out: Record<string, number> = {};
     for (const p of projects) {
       const dp = pulseById.get(p.id);
-      const count = dp?.runningCount ?? dp?.activeWorkersCount ?? 0;
+      const count = dp
+        ? typeof dp.runningCount === "number"
+          ? dp.runningCount
+          : (dp.activeWorkersCount ?? 0)
+        : 0;
       if (count > 0) out[p.id] = count;
     }
     return out;
@@ -265,7 +269,11 @@ export function PrimaryIconRail({
         : (dp?.pendingDecisionCount ?? 0);
       const runningCount = attn
         ? attn.runningCount
-        : (dp?.runningCount ?? dp?.activeWorkersCount ?? 0);
+        : dp
+          ? typeof dp.runningCount === "number"
+            ? dp.runningCount
+            : (dp.activeWorkersCount ?? 0)
+          : 0;
       const isRunning = attn ? attn.isRunning : runningCount > 0;
       const hasNeedsYou = needsYouCount > 0;
       out[p.id] = {
