@@ -414,8 +414,8 @@ function MarkdownListItem({ className, children }: ComponentPropsWithoutRef<"li"
     <li
       className={
         className?.includes("task-list-item")
-          ? "list-none flex items-start gap-2"
-          : undefined
+          ? "list-none flex min-w-0 items-start gap-2 break-words [overflow-wrap:anywhere]"
+          : "min-w-0 break-words [overflow-wrap:anywhere]"
       }
     >
       {renderMarkdownChildrenWithMentions(children, internalCtx)}
@@ -691,7 +691,10 @@ function MarkdownCode({
   }
 
   const inlineBreakClass =
-    inlineRaw.length <= 32 && !/\s/.test(inlineRaw)
+    inlineRaw.length <= 20 &&
+    !/\s/.test(inlineRaw) &&
+    !inlineRaw.includes("/") &&
+    !inlineRaw.includes("\\")
       ? "whitespace-nowrap"
       : "break-words [overflow-wrap:anywhere]";
 

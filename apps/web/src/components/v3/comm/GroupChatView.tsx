@@ -33,6 +33,7 @@ import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
 } from "../../../lib/member-display";
+import { isSelfOrgMessage } from "../../../lib/org-message-authorship";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import { useChatAutoScroll } from "../../../lib/use-chat-auto-scroll";
@@ -846,9 +847,10 @@ export function GroupChatView({
               fallbackLabel: "系统",
               currentMemberId,
             });
-            const isSelf =
-              Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
-              Boolean(currentUserId && msg.authorUserId === currentUserId);
+            const isSelf = isSelfOrgMessage(msg, {
+              currentMemberId,
+              currentUserId,
+            });
             const isBot = isBotMemberKind(author.kind);
             const replies = repliesByRootId[msg.id] ?? [];
             const lastReply = replies[replies.length - 1] ?? null;
@@ -1016,7 +1018,7 @@ export function GroupChatView({
                     }
                   />
 
-                  <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                  <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                     <MarkdownContent
                       content={msg.bodyMd}
                       context={{ surface: "chat", projectId }}

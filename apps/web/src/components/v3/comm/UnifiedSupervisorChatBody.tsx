@@ -30,6 +30,10 @@ import {
   DISPATCH_IMAGE_ACCEPT,
   useComposerImages,
 } from "../../../lib/use-composer-images";
+import {
+  isSelfOrgMessage,
+  isSystemOrgMessage,
+} from "../../../lib/org-message-authorship";
 import { toCommScope } from "../../../lib/v3/use-scoped-comm-data";
 import { MarkdownContent } from "../../MarkdownContent";
 import {
@@ -484,16 +488,34 @@ export function UnifiedSupervisorChatBody({
           />
         ) : (
           visibleMessages.map((msg) => {
-            const isSelf =
-              Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
-              Boolean(currentUserId && msg.authorUserId === currentUserId) ||
-              (!msg.authorMemberId && msg.authorKind === "human");
+            const isSelf = isSelfOrgMessage(msg, {
+              currentMemberId,
+              currentUserId,
+            });
+            const isSystem = isSystemOrgMessage(msg);
             const payload = (msg.payload ?? {}) as Record<string, unknown>;
             const botTurnId =
               typeof payload.botTurnId === "string" ? payload.botTurnId : null;
+            const legacyRole =
+              typeof payload.legacyRole === "string"
+                ? payload.legacyRole.trim().toLowerCase()
+                : null;
+            const hasCardKind = Boolean(
+              (typeof payload.cardKind === "string" && payload.cardKind.trim()) ||
+                (typeof payload.card === "string" && payload.card.trim()) ||
+                (typeof payload.kind === "string" && payload.kind.trim()),
+            );
             const authorMember = msg.authorMemberId
               ? membersById.get(msg.authorMemberId)
               : undefined;
+            const hasKnownBotSource =
+              Boolean(authorMember && authorMember.kind !== "human") ||
+              msg.authorKind === "bot" ||
+              msg.authorKind === "agent" ||
+              msg.authorKind === "pipeline" ||
+              legacyRole === "dispatcher" ||
+              hasCardKind ||
+              Boolean(botTurnId);
             const peerIdentity = authorMember
               ? resolveOtherHumanOrBotIdentity({
                   kind: authorMember.kind,
@@ -548,6 +570,48 @@ export function UnifiedSupervisorChatBody({
                   </div>
                   <div className="mt-0.5 shrink-0">
                     <ChatStreamAvatar identity={currentUserIdentity} />
+                  </div>
+                </div>
+              );
+            }
+
+            if (isSystem || (!authorMember && !hasKnownBotSource)) {
+              return (
+                <div
+                  key={msg.id}
+                  data-testid={`supervisor-msg-${msg.id}`}
+                  data-sender-kind="system"
+                  className="flex min-w-0 items-start gap-2.5"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="mt-0.5 inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-full bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]"
+                  >
+                    系统
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <ChatSenderHeaderLine
+                      displayName="系统"
+                      timestamp={formatCommTime(msg.createdAt)}
+                    />
+                    {msg.bodyMd.trim() ? (
+                      <div className="mt-1 min-w-0 break-words text-[13px] leading-[19px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+                        <MarkdownContent
+                          content={msg.bodyMd}
+                          context={{ surface: "chat", projectId }}
+                        />
+                      </div>
+                    ) : null}
+                    <OrgMessageCard
+                      projectId={projectId}
+                      message={msg}
+                      members={members}
+                      onOpenReport={onOpenReport}
+                      onOpenPreview={onOpenPreview}
+                      onOpenAgentSession={onOpenAgentSession}
+                      onOpenExplorePlan={onOpenExplorePlan}
+                      onActionDone={() => void loadMessages()}
+                    />
                   </div>
                 </div>
               );

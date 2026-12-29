@@ -21,6 +21,7 @@ import {
   composeMessageTextWithLinks,
   type PendingLinkAttachment,
 } from "../../../lib/composer-controls";
+import { isSelfOrgMessage } from "../../../lib/org-message-authorship";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
 import {
@@ -707,10 +708,10 @@ export function MemberChatView({
           />
         ) : (
           visibleMessages.map((msg) => {
-            const isSelf =
-              Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
-              Boolean(currentUserId && msg.authorUserId === currentUserId) ||
-              (!msg.authorMemberId && msg.authorKind === "human");
+            const isSelf = isSelfOrgMessage(msg, {
+              currentMemberId,
+              currentUserId,
+            });
             const botTurnId =
               typeof (msg.payload as Record<string, unknown> | undefined)?.botTurnId === "string"
                 ? String((msg.payload as Record<string, unknown>).botTurnId)
@@ -805,7 +806,7 @@ export function MemberChatView({
                       ) : null
                     }
                   />
-                  <div className="mt-1 text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                  <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                     <MarkdownContent
                       content={msg.bodyMd}
                       context={{ surface: "chat", projectId }}

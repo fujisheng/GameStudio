@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { DiscussionMessage, OrgMessage } from "@gamestudio/protocol";
 import type { DispatchOutlineItem } from "./api";
 import { formatOutlinePreview } from "./chat-pagination";
+import { isSelfOrgMessage } from "./org-message-authorship";
 
 export type ChatOutlineTurnRole = "user" | "assistant" | "milestone";
 
@@ -121,10 +122,10 @@ export function fromOrgMessages(
   let turnIndex = 0;
 
   for (const msg of roots) {
-    const isSelf =
-      Boolean(currentMemberId && msg.authorMemberId === currentMemberId) ||
-      Boolean(currentUserId && msg.authorUserId === currentUserId) ||
-      (!msg.authorMemberId && msg.authorKind === "human");
+    const isSelf = isSelfOrgMessage(msg, {
+      currentMemberId,
+      currentUserId,
+    });
     const isMilestone =
       mode === "group" &&
       (msg.msgType === "decision" ||

@@ -6255,9 +6255,21 @@ export const api = {
     );
   },
 
-  listOrgThreadMessages(projectId: string, threadId: string) {
+  listOrgThreadMessages(
+    projectId: string,
+    threadId: string,
+    options?: { limit?: number; beforeCursor?: string },
+  ) {
+    const params = new URLSearchParams();
+    if (options?.limit !== undefined && Number.isFinite(options.limit)) {
+      params.set("limit", String(Math.floor(options.limit)));
+    }
+    if (options?.beforeCursor?.trim()) {
+      params.set("beforeCursor", options.beforeCursor.trim());
+    }
+    const qs = params.toString();
     return requestJson<{ thread: DynamicGroupOrgThread; messages: OrgMessage[] }>(
-      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages`,
+      `/api/projects/${encodeURIComponent(projectId)}/org/threads/${encodeURIComponent(threadId)}/messages${qs ? `?${qs}` : ""}`,
     );
   },
 

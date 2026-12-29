@@ -713,9 +713,12 @@ export class MemberReadContextGateway {
     const rows = this.db
       .prepare(
         `SELECT om.id, om.msg_type, om.subject, om.body_md, om.author_member_id,
-                om.created_at, m.display_name AS author_display_name
+                om.author_user_id, om.payload_json, om.created_at,
+                m.display_name AS author_display_name,
+                u.display_name AS author_user_display_name
          FROM ${t.orgMessages} om
          LEFT JOIN members m ON m.id = om.author_member_id
+         LEFT JOIN users u ON u.id = om.author_user_id
          WHERE om.project_id = ? AND om.thread_id = ?
            ${excludeMessageId ? "AND om.id <> ?" : ""}
          ORDER BY om.created_at DESC, om.rowid DESC
@@ -731,16 +734,29 @@ export class MemberReadContextGateway {
       subject: string;
       body_md: string;
       author_member_id: string | null;
+      author_user_id: string | null;
+      payload_json: string;
       created_at: number;
       author_display_name: string | null;
+      author_user_display_name: string | null;
     }>;
 
     return rows.reverse().map((r) => {
+      const payload = parseJson<Record<string, unknown>>(r.payload_json ?? "{}", {});
+      const legacyRole =
+        typeof payload.legacyRole === "string"
+          ? payload.legacyRole.trim().toLowerCase()
+          : null;
+      const authorLabel =
+        r.author_display_name?.trim() ||
+        r.author_member_id ||
+        r.author_user_display_name?.trim() ||
+        (r.author_user_id || legacyRole === "user" ? "制作人" : "系统");
       const rawText = [r.subject?.trim(), r.body_md?.trim()].filter(Boolean).join(" | ");
       return {
         id: r.id,
         msgType: r.msg_type,
-        authorLabel: r.author_display_name ?? r.author_member_id ?? "系统",
+        authorLabel,
         summary: clampSummaryChars(redactSecrets(rawText || `[${r.msg_type}]`), maxSummaryChars),
         createdAt: r.created_at,
       };
@@ -902,7 +918,7 @@ export class MemberReadContextGateway {
       const msgRow = this.db
         .prepare(
           `SELECT om.id, om.thread_id, om.msg_type, om.subject, om.body_md,
-                  om.author_member_id, om.author_user_id, om.hop_count, ot.kind AS thread_kind,
+                  om.author_member_id, om.author_user_id, om.payload_json, om.hop_count, ot.kind AS thread_kind,
                   ot.is_private, ot.participants_json, m.kind AS author_member_kind
            FROM ${t.orgMessages} om
            INNER JOIN ${t.orgThreads} ot ON ot.id = om.thread_id
@@ -919,6 +935,7 @@ export class MemberReadContextGateway {
             body_md: string;
             author_member_id: string | null;
             author_user_id: string | null;
+            payload_json: string;
             hop_count: number;
             thread_kind: string;
             is_private: number;
@@ -932,9 +949,18 @@ export class MemberReadContextGateway {
         triggerIsPrivateDm = msgRow.thread_kind === "dm" || msgRow.is_private === 1;
         const canBotSee = !triggerIsPrivateDm || participants.includes(input.memberId);
         if (canBotSee) {
+          const msgPayload = parseJson<Record<string, unknown>>(msgRow.payload_json ?? "{}", {});
+          const legacyRole =
+            typeof msgPayload.legacyRole === "string"
+              ? msgPayload.legacyRole.trim().toLowerCase()
+              : null;
           const triggerAuthorKind =
             !msgRow.author_member_id && !msgRow.author_user_id
-              ? "system"
+              ? legacyRole === "user"
+                ? "human"
+                : legacyRole === "dispatcher"
+                  ? "bot"
+                  : "system"
               : msgRow.author_member_kind === "pipeline"
                 ? "system"
                 : msgRow.author_member_kind
