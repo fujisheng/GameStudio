@@ -8,6 +8,7 @@
  * - apps/web/package.json
  * - apps/desktop-electron/package.json
  * - packages/browser-cli/package.json
+ * - packages/unity-live-preview-upm/package.json (when present)
  * - apps/desktop/* (optional legacy Tauri files, updated only when present)
  * - apps/mobile/package.json (version + androidVersionCode)
  * - apps/mobile/ios/App/App.xcodeproj/project.pbxproj (MARKETING_VERSION + CURRENT_PROJECT_VERSION)
@@ -91,6 +92,7 @@ const PACKAGE_LOCK_WORKSPACE_KEYS = [
   "apps/desktop-electron",
   "apps/mobile",
   "packages/browser-cli",
+  "packages/unity-live-preview-upm",
 ];
 
 function readPackageLockVersions(pkgLockPath) {
@@ -172,6 +174,13 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
   const browserCliPkg = fs.existsSync(browserCliPkgPath)
     ? readJson(browserCliPkgPath)
     : null;
+  const unityLivePreviewUpmPkgPath = path.join(
+    repoRoot,
+    "packages/unity-live-preview-upm/package.json",
+  );
+  const unityLivePreviewUpmPkg = fs.existsSync(unityLivePreviewUpmPkgPath)
+    ? readJson(unityLivePreviewUpmPkgPath)
+    : null;
   const desktopTauriPath = path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json");
   const desktopTauri = fs.existsSync(desktopTauriPath) ? readJson(desktopTauriPath) : null;
   const desktopCargoPath = path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml");
@@ -192,6 +201,9 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     ...(desktopPkg ? { desktopPackage: desktopPkg.version ?? null } : {}),
     ...(desktopElectronPkg ? { desktopElectronPackage: desktopElectronPkg.version ?? null } : {}),
     ...(browserCliPkg ? { browserCliPackage: browserCliPkg.version ?? null } : {}),
+    ...(unityLivePreviewUpmPkg
+      ? { unityLivePreviewUpmPackage: unityLivePreviewUpmPkg.version ?? null }
+      : {}),
     ...(desktopTauri ? { desktopTauri: desktopTauri.version ?? null } : {}),
     ...(desktopCargo !== null ? { desktopCargo } : {}),
     ...(desktopCargoLock !== null ? { desktopCargoLock } : {}),
@@ -217,6 +229,7 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     ...(desktopPkg ? [versions.desktopPackage] : []),
     ...(desktopElectronPkg ? [versions.desktopElectronPackage] : []),
     ...(browserCliPkg ? [versions.browserCliPackage] : []),
+    ...(unityLivePreviewUpmPkg ? [versions.unityLivePreviewUpmPackage] : []),
     ...(desktopTauri ? [versions.desktopTauri] : []),
     ...(desktopCargo !== null ? [versions.desktopCargo] : []),
     ...(desktopCargoLock !== null ? [desktopCargoLock] : []),
@@ -293,6 +306,9 @@ export function syncRepoVersions(options) {
   }
   if (fs.existsSync(path.join(repoRoot, "packages/browser-cli/package.json"))) {
     jsonTargets.push("packages/browser-cli/package.json");
+  }
+  if (fs.existsSync(path.join(repoRoot, "packages/unity-live-preview-upm/package.json"))) {
+    jsonTargets.push("packages/unity-live-preview-upm/package.json");
   }
   for (const rel of jsonTargets) {
     const abs = path.join(repoRoot, rel);

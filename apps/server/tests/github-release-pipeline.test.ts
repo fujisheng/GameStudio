@@ -366,6 +366,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(releaseYml).toContain("apps/desktop-electron/scripts/package-win.mjs");
     expect(releaseYml).not.toContain("npx tauri build");
     expect(releaseYml).not.toContain("GameStudio/GameStudio");
+    expect(releaseYml).not.toContain("generate_release_notes: true");
 
     const ciYmlPath = path.join(REPO_ROOT, ".github/workflows/ci.yml");
     expect(fs.existsSync(ciYmlPath)).toBe(true);

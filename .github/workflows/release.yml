@@ -2,8 +2,6 @@ name: Release GameStudio (Electron macOS + Windows + Android + Web OTA)
 
 # NOTE: Desktop release jobs now build & publish Electron artifacts signed with
 # our pure-Node Minisign Ed25519 signer (compatible with TAURI_SIGNING_PRIVATE_KEY).
-# Legacy Tauri 2.4 source under `apps/desktop/` remains untouched as a rollback
-# path (see docs/tech/electron-desktop-shell-migration-v1.md).
 
 on:
   push:
@@ -376,9 +374,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.plan.outputs.release_tag }}
-          name: GameStudio ${{ needs.plan.outputs.release_tag }} (${{ needs.plan.outputs.release_mode }})
+          name: GameStudio ${{ needs.plan.outputs.release_tag }}
+          body: GameStudio ${{ needs.plan.outputs.release_tag }}
           files: assembled/*
-          generate_release_notes: true
+          generate_release_notes: false
           make_latest: ${{ needs.plan.outputs.release_channel == 'stable' }}
           prerelease: ${{ needs.plan.outputs.release_channel == 'lan-dev' }}
       - name: Write Release Summary
