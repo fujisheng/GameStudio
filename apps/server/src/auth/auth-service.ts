@@ -26,6 +26,9 @@ import { AuthError, generateOpaqueToken, hashToken } from "./tokens.js";
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{2,64}$/;
 
+export const LOCAL_DESKTOP_AUTO_USER_AGENT = "GameStudioDesktop/local-auto-auth";
+export type AuthSessionKind = "local_desktop_auto" | "standard";
+
 const AVATAR_MIME_TO_EXT: Readonly<Record<UserAvatarMimeType, string>> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
@@ -500,7 +503,7 @@ export class AuthService {
   /** 校验原始 Session Token 并在剩余有效期不足一半时自动滑动续期 */
   verifySessionTokenWithMeta(
     rawToken: string,
-  ): { user: AuthUser; renewed: boolean } | null {
+  ): { user: AuthUser; renewed: boolean; sessionKind: AuthSessionKind } | null {
     if (!rawToken) {
       return null;
     }
@@ -509,13 +512,13 @@ export class AuthService {
     const tokenHash = hashToken(rawToken);
     const row = this.db
       .prepare(
-        `SELECT u.*, s.expires_at
+        `SELECT u.*, s.expires_at, s.user_agent
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?
          LIMIT 1`,
       )
-      .get(tokenHash) as (UserRow & { expires_at: number }) | undefined;
+      .get(tokenHash) as (UserRow & { expires_at: number; user_agent?: string | null }) | undefined;
 
     if (!row) {
       return null;
@@ -541,9 +544,14 @@ export class AuthService {
     }
 
     const accessMap = this.listProjectAccessByUserIds([row.id]);
+    const sessionKind: AuthSessionKind =
+      row.user_agent === LOCAL_DESKTOP_AUTO_USER_AGENT
+        ? "local_desktop_auto"
+        : "standard";
     return {
       user: this.mapUserRow(row, accessMap.get(row.id) ?? []),
       renewed,
+      sessionKind,
     };
   }
 
@@ -587,6 +595,73 @@ export class AuthService {
       );
 
     return { sessionToken, tokenHash, expiresAt };
+  }
+
+  /** 解析本机主管理员账号（不依赖固定用户名 admin，兼容改名后的所有者账号） */
+  resolvePrimaryLocalOwner(): AuthUser | null {
+    let row = this.db
+      .prepare(
+        "SELECT * FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY created_at ASC, id ASC LIMIT 1",
+      )
+      .get() as UserRow | undefined;
+    if (!row) {
+      row = this.db
+        .prepare(
+          "SELECT * FROM users WHERE is_active = 1 ORDER BY created_at ASC, id ASC LIMIT 1",
+        )
+        .get() as UserRow | undefined;
+    }
+    if (!row) {
+      return null;
+    }
+    const accessMap = this.listProjectAccessByUserIds([row.id]);
+    return this.mapUserRow(row, accessMap.get(row.id) ?? []);
+  }
+
+  /**
+   * 为本机受信任 Electron 桌面端签发所有者标准会话。
+   * 仅修剪该用户下旧的 LOCAL_DESKTOP_AUTO_USER_AGENT 会话，保留最近 maxRetained 条，
+   * 绝不影响手机、普通浏览器、配对设备或任何其他 user_agent 会话。
+   */
+  createLocalDesktopSession(options?: {
+    maxRetained?: number;
+  }): { sessionToken: string; tokenHash: string; expiresAt: number; user: AuthUser } {
+    const owner = this.resolvePrimaryLocalOwner();
+    if (!owner) {
+      throw new ServiceError(
+        "No active local owner account found",
+        404,
+        "LOCAL_OWNER_NOT_FOUND",
+      );
+    }
+    const maxRetained = Math.max(1, Math.floor(options?.maxRetained ?? 3));
+    const created = this.db.transaction(() => {
+      const issued = this.createSessionForUser(owner.id, LOCAL_DESKTOP_AUTO_USER_AGENT);
+      this.db
+        .prepare(
+          `DELETE FROM sessions
+           WHERE user_id = ?
+             AND user_agent = ?
+             AND id NOT IN (
+               SELECT id FROM sessions
+               WHERE user_id = ? AND user_agent = ?
+               ORDER BY created_at DESC, rowid DESC
+               LIMIT ?
+             )`,
+        )
+        .run(
+          owner.id,
+          LOCAL_DESKTOP_AUTO_USER_AGENT,
+          owner.id,
+          LOCAL_DESKTOP_AUTO_USER_AGENT,
+          maxRetained,
+        );
+      return issued;
+    })();
+    return {
+      ...created,
+      user: owner,
+    };
   }
 
   /** 按会话哈希立即吊销目标会话（用于撤销已记住移动设备授权） */
@@ -880,6 +955,10 @@ export class AuthService {
     currentPassword: string,
     newPassword: string,
     keepRawSessionToken?: string,
+    options?: {
+      allowDefaultPasswordBypassForLocalDesktop?: boolean;
+      currentSessionKind?: AuthSessionKind;
+    },
   ): AuthUser {
     const row = this.db
       .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
@@ -887,8 +966,16 @@ export class AuthService {
     if (!row) {
       throw new ServiceError("User not found", 404, "USER_NOT_FOUND");
     }
-    if (!verifyPassword(currentPassword, row.password_hash)) {
-      throw new AuthError("当前密码不正确", 401, "INVALID_CURRENT_PASSWORD");
+    const canBypassCurrentPassword =
+      Boolean(options?.allowDefaultPasswordBypassForLocalDesktop) &&
+      options?.currentSessionKind === "local_desktop_auto" &&
+      (!currentPassword || currentPassword.length === 0) &&
+      row.must_change_password === 1 &&
+      verifyPassword(this.config.adminPassword, row.password_hash);
+    if (!canBypassCurrentPassword) {
+      if (!currentPassword || !verifyPassword(currentPassword, row.password_hash)) {
+        throw new AuthError("当前密码不正确", 401, "INVALID_CURRENT_PASSWORD");
+      }
     }
 
     const validatedNew = normalizePassword(newPassword);

@@ -312,6 +312,49 @@ export function plistProgramArgumentsExist(
   return existsFn(args[0]!) && existsFn(args[1]!);
 }
 
+/**
+ * Extracts a string environment variable from a macOS LaunchAgent plist's
+ * `<key>EnvironmentVariables</key><dict>...</dict>` section.
+ */
+export function extractPlistEnvVar(plistContent: string, key: string): string | null {
+  const envKeyIdx = plistContent.indexOf("<key>EnvironmentVariables</key>");
+  if (envKeyIdx < 0) return null;
+  const afterEnvKey = plistContent.slice(envKeyIdx + "<key>EnvironmentVariables</key>".length);
+  const dictStart = afterEnvKey.indexOf("<dict>");
+  if (dictStart < 0) return null;
+  const afterDictStart = afterEnvKey.slice(dictStart + "<dict>".length);
+  const dictEnd = afterDictStart.indexOf("</dict>");
+  if (dictEnd < 0) return null;
+  const dictBody = afterDictStart.slice(0, dictEnd);
+  const targetKeyTag = `<key>${key}</key>`;
+  const keyIdx = dictBody.indexOf(targetKeyTag);
+  if (keyIdx < 0) return null;
+  const afterKey = dictBody.slice(keyIdx + targetKeyTag.length);
+  const strStart = afterKey.indexOf("<string>");
+  if (strStart < 0) return null;
+  const afterStrStart = afterKey.slice(strStart + "<string>".length);
+  const strEnd = afterStrStart.indexOf("</string>");
+  if (strEnd < 0) return null;
+  const val = unescapePlistXml(afterStrStart.slice(0, strEnd).trim());
+  return val || null;
+}
+
+export function launchAgentHasDistinctDataDir(
+  plistContent: string,
+  localDataDir: string,
+): { distinct: boolean; plistDataDir: string | null } {
+  const plistDataDir = extractPlistEnvVar(plistContent, "STUDIO_DATA_DIR");
+  if (!plistDataDir) {
+    return { distinct: false, plistDataDir: null };
+  }
+  const normalizedPlist = path.resolve(plistDataDir);
+  const normalizedLocal = path.resolve(localDataDir);
+  return {
+    distinct: normalizedPlist !== normalizedLocal,
+    plistDataDir,
+  };
+}
+
 export function isProbeUsableForDesktop(probe: LocalServerProbeInfo): boolean {
   return probe.probe === "healthy" && probe.corsAllowsElectron !== false;
 }
@@ -1541,6 +1584,20 @@ export class ServerManager {
     }
   }
 
+  getLaunchAgentDistinctDataDir(): string | null {
+    if (process.platform !== "darwin" || this.launchAgentDisabled()) return null;
+    const plistPath = this.launchAgentPlistPath();
+    if (!plistPath || !fs.existsSync(plistPath)) return null;
+    try {
+      const xml = fs.readFileSync(plistPath, "utf8");
+      if (!plistProgramArgumentsExist(xml)) return null;
+      const check = launchAgentHasDistinctDataDir(xml, this.getDataDir());
+      return check.distinct ? check.plistDataDir : null;
+    } catch {
+      return null;
+    }
+  }
+
   private currentUidString(): string | null {
     if (typeof process.getuid === "function") return String(process.getuid());
     const res = spawnSync("id", ["-u"], { encoding: "utf8" });
@@ -1823,7 +1880,7 @@ export class ServerManager {
     return this.waitForHealthy(port, 10_000);
   }
 
-  async tryBootoutLaunchAgent(): Promise<void> {
+  async tryBootoutLaunchAgent(opts?: { explicit?: boolean }): Promise<void> {
     if (
       process.platform !== "darwin" ||
       this.getPort() !== DEFAULT_PORT ||
@@ -1831,6 +1888,16 @@ export class ServerManager {
       this.devKeepLaunchAgentEnabled()
     ) {
       return;
+    }
+    if (!opts?.explicit) {
+      const distinctDataDir = this.getLaunchAgentDistinctDataDir();
+      if (distinctDataDir) {
+        appendDesktopLaunchLog(
+          this.getDataDir(),
+          `LaunchAgent uses distinct STUDIO_DATA_DIR (${distinctDataDir} != ${this.getDataDir()}); refusing automatic bootout to avoid splitting SQLite databases`,
+        );
+        return;
+      }
     }
     const uid = this.currentUidString();
     if (!uid) return;
@@ -2265,14 +2332,22 @@ export class ServerManager {
           dataDir,
           `stopping stale local server v${recheck.serverVersion ?? "unknown"} (webBuildId=${recheck.webBuildId}, stale=${recheck.serverCodeStale}, corsOk=${String(recheck.corsAllowsElectron)}, migrations=${recheck.pendingMigrationsCount}, pendingUpgrade=${pendingRecheck}) on :${port} before launching v${this.appVersion}`,
         );
+        const distinctLaunchAgentDataDir = this.getLaunchAgentDistinctDataDir();
         if (await this.tryRestartViaLaunchAgent(port)) {
           const after = await this.probeFn(port);
           const stillStale = shouldRestartLocalServerForUpdate(after, this.appVersion, bundledFp, false);
           const shouldBootout =
+            !distinctLaunchAgentDataDir &&
             (!isProbeUsableForDesktop(after) || stillStale) &&
             !this.devKeepLaunchAgentEnabled() &&
             isServerVersionOlderThanApp(after.serverVersion, this.appVersion);
           if (!shouldBootout && isProbeUsableForDesktop(after)) {
+            if (distinctLaunchAgentDataDir) {
+              appendDesktopLaunchLog(
+                dataDir,
+                `keeping LaunchAgent server using distinct STUDIO_DATA_DIR (${distinctLaunchAgentDataDir}) on :${port}`,
+              );
+            }
             clearPendingServerUpgradeMarker(dataDir);
             this.daemonPid = after.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
             this.managedServer = false;
@@ -2283,8 +2358,33 @@ export class ServerManager {
             started = true;
             return;
           }
+          if (distinctLaunchAgentDataDir) {
+            this.lastServerError = `LaunchAgent 指向独立数据目录 (${distinctLaunchAgentDataDir})，已拒绝自动 bootout 并回落到空内盘数据库 (${dataDir})`;
+            appendDesktopLaunchLog(dataDir, this.lastServerError);
+            started = false;
+            return;
+          }
           await this.tryBootoutLaunchAgent();
           skipLaunchAgent = true;
+        } else if (distinctLaunchAgentDataDir) {
+          if (isProbeUsableForDesktop(recheck)) {
+            appendDesktopLaunchLog(
+              dataDir,
+              `keeping running LaunchAgent server using distinct STUDIO_DATA_DIR (${distinctLaunchAgentDataDir}) on :${port}`,
+            );
+            this.daemonPid = recheck.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
+            this.managedServer = false;
+            this.serverSource = "launch_agent";
+            this.lastServerError = null;
+            this.lastStaleServer = null;
+            this.consecutiveReviveFailures = 0;
+            started = false;
+            return;
+          }
+          this.lastServerError = `LaunchAgent 指向独立数据目录 (${distinctLaunchAgentDataDir}) 且当前不可用，已拒绝拉起空内盘数据库 (${dataDir})`;
+          appendDesktopLaunchLog(dataDir, this.lastServerError);
+          started = false;
+          return;
         }
         const recovery = await this.recoverFromStaleServer(port, recheck, {
           allowElevationPrompt: false,
@@ -2305,15 +2405,23 @@ export class ServerManager {
       this.userStoppedServer = false;
 
       if (!skipLaunchAgent && (await this.tryStartViaLaunchAgent(port))) {
+        const distinctLaunchAgentDataDir = this.getLaunchAgentDistinctDataDir();
         const launched = await this.probeFn(port);
         const launchedStale =
           resolvedRoot !== null &&
           shouldRestartLocalServerForUpdate(launched, this.appVersion, bundledFp, false);
         const shouldBootout =
+          !distinctLaunchAgentDataDir &&
           (!isProbeUsableForDesktop(launched) || launchedStale) &&
           !this.devKeepLaunchAgentEnabled() &&
           isServerVersionOlderThanApp(launched.serverVersion, this.appVersion);
         if (!shouldBootout && isProbeUsableForDesktop(launched)) {
+          if (distinctLaunchAgentDataDir) {
+            appendDesktopLaunchLog(
+              dataDir,
+              `keeping started LaunchAgent server using distinct STUDIO_DATA_DIR (${distinctLaunchAgentDataDir}) on :${port}`,
+            );
+          }
           clearPendingServerUpgradeMarker(dataDir);
           this.daemonPid = launched.serverPid ?? findListeningGameStudioPid(port, dataDir, true);
           this.managedServer = false;
@@ -2323,6 +2431,12 @@ export class ServerManager {
           this.consecutiveReviveFailures = 0;
           appendDesktopLaunchLog(dataDir, `started local server via LaunchAgent on :${port}`);
           started = true;
+          return;
+        }
+        if (distinctLaunchAgentDataDir) {
+          this.lastServerError = `LaunchAgent 指向独立数据目录 (${distinctLaunchAgentDataDir})，已拒绝自动 bootout 并回落到空内盘数据库 (${dataDir})`;
+          appendDesktopLaunchLog(dataDir, this.lastServerError);
+          started = false;
           return;
         }
         await this.tryBootoutLaunchAgent();
@@ -2440,16 +2554,24 @@ export class ServerManager {
       this.userStoppedServer = false;
 
       try {
+        const distinctLaunchAgentDataDir = this.getLaunchAgentDistinctDataDir();
         if (await this.tryRestartViaLaunchAgent(port)) {
           const recheck = await this.probeFn(port);
           const stillStale =
             resolvedRoot !== null &&
             shouldRestartLocalServerForUpdate(recheck, this.appVersion, bundledFp, false);
           const shouldBootout =
+            !distinctLaunchAgentDataDir &&
             stillStale &&
             !this.devKeepLaunchAgentEnabled() &&
             isServerVersionOlderThanApp(recheck.serverVersion, this.appVersion);
           if (!shouldBootout) {
+            if (distinctLaunchAgentDataDir) {
+              appendDesktopLaunchLog(
+                dataDir,
+                `restarted LaunchAgent using distinct STUDIO_DATA_DIR (${distinctLaunchAgentDataDir}) without bootout`,
+              );
+            }
             clearPendingServerUpgradeMarker(dataDir);
             this.daemonPid = recheck.serverPid ?? findListeningGameStudioPid(port, dataDir);
             this.managedServer = false;
@@ -2460,6 +2582,10 @@ export class ServerManager {
             return await this.buildRuntimeInfo();
           }
           await this.tryBootoutLaunchAgent();
+        } else if (distinctLaunchAgentDataDir) {
+          throw new Error(
+            `LaunchAgent 指向独立数据目录 (${distinctLaunchAgentDataDir})，已拒绝 bootout 并拉起第二个空数据库 (${dataDir})`,
+          );
         }
 
         await this.stopDaemonServerGracefully();

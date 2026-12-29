@@ -7,7 +7,8 @@ import type {
 } from "fastify";
 import { ZodError, type ZodType, type ZodTypeDef } from "zod";
 import type { UserPermission } from "@gamestudio/protocol";
-import type { AuthService, AuthUser } from "../auth/auth-service.js";
+import type { AuthService, AuthSessionKind, AuthUser } from "../auth/auth-service.js";
+import type { LocalDesktopAuthManager } from "../auth/local-desktop-auth.js";
 import { AuthError, type TaskTokenRevocationSet } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import type { TranscriptCoalescer } from "../realtime/transcript-buffer.js";
@@ -69,6 +70,7 @@ export interface RunnerAuthInfo {
 declare module "fastify" {
   interface FastifyRequest {
     authUser?: AuthUser;
+    authSessionKind?: AuthSessionKind;
     runnerAuth?: RunnerAuthInfo;
     bridgeAuth?: AuthenticatedBridgeContext;
   }
@@ -236,6 +238,7 @@ export interface AppContext {
   db: Database.Database;
   producerMemberId: string;
   authService: AuthService;
+  localDesktopAuth?: LocalDesktopAuthManager;
   revocationSet: TaskTokenRevocationSet;
   projectService: ProjectService;
   runnerService: RunnerService;
@@ -393,7 +396,7 @@ function resolveSessionUser(
   ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
   req: FastifyRequest,
   reply: FastifyReply,
-): AuthUser | null {
+): { user: AuthUser; sessionKind: AuthSessionKind } | null {
   const candidates = extractCandidateSessionTokens(ctx, req);
   for (const cand of candidates) {
     const verified = ctx.authService.verifySessionTokenWithMeta(cand.token);
@@ -407,7 +410,10 @@ function resolveSessionUser(
         secure: ctx.config.cookieSecure,
       });
     }
-    return verified.user;
+    return {
+      user: verified.user,
+      sessionKind: verified.sessionKind,
+    };
   }
   return null;
 }
@@ -417,11 +423,12 @@ export function requireUserSession(
   ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
 ): preHandlerHookHandler {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    const user = resolveSessionUser(ctx, req, reply);
-    if (!user) {
+    const resolved = resolveSessionUser(ctx, req, reply);
+    if (!resolved) {
       throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
     }
-    req.authUser = user;
+    req.authUser = resolved.user;
+    req.authSessionKind = resolved.sessionKind;
   };
 }
 
@@ -481,13 +488,14 @@ export function requirePermission(
   resolveProjectId?: (req: FastifyRequest) => string | undefined,
 ): preHandlerHookHandler {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    const user = resolveSessionUser(ctx, req, reply);
-    if (!user) {
+    const resolved = resolveSessionUser(ctx, req, reply);
+    if (!resolved) {
       throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
     }
-    req.authUser = user;
+    req.authUser = resolved.user;
+    req.authSessionKind = resolved.sessionKind;
     const projectId = resolveProjectId ? resolveProjectId(req) : undefined;
-    assertUserPermission(ctx, user, permission, projectId);
+    assertUserPermission(ctx, resolved.user, permission, projectId);
   };
 }
 

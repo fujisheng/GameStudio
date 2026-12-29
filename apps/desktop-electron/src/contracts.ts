@@ -27,6 +27,7 @@ export const DESKTOP_COMMAND_NAMES = [
   "restart_local_server",
   "stop_stale_server_and_retry",
   "relaunch_client_only",
+  "bootstrap_local_desktop_session",
   "get_desktop_diagnostics",
   "open_log_directory",
   "pick_directory",
@@ -83,6 +84,35 @@ export const ALLOWED_DESKTOP_EVENTS: ReadonlySet<string> = new Set(DESKTOP_EVENT
 
 export const IPC_INVOKE_CHANNEL = "gs:desktop:invoke";
 export const IPC_EVENT_CHANNEL_PREFIX = "gs:desktop:event:";
+
+export interface LocalDesktopBootstrapArgs {
+  serverUrl?: string;
+}
+
+export type LocalDesktopBootstrapErrorCode =
+  | "NOT_LOCAL_SERVER"
+  | "LOCAL_SERVER_STARTING"
+  | "LOCAL_SERVER_UNREACHABLE"
+  | "LOCAL_SECRET_UNAVAILABLE"
+  | "LOCAL_AUTO_AUTH_DISABLED"
+  | "BOOTSTRAP_FAILED";
+
+export type LocalDesktopBootstrapResult =
+  | {
+      ok: true;
+      sessionToken: string;
+      user: Record<string, unknown>;
+      memberId: string;
+      producerMemberId: string;
+      authMode: "local_desktop_auto";
+      sessionKind: "local_desktop_auto";
+      serverUrl: string;
+    }
+  | {
+      ok: false;
+      code: LocalDesktopBootstrapErrorCode;
+      message: string;
+    };
 
 export interface DesktopStaleServerInfo {
   port: number;

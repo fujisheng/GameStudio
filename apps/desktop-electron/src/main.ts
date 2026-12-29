@@ -18,8 +18,12 @@ import {
 import { ChromiumBrowserImporter } from "./browser-importer.js";
 import { ElectronBrowserManager } from "./browser-manager.js";
 import { IPC_INVOKE_CHANNEL, WINDOWS_APP_USER_MODEL_ID } from "./contracts.js";
-import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
+import {
+  createDesktopCommandDispatcher,
+  isTrustedMainUiIpcSender,
+} from "./ipc-handlers.js";
 import { createGracefulQuitCoordinator } from "./lifecycle.js";
+import { bootstrapLocalDesktopSession } from "./local-desktop-auth.js";
 import { PasswordVaultService } from "./password-vault.js";
 import {
   formatFatalBootstrapErrorMessage,
@@ -321,7 +325,7 @@ async function bootstrap(): Promise<void> {
     serverManager.markUserStopped(true);
     serverManager.stopWatchdog();
     void (async () => {
-      await serverManager.tryBootoutLaunchAgent();
+      await serverManager.tryBootoutLaunchAgent({ explicit: true });
       await serverManager.stopDaemonServerGracefully();
       await releaseLock();
       app.quit();
@@ -423,6 +427,14 @@ async function bootstrap(): Promise<void> {
         releaseInstanceLock: releaseLock,
       });
     },
+    bootstrapLocalDesktopSession: (args) =>
+      bootstrapLocalDesktopSession(args, {
+        getPort: () => serverManager.getPort(),
+        guiDataDir: GUI_DATA_DIR,
+        getDataDir: () => serverManager.getDataDir(),
+        env: process.env,
+        ensureLocalServer: () => serverManager.ensureLocalServer(),
+      }),
     getDesktopDiagnostics: async () =>
       serverManager.collectDiagnostics({
         isPackaged: app.isPackaged,
@@ -594,8 +606,15 @@ async function bootstrap(): Promise<void> {
     browserImportFiles: (args) => browserImporter.importFallbackFiles(args),
   });
 
-  ipcMain.handle(IPC_INVOKE_CHANNEL, (_event, command: unknown, args?: unknown) => {
-    return dispatchCommand(String(command ?? ""), args);
+  ipcMain.handle(IPC_INVOKE_CHANNEL, (event, command: unknown, args?: unknown) => {
+    const cmdName = String(command ?? "");
+    if (cmdName === "bootstrap_local_desktop_session") {
+      const mainWc = windowController.getUiView()?.webContents;
+      if (!isTrustedMainUiIpcSender(event.sender, mainWc, webDevUrl)) {
+        throw new Error("Forbidden IPC sender for bootstrap_local_desktop_session");
+      }
+    }
+    return dispatchCommand(cmdName, args);
   });
 
   installApplicationMenu({

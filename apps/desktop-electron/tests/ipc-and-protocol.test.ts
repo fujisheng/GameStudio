@@ -310,6 +310,16 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         canceled: false,
         path: "D:\\Games\\Demo",
       })),
+      bootstrapLocalDesktopSession: vi.fn(async (args) => ({
+        ok: true as const,
+        sessionToken: "tok-local-auto",
+        user: { id: "u1", username: "Fujisheng", role: "admin" },
+        memberId: "m1",
+        producerMemberId: "m1",
+        authMode: "local_desktop_auto" as const,
+        sessionKind: "local_desktop_auto" as const,
+        serverUrl: args.serverUrl ?? "http://127.0.0.1:3900",
+      })),
     };
 
     const dispatch = createDesktopCommandDispatcher(handlers);
@@ -318,6 +328,10 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("restart_local_server");
     await dispatch("stop_stale_server_and_retry", { pid: 1234 });
     await dispatch("relaunch_client_only");
+    await dispatch("bootstrap_local_desktop_session", { serverUrl: "http://127.0.0.1:3900" });
+    expect(handlers.bootstrapLocalDesktopSession).toHaveBeenCalledWith({
+      serverUrl: "http://127.0.0.1:3900",
+    });
     await dispatch("check_desktop_update", { endpoints: ["https://example.com/latest.json"] });
     await dispatch("install_desktop_update", {
       endpoints: ["https://example.com/latest.json"],

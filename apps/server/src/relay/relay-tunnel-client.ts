@@ -1,4 +1,5 @@
 import http from "node:http";
+import path from "node:path";
 import { WebSocket, type RawData } from "ws";
 import {
   RELAY_BINARY_KIND_WS_FORWARD,
@@ -28,6 +29,43 @@ function isGsufKeyframePacket(payload: Uint8Array): boolean {
 
 const HTTP_CHUNK_BYTES = 64 * 1024;
 const DEFAULT_MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
+const BLOCKED_RELAY_LOCAL_AUTH_PATH = "/api/auth/local-desktop-bootstrap";
+
+/**
+ * Returns true if the incoming relayed path targets the local-only desktop
+ * auto-auth bootstrap endpoint (after stripping query/hash, decoding percent
+ * encodings, normalizing slashes, and resolving dot segments).
+ */
+export function isBlockedRelayLocalPath(rawPath: string): boolean {
+  const pathOnly = (rawPath ?? "").split(/[?#]/, 1)[0] ?? "";
+  let decoded = pathOnly;
+  for (let i = 0; i < 3; i += 1) {
+    try {
+      const next = decodeURIComponent(decoded);
+      if (next === decoded) {
+        break;
+      }
+      decoded = next;
+    } catch {
+      if (decoded.toLowerCase().includes("local-desktop-bootstrap")) {
+        return true;
+      }
+      break;
+    }
+  }
+  const slashNormalized = decoded.replace(/\\/g, "/");
+  const prefixed = slashNormalized.startsWith("/")
+    ? slashNormalized
+    : `/${slashNormalized}`;
+  const posixNormalized = path.posix
+    .normalize(prefixed)
+    .replace(/\/+$/, "")
+    .toLowerCase();
+  return (
+    posixNormalized === BLOCKED_RELAY_LOCAL_AUTH_PATH ||
+    posixNormalized.startsWith(`${BLOCKED_RELAY_LOCAL_AUTH_PATH}/`)
+  );
+}
 const DEFAULT_RECONNECT_BACKOFF_MS = [500, 1000, 2000, 5000, 15000];
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 20_000;
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000;
@@ -472,6 +510,31 @@ export class RelayTunnelClient {
   private handleHttpStart(
     msg: Extract<RelayTunnelMessage, { type: "http.request.start" }>,
   ): void {
+    if (isBlockedRelayLocalPath(msg.path)) {
+      const body = JSON.stringify({
+        error: "Local desktop auto-auth is forbidden over relay",
+        code: "LOCAL_AUTO_AUTH_FORBIDDEN",
+      });
+      this.sendMessage({
+        type: "http.response.start",
+        reqId: msg.reqId,
+        statusCode: 403,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+        },
+      });
+      this.sendMessage({
+        type: "http.response.chunk",
+        reqId: msg.reqId,
+        dataBase64: Buffer.from(body, "utf8").toString("base64"),
+      });
+      this.sendMessage({
+        type: "http.response.end",
+        reqId: msg.reqId,
+      });
+      return;
+    }
+
     const localPort = this.options.resolveLocalPort();
     if (!localPort || localPort <= 0) {
       this.sendMessage({
@@ -486,8 +549,16 @@ export class RelayTunnelClient {
 
     const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(msg.headers)) {
+      const lower = k.toLowerCase();
+      if (
+        lower === "x-gamestudio-local-bootstrap-secret" ||
+        lower === "x-gamestudio-via-relay"
+      ) {
+        continue;
+      }
       headers[k] = v;
     }
+    headers["x-gamestudio-via-relay"] = "1";
     headers["host"] = `127.0.0.1:${localPort}`;
 
     let responseStarted = false;

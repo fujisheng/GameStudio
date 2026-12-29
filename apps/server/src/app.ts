@@ -19,6 +19,7 @@ import {
   type BotReplyPolicy,
 } from "@gamestudio/protocol";
 import { AuthService } from "./auth/auth-service.js";
+import { LocalDesktopAuthManager } from "./auth/local-desktop-auth.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
 import { countPendingMigrations, openDatabase, runMigrations } from "./db/database.js";
@@ -569,6 +570,7 @@ export interface BuiltServer {
   ctx: AppContext;
   wsHub: WsHub;
   db: Database.Database;
+  localDesktopAuth: LocalDesktopAuthManager;
   transcriptCoalescer: TranscriptCoalescer;
   dispatcherService: DispatcherService;
   schedulingOrchestrator: SchedulingOrchestrator;
@@ -590,6 +592,7 @@ export async function buildServer(
 ): Promise<BuiltServer> {
   const db = openDatabase(config.dataDir);
   let cleanupApp: FastifyInstance | null = null;
+  let cleanupLocalDesktopAuth: LocalDesktopAuthManager | null = null;
   let cleanupLanDiscovery: LanDiscoveryResponder | null = null;
   let cleanupRelay: RelayService | null = null;
   let cleanupWsHub: WsHub | null = null;
@@ -606,6 +609,10 @@ export async function buildServer(
     runMigrations(db);
 
     const authService = new AuthService(db, config);
+    const localDesktopAuth = new LocalDesktopAuthManager({
+      dataDir: config.dataDir,
+    });
+    cleanupLocalDesktopAuth = localDesktopAuth;
     const adminUserId = authService.ensureDefaultAdmin();
     const { producerMemberId } = seedBuiltInStudioPresets(db, adminUserId);
 
@@ -2153,6 +2160,7 @@ export async function buildServer(
       db,
       producerMemberId,
       authService,
+      localDesktopAuth,
       revocationSet,
       projectService,
       runnerService,
@@ -2337,6 +2345,14 @@ export async function buildServer(
     registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);
+    app.server.on("listening", () => {
+      const addr = app.server.address();
+      const boundPort =
+        typeof addr === "object" && addr && typeof addr.port === "number"
+          ? addr.port
+          : config.port;
+      localDesktopAuth.syncForPort(boundPort, serverStartedAt);
+    });
 
     let closePromise: Promise<void> | null = null;
     const close = (): Promise<void> => {
@@ -2375,6 +2391,11 @@ export async function buildServer(
             // ignore
           }
           await pluginHost.closeAll().catch(() => undefined);
+          try {
+            localDesktopAuth.cleanup();
+          } catch {
+            // ignore
+          }
           if (db.open) {
             db.close();
           }
@@ -2388,6 +2409,7 @@ export async function buildServer(
       ctx,
       wsHub,
       db,
+      localDesktopAuth,
       transcriptCoalescer,
       dispatcherService,
       schedulingOrchestrator,
@@ -2427,6 +2449,11 @@ export async function buildServer(
       // ignore
     }
     await cleanupPluginHost?.closeAll().catch(() => undefined);
+    try {
+      cleanupLocalDesktopAuth?.cleanup();
+    } catch {
+      // ignore
+    }
     if (db.open) {
       db.close();
     }
