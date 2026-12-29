@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  AutoGroupPolicyModeSchema,
   DelegationPolicyModeSchema,
+  ProjectOrgRuntimeConfigPatchSchema,
   SummaryCadenceModeSchema,
   SupervisorMissionStatusSchema,
   TokenEconomyModeSchema,
@@ -32,12 +32,7 @@ const CreateMissionBodySchema = z.object({
   tokenEconomyMode: TokenEconomyModeSchema.optional(),
 });
 
-const PatchRuntimeConfigBodySchema = z.object({
-  tokenEconomyMode: TokenEconomyModeSchema.nullable().optional(),
-  delegationMode: DelegationPolicyModeSchema.nullable().optional(),
-  autoGroupMode: AutoGroupPolicyModeSchema.nullable().optional(),
-  summaryCadence: SummaryCadenceModeSchema.nullable().optional(),
-});
+const PatchRuntimeConfigBodySchema = ProjectOrgRuntimeConfigPatchSchema;
 
 /** Registers Supervisor Mission & per-project Runtime Config routes (5 routes). */
 export function registerOrgMissionRoutes(
