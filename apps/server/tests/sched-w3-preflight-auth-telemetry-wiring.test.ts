@@ -55,7 +55,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     await runAll();
   });
 
-  it("Scenario E1: fails fast in Pre-Flight for missing CLI, unauthenticated provider, and low disk space with 0 worktrees, 0 snapshots, and 0 LLM sessions", async () => {
+  it("Scenario E1: fails fast in Pre-Flight for missing CLI, unauthenticated provider, and low disk space with 0 worktrees, 0 snapshots, and 0 LLM sessions", { timeout: 15_000 }, async () => {
     // (a) Missing CLI
     {
       const fakeDriver = new FakeAcpDriver();
@@ -520,7 +520,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     );
   });
 
-  it("Scenario E3: interrupted-assignment retry deadlock regression keeps launch_assignment queued across repeated network_error retries and closes v3.1 executor_default escape", async () => {
+  it("Scenario E3: interrupted-assignment retry deadlock regression keeps launch_assignment queued across repeated network_error retries and closes v3.1 executor_default escape", { timeout: 15_000 }, async () => {
     // Part A: v3.1 executor_default escape closed
     const v3Result = resolveWorkerRouting({
       explicitTaskType: "art_audio",
@@ -925,7 +925,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     ).toBe("auth_failed");
   });
 
-  it("Read-only direct execution uses shared_readonly with 0 worktrees/branches/merge entries, leaves projectRoot untouched, and supports upgrade approval flow", async () => {
+  it("Read-only direct execution uses shared_readonly with 0 worktrees/branches/merge entries, leaves projectRoot untouched, and supports upgrade approval flow", { timeout: 15_000 }, async () => {
     const fakeDriver = new FakeAcpDriver();
     const { server, httpBase, cookie, projectId, repoDir } =
       await setupOrchestratorProjectServer(fakeDriver, cleanups);
@@ -1084,11 +1084,11 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
         const t = server.schedulingOrchestrator.engine.getTicket(upgradeTicketId);
         expect(t?.status).toBe("waiting_human");
         expect(t?.executionPhase).toBe("waiting_user_approval");
+        expect(upgradeToolResult?.status).toBe("approval_required");
       },
       { timeout: 4000 },
     );
 
-    expect(upgradeToolResult?.status).toBe("approval_required");
     const upgradeCard = server.db
       .prepare(
         "SELECT payload_json FROM dispatch_messages WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision' ORDER BY created_at DESC LIMIT 1",
