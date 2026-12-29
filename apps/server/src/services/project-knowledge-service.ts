@@ -1972,6 +1972,19 @@ export async function deleteKnowledgeFileAsync(
   workspaceRoot: string | null,
   relPath: string,
 ): Promise<{ ok: true; deletedPath: string }> {
+  const preNormalized = relPath.replace(/\\/g, "/").trim();
+  if (
+    isLedgerRelPath(preNormalized) ||
+    /^(?:docs\/_ledger|\.gamestudio\/_?ledger)\/(?:CONSTRAINTS|REPO_MAP|STATE_DIGEST)\.md$/i.test(
+      preNormalized,
+    )
+  ) {
+    throw kbError(
+      403,
+      "PROTECTED_LEDGER_FILE",
+      "核心三账本（硬约束 / 活地图 / 状态摘要）受系统保护，禁止删除",
+    );
+  }
   const target = await resolveExistingKnowledgeTargetAsync(workspaceRoot, relPath);
   if (
     isLedgerRelPath(target.canonicalRel) ||

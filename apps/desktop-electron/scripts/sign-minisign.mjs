@@ -164,6 +164,73 @@ function hashFileBlake2b512(filePath) {
   });
 }
 
+export function generateMinisignKeypair(opts = {}) {
+  const password = String(opts.password ?? "");
+  const useScrypt = opts.encrypted !== undefined ? Boolean(opts.encrypted) : password.length > 0;
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const pkcs8 = privateKey.export({ format: "der", type: "pkcs8" });
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const seed32 = pkcs8.subarray(pkcs8.length - 32);
+  const pub32 = spki.subarray(spki.length - 32);
+  const secretKey64 = Buffer.concat([seed32, pub32]);
+  const keyId = crypto.randomBytes(8);
+  const sigAlg = Buffer.from("Ed", "ascii");
+  const checksum = hashBytesBlake2b256Exact(Buffer.concat([sigAlg, keyId, secretKey64]));
+  const plain = Buffer.concat([keyId, secretKey64, checksum]);
+
+  let kdfAlg;
+  let kdfSalt;
+  let opslimit;
+  let memlimit;
+  let keynumSkCksum;
+  if (useScrypt) {
+    kdfAlg = Buffer.from("Sc", "ascii");
+    kdfSalt = crypto.randomBytes(32);
+    opslimit = 65536n;
+    memlimit = 33554432n;
+    const { N, r, p } = pickScryptParams(opslimit, memlimit);
+    const maxmem = Math.max(Number(memlimit) * 2, 128 * 1024 * 1024);
+    const derived = crypto.scryptSync(Buffer.from(password, "utf8"), kdfSalt, 104, {
+      N,
+      r,
+      p,
+      maxmem,
+    });
+    keynumSkCksum = Buffer.alloc(104);
+    for (let i = 0; i < 104; i += 1) {
+      keynumSkCksum[i] = plain[i] ^ derived[i];
+    }
+  } else {
+    kdfAlg = Buffer.from([0, 0]);
+    kdfSalt = Buffer.alloc(32);
+    opslimit = 0n;
+    memlimit = 0n;
+    keynumSkCksum = plain;
+  }
+
+  const raw = Buffer.alloc(158);
+  sigAlg.copy(raw, 0);
+  kdfAlg.copy(raw, 2);
+  Buffer.from("B2", "ascii").copy(raw, 4);
+  kdfSalt.copy(raw, 6);
+  raw.writeBigUInt64LE(opslimit, 38);
+  raw.writeBigUInt64LE(memlimit, 46);
+  keynumSkCksum.copy(raw, 54);
+
+  const secretKeyText = `untrusted comment: minisign ${useScrypt ? "encrypted " : ""}secret key\n${raw.toString("base64")}\n`;
+  const pubBin = Buffer.concat([sigAlg, keyId, pub32]);
+  const keyIdHex = keyId.toString("hex").toUpperCase();
+  const publicKeyText = `untrusted comment: minisign public key: ${keyIdHex}\n${pubBin.toString("base64")}\n`;
+  const publicKeyBase64 = Buffer.from(publicKeyText, "utf8").toString("base64");
+
+  return {
+    secretKeyText,
+    publicKeyText,
+    publicKeyBase64,
+    keyIdHex,
+  };
+}
+
 export function parseMinisignPrivateKey(keyInput, password = "") {
   const text = decodeTextOrBase64(keyInput, "minisign private key");
   const lines = text.split(/\r?\n/);

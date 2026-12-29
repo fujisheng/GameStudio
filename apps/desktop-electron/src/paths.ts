@@ -333,10 +333,12 @@ export function resolveDataDir(
 export function resolveUserDataDir(
   env: NodeJS.ProcessEnv = process.env,
   dataDir: string = resolveDataDir(env),
+  platform: NodeJS.Platform = process.platform,
 ): string {
   const explicit = env.GAMESTUDIO_ELECTRON_USER_DATA_DIR?.trim();
-  if (explicit) return path.resolve(explicit);
-  return path.join(dataDir, "desktop-electron");
+  const pathMod = platform === "win32" ? path.win32 : path.posix;
+  if (explicit) return pathMod.resolve(explicit);
+  return pathMod.join(dataDir, "desktop-electron");
 }
 
 export function formatLegacyElectronUserDataMigrationHint(localUserDataDir: string): string {
@@ -562,7 +564,7 @@ function resolveTargetStorageDirs(opts: {
   // Keep GUI userData decoupled on internal disk when server dataDir targets a macOS removable volume,
   // unless GAMESTUDIO_ELECTRON_USER_DATA_DIR is explicitly configured.
   const originalUserDataDir = explicitUserDataRaw
-    ? resolveUserDataDir(env, originalDataDir)
+    ? resolveUserDataDir(env, originalDataDir, platform)
     : isMacOsRemovableVolumePath(originalDataDir, platform)
       ? resolveLocalFallbackUserDataDir(env, platform)
       : joinForPlatform(originalDataDir, "desktop-electron");

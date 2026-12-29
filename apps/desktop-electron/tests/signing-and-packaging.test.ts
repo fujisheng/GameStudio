@@ -1,10 +1,12 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseMinisignPrivateKey, signFileWithMinisign } from "../scripts/sign-minisign.mjs";
+import {
+  generateMinisignKeypair,
+  parseMinisignPrivateKey,
+  signFileWithMinisign,
+} from "../scripts/sign-minisign.mjs";
 import { WINDOWS_ICON_SIZES, parseIcoDirectory } from "../scripts/generate-icons.mjs";
 import {
   WINDOWS_APP_USER_MODEL_ID,
@@ -44,17 +46,12 @@ import {
 } from "../../../scripts/server-daemon.mjs";
 import { verifyMinisignSignature } from "../src/updater.js";
 
-const require = createRequire(import.meta.url);
 const TEMP_BASE =
   process.env.TMPDIR?.trim() ||
   (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
     ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
     : os.tmpdir());
 const tempDirs: string[] = [];
-const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
-const TAURI_CLI_ENTRY = require.resolve("@tauri-apps/cli/tauri.js", {
-  paths: [REPO_ROOT],
-});
 
 function createTempDir(prefix: string): string {
   fs.mkdirSync(TEMP_BASE, { recursive: true });
@@ -70,24 +67,15 @@ afterEach(() => {
 });
 
 describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
-  it("decrypts and signs using an unencrypted tauri signer keypair and verifies with updater.ts", async () => {
+  it("decrypts and signs using an unencrypted minisign keypair and verifies with updater.ts", async () => {
     const dir = createTempDir("gs-ms-unenc-");
     const keyPath = path.join(dir, "test.key");
     const payloadPath = path.join(dir, "GameStudio_0.4.20_aarch64.app.tar.gz");
     fs.writeFileSync(payloadPath, Buffer.from("gamestudio-electron-archive-payload-v1"));
 
-    execFileSync(
-      process.execPath,
-      [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "--ci", "--force"],
-      {
-        cwd: dir,
-        env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
-        stdio: "pipe",
-        windowsHide: true,
-      },
-    );
-
-    const pubB64 = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+    const generated = generateMinisignKeypair({ password: "" });
+    fs.writeFileSync(keyPath, generated.secretKeyText, "utf8");
+    const pubB64 = generated.publicKeyBase64;
     const res = await signFileWithMinisign(payloadPath, {
       keyFile: keyPath,
       password: "",
@@ -99,6 +87,20 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
     expect(verified.valid).toBe(true);
     expect(verified.algo).toBe("ED");
 
+    // Empty-password Scrypt keypair (rsign default) must also sign & verify identically
+    const emptyScrypt = generateMinisignKeypair({ password: "", encrypted: true });
+    const scryptRes = await signFileWithMinisign(payloadPath, {
+      privateKey: emptyScrypt.secretKeyText,
+      password: "",
+      verifyPubkey: emptyScrypt.publicKeyBase64,
+    });
+    const scryptVerified = await verifyMinisignSignature(
+      payloadPath,
+      scryptRes.signature,
+      emptyScrypt.publicKeyBase64,
+    );
+    expect(scryptVerified.valid).toBe(true);
+
     // Tampered payload must be rejected
     const tamperedPath = path.join(dir, "tampered.tar.gz");
     fs.writeFileSync(tamperedPath, Buffer.from("gamestudio-electron-archive-payload-v2"));
@@ -106,25 +108,15 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
     expect(tampered.valid).toBe(false);
   });
 
-  it("decrypts password-protected tauri signer keys and rejects wrong passwords without leaking key material", async () => {
+  it("decrypts password-protected minisign keys and rejects wrong passwords without leaking key material", async () => {
     const dir = createTempDir("gs-ms-enc-");
-    const keyPath = path.join(dir, "enc.key");
     const payloadPath = path.join(dir, "GameStudio_0.4.20_x64-setup.exe");
     const pw = "Phase3-Test-Passphrase!";
     fs.writeFileSync(payloadPath, Buffer.from("MZ-fake-windows-installer"));
 
-    execFileSync(
-      process.execPath,
-      [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "-p", pw, "--ci", "--force"],
-      {
-        cwd: dir,
-        stdio: "pipe",
-        windowsHide: true,
-      },
-    );
-
-    const keyContent = fs.readFileSync(keyPath, "utf8");
-    const pubB64 = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
+    const generated = generateMinisignKeypair({ password: pw });
+    const keyContent = generated.secretKeyText;
+    const pubB64 = generated.publicKeyBase64;
 
     expect(() => parseMinisignPrivateKey(keyContent, "wrong-password")).toThrow(
       /decryption failed/i,
