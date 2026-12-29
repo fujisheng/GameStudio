@@ -22,6 +22,7 @@ import {
   buildMemberDisplayMap,
   resolveMemberDisplay,
 } from "../../../lib/member-display";
+import { isSelfOrgMessage } from "../../../lib/org-message-authorship";
 import type {
   OrgThreadPanePayload,
   RightDockPaneRenderContext,
@@ -145,9 +146,10 @@ export function ThreadRepliesPane({
   );
 
   const resolveOrgMsgIdentity = (msg: OrgMessage) => {
-    const isSelf =
-      Boolean(studio?.currentMemberId && msg.authorMemberId === studio.currentMemberId) ||
-      Boolean(studio?.user?.id && msg.authorUserId === studio.user.id);
+    const isSelf = isSelfOrgMessage(msg, {
+      currentMemberId: studio?.currentMemberId ?? null,
+      currentUserId: studio?.user?.id ?? null,
+    });
     if (isSelf) return currentUserIdentity;
     const resolved = resolveMemberDisplay(msg.authorMemberId, memberMap, {
       preferredName: msg.authorDisplayName,

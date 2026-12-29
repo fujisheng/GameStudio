@@ -1527,6 +1527,115 @@ export async function evaluateAndEnqueueMergedHooks(
   host.effects.kick();
 }
 
+/**
+ * Truncates Markdown text to at most `maxChars` without slicing through inline backtick spans,
+ * fenced code blocks, or Markdown `[label](url)` links.
+ */
+export function truncateMarkdownSafe(text: string, maxChars: number): string {
+  const safeMax = Math.max(0, Math.floor(maxChars));
+  if (safeMax === 0) return "";
+  if (text.length <= safeMax) return text;
+  if (safeMax === 1) return "…";
+
+  const cutoff = safeMax - 1;
+  let i = 0;
+  let lineStart = true;
+  let openFence: { start: number; fenceLen: number; contentStart: number } | null = null;
+  let openInline: { start: number; tickLen: number } | null = null;
+
+  while (i < cutoff) {
+    if (!openInline && lineStart) {
+      let j = i;
+      while (j < cutoff && (text[j] === " " || text[j] === "\t")) j += 1;
+      if (text[j] === "`") {
+        let k = j;
+        while (k < text.length && text[k] === "`") k += 1;
+        const runLen = k - j;
+        if (runLen >= 3) {
+          if (!openFence) {
+            const nl = text.indexOf("\n", k);
+            const contentStart = nl === -1 ? text.length : nl + 1;
+            openFence = { start: i, fenceLen: runLen, contentStart };
+            i = nl === -1 ? text.length : nl + 1;
+            lineStart = true;
+            continue;
+          }
+          if (runLen >= openFence.fenceLen) {
+            openFence = null;
+            const nl = text.indexOf("\n", k);
+            i = nl === -1 ? text.length : nl + 1;
+            lineStart = true;
+            continue;
+          }
+        }
+      }
+    }
+
+    const ch = text[i]!;
+    if (!openFence && ch === "`") {
+      let k = i;
+      while (k < text.length && text[k] === "`") k += 1;
+      const runLen = k - i;
+      if (!openInline) {
+        openInline = { start: i, tickLen: runLen };
+      } else if (runLen === openInline.tickLen) {
+        openInline = null;
+      }
+      i = k;
+      lineStart = false;
+      continue;
+    }
+
+    lineStart = ch === "\n";
+    i += 1;
+  }
+
+  if (openFence) {
+    const closeSuffix = `\n${"`".repeat(openFence.fenceLen)}`;
+    const maxBody = safeMax - closeSuffix.length;
+    if (maxBody <= openFence.contentStart + 2) {
+      const before = text.slice(0, openFence.start).trimEnd();
+      return before ? `${before.slice(0, safeMax - 1)}…` : "…";
+    }
+    const body = text.slice(0, maxBody).replace(/[`\s]+$/, "");
+    if (body.length <= openFence.contentStart) {
+      const before = text.slice(0, openFence.start).trimEnd();
+      return before ? `${before.slice(0, safeMax - 1)}…` : "…";
+    }
+    return `${body}${closeSuffix}`;
+  }
+
+  if (openInline) {
+    const insideLen = Math.max(0, cutoff - (openInline.start + openInline.tickLen));
+    const closeTicks = "`".repeat(openInline.tickLen);
+    if (insideLen <= 8) {
+      const before = text.slice(0, openInline.start).trimEnd();
+      return before ? `${before.slice(0, safeMax - 1)}…` : "…";
+    }
+    const keepEnd = safeMax - openInline.tickLen - 1;
+    if (keepEnd <= openInline.start + openInline.tickLen) {
+      const before = text.slice(0, openInline.start).trimEnd();
+      return before ? `${before.slice(0, safeMax - 1)}…` : "…";
+    }
+    const trimmed = text.slice(0, keepEnd).replace(/`+$/, "");
+    return `${trimmed}${closeTicks}…`;
+  }
+
+  // Avoid cutting inside an incomplete Markdown link `[label](url...)`
+  let cutEnd = cutoff;
+  const linkRe = /\[[^\]\n]*\]\([^)\n]*\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = linkRe.exec(text)) !== null) {
+    if (match.index < cutEnd && match.index + match[0].length > cutEnd) {
+      cutEnd = match.index;
+      break;
+    }
+    if (match.index >= cutEnd) break;
+  }
+
+  return `${text.slice(0, cutEnd).trimEnd()}…`;
+}
+
 export async function finalizeSerialMergedTicket(
   host: OrchestratorHost,
   
@@ -1534,10 +1643,11 @@ export async function finalizeSerialMergedTicket(
   ticket: SchedulingTicket,
   summary: string,
 ): Promise<void> {
+  const safeSummary = truncateMarkdownSafe(summary, 500);
   host.recordTicketCompletionAndMaybeSynthesizeOutcome(projectId, ticket, {
     title: `串行工单完成：${ticket.title}`,
-    detailMd: summary.slice(0, 320) || "已完成串行直出变更",
-    outcomeCardMd: `串行工单「${ticket.title}」已执行完成：${summary.slice(0, 200)}`,
+    detailMd: safeSummary || "已完成串行直出变更",
+    outcomeCardMd: `串行工单「${ticket.title}」已执行完成：${safeSummary}`,
     payloadExtra: { workspaceMode: ticket.workspaceMode },
   });
   host.telemetryTracker.transitionPhase(ticket.id, "completed", {

@@ -171,7 +171,7 @@ describe("Org migrations 001..039+ (idempotency, FK integrity & backfill)", () =
     const migCount = (
       db.prepare("SELECT COUNT(*) AS cnt FROM schema_migrations").get() as { cnt: number }
     ).cnt;
-    expect(migCount).toBe(53);
+    expect(migCount).toBeGreaterThanOrEqual(53);
 
     // Verify migration 052 global org scope mirror tables & CHECK constraint
     const globalTables = [

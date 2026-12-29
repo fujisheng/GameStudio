@@ -344,6 +344,49 @@ function resolveCardThreadIdInDb(
   return null;
 }
 
+function resolveCardAuthorMemberIdInDb(
+  db: Database.Database,
+  input: Pick<PostStructuredCardInput, "projectId" | "ownerMemberId" | "authorMemberId">,
+  targetThreadId: string,
+): string | null {
+  if (input.authorMemberId?.trim()) {
+    return input.authorMemberId.trim();
+  }
+  if (input.ownerMemberId?.trim()) {
+    const ownerBot = db
+      .prepare(
+        `SELECT id FROM members
+         WHERE id = ? AND kind IN ('bot', 'agent')
+         LIMIT 1`,
+      )
+      .get(input.ownerMemberId.trim()) as { id: string } | undefined;
+    if (ownerBot) return ownerBot.id;
+  }
+  const threadOwner = db
+    .prepare(
+      `SELECT ot.owner_member_id
+       FROM org_threads ot
+       INNER JOIN members m ON m.id = ot.owner_member_id
+       WHERE ot.id = ? AND ot.owner_member_id IS NOT NULL AND m.kind IN ('bot', 'agent')
+       LIMIT 1`,
+    )
+    .get(targetThreadId) as { owner_member_id: string } | undefined;
+  if (threadOwner?.owner_member_id) {
+    return threadOwner.owner_member_id;
+  }
+  const directorRow = db
+    .prepare(
+      `SELECT pm.member_id
+       FROM project_members pm
+       INNER JOIN members m ON m.id = pm.member_id
+       WHERE pm.project_id = ? AND pm.enabled = 1 AND m.is_active = 1
+         AND pm.org_role = 'director' AND m.kind IN ('bot', 'agent')
+       LIMIT 1`,
+    )
+    .get(input.projectId) as { member_id: string } | undefined;
+  return directorRow?.member_id ?? null;
+}
+
 /**
  * Idempotently inserts or updates a structured rich-media card in an `org_threads` thread
  * WITHOUT creating `org_deliveries`, waking any Bot, or triggering unread inbox storms.
@@ -358,6 +401,7 @@ export function upsertStructuredCardMessageInDb(
   if (!targetThreadId) {
     return { threadId: null, message: null, created: false, updated: false, skipped: true };
   }
+  const resolvedAuthorMemberId = resolveCardAuthorMemberIdInDb(db, input, targetThreadId);
 
   const msgType = resolveCardMsgType(input.cardKind);
   const idempotencyKey = input.idempotencyKey?.trim() || null;
@@ -434,6 +478,7 @@ export function upsertStructuredCardMessageInDb(
       db.prepare(
         `UPDATE org_messages
          SET msg_type = ?,
+             author_member_id = COALESCE(author_member_id, ?),
              subject = ?,
              body_md = ?,
              payload_json = ?,
@@ -443,6 +488,7 @@ export function upsertStructuredCardMessageInDb(
          WHERE id = ?`,
       ).run(
         msgType,
+        resolvedAuthorMemberId,
         subject || existing.subject,
         bodyMd,
         stringifyJson(mergedPayload),
@@ -481,7 +527,7 @@ export function upsertStructuredCardMessageInDb(
       input.projectId,
       targetThreadId,
       msgType,
-      input.authorMemberId ?? null,
+      resolvedAuthorMemberId,
       input.workItemId ?? null,
       subject,
       bodyMd,
@@ -882,9 +928,50 @@ export class OrgMessageBus {
     const summaries = this.memberIdentityService.getMemberSummariesByIds(
       Array.from(memberIdSet),
     );
+    const missingAuthorUserIds = Array.from(
+      new Set(
+        messages
+          .filter((m) => (!m.authorMemberId || !summaries.has(m.authorMemberId)) && m.authorUserId)
+          .map((m) => m.authorUserId!)
+          .filter(Boolean),
+      ),
+    );
+    const userDisplayById = new Map<string, string>();
+    for (let i = 0; i < missingAuthorUserIds.length; i += chunkSize) {
+      const chunk = missingAuthorUserIds.slice(i, i + chunkSize);
+      const placeholders = chunk.map(() => "?").join(", ");
+      const userRows = this.db
+        .prepare(
+          `SELECT id, display_name, username FROM users WHERE id IN (${placeholders})`,
+        )
+        .all(...chunk) as Array<{ id: string; display_name: string | null; username: string }>;
+      for (const u of userRows) {
+        const label = u.display_name?.trim() || u.username;
+        if (label) userDisplayById.set(u.id, label);
+      }
+    }
 
     return messages.map((m) => {
       const author = m.authorMemberId ? summaries.get(m.authorMemberId) : undefined;
+      const legacyRole =
+        typeof m.payload?.legacyRole === "string"
+          ? m.payload.legacyRole.trim().toLowerCase()
+          : null;
+      const inferredAuthorMeta: {
+        authorDisplayName?: string;
+        authorKind?: "human" | "bot" | "agent" | "pipeline";
+      } = author
+        ? { authorDisplayName: author.displayName, authorKind: author.kind }
+        : m.authorUserId || legacyRole === "user"
+          ? {
+              authorKind: "human",
+              ...(m.authorUserId && userDisplayById.has(m.authorUserId)
+                ? { authorDisplayName: userDisplayById.get(m.authorUserId)! }
+                : {}),
+            }
+          : legacyRole === "dispatcher"
+            ? { authorKind: "bot" }
+            : {};
       const codeRanges = findMarkdownCodeRanges(m.bodyMd);
       const occupiedSpans: Array<{ start: number; end: number }> = [];
       const hydrated: StructuredMention[] = [];
@@ -976,7 +1063,7 @@ export class OrgMessageBus {
 
       return {
         ...m,
-        ...(author ? { authorDisplayName: author.displayName, authorKind: author.kind } : {}),
+        ...inferredAuthorMeta,
         mentions: hydrated,
       };
     });
@@ -1753,17 +1840,84 @@ export class OrgMessageBus {
     threadId: string,
     actor: OrgMessageBusActor,
     limit = 100,
+    beforeCursor?: string,
   ): { thread: OrgThread; messages: HydratedOrgMessage[] } {
     const t = getOrgScopedTables(projectId);
     const thread = this.getThread(projectId, threadId, actor);
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM ${t.orgMessages}
-         WHERE project_id = ? AND thread_id = ?
-         ORDER BY created_at ASC
-         LIMIT ?`,
-      )
-      .all(projectId, threadId, Math.max(1, Math.min(500, limit))) as MessageRow[];
+    const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    const trimmedCursor = beforeCursor?.trim() || "";
+
+    let rows: MessageRow[];
+    if (trimmedCursor) {
+      const anchor = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, created_at
+           FROM ${t.orgMessages}
+           WHERE id = ? AND project_id = ? AND thread_id = ?
+           LIMIT 1`,
+        )
+        .get(trimmedCursor, projectId, threadId) as
+        | { _rowid: number; created_at: number }
+        | undefined;
+      if (anchor) {
+        rows = this.db
+          .prepare(
+            `SELECT * FROM ${t.orgMessages}
+             WHERE project_id = ? AND thread_id = ?
+               AND (created_at < ? OR (created_at = ? AND rowid < ?))
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?`,
+          )
+          .all(
+            projectId,
+            threadId,
+            anchor.created_at,
+            anchor.created_at,
+            anchor._rowid,
+            safeLimit,
+          ) as MessageRow[];
+      } else {
+        const pairMatch = /^(-?\d+):(\d+)$/.exec(trimmedCursor);
+        if (pairMatch) {
+          const ts = Number(pairMatch[1]);
+          const rid = Number(pairMatch[2]);
+          rows = this.db
+            .prepare(
+              `SELECT * FROM ${t.orgMessages}
+               WHERE project_id = ? AND thread_id = ?
+                 AND (created_at < ? OR (created_at = ? AND rowid < ?))
+               ORDER BY created_at DESC, rowid DESC
+               LIMIT ?`,
+            )
+            .all(projectId, threadId, ts, ts, rid, safeLimit) as MessageRow[];
+        } else {
+          const parsedTs = Number(trimmedCursor);
+          if (Number.isFinite(parsedTs)) {
+            rows = this.db
+              .prepare(
+                `SELECT * FROM ${t.orgMessages}
+                 WHERE project_id = ? AND thread_id = ?
+                   AND created_at < ?
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT ?`,
+              )
+              .all(projectId, threadId, Math.floor(parsedTs), safeLimit) as MessageRow[];
+          } else {
+            rows = [];
+          }
+        }
+      }
+    } else {
+      rows = this.db
+        .prepare(
+          `SELECT * FROM ${t.orgMessages}
+           WHERE project_id = ? AND thread_id = ?
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT ?`,
+        )
+        .all(projectId, threadId, safeLimit) as MessageRow[];
+    }
+    rows.reverse();
     return {
       thread,
       messages: this.hydrateMessages(rows.map(mapMessageRow)),
@@ -2768,6 +2922,32 @@ export class OrgMessageBus {
       };
     }
 
+    const defaultHumanAuthor =
+      (this.db
+        .prepare(
+          `SELECT pm.member_id, m.user_id
+           FROM project_members pm
+           INNER JOIN members m ON m.id = pm.member_id
+           WHERE pm.project_id = ?
+             AND pm.enabled = 1
+             AND m.kind = 'human'
+             AND m.is_active = 1
+           ORDER BY CASE pm.org_role WHEN 'owner' THEN 0 ELSE 1 END, pm.joined_at ASC
+           LIMIT 1`,
+        )
+        .get(projectId) as { member_id: string; user_id: string | null } | undefined) ??
+      (this.db
+        .prepare(
+          `SELECT m.id AS member_id, m.user_id
+           FROM members m
+           WHERE m.kind = 'human'
+             AND m.is_active = 1
+           ORDER BY m.created_at ASC, m.rowid ASC
+           LIMIT 1`,
+        )
+        .get() as { member_id: string; user_id: string | null } | undefined) ??
+      null;
+
     let migrated = 0;
     let skipped = 0;
     let maxCreatedAt = 0;
@@ -2879,9 +3059,12 @@ export class OrgMessageBus {
           dm.role === "dispatcher"
             ? director.memberId
             : dm.role === "user"
-              ? (dm.author_member_id ?? null)
+              ? (dm.author_member_id ?? defaultHumanAuthor?.member_id ?? null)
               : null;
-        const authorUserId = dm.role === "user" ? (dm.author_user_id ?? null) : null;
+        const authorUserId =
+          dm.role === "user"
+            ? (dm.author_user_id ?? defaultHumanAuthor?.user_id ?? null)
+            : null;
         const subject =
           typeof rawPayload.title === "string" ? rawPayload.title.slice(0, 160) : "";
 
