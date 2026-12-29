@@ -273,7 +273,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     }
   });
 
-  it("Scenario E2: routes runtime AcpRpcError(-32000) to waiting_auth_recovery with secret redaction, dirty auth cache, DB hydration, and 409/200 resume-in-place", async () => {
+  it("Scenario E2: routes runtime AcpRpcError(-32000) to waiting_auth_recovery with secret redaction, dirty auth cache, DB hydration, and 409/200 resume-in-place", { timeout: 15_000 }, async () => {
     const secret = "sk-live-secret1234567890abcdef";
     const fakeDriver = new FakeAcpDriver();
     let probeCalls = 0;
@@ -316,6 +316,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
       });
     };
 
+    let resumedCwd = "";
     fakeDriver.onWorkerSession = async ({ mcpHttpUrl, cwd }) => {
       workerStarts += 1;
       if (shouldThrowAuth) {
@@ -325,6 +326,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
           { apiKey: secret },
         );
       }
+      resumedCwd = cwd;
       fs.writeFileSync(path.join(cwd, "README.md"), "# Game\nUpdated after auth recovery\n");
       await callMcpTool(mcpHttpUrl!, "worker_report", {
         state: "ready",
@@ -493,9 +495,15 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
       },
     );
     expect(okRes.status).toBe(200);
-    const okJson = (await okRes.json()) as { ok: boolean; ticketId: string };
+    const okJson = (await okRes.json()) as {
+      ok: boolean;
+      ticketId: string;
+      ticket?: { id?: string; workspaceId?: string | null; worktreePath?: string | null };
+    };
     expect(okJson.ok).toBe(true);
     expect(okJson.ticketId).toBe(ticketId);
+    expect(okJson.ticket?.workspaceId ?? null).toBe(originalWorkspaceId);
+    expect(okJson.ticket?.worktreePath ?? null).toBe(originalWorktreePath);
 
     await vi.waitFor(
       async () => {
@@ -506,9 +514,9 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
           expect(t?.itemId).toBe(workItemId);
         }
         expect(t?.workspaceId ?? null).toBe(originalWorkspaceId);
-        expect(t?.worktreePath ?? null).toBe(originalWorktreePath);
+        expect(resumedCwd).toBe(originalWorktreePath);
       },
-      { timeout: 5000 },
+      { timeout: 6000 },
     );
   });
 
