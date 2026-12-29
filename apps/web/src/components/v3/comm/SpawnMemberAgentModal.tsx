@@ -196,6 +196,7 @@ export function SpawnMemberAgentModal({
           testId="spawn-agent-modal-close"
           data-overlay-close="true"
           disabled={submitting}
+          className="max-sm:!h-[44px] max-sm:!w-[44px]"
           onClick={onClose}
         />
       </div>
@@ -216,7 +217,7 @@ export function SpawnMemberAgentModal({
             setActiveTab("single");
             setError(null);
           }}
-          className={`relative inline-flex h-[36px] items-center border-0 bg-transparent px-0.5 text-[12px] transition-colors ${
+          className={`relative inline-flex h-[44px] items-center border-0 bg-transparent px-0.5 text-[13px] transition-colors sm:h-[36px] sm:text-[12px] ${
             activeTab === "single"
               ? "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
               : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -240,7 +241,7 @@ export function SpawnMemberAgentModal({
             setActiveTab("batch");
             setError(null);
           }}
-          className={`relative inline-flex h-[36px] items-center border-0 bg-transparent px-0.5 text-[12px] transition-colors ${
+          className={`relative inline-flex h-[44px] items-center border-0 bg-transparent px-0.5 text-[13px] transition-colors sm:h-[36px] sm:text-[12px] ${
             activeTab === "batch"
               ? "font-semibold text-[var(--foreground,var(--gs-text-strong))]"
               : "font-medium text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -290,7 +291,7 @@ export function SpawnMemberAgentModal({
                 value={primaryDraft.title}
                 onChange={(ev) => updateDraft(0, { title: ev.target.value })}
                 placeholder="例如：分析关卡波次节奏与掉落密度"
-                className="gs-input h-9 w-full rounded-[7px] px-3 text-[13px] text-[var(--foreground,var(--gs-text))] outline-none"
+                className="gs-input h-[44px] w-full rounded-[7px] px-3 text-[16px] text-[var(--foreground,var(--gs-text))] outline-none sm:h-9 sm:text-[13px]"
               />
             </label>
 
@@ -299,13 +300,13 @@ export function SpawnMemberAgentModal({
                 <span className="block text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                   执行模式
                 </span>
-                <div className="flex h-9 items-center gap-1 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-1">
+                <div className="flex min-h-[44px] items-center gap-1 rounded-[7px] bg-[var(--muted-fill,var(--gs-surface-subtle))] p-1 sm:h-9">
                   <button
                     type="button"
                     data-testid="spawn-agent-mode-coding"
                     aria-pressed={primaryDraft.mode === "coding"}
                     onClick={() => updateDraft(0, { mode: "coding" })}
-                    className={`inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[5px] border-0 px-2 text-[12px] transition-colors ${
+                    className={`inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[5px] border-0 px-2 text-[13px] transition-colors sm:h-7 sm:min-h-0 sm:text-[12px] ${
                       primaryDraft.mode === "coding"
                         ? "bg-[var(--surface,var(--gs-surface-elevated))] font-medium text-[var(--foreground,var(--gs-text-strong))]"
                         : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -319,7 +320,7 @@ export function SpawnMemberAgentModal({
                     data-testid="spawn-agent-mode-explore"
                     aria-pressed={primaryDraft.mode === "explore"}
                     onClick={() => updateDraft(0, { mode: "explore" })}
-                    className={`inline-flex h-7 flex-1 items-center justify-center gap-1.5 rounded-[5px] border-0 px-2 text-[12px] transition-colors ${
+                    className={`inline-flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[5px] border-0 px-2 text-[13px] transition-colors sm:h-7 sm:min-h-0 sm:text-[12px] ${
                       primaryDraft.mode === "explore"
                         ? "bg-[var(--surface,var(--gs-surface-elevated))] font-medium text-[var(--foreground,var(--gs-text-strong))]"
                         : "bg-transparent text-[var(--muted-foreground,var(--gs-text-muted))] hover:text-[var(--foreground,var(--gs-text))]"
@@ -358,7 +359,7 @@ export function SpawnMemberAgentModal({
                 value={primaryDraft.mandate}
                 onChange={(ev) => updateDraft(0, { mandate: ev.target.value })}
                 placeholder="描述目标、约束与验收标准，Agent 将以你本人名义独立执行并实时回传进度…"
-                className="gs-input w-full resize-none rounded-[7px] px-3 py-2.5 text-[12px] leading-5 text-[var(--foreground,var(--gs-text))] outline-none"
+                className="gs-input w-full resize-none rounded-[7px] px-3 py-2.5 text-[16px] leading-5 text-[var(--foreground,var(--gs-text))] outline-none sm:text-[12px]"
               />
             </label>
           </div>
@@ -394,7 +395,7 @@ export function SpawnMemberAgentModal({
                   value={draft.title}
                   onChange={(ev) => updateDraft(idx, { title: ev.target.value })}
                   placeholder="任务标题"
-                  className="gs-input h-8 w-full rounded-[6px] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none"
+                  className="gs-input h-[40px] w-full rounded-[6px] px-2.5 text-[16px] text-[var(--foreground,var(--gs-text))] outline-none sm:h-8 sm:text-[12px]"
                 />
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -446,7 +447,7 @@ export function SpawnMemberAgentModal({
                   value={draft.mandate}
                   onChange={(ev) => updateDraft(idx, { mandate: ev.target.value })}
                   placeholder="任务指令…"
-                  className="gs-input w-full resize-none rounded-[6px] px-2.5 py-2 text-[12px] leading-5 text-[var(--foreground,var(--gs-text))] outline-none"
+                  className="gs-input w-full resize-none rounded-[6px] px-2.5 py-2 text-[16px] leading-5 text-[var(--foreground,var(--gs-text))] outline-none sm:text-[12px]"
                 />
               </div>
             ))}
@@ -456,7 +457,7 @@ export function SpawnMemberAgentModal({
               data-testid="spawn-agent-add-draft-btn"
               disabled={drafts.length >= MAX_BATCH_DRAFTS}
               onClick={addDraft}
-              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[7px] border-0 bg-transparent text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-50"
+              className="flex h-[44px] w-full items-center justify-center gap-1.5 rounded-[7px] border-0 bg-transparent text-[13px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] disabled:opacity-50 sm:h-8 sm:text-[12px]"
             >
               <StudioIcon name="plus" size="xs" />
               <span>添加一条任务</span>
@@ -466,7 +467,7 @@ export function SpawnMemberAgentModal({
       </form>
 
       {/* Pinned Footer */}
-      <div className="flex shrink-0 items-center justify-between gap-2 gs-hairline-t px-4 py-3 sm:px-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 gs-hairline-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5 sm:pb-3">
         <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           <input
             type="checkbox"

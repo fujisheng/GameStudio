@@ -12,6 +12,7 @@ import {
 } from "../../lib/composer-controls";
 import { StudioIcon, type StudioIconName } from "../icons";
 import { IconActionButton } from "../ui/IconActionButton";
+import { Sheet, useIsCompactViewport } from "../ui/Sheet";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
 
 export interface ComposerMultiSelectOption {
@@ -154,6 +155,7 @@ export function ComposerPlusMenu({
   commands,
   modeOption,
 }: ComposerPlusMenuProps) {
+  const isCompact = useIsCompactViewport();
   const [open, setOpen] = useState(false);
   const [subview, setSubview] = useState<PlusSubview>("root");
   const [urlInput, setUrlInput] = useState("");
@@ -314,6 +316,10 @@ export function ComposerPlusMenu({
         null)
       : null;
 
+  const menuItemSizeClass = isCompact
+    ? "min-h-[44px] py-2.5 text-[14px]"
+    : "py-1.5 text-[12px]";
+
   const groups: Array<{ id: string; node: React.ReactNode }> = [];
 
   if (hasAttachmentsGroup && attachments) {
@@ -333,7 +339,7 @@ export function ComposerPlusMenu({
               closeMenu(false);
               attachments.onPickFiles();
             }}
-            className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] font-medium disabled:opacity-45"
+            className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left font-medium disabled:opacity-45 ${menuItemSizeClass}`}
           >
             <span className="flex min-w-0 items-center gap-2">
               <StudioIcon name="image" size="sm" strokeWidth={1.6} />
@@ -356,7 +362,7 @@ export function ComposerPlusMenu({
                 setLinkError(null);
                 setSubview("link");
               }}
-              className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] font-medium disabled:opacity-45"
+              className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left font-medium disabled:opacity-45 ${menuItemSizeClass}`}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <StudioIcon name="link" size="sm" strokeWidth={1.6} />
@@ -395,7 +401,7 @@ export function ComposerPlusMenu({
                 mention.onTrigger();
               }
             }}
-            className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] font-medium"
+            className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left font-medium ${menuItemSizeClass}`}
           >
             <span className="flex min-w-0 items-center gap-2">
               <StudioIcon name="at-sign" size="sm" strokeWidth={1.6} />
@@ -442,7 +448,7 @@ export function ComposerPlusMenu({
                 commands.onToggle();
               }
             }}
-            className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] font-medium"
+            className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left font-medium ${menuItemSizeClass}`}
           >
             <span className="flex min-w-0 items-center gap-2">
               <StudioIcon name="sparkles" size="sm" strokeWidth={1.6} />
@@ -481,7 +487,7 @@ export function ComposerPlusMenu({
                 modeOption.onChange(!modeOption.active);
                 closeMenu(true);
               }}
-              className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] disabled:opacity-45"
+              className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left disabled:opacity-45 ${menuItemSizeClass}`}
             >
               <span className="flex min-w-0 items-start gap-2">
                 <StudioIcon
@@ -491,7 +497,7 @@ export function ComposerPlusMenu({
                   className="mt-[1px] shrink-0"
                 />
                 <span className="min-w-0">
-                  <span className="block truncate font-medium leading-[16px]">
+                  <span className="block truncate font-medium leading-[18px]">
                     {modeOption.label}
                   </span>
                   {modeOption.description ? (
@@ -532,7 +538,7 @@ export function ComposerPlusMenu({
                 if (modeOption.disabled) return;
                 setSubview("mode_radio");
               }}
-              className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] font-medium disabled:opacity-45"
+              className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left font-medium disabled:opacity-45 ${menuItemSizeClass}`}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <StudioIcon name={modeOption.icon} size="sm" strokeWidth={1.6} />
@@ -547,6 +553,284 @@ export function ComposerPlusMenu({
         ),
     });
   }
+
+  const menuTitle =
+    subview === "link"
+      ? "添加参考链接"
+      : subview === "mode_radio"
+        ? modeOption?.label ?? "选择模式"
+        : activeMultiSpec?.title ?? "添加内容或切换模式";
+
+  const menuBodyNode = (
+    <div ref={menuBodyRef} onKeyDown={handleMenuKeyDown}>
+      {subview === "link" ? (
+        <div
+          data-testid={
+            attachments?.linkFormTestId ?? `${testIdPrefix}-link-form`
+          }
+          className="space-y-2 p-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <IconActionButton
+              icon="arrow-left"
+              size="sm"
+              label="返回菜单"
+              tooltip={false}
+              className={isCompact ? "!h-[44px] !w-[44px]" : ""}
+              onClick={() => {
+                setSubview("root");
+                setLinkError(null);
+              }}
+            />
+            <span className="flex-1 text-[12px] font-semibold text-[var(--foreground)]">
+              添加参考链接
+            </span>
+            {!isCompact ? (
+              <IconActionButton
+                icon="close"
+                size="sm"
+                label="关闭添加链接弹窗"
+                tooltip={false}
+                onClick={() => closeMenu(true)}
+              />
+            ) : null}
+          </div>
+          <div className="space-y-1.5">
+            <input
+              ref={urlInputRef}
+              type="url"
+              data-testid="dispatch-link-url-input"
+              aria-label="链接地址"
+              value={urlInput}
+              onChange={(e) => {
+                setUrlInput(e.target.value);
+                if (linkError) setLinkError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSubmitLink();
+                }
+              }}
+              placeholder="https://example.com/spec"
+              className={`gs-ring-hairline w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] ${isCompact ? "h-11 text-[16px]" : "h-8 text-[12px]"}`}
+            />
+            <input
+              type="text"
+              data-testid="dispatch-link-title-input"
+              aria-label="链接标题（可选）"
+              value={titleInput}
+              onChange={(e) => setTitleInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSubmitLink();
+                }
+              }}
+              placeholder="链接说明（可选）"
+              className={`gs-ring-hairline w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] ${isCompact ? "h-11 text-[16px]" : "h-8 text-[12px]"}`}
+            />
+          </div>
+          {linkError ? (
+            <div
+              role="alert"
+              className="text-[11px] text-[var(--destructive)]"
+            >
+              {linkError}
+            </div>
+          ) : null}
+          <div className="flex justify-end gap-1.5">
+            <button
+              type="button"
+              data-testid="dispatch-link-submit-btn"
+              onClick={handleSubmitLink}
+              className={`gs-btn-primary inline-flex items-center rounded-[7px] px-3 font-medium ${isCompact ? "h-11 text-[14px]" : "h-7 text-[12px]"}`}
+            >
+              添加
+            </button>
+          </div>
+        </div>
+      ) : activeMultiSpec ? (
+        <div
+          data-testid={
+            activeMultiSpec.subviewTestId ?? `${testIdPrefix}-multi-popover`
+          }
+          className="space-y-1.5 p-1"
+        >
+          <div className="flex items-center justify-between gap-2 px-1">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <IconActionButton
+                icon="arrow-left"
+                size="sm"
+                label="返回菜单"
+                tooltip={false}
+                className={isCompact ? "!h-[44px] !w-[44px]" : ""}
+                onClick={() => {
+                  setSubview("root");
+                  setMultiSearch("");
+                }}
+              />
+              <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
+                {activeMultiSpec.title}
+              </span>
+            </div>
+            {activeMultiSpec.onClear &&
+            activeMultiSpec.selectedIds.length > 0 ? (
+              <button
+                type="button"
+                onClick={activeMultiSpec.onClear}
+                className="shrink-0 border-0 bg-transparent px-1 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+              >
+                清空
+              </button>
+            ) : null}
+          </div>
+
+          {activeMultiSpec.searchable &&
+          activeMultiSpec.options.length >= 6 ? (
+            <div className="px-1">
+              <input
+                type="text"
+                value={multiSearch}
+                onChange={(e) => setMultiSearch(e.target.value)}
+                placeholder={activeMultiSpec.searchPlaceholder ?? "搜索…"}
+                aria-label="搜索选项"
+                className={`gs-ring-hairline w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)] ${isCompact ? "h-11 text-[16px]" : "h-7 text-[12px]"}`}
+              />
+            </div>
+          ) : null}
+
+          <div className="max-h-[220px] space-y-0.5 overflow-y-auto gs-scroll-pane">
+            {filteredMultiOptions.length === 0 ? (
+              <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
+                {activeMultiSpec.emptyLabel ?? "暂无可选项"}
+              </div>
+            ) : (
+              filteredMultiOptions.map((opt) => {
+                const checked = activeMultiSpec.selectedIds.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={opt.disabled}
+                    data-testid={opt.testId}
+                    onClick={() => activeMultiSpec.onToggle(opt.id)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 text-left transition disabled:opacity-45 ${menuItemSizeClass} ${
+                      checked
+                        ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground)]"
+                        : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        readOnly
+                        tabIndex={-1}
+                        checked={checked}
+                        className="gs-checkbox pointer-events-none"
+                      />
+                      <span className="truncate font-medium">
+                        {opt.label}
+                      </span>
+                    </span>
+                    {opt.meta ? (
+                      <span className="shrink-0 text-[11px] uppercase text-[var(--muted-foreground)]">
+                        {opt.meta}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : subview === "mode_radio" &&
+        modeOption?.kind === "radio_submenu" ? (
+        <div
+          data-testid={`${testIdPrefix}-mode-submenu`}
+          className="space-y-1 p-1"
+        >
+          <div className="flex items-center gap-1.5 px-1 pb-0.5">
+            <IconActionButton
+              icon="arrow-left"
+              size="sm"
+              label="返回菜单"
+              tooltip={false}
+              className={isCompact ? "!h-[44px] !w-[44px]" : ""}
+              onClick={() => setSubview("root")}
+            />
+            <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
+              {modeOption.label}
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {modeOption.options.map((opt) => {
+              const checked = modeOption.value === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={checked}
+                  data-testid={opt.testId}
+                  onClick={() => {
+                    modeOption.onChange(opt.value);
+                    closeMenu(true);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-[8px] border-0 px-2.5 py-2 text-left transition-colors ${isCompact ? "min-h-[44px]" : ""} ${
+                    checked
+                      ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
+                      : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                  }`}
+                >
+                  {opt.icon ? (
+                    <StudioIcon
+                      name={opt.icon}
+                      size="sm"
+                      className="shrink-0 text-[var(--muted-foreground)]"
+                    />
+                  ) : null}
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate font-medium leading-[18px] ${isCompact ? "text-[14px]" : "text-[12px]"}`}>
+                      {opt.label}
+                    </span>
+                    {opt.description ? (
+                      <span className="block truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
+                        {opt.description}
+                      </span>
+                    ) : null}
+                  </span>
+                  {checked ? (
+                    <StudioIcon
+                      name="check"
+                      size="xs"
+                      className="shrink-0 text-[var(--foreground)]"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {groups.map((group, idx) => (
+            <div key={group.id}>
+              {idx > 0 ? (
+                <div
+                  aria-hidden="true"
+                  className="my-1 border-t border-[var(--border,var(--gs-border))]"
+                />
+              ) : null}
+              {group.node}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <>
@@ -578,288 +862,34 @@ export function ComposerPlusMenu({
         }}
       />
 
-      <ComposerPopoverAnchor
-        open={open}
-        anchorRef={plusBtnRef}
-        onClose={() => closeMenu(false)}
-        width={312}
-        maxHeight={340}
-        align="start"
-        role={subview === "root" || subview === "mode_radio" ? "menu" : "dialog"}
-        ariaLabel={
-          subview === "link"
-            ? "添加参考链接"
-            : subview === "mode_radio"
-              ? modeOption?.label ?? "选择模式"
-              : activeMultiSpec?.title ?? "添加内容或切换模式"
-        }
-        testId={menuTestId ?? `${testIdPrefix}-plus-menu`}
-        className="!border-0 gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))]"
-      >
-        <div ref={menuBodyRef} onKeyDown={handleMenuKeyDown}>
-          {subview === "link" ? (
-            <div
-              data-testid={
-                attachments?.linkFormTestId ?? `${testIdPrefix}-link-form`
-              }
-              className="space-y-2 p-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <IconActionButton
-                  icon="arrow-left"
-                  size="sm"
-                  label="返回菜单"
-                  tooltip={false}
-                  onClick={() => {
-                    setSubview("root");
-                    setLinkError(null);
-                  }}
-                />
-                <span className="flex-1 text-[12px] font-semibold text-[var(--foreground)]">
-                  添加参考链接
-                </span>
-                <IconActionButton
-                  icon="close"
-                  size="sm"
-                  label="关闭添加链接弹窗"
-                  tooltip={false}
-                  onClick={() => closeMenu(true)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <input
-                  ref={urlInputRef}
-                  type="url"
-                  data-testid="dispatch-link-url-input"
-                  aria-label="链接地址"
-                  value={urlInput}
-                  onChange={(e) => {
-                    setUrlInput(e.target.value);
-                    if (linkError) setLinkError(null);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleSubmitLink();
-                    }
-                  }}
-                  placeholder="https://example.com/spec"
-                  className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                />
-                <input
-                  type="text"
-                  data-testid="dispatch-link-title-input"
-                  aria-label="链接标题（可选）"
-                  value={titleInput}
-                  onChange={(e) => setTitleInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      handleSubmitLink();
-                    }
-                  }}
-                  placeholder="链接说明（可选）"
-                  className="gs-ring-hairline h-8 w-full rounded-[8px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                />
-              </div>
-              {linkError ? (
-                <div
-                  role="alert"
-                  className="text-[11px] text-[var(--destructive)]"
-                >
-                  {linkError}
-                </div>
-              ) : null}
-              <div className="flex justify-end gap-1.5">
-                <button
-                  type="button"
-                  data-testid="dispatch-link-submit-btn"
-                  onClick={handleSubmitLink}
-                  className="gs-btn-primary inline-flex h-7 items-center rounded-[7px] px-3 text-[12px] font-medium"
-                >
-                  添加
-                </button>
-              </div>
-            </div>
-          ) : activeMultiSpec ? (
-            <div
-              data-testid={
-                activeMultiSpec.subviewTestId ?? `${testIdPrefix}-multi-popover`
-              }
-              className="space-y-1.5 p-1"
-            >
-              <div className="flex items-center justify-between gap-2 px-1">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <IconActionButton
-                    icon="arrow-left"
-                    size="sm"
-                    label="返回菜单"
-                    tooltip={false}
-                    onClick={() => {
-                      setSubview("root");
-                      setMultiSearch("");
-                    }}
-                  />
-                  <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
-                    {activeMultiSpec.title}
-                  </span>
-                </div>
-                {activeMultiSpec.onClear &&
-                activeMultiSpec.selectedIds.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={activeMultiSpec.onClear}
-                    className="shrink-0 border-0 bg-transparent px-1 text-[11px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
-                  >
-                    清空
-                  </button>
-                ) : null}
-              </div>
-
-              {activeMultiSpec.searchable &&
-              activeMultiSpec.options.length >= 6 ? (
-                <div className="px-1">
-                  <input
-                    type="text"
-                    value={multiSearch}
-                    onChange={(e) => setMultiSearch(e.target.value)}
-                    placeholder={activeMultiSpec.searchPlaceholder ?? "搜索…"}
-                    aria-label="搜索选项"
-                    className="gs-ring-hairline h-7 w-full rounded-[6px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
-                  />
-                </div>
-              ) : null}
-
-              <div className="max-h-[220px] space-y-0.5 overflow-y-auto gs-scroll-pane">
-                {filteredMultiOptions.length === 0 ? (
-                  <div className="px-2 py-3 text-center text-[12px] text-[var(--muted-foreground)]">
-                    {activeMultiSpec.emptyLabel ?? "暂无可选项"}
-                  </div>
-                ) : (
-                  filteredMultiOptions.map((opt) => {
-                    const checked = activeMultiSpec.selectedIds.includes(opt.id);
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={opt.disabled}
-                        data-testid={opt.testId}
-                        onClick={() => activeMultiSpec.onToggle(opt.id)}
-                        className={`flex w-full items-center justify-between gap-2 rounded-[8px] border-0 px-2.5 py-1.5 text-left text-[12px] transition disabled:opacity-45 ${
-                          checked
-                            ? "bg-[var(--brand-soft,var(--gs-accent-soft))] text-[var(--foreground)]"
-                            : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--surface-hover)] hover:text-[var(--foreground)]"
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <input
-                            type="checkbox"
-                            readOnly
-                            tabIndex={-1}
-                            checked={checked}
-                            className="gs-checkbox pointer-events-none"
-                          />
-                          <span className="truncate font-medium">
-                            {opt.label}
-                          </span>
-                        </span>
-                        {opt.meta ? (
-                          <span className="shrink-0 text-[11px] uppercase text-[var(--muted-foreground)]">
-                            {opt.meta}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          ) : subview === "mode_radio" &&
-            modeOption?.kind === "radio_submenu" ? (
-            <div
-              data-testid={`${testIdPrefix}-mode-submenu`}
-              className="space-y-1 p-1"
-            >
-              <div className="flex items-center gap-1.5 px-1 pb-0.5">
-                <IconActionButton
-                  icon="arrow-left"
-                  size="sm"
-                  label="返回菜单"
-                  tooltip={false}
-                  onClick={() => setSubview("root")}
-                />
-                <span className="truncate text-[12px] font-semibold text-[var(--foreground)]">
-                  {modeOption.label}
-                </span>
-              </div>
-              <div className="space-y-0.5">
-                {modeOption.options.map((opt) => {
-                  const checked = modeOption.value === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={checked}
-                      data-testid={opt.testId}
-                      onClick={() => {
-                        modeOption.onChange(opt.value);
-                        closeMenu(true);
-                      }}
-                      className={`flex w-full items-center gap-2.5 rounded-[8px] border-0 px-2.5 py-2 text-left transition-colors ${
-                        checked
-                          ? "bg-[var(--surface-selected,var(--gs-surface-hover))] text-[var(--foreground,var(--gs-text-strong))]"
-                          : "bg-transparent text-[var(--foreground,var(--gs-text))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
-                      }`}
-                    >
-                      {opt.icon ? (
-                        <StudioIcon
-                          name={opt.icon}
-                          size="sm"
-                          className="shrink-0 text-[var(--muted-foreground)]"
-                        />
-                      ) : null}
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[12px] font-medium leading-[16px]">
-                          {opt.label}
-                        </span>
-                        {opt.description ? (
-                          <span className="block truncate text-[11px] leading-[15px] text-[var(--muted-foreground)]">
-                            {opt.description}
-                          </span>
-                        ) : null}
-                      </span>
-                      {checked ? (
-                        <StudioIcon
-                          name="check"
-                          size="xs"
-                          className="shrink-0 text-[var(--foreground)]"
-                        />
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {groups.map((group, idx) => (
-                <div key={group.id}>
-                  {idx > 0 ? (
-                    <div
-                      aria-hidden="true"
-                      className="my-1 border-t border-[var(--border,var(--gs-border))]"
-                    />
-                  ) : null}
-                  {group.node}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </ComposerPopoverAnchor>
+      {isCompact ? (
+        <Sheet
+          open={open}
+          onClose={() => closeMenu(false)}
+          variant="bottom"
+          showHandle
+          title={menuTitle}
+          testId={menuTestId ?? `${testIdPrefix}-plus-menu`}
+          bodyClassName="px-2 pb-[max(12px,env(safe-area-inset-bottom,0px))] pt-1"
+        >
+          {menuBodyNode}
+        </Sheet>
+      ) : (
+        <ComposerPopoverAnchor
+          open={open}
+          anchorRef={plusBtnRef}
+          onClose={() => closeMenu(false)}
+          width={312}
+          maxHeight={340}
+          align="start"
+          role={subview === "root" || subview === "mode_radio" ? "menu" : "dialog"}
+          ariaLabel={menuTitle}
+          testId={menuTestId ?? `${testIdPrefix}-plus-menu`}
+          className="!border-0 gs-ring-hairline-menu bg-[var(--surface-raised,var(--gs-surface-elevated))]"
+        >
+          {menuBodyNode}
+        </ComposerPopoverAnchor>
+      )}
     </>
   );
 }

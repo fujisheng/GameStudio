@@ -2,6 +2,7 @@ import { useRef, type MouseEventHandler, type ReactNode, type RefObject, type UI
 import "../../styles/v3/comm.css";
 import { useSwipeDismissKeyboard } from "../../lib/v3/use-swipe-dismiss-keyboard";
 import { ChatScrollToBottomButton } from "../ui/ChatScrollToBottomButton";
+import { useIsCompactViewport } from "../ui/Sheet";
 import type { ChatSurfaceVariant } from "./UnifiedChatComposer";
 
 export const UNIFIED_MESSAGE_COLUMN_CLASS = "mx-auto w-full max-w-[760px]";
@@ -44,10 +45,11 @@ export function UnifiedMessageStream({
   columnClassName = "space-y-5",
 }: UnifiedMessageStreamProps) {
   const isCanvas = variant === "canvas";
+  const isCompact = useIsCompactViewport();
   const internalScrollRef = useRef<HTMLDivElement | null>(null);
   const resolvedScrollRef = scrollRef ?? internalScrollRef;
   useSwipeDismissKeyboard(resolvedScrollRef, {
-    enabled: typeof window !== "undefined" && window.innerWidth < 1024,
+    enabled: isCompact,
   });
 
   return (

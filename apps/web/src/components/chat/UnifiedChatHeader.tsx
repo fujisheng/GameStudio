@@ -4,10 +4,11 @@ import { RightDockUtilityCluster } from "../right-dock/RightDockUtilityCluster";
 import { IconActionButton } from "../ui/IconActionButton";
 
 export interface UnifiedChatHeaderProps {
-  /** 桌面 48px，移动端 44px，统一 hairline-b 与 --page-canvas */
+  /** 桌面 48px，移动端 48px + env(safe-area-inset-top)，统一 hairline-b 与 --page-canvas */
   title: ReactNode;
   breadcrumbParent?: string | null;
   subtitle?: string | null;
+  mobileSubtitle?: string | null;
   leading?: ReactNode;
   onBack?: () => void;
   backLabel?: string;
@@ -21,12 +22,13 @@ export interface UnifiedChatHeaderProps {
 }
 
 /**
- * 全站唯一单行会话顶栏（桌面 48px / 移动 44px，右端常驻 RightDockUtilityCluster）。
+ * 全站唯一单行会话顶栏（桌面 48px / 移动 48px+safe-area，右端常驻 RightDockUtilityCluster）。
  */
 export function UnifiedChatHeader({
   title,
   breadcrumbParent = null,
   subtitle = null,
+  mobileSubtitle = null,
   leading,
   onBack,
   backLabel = "返回",
@@ -35,6 +37,7 @@ export function UnifiedChatHeader({
   belowHeader,
   testId,
 }: UnifiedChatHeaderProps) {
+  const isPlainTitle = typeof title === "string" || typeof title === "number";
   return (
     <>
       <header
@@ -51,6 +54,7 @@ export function UnifiedChatHeader({
               label={backLabel}
               tooltip={backLabel}
               testId="unified-chat-header-back"
+              className="max-lg:!h-[48px] max-lg:!w-[44px] max-lg:-ml-1.5"
               onClick={onBack}
             />
           ) : null}
@@ -73,11 +77,22 @@ export function UnifiedChatHeader({
                 </span>
               </>
             ) : null}
-            <h1 className="truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
-              {title}
-            </h1>
+            {mobileSubtitle && isPlainTitle ? (
+              <div className="flex min-w-0 flex-col lg:flex-row lg:items-center lg:gap-1.5">
+                <h1 className="truncate text-[14px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))] lg:leading-[20px]">
+                  {title}
+                </h1>
+                <span className="truncate text-[11px] font-normal leading-[14px] text-[var(--muted-foreground,var(--gs-text-muted))] lg:hidden">
+                  {mobileSubtitle}
+                </span>
+              </div>
+            ) : (
+              <h1 className="min-w-0 truncate text-[14px] font-semibold leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
+                {title}
+              </h1>
+            )}
             {subtitle ? (
-              <span className="hidden min-w-0 truncate text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))] md:inline">
+              <span className="hidden min-w-0 truncate text-[12px] leading-[16px] text-[var(--muted-foreground,var(--gs-text-muted))] md:inline lg:inline">
                 · {subtitle}
               </span>
             ) : null}

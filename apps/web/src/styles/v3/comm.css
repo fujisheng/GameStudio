@@ -659,3 +659,107 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   background-color: color-mix(in oklab, var(--foreground, var(--gs-text)) 10%, transparent);
   color: var(--foreground, var(--gs-text-strong));
 }
+
+/* Mobile v9.0 Phase B · 40px composer, filter strip, touch targets, concluded footer */
+@media (max-width: 1023px) {
+  .gs-unified-composer[data-chat-composer-shell="true"] [data-unified-composer-bar="true"] {
+    height: 40px;
+    min-height: 40px;
+  }
+
+  .gs-unified-composer[data-chat-composer-shell="true"] button.gs-composer-plus-trigger {
+    width: 40px;
+    height: 40px;
+    border-radius: 9999px;
+  }
+
+  .gs-unified-send-btn,
+  .gs-unified-stop-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .gs-unified-composer-textarea,
+  .gs-unified-composer[data-chat-composer-variant="drawer"] .gs-unified-composer-textarea,
+  .gs-unified-composer[data-chat-composer-variant="compact"] .gs-unified-composer-textarea {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .gs-comm-member-row-mobile .gs-comm-row-actions,
+  .gs-comm-member-row-mobile .gs-comm-row-expand,
+  .gs-comm-member-row-mobile .gs-comm-member-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.gs-mob-comm-filter-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 12px;
+  background-color: var(--page-canvas, var(--gs-surface));
+  border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+}
+
+.gs-mob-comm-filter-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.gs-mob-comm-filter-tab[aria-selected="true"] {
+  font-weight: 600;
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-comm-filter-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  right: 6px;
+  bottom: 0;
+  left: 6px;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-mob-comm-touch-pill {
+  position: relative;
+}
+
+.gs-mob-comm-touch-pill::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  min-width: 44px;
+  min-height: 44px;
+  transform: translate(-50%, -50%);
+}
+
+.gs-mob-concluded-footer {
+  flex-shrink: 0;
+  padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  background-color: var(--page-canvas, var(--gs-surface));
+  color: var(--muted-foreground, var(--gs-text-muted));
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
