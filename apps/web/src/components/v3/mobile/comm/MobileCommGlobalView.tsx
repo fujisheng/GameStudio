@@ -772,7 +772,9 @@ export function MobileCommGlobalView({ projects }: MobileCommGlobalViewProps) {
                   displayName={item.member.displayName}
                   isBot={true}
                   size="lg"
+                  hasRunningActivity={item.hasRunningActivity}
                   botBadgeTestId={`mobile-global-bot-badge-${item.member.memberId}`}
+                  runningRingTestId={`mobile-global-bot-running-${item.member.memberId}`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[14px] font-medium leading-[20px] text-[var(--foreground)]">

@@ -18,6 +18,10 @@ import type {
 import { ServiceError } from "../json-helpers.js";
 import { resolveProjectWorkspaceRoot } from "../project-knowledge-service.js";
 import { reconcileStaleDecisionCards } from "../../scheduling/decision-card-lifecycle.js";
+import {
+  deriveLogicalJobMetrics,
+  resolveLogicalSessionAssignmentIds,
+} from "../../scheduling/worker-session-consolidation.js";
 import { enrichJobWithTicketFidelity, mapJobRow } from "./mappers.js";
 import { ensureThread } from "./project-workspace.js";
 import type {
@@ -442,10 +446,13 @@ export async function sendWorkerMessage(
   }
   const workerSessions = ctx.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
   const postSendCap = ctx.schedulingOrchestrator.getWorkerSendCapability(sent.ticket);
+  const baseJob = mapJobRow(row);
+  const logicalMetrics = deriveLogicalJobMetrics(baseJob, workerSessions);
   const job: OrcaWorkerJob = enrichJobWithTicketFidelity(
     ctx,
     {
-      ...mapJobRow(row),
+      ...baseJob,
+      ...logicalMetrics,
       liveActivity: ctx.schedulingOrchestrator.getWorkerLiveActivity(jobId),
       activeWorkersCount: workerSessions.filter((w) => w.isActive).length,
       workerSessions,
@@ -858,10 +865,13 @@ export async function getWorkerLogs(
     ticket?.telemetry ??
     null;
   const sendCap = ctx.schedulingOrchestrator.getWorkerSendCapability(ticket);
+  const baseJob = mapJobRow(row);
+  const logicalMetrics = deriveLogicalJobMetrics(baseJob, workers);
   const job: OrcaWorkerJob = enrichJobWithTicketFidelity(
     ctx,
     {
-      ...mapJobRow(row),
+      ...baseJob,
+      ...logicalMetrics,
       liveActivity,
       activeWorkersCount,
       workerSessions: workers,
@@ -874,9 +884,14 @@ export async function getWorkerLogs(
     job.status === "done" || job.status === "failed" || job.status === "stopped"
       ? job.status
       : null;
+  const resolvedAssignmentIds = resolveLogicalSessionAssignmentIds(
+    workers,
+    assignmentId,
+  );
   const entries = ctx.schedulingOrchestrator.workerStreams.listEntries(jobId, {
     limit,
-    assignmentId,
+    assignmentId: resolvedAssignmentIds?.length === 1 ? resolvedAssignmentIds[0] : undefined,
+    assignmentIds: resolvedAssignmentIds,
     fallbackInputs: inputs,
     fallbackResultSummary: job.resultSummary,
     fallbackUpdatedAt: job.updatedAt,

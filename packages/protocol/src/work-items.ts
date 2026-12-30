@@ -250,10 +250,26 @@ function effectiveTicketPhase(ticket: DeriveTaskLifecycleTicketLike): string {
     .toLowerCase();
 }
 
+const TERMINAL_TICKET_STATUSES = new Set([
+  "merged",
+  "done",
+  "stopped",
+  "canceled",
+  "failed",
+]);
+
+const TERMINAL_NON_FAILED_TICKET_STATUSES = new Set([
+  "merged",
+  "done",
+  "stopped",
+  "canceled",
+]);
+
 function isTicketWaitingAuth(
   ticket: DeriveTaskLifecycleTicketLike,
   status: string,
 ): boolean {
+  if (TERMINAL_TICKET_STATUSES.has(status)) return false;
   const phase = effectiveTicketPhase(ticket);
   if (phase === "waiting_auth_recovery") return true;
   const errCat = (ticket.errorCategory ?? "").trim().toLowerCase();
@@ -267,6 +283,7 @@ function isTicketEffectivelyFailed(
   ticket: DeriveTaskLifecycleTicketLike,
   status: string,
 ): boolean {
+  if (TERMINAL_NON_FAILED_TICKET_STATUSES.has(status)) return false;
   return status === "failed" || effectiveTicketPhase(ticket) === "failed";
 }
 
@@ -274,6 +291,7 @@ function isTicketActivelyWorking(
   ticket: DeriveTaskLifecycleTicketLike,
   status: string,
 ): boolean {
+  if (TERMINAL_TICKET_STATUSES.has(status)) return false;
   const phase = effectiveTicketPhase(ticket);
   if (phase) {
     if (NON_ACTIVE_TELEMETRY_PHASES.has(phase)) return false;
@@ -381,6 +399,7 @@ export function deriveTaskLifecycleStage(
   // 3. Backbone 5-stage lifecycle (highest priority first)
   const hasActiveNonReviewTicket = linkedTickets.some((t, idx) => {
     const s = ticketStatuses[idx]!;
+    if (TERMINAL_TICKET_STATUSES.has(s)) return false;
     const p = effectiveTicketPhase(t);
     if (
       p &&

@@ -527,7 +527,9 @@ export function GlobalCommCol2Panel({
               displayName={item.member.displayName}
               isBot={true}
               size="lg"
+              hasRunningActivity={item.hasRunningActivity}
               botBadgeTestId={`global-scope-bot-badge-${item.member.memberId}`}
+              runningRingTestId={`global-scope-bot-running-${item.member.memberId}`}
             />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center justify-between gap-1.5">

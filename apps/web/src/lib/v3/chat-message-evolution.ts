@@ -1,0 +1,263 @@
+import type { OrgMessage } from "@gamestudio/protocol";
+
+const CARD_PROGRESS_KIND = "progress_capsule";
+const CARD_OUTCOME_KINDS = new Set(["outcome_card", "mission_summary"]);
+const CAUSAL_REORDER_WINDOW_MS = 120_000;
+
+function readNonEmptyString(
+  obj: Record<string, unknown> | null | undefined,
+  keys: readonly string[],
+): string | null {
+  if (!obj || typeof obj !== "object") return null;
+  for (const key of keys) {
+    const raw = obj[key];
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim();
+    }
+  }
+  return null;
+}
+
+export function readOrgMessageCardKind(msg: OrgMessage): string | null {
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const raw = readNonEmptyString(payload, ["cardKind", "card", "kind"]);
+  return raw ? raw.toLowerCase() : null;
+}
+
+/**
+ * Resolves the originating user message ID for a Bot reply or card.
+ * Backward-compatible across `replyToMessageId` and legacy `payload` keys.
+ */
+export function resolveMessageTriggerId(msg: OrgMessage): string | null {
+  if (typeof msg.replyToMessageId === "string" && msg.replyToMessageId.trim()) {
+    return msg.replyToMessageId.trim();
+  }
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  return readNonEmptyString(payload, [
+    "replyToMessageId",
+    "triggerMessageId",
+    "originMessageId",
+  ]);
+}
+
+export function formatReplyPreviewSnippet(raw: string, maxChars = 28): string {
+  const cleaned = raw.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "原消息";
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, maxChars).trimEnd()}…`;
+}
+
+/**
+ * Computes a lightweight reply anchor ONLY when a Bot reply crosses over
+ * newer messages (interleaved multi-message burst) instead of directly following its trigger.
+ */
+export function resolveInterleavedReplyAnchor(
+  msg: OrgMessage,
+  index: number,
+  orderedMessages: ReadonlyArray<OrgMessage>,
+  messagesById: ReadonlyMap<string, OrgMessage>,
+): { targetId: string; preview: string } | null {
+  const triggerId = resolveMessageTriggerId(msg);
+  if (!triggerId || triggerId === msg.id) return null;
+  const target = messagesById.get(triggerId);
+  if (!target) return null;
+  const prev = index > 0 ? orderedMessages[index - 1] : null;
+  if (prev && prev.id === triggerId) return null;
+  // Also skip if immediately preceded by another Bot reply to the exact same trigger
+  if (prev && resolveMessageTriggerId(prev) === triggerId) return null;
+  return {
+    targetId: triggerId,
+    preview: formatReplyPreviewSnippet(target.bodyMd || target.subject || "原消息"),
+  };
+}
+
+function isProgressCapsuleMessage(msg: OrgMessage): boolean {
+  return readOrgMessageCardKind(msg) === CARD_PROGRESS_KIND;
+}
+
+function isOutcomeOrSummaryMessage(msg: OrgMessage): boolean {
+  const kind = readOrgMessageCardKind(msg);
+  if (kind && CARD_OUTCOME_KINDS.has(kind)) return true;
+  if (!kind && msg.msgType === "report") {
+    const payload = (msg.payload ?? {}) as Record<string, unknown>;
+    if (readNonEmptyString(payload, ["missionId"])) {
+      return (
+        typeof payload.skippedLlm === "boolean" ||
+        typeof payload.hasAnomalies === "boolean" ||
+        Boolean(readNonEmptyString(payload, ["botTurnId"]))
+      );
+    }
+  }
+  return false;
+}
+
+function extractRawSteps(payload: Record<string, unknown>): Array<Record<string, unknown>> {
+  const candidates = [payload.evolvedSteps, payload.steps, payload.jobs, payload.items, payload.agents, payload.tickets];
+  for (const list of candidates) {
+    if (Array.isArray(list) && list.length > 0) {
+      return list.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === "object"));
+    }
+  }
+  return [];
+}
+
+function extractRawMedia(payload: Record<string, unknown>): Array<unknown> {
+  const out: Array<unknown> = [];
+  for (const key of ["evolvedMedia", "media", "screenshots", "previewImages", "images"]) {
+    const val = payload[key];
+    if (Array.isArray(val)) out.push(...val);
+  }
+  return out;
+}
+
+function collectCorrelationKeys(msg: OrgMessage): Set<string> {
+  const keys = new Set<string>();
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const missionId = readNonEmptyString(payload, ["missionId"]);
+  const capsuleId = readNonEmptyString(payload, ["capsuleMessageId"]);
+  const ticketId = readNonEmptyString(payload, ["ticketId"]);
+  if (missionId) keys.add(`mission:${missionId}`);
+  if (capsuleId) keys.add(`capsule:${capsuleId}`);
+  if (ticketId) keys.add(`ticket:${ticketId}`);
+  const jobs = extractRawSteps(payload);
+  for (const job of jobs) {
+    const jobId = readNonEmptyString(job, ["id", "ticketId", "jobId"]);
+    if (jobId) keys.add(`ticket:${jobId}`);
+  }
+  return keys;
+}
+
+function mergeProgressIntoOutcome(progress: OrgMessage, outcome: OrgMessage): OrgMessage {
+  const pPayload = (progress.payload ?? {}) as Record<string, unknown>;
+  const oPayload = (outcome.payload ?? {}) as Record<string, unknown>;
+  const pSteps = extractRawSteps(pPayload);
+  const oSteps = extractRawSteps(oPayload);
+  const mergedSteps: Array<Record<string, unknown>> = [];
+  const seenIds = new Set<string>();
+  for (const entry of [...pSteps, ...oSteps]) {
+    const id = readNonEmptyString(entry, ["jobId", "ticketId", "id"]) ?? `step-${mergedSteps.length}`;
+    if (seenIds.has(id)) {
+      const idx = mergedSteps.findIndex(
+        (cur) => (readNonEmptyString(cur, ["jobId", "ticketId", "id"]) ?? "") === id,
+      );
+      if (idx >= 0) mergedSteps[idx] = { ...mergedSteps[idx], ...entry };
+      continue;
+    }
+    seenIds.add(id);
+    mergedSteps.push(entry);
+  }
+
+  const mergedMedia = [...extractRawMedia(pPayload), ...extractRawMedia(oPayload)];
+  const workItemId = outcome.workItemId ?? progress.workItemId ?? null;
+  const workItemNumber = oPayload.workItemNumber ?? pPayload.workItemNumber;
+  const resolvedTrigger = resolveMessageTriggerId(outcome) ?? resolveMessageTriggerId(progress);
+
+  return {
+    ...outcome,
+    workItemId,
+    replyToMessageId: outcome.replyToMessageId ?? resolvedTrigger ?? null,
+    payload: {
+      ...oPayload,
+      ...(workItemNumber !== undefined ? { workItemNumber } : {}),
+      ...(mergedSteps.length > 0 ? { evolvedSteps: mergedSteps } : {}),
+      ...(mergedMedia.length > 0 ? { evolvedMedia: mergedMedia } : {}),
+      evolvedFromProgressCapsule: true,
+    },
+  };
+}
+
+function isBotTextReplyCandidate(msg: OrgMessage): boolean {
+  if (msg.msgType !== "chat" && msg.msgType !== "answer") return false;
+  if (msg.authorUserId) return false;
+  if (readOrgMessageCardKind(msg)) return false;
+  return Boolean(msg.bodyMd.trim());
+}
+
+/**
+ * Plan A+ stream transformation:
+ * 1. In-place card evolution: folds earlier `progress_capsule` rows into their matching
+ *    later `outcome_card` / `mission_summary` (preserving steps & media, zero duplicate card spam).
+ * 2. Causal ordering fix: places a Bot's conversational confirmation reply ahead of an
+ *    immediately preceding `progress_capsule` written during the same turn tool-call.
+ */
+export function evolveOrgThreadMessages(
+  messages: ReadonlyArray<OrgMessage>,
+): OrgMessage[] {
+  const sorted = [...messages].sort((a, b) => a.createdAt - b.createdAt);
+  const absorbedIds = new Set<string>();
+  const mergedOutcomes = new Map<string, OrgMessage>();
+
+  // Map each progress_capsule correlation key -> capsule message (keep latest per key)
+  const capsules = sorted.filter(isProgressCapsuleMessage);
+  for (const outcome of sorted) {
+    if (!isOutcomeOrSummaryMessage(outcome)) continue;
+    const outcomeKeys = collectCorrelationKeys(outcome);
+    if (outcomeKeys.size === 0) continue;
+
+    let currentOutcome = outcome;
+    for (const cap of capsules) {
+      if (absorbedIds.has(cap.id)) continue;
+      if (cap.createdAt > outcome.createdAt + 1_000) continue;
+      const capKeys = collectCorrelationKeys(cap);
+      let sharesKey = false;
+      for (const k of outcomeKeys) {
+        if (capKeys.has(k)) {
+          sharesKey = true;
+          break;
+        }
+      }
+      if (!sharesKey) continue;
+      // Only absorb progress_capsule when capsule covers <=1 distinct ticket OR shares mission/capsuleId
+      const sharesMissionOrCapsule =
+        (outcomeKeys.has(`mission:${readNonEmptyString(cap.payload as Record<string, unknown>, ["missionId"]) ?? "__none__"}`)) ||
+        (outcomeKeys.has(`capsule:${readNonEmptyString(cap.payload as Record<string, unknown>, ["capsuleMessageId"]) ?? "__none__"}`));
+      const capSteps = extractRawSteps((cap.payload ?? {}) as Record<string, unknown>);
+      if (!sharesMissionOrCapsule && capSteps.length > 1) continue;
+
+      currentOutcome = mergeProgressIntoOutcome(cap, currentOutcome);
+      absorbedIds.add(cap.id);
+    }
+    if (currentOutcome !== outcome) {
+      mergedOutcomes.set(outcome.id, currentOutcome);
+    }
+  }
+
+  const evolved = sorted
+    .filter((m) => !absorbedIds.has(m.id))
+    .map((m) => mergedOutcomes.get(m.id) ?? m);
+
+  // Causal ordering: if a `progress_capsule` sits immediately before the same turn/mission's
+  // plain Bot reply, swap so conversational text always appears above its progress card.
+  for (let i = 0; i < evolved.length - 1; i += 1) {
+    const cur = evolved[i]!;
+    const next = evolved[i + 1]!;
+    if (!isProgressCapsuleMessage(cur) || !isBotTextReplyCandidate(next)) continue;
+    const sameAuthor =
+      Boolean(cur.authorMemberId && next.authorMemberId && cur.authorMemberId === next.authorMemberId);
+    const curPayload = (cur.payload ?? {}) as Record<string, unknown>;
+    const nextPayload = (next.payload ?? {}) as Record<string, unknown>;
+    const curMission = readNonEmptyString(curPayload, ["missionId"]);
+    const nextMission = readNonEmptyString(nextPayload, ["missionId"]);
+    const curTurn = readNonEmptyString(curPayload, ["botTurnId"]);
+    const nextTurn = readNonEmptyString(nextPayload, ["botTurnId"]);
+    const curTrigger = resolveMessageTriggerId(cur);
+    const nextTrigger = resolveMessageTriggerId(next);
+    const closeInTime =
+      next.createdAt >= cur.createdAt &&
+      next.createdAt - cur.createdAt <= CAUSAL_REORDER_WINDOW_MS;
+
+    const sameOrigin =
+      (curMission && nextMission && curMission === nextMission) ||
+      (curTurn && nextTurn && curTurn === nextTurn) ||
+      (curTrigger && nextTrigger && curTrigger === nextTrigger) ||
+      (sameAuthor && closeInTime);
+
+    if (sameOrigin) {
+      evolved[i] = next;
+      evolved[i + 1] = cur;
+      i += 1;
+    }
+  }
+
+  return evolved;
+}

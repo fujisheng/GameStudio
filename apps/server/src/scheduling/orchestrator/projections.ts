@@ -6,6 +6,7 @@ import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
   DEPENDENCY_SCHEDULING_PROMPT_RULES,
   DEFAULT_MODEL_POOL_CONFIG,
+  EXECUTION_PHASE_META,
   MANDATE_FIDELITY_PROMPT_RULES,
   MATRIX_CORE_CAPABILITIES,
   MAX_HOOK_CHAIN_DEPTH,
@@ -34,6 +35,7 @@ import {
   isExplorePlanConverted,
   isModelSelectedInPool,
   isTargetAllowedByPool,
+  isTerminalExecutionPhase,
   mapLegacyWorkspaceMode,
   modelTierToLegacyTier,
   normalizeActivityRoutingConfig,
@@ -240,6 +242,7 @@ import type {
   OrgMessageAuthor,
 } from "../../org/org-hooks.js";
 import { upsertStructuredCardMessageInDb } from "../../org/org-message-bus.js";
+import { countLogicalAssignmentAttempts } from "../worker-session-consolidation.js";
 import { WorkerActivityTracker } from "../worker-activity-tracker.js";
 import { WorkerSlots } from "../worker-slots.js";
 import { WorkerStreamStore } from "../worker-stream-store.js";
@@ -288,7 +291,27 @@ function mirrorProgressCapsuleToOrgThread(
       const asgs = host.engine.listAssignments(t.id);
       const latestAsg = asgs[asgs.length - 1];
       const recovery = host.state.recoveryTracker.get(t.id);
-      const telemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+      const rawTelemetry = host.telemetryTracker.getTelemetry(t.id) ?? t.telemetry ?? null;
+      const derivedPhase = deriveExecutionPhaseFromLegacy({
+        telemetry: rawTelemetry,
+        ticketStatus: t.status,
+        recoveryState: recovery?.state ?? null,
+        retainedReason: t.retainedReason,
+        errorCategory: t.errorCategory ?? null,
+      });
+      const telemetry =
+        rawTelemetry && isTerminalExecutionPhase(derivedPhase) && rawTelemetry.phase !== derivedPhase
+          ? {
+              ...rawTelemetry,
+              phase: derivedPhase,
+              lastActivitySummary: EXECUTION_PHASE_META[derivedPhase].labelZh,
+              waitingReason: null,
+              nextRetryAt: null,
+              ...(derivedPhase !== "failed"
+                ? { errorCategory: null, errorSummary: null, recoveryActions: [] }
+                : {}),
+            }
+          : rawTelemetry;
       const rawErr = t.retainedReason ?? latestAsg?.lastError ?? null;
       const safeErr = rawErr ? redactSensitiveText(rawErr).slice(0, 500) : null;
       return {
@@ -297,7 +320,7 @@ function mirrorProgressCapsuleToOrgThread(
         roleLabel: t.roleLabel,
         status: mapTicketStatusToJobStatus(t.status),
         ticketStatus: t.status,
-        attemptNo: asgs.length || 1,
+        attemptNo: countLogicalAssignmentAttempts(asgs),
         agentId: t.providerId,
         modelId: t.modelId,
         effectiveModelLabel: t.modelId || "默认模型",

@@ -5,19 +5,22 @@ import {
   type ChatSenderIdentity,
 } from "../../chat/ChatSenderIdentity";
 import { UNIFIED_BOT_BUBBLE_CLASS } from "../../chat/UnifiedMessageStream";
+import { AvatarRunningAura } from "./AvatarRunningAura";
 
 export interface BotLiveTurnRowProps {
   projectId: string;
   identity: ChatSenderIdentity;
   statusLabel: string;
   draftText: string;
+  replyAnchor?: { messageId: string; preview: string } | null;
+  onJumpToMessage?: (messageId: string) => void;
   onClickAvatar?: () => void;
 }
 
 /**
- * Single live Bot message row rendered at the bottom of a conversation while a turn is active.
+ * Single live Bot message row rendered while a turn is active.
  * - Keeps the inner `[data-chat-stream-avatar="true"]` at exact 36×36 with a sibling spinning ring
- * - Shows conversational "正在输入…" / "正在查阅…" + breathing dots before first token
+ * - Shows optional quiet reply anchor when replying across newer messages
  * - Seamlessly expands streamed Markdown in the exact same row once text deltas arrive
  */
 export function BotLiveTurnRow({
@@ -25,35 +28,15 @@ export function BotLiveTurnRow({
   identity,
   statusLabel,
   draftText,
+  replyAnchor = null,
+  onJumpToMessage,
   onClickAvatar,
 }: BotLiveTurnRowProps) {
   const hasDraft = draftText.length > 0;
   const avatarNode = (
-    <span className="relative inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center">
-      <ChatStreamAvatar identity={identity} status={null} />
-      <span
-        data-testid="bot-live-turn-avatar-ring"
-        data-avatar-running-spin="true"
-        aria-label="运行中"
-        className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full ring-[1.5px] ring-[color-mix(in_oklab,var(--brand,var(--gs-accent))_28%,transparent)]"
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 40 40"
-          className="gs-comm-avatar-running-arc h-full w-full"
-        >
-          <circle
-            cx="20"
-            cy="20"
-            r="18.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeDasharray="32 84"
-          />
-        </svg>
-      </span>
+    <span className="relative isolate inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center">
+      <AvatarRunningAura size="chat" testId="bot-live-turn-avatar-ring" />
+      <ChatStreamAvatar identity={identity} status={null} className="relative" />
     </span>
   );
 
@@ -82,6 +65,16 @@ export function BotLiveTurnRow({
           roleTitle={identity.roleTitle}
           onClickName={onClickAvatar}
         />
+        {replyAnchor ? (
+          <button
+            type="button"
+            data-testid="bot-live-turn-reply-anchor"
+            onClick={() => onJumpToMessage?.(replyAnchor.messageId)}
+            className="gs-comm-reply-anchor mt-0.5"
+          >
+            <span className="truncate">↩ 回应「{replyAnchor.preview}」</span>
+          </button>
+        ) : null}
         {hasDraft ? (
           <div
             data-testid="bot-streaming-draft"

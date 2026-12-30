@@ -4,6 +4,7 @@ import {
   api,
   type WorkerLiveActivity,
   type WorkerLogEntry,
+  type WorkerSessionSummary,
   type WorkerStreamEntry,
 } from "../../lib/api";
 import {
@@ -28,6 +29,10 @@ import {
   buildEntityChainNodes,
   type EntityChainKind,
 } from "../../lib/v3/studio-col2-store";
+import {
+  consolidateWorkerSessions,
+  matchesConsolidatedSessionAssignment,
+} from "../../lib/worker-session-consolidation";
 import { upsertWorkerStreamEntry } from "../../lib/worker-stream-presenter";
 import { StudioIcon } from "../icons";
 import { StatusDot } from "../ui/StatusDot";
@@ -94,7 +99,14 @@ export function WorkerSessionRightDockPane({
   } | null>(null);
   const expandedInitRef = useRef<string | null>(null);
   const expandedAssignmentIdRef = useRef<string | null>(null);
+  const sortedSessionsRef = useRef<WorkerSessionSummary[]>([]);
   expandedAssignmentIdRef.current = expandedAssignmentId;
+
+  useEffect(() => {
+    expandedInitRef.current = null;
+    setExpandedAssignmentId(null);
+    setAssignmentBuckets({});
+  }, [projectId, jobId]);
 
   const job = useMemo(
     () => sortedJobs.find((j) => j.id === jobId) ?? null,
@@ -181,17 +193,33 @@ export function WorkerSessionRightDockPane({
   const handleLogsLoaded = useCallback(
     (res: WorkerLogsResponseCompat) => {
       const incomingWorkers = Array.isArray(res.workers) ? res.workers : [];
-      if (incomingWorkers.length > 1) {
-        const ordered = sortWorkerSessionsActiveFirst(incomingWorkers);
-        const firstId = ordered[0]?.assignmentId ?? null;
-        if (firstId && expandedInitRef.current !== jobId) {
+      const ordered = sortWorkerSessionsActiveFirst(
+        consolidateWorkerSessions(incomingWorkers),
+      );
+      if (ordered.length > 1) {
+        const firstSession = ordered[0]!;
+        const firstId = firstSession.assignmentId;
+        const shouldInit = expandedInitRef.current !== jobId;
+        if (shouldInit) {
           expandedInitRef.current = jobId;
           setExpandedAssignmentId(firstId);
+        }
+        if (shouldInit || expandedAssignmentIdRef.current === firstId) {
+          const filteredEntries = (res.entries ?? []).filter((e) =>
+            matchesConsolidatedSessionAssignment(firstSession, e.assignmentId),
+          );
+          const allowedIds = new Set(filteredEntries.map((e) => e.id));
+          const filteredLogs = (res.messages ?? []).filter(
+            (m) => !m.id || allowedIds.has(m.id),
+          );
           setAssignmentBuckets((prev) => ({
             ...prev,
             [firstId]: {
-              logs: res.messages ?? [],
-              entries: res.entries ?? [],
+              logs: preserveIfUnchanged(prev[firstId]?.logs ?? [], filteredLogs),
+              entries: preserveIfUnchanged(
+                prev[firstId]?.entries ?? [],
+                filteredEntries,
+              ),
               loading: false,
               canSendMessage:
                 typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
@@ -208,12 +236,16 @@ export function WorkerSessionRightDockPane({
 
   const handleStreamEvent = useCallback((ev: WorkerStreamEventPayload) => {
     if (!ev.assignmentId) return;
+    const matchedSession = sortedSessionsRef.current.find((ws) =>
+      matchesConsolidatedSessionAssignment(ws, ev.assignmentId),
+    );
+    const bucketKey = matchedSession?.assignmentId ?? ev.assignmentId;
     setAssignmentBuckets((prev) => {
-      const existing = prev[ev.assignmentId!];
+      const existing = prev[bucketKey];
       if (!existing) return prev;
       return {
         ...prev,
-        [ev.assignmentId!]: {
+        [bucketKey]: {
           ...existing,
           entries: upsertWorkerStreamEntry(existing.entries, ev.entry),
           liveActivity: ev.liveActivity ?? existing.liveActivity,
@@ -257,6 +289,7 @@ export function WorkerSessionRightDockPane({
   });
 
   const {
+    activeJob: sessionActiveJob,
     workers: workerSessions,
     entries: streamEntries,
     rawLogs: logs,
@@ -270,10 +303,12 @@ export function WorkerSessionRightDockPane({
     sending,
     error: actionError,
     setError: setActionError,
+    nowMs: sessionNowMs,
     loadLogs,
     sendMessage,
     resetReadonlyMissing,
   } = session;
+  const resolvedJob = sessionActiveJob ?? job;
 
   useEffect(() => {
     if (isStandaloneMissingJob) {
@@ -328,17 +363,22 @@ export function WorkerSessionRightDockPane({
   );
 
   const sortedSessions = useMemo(
-    () => sortWorkerSessionsActiveFirst(workerSessions),
+    () =>
+      sortWorkerSessionsActiveFirst(
+        consolidateWorkerSessions(workerSessions),
+      ),
     [workerSessions],
   );
+  sortedSessionsRef.current = sortedSessions;
   const isMultiSession = sortedSessions.length > 1;
 
   useEffect(() => {
-    const resolvedTitle = job?.taskTitle ?? ticket?.title ?? job?.roleLabel;
+    const resolvedTitle =
+      resolvedJob?.taskTitle ?? ticket?.title ?? resolvedJob?.roleLabel;
     if (resolvedTitle) {
       updateTab({ title: resolvedTitle });
     }
-  }, [job?.roleLabel, job?.taskTitle, ticket?.title, updateTab]);
+  }, [resolvedJob?.roleLabel, resolvedJob?.taskTitle, ticket?.title, updateTab]);
 
   const effectiveLiveActivity =
     sessionLiveActivity ??
@@ -503,11 +543,13 @@ export function WorkerSessionRightDockPane({
       <FocusedTaskHeaderBanner
         projectId={projectId}
         taskId={jobId}
-        job={job}
+        job={resolvedJob}
         ticket={ticket}
         mergeItem={mergeItem}
         schedulingTickets={schedulingTickets}
         liveActivity={effectiveLiveActivity}
+        sessions={sortedSessions}
+        nowMs={sessionNowMs}
         compact
         onRefresh={() => {
           void loadState();
@@ -608,7 +650,7 @@ export function WorkerSessionRightDockPane({
                       session={{
                         sessionKey: `${projectId}:${jobId}:${ws.assignmentId}`,
                         projectId,
-                        taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
+                        taskTitle: resolvedJob?.taskTitle ?? ticket?.title ?? jobId,
                         roleLabel: ws.roleLabel,
                         jobStatus: ws.status,
                         entries: wsEntries,
@@ -621,7 +663,7 @@ export function WorkerSessionRightDockPane({
                         canSendMessage: wsCanSend,
                         cannotSendReason: bucket?.cannotSendReason ?? cannotSendReason,
                         sendMode: wsSendMode,
-                        showComposer: wsCanSend || Boolean(ws.isActive && job?.orcaDispatchId),
+                        showComposer: wsCanSend || Boolean(ws.isActive && resolvedJob?.orcaDispatchId),
                         draftText,
                         onDraftChange: setDraftText,
                         sending,
@@ -660,22 +702,22 @@ export function WorkerSessionRightDockPane({
             session={{
               sessionKey: `${projectId}:${jobId}:single`,
               projectId,
-              taskTitle: job?.taskTitle ?? ticket?.title ?? jobId,
-              roleLabel: job?.roleLabel ?? "Worker",
-              jobStatus: job?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found"),
+              taskTitle: resolvedJob?.taskTitle ?? ticket?.title ?? jobId,
+              roleLabel: resolvedJob?.roleLabel ?? "Worker",
+              jobStatus: resolvedJob?.status ?? ticket?.status ?? (loadingLogs ? "queued" : "not_found"),
               entries: streamEntries,
               rawLogs: logs,
               loading: loadingLogs,
               onRefresh: () => void loadLogs(),
               liveActivity: effectiveLiveActivity,
               jobErrorBanner:
-                job?.status === "failed" ? (job.lastError ?? null) : null,
+                resolvedJob?.status === "failed" ? (resolvedJob.lastError ?? null) : null,
             }}
             composer={{
               canSendMessage: effectiveCanSend,
               cannotSendReason,
               sendMode: effectiveSendMode,
-              showComposer: effectiveCanSend || Boolean(job?.orcaDispatchId),
+              showComposer: effectiveCanSend || Boolean(resolvedJob?.orcaDispatchId),
               draftText,
               onDraftChange: setDraftText,
               sending,

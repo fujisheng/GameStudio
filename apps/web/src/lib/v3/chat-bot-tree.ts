@@ -385,7 +385,18 @@ export function groupWorkersByParentBot({
       liveActivity: live,
       errorCategory: job.errorCategory ?? null,
     });
-    const isRunning = isActivelyExecutingPhase(executionPhase);
+    const isTerminalStatus =
+      status === "done" ||
+      status === "stopped" ||
+      status === "canceled" ||
+      status === "cancelled" ||
+      status === "failed" ||
+      job.ticketStatus === "merged" ||
+      job.ticketStatus === "stopped" ||
+      job.ticketStatus === "canceled" ||
+      job.ticketStatus === "cancelled" ||
+      job.ticketStatus === "failed";
+    const isRunning = !isTerminalStatus && isActivelyExecutingPhase(executionPhase);
     const isPreparing = isPreparingPhase(executionPhase);
     const isQueued =
       executionPhase === "waiting_schedule" || executionPhase === "waiting_executor";
@@ -631,6 +642,24 @@ export function getMemberDmSessions(
 
 function isRunningThreadStatus(status?: OrgThreadV3["activeTurnStatus"] | string | null): boolean {
   return status === "running" || status === "queued";
+}
+
+/**
+ * 判断一组线程中是否存在正在排队或执行中的 Bot 回合（与 buildChatSidebarModel 口径一致）。
+ */
+export function isAnyThreadTurnActive(
+  threads: ReadonlyArray<OrgThreadV3 | null | undefined>,
+  activeBotTurnsByThreadId?: Readonly<Record<string, ActiveBotTurnLike | undefined>>,
+  latestTurnOutcomeByThreadId?: Readonly<Record<string, LatestBotTurnOutcomeLike | undefined>>,
+): boolean {
+  return threads.some((thread) => {
+    if (!thread?.id) return false;
+    const liveTurn = activeBotTurnsByThreadId?.[thread.id];
+    if (liveTurn) return isRunningThreadStatus(liveTurn.status);
+    const latestOutcome = latestTurnOutcomeByThreadId?.[thread.id];
+    if (latestOutcome?.status) return isRunningThreadStatus(latestOutcome.status);
+    return isRunningThreadStatus(thread.activeTurnStatus);
+  });
 }
 
 export function computeEffectiveHumanPrefs(

@@ -414,7 +414,7 @@ describe("Item 107 · Bot typing indicator, streaming draft, spinning ring, zero
     expect((await screen.findByTestId("bot-typing-indicator")).textContent).toContain("正在输入…");
   });
 
-  it("restores spinning arc inside ChatMemberAvatar and reflects real-time activeBotTurnsByThreadId in chat-bot-tree", () => {
+  it("renders luminous flow aura inside ChatMemberAvatar and reflects real-time activeBotTurnsByThreadId in chat-bot-tree", () => {
     render(
       <ChatMemberAvatar
         kind="bot"
@@ -428,9 +428,11 @@ describe("Item 107 · Bot typing indicator, streaming draft, spinning ring, zero
     );
     const ring = screen.getByTestId("bot-running-ring-test");
     expect(ring.className).toContain("rounded-full");
-    expect(ring.className).toContain("-inset-[2px]");
-    expect(ring.className).toContain("ring-[1.5px]");
-    expect(ring.querySelector(".gs-comm-avatar-running-arc")).not.toBeNull();
+    expect(ring.className).toContain("gs-avatar-running-aura");
+    expect(ring).toHaveAttribute("data-avatar-running-aura", "luminous-flow");
+    expect(ring.querySelector("svg")).toBeNull();
+    expect(ring.querySelector(".gs-avatar-aura-ribbon")).not.toBeNull();
+    expect(ring.querySelector(".gs-avatar-aura-glow-ring")).not.toBeNull();
 
     const activeBotTurns = {
       [HOME_THREAD.id]: {

@@ -7,6 +7,7 @@ import type { SchedulingEngine } from "./scheduling-engine.js";
 import type { SchedulingTicket, TicketRecoveryInfo, TicketStatus, WorkerLiveActivity } from "./types.js";
 import type { WorkerActivityTracker } from "./worker-activity-tracker.js";
 import type { RecoveryTracker } from "./failure-recovery.js";
+import { countLogicalAssignmentAttempts } from "./worker-session-consolidation.js";
 import { resolveLedgerFileCandidates } from "../services/gamestudio-paths.js";
 
 function shortGlobalId(prefix: string): string {
@@ -529,7 +530,7 @@ export function buildGlobalCapsuleJobsPayload(
       roleLabel: t.roleLabel,
       status: mapTicketStatusToJobStatus(t.status),
       ticketStatus: t.status,
-      attemptNo: asgs.length || 1,
+      attemptNo: countLogicalAssignmentAttempts(asgs),
       agentId: t.providerId,
       modelId: t.modelId,
       effectiveModelLabel: t.modelId || "默认模型",

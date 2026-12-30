@@ -51,6 +51,8 @@ export interface ExecutionTelemetryPatch {
   nextRetryAt?: number | null;
   attemptNo?: number;
   maxAttempts?: number | null;
+  /** Must be true when reopening a ticket from a terminal status/phase back to active. */
+  allowReopen?: boolean;
 }
 
 export interface ExecutionTelemetryProgressPatch {
@@ -87,6 +89,44 @@ interface TicketTelemetryRow {
 }
 
 export const DEFAULT_PROGRESS_THROTTLE_MS = 300;
+
+const TERMINAL_TICKET_STATUSES = new Set([
+  "merged",
+  "stopped",
+  "canceled",
+  "cancelled",
+  "failed",
+]);
+
+function mapTerminalTicketStatusToPhase(
+  status: string | null | undefined,
+): ExecutionPhase | null {
+  const s = (status ?? "").trim().toLowerCase();
+  if (s === "merged") return "completed";
+  if (s === "failed") return "failed";
+  if (s === "stopped" || s === "canceled" || s === "cancelled") return "canceled";
+  return null;
+}
+
+function normalizeTerminalTelemetrySnapshot(
+  telemetry: ExecutionTelemetry,
+  terminalPhase: ExecutionPhase,
+): ExecutionTelemetry {
+  return sanitizeTelemetryStrings({
+    ...telemetry,
+    phase: terminalPhase,
+    lastActivitySummary: EXECUTION_PHASE_META[terminalPhase].labelZh,
+    waitingReason: null,
+    nextRetryAt: null,
+    ...(terminalPhase !== "failed"
+      ? {
+          errorCategory: null,
+          errorSummary: null,
+          recoveryActions: [],
+        }
+      : {}),
+  });
+}
 
 /**
  * Generates canonical one-click recovery actions for attention, retry, and
@@ -463,15 +503,24 @@ export class ExecutionTelemetryTracker {
     }
   }
 
-  private persistToDb(ticketId: string, telemetry: ExecutionTelemetry): void {
+  private persistToDb(
+    ticketId: string,
+    telemetry: ExecutionTelemetry,
+    allowReopen = false,
+  ): void {
     if (!this.options.db.open) return;
     try {
+      const sql =
+        !allowReopen && !isTerminalExecutionPhase(telemetry.phase)
+          ? `UPDATE scheduling_tickets
+             SET execution_phase = ?, execution_telemetry_json = ?
+             WHERE id = ?
+               AND LOWER(status) NOT IN ('merged', 'stopped', 'canceled', 'cancelled', 'failed')`
+          : `UPDATE scheduling_tickets
+             SET execution_phase = ?, execution_telemetry_json = ?
+             WHERE id = ?`;
       this.options.db
-        .prepare(
-          `UPDATE scheduling_tickets
-           SET execution_phase = ?, execution_telemetry_json = ?
-           WHERE id = ?`,
-        )
+        .prepare(sql)
         .run(telemetry.phase, JSON.stringify(telemetry), ticketId);
     } catch {
       // ignore if schema lacks telemetry columns in stripped unit test DBs
@@ -555,7 +604,11 @@ export class ExecutionTelemetryTracker {
           JSON.parse(row.execution_telemetry_json),
         );
         if (parsed.success) {
-          const safe = sanitizeTelemetryStrings(parsed.data);
+          let safe = sanitizeTelemetryStrings(parsed.data);
+          const terminalPhase = mapTerminalTicketStatusToPhase(row.status);
+          if (terminalPhase && !isTerminalExecutionPhase(safe.phase)) {
+            safe = normalizeTerminalTelemetrySnapshot(safe, terminalPhase);
+          }
           this.entries.set(ticketId, safe);
           return safe;
         }
@@ -638,7 +691,24 @@ export class ExecutionTelemetryTracker {
     this.clearPendingTimer(ticketId);
     const nowMs = this.now();
     const prev = this.entries.get(ticketId) ?? this.hydrateFromDb(ticketId);
-    const row = !prev || !patch.projectId ? this.readTicketRow(ticketId) : undefined;
+    const guardNonTerminal = !patch.allowReopen && !isTerminalExecutionPhase(phase);
+    const row =
+      !prev || !patch.projectId || guardNonTerminal
+        ? this.readTicketRow(ticketId)
+        : undefined;
+    if (guardNonTerminal) {
+      if (prev && isTerminalExecutionPhase(prev.phase)) {
+        return prev;
+      }
+      const dbTerminalPhase = mapTerminalTicketStatusToPhase(row?.status);
+      if (dbTerminalPhase) {
+        const terminalSnap = prev
+          ? normalizeTerminalTelemetrySnapshot(prev, dbTerminalPhase)
+          : buildFallbackTelemetry(dbTerminalPhase, row?.updated_at ?? nowMs, ticketId);
+        this.entries.set(ticketId, terminalSnap);
+        return terminalSnap;
+      }
+    }
     if (row || patch.projectId) {
       const existingMeta = this.metaByTicket.get(ticketId);
       this.metaByTicket.set(ticketId, {
@@ -787,7 +857,7 @@ export class ExecutionTelemetryTracker {
       sanitized = buildFallbackTelemetry(phase, nowMs, ticketId);
     }
     this.entries.set(ticketId, sanitized);
-    this.persistToDb(ticketId, sanitized);
+    this.persistToDb(ticketId, sanitized, Boolean(patch.allowReopen));
     this.emitWs(ticketId, sanitized, false, {
       projectId: patch.projectId,
       assignmentId: patch.assignmentId,
@@ -802,6 +872,20 @@ export class ExecutionTelemetryTracker {
     patch: ExecutionTelemetryProgressPatch,
   ): ExecutionTelemetry {
     const existing = this.entries.get(ticketId) ?? this.hydrateFromDb(ticketId);
+    if (existing && isTerminalExecutionPhase(existing.phase)) {
+      this.clearPendingTimer(ticketId);
+      return existing;
+    }
+    const dbRow = this.readTicketRow(ticketId);
+    if (dbRow && TERMINAL_TICKET_STATUSES.has(dbRow.status.trim().toLowerCase())) {
+      const dbTerminalPhase = mapTerminalTicketStatusToPhase(dbRow.status)!;
+      const terminalSnap = existing
+        ? normalizeTerminalTelemetrySnapshot(existing, dbTerminalPhase)
+        : buildFallbackTelemetry(dbTerminalPhase, dbRow.updated_at || this.now(), ticketId);
+      this.clearPendingTimer(ticketId);
+      this.entries.set(ticketId, terminalSnap);
+      return terminalSnap;
+    }
     if (patch.phase && (!existing || existing.phase !== patch.phase)) {
       return this.transitionPhase(ticketId, patch.phase, {
         projectId: patch.projectId,
@@ -868,7 +952,7 @@ export class ExecutionTelemetryTracker {
       const timer = setTimeout(() => {
         this.pendingProgressTimers.delete(ticketId);
         const latest = this.entries.get(ticketId);
-        if (!latest) return;
+        if (!latest || isTerminalExecutionPhase(latest.phase)) return;
         this.lastProgressEmitAt.set(ticketId, this.now());
         this.emitWs(ticketId, latest, true, {
           projectId: patch.projectId,

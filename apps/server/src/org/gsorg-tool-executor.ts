@@ -621,6 +621,9 @@ export class GsorgToolExecutor {
               ...(typeof args.payload === "object" && args.payload ? (args.payload as Record<string, unknown>) : {}),
               botTurnId: ctx.botTurnId,
               triggerHopCount: ctx.hopCount,
+              ...(ctx.triggerMessageId && threadId === ctx.triggerThreadId
+                ? { triggerMessageId: ctx.triggerMessageId }
+                : {}),
               ...(ctx.replyPolicy ? { replyPolicy: ctx.replyPolicy } : {}),
             },
             idempotencyKey,
@@ -726,6 +729,7 @@ export class GsorgToolExecutor {
             ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
             ...(ctx.triggerThreadId ? { originThreadId: ctx.triggerThreadId } : {}),
             ...(ctx.triggerMessageId ? { originMessageId: ctx.triggerMessageId } : {}),
+            ...(ctx.onBehalfOfMemberId ? { requesterMemberId: ctx.onBehalfOfMemberId } : {}),
             ownerMemberId: ctx.memberId,
             assigneeMemberId:
               typeof args.assigneeMemberId === "string" ? args.assigneeMemberId : undefined,

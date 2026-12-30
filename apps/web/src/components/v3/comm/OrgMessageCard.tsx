@@ -9,12 +9,14 @@ import {
   type StructuredMention,
   type WorkspaceModeV2,
 } from "@gamestudio/protocol";
-import { api } from "../../../lib/api";
+import { api, dispatchAttachmentUrl } from "../../../lib/api";
 import { extractMentionsFromOrgMessage } from "../../../lib/mentions/parser";
 import type { MentionMemberLike } from "../../../lib/mentions/types";
+import type { MediaLightboxItem } from "../../../lib/media-viewer";
 import { splitDiffFilePath } from "../../../lib/report-diff-utils";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
 import { useOptionalStudio } from "../../../lib/store";
+import { InlineMediaThumbnail, MediaLightbox } from "../../media";
 import { ChatAutolinkText } from "../../right-dock/ChatAutolinkText";
 import { StudioTooltip } from "../../ui/StudioTooltip";
 import { Button } from "../../ui/Button";
@@ -151,15 +153,19 @@ function parseReportLinks(payload: Record<string, unknown>): ParsedReportLink[] 
 
 function parseProgressItems(payload: Record<string, unknown>): ParsedProgressItem[] {
   const rawList =
-    Array.isArray(payload.items)
-      ? payload.items
-      : Array.isArray(payload.agents)
-        ? payload.agents
-        : Array.isArray(payload.tickets)
-          ? payload.tickets
-          : Array.isArray(payload.jobs)
-            ? payload.jobs
-            : [];
+    Array.isArray(payload.evolvedSteps)
+      ? payload.evolvedSteps
+      : Array.isArray(payload.steps)
+        ? payload.steps
+        : Array.isArray(payload.items)
+          ? payload.items
+          : Array.isArray(payload.agents)
+            ? payload.agents
+            : Array.isArray(payload.tickets)
+              ? payload.tickets
+              : Array.isArray(payload.jobs)
+                ? payload.jobs
+                : [];
   const out: ParsedProgressItem[] = [];
   for (const entry of rawList.slice(0, 8)) {
     if (!entry || typeof entry !== "object") continue;
@@ -305,6 +311,7 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   planned: "已规划",
   ready: "就绪",
   queued: "排队中",
+  starting: "启动中",
   active: "进行中",
   in_progress: "进行中",
   running: "运行中",
@@ -315,6 +322,8 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   waiting: "等待中",
   waiting_deps: "等待依赖",
   blocked: "阻塞中",
+  ready_to_merge: "待合入",
+  merging: "合入中",
   merge_blocked: "合入阻塞",
   changes_requested: "待修改",
   done: "已完成",
@@ -327,7 +336,9 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   exploring: "探索中",
   converted: "已转工单",
   stopped: "已停止",
+  interrupted: "已中断",
   failed: "失败",
+  canceled: "已取消",
   cancelled: "已取消",
 };
 
@@ -351,19 +362,24 @@ function statusToTone(status: string | null): StatusDotTone {
     case "in_review":
     case "waiting":
     case "waiting_deps":
+    case "ready_to_merge":
       return "warning";
     case "blocked":
     case "merge_blocked":
     case "failed":
       return "danger";
+    case "starting":
     case "active":
     case "in_progress":
     case "running":
+    case "merging":
     case "drafting":
     case "exploring":
       return "accent";
     case "stopped":
+    case "interrupted":
     case "superseded":
+    case "canceled":
     case "cancelled":
     default:
       return "neutral";
@@ -429,13 +445,108 @@ function parseGuardrailDetail(
   return {};
 }
 
-/** Returns true when a structured card fully replaces raw `message.bodyMd` (e.g. guardrail alerts). */
-export function shouldSuppressMessageBodyForCard(message: OrgMessage): boolean {
+function parseCardMediaItems(
+  projectId: string,
+  payload: Record<string, unknown>,
+): MediaLightboxItem[] {
+  const out: MediaLightboxItem[] = [];
+  const seen = new Set<string>();
+  const pushEntry = (entry: unknown, idx: number) => {
+    if (!entry || typeof entry !== "object") return;
+    const rec = entry as Record<string, unknown>;
+    const rawSrc = readString(rec, ["src", "url", "previewUrl", "thumbnailUrl", "thumbnailSrc"]);
+    const attId = readString(rec, ["attachmentId", "id"]);
+    const isImageFlag =
+      rec.isImage === true ||
+      Boolean(readString(rec, ["mimeType"])?.toLowerCase().startsWith("image/"));
+    const src = rawSrc || (isImageFlag && attId ? dispatchAttachmentUrl(projectId, attId) : null);
+    if (!src || seen.has(src)) return;
+    seen.add(src);
+    const title = readString(rec, ["alt", "title", "label", "name"]) || `预览图 ${idx + 1}`;
+    out.push({
+      id: attId || `card-media-${idx}`,
+      src,
+      thumbnailSrc: readString(rec, ["thumbnailSrc", "thumbnailUrl"]) ?? src,
+      alt: title,
+      title,
+      mimeType: readString(rec, ["mimeType"]) ?? undefined,
+    });
+  };
+  for (const key of ["evolvedMedia", "media", "screenshots", "previewImages", "images"]) {
+    const arr = payload[key];
+    if (Array.isArray(arr)) {
+      arr.forEach((entry, idx) => pushEntry(entry, idx));
+    }
+  }
+  if (Array.isArray(payload.attachments)) {
+    payload.attachments.forEach((entry, idx) => {
+      if (entry && typeof entry === "object") {
+        const rec = entry as Record<string, unknown>;
+        const mime = readString(rec, ["mimeType"]) ?? "";
+        if (rec.isImage === true || mime.toLowerCase().startsWith("image/")) {
+          pushEntry(entry, idx);
+        }
+      }
+    });
+  }
+  return out;
+}
+
+function normalizeComparableText(raw: string): string {
+  return raw.replace(/\s+/g, "").replace(/[「」“”"'`*_#.,，。：:·]/g, "").toLowerCase();
+}
+
+const AUTO_PROGRESS_BODY_RE = /^(?:执行进度[：:]|已派发\s*\d+\s*项|来自工作室通用调度[：:])/;
+
+function isGuardrailAlertMessage(message: OrgMessage): boolean {
   const payload = (message.payload ?? {}) as Record<string, unknown>;
   const cardKind = readString(payload, ["card", "cardKind", "kind"]);
   const normalizedCardKind = cardKind?.toLowerCase() ?? null;
   if (normalizedCardKind === "guardrail_alert") return true;
   if (readString(payload, ["guardrailReason"])) return true;
+  return false;
+}
+
+/**
+ * Returns true when a structured card fully replaces raw `message.bodyMd`
+ * (guardrail alerts, redundant `progress_capsule` headers, or duplicated `outcome_card` summaries).
+ */
+export function shouldSuppressMessageBodyForCard(message: OrgMessage): boolean {
+  if (isGuardrailAlertMessage(message)) return true;
+  const payload = (message.payload ?? {}) as Record<string, unknown>;
+  const cardKind = readString(payload, ["card", "cardKind", "kind"]);
+  const normalizedCardKind = cardKind?.toLowerCase() ?? null;
+
+  const trimmedBody = (message.bodyMd ?? "").trim();
+  if (!trimmedBody) return false;
+
+  if (normalizedCardKind === "progress_capsule") {
+    if (AUTO_PROGRESS_BODY_RE.test(trimmedBody)) return true;
+    const normBody = normalizeComparableText(trimmedBody);
+    const normSubject = normalizeComparableText(message.subject ?? "");
+    const normTitle = normalizeComparableText(readString(payload, ["title", "label"]) ?? "");
+    if (normBody && (normBody === normSubject || normBody === normTitle)) {
+      return true;
+    }
+  }
+
+  if (normalizedCardKind === "outcome_card" || normalizedCardKind === "mission_summary") {
+    const cardSummary = readString(payload, ["summary", "summaryMd", "executiveSummary", "detailMd"]);
+    if (cardSummary) {
+      const normBody = normalizeComparableText(trimmedBody);
+      const normSummary = normalizeComparableText(cardSummary);
+      if (normBody && normSummary) {
+        const probe = normSummary.slice(0, Math.min(32, normSummary.length));
+        if (normBody === normSummary || (probe.length >= 8 && normBody.includes(probe))) {
+          return true;
+        }
+        const bodyProbe = normBody.slice(0, Math.min(32, normBody.length));
+        if (bodyProbe.length >= 8 && normSummary.includes(bodyProbe)) {
+          return true;
+        }
+      }
+    }
+  }
   return false;
 }
 
@@ -518,6 +629,8 @@ export function OrgMessageCard({
   const [busyDecisionChoice, setBusyDecisionChoice] = useState<string | null>(null);
   const [localDecisionChoice, setLocalDecisionChoice] = useState<string | null>(null);
   const [explorePointsExpanded, setExplorePointsExpanded] = useState(false);
+  const [stepsExpanded, setStepsExpanded] = useState(false);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const payload = (message.payload ?? {}) as Record<string, unknown>;
@@ -545,12 +658,30 @@ export function OrgMessageCard({
   const hasDecisionCard = normalizedCardKind === "decision_card";
   const hasExplorePlanCard =
     normalizedCardKind === "explore_plan_card" || normalizedCardKind === "explore_plan";
-  const hasGuardrailAlertCard = shouldSuppressMessageBodyForCard(message);
+  const hasGuardrailAlertCard = isGuardrailAlertMessage(message);
 
   const hasDiffCard =
     normalizedCardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
+  const hasPrimaryStructuredCard =
+    hasGuardrailAlertCard ||
+    hasMissionOutcomeCard ||
+    hasProgressCapsuleCard ||
+    hasDecisionCard ||
+    hasExplorePlanCard ||
+    hasDiffCard;
   const workItemId = message.workItemId || readString(payload, ["workItemId"]);
-  const hasWorkItemCard = normalizedCardKind === "work_item" || Boolean(workItemId);
+  const hasWorkItemCard =
+    !hasPrimaryStructuredCard && (normalizedCardKind === "work_item" || Boolean(workItemId));
+  const workItemNumber = readFirstNumber(payload, ["workItemNumber", "itemNumber"]);
+  const workItemKeyLabel =
+    readString(payload, ["itemKey"]) ||
+    (workItemNumber !== null ? `WI-${workItemNumber}` : null) ||
+    "关联任务";
+  const cardMediaItems =
+    hasMissionOutcomeCard || hasProgressCapsuleCard
+      ? parseCardMediaItems(projectId, payload)
+      : [];
+  const outcomeEvolvedSteps = hasMissionOutcomeCard ? parseProgressItems(payload) : [];
   const hasReportCard =
     !hasMissionOutcomeCard &&
     (normalizedCardKind === "report" ||
@@ -1052,10 +1183,24 @@ export function OrgMessageCard({
                   (normalizedCardKind === "outcome_card" ? "成果验收卡" : "任务交付汇总")}
               </span>
             </div>
-            {missionMetaParts.length > 0 ? (
-              <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                {missionMetaParts.join(" · ")}
-              </span>
+            {missionMetaParts.length > 0 || workItemId ? (
+              <div className="flex shrink-0 items-center gap-2">
+                {workItemId ? (
+                  <button
+                    type="button"
+                    data-testid={`org-msg-card-work-item-link-${message.id}`}
+                    onClick={() => openWorkItem(workItemId)}
+                    className="gs-comm-link shrink-0 border-0 bg-transparent p-0 font-mono text-[11px] font-medium hover:underline"
+                  >
+                    {workItemKeyLabel} ›
+                  </button>
+                ) : null}
+                {missionMetaParts.length > 0 ? (
+                  <span className="shrink-0 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    {missionMetaParts.join(" · ")}
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -1068,6 +1213,88 @@ export function OrgMessageCard({
                 onMentionClick={onMentionClick}
               />
             </div>
+          ) : null}
+
+          {cardMediaItems.length > 0 ? (
+            <div
+              data-testid={`org-msg-media-strip-${message.id}`}
+              className="flex flex-wrap gap-2 pt-0.5"
+            >
+              {cardMediaItems.map((img, idx) => (
+                <InlineMediaThumbnail
+                  key={img.id}
+                  item={img}
+                  variant="strip"
+                  showFooter={false}
+                  onOpen={() => setLightboxIdx(idx)}
+                />
+              ))}
+            </div>
+          ) : null}
+
+          {outcomeEvolvedSteps.length > 0 ? (
+            outcomeEvolvedSteps.length >= 3 ? (
+              <div className="space-y-1.5 pt-0.5">
+                <button
+                  type="button"
+                  data-testid={`org-msg-steps-toggle-${message.id}`}
+                  aria-expanded={stepsExpanded}
+                  onClick={() => setStepsExpanded((v) => !v)}
+                  className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                >
+                  <StatusDot tone="success" size={6} />
+                  <span>{`已执行 ${outcomeEvolvedSteps.length} 步`}</span>
+                  <span aria-hidden="true">{stepsExpanded ? "▴" : "▾"}</span>
+                </button>
+                {stepsExpanded ? (
+                  <div className="gs-comm-step-timeline space-y-0.5 py-0.5">
+                    {outcomeEvolvedSteps.map((st) => (
+                      <button
+                        key={st.jobId}
+                        type="button"
+                        data-testid={`org-msg-progress-item-${message.id}-${st.jobId}`}
+                        onClick={() => openAgentSession(st.jobId)}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1 text-left text-[12px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[26px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5 text-[var(--foreground,var(--gs-text))]">
+                          <StatusDot
+                            tone={statusToTone(st.ticketStatus || st.status)}
+                            size={6}
+                          />
+                          <span className="truncate">{st.title}</span>
+                        </span>
+                        <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {formatStatusZh(st.ticketStatus || st.status)} ›
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="space-y-0.5 pt-0.5">
+                {outcomeEvolvedSteps.map((st) => (
+                  <button
+                    key={st.jobId}
+                    type="button"
+                    data-testid={`org-msg-progress-item-${message.id}-${st.jobId}`}
+                    onClick={() => openAgentSession(st.jobId)}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-2 py-1 text-left text-[12px] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[26px]"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 text-[var(--foreground,var(--gs-text))]">
+                      <StatusDot
+                        tone={statusToTone(st.ticketStatus || st.status)}
+                        size={6}
+                      />
+                      <span className="truncate">{st.title}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                      {formatStatusZh(st.ticketStatus || st.status)} ›
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )
           ) : null}
 
           {missionReportLinks.length > 0 || showOutcomePreviewAction || usageSummary || missionFileCount !== null ? (
@@ -1146,6 +1373,16 @@ export function OrgMessageCard({
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+              {workItemId ? (
+                <button
+                  type="button"
+                  data-testid={`org-msg-card-work-item-link-${message.id}`}
+                  onClick={() => openWorkItem(workItemId)}
+                  className="gs-comm-link shrink-0 border-0 bg-transparent p-0 font-mono text-[11px] font-medium hover:underline"
+                >
+                  {workItemKeyLabel} ›
+                </button>
+              ) : null}
               {progressCardStatus?.toLowerCase() === "blocked" ? (
                 <span className="font-sans text-[11px] text-[var(--destructive,var(--gs-danger))]">
                   阻塞中
@@ -1169,6 +1406,23 @@ export function OrgMessageCard({
               ) : null}
             </div>
           </div>
+
+          {cardMediaItems.length > 0 ? (
+            <div
+              data-testid={`org-msg-media-strip-${message.id}`}
+              className="flex flex-wrap gap-2 pt-0.5"
+            >
+              {cardMediaItems.map((img, idx) => (
+                <InlineMediaThumbnail
+                  key={img.id}
+                  item={img}
+                  variant="strip"
+                  showFooter={false}
+                  onOpen={() => setLightboxIdx(idx)}
+                />
+              ))}
+            </div>
+          ) : null}
 
           {progressItems.length > 0 ? (() => {
             const liveTelemetryMap = studio?.executionTelemetryByTicketId ?? {};
@@ -1213,47 +1467,80 @@ export function OrgMessageCard({
               }
             };
 
+            const shouldCollapseSteps = enrichedItems.length >= 3;
+            const showStepsList = !shouldCollapseSteps || stepsExpanded;
+            const completedStepCount = enrichedItems.filter(
+              (e) =>
+                e.phase === "completed" ||
+                ["done", "completed", "succeeded", "merged"].includes(
+                  (e.item.ticketStatus || e.item.status).toLowerCase(),
+                ),
+            ).length;
+
             return (
-              <div className="space-y-1 pt-0.5">
-                <div className="space-y-0.5">
-                  {enrichedItems.map(({ item, phase, meta, pct, degraded }) => (
-                    <button
-                      key={item.jobId}
-                      type="button"
-                      data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
-                      data-execution-phase={phase}
-                      onClick={() => openAgentSession(item.jobId)}
-                      className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[28px] sm:py-1"
-                    >
-                      <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
-                        <StatusDot tone={meta.tone} pulse={meta.pulse} size={6} />
-                        <span className="truncate">{item.title}</span>
-                        {item.roleLabel ? (
-                          <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                            · {item.roleLabel}
-                          </span>
-                        ) : null}
-                        {degraded ? (
-                          <StudioTooltip content={degraded.reasonSummary}>
-                            <span
-                              data-testid={`org-msg-degraded-${item.jobId}`}
-                              className="shrink-0 text-[11px] text-[var(--warning,var(--gs-warning))]"
-                            >
-                              降级自 {degraded.requestedModelId || degraded.requestedProviderId}
+              <div className="space-y-1.5 pt-0.5">
+                {shouldCollapseSteps ? (
+                  <button
+                    type="button"
+                    data-testid={`org-msg-steps-toggle-${message.id}`}
+                    aria-expanded={stepsExpanded}
+                    onClick={() => setStepsExpanded((v) => !v)}
+                    className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[7px] border-0 bg-[var(--muted-fill,var(--gs-surface-subtle))] px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    <StatusDot
+                      tone={completedStepCount >= enrichedItems.length ? "success" : "accent"}
+                      pulse={completedStepCount < enrichedItems.length}
+                      size={6}
+                    />
+                    <span>
+                      {completedStepCount >= enrichedItems.length
+                        ? `已执行 ${enrichedItems.length} 步`
+                        : `执行中 · 已完成 ${completedStepCount}/${enrichedItems.length} 步`}
+                    </span>
+                    <span aria-hidden="true">{stepsExpanded ? "▴" : "▾"}</span>
+                  </button>
+                ) : null}
+                {showStepsList ? (
+                  <div className={`space-y-0.5 ${shouldCollapseSteps ? "gs-comm-step-timeline" : ""}`}>
+                    {enrichedItems.map(({ item, phase, meta, pct, degraded }) => (
+                      <button
+                        key={item.jobId}
+                        type="button"
+                        data-testid={`org-msg-progress-item-${message.id}-${item.jobId}`}
+                        data-execution-phase={phase}
+                        onClick={() => openAgentSession(item.jobId)}
+                        className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[6px] px-2 py-2 text-left text-[12px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] sm:min-h-[28px] sm:py-1"
+                      >
+                        <span className="flex min-w-0 items-center gap-2 text-[var(--foreground,var(--gs-text))]">
+                          <StatusDot tone={meta.tone} pulse={meta.pulse} size={6} />
+                          <span className="truncate">{item.title}</span>
+                          {item.roleLabel ? (
+                            <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                              · {item.roleLabel}
                             </span>
-                          </StudioTooltip>
-                        ) : null}
-                      </span>
-                      <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {meta.shortLabelZh}
-                        {(phase === "checking_out_files" || phase === "downloading_lfs") && pct !== null
-                          ? ` ${pct}%`
-                          : ""}{" "}
-                        ›
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                          ) : null}
+                          {degraded ? (
+                            <StudioTooltip content={degraded.reasonSummary}>
+                              <span
+                                data-testid={`org-msg-degraded-${item.jobId}`}
+                                className="shrink-0 text-[11px] text-[var(--warning,var(--gs-warning))]"
+                              >
+                                降级自 {degraded.requestedModelId || degraded.requestedProviderId}
+                              </span>
+                            </StudioTooltip>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                          {meta.shortLabelZh}
+                          {(phase === "checking_out_files" || phase === "downloading_lfs") && pct !== null
+                            ? ` ${pct}%`
+                            : ""}{" "}
+                          ›
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
 
                 {recoveryAuthItem || recoveryModelItem ? (
                   <div
@@ -1692,6 +1979,15 @@ export function OrgMessageCard({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {cardMediaItems.length > 0 ? (
+        <MediaLightbox
+          open={lightboxIdx !== null}
+          items={cardMediaItems}
+          index={lightboxIdx ?? 0}
+          onIndexChange={(next) => setLightboxIdx(next)}
+          onClose={() => setLightboxIdx(null)}
+        />
       ) : null}
     </div>
   );

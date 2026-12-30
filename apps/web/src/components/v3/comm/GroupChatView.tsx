@@ -52,6 +52,10 @@ import {
 } from "../../chat/ChatSenderIdentity";
 import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
 import {
+  evolveOrgThreadMessages,
+  formatReplyPreviewSnippet,
+} from "../../../lib/v3/chat-message-evolution";
+import {
   fromOrgMessages,
   useChatOutlineScrollSpy,
 } from "../../../lib/chat-outline";
@@ -77,6 +81,7 @@ import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import { BotLiveTurnRow } from "./BotLiveTurnRow";
+import { ChatTurnQueueStrip } from "./ChatTurnQueueStrip";
 import {
   OrgMessageCard,
   hasRenderableOrgMessageCard,
@@ -348,10 +353,18 @@ export function GroupChatView({
         )
       : roots;
     return {
-      rootMessages: filteredRoots.sort((a, b) => a.createdAt - b.createdAt),
+      rootMessages: evolveOrgThreadMessages(filteredRoots),
       repliesByRootId: replyMap,
     };
   }, [messages, searchQuery]);
+
+  const messagesById = useMemo(() => {
+    const map = new Map<string, OrgMessage>();
+    for (const msg of messages) {
+      map.set(msg.id, msg);
+    }
+    return map;
+  }, [messages]);
 
   const openThreadDock = (rootMessageId?: string | null) => {
     rightDock?.openRightDockPane({
@@ -405,7 +418,7 @@ export function GroupChatView({
     setSending(true);
     setSendError(null);
     try {
-      await api.postOrgThreadMessage(projectId, thread.id, {
+      const posted = await api.postOrgThreadMessage(projectId, thread.id, {
         msgType,
         subject: "",
         bodyMd,
@@ -438,7 +451,7 @@ export function GroupChatView({
             return m ? isBotMemberKind(m.kind) : false;
           }) ??
           null;
-        liveTurn.beginOptimisticPending(firstBotId);
+        liveTurn.beginOptimisticPending(firstBotId, posted?.message?.id ?? null);
       }
       notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
@@ -565,7 +578,19 @@ export function GroupChatView({
     persistedMessages: messages,
     fallbackActiveTurnStatus: threadMeta.activeTurnStatus ?? thread.activeTurnStatus ?? null,
     enabled: !isDynamicClosed,
+    onRequestReconcile: () => void loadMessages(),
   });
+  const liveReplyAnchor = useMemo(() => {
+    if (!liveTurn.triggerMessageId) return null;
+    const target = messagesById.get(liveTurn.triggerMessageId);
+    if (!target) return null;
+    const lastRoot = rootMessages[rootMessages.length - 1];
+    if (lastRoot && lastRoot.id === target.id) return null;
+    return {
+      messageId: target.id,
+      preview: formatReplyPreviewSnippet(target.bodyMd || target.subject || "原消息"),
+    };
+  }, [liveTurn.triggerMessageId, messagesById, rootMessages]);
   useMarkOrgThreadRead({
     projectId,
     threadId: thread.id,
@@ -1137,6 +1162,8 @@ export function GroupChatView({
             identity={liveBotIdentity}
             statusLabel={liveTurn.statusLabel}
             draftText={liveTurn.draftText}
+            replyAnchor={liveReplyAnchor}
+            onJumpToMessage={handleSelectOutlineTurn}
             onClickAvatar={
               liveBotMember
                 ? () => openMemberProfile(liveBotMember.memberId, liveBotIdentity.displayName)
@@ -1206,15 +1233,24 @@ export function GroupChatView({
           />
         }
         slots={{
-          aboveShell: sendError ? (
-            <div
-              role="alert"
-              data-testid="group-chat-send-error"
-              className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
-            >
-              {sendError}
-            </div>
-          ) : null,
+          aboveShell: (
+            <>
+              <ChatTurnQueueStrip
+                activeTurns={liveTurn.activeTurns}
+                messages={messages}
+                onJumpToMessage={handleSelectOutlineTurn}
+              />
+              {sendError ? (
+                <div
+                  role="alert"
+                  data-testid="group-chat-send-error"
+                  className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
+                >
+                  {sendError}
+                </div>
+              ) : null}
+            </>
+          ),
           attachments: {
             enabled: true,
             allowLinks: true,

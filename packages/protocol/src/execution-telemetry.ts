@@ -380,21 +380,10 @@ export interface DeriveExecutionPhaseFromLegacyInput {
 export function deriveExecutionPhaseFromLegacy(
   input: DeriveExecutionPhaseFromLegacyInput,
 ): ExecutionPhase {
-  const rawPhase = input.telemetry?.phase ?? input.telemetryPhase;
-  if (rawPhase) {
-    const parsed = ExecutionPhaseSchema.safeParse(rawPhase);
-    if (parsed.success) return parsed.data;
-  }
-
   const ticketStatus = (input.ticketStatus ?? "").trim().toLowerCase();
   const jobStatus = (input.jobStatus ?? "").trim().toLowerCase();
-  const recoveryState = (input.recoveryState ?? "").trim().toLowerCase();
-  const livePhase = (input.liveActivity?.phase ?? input.liveActivityPhase ?? "")
-    .trim()
-    .toLowerCase();
-  const errorCategory = (input.errorCategory ?? "").trim().toLowerCase();
-  const reasonText = `${input.retainedReason ?? ""} ${input.lastError ?? ""}`;
 
+  // Terminal ticket/job statuses are authoritative and must never be inverted by stale telemetry
   if (ticketStatus === "merged" || jobStatus === "done") {
     return "completed";
   }
@@ -411,6 +400,20 @@ export function deriveExecutionPhaseFromLegacy(
   if (ticketStatus === "failed" || jobStatus === "failed") {
     return "failed";
   }
+
+  const rawPhase = input.telemetry?.phase ?? input.telemetryPhase;
+  if (rawPhase) {
+    const parsed = ExecutionPhaseSchema.safeParse(rawPhase);
+    if (parsed.success) return parsed.data;
+  }
+
+  const recoveryState = (input.recoveryState ?? "").trim().toLowerCase();
+  const livePhase = (input.liveActivity?.phase ?? input.liveActivityPhase ?? "")
+    .trim()
+    .toLowerCase();
+  const errorCategory = (input.errorCategory ?? "").trim().toLowerCase();
+  const reasonText = `${input.retainedReason ?? ""} ${input.lastError ?? ""}`;
+
   if (
     errorCategory === "auth_failed" ||
     errorCategory === "credential_expired" ||

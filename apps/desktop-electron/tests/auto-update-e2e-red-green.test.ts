@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_MINISIGN_PUBKEY_B64 } from "../src/contracts.js";
-import { isInstallDirWritable } from "../src/paths.js";
+import { compareSemverStrings, isInstallDirWritable } from "../src/paths.js";
 import {
   buildWindowsDelayedInstallerCommand,
   generateSyntheticMinisignKeypair,
@@ -16,6 +16,7 @@ import {
 } from "../src/updater.js";
 import { generateWindowsNsisScript } from "../scripts/package-win.mjs";
 import {
+  derivePhaseETargetVersion,
   startMockWindowsUpdateReleaseServers,
   verifyPhaseEUpdateCapture,
 } from "../../../scripts/verify-desktop-electron-windows-packaged.mjs";
@@ -209,6 +210,19 @@ describe("Windows auto-update E2E regression & Phase E helpers", () => {
       }) as unknown as typeof import("node:child_process").spawn,
     });
     expect(attempts).toBe(2);
+  });
+
+  it("derives Phase E target version strictly newer than any installed SemVer version", () => {
+    expect(derivePhaseETargetVersion("0.9.3")).toBe("0.9.4-e2e");
+    expect(derivePhaseETargetVersion("0.9.4")).toBe("0.9.5-e2e");
+    expect(derivePhaseETargetVersion("v1.2.9")).toBe("1.2.10-e2e");
+    expect(derivePhaseETargetVersion("0.9.4-rc.1")).toBe("0.9.5-e2e");
+    for (const version of ["0.9.3", "0.9.4", "0.9.4-rc.1", "1.0.0", "2.10.99"]) {
+      const target = derivePhaseETargetVersion(version);
+      expect(compareSemverStrings(target, version)).toBeGreaterThan(0);
+    }
+    expect(() => derivePhaseETargetVersion("")).toThrow(/Invalid installed app version/);
+    expect(() => derivePhaseETargetVersion("bad")).toThrow(/Invalid installed app version/);
   });
 
   it("verifies Phase E mock 2-hop 302 servers and installer capture receipt helper", async () => {

@@ -2420,20 +2420,56 @@ export class BotTurnRunner {
       let costUsd = Math.max(0, Number((result.estimatedCostUsd ?? 0).toFixed(6)));
       let usedMandatoryFallback = false;
 
-      const hasAuthoredMsgInDb = (): boolean => {
-        if (!initial.thread_id) return false;
-        const row = this.db
+      const SYSTEM_MIRRORED_CARD_KINDS = new Set([
+        "progress_capsule",
+        "outcome_card",
+        "decision_card",
+        "mission_summary",
+        "explore_plan_card",
+        "explore_plan",
+        "guardrail_alert",
+      ]);
+
+      const findExplicitAuthoredMsgIdInDb = (
+        targetThreadId: string | null | undefined,
+      ): string | null => {
+        if (!targetThreadId) return null;
+        const rows = this.db
           .prepare(
-            `SELECT id FROM ${t.orgMessages}
+            `SELECT id, payload_json, idempotency_key FROM ${t.orgMessages}
              WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
                AND created_at >= ? AND msg_type <> 'system'
-             LIMIT 1`,
+             ORDER BY created_at DESC, rowid DESC`,
           )
-          .get(initial.project_id, initial.thread_id, initial.member_id, startedAt) as
-          | { id: string }
-          | undefined;
-        return Boolean(row?.id);
+          .all(initial.project_id, targetThreadId, initial.member_id, startedAt) as Array<{
+          id: string;
+          payload_json: string | null;
+          idempotency_key: string | null;
+        }>;
+        for (const row of rows) {
+          if (row.idempotency_key?.startsWith("card:")) {
+            continue;
+          }
+          const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+          if (payload.systemMirrored === true) {
+            continue;
+          }
+          if (
+            typeof payload.cardKind === "string" &&
+            SYSTEM_MIRRORED_CARD_KINDS.has(payload.cardKind)
+          ) {
+            continue;
+          }
+          if (payload.botTurnId !== turnId) {
+            continue;
+          }
+          return row.id;
+        }
+        return null;
       };
+
+      const hasAuthoredMsgInDb = (): boolean =>
+        Boolean(findExplicitAuthoredMsgIdInDb(initial.thread_id));
 
       let hasPostedMessageInTurn =
         actions.some(
@@ -2707,19 +2743,9 @@ export class BotTurnRunner {
         let summaryMessageId: string | null = null;
         const targetThreadId = closureMeta.targetThreadId ?? initial.thread_id ?? null;
         if (targetThreadId) {
-          const authoredMsg = this.db
-            .prepare(
-              `SELECT id FROM ${t.orgMessages}
-               WHERE project_id = ? AND thread_id = ? AND author_member_id = ?
-                 AND created_at >= ? AND msg_type <> 'system'
-               ORDER BY created_at DESC, rowid DESC
-               LIMIT 1`,
-            )
-            .get(initial.project_id, targetThreadId, initial.member_id, startedAt) as
-            | { id: string }
-            | undefined;
-          if (authoredMsg?.id) {
-            summaryMessageId = authoredMsg.id;
+          const authoredMsgId = findExplicitAuthoredMsgIdInDb(targetThreadId);
+          if (authoredMsgId) {
+            summaryMessageId = authoredMsgId;
             flushDeltaBuffer(true);
           } else if (outputText && !isNoReply) {
             flushDeltaBuffer(true);

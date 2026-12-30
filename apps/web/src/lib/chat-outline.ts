@@ -102,8 +102,27 @@ export function fromDispatchOutline(
     }));
 }
 
+function isBotTurnLinkedReply(msg: OrgMessage): boolean {
+  if (msg.msgType === "status") return false;
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  if (payload.systemMirrored === true) return false;
+  const rawCardKind =
+    typeof payload.cardKind === "string"
+      ? payload.cardKind
+      : typeof payload.card === "string"
+        ? payload.card
+        : typeof payload.kind === "string"
+          ? payload.kind
+          : "";
+  if (rawCardKind.trim().toLowerCase() === "progress_capsule") return false;
+  return Boolean(
+    (typeof payload.botTurnId === "string" && payload.botTurnId.trim()) ||
+      payload.autoPostedPlainText === true,
+  );
+}
+
 /**
- * 适配器 2：群聊 / 1v1 组织消息（排除线程回复，严格时间正序）。
+ * 适配器 2：群聊 / 1v1 组织消息（排除普通线程子回复，保留关联 botTurnId 的正文回复，严格时间正序）。
  */
 export function fromOrgMessages(
   messages: ReadonlyArray<OrgMessage>,
@@ -115,7 +134,7 @@ export function fromOrgMessages(
 ): ChatOutlineTurnItem[] {
   const { currentMemberId = null, currentUserId = null, mode = "dm" } = options;
   const roots = messages
-    .filter((m) => !m.replyToMessageId)
+    .filter((m) => !m.replyToMessageId || isBotTurnLinkedReply(m))
     .sort((a, b) => a.createdAt - b.createdAt);
 
   const out: ChatOutlineTurnItem[] = [];
@@ -126,13 +145,14 @@ export function fromOrgMessages(
       currentMemberId,
       currentUserId,
     });
+    const isBotLinked = !isSelf && isBotTurnLinkedReply(msg);
     const isMilestone =
       mode === "group" &&
       (msg.msgType === "decision" ||
         msg.msgType === "handoff" ||
         msg.msgType === "question");
 
-    if (mode === "dm" && !isSelf) {
+    if (mode === "dm" && !isSelf && !isBotLinked) {
       continue;
     }
     if (mode === "group" && !isSelf && !isMilestone) {
@@ -143,7 +163,7 @@ export function fromOrgMessages(
     out.push({
       id: msg.id,
       turnIndex,
-      role: isSelf ? "user" : "milestone",
+      role: isSelf ? "user" : mode === "dm" ? "assistant" : "milestone",
       preview: formatOutlinePreview(msg.bodyMd),
       createdAt: msg.createdAt,
       loaded: true,

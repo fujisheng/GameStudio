@@ -73,16 +73,16 @@ export function missionStatusToTone(status: SupervisorMission["status"]): Status
 }
 
 /**
- * Selects the single highest-priority active or recently completed mission (within 24h).
- * Ignores canceled missions so quiet/idle chats never show stale placeholder cards.
+ * Returns all eligible active missions ordered by status priority & recency,
+ * or the single most recent completed mission within 24h when none are active.
  */
-export function selectPrimaryBriefMission(
+export function selectActiveBriefMissions(
   missions: ReadonlyArray<SupervisorMission> | null | undefined,
   referenceNowMs?: number,
-): SupervisorMission | null {
-  if (!missions || missions.length === 0) return null;
+): SupervisorMission[] {
+  if (!missions || missions.length === 0) return [];
   const nonCanceled = missions.filter((m) => m.status !== "canceled");
-  if (nonCanceled.length === 0) return null;
+  if (nonCanceled.length === 0) return [];
 
   const nowMs = Date.now();
   const refMs = typeof referenceNowMs === "number" && Number.isFinite(referenceNowMs)
@@ -106,7 +106,7 @@ export function selectPrimaryBriefMission(
       if (pb !== pa) return pb - pa;
       return b.updatedAt - a.updatedAt;
     });
-  if (active.length > 0) return active[0]!;
+  if (active.length > 0) return active;
 
   const recentCompleted = nonCanceled
     .filter((m) => {
@@ -120,7 +120,18 @@ export function selectPrimaryBriefMission(
       );
     })
     .sort((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt));
-  return recentCompleted[0] ?? null;
+  return recentCompleted[0] ? [recentCompleted[0]] : [];
+}
+
+/**
+ * Selects the single highest-priority active or recently completed mission (within 24h).
+ * Ignores canceled missions so quiet/idle chats never show stale placeholder cards.
+ */
+export function selectPrimaryBriefMission(
+  missions: ReadonlyArray<SupervisorMission> | null | undefined,
+  referenceNowMs?: number,
+): SupervisorMission | null {
+  return selectActiveBriefMissions(missions, referenceNowMs)[0] ?? null;
 }
 
 export interface SupervisorBriefCardProps {

@@ -914,6 +914,7 @@ export async function handleLaunchAssignmentEffect(
     workspaceMode: mapLegacyWorkspaceMode(
       ticket.requestedWorkspaceMode ?? ticket.workspaceMode,
     ),
+    allowReopen: true,
   });
 
   // Proactive quota & capability avoidance: skip cooled/below-buffer/incapable pools before spawning a doomed CLI process
@@ -2035,7 +2036,7 @@ export async function handleLaunchAssignmentEffect(
         host.state.activeSessionTokens.set(sid, workerToken);
         host.state.ticketActiveSessionId.set(ticket.id, sid);
         host.state.activityTracker.start(ticket.id);
-        host.telemetryTracker.transitionPhase(ticket.id, "executing", {
+        host.telemetryTracker.transitionPhase(ticket.id, "waiting_model", {
           projectId: refreshedTicket.projectId,
           assignmentId: assignment.id,
           workItemId: refreshedTicket.itemId ?? null,
@@ -2045,6 +2046,7 @@ export async function handleLaunchAssignmentEffect(
           workspaceMode: activeLease?.mode ?? preflight.estimatedWorkspaceMode,
           workspacePath: workerCwd,
           branchName: refreshedTicket.branchName,
+          lastActivitySummary: "会话已就绪，正在等待模型响应",
         });
         host.engine.markInputsDelivered(ticket.id, pendingIds);
         host.workerStreams.updateDeliveryStatusByTriggers(
@@ -2160,26 +2162,49 @@ export async function handleLaunchAssignmentEffect(
         }
 
         if (tracked.changed) {
-          const nextPhase =
-            tracked.activity.phase === "thinking" ||
-            tracked.activity.phase === "responding"
-              ? "waiting_model"
-              : tracked.activity.phase === "waiting_human"
-                ? "waiting_user_approval"
-                : "executing";
-          try {
-            host.telemetryTracker.updateProgress(ticket.id, {
-              projectId: ticket.projectId,
-              assignmentId: assignment.id,
-              phase: nextPhase,
-              lastActivityAt: tracked.activity.lastEventAt,
-              lastActivitySummary: tracked.activity.currentToolTitle ?? undefined,
-            });
-          } catch (err) {
-            console.warn(
-              "[worker-runner] telemetry updateProgress failed:",
-              redactSensitiveText(err instanceof Error ? err.message : String(err)),
-            );
+          const liveTicket = host.engine.getTicket(ticket.id);
+          const liveStatus = (liveTicket?.status ?? "").trim().toLowerCase();
+          const isTerminalOrSuperseded =
+            !liveTicket ||
+            liveTicket.activeAssignmentId !== assignment.id ||
+            liveStatus === "merged" ||
+            liveStatus === "stopped" ||
+            liveStatus === "canceled" ||
+            liveStatus === "cancelled" ||
+            liveStatus === "failed";
+          if (!isTerminalOrSuperseded) {
+            let nextPhase: "waiting_model" | "waiting_user_approval" | "executing" = "executing";
+            let activitySummary: string | undefined = tracked.activity.currentToolTitle ?? undefined;
+            if (tracked.activity.phase === "initializing") {
+              nextPhase = "waiting_model";
+              activitySummary = "正在等待模型响应";
+            } else if (tracked.activity.phase === "thinking") {
+              nextPhase = "executing";
+              activitySummary = tracked.activity.currentToolTitle || "正在思考分析";
+            } else if (tracked.activity.phase === "responding") {
+              nextPhase = "executing";
+              activitySummary = tracked.activity.currentToolTitle || "正在生成回复";
+            } else if (tracked.activity.phase === "waiting_human") {
+              nextPhase = "waiting_user_approval";
+              activitySummary = tracked.activity.currentToolTitle || "等待人工确认";
+            } else {
+              nextPhase = "executing";
+              activitySummary = tracked.activity.currentToolTitle || "正在执行任务";
+            }
+            try {
+              host.telemetryTracker.updateProgress(ticket.id, {
+                projectId: ticket.projectId,
+                assignmentId: assignment.id,
+                phase: nextPhase,
+                lastActivityAt: tracked.activity.lastEventAt,
+                lastActivitySummary: activitySummary,
+              });
+            } catch (err) {
+              console.warn(
+                "[worker-runner] telemetry updateProgress failed:",
+                redactSensitiveText(err instanceof Error ? err.message : String(err)),
+              );
+            }
           }
           notifyLiveLogUpdate();
         }

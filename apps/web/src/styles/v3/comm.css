@@ -55,14 +55,145 @@ html[data-theme="dark"] .gs-comm-member-row-mobile[data-highlighted="true"] .gs-
 }
 
 .gs-comm-avatar-running-ring {
-  color: var(--brand, var(--gs-accent));
+  --gs-aura-primary: var(--brand, var(--gs-accent));
+  --gs-aura-accent: color-mix(in oklab, var(--info, var(--brand, var(--gs-accent))) 78%, var(--brand, var(--gs-accent)));
+  --gs-aura-secondary: color-mix(in oklab, var(--category, var(--brand, var(--gs-accent))) 64%, var(--brand, var(--gs-accent)));
+  --gs-aura-head: color-mix(in oklab, var(--gs-aura-accent) 76%, oklch(0.99 0 0));
+  --gs-aura-track-opacity: 0.22;
+  --gs-aura-glow-opacity-min: 0.30;
+  --gs-aura-glow-opacity-max: 0.56;
+  --gs-aura-outset: 3px;
+  --gs-aura-stroke: 2.35px;
+  --gs-aura-blur: 3.1px;
+  --gs-aura-comet-gradient: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 40deg,
+    color-mix(in oklab, var(--gs-aura-secondary) 22%, transparent) 106deg,
+    color-mix(in oklab, var(--gs-aura-primary) 10%, transparent) 164deg,
+    color-mix(in oklab, var(--gs-aura-secondary) 34%, transparent) 222deg,
+    color-mix(in oklab, var(--gs-aura-primary) 72%, transparent) 274deg,
+    var(--gs-aura-accent) 312deg,
+    var(--gs-aura-head) 330deg,
+    color-mix(in oklab, var(--gs-aura-accent) 34%, transparent) 348deg,
+    transparent 360deg
+  );
+  --gs-aura-shimmer-gradient: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    color-mix(in oklab, var(--gs-aura-secondary) 46%, transparent) 58deg,
+    transparent 120deg,
+    transparent 190deg,
+    color-mix(in oklab, var(--gs-aura-accent) 42%, transparent) 246deg,
+    transparent 308deg,
+    transparent 360deg
+  );
+  inset: calc(var(--gs-aura-outset) * -1);
+  color: var(--gs-aura-primary);
 }
 
 html[data-theme="dark"] .gs-comm-avatar-running-ring {
-  color: var(--info, var(--brand, var(--gs-accent)));
+  --gs-aura-primary: var(--info, var(--brand, var(--gs-accent)));
+  --gs-aura-accent: color-mix(in oklab, var(--info, var(--brand, var(--gs-accent))) 82%, oklch(0.98 0.02 220));
+  --gs-aura-secondary: color-mix(in oklab, var(--category, var(--brand, var(--gs-accent))) 72%, var(--brand, var(--gs-accent)));
+  --gs-aura-head: color-mix(in oklab, var(--gs-aura-accent) 56%, oklch(0.99 0 0));
+  --gs-aura-track-opacity: 0.24;
+  --gs-aura-glow-opacity-min: 0.42;
+  --gs-aura-glow-opacity-max: 0.72;
 }
 
-@keyframes gsAvatarRingSpin {
+.gs-avatar-running-aura--sm {
+  --gs-aura-outset: 2px;
+  --gs-aura-stroke: 1.5px;
+  --gs-aura-blur: 1.6px;
+}
+
+.gs-avatar-running-aura--md {
+  --gs-aura-outset: 2.5px;
+  --gs-aura-stroke: 2px;
+  --gs-aura-blur: 2.4px;
+}
+
+.gs-avatar-running-aura--chat {
+  --gs-aura-outset: 2.5px;
+  --gs-aura-stroke: 2.15px;
+  --gs-aura-blur: 2.75px;
+}
+
+.gs-avatar-running-aura--lg {
+  --gs-aura-outset: 3px;
+  --gs-aura-stroke: 2.35px;
+  --gs-aura-blur: 3.1px;
+}
+
+.gs-avatar-aura-track,
+.gs-avatar-aura-glow-wrap,
+.gs-avatar-aura-glow-ring,
+.gs-avatar-aura-ribbon,
+.gs-avatar-aura-shimmer {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.gs-avatar-aura-track,
+.gs-avatar-aura-glow-ring,
+.gs-avatar-aura-ribbon,
+.gs-avatar-aura-shimmer {
+  padding: var(--gs-aura-stroke);
+  -webkit-mask:
+    linear-gradient(oklch(0 0 0) 0 0) content-box,
+    linear-gradient(oklch(0 0 0) 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(oklch(0 0 0) 0 0) content-box,
+    linear-gradient(oklch(0 0 0) 0 0);
+  mask-composite: exclude;
+}
+
+.gs-avatar-aura-track {
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in oklab, var(--gs-aura-primary) 54%, transparent),
+    color-mix(in oklab, var(--gs-aura-secondary) 46%, transparent),
+    color-mix(in oklab, var(--gs-aura-accent) 58%, transparent),
+    color-mix(in oklab, var(--gs-aura-primary) 54%, transparent)
+  );
+  opacity: var(--gs-aura-track-opacity);
+}
+
+.gs-avatar-aura-glow-wrap {
+  filter: blur(var(--gs-aura-blur));
+  opacity: var(--gs-aura-glow-opacity-min);
+  animation: gsAvatarAuraBreathe 3.2s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.gs-avatar-aura-glow-ring {
+  background: var(--gs-aura-comet-gradient);
+  animation: gsAvatarAuraOrbit 2.15s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.gs-avatar-aura-ribbon {
+  background: var(--gs-aura-comet-gradient);
+  animation: gsAvatarAuraOrbit 2.15s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.gs-avatar-aura-shimmer {
+  background: var(--gs-aura-shimmer-gradient);
+  opacity: 0.42;
+  animation: gsAvatarAuraCounterOrbit 3.6s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+@keyframes gsAvatarAuraOrbit {
   from {
     transform: rotate(0deg);
   }
@@ -71,10 +202,23 @@ html[data-theme="dark"] .gs-comm-avatar-running-ring {
   }
 }
 
-.gs-comm-avatar-running-arc {
-  animation: gsAvatarRingSpin 1.15s linear infinite;
-  transform-origin: center;
-  will-change: transform;
+@keyframes gsAvatarAuraCounterOrbit {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes gsAvatarAuraBreathe {
+  0%,
+  100% {
+    opacity: var(--gs-aura-glow-opacity-min);
+  }
+  50% {
+    opacity: var(--gs-aura-glow-opacity-max);
+  }
 }
 
 @keyframes gsTypingDotPulse {
@@ -114,8 +258,24 @@ html[data-theme="dark"] .gs-comm-avatar-running-ring {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .gs-comm-avatar-running-arc {
+  .gs-avatar-aura-glow-wrap {
     animation: none;
+    opacity: 0.45;
+  }
+
+  .gs-avatar-aura-glow-ring,
+  .gs-avatar-aura-ribbon {
+    animation: none;
+    transform: rotate(-35deg);
+  }
+
+  .gs-avatar-aura-shimmer {
+    animation: none;
+    opacity: 0;
+  }
+
+  .gs-avatar-aura-track {
+    opacity: 0.55;
   }
 
   .gs-typing-dot {
@@ -125,8 +285,24 @@ html[data-theme="dark"] .gs-comm-avatar-running-ring {
   }
 }
 
-html[data-reduced-motion="true"] .gs-comm-avatar-running-arc {
+html[data-reduced-motion="true"] .gs-avatar-aura-glow-wrap {
   animation: none;
+  opacity: 0.45;
+}
+
+html[data-reduced-motion="true"] .gs-avatar-aura-glow-ring,
+html[data-reduced-motion="true"] .gs-avatar-aura-ribbon {
+  animation: none;
+  transform: rotate(-35deg);
+}
+
+html[data-reduced-motion="true"] .gs-avatar-aura-shimmer {
+  animation: none;
+  opacity: 0;
+}
+
+html[data-reduced-motion="true"] .gs-avatar-aura-track {
+  opacity: 0.55;
 }
 
 html[data-reduced-motion="true"] .gs-typing-dot {
@@ -973,4 +1149,33 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   font-size: 12px;
   line-height: 18px;
   text-align: center;
+}
+
+/* Plan A+ · Lightweight reply anchor & collapsible multi-step timeline */
+.gs-comm-reply-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 1px 4px;
+  margin-left: -4px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-comm-reply-anchor:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-comm-step-timeline {
+  border-left: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  margin-left: 4px;
+  padding-left: 10px;
 }

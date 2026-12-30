@@ -96,6 +96,7 @@ import {
   isReopenableWorkerStatus,
   isTerminalWorkerJobStatus,
   parsePlanChecklistStats,
+  resolveQuietSystemEventDivider,
   sliceExpandedProcessEntries,
   type DescribedToolCall,
 } from "../lib/worker-stream-presenter";
@@ -2154,13 +2155,27 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                     if (isRedundantInitialSessionStart) {
                       return null;
                     }
+                    const divider = resolveQuietSystemEventDivider(blocks, blockIdx);
+                    if (divider.skip) {
+                      return null;
+                    }
                     return (
                       <div
                         key={entry.id}
+                        data-testid={
+                          divider.isResumeDivider
+                            ? "worker-resume-divider"
+                            : undefined
+                        }
                         className="mt-2 flex items-center justify-center gap-2 py-0.5 text-[11px] text-[var(--muted-foreground)]"
                       >
                         <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
-                        <span className="truncate max-w-[85%]">{entry.body}</span>
+                        <span
+                          title={divider.title}
+                          className="truncate max-w-[85%]"
+                        >
+                          {divider.text}
+                        </span>
                         <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
                       </div>
                     );

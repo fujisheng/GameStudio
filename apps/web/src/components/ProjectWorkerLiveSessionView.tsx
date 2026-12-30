@@ -21,6 +21,10 @@ import { clearProjectOverviewCache, useProjectOverviewData } from "../lib/v3/use
 import { invalidateScopedWorkItemsCache } from "../lib/v3/use-scoped-work-items";
 import { useOptionalWorkspaceV3 } from "../lib/v3/workspace-context";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
+import {
+  consolidateWorkerSessions,
+  resolveEffectiveSessionStartMs,
+} from "../lib/worker-session-consolidation";
 
 const EMPTY_WORKER_SESSIONS: WorkerSessionSummary[] = [];
 
@@ -199,9 +203,11 @@ export function ProjectWorkerLiveSessionView({
 
   const effectiveWorkers = useMemo(
     () =>
-      workers.length > 0
-        ? workers
-        : activeJob?.workerSessions ?? EMPTY_WORKER_SESSIONS,
+      consolidateWorkerSessions(
+        workers.length > 0
+          ? workers
+          : activeJob?.workerSessions ?? EMPTY_WORKER_SESSIONS,
+      ),
     [workers, activeJob?.workerSessions],
   );
   const effectiveLiveActivity = liveActivity ?? activeJob?.liveActivity ?? null;
@@ -491,7 +497,7 @@ export function ProjectWorkerLiveSessionView({
     };
   }, [setActiveWorkerSessionHeader]);
 
-  const startMs = activeJob?.startedAt ?? activeJob?.createdAt ?? null;
+  const startMs = resolveEffectiveSessionStartMs(activeJob, effectiveWorkers);
   const endMs =
     activeJob?.finishedAt ??
     (isJobActive ? nowMs : activeJob?.updatedAt ?? nowMs);

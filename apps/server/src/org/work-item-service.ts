@@ -1845,8 +1845,12 @@ export class WorkItemService {
     const progressPct = initialStatus === "done" ? 100 : data.progressPct;
     const requesterMemberId =
       data.requesterMemberId ??
-      actor.memberId ??
-      this.resolveHumanRequester(projectId, null, originMessageId);
+      (actor.actorKind === "bot"
+        ? (this.resolveHumanRequester(projectId, null, originMessageId) ??
+            actor.memberId ??
+            null)
+        : (actor.memberId ??
+            this.resolveHumanRequester(projectId, null, originMessageId)));
 
     this.db.transaction(() => {
       const nextNumRow = this.db
@@ -3263,6 +3267,21 @@ export class WorkItemService {
             )
             .run(newId("wil"), existingItem.id, resolvedOriginThreadId, stringifyJson(sourceMeta), now);
         }
+        const existingRequesterKind = existingItem.requester_member_id
+          ? ((
+              this.db
+                .prepare("SELECT kind FROM members WHERE id = ? LIMIT 1")
+                .get(existingItem.requester_member_id) as { kind?: string } | undefined
+            )?.kind ?? null)
+          : null;
+        const shouldUpgradeRequester =
+          Boolean(resolvedRequester) &&
+          (!existingItem.requester_member_id || existingRequesterKind !== "human");
+        const nextRequesterMemberId = shouldUpgradeRequester
+          ? resolvedRequester
+          : existingItem.requester_member_id;
+        const shouldAutoProgress =
+          existingItem.progress_pct === 0 && existingItem.progress_mode === "manual";
         if (existingItem.status === "planned" || existingItem.lifecycle_stage === "backlog") {
           this.db
             .prepare(
@@ -3272,7 +3291,9 @@ export class WorkItemService {
                    actual_start_at = COALESCE(actual_start_at, ?),
                    origin_thread_id = COALESCE(origin_thread_id, ?),
                    origin_message_id = COALESCE(origin_message_id, ?),
-                   requester_member_id = COALESCE(requester_member_id, ?),
+                   requester_member_id = ?,
+                   progress_pct = CASE WHEN progress_pct < 10 THEN 10 ELSE progress_pct END,
+                   progress_mode = CASE WHEN progress_mode = 'manual' AND progress_pct = 0 THEN 'auto_tickets' ELSE progress_mode END,
                    version = version + 1,
                    updated_at = ?
                WHERE id = ? AND project_id = ?`,
@@ -3281,7 +3302,7 @@ export class WorkItemService {
               now,
               resolvedOriginThreadId,
               input.originMessageId ?? null,
-              resolvedRequester,
+              nextRequesterMemberId,
               now,
               existingItem.id,
               input.projectId,
@@ -3299,6 +3320,32 @@ export class WorkItemService {
               ticketId: input.ticketId,
             },
           );
+        } else if (
+          existingItem.status !== "done" &&
+          existingItem.status !== "canceled" &&
+          (shouldUpgradeRequester || shouldAutoProgress)
+        ) {
+          this.db
+            .prepare(
+              `UPDATE work_items
+               SET origin_thread_id = COALESCE(origin_thread_id, ?),
+                   origin_message_id = COALESCE(origin_message_id, ?),
+                   requester_member_id = ?,
+                   progress_pct = CASE WHEN ? = 1 AND progress_pct < 10 THEN 10 ELSE progress_pct END,
+                   progress_mode = CASE WHEN ? = 1 AND progress_mode = 'manual' AND progress_pct = 0 THEN 'auto_tickets' ELSE progress_mode END,
+                   updated_at = ?
+               WHERE id = ? AND project_id = ?`,
+            )
+            .run(
+              resolvedOriginThreadId,
+              input.originMessageId ?? null,
+              nextRequesterMemberId,
+              shouldAutoProgress ? 1 : 0,
+              shouldAutoProgress ? 1 : 0,
+              now,
+              existingItem.id,
+              input.projectId,
+            );
         }
         return existingItem.id;
       }
