@@ -105,6 +105,16 @@ export function fromDispatchOutline(
 function isBotTurnLinkedReply(msg: OrgMessage): boolean {
   if (msg.msgType === "status") return false;
   const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  if (payload.systemMirrored === true) return false;
+  const rawCardKind =
+    typeof payload.cardKind === "string"
+      ? payload.cardKind
+      : typeof payload.card === "string"
+        ? payload.card
+        : typeof payload.kind === "string"
+          ? payload.kind
+          : "";
+  if (rawCardKind.trim().toLowerCase() === "progress_capsule") return false;
   return Boolean(
     (typeof payload.botTurnId === "string" && payload.botTurnId.trim()) ||
       payload.autoPostedPlainText === true,

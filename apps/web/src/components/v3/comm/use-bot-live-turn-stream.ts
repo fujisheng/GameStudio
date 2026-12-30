@@ -43,6 +43,7 @@ function isPersistedBodyMessageForTurn(msg: OrgMessage, turnId: string): boolean
   if (readMessageBotTurnId(msg) !== turnId) return false;
   if (msg.msgType === "status") return false;
   const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  if (payload.systemMirrored === true) return false;
   const cardKind =
     typeof payload.cardKind === "string"
       ? payload.cardKind.toLowerCase()

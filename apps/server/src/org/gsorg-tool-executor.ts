@@ -621,6 +621,9 @@ export class GsorgToolExecutor {
               ...(typeof args.payload === "object" && args.payload ? (args.payload as Record<string, unknown>) : {}),
               botTurnId: ctx.botTurnId,
               triggerHopCount: ctx.hopCount,
+              ...(ctx.triggerMessageId && threadId === ctx.triggerThreadId
+                ? { triggerMessageId: ctx.triggerMessageId }
+                : {}),
               ...(ctx.replyPolicy ? { replyPolicy: ctx.replyPolicy } : {}),
             },
             idempotencyKey,

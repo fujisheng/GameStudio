@@ -311,6 +311,7 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   planned: "已规划",
   ready: "就绪",
   queued: "排队中",
+  starting: "启动中",
   active: "进行中",
   in_progress: "进行中",
   running: "运行中",
@@ -321,6 +322,8 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   waiting: "等待中",
   waiting_deps: "等待依赖",
   blocked: "阻塞中",
+  ready_to_merge: "待合入",
+  merging: "合入中",
   merge_blocked: "合入阻塞",
   changes_requested: "待修改",
   done: "已完成",
@@ -333,7 +336,9 @@ const STATUS_LABELS_ZH: Record<string, string> = {
   exploring: "探索中",
   converted: "已转工单",
   stopped: "已停止",
+  interrupted: "已中断",
   failed: "失败",
+  canceled: "已取消",
   cancelled: "已取消",
 };
 
@@ -357,19 +362,24 @@ function statusToTone(status: string | null): StatusDotTone {
     case "in_review":
     case "waiting":
     case "waiting_deps":
+    case "ready_to_merge":
       return "warning";
     case "blocked":
     case "merge_blocked":
     case "failed":
       return "danger";
+    case "starting":
     case "active":
     case "in_progress":
     case "running":
+    case "merging":
     case "drafting":
     case "exploring":
       return "accent";
     case "stopped":
+    case "interrupted":
     case "superseded":
+    case "canceled":
     case "cancelled":
     default:
       return "neutral";
@@ -1459,8 +1469,12 @@ export function OrgMessageCard({
 
             const shouldCollapseSteps = enrichedItems.length >= 3;
             const showStepsList = !shouldCollapseSteps || stepsExpanded;
-            const completedStepCount = enrichedItems.filter((e) =>
-              ["done", "completed", "succeeded", "merged"].includes(e.item.status.toLowerCase()),
+            const completedStepCount = enrichedItems.filter(
+              (e) =>
+                e.phase === "completed" ||
+                ["done", "completed", "succeeded", "merged"].includes(
+                  (e.item.ticketStatus || e.item.status).toLowerCase(),
+                ),
             ).length;
 
             return (

@@ -242,6 +242,7 @@ import type {
   OrgMessageAuthor,
 } from "../../org/org-hooks.js";
 import { upsertStructuredCardMessageInDb } from "../../org/org-message-bus.js";
+import { countLogicalAssignmentAttempts } from "../worker-session-consolidation.js";
 import { WorkerActivityTracker } from "../worker-activity-tracker.js";
 import { WorkerSlots } from "../worker-slots.js";
 import { WorkerStreamStore } from "../worker-stream-store.js";
@@ -319,7 +320,7 @@ function mirrorProgressCapsuleToOrgThread(
         roleLabel: t.roleLabel,
         status: mapTicketStatusToJobStatus(t.status),
         ticketStatus: t.status,
-        attemptNo: asgs.length || 1,
+        attemptNo: countLogicalAssignmentAttempts(asgs),
         agentId: t.providerId,
         modelId: t.modelId,
         effectiveModelLabel: t.modelId || "默认模型",

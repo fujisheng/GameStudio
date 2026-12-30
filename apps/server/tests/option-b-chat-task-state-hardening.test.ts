@@ -331,6 +331,7 @@ describe("Option B: Chat & Task Canonical State Hardening (TDD)", () => {
       payload: { msgType: "chat", bodyMd: "显式回复去重检查" },
     });
     expect(msgRes2.statusCode).toBe(201);
+    const triggerMsgId2 = msgRes2.json().message.id as string;
 
     await waitUntil(() => {
       const turns = server.ctx.botTurnRunner.listMemberTurns(projectId, director.memberId);
@@ -342,6 +343,14 @@ describe("Option B: Chat & Task Canonical State Hardening (TDD)", () => {
       .prepare("SELECT id FROM org_messages WHERE project_id = ? AND idempotency_key = ?")
       .get(projectId, `bot-turn-reply:${turn2.id}`);
     expect(dupAuto).toBeUndefined();
+    const explicitMsgRow = server.db
+      .prepare("SELECT reply_to_message_id, payload_json FROM org_messages WHERE project_id = ? AND idempotency_key = ?")
+      .get(projectId, `${turn2.id}:0:org_send`) as
+      | { reply_to_message_id: string | null; payload_json: string }
+      | undefined;
+    expect(explicitMsgRow).toBeTruthy();
+    expect(explicitMsgRow?.reply_to_message_id).toBeNull();
+    expect(JSON.parse(explicitMsgRow!.payload_json).triggerMessageId).toBe(triggerMsgId2);
 
     // 4. Closure turn: mirrored card authored by director MUST NOT be treated as summaryMessageId
     const missionSvc = server.ctx.botTurnRunner.getMissionService();
@@ -783,5 +792,44 @@ describe("Option B: Chat & Task Canonical State Hardening (TDD)", () => {
     expect(sweep2.stateReconciliation?.repairedDispatchProjectIds).toEqual([]);
     expect(sweep2.stateReconciliation?.repairedRequesterItemIds).toEqual([]);
     expect(sweep2.stateReconciliation?.repairedProgressItemIds).toEqual([]);
+  });
+
+  it("Seam: mirrorProgressCapsuleToOrgThread reports logical attemptNo for hot-resumed restart assignments", async () => {
+    const { server, projectId, director, insertTicket } = await bootServer();
+    const now = Date.now();
+    insertTicket({
+      id: "tkt-capsule-resume-1",
+      status: "running",
+      executionPhase: "executing",
+    });
+    server.db
+      .prepare("UPDATE scheduling_tickets SET owner_member_id = ? WHERE id = 'tkt-capsule-resume-1'")
+      .run(director.memberId);
+    server.db
+      .prepare(
+        `INSERT INTO scheduling_assignments (
+           id, ticket_id, attempt_no, role, provider_id, model_id, driver_session_id,
+           status, last_error, created_at, started_at, ended_at
+         ) VALUES
+         ('asg-cap-r1', 'tkt-capsule-resume-1', 1, 'worker', 'codex', 'gpt-5.3-codex', 'sess-shared-1', 'interrupted', 'Host restarted while running', ?, ?, ?),
+         ('asg-cap-r2', 'tkt-capsule-resume-1', 2, 'worker', 'codex', 'gpt-5.3-codex', 'sess-shared-1', 'running', NULL, ?, ?, NULL)`,
+      )
+      .run(now - 10_000, now - 9_000, now - 5_000, now - 4_000, now - 3_000);
+
+    server.schedulingOrchestrator.syncTicketProjection("tkt-capsule-resume-1");
+
+    const capsuleRow = server.db
+      .prepare(
+        "SELECT payload_json FROM org_messages WHERE project_id = ? AND idempotency_key = ?",
+      )
+      .get(projectId, "card:progress_capsule:ticket:tkt-capsule-resume-1") as
+      | { payload_json: string }
+      | undefined;
+    expect(capsuleRow).toBeTruthy();
+    const payload = JSON.parse(capsuleRow!.payload_json) as {
+      jobs?: Array<{ id: string; attemptNo: number }>;
+    };
+    const job = payload.jobs?.find((j) => j.id === "tkt-capsule-resume-1");
+    expect(job?.attemptNo).toBe(1);
   });
 });

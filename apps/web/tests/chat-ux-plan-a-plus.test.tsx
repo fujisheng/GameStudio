@@ -731,4 +731,177 @@ describe("Plan A+ chat UX, multi-slot turn queue & single-card evolution", () =>
       expect(anchor).toHaveTextContent("↩ 回应「第一条」");
     });
   });
+
+  describe("6. Cross-branch seams (Items 117 + 118 + 120)", () => {
+    it("ignores systemMirrored cards carrying botTurnId in both dm outline and live-turn persistence check", async () => {
+      const bus = createStreamBus();
+      const userMsg = makeMsg({
+        id: "u-seam-1",
+        authorMemberId: "m-owner",
+        authorUserId: "u-1",
+        authorKind: "human",
+        bodyMd: "评估方案并给出计划",
+        createdAt: NOW,
+      });
+      const mirroredExploreCard = makeMsg({
+        id: "card-explore-seam",
+        msgType: "report",
+        replyToMessageId: userMsg.id,
+        bodyMd: "探索方案正文内容",
+        payload: {
+          cardKind: "explore_plan_card",
+          systemMirrored: true,
+          botTurnId: "bturn-seam-mirror",
+        },
+        createdAt: NOW + 100,
+      });
+      const mirroredDecisionCard = makeMsg({
+        id: "card-decision-seam",
+        msgType: "decision",
+        replyToMessageId: userMsg.id,
+        bodyMd: "请拍板选择方案",
+        payload: {
+          cardKind: "decision_card",
+          systemMirrored: true,
+          botTurnId: "bturn-seam-mirror",
+        },
+        createdAt: NOW + 120,
+      });
+      const mirroredCapsule = makeMsg({
+        id: "card-capsule-seam",
+        msgType: "status",
+        replyToMessageId: userMsg.id,
+        bodyMd: "执行进度：0/1 已完成",
+        payload: {
+          cardKind: "progress_capsule",
+          systemMirrored: true,
+          botTurnId: "bturn-seam-mirror",
+        },
+        createdAt: NOW + 140,
+      });
+
+      const dmOutline = fromOrgMessages(
+        [userMsg, mirroredExploreCard, mirroredDecisionCard, mirroredCapsule],
+        {
+          currentMemberId: "m-owner",
+          currentUserId: "u-1",
+          mode: "dm",
+        },
+      );
+      expect(dmOutline.map((it) => it.id)).toEqual([userMsg.id]);
+
+      const stored: OrgMessage[] = [
+        userMsg,
+        mirroredExploreCard,
+        mirroredDecisionCard,
+        mirroredCapsule,
+      ];
+      vi.spyOn(api, "listOrgThreadMessages").mockImplementation(async () => ({
+        thread: HOME_THREAD,
+        messages: stored,
+      }));
+      vi.spyOn(api, "listProjectMissions").mockResolvedValue({ missions: [] });
+      vi.spyOn(api, "markOrgThreadRead").mockResolvedValue({ ok: true, updatedCount: 0 });
+
+      render(
+        <StudioContext.Provider
+          value={makeStudio({
+            subscribeBotTurnStream: bus.subscribe,
+            activeBotTurnQueueByThreadId: {
+              [HOME_THREAD.id]: [
+                {
+                  projectId: "p-1",
+                  memberId: DIRECTOR.memberId,
+                  turnId: "bturn-seam-mirror",
+                  threadId: HOME_THREAD.id,
+                  status: "running",
+                  triggerMessageId: userMsg.id,
+                  startedAt: NOW,
+                },
+              ],
+            },
+          })}
+        >
+          <UnifiedSupervisorChatBody
+            projectId="p-1"
+            directorMember={DIRECTOR}
+            homeThread={HOME_THREAD}
+            members={[DIRECTOR]}
+          />
+        </StudioContext.Provider>,
+      );
+
+      await waitFor(() => expect(api.listOrgThreadMessages).toHaveBeenCalled());
+      act(() => {
+        bus.emit({
+          type: "bot_turn.delta",
+          projectId: "p-1",
+          memberId: DIRECTOR.memberId,
+          turnId: "bturn-seam-mirror",
+          threadId: HOME_THREAD.id,
+          seq: 1,
+          kind: "text",
+          textDelta: "这是尚未落库的流式正文。",
+          ts: NOW + 200,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("bot-streaming-draft")).toHaveTextContent(
+          "这是尚未落库的流式正文。",
+        );
+      });
+    });
+
+    it("renders Chinese labels for ticket lifecycle statuses and counts merged tickets with stale running status as completed", () => {
+      const outcomeMsg = makeMsg({
+        id: "out-zh-seam",
+        msgType: "report",
+        subject: "多工单收口",
+        bodyMd: "全部子步骤状态已汇总。",
+        payload: {
+          cardKind: "outcome_card",
+          title: "多工单收口",
+          detailMd: "全部子步骤状态已汇总。",
+          evolvedSteps: [
+            { id: "s-1", taskTitle: "步骤一", status: "canceled", ticketStatus: "canceled" },
+            { id: "s-2", taskTitle: "步骤二", status: "interrupted", ticketStatus: "interrupted" },
+            { id: "s-3", taskTitle: "步骤三", status: "merging", ticketStatus: "merging" },
+            { id: "s-4", taskTitle: "步骤四", status: "ready_to_merge", ticketStatus: "ready_to_merge" },
+          ],
+        },
+      });
+      const capMsg = makeMsg({
+        id: "cap-stale-seam",
+        msgType: "status",
+        subject: "执行进度：3/3 已完成",
+        bodyMd: "执行进度：3/3 已完成",
+        payload: {
+          cardKind: "progress_capsule",
+          doneCount: 3,
+          totalCount: 3,
+          jobs: [
+            { id: "t-1", taskTitle: "已合入一", status: "running", ticketStatus: "merged" },
+            { id: "t-2", taskTitle: "已合入二", status: "running", ticketStatus: "merged" },
+            { id: "t-3", taskTitle: "已合入三", status: "done", ticketStatus: "merged" },
+          ],
+        },
+      });
+
+      render(
+        <>
+          <OrgMessageCard projectId="p-1" message={outcomeMsg} />
+          <OrgMessageCard projectId="p-1" message={capMsg} />
+        </>,
+      );
+
+      fireEvent.click(screen.getByTestId("org-msg-steps-toggle-out-zh-seam"));
+      expect(screen.getByTestId("org-msg-progress-item-out-zh-seam-s-1")).toHaveTextContent("已取消");
+      expect(screen.getByTestId("org-msg-progress-item-out-zh-seam-s-2")).toHaveTextContent("已中断");
+      expect(screen.getByTestId("org-msg-progress-item-out-zh-seam-s-3")).toHaveTextContent("合入中");
+      expect(screen.getByTestId("org-msg-progress-item-out-zh-seam-s-4")).toHaveTextContent("待合入");
+
+      expect(screen.getByTestId("org-msg-steps-toggle-cap-stale-seam")).toHaveTextContent("已执行 3 步");
+    });
+  });
 });
