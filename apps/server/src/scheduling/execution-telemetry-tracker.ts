@@ -3,6 +3,7 @@ import {
   EXECUTION_PHASE_META,
   ExecutionPhaseSchema,
   ExecutionTelemetrySchema,
+  SchedulingErrorCategorySchema,
   deriveExecutionPhaseFromLegacy,
   isActivelyExecutingPhase,
   isTerminalExecutionPhase,
@@ -212,26 +213,192 @@ export function buildRecoveryActionsForPhase(
   return [];
 }
 
+function clampNonNegInt(value: unknown, fallback: number): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.trunc(value));
+  }
+  return fallback;
+}
+
+function clampNullableNonNegInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.trunc(value));
+  }
+  return null;
+}
+
+function clampPosInt(value: unknown, fallback: number): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(1, Math.trunc(value));
+  }
+  return fallback;
+}
+
+function clampNullablePosInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(1, Math.trunc(value));
+  }
+  return null;
+}
+
+function sanitizeBoundedText(
+  value: string | null | undefined,
+  maxLen: number,
+): string | null {
+  if (typeof value !== "string") return null;
+  return redactSensitiveText(value).slice(0, maxLen);
+}
+
+function sanitizeCheckoutProgress(
+  cp: CheckoutProgress | null | undefined,
+): CheckoutProgress | null {
+  if (!cp || typeof cp !== "object") return null;
+  const rawPath = cp.currentPath;
+  const currentPath =
+    typeof rawPath === "string"
+      ? redactSensitiveText(rawPath).slice(0, 260)
+      : (rawPath ?? null);
+  const percent =
+    typeof cp.percent === "number" && Number.isFinite(cp.percent)
+      ? Math.min(100, Math.max(0, cp.percent))
+      : null;
+  return {
+    checkedOutFiles: clampNonNegInt(cp.checkedOutFiles, 0),
+    totalFiles: clampNullableNonNegInt(cp.totalFiles),
+    bytesProcessed: clampNonNegInt(cp.bytesProcessed, 0),
+    totalBytes: clampNullableNonNegInt(cp.totalBytes),
+    lfsFilesDownloaded: clampNonNegInt(cp.lfsFilesDownloaded, 0),
+    lfsTotalFiles: clampNullableNonNegInt(cp.lfsTotalFiles),
+    currentPath,
+    percent,
+  };
+}
+
+function sanitizeDegradedFrom(
+  d: ModelDegradationNotice | null | undefined,
+): ModelDegradationNotice | null {
+  if (!d || typeof d !== "object") return null;
+  const requestedProviderId =
+    typeof d.requestedProviderId === "string" && d.requestedProviderId.trim()
+      ? d.requestedProviderId.trim()
+      : "unknown";
+  const effectiveProviderId =
+    typeof d.effectiveProviderId === "string" && d.effectiveProviderId.trim()
+      ? d.effectiveProviderId.trim()
+      : "unknown";
+  const reasonCode =
+    typeof d.reasonCode === "string" && d.reasonCode.trim()
+      ? d.reasonCode.trim()
+      : "degraded";
+  const rawSummary =
+    typeof d.reasonSummary === "string" ? d.reasonSummary : "";
+  const reasonSummary =
+    redactSensitiveText(rawSummary).slice(0, 300) ||
+    reasonCode.slice(0, 300) ||
+    "degraded";
+  return {
+    ...d,
+    requestedProviderId,
+    requestedModelId: d.requestedModelId ?? null,
+    effectiveProviderId,
+    effectiveModelId: d.effectiveModelId ?? null,
+    reasonCode,
+    reasonSummary,
+    capabilityLoss: Array.isArray(d.capabilityLoss) ? d.capabilityLoss : [],
+  };
+}
+
+function sanitizeRecoveryActions(
+  actions: ExecutionRecoveryAction[] | undefined,
+): ExecutionRecoveryAction[] {
+  if (!Array.isArray(actions)) return [];
+  return actions.slice(0, 4).map((action) => ({
+    ...action,
+    label:
+      redactSensitiveText(typeof action.label === "string" ? action.label : "")
+        .trim()
+        .slice(0, 32) || "继续",
+  }));
+}
+
+function sanitizeAssigneeDisplay(
+  a: ExecutionAssigneeDisplay | null | undefined,
+): ExecutionAssigneeDisplay | null {
+  if (!a || typeof a !== "object") return null;
+  const displayName =
+    redactSensitiveText(typeof a.displayName === "string" ? a.displayName : "").trim() ||
+    "Worker";
+  return {
+    ...a,
+    displayName,
+  };
+}
+
+function sanitizeWorkerId(w: string | null | undefined): string | null {
+  if (typeof w !== "string" || !w.trim()) return null;
+  return w;
+}
+
+function sanitizeErrorCategory(raw: unknown): SchedulingErrorCategory | null {
+  return SchedulingErrorCategorySchema.safeParse(raw).data ?? null;
+}
+
 function sanitizeTelemetryStrings(t: ExecutionTelemetry): ExecutionTelemetry {
   return {
     ...t,
-    lastActivitySummary: t.lastActivitySummary
-      ? redactSensitiveText(t.lastActivitySummary).slice(0, 240)
-      : t.lastActivitySummary ?? null,
-    waitingReason: t.waitingReason
-      ? redactSensitiveText(t.waitingReason).slice(0, 300)
-      : t.waitingReason ?? null,
-    errorSummary: t.errorSummary
-      ? redactSensitiveText(t.errorSummary).slice(0, 500)
-      : t.errorSummary ?? null,
-    degradedFrom: t.degradedFrom
-      ? {
-          ...t.degradedFrom,
-          reasonSummary:
-            redactSensitiveText(t.degradedFrom.reasonSummary).slice(0, 300) ||
-            t.degradedFrom.reasonCode,
-        }
-      : t.degradedFrom ?? null,
+    phaseStartedAt: clampNonNegInt(t.phaseStartedAt, 0),
+    startedAt: clampNullableNonNegInt(t.startedAt),
+    elapsedMs: clampNonNegInt(t.elapsedMs, 0),
+    workerId: sanitizeWorkerId(t.workerId),
+    assigneeDisplay: sanitizeAssigneeDisplay(t.assigneeDisplay),
+    degradedFrom: sanitizeDegradedFrom(t.degradedFrom),
+    checkoutProgress: sanitizeCheckoutProgress(t.checkoutProgress),
+    lastActivityAt: clampNullableNonNegInt(t.lastActivityAt),
+    lastActivitySummary: sanitizeBoundedText(t.lastActivitySummary, 240),
+    waitingReason: sanitizeBoundedText(t.waitingReason, 300),
+    errorCategory: sanitizeErrorCategory(t.errorCategory),
+    errorSummary: sanitizeBoundedText(t.errorSummary, 500),
+    recoveryActions: sanitizeRecoveryActions(t.recoveryActions),
+    nextRetryAt: clampNullableNonNegInt(t.nextRetryAt),
+    attemptNo: clampPosInt(t.attemptNo, 1),
+    maxAttempts: clampNullablePosInt(t.maxAttempts),
+    updatedAt: clampNonNegInt(t.updatedAt, 0),
+  };
+}
+
+function buildFallbackTelemetry(
+  phase: ExecutionPhase,
+  nowMs: number,
+  ticketId: string,
+): ExecutionTelemetry {
+  const safeNow = clampNonNegInt(nowMs, 0);
+  return {
+    phase,
+    phaseStartedAt: safeNow,
+    startedAt: isActivelyExecutingPhase(phase) ? safeNow : null,
+    elapsedMs: 0,
+    workerId: sanitizeWorkerId(ticketId),
+    workerName: null,
+    assigneeDisplay: null,
+    executorId: null,
+    modelId: null,
+    modelEffort: null,
+    effectiveModelLabel: null,
+    degradedFrom: null,
+    workspaceMode: null,
+    workspacePath: null,
+    branchName: null,
+    checkoutProgress: null,
+    lastActivityAt: safeNow,
+    lastActivitySummary: EXECUTION_PHASE_META[phase].labelZh.slice(0, 240),
+    waitingReason: null,
+    errorCategory: null,
+    errorSummary: null,
+    recoveryActions: [],
+    nextRetryAt: null,
+    attemptNo: 1,
+    maxAttempts: null,
+    updatedAt: safeNow,
   };
 }
 
@@ -406,35 +573,55 @@ export class ExecutionTelemetryTracker {
     if (!row.execution_phase && !row.error_category && !row.retained_reason) {
       return null;
     }
-    const nowMs = this.now();
-    const safeError = row.retained_reason
-      ? redactSensitiveText(row.retained_reason).slice(0, 500)
-      : null;
-    const errorCategory =
-      (row.error_category as SchedulingErrorCategory | null) ?? null;
-    const built = ExecutionTelemetrySchema.parse({
+    const nowMs = clampNonNegInt(this.now(), 0);
+    const safeError = sanitizeBoundedText(row.retained_reason, 500);
+    const errorCategory = sanitizeErrorCategory(row.error_category);
+    const updatedAt = clampNonNegInt(row.updated_at || nowMs, nowMs);
+    const createdAt = clampNonNegInt(row.created_at || nowMs, nowMs);
+    const candidate = sanitizeTelemetryStrings({
       phase,
-      phaseStartedAt: row.updated_at || nowMs,
-      startedAt: isActivelyExecutingPhase(phase) ? row.updated_at || nowMs : null,
-      elapsedMs: Math.max(0, (row.updated_at || nowMs) - (row.created_at || nowMs)),
+      phaseStartedAt: updatedAt,
+      startedAt: isActivelyExecutingPhase(phase) ? updatedAt : null,
+      elapsedMs: Math.max(0, updatedAt - createdAt),
       workerId: ticketId,
+      workerName: null,
+      assigneeDisplay: null,
       executorId: row.provider_id,
       modelId: row.model_id,
       modelEffort: row.model_effort || null,
       effectiveModelLabel: row.model_id || null,
+      degradedFrom: null,
       workspaceMode: mapLegacyWorkspaceMode(
         row.requested_workspace_mode ?? row.workspace_mode,
       ),
       workspacePath: row.worktree_path,
       branchName: row.branch_name,
+      checkoutProgress: null,
+      lastActivityAt: null,
+      lastActivitySummary: null,
+      waitingReason: null,
       errorCategory,
       errorSummary: safeError,
       recoveryActions: buildRecoveryActionsForPhase(phase, errorCategory, {
         providerId: row.provider_id,
         modelId: row.model_id,
       }),
-      updatedAt: row.updated_at || nowMs,
+      nextRetryAt: null,
+      attemptNo: 1,
+      maxAttempts: null,
+      updatedAt,
     });
+    const parsedBuilt = ExecutionTelemetrySchema.safeParse(candidate);
+    let built: ExecutionTelemetry;
+    if (parsedBuilt.success) {
+      built = parsedBuilt.data;
+    } else {
+      console.warn(
+        "[execution-telemetry] hydrateFromDb schema fallback:",
+        redactSensitiveText(parsedBuilt.error.message),
+      );
+      built = buildFallbackTelemetry(phase, updatedAt, ticketId);
+    }
     this.entries.set(ticketId, built);
     return built;
   }
@@ -515,7 +702,7 @@ export class ExecutionTelemetryTracker {
               modelId: effectiveModelId,
             });
 
-    const nextRaw: ExecutionTelemetry = ExecutionTelemetrySchema.parse({
+    const candidateRaw: ExecutionTelemetry = sanitizeTelemetryStrings({
       phase,
       phaseStartedAt,
       startedAt,
@@ -588,7 +775,17 @@ export class ExecutionTelemetryTracker {
       updatedAt: nowMs,
     });
 
-    const sanitized = sanitizeTelemetryStrings(nextRaw);
+    const parsedNext = ExecutionTelemetrySchema.safeParse(candidateRaw);
+    let sanitized: ExecutionTelemetry;
+    if (parsedNext.success) {
+      sanitized = parsedNext.data;
+    } else {
+      console.warn(
+        "[execution-telemetry] transitionPhase schema fallback:",
+        redactSensitiveText(parsedNext.error.message),
+      );
+      sanitized = buildFallbackTelemetry(phase, nowMs, ticketId);
+    }
     this.entries.set(ticketId, sanitized);
     this.persistToDb(ticketId, sanitized);
     this.emitWs(ticketId, sanitized, false, {
@@ -626,7 +823,7 @@ export class ExecutionTelemetryTracker {
         workItemId: patch.workItemId,
         missionId: patch.missionId,
       });
-    const updated = sanitizeTelemetryStrings({
+    const updatedCandidate = sanitizeTelemetryStrings({
       ...base,
       checkoutProgress:
         patch.checkoutProgress !== undefined
@@ -642,6 +839,17 @@ export class ExecutionTelemetryTracker {
         base.startedAt !== null ? Math.max(0, nowMs - base.startedAt) : base.elapsedMs,
       updatedAt: nowMs,
     });
+    const parsedUpdated = ExecutionTelemetrySchema.safeParse(updatedCandidate);
+    let updated: ExecutionTelemetry;
+    if (parsedUpdated.success) {
+      updated = parsedUpdated.data;
+    } else {
+      console.warn(
+        "[execution-telemetry] updateProgress schema fallback:",
+        redactSensitiveText(parsedUpdated.error.message),
+      );
+      updated = base;
+    }
     this.entries.set(ticketId, updated);
 
     const lastEmit = this.lastProgressEmitAt.get(ticketId) ?? 0;
