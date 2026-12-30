@@ -604,6 +604,8 @@ export interface ScheduleBotTurnInput {
   desiredModelTier?: RuntimeModelTier | null;
   extraSnapshot?: Record<string, unknown> | null;
   bypassDynamicGroupMessageCap?: boolean;
+  triggerSenderKind?: "human" | "bot" | "agent" | "pipeline" | null;
+  bypassBudgetGuardrail?: boolean;
 }
 
 export interface BotTurnRunnerOptions {
@@ -1359,6 +1361,9 @@ export class BotTurnRunner {
           hopCount,
           threadId: null,
           isDirector,
+          triggerKind: input.triggerKind,
+          triggerSenderKind: input.triggerSenderKind ?? null,
+          bypassBudgetGuardrail: true,
           now,
         });
       }
@@ -1368,6 +1373,9 @@ export class BotTurnRunner {
         hopCount,
         threadId: input.threadId ?? null,
         isDirector,
+        triggerKind: input.triggerKind,
+        triggerSenderKind: input.triggerSenderKind ?? null,
+        bypassBudgetGuardrail: input.bypassBudgetGuardrail === true,
         now,
       });
     })();
@@ -1480,6 +1488,11 @@ export class BotTurnRunner {
           input.triggerItemId ?? null,
           check.heldReason ?? "guardrail_held",
           check.detail,
+          {
+            mode: "blocked",
+            turnId,
+            triggerMessageId: input.triggerMessageId ?? null,
+          },
         );
       }
       if (check.detail?.requiresDirectorClosure === true) {
@@ -1492,6 +1505,49 @@ export class BotTurnRunner {
         }
       }
       return { turn, deduplicated: false, held: true };
+    }
+
+    if ("warning" in check && check.warning) {
+      const warnDetail = check.warning.detail;
+      const warnEval = this.orgGuardrailService.shouldEmitBudgetSoftWarning({
+        projectId: input.projectId,
+        memberId: input.memberId,
+        detail: warnDetail,
+        now,
+      });
+      if (warnEval.emit) {
+        const enrichedDetail = {
+          ...warnDetail,
+          tierPct: warnEval.tierPct,
+          ratioPct: warnEval.ratioPct,
+        };
+        const botName = this.resolveMemberDisplayName(input.memberId);
+        this.orgGuardrailService.recordEvent({
+          projectId: input.projectId,
+          memberId: input.memberId,
+          turnId,
+          threadId: input.threadId ?? null,
+          messageId: input.triggerMessageId ?? null,
+          workItemId: input.triggerItemId ?? null,
+          guardrailCode: "budget_exceeded_warning",
+          severity: "warning",
+          summary: `${botName}今日用量已达上限 ${warnEval.tierPct}%（软提醒，未阻断人类对话）`,
+          detail: enrichedDetail,
+        });
+        this.escalateGuardrailToHuman(
+          input.projectId,
+          input.memberId,
+          input.threadId ?? null,
+          input.triggerItemId ?? null,
+          check.warning.code,
+          enrichedDetail,
+          {
+            mode: "soft_warning",
+            turnId,
+            triggerMessageId: input.triggerMessageId ?? null,
+          },
+        );
+      }
     }
 
     return { turn, deduplicated: false, held: false };
@@ -1541,6 +1597,7 @@ export class BotTurnRunner {
         hopCount: 0,
         desiredModelTier: policy.complexDecisionTier,
         bypassDynamicGroupMessageCap: true,
+        bypassBudgetGuardrail: true,
         manualPrompt: [
           `## 动态协作群消息已达上限（${maxMsgs} 条），请执行终态拍板与归档`,
           `- 群聊线程：${dynRow.title} (threadId=${threadId})`,
@@ -1557,6 +1614,93 @@ export class BotTurnRunner {
     }
   }
 
+  private resolveMemberDisplayName(memberId: string): string {
+    const row = this.db
+      .prepare("SELECT display_name FROM members WHERE id = ? LIMIT 1")
+      .get(memberId) as { display_name?: string | null } | undefined;
+    const name = row?.display_name?.trim();
+    return name || "机器人";
+  }
+
+  private formatGuardrailTokensZh(val: number): string {
+    if (!Number.isFinite(val) || val <= 0) return "0";
+    if (val >= 10_000) {
+      const wan = val / 10_000;
+      return `${Number.isInteger(wan) ? wan.toFixed(0) : wan.toFixed(1).replace(/\.0$/, "")} 万`;
+    }
+    if (val >= 1_000) {
+      return `${(val / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+    }
+    return String(Math.round(val));
+  }
+
+  private formatGuardrailAlertContent(
+    botDisplayName: string,
+    reason: string,
+    detail: Record<string, unknown> | undefined,
+    mode: "blocked" | "soft_warning",
+  ): { subject: string; bodyMd: string } {
+    const kind = typeof detail?.kind === "string" ? detail.kind : null;
+    const used = typeof detail?.used === "number" && Number.isFinite(detail.used) ? detail.used : null;
+    const limit = typeof detail?.limit === "number" && Number.isFinite(detail.limit) ? detail.limit : null;
+
+    if (reason === "budget_exceeded" && kind === "bot_daily_tokens" && used !== null && limit !== null) {
+      const usageText = `${this.formatGuardrailTokensZh(used)} / ${this.formatGuardrailTokensZh(limit)} Token`;
+      return mode === "soft_warning"
+        ? {
+            subject: "预算提醒 · 每日 Token",
+            bodyMd: `${botDisplayName}今日有效用量已达 ${usageText}（本次人类对话已正常放行，后台自动回合将受限）。`,
+          }
+        : {
+            subject: "预算护栏 · 每日 Token",
+            bodyMd: `${botDisplayName}今日有效用量已达 ${usageText}，已暂停后台自动回合（不影响你主动发消息）。`,
+          };
+    }
+
+    if (
+      reason === "budget_exceeded" &&
+      (kind === "bot_daily_usd" || kind === "project_daily_usd") &&
+      used !== null &&
+      limit !== null
+    ) {
+      const scopeLabel = kind === "project_daily_usd" ? "项目今日" : `${botDisplayName}今日`;
+      const usageText = `$${used.toFixed(2)} / $${limit.toFixed(2)}`;
+      return mode === "soft_warning"
+        ? {
+            subject: "预算提醒 · 每日额度",
+            bodyMd: `${scopeLabel}开销已达 ${usageText}（本次人类对话已正常放行，后台自动回合将受限）。`,
+          }
+        : {
+            subject: "预算护栏 · 每日额度",
+            bodyMd: `${scopeLabel}开销已达 ${usageText}，已暂停后台自动回合（不影响你主动发消息）。`,
+          };
+    }
+
+    if (reason === "consecutive_empty_turns") {
+      return {
+        subject: "协作护栏 · 自动暂停",
+        bodyMd: `${botDisplayName}连续出现空回合，已自动暂停等待检查。`,
+      };
+    }
+
+    if (reason === "hop_limit" || reason === "thread_bot_roundtrip_limit") {
+      return {
+        subject: "协作护栏 · 防循环",
+        bodyMd: `${botDisplayName}触发协作防循环护栏，已暂停后台自动回合（不影响你主动发消息）。`,
+      };
+    }
+
+    return mode === "soft_warning"
+      ? {
+          subject: "预算提醒",
+          bodyMd: `${botDisplayName}今日用量已接近或超过设定上限（本次人类对话已正常放行）。`,
+        }
+      : {
+          subject: "协作护栏提醒",
+          bodyMd: `${botDisplayName}触发安全护栏，已暂停后台自动回合等待处理。`,
+        };
+  }
+
   private escalateGuardrailToHuman(
     projectId: string,
     botMemberId: string,
@@ -1564,9 +1708,30 @@ export class BotTurnRunner {
     workItemId: string | null,
     reason: string,
     detail?: Record<string, unknown>,
+    opts?: {
+      mode?: "blocked" | "soft_warning";
+      turnId?: string | null;
+      triggerMessageId?: string | null;
+    },
   ): void {
     const human = this.orgGraphService.findNearestHumanEscalationTarget(projectId, botMemberId);
     if (!human) return;
+    const mode = opts?.mode ?? "blocked";
+    const botDisplayName = this.resolveMemberDisplayName(botMemberId);
+    const { subject, bodyMd } = this.formatGuardrailAlertContent(
+      botDisplayName,
+      reason,
+      detail,
+      mode,
+    );
+    const kind = typeof detail?.kind === "string" ? detail.kind : reason;
+    const tierPct = typeof detail?.tierPct === "number" ? detail.tierPct : 100;
+    const d = new Date();
+    const dayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const idempotencyKey =
+      mode === "soft_warning"
+        ? `guardrail-warn:${botMemberId}:${kind}:${tierPct}:${dayKey}`
+        : `escalation:${botMemberId}:${reason}:${threadId ?? "home"}:${Math.floor(Date.now() / 60_000)}`;
     const targetThreadId =
       threadId ?? this.orgMessageBus.ensureHomeThread(projectId, botMemberId, "升级告警").id;
     try {
@@ -1575,12 +1740,22 @@ export class BotTurnRunner {
         targetThreadId,
         {
           msgType: "escalation",
-          subject: `护栏拦截升级 · ${reason}`,
-          bodyMd: `成员 ${botMemberId} 触发防失控护栏 \`${reason}\`，已停止自动回合等待人工介入。${detail ? `\n详情: ${JSON.stringify(detail)}` : ""}`,
+          subject,
+          bodyMd,
           workItemId: workItemId ?? undefined,
           recipientMemberIds: [human.memberId],
-          payload: { guardrailReason: reason, detail: detail ?? {} },
-          idempotencyKey: `escalation:${botMemberId}:${reason}:${threadId ?? "home"}:${Math.floor(Date.now() / 60_000)}`,
+          payload: {
+            cardKind: "guardrail_alert",
+            botMemberId,
+            botDisplayName,
+            guardrailReason: reason,
+            severity: mode === "soft_warning" ? "warning" : "critical",
+            mode,
+            detail: detail ?? {},
+            ...(opts?.turnId ? { turnId: opts.turnId } : {}),
+            ...(opts?.triggerMessageId ? { triggerMessageId: opts.triggerMessageId } : {}),
+          },
+          idempotencyKey,
         },
         { isSystem: true },
       );

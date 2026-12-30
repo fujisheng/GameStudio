@@ -9,6 +9,7 @@ import {
   ReadScopeConfigSchema,
   UpdateBotProfileInputSchema,
   enforceBotReadOnlySandbox,
+  normalizeBotBudgetPolicy,
   type BotProfile,
   type BotProfileRevision,
   type Member,
@@ -20,6 +21,27 @@ import type { MemberTemplateService } from "./member-template-service.js";
 
 function newId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+const LEGACY_BUDGET_LIMIT_KEYS = [
+  "hourlyTurnsLimit",
+  "dailyTurnsLimit",
+  "dailyTokensLimit",
+  "dailyUsdLimit",
+] as const;
+
+function sanitizeBudgetForStorage(raw: Record<string, unknown> | undefined | null): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const rest: Record<string, unknown> = { ...raw };
+  for (const key of LEGACY_BUDGET_LIMIT_KEYS) {
+    delete rest[key];
+  }
+  return {
+    ...rest,
+    ...normalizeBotBudgetPolicy(raw),
+  };
 }
 
 interface BotProfileRow {
@@ -183,7 +205,7 @@ export class MemberProfileService {
     const autonomy = BotProfileAutonomySchema.catch("key_decisions").parse(
       opts?.autonomy ?? tpl?.autonomy ?? "key_decisions",
     );
-    const budget = opts?.budget ?? tpl?.budget ?? {};
+    const budget = sanitizeBudgetForStorage(opts?.budget ?? tpl?.budget ?? {});
     const { policy: sandboxPolicy } = enforceBotReadOnlySandbox({});
     const now = Date.now();
 
@@ -325,7 +347,10 @@ export class MemberProfileService {
     const nextDispatchPrefs = data.dispatchPrefs ?? current.dispatchPrefs;
     const nextSkills = data.recommendedSkillIds ?? current.recommendedSkillIds;
     const nextAutonomy = data.autonomy ?? current.autonomy;
-    const nextBudget = data.budget ?? current.budget;
+    const nextBudget =
+      data.budget !== undefined
+        ? sanitizeBudgetForStorage(data.budget as Record<string, unknown>)
+        : sanitizeBudgetForStorage(current.budget as Record<string, unknown>);
     const nextPaused = data.isPaused ?? current.isPaused;
     const nextPausedReason =
       data.pausedReason !== undefined ? data.pausedReason : current.pausedReason;

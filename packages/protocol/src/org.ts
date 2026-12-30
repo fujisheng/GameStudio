@@ -89,9 +89,12 @@ export function normalizeOrgSettings(raw: unknown): OrgSettings {
 export {
   ALL_ORG_PROJECT_PERMISSIONS,
   ALL_TRUE_ORG_PERMISSIONS,
+  BotBudgetPolicySchema,
   OrgProjectPermissionSchema,
   OrgProjectPermissionsMapSchema,
   makeOrgPermissionsMap,
+  normalizeBotBudgetPolicy,
+  type BotBudgetPolicy,
   type OrgProjectPermission,
   type OrgProjectPermissionsMap,
 } from "./org-primitives.js";

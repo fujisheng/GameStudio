@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import type { SettingsSectionComponentProps } from "../../../lib/settings-catalog";
 import { useStudio } from "../../../lib/store";
 import { StudioIcon } from "../../icons";
@@ -6,6 +6,9 @@ import { Skeleton } from "../../ui/Skeleton";
 import { StudioSelect } from "../../ui/StudioSelect";
 import { SettingsRow, SettingsSection, SettingsSwitch } from "../SettingsControls";
 import { useStudioServerSettings } from "./useStudioServerSettings";
+
+const BOT_DAILY_TOKEN_PRESETS = new Set(["0", "500000", "2000000", "5000000", "10000000"]);
+const BOT_DAILY_USD_PRESETS = new Set(["0", "5", "20", "50"]);
 
 const MemberTemplatesView = lazy(() =>
   import("../../team/MemberTemplatesView").then((m) => ({
@@ -26,6 +29,66 @@ export function TemplatesSettingsSection({
     onError,
   });
   const [membersAdvancedOpen, setMembersAdvancedOpen] = useState(false);
+  const effectiveBotDailyTokens =
+    studioSettings?.orgSettings?.guardrails?.defaultBotDailyTokens ?? 0;
+  const effectiveBotDailyUsd =
+    studioSettings?.orgSettings?.guardrails?.defaultBotDailyUsd ?? 0;
+  const [customTokensMode, setCustomTokensMode] = useState(
+    () => !BOT_DAILY_TOKEN_PRESETS.has(String(effectiveBotDailyTokens)),
+  );
+  const [customTokensDraft, setCustomTokensDraft] = useState(() =>
+    String(effectiveBotDailyTokens),
+  );
+  const [customUsdMode, setCustomUsdMode] = useState(
+    () => !BOT_DAILY_USD_PRESETS.has(String(effectiveBotDailyUsd)),
+  );
+  const [customUsdDraft, setCustomUsdDraft] = useState(() =>
+    String(effectiveBotDailyUsd),
+  );
+
+  useEffect(() => {
+    setCustomTokensDraft(String(effectiveBotDailyTokens));
+    if (!BOT_DAILY_TOKEN_PRESETS.has(String(effectiveBotDailyTokens))) {
+      setCustomTokensMode(true);
+    }
+  }, [effectiveBotDailyTokens]);
+
+  useEffect(() => {
+    setCustomUsdDraft(String(effectiveBotDailyUsd));
+    if (!BOT_DAILY_USD_PRESETS.has(String(effectiveBotDailyUsd))) {
+      setCustomUsdMode(true);
+    }
+  }, [effectiveBotDailyUsd]);
+
+  const commitCustomBotTokens = () => {
+    const num = Number(customTokensDraft);
+    if (!Number.isFinite(num) || num < 0) return;
+    const clamped = Math.min(50_000_000, Math.floor(num));
+    setCustomTokensDraft(String(clamped));
+    if (BOT_DAILY_TOKEN_PRESETS.has(String(clamped))) {
+      setCustomTokensMode(false);
+    }
+    void commitServerSettingsPayload({
+      orgSettings: {
+        guardrails: { defaultBotDailyTokens: clamped },
+      },
+    });
+  };
+
+  const commitCustomBotUsd = () => {
+    const num = Number(customUsdDraft);
+    if (!Number.isFinite(num) || num < 0) return;
+    const clamped = Math.min(10_000, num);
+    setCustomUsdDraft(String(clamped));
+    if (BOT_DAILY_USD_PRESETS.has(String(clamped))) {
+      setCustomUsdMode(false);
+    }
+    void commitServerSettingsPayload({
+      orgSettings: {
+        guardrails: { defaultBotDailyUsd: clamped },
+      },
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -207,55 +270,113 @@ export function TemplatesSettingsSection({
             className="w-full sm:w-[160px]"
           />
         </SettingsRow>
-        <SettingsRow label="单机器人每日 Token 上限">
-          <StudioSelect
-            ariaLabel="单 Bot 每日 Token 上限"
-            testId="settings-org-bot-daily-tokens"
-            value={String(
-              studioSettings?.orgSettings?.guardrails?.defaultBotDailyTokens ?? 200_000,
-            )}
-            disabled={!canManage}
-            onChange={(val) => {
-              void commitServerSettingsPayload({
-                orgSettings: {
-                  guardrails: { defaultBotDailyTokens: Number(val) },
-                },
-              });
-            }}
-            options={[
-              { value: "0", label: "不限制" },
-              { value: "50000", label: "50,000" },
-              { value: "200000", label: "200,000（默认）" },
-              { value: "500000", label: "500,000" },
-              { value: "1000000", label: "1,000,000" },
-            ]}
-            className="w-full sm:w-[160px]"
-          />
+        <SettingsRow
+          label="单机器人每日 Token 上限"
+          hint="仅拦截后台自动回合，绝不拦停人类主动对话（缓存命中按 10% 折算）"
+        >
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <StudioSelect
+              ariaLabel="单 Bot 每日 Token 上限"
+              testId="settings-org-bot-daily-tokens"
+              value={customTokensMode ? "custom" : String(effectiveBotDailyTokens)}
+              disabled={!canManage}
+              onChange={(val) => {
+                if (val === "custom") {
+                  setCustomTokensMode(true);
+                  setCustomTokensDraft(String(effectiveBotDailyTokens));
+                  return;
+                }
+                setCustomTokensMode(false);
+                void commitServerSettingsPayload({
+                  orgSettings: {
+                    guardrails: { defaultBotDailyTokens: Number(val) },
+                  },
+                });
+              }}
+              options={[
+                { value: "0", label: "不限制（默认）" },
+                { value: "500000", label: "500,000" },
+                { value: "2000000", label: "2,000,000" },
+                { value: "5000000", label: "5,000,000" },
+                { value: "10000000", label: "10,000,000" },
+                { value: "custom", label: "自定义…" },
+              ]}
+              className="w-full sm:w-[160px]"
+            />
+            {customTokensMode ? (
+              <input
+                type="number"
+                data-testid="settings-org-bot-daily-tokens-custom"
+                aria-label="自定义单机器人每日 Token 上限"
+                min={0}
+                max={50_000_000}
+                step={100000}
+                disabled={!canManage}
+                value={customTokensDraft}
+                onChange={(e) => setCustomTokensDraft(e.target.value)}
+                onBlur={commitCustomBotTokens}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitCustomBotTokens();
+                  }
+                }}
+                className="gs-input h-8 w-28 rounded-[7px] px-2.5 text-right text-base sm:text-xs tabular-nums"
+              />
+            ) : null}
+          </div>
         </SettingsRow>
         <SettingsRow label="单机器人每日预算 (USD)">
-          <StudioSelect
-            ariaLabel="单 Bot 每日协调预算 USD"
-            testId="settings-org-bot-daily-usd"
-            value={String(
-              studioSettings?.orgSettings?.guardrails?.defaultBotDailyUsd ?? 5,
-            )}
-            disabled={!canManage}
-            onChange={(val) => {
-              void commitServerSettingsPayload({
-                orgSettings: {
-                  guardrails: { defaultBotDailyUsd: Number(val) },
-                },
-              });
-            }}
-            options={[
-              { value: "0", label: "不限制" },
-              { value: "1", label: "$1" },
-              { value: "5", label: "$5（默认）" },
-              { value: "10", label: "$10" },
-              { value: "25", label: "$25" },
-            ]}
-            className="w-full sm:w-[160px]"
-          />
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <StudioSelect
+              ariaLabel="单 Bot 每日协调预算 USD"
+              testId="settings-org-bot-daily-usd"
+              value={customUsdMode ? "custom" : String(effectiveBotDailyUsd)}
+              disabled={!canManage}
+              onChange={(val) => {
+                if (val === "custom") {
+                  setCustomUsdMode(true);
+                  setCustomUsdDraft(String(effectiveBotDailyUsd));
+                  return;
+                }
+                setCustomUsdMode(false);
+                void commitServerSettingsPayload({
+                  orgSettings: {
+                    guardrails: { defaultBotDailyUsd: Number(val) },
+                  },
+                });
+              }}
+              options={[
+                { value: "0", label: "不限制（默认）" },
+                { value: "5", label: "$5" },
+                { value: "20", label: "$20" },
+                { value: "50", label: "$50" },
+                { value: "custom", label: "自定义…" },
+              ]}
+              className="w-full sm:w-[160px]"
+            />
+            {customUsdMode ? (
+              <input
+                type="number"
+                data-testid="settings-org-bot-daily-usd-custom"
+                aria-label="自定义单机器人每日预算 USD"
+                min={0}
+                max={10_000}
+                step={0.5}
+                disabled={!canManage}
+                value={customUsdDraft}
+                onChange={(e) => setCustomUsdDraft(e.target.value)}
+                onBlur={commitCustomBotUsd}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitCustomBotUsd();
+                  }
+                }}
+                className="gs-input h-8 w-24 rounded-[7px] px-2.5 text-right text-base sm:text-xs tabular-nums"
+              />
+            ) : null}
+          </div>
         </SettingsRow>
         <SettingsRow label="项目级每日预算 (USD)">
           <StudioSelect

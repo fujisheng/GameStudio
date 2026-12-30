@@ -460,27 +460,27 @@ describe("Phase 2: OrgGraphService, BotTurnPool, 9 guardrails, read scopes, conf
     expect(t2.turn.id).toBe(t1.turn.id);
     await waitUntil(() => server.ctx.botTurnRunner.getTurnDetail(projectId, t1.turn.id)?.status === "noop");
 
-    // Rate limit (hourly = 1)
+    // Rate limit (hourly = 1) — enforced on autonomous turns (never blocks human conversation)
     server.ctx.dispatcherService.updateSettings({
       orgSettings: { guardrails: { maxTurnsPerBotPerHour: 1 } },
     });
     const rateHeld = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
       memberId: director.memberId,
-      triggerKind: "manual",
+      triggerKind: "system",
       idempotencyKey: "rate-check",
     });
     expect(rateHeld.held).toBe(true);
     expect(rateHeld.turn.heldReason).toBe("rate_limit_hour");
 
-    // Budget exhausted
+    // Budget exhausted — enforced on autonomous turns (human manual trigger stays unblocked)
     server.ctx.dispatcherService.updateSettings({
       orgSettings: { guardrails: { maxTurnsPerBotPerHour: 30, defaultBotDailyUsd: 0.005 } },
     });
     const budgetHeld = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
       memberId: director.memberId,
-      triggerKind: "manual",
+      triggerKind: "system",
       idempotencyKey: "budget-check",
     });
     expect(budgetHeld.held).toBe(true);

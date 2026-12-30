@@ -62,6 +62,7 @@ import {
   OrgMessageCard,
   formatCompactTokens,
   hasRenderableOrgMessageCard,
+  shouldSuppressMessageBodyForCard,
 } from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
 import {
@@ -617,7 +618,7 @@ export function UnifiedSupervisorChatBody({
                       displayName="系统"
                       timestamp={formatCommTime(msg.createdAt)}
                     />
-                    {msg.bodyMd.trim() ? (
+                    {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
                       <div className="mt-1 min-w-0 break-words text-[13px] leading-[19px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
                         <MarkdownContent
                           content={msg.bodyMd}
@@ -689,7 +690,7 @@ export function UnifiedSupervisorChatBody({
                       ) : null
                     }
                   />
-                  {msg.bodyMd.trim() ? (
+                  {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
                     <div className="mt-1 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                       <MarkdownContent
                         content={msg.bodyMd}

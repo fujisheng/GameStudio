@@ -6,6 +6,7 @@ import {
   OrgMemberProposalSchema,
   isBotMemberKind,
   makeOrgPermissionsMap,
+  normalizeBotBudgetPolicy,
   type BotAutonomyLevel,
   type CreateOrgMemberProposalInput,
   type OrgGraphEdge,
@@ -373,6 +374,19 @@ export class OrgGraphService {
       paused_reason: string | null;
     }>;
     const runtimeStateByMember = new Map(runtimeStateRows.map((r) => [r.member_id, r]));
+    const budgetOverrideRows = this.db
+      .prepare(
+        `SELECT member_id, budget_override_json
+         FROM ${t.projectMembers}
+         WHERE project_id = ?`,
+      )
+      .all(projectId) as Array<{ member_id: string; budget_override_json?: string | null }>;
+    const budgetOverrideByMember = new Map(
+      budgetOverrideRows.map((r) => [
+        r.member_id,
+        parseJson<Record<string, unknown>>(r.budget_override_json ?? "{}", {}),
+      ]),
+    );
 
     const byId = new Map(members.map((m) => [m.memberId, m]));
     const childrenMap = new Map<string, string[]>();
@@ -450,14 +464,20 @@ export class OrgGraphService {
             ? "running"
             : "idle";
 
+      const mergedBudget = isBot
+        ? {
+            ...normalizeBotBudgetPolicy(profile?.budget),
+            ...normalizeBotBudgetPolicy(budgetOverrideByMember.get(m.memberId)),
+          }
+        : {};
       const dailyTurnsLimit = isBot
-        ? readBudgetNumber(profile?.budget, "dailyTurns", studioGuardrails.maxTurnsPerBotPerDay)
+        ? readBudgetNumber(mergedBudget, "dailyTurns", studioGuardrails.maxTurnsPerBotPerDay)
         : null;
       const dailyTokensLimit = isBot
-        ? readBudgetNumber(profile?.budget, "dailyTokens", studioGuardrails.defaultBotDailyTokens)
+        ? readBudgetNumber(mergedBudget, "dailyTokens", studioGuardrails.defaultBotDailyTokens)
         : null;
       const dailyUsdLimit = isBot
-        ? readBudgetNumber(profile?.budget, "dailyUsd", studioGuardrails.defaultBotDailyUsd)
+        ? readBudgetNumber(mergedBudget, "dailyUsd", studioGuardrails.defaultBotDailyUsd)
         : null;
 
       nodes.push({
@@ -812,7 +832,8 @@ function readBudgetNumber(
   fallback: number,
 ): number | null {
   if (budget && typeof budget[key] === "number" && Number.isFinite(budget[key])) {
-    return budget[key] as number;
+    const value = budget[key] as number;
+    return value > 0 ? value : null;
   }
   return fallback > 0 ? fallback : null;
 }

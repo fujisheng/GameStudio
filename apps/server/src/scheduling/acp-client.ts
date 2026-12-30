@@ -395,12 +395,26 @@ export function extractAcpUsageMetrics(
   const fromResult = parseSingleUsageObject(rawResult);
   let fromUpdates: ParsedPartialUsage | null = null;
   if (Array.isArray(updateUsageCandidates)) {
-    for (let i = updateUsageCandidates.length - 1; i >= 0; i -= 1) {
+    const merged: ParsedPartialUsage = {};
+    for (let i = 0; i < updateUsageCandidates.length; i += 1) {
       const parsed = parseSingleUsageObject(updateUsageCandidates[i]);
-      if (parsed) {
-        fromUpdates = parsed;
-        break;
+      if (!parsed) continue;
+      if (parsed.inputTokens !== undefined) merged.inputTokens = parsed.inputTokens;
+      if (parsed.cachedInputTokens !== undefined) {
+        merged.cachedInputTokens = parsed.cachedInputTokens;
       }
+      if (parsed.outputTokens !== undefined) merged.outputTokens = parsed.outputTokens;
+      if (parsed.totalTokens !== undefined) merged.totalTokens = parsed.totalTokens;
+      if (parsed.costUsd !== undefined) merged.costUsd = parsed.costUsd;
+    }
+    if (
+      merged.inputTokens !== undefined ||
+      merged.cachedInputTokens !== undefined ||
+      merged.outputTokens !== undefined ||
+      merged.totalTokens !== undefined ||
+      merged.costUsd !== undefined
+    ) {
+      fromUpdates = merged;
     }
   }
   const primary = fromResult ?? fromUpdates;

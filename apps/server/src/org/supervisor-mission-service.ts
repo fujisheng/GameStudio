@@ -1258,4 +1258,72 @@ export class SupervisorMissionService {
       );
     return this.refreshMissionUsageTotals(missionId);
   }
+
+  /**
+   * Reconciles stale unbound `open` missions (e.g. legacy v0.9.1 greeting missions
+   * left behind before lazy materialization) to `canceled` and detaches thread pointers.
+   */
+  reconcileStaleUnboundOpenMissions(opts?: {
+    graceMs?: number;
+    now?: number;
+  }): { canceledMissionIds: string[]; clearedThreadCount: number } {
+    const now = opts?.now !== undefined ? Math.max(0, Math.floor(opts.now)) : Date.now();
+    const graceMs = Math.max(0, Math.floor(opts?.graceMs ?? 60_000));
+    const cutoff = now - graceMs;
+
+    return this.db.transaction(() => {
+      const staleRows = this.db
+        .prepare(
+          `SELECT m.id
+           FROM supervisor_missions m
+           WHERE m.status = 'open'
+             AND m.updated_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM scheduling_tickets st
+               WHERE st.mission_id = m.id AND st.archived_at IS NULL
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM work_items wi
+               WHERE wi.mission_id = m.id AND wi.archived_at IS NULL
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM org_threads ot
+               WHERE ot.mission_id = m.id AND ot.is_dynamic_group = 1 AND ot.group_status = 'active'
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM bot_turns bt
+               WHERE bt.status IN ('queued', 'running')
+                 AND (bt.mission_id = m.id OR (m.origin_thread_id IS NOT NULL AND bt.thread_id = m.origin_thread_id))
+             )`,
+        )
+        .all(cutoff) as Array<{ id: string }>;
+
+      if (staleRows.length === 0) {
+        return { canceledMissionIds: [], clearedThreadCount: 0 };
+      }
+
+      const cancelStmt = this.db.prepare(
+        `UPDATE supervisor_missions
+         SET status = 'canceled', updated_at = ?
+         WHERE id = ? AND status = 'open'`,
+      );
+      const clearThreadsStmt = this.db.prepare(
+        `UPDATE org_threads
+         SET mission_id = NULL, updated_at = ?
+         WHERE mission_id = ?`,
+      );
+
+      const canceledMissionIds: string[] = [];
+      let clearedThreadCount = 0;
+      for (const row of staleRows) {
+        const res = cancelStmt.run(now, row.id);
+        if (res.changes > 0) {
+          canceledMissionIds.push(row.id);
+          const cleared = clearThreadsStmt.run(now, row.id);
+          clearedThreadCount += cleared.changes;
+        }
+      }
+      return { canceledMissionIds, clearedThreadCount };
+    })();
+  }
 }
