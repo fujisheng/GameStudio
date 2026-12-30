@@ -775,6 +775,17 @@ export async function resolveDecision(
         projectId,
         clearStreamSeqCounter: false,
       });
+      const reopenedTicket = host.engine.getTicket(ticketId);
+      host.telemetryTracker.transitionPhase(ticketId, "waiting_schedule", {
+        projectId,
+        workItemId: reopenedTicket?.itemId ?? null,
+        missionId: reopenedTicket?.missionId ?? null,
+        allowReopen: true,
+        errorCategory: null,
+        errorSummary: null,
+        waitingReason: null,
+        nextRetryAt: null,
+      });
       host.effects.kick();
       host.projectTicketState(ticketId);
     } else {

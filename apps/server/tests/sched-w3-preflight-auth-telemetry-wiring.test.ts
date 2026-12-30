@@ -688,7 +688,8 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
       });
     };
 
-    fakeDriver.onWorkerSession = async ({ mcpHttpUrl }) => {
+    fakeDriver.onWorkerSession = async ({ mcpHttpUrl, onUpdate }) => {
+      onUpdate?.({ type: "agent_thought_chunk", text: "分析项目模块结构" });
       await callMcpTool(mcpHttpUrl!, "worker_report", {
         state: "ready",
         summary: "Telemetry completed",
@@ -724,6 +725,7 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     expect(phaseTransitions).toContain("analyzing_scope");
     expect(phaseTransitions).toContain("starting_cli");
     expect(phaseTransitions).toContain("creating_session");
+    expect(phaseTransitions).toContain("waiting_model");
     expect(phaseTransitions).toContain("executing");
     expect(phaseTransitions).toContain("completed");
 
@@ -736,12 +738,13 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     });
     cleanups.push(async () => throttleTracker.close());
 
-    throttleTracker.transitionPhase(doneTicketId, "checking_out_files", {
+    const throttleTicketId = "tkt-throttle-probe";
+    throttleTracker.transitionPhase(throttleTicketId, "checking_out_files", {
       projectId,
       workspaceMode: "sparse_worktree",
     });
     for (let i = 1; i <= 5; i++) {
-      throttleTracker.updateProgress(doneTicketId, {
+      throttleTracker.updateProgress(throttleTicketId, {
         projectId,
         checkoutProgress: { filesDone: i * 10, filesTotal: 100, percent: i * 10 },
       });
@@ -752,14 +755,14 @@ describe("Wave 3 — Complete Server Orchestration Wiring (Pre-Flight, Auth Reco
     const phaseEv: ServerToWebEvent = {
       type: "execution.telemetry",
       projectId,
-      ticketId: doneTicketId,
+      ticketId: throttleTicketId,
       telemetry: emittedTicks[0]!.telemetry as ExecutionTelemetry,
       isProgressTick: false,
     };
     const tickEv: ServerToWebEvent = {
       type: "execution.telemetry",
       projectId,
-      ticketId: doneTicketId,
+      ticketId: throttleTicketId,
       telemetry: immediateTicks[0]!.telemetry as ExecutionTelemetry,
       isProgressTick: true,
     };

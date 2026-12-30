@@ -410,6 +410,7 @@ export function upsertStructuredCardMessageInDb(
   const payloadToStore: Record<string, unknown> = {
     ...(input.payload ?? {}),
     cardKind: input.cardKind,
+    systemMirrored: true,
     ...(input.missionId?.trim() ? { missionId: input.missionId.trim() } : {}),
     ...(sourceDispatchMsgId ? { sourceDispatchMessageId: sourceDispatchMsgId } : {}),
   };
@@ -460,6 +461,7 @@ export function upsertStructuredCardMessageInDb(
         ...prevPayload,
         ...payloadToStore,
         cardKind: input.cardKind,
+        systemMirrored: true,
       };
       let nextSourceId = existing.source_dispatch_message_id ?? null;
       if (!nextSourceId && sourceDispatchMsgId) {

@@ -385,7 +385,18 @@ export function groupWorkersByParentBot({
       liveActivity: live,
       errorCategory: job.errorCategory ?? null,
     });
-    const isRunning = isActivelyExecutingPhase(executionPhase);
+    const isTerminalStatus =
+      status === "done" ||
+      status === "stopped" ||
+      status === "canceled" ||
+      status === "cancelled" ||
+      status === "failed" ||
+      job.ticketStatus === "merged" ||
+      job.ticketStatus === "stopped" ||
+      job.ticketStatus === "canceled" ||
+      job.ticketStatus === "cancelled" ||
+      job.ticketStatus === "failed";
+    const isRunning = !isTerminalStatus && isActivelyExecutingPhase(executionPhase);
     const isPreparing = isPreparingPhase(executionPhase);
     const isQueued =
       executionPhase === "waiting_schedule" || executionPhase === "waiting_executor";
