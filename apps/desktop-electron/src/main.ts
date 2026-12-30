@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,9 @@ import { UnityNativeSurfaceController } from "./unity-surface.js";
 import {
   checkDesktopUpdate,
   cleanupStaleStagingFiles,
+  createElectronNetFetchAdapter,
   installDesktopUpdate,
+  resolveControlledTestUpdaterOptions,
 } from "./updater.js";
 import { WindowController } from "./window-controller.js";
 
@@ -503,14 +506,30 @@ async function bootstrap(): Promise<void> {
     checkDesktopUpdate: (endpoints) =>
       checkDesktopUpdate(endpoints, {
         currentVersion: appVersion,
-        fetchImpl: (input, init) => net.fetch(String(input), init),
+        fetchImpl: createElectronNetFetchAdapter(net),
       }),
-    installDesktopUpdate: (args) =>
-      installDesktopUpdate(args, {
+    installDesktopUpdate: (args) => {
+      const testOverrides = resolveControlledTestUpdaterOptions(process.env, args.endpoints);
+      return installDesktopUpdate(args, {
         currentVersion: appVersion,
+        ...(testOverrides.allowed && testOverrides.publicKeyOverride
+          ? {
+              publicKey: testOverrides.publicKeyOverride,
+              publicKeyOnlyForLoopbackDownload: true,
+            }
+          : {}),
+        ...(testOverrides.allowed && testOverrides.idleTimeoutMsOverride !== undefined
+          ? { idleTimeoutMs: testOverrides.idleTimeoutMsOverride }
+          : {}),
+        ...(testOverrides.allowed && testOverrides.maxRetriesOverride !== undefined
+          ? { maxRetries: testOverrides.maxRetriesOverride }
+          : {}),
         stagingDir: path.join(USER_DATA_DIR, "updater-staging"),
-        targetAppPath: resolveCurrentAppBundlePath(process.execPath),
-        fetchImpl: (input, init) => net.fetch(String(input), init),
+        targetAppPath:
+          testOverrides.allowed && testOverrides.targetAppPathOverride
+            ? testOverrides.targetAppPathOverride
+            : resolveCurrentAppBundlePath(process.execPath),
+        fetchImpl: createElectronNetFetchAdapter(net),
         onProgress: (ev) => windowController.emitEvent("desktop-update-progress", ev),
         setUpdating: (val) => serverManager.setUpdating(val),
         writeUpgradeMarker: (ver) => writePendingServerUpgradeMarker(DATA_DIR, ver),
@@ -518,6 +537,31 @@ async function bootstrap(): Promise<void> {
         stopLocalServerBeforeInstall: async () => {
           await serverManager.stopLocalServerBeforeDesktopUpdate();
         },
+        ...(testOverrides.allowed && testOverrides.captureInstallerFile
+          ? {
+              runWindowsInstaller: async (installerPath: string) => {
+                const capturePath = testOverrides.captureInstallerFile!;
+                fs.mkdirSync(path.dirname(capturePath), { recursive: true });
+                const buf = fs.readFileSync(installerPath);
+                const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+                fs.writeFileSync(
+                  capturePath,
+                  JSON.stringify(
+                    {
+                      installerPath,
+                      exists: true,
+                      sizeBytes: buf.length,
+                      sha256,
+                      capturedAt: new Date().toISOString(),
+                    },
+                    null,
+                    2,
+                  ),
+                  "utf8",
+                );
+              },
+            }
+          : {}),
         prepareBeforeExternalInstaller: async () => {
           await browserManager.flushCookies().catch(() => undefined);
           await releaseLock().catch(() => undefined);
@@ -551,7 +595,8 @@ async function bootstrap(): Promise<void> {
             });
           })();
         },
-      }),
+      });
+    },
     setTrayBadge: (count) => trayController?.setBadge(count),
     sendNativeNotification: (title, body) => {
       try {
