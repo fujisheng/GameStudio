@@ -10,13 +10,15 @@ export interface BotLiveTurnRowProps {
   identity: ChatSenderIdentity;
   statusLabel: string;
   draftText: string;
+  replyAnchor?: { messageId: string; preview: string } | null;
+  onJumpToMessage?: (messageId: string) => void;
   onClickAvatar?: () => void;
 }
 
 /**
- * Single live Bot message row rendered at the bottom of a conversation while a turn is active.
+ * Single live Bot message row rendered while a turn is active.
  * - Keeps the inner `[data-chat-stream-avatar="true"]` at exact 36×36 with a sibling spinning ring
- * - Shows conversational "正在输入…" / "正在查阅…" + breathing dots before first token
+ * - Shows optional quiet reply anchor when replying across newer messages
  * - Seamlessly expands streamed Markdown in the exact same row once text deltas arrive
  */
 export function BotLiveTurnRow({
@@ -24,6 +26,8 @@ export function BotLiveTurnRow({
   identity,
   statusLabel,
   draftText,
+  replyAnchor = null,
+  onJumpToMessage,
   onClickAvatar,
 }: BotLiveTurnRowProps) {
   const hasDraft = draftText.length > 0;
@@ -81,6 +85,16 @@ export function BotLiveTurnRow({
           roleTitle={identity.roleTitle}
           onClickName={onClickAvatar}
         />
+        {replyAnchor ? (
+          <button
+            type="button"
+            data-testid="bot-live-turn-reply-anchor"
+            onClick={() => onJumpToMessage?.(replyAnchor.messageId)}
+            className="gs-comm-reply-anchor mt-0.5"
+          >
+            <span className="truncate">↩ 回应「{replyAnchor.preview}」</span>
+          </button>
+        ) : null}
         {hasDraft ? (
           <div
             data-testid="bot-streaming-draft"

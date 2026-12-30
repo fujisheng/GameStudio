@@ -4,12 +4,26 @@ import { api } from "../../../lib/api";
 import { notifyCommThreadsChanged } from "../../../lib/api-v3/threads";
 import { studioInvalidationBus } from "../../../lib/query/invalidation-bus";
 import { useOptionalStudio } from "../../../lib/store";
+import type { ActiveBotTurnSnapshot } from "../../../lib/stores/types";
+import {
+  resolveThreadTurnQueue,
+  selectPrimaryActiveBotTurn,
+} from "../../../lib/v3/bot-turn-queue";
 
 const OPTIMISTIC_PENDING_TIMEOUT_MS = 15_000;
 const STREAM_COMMIT_THROTTLE_MS = 50;
+const TERMINAL_RECONCILE_GRACE_MS = 1_500;
 const MARK_READ_DEBOUNCE_MS = 250;
 const TERMINAL_TURN_STATUSES = new Set([
   "completed",
+  "noop",
+  "failed",
+  "held",
+  "canceled",
+  "cancelled",
+  "dead_letter",
+]);
+const SILENT_TERMINAL_STATUSES = new Set([
   "noop",
   "failed",
   "held",
@@ -23,6 +37,22 @@ function readMessageBotTurnId(msg: OrgMessage): string | null {
   if (!payload || typeof payload !== "object") return null;
   const raw = payload.botTurnId ?? payload.turnId;
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
+function isPersistedBodyMessageForTurn(msg: OrgMessage, turnId: string): boolean {
+  if (readMessageBotTurnId(msg) !== turnId) return false;
+  if (msg.msgType === "status") return false;
+  const payload = (msg.payload ?? {}) as Record<string, unknown>;
+  const cardKind =
+    typeof payload.cardKind === "string"
+      ? payload.cardKind.toLowerCase()
+      : typeof payload.card === "string"
+        ? payload.card.toLowerCase()
+        : typeof payload.kind === "string"
+          ? payload.kind.toLowerCase()
+          : "";
+  if (cardKind === "progress_capsule") return false;
+  return Boolean(msg.bodyMd.trim());
 }
 
 interface StreamDraftState {
@@ -54,25 +84,32 @@ export interface UseBotLiveTurnStreamOptions {
   fallbackActiveTurnStatus?: string | null;
   fallbackActiveMemberId?: string | null;
   enabled?: boolean;
+  onRequestReconcile?: () => void;
 }
 
 export interface BotLiveTurnViewState {
   isActive: boolean;
+  isReconciling: boolean;
   turnId: string | null;
+  triggerMessageId: string | null;
   memberId: string | null;
   phase: "typing" | "tool";
   statusLabel: string;
   draftText: string;
   streamVersion: string;
-  beginOptimisticPending: (memberId?: string | null) => void;
+  activeTurns: ReadonlyArray<ActiveBotTurnSnapshot>;
+  queuedTurns: ReadonlyArray<ActiveBotTurnSnapshot>;
+  beginOptimisticPending: (memberId?: string | null, triggerMessageId?: string | null) => void;
   clearOptimisticPending: () => void;
 }
 
 /**
- * Manages live Bot reply state for a single thread:
+ * Manages live Bot reply state for a single thread (Plan A+ multi-slot & zero-flicker):
+ * - Reads multi-slot `activeBotTurnQueueByThreadId` (fallback to legacy single-slot map)
  * - Immediate optimistic "正在输入…" state upon sending (15s fallback auto-clear)
  * - Subscribes to throttled `bot_turn.delta` WS events without re-rendering StudioContext
- * - Atomically hides draft once persisted message for the same `turnId` arrives
+ * - Holds streamed draft visible during a 1.5s grace window on `completed` until the
+ *   persisted body message for the same `turnId` arrives (never wiped by `progress_capsule`)
  */
 export function useBotLiveTurnStream({
   projectId: _projectId,
@@ -81,12 +118,30 @@ export function useBotLiveTurnStream({
   fallbackActiveTurnStatus = null,
   fallbackActiveMemberId = null,
   enabled = true,
+  onRequestReconcile,
 }: UseBotLiveTurnStreamOptions): BotLiveTurnViewState {
   const studio = useOptionalStudio();
   const normalizedThreadId = typeof threadId === "string" ? threadId.trim() : "";
-  const liveTurn = normalizedThreadId
-    ? studio?.activeBotTurnsByThreadId?.[normalizedThreadId] ?? null
-    : null;
+
+  const activeTurns = useMemo(
+    () =>
+      resolveThreadTurnQueue(
+        normalizedThreadId,
+        studio?.activeBotTurnQueueByThreadId,
+        studio?.activeBotTurnsByThreadId,
+      ),
+    [
+      normalizedThreadId,
+      studio?.activeBotTurnQueueByThreadId,
+      studio?.activeBotTurnsByThreadId,
+    ],
+  );
+  const liveTurn = useMemo(() => selectPrimaryActiveBotTurn(activeTurns), [activeTurns]);
+  const queuedTurns = useMemo(
+    () => activeTurns.filter((t) => t.status === "queued"),
+    [activeTurns],
+  );
+
   const latestOutcome = normalizedThreadId
     ? studio?.latestTurnOutcomeByThreadId?.[normalizedThreadId] ?? null
     : null;
@@ -94,6 +149,7 @@ export function useBotLiveTurnStream({
 
   const [optimisticPending, setOptimisticPending] = useState<{
     memberId: string | null;
+    triggerMessageId: string | null;
     startedAt: number;
   } | null>(null);
   const optimisticTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -101,6 +157,19 @@ export function useBotLiveTurnStream({
   const [streamState, setStreamState] = useState<StreamDraftState>(EMPTY_STREAM_STATE);
   const streamRef = useRef<StreamDraftState>(EMPTY_STREAM_STATE);
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [reconcilingTurnId, setReconcilingTurnId] = useState<string | null>(null);
+  const reconcileTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconciledOnceRef = useRef<string | null>(null);
+  const onRequestReconcileRef = useRef(onRequestReconcile);
+  onRequestReconcileRef.current = onRequestReconcile;
+
+  const clearReconcileTimer = useCallback(() => {
+    if (reconcileTimerRef.current !== null) {
+      clearTimeout(reconcileTimerRef.current);
+      reconcileTimerRef.current = null;
+    }
+  }, []);
 
   const clearOptimisticTimer = useCallback(() => {
     if (optimisticTimerRef.current !== null) {
@@ -115,10 +184,14 @@ export function useBotLiveTurnStream({
   }, [clearOptimisticTimer]);
 
   const beginOptimisticPending = useCallback(
-    (memberId?: string | null) => {
+    (memberId?: string | null, triggerMessageId?: string | null) => {
       if (!enabled) return;
       clearOptimisticTimer();
-      setOptimisticPending({ memberId: memberId ?? null, startedAt: Date.now() });
+      setOptimisticPending({
+        memberId: memberId ?? null,
+        triggerMessageId: triggerMessageId ?? null,
+        startedAt: Date.now(),
+      });
       optimisticTimerRef.current = setTimeout(() => {
         optimisticTimerRef.current = null;
         setOptimisticPending(null);
@@ -132,26 +205,30 @@ export function useBotLiveTurnStream({
       clearTimeout(commitTimerRef.current);
       commitTimerRef.current = null;
     }
+    clearReconcileTimer();
+    setReconcilingTurnId(null);
     streamRef.current = EMPTY_STREAM_STATE;
     setStreamState(EMPTY_STREAM_STATE);
-  }, []);
+  }, [clearReconcileTimer]);
 
   // Reset local live state whenever thread switches
   useEffect(() => {
     clearOptimisticPending();
     resetStream();
+    reconciledOnceRef.current = null;
   }, [clearOptimisticPending, normalizedThreadId, resetStream]);
 
   // Cleanup timers on unmount
   useEffect(() => {
     return () => {
       clearOptimisticTimer();
+      clearReconcileTimer();
       if (commitTimerRef.current !== null) {
         clearTimeout(commitTimerRef.current);
         commitTimerRef.current = null;
       }
     };
-  }, [clearOptimisticTimer]);
+  }, [clearOptimisticTimer, clearReconcileTimer]);
 
   // Real WS turn update supersedes optimistic pending state
   useEffect(() => {
@@ -196,6 +273,10 @@ export function useBotLiveTurnStream({
       const isNewTurn = prev.turnId !== ev.turnId;
       if (!isNewTurn && ev.seq <= prev.lastSeq) {
         return;
+      }
+      if (isNewTurn) {
+        clearReconcileTimer();
+        setReconcilingTurnId(null);
       }
 
       if (ev.kind === "reset") {
@@ -264,24 +345,67 @@ export function useBotLiveTurnStream({
         commitTimerRef.current = null;
       }
     };
-  }, [clearOptimisticPending, enabled, normalizedThreadId, subscribeBotTurnStream]);
+  }, [clearOptimisticPending, clearReconcileTimer, enabled, normalizedThreadId, subscribeBotTurnStream]);
 
-  // Clear draft once terminal turn outcome matches our active stream turn
+  // Prefer active stream turnId when visible streamed text exists so queued turns never hijack reconciliation
+  const effectiveTurnId =
+    streamState.turnId && (streamRef.current.rawText || streamState.shownText)
+      ? streamState.turnId
+      : (liveTurn?.turnId ?? streamState.turnId ?? null);
+
+  const isPersistedForTurn = useMemo(() => {
+    if (!effectiveTurnId) return false;
+    return persistedMessages.some((msg) =>
+      isPersistedBodyMessageForTurn(msg, effectiveTurnId),
+    );
+  }, [effectiveTurnId, persistedMessages]);
+
+  // Grace-period reconciliation on terminal turn outcome (eliminates vanish-then-flash)
   useEffect(() => {
     if (!latestOutcome || !streamState.turnId) return;
     if (
-      latestOutcome.turnId === streamState.turnId &&
-      TERMINAL_TURN_STATUSES.has(latestOutcome.status)
+      latestOutcome.turnId !== streamState.turnId ||
+      !TERMINAL_TURN_STATUSES.has(latestOutcome.status)
     ) {
-      resetStream();
+      return;
     }
-  }, [latestOutcome, resetStream, streamState.turnId]);
 
-  const effectiveTurnId = liveTurn?.turnId ?? streamState.turnId ?? null;
-  const isPersistedForTurn = useMemo(() => {
-    if (!effectiveTurnId) return false;
-    return persistedMessages.some((msg) => readMessageBotTurnId(msg) === effectiveTurnId);
-  }, [effectiveTurnId, persistedMessages]);
+    const statusLower = latestOutcome.status.trim().toLowerCase();
+    const hasStreamedText = Boolean(
+      streamRef.current.rawText.trim() || streamState.shownText.trim(),
+    );
+    if (isPersistedForTurn || !hasStreamedText || SILENT_TERMINAL_STATUSES.has(statusLower)) {
+      resetStream();
+      return;
+    }
+
+    // Flush any pending buffered tail delta synchronously before holding the draft
+    if (streamRef.current.shownText !== streamRef.current.rawText) {
+      if (commitTimerRef.current !== null) {
+        clearTimeout(commitTimerRef.current);
+        commitTimerRef.current = null;
+      }
+      const flushed: StreamDraftState = {
+        ...streamRef.current,
+        shownText: streamRef.current.rawText,
+        rev: streamRef.current.rev + 1,
+      };
+      streamRef.current = flushed;
+      setStreamState(flushed);
+    }
+
+    setReconcilingTurnId(streamState.turnId);
+    if (reconciledOnceRef.current !== streamState.turnId) {
+      reconciledOnceRef.current = streamState.turnId;
+      onRequestReconcileRef.current?.();
+    }
+    if (reconcileTimerRef.current === null) {
+      reconcileTimerRef.current = setTimeout(() => {
+        reconcileTimerRef.current = null;
+        resetStream();
+      }, TERMINAL_RECONCILE_GRACE_MS);
+    }
+  }, [isPersistedForTurn, latestOutcome, resetStream, streamState.shownText, streamState.turnId]);
 
   useEffect(() => {
     if (isPersistedForTurn && streamState.turnId) {
@@ -300,9 +424,13 @@ export function useBotLiveTurnStream({
       !latestOutcome &&
       (fallbackActiveTurnStatus === "queued" || fallbackActiveTurnStatus === "running"),
   );
+  const isReconciling = Boolean(
+    reconcilingTurnId && streamState.turnId === reconcilingTurnId && !isPersistedForTurn,
+  );
   const streamActive = Boolean(
     streamState.turnId &&
-      (!latestOutcome ||
+      (isReconciling ||
+        !latestOutcome ||
         latestOutcome.turnId !== streamState.turnId ||
         !TERMINAL_TURN_STATUSES.has(latestOutcome.status)),
   );
@@ -323,14 +451,30 @@ export function useBotLiveTurnStream({
     fallbackActiveMemberId ??
     null;
 
+  const matchedTurnForTrigger = effectiveTurnId
+    ? activeTurns.find((t) => t.turnId === effectiveTurnId) ?? null
+    : null;
+  const triggerMessageId =
+    matchedTurnForTrigger?.triggerMessageId ??
+    (latestOutcome && latestOutcome.turnId === effectiveTurnId
+      ? latestOutcome.triggerMessageId
+      : null) ??
+    liveTurn?.triggerMessageId ??
+    optimisticPending?.triggerMessageId ??
+    null;
+
   return {
     isActive,
+    isReconciling,
     turnId: effectiveTurnId,
+    triggerMessageId,
     memberId: resolvedMemberId,
     phase,
     statusLabel,
     draftText,
-    streamVersion: `${isActive ? 1 : 0}:${phase}:${draftText.length}:${streamState.rev}`,
+    streamVersion: `${isActive ? 1 : 0}:${isReconciling ? 1 : 0}:${phase}:${draftText.length}:${streamState.rev}`,
+    activeTurns,
+    queuedTurns,
     beginOptimisticPending,
     clearOptimisticPending,
   };

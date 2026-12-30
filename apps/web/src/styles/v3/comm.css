@@ -927,3 +927,32 @@ html[data-reduced-motion="true"] .gs-chat-minimap-tick {
   line-height: 18px;
   text-align: center;
 }
+
+/* Plan A+ · Lightweight reply anchor & collapsible multi-step timeline */
+.gs-comm-reply-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  padding: 1px 4px;
+  margin-left: -4px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted-foreground, var(--gs-text-muted));
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gs-comm-reply-anchor:hover {
+  background-color: var(--surface-hover, var(--gs-surface-hover));
+  color: var(--foreground, var(--gs-text-strong));
+}
+
+.gs-comm-step-timeline {
+  border-left: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
+  margin-left: 4px;
+  padding-left: 10px;
+}

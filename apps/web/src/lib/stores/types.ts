@@ -409,6 +409,7 @@ export interface StudioConnectionSlice {
   executionTelemetryByTicketId?: Record<string, ExecutionTelemetry>;
   latestTurnOutcomeByThreadId?: Record<string, LatestBotTurnOutcome>;
   activeBotTurnsByThreadId?: Record<string, ActiveBotTurnSnapshot>;
+  activeBotTurnQueueByThreadId?: Record<string, ReadonlyArray<ActiveBotTurnSnapshot>>;
   subscribeBotTurnStream?: (
     threadId: string,
     listener: (ev: BotTurnStreamEvent) => void,

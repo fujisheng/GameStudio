@@ -34,6 +34,11 @@ import {
   isSelfOrgMessage,
   isSystemOrgMessage,
 } from "../../../lib/org-message-authorship";
+import {
+  evolveOrgThreadMessages,
+  formatReplyPreviewSnippet,
+  resolveInterleavedReplyAnchor,
+} from "../../../lib/v3/chat-message-evolution";
 import { toCommScope } from "../../../lib/v3/use-scoped-comm-data";
 import { MarkdownContent } from "../../MarkdownContent";
 import {
@@ -55,21 +60,16 @@ import { EmptyState } from "../../ui/EmptyState";
 import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
-import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import { BotLiveTurnRow } from "./BotLiveTurnRow";
+import { ChatTurnQueueStrip } from "./ChatTurnQueueStrip";
 import {
   OrgMessageCard,
-  formatCompactTokens,
   hasRenderableOrgMessageCard,
   shouldSuppressMessageBodyForCard,
 } from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
-import {
-  formatMissionStatusZh,
-  missionStatusToTone,
-  selectPrimaryBriefMission,
-} from "./SupervisorBriefCard";
+import { SupervisorMissionStrip } from "./SupervisorMissionStrip";
 
 export interface UnifiedSupervisorChatBodyProps {
   projectId: string;
@@ -240,34 +240,22 @@ export function UnifiedSupervisorChatBody({
   }, [directorMember.memberId, missions, projectId, messagesVersion, turnsVersion]);
 
   const effectiveMissions = missions ?? loadedMissions;
-  const activeMission = useMemo(() => {
-    const threadMatched = effectiveMissions.filter(
-      (m) => m.originThreadId === homeThread.id,
-    );
-    return (
-      selectPrimaryBriefMission(threadMatched) ??
-      selectPrimaryBriefMission(effectiveMissions)
-    );
-  }, [effectiveMissions, homeThread.id]);
-
-  const missionCoordTokens = activeMission?.totalCoordTokens ?? 0;
-  const missionWorkerTokens = activeMission?.totalWorkerTokens ?? 0;
-  const missionCachedTokens = activeMission?.totalCachedTokens ?? 0;
-  const missionTotalTokens = missionCoordTokens + missionWorkerTokens;
-  const missionCoordPct =
-    missionTotalTokens > 0
-      ? Math.round((missionCoordTokens / missionTotalTokens) * 100)
-      : 0;
-  const missionWorkerPct =
-    missionTotalTokens > 0 ? Math.max(0, 100 - missionCoordPct) : 0;
 
   const visibleMessages = useMemo(() => {
     const needle = searchQuery.trim().toLowerCase();
-    const sorted = [...messages].sort((a, b) => a.createdAt - b.createdAt);
+    const evolved = evolveOrgThreadMessages(messages);
     return needle
-      ? sorted.filter((m) => m.bodyMd.toLowerCase().includes(needle))
-      : sorted;
+      ? evolved.filter((m) => m.bodyMd.toLowerCase().includes(needle))
+      : evolved;
   }, [messages, searchQuery]);
+
+  const messagesById = useMemo(() => {
+    const map = new Map<string, OrgMessage>();
+    for (const msg of messages) {
+      map.set(msg.id, msg);
+    }
+    return map;
+  }, [messages]);
 
   const openTurnReplay = (turnId: string) => {
     rightDock?.openRightDockPane({
@@ -347,7 +335,19 @@ export function UnifiedSupervisorChatBody({
     persistedMessages: messages,
     fallbackActiveTurnStatus: homeThread.activeTurnStatus ?? null,
     fallbackActiveMemberId: directorMember.memberId,
+    onRequestReconcile: () => void loadMessages(),
   });
+  const liveReplyAnchor = useMemo(() => {
+    if (!liveTurn.triggerMessageId) return null;
+    const target = messagesById.get(liveTurn.triggerMessageId);
+    if (!target) return null;
+    const lastMsg = visibleMessages[visibleMessages.length - 1];
+    if (lastMsg && lastMsg.id === target.id) return null;
+    return {
+      messageId: target.id,
+      preview: formatReplyPreviewSnippet(target.bodyMd || target.subject || "原消息"),
+    };
+  }, [liveTurn.triggerMessageId, messagesById, visibleMessages]);
   useMarkOrgThreadRead({
     projectId,
     threadId: homeThread.id,
@@ -411,7 +411,7 @@ export function UnifiedSupervisorChatBody({
     setSendError(null);
     try {
       const sendSeq = reqSeqRef.current;
-      await api.postOrgThreadMessage(projectId, homeThread.id, {
+      const posted = await api.postOrgThreadMessage(projectId, homeThread.id, {
         msgType: "chat",
         subject: "",
         bodyMd,
@@ -421,7 +421,10 @@ export function UnifiedSupervisorChatBody({
       updateDraft("");
       setPendingLinks([]);
       clearPendingAttachments();
-      liveTurn.beginOptimisticPending(directorMember.memberId);
+      liveTurn.beginOptimisticPending(
+        directorMember.memberId,
+        posted?.message?.id ?? null,
+      );
       notifyUserSentMessage();
       notifyCommThreadsChanged(projectId);
       studio?.bumpOrgMessagesVersion?.(projectId);
@@ -440,32 +443,12 @@ export function UnifiedSupervisorChatBody({
       data-home-thread-id={homeThread.id}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-bg))]"
     >
-      {activeMission ? (
-        <div
-          data-testid="supervisor-mission-strip"
-          className="gs-hairline-b flex shrink-0 flex-col gap-1 bg-[var(--page-canvas,var(--gs-surface))] px-3 py-2 text-[11px] sm:min-h-[32px] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2 sm:px-4 sm:py-1"
-        >
-          <span className="flex min-w-0 items-center gap-1.5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-            <StatusDot tone={missionStatusToTone(activeMission.status)} size={6} />
-            <span className="truncate font-medium text-[var(--foreground,var(--gs-text-strong))]">
-              {activeMission.title}
-            </span>
-            <span className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]">
-              · {formatMissionStatusZh(activeMission.status)}
-            </span>
-          </span>
-          {missionTotalTokens > 0 || activeMission.totalCostUsd > 0 ? (
-            <span
-              data-testid="member-chat-mission-tokens"
-              className="font-mono text-[11px] leading-[15px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))] whitespace-normal sm:shrink-0 sm:whitespace-nowrap"
-            >
-              {`协调 ${formatCompactTokens(missionCoordTokens)} (${missionCoordPct}%) · 执行 ${formatCompactTokens(missionWorkerTokens)} (${missionWorkerPct}%)`}
-              {missionCachedTokens > 0 ? ` · 缓存 ${formatCompactTokens(missionCachedTokens)}` : ""}
-              {activeMission.totalCostUsd > 0 ? ` · $${activeMission.totalCostUsd.toFixed(2)}` : ""}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
+      <SupervisorMissionStrip
+        missions={effectiveMissions}
+        threadId={homeThread.id}
+        testId="supervisor-mission-strip"
+        onJumpToMessage={handleSelectOutlineTurn}
+      />
 
       <UnifiedMessageStream
         variant="canvas"
@@ -508,7 +491,7 @@ export function UnifiedSupervisorChatBody({
             description="支持统一根任务推进、方案探索、团队分工与实时进度卡片。"
           />
         ) : (
-          visibleMessages.map((msg) => {
+          visibleMessages.map((msg, msgIdx) => {
             const isSelf = isSelfOrgMessage(msg, {
               currentMemberId,
               currentUserId,
@@ -645,13 +628,22 @@ export function UnifiedSupervisorChatBody({
               return null;
             }
 
+            const replyAnchor = resolveInterleavedReplyAnchor(
+              msg,
+              msgIdx,
+              visibleMessages,
+              messagesById,
+            );
+
             return (
               <div
                 key={msg.id}
                 data-testid={`supervisor-msg-${msg.id}`}
                 data-outline-turn-id={msg.id}
                 data-outline-role="assistant"
-                className="group flex min-w-0 items-start gap-2.5"
+                className={`group flex min-w-0 items-start gap-2.5 transition ${
+                  highlightedMsgId === msg.id ? "gs-message-jump-highlight" : ""
+                }`}
               >
                 <button
                   type="button"
@@ -690,6 +682,16 @@ export function UnifiedSupervisorChatBody({
                       ) : null
                     }
                   />
+                  {replyAnchor ? (
+                    <button
+                      type="button"
+                      data-testid={`msg-reply-anchor-${msg.id}`}
+                      onClick={() => handleSelectOutlineTurn(replyAnchor.targetId)}
+                      className="gs-comm-reply-anchor mt-0.5"
+                    >
+                      <span className="truncate">↩ 回应「{replyAnchor.preview}」</span>
+                    </button>
+                  ) : null}
                   {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
                     <div className="mt-1 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
                       <MarkdownContent
@@ -720,6 +722,8 @@ export function UnifiedSupervisorChatBody({
             identity={directorIdentity}
             statusLabel={liveTurn.statusLabel}
             draftText={liveTurn.draftText}
+            replyAnchor={liveReplyAnchor}
+            onJumpToMessage={handleSelectOutlineTurn}
             onClickAvatar={openDirectorProfile}
           />
         ) : null}
@@ -776,15 +780,24 @@ export function UnifiedSupervisorChatBody({
           />
         }
         slots={{
-          aboveShell: sendError ? (
-            <div
-              role="alert"
-              data-testid="dispatch-chat-send-error"
-              className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
-            >
-              {sendError}
-            </div>
-          ) : null,
+          aboveShell: (
+            <>
+              <ChatTurnQueueStrip
+                activeTurns={liveTurn.activeTurns}
+                messages={messages}
+                onJumpToMessage={handleSelectOutlineTurn}
+              />
+              {sendError ? (
+                <div
+                  role="alert"
+                  data-testid="dispatch-chat-send-error"
+                  className="gs-callout gs-callout-danger mb-1.5 rounded-[8px] px-3 py-1.5 text-[12px]"
+                >
+                  {sendError}
+                </div>
+              ) : null}
+            </>
+          ),
           modeOption: {
             kind: "toggle",
             label: "探索模式",

@@ -38,6 +38,12 @@ import {
 } from "../lan-discovery";
 import { triggerGuardedChunkReload } from "../lazy-with-retry";
 import { setPluginUtilityBadge } from "../plugins";
+import {
+  derivePrimaryActiveTurnsMap,
+  removeActiveBotTurn,
+  upsertActiveBotTurn,
+  type ActiveBotTurnQueueMap,
+} from "../v3/bot-turn-queue";
 import { studioInvalidationBus } from "../query/invalidation-bus";
 import {
   ensureDesktopLocalServer,
@@ -273,8 +279,12 @@ export function useConnectionSlice({
   >({});
   const [latestTurnOutcomeByThreadId, setLatestTurnOutcomeByThreadId] =
     useState<Record<string, LatestBotTurnOutcome>>({});
-  const [activeBotTurnsByThreadId, setActiveBotTurnsByThreadId] =
-    useState<Record<string, ActiveBotTurnSnapshot>>({});
+  const [activeBotTurnQueueByThreadId, setActiveBotTurnQueueByThreadId] =
+    useState<ActiveBotTurnQueueMap>({});
+  const activeBotTurnsByThreadId = useMemo(
+    () => derivePrimaryActiveTurnsMap(activeBotTurnQueueByThreadId),
+    [activeBotTurnQueueByThreadId],
+  );
   const botTurnStreamListenersRef = useRef<
     Map<string, Set<(ev: BotTurnStreamEvent) => void>>
   >(new Map());
@@ -1209,28 +1219,13 @@ export function useConnectionSlice({
                 triggerMessageId: ev.triggerMessageId ?? null,
                 startedAt: ev.ts,
               };
-              setActiveBotTurnsByThreadId((prev) => {
-                const existing = prev[threadId];
-                if (
-                  existing &&
-                  existing.turnId === snapshot.turnId &&
-                  existing.status === snapshot.status
-                ) {
-                  return prev;
-                }
-                return { ...prev, [threadId]: snapshot };
-              });
+              setActiveBotTurnQueueByThreadId((prev) =>
+                upsertActiveBotTurn(prev, snapshot),
+              );
             } else {
-              setActiveBotTurnsByThreadId((prev) => {
-                const existing = prev[threadId];
-                if (!existing) return prev;
-                if (existing.turnId !== ev.turnId && ev.ts < existing.startedAt) {
-                  return prev;
-                }
-                const next = { ...prev };
-                delete next[threadId];
-                return next;
-              });
+              setActiveBotTurnQueueByThreadId((prev) =>
+                removeActiveBotTurn(prev, threadId, ev.turnId),
+              );
             }
           }
           break;
@@ -1766,7 +1761,7 @@ export function useConnectionSlice({
     executionTelemetryByTicketRef.current = {};
     setExecutionTelemetryByTicketId({});
     setLatestTurnOutcomeByThreadId({});
-    setActiveBotTurnsByThreadId({});
+    setActiveBotTurnQueueByThreadId({});
     botTurnStreamListenersRef.current.clear();
     prevLanPendingCountRef.current = null;
   }, [clearScheduledRefreshes]);
@@ -1806,6 +1801,7 @@ export function useConnectionSlice({
       executionTelemetryByTicketId,
       latestTurnOutcomeByThreadId,
       activeBotTurnsByThreadId,
+      activeBotTurnQueueByThreadId,
       subscribeBotTurnStream,
       subscribeWorkerStream,
     }),
@@ -1842,6 +1838,7 @@ export function useConnectionSlice({
       executionTelemetryByTicketId,
       latestTurnOutcomeByThreadId,
       activeBotTurnsByThreadId,
+      activeBotTurnQueueByThreadId,
       subscribeBotTurnStream,
       subscribeWorkerStream,
     ],
