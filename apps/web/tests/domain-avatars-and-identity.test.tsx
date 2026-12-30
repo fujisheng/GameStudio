@@ -1634,8 +1634,10 @@ describe("[ui-v3-avatars]", () => {
 
       const runRing = screen.getByTestId("chat-run-ring");
       expect(runRing.className).toContain("rounded-full");
-      expect(runRing.className).toContain("-inset-[2px]");
-      expect(runRing.className).toContain("ring-[1.5px]");
+      expect(runRing.className).toContain("gs-avatar-running-aura");
+      expect(runRing).toHaveAttribute("data-avatar-running-spin", "true");
+      expect(runRing).toHaveAttribute("data-avatar-running-aura", "luminous-flow");
+      expect(runRing.querySelector(".gs-avatar-aura-ribbon")).not.toBeNull();
     });
   });
 });

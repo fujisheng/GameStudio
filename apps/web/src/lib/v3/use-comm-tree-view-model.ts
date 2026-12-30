@@ -35,6 +35,7 @@ import {
   buildChatSidebarModel,
   computeEffectiveHumanPrefs,
   formatRelativeCommTime,
+  isAnyThreadTurnActive,
   resolveBotNodeExpanded,
   sliceVisibleChildSessions,
   type BotChildSessionEntry,
@@ -200,6 +201,7 @@ export interface GlobalBotItemVM {
   member: ProjectOrgMember;
   isActive: boolean;
   hasUnread: boolean;
+  hasRunningActivity: boolean;
   timeText: string;
   summary: string;
   onSelect: () => void;
@@ -1662,12 +1664,26 @@ export function useCommTreeViewModel(
         isActive:
           commTarget.kind === "global_member" && commTarget.memberId === member.memberId,
         hasUnread: relatedThreads.some((t) => (t.unreadCount ?? 0) > 0),
+        hasRunningActivity: isAnyThreadTurnActive(
+          relatedThreads,
+          studio?.activeBotTurnsByThreadId,
+          studio?.latestTurnOutcomeByThreadId,
+        ),
         timeText: latestThread ? formatRelativeCommTime(latestThread.updatedAt) : "",
         summary: latestThread?.lastMessagePreview?.trim() || member.title || "全局 AI 机器人",
         onSelect: () => openGlobalMember(member.memberId),
       };
     });
-  }, [commTarget, enabledMembers, isGlobal, openGlobalMember, qTrimmed, threads]);
+  }, [
+    commTarget,
+    enabledMembers,
+    isGlobal,
+    openGlobalMember,
+    qTrimmed,
+    studio?.activeBotTurnsByThreadId,
+    studio?.latestTurnOutcomeByThreadId,
+    threads,
+  ]);
 
   const globalGroupItems = useMemo<GlobalGroupItemVM[]>(() => {
     if (!isGlobal) return [];

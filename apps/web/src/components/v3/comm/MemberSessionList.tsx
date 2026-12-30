@@ -13,6 +13,7 @@ import { MemberAvatar } from "../../MemberAvatar";
 import { StudioIcon } from "../../icons";
 import { CountBadge } from "../../ui/Badge";
 import { StatusDot } from "../../ui/StatusDot";
+import { AvatarRunningAura } from "./AvatarRunningAura";
 import { ChatMemberAvatar } from "./ChatMemberAvatar";
 import { useMemberContextMenu } from "./MemberContextMenu";
 
@@ -603,13 +604,17 @@ function MemberRowItem({
           />
         </button>
 
-        <MemberAvatar
-          kind={member.kind}
-          avatar={member.avatar}
-          displayName={member.displayName}
-          size="md"
-          status={hasRunning ? "running" : "idle"}
-        />
+        <span className="relative isolate inline-flex h-7 w-7 shrink-0 items-center justify-center">
+          {hasRunning ? (
+            <AvatarRunningAura size="md" ariaHidden={true} />
+          ) : null}
+          <MemberAvatar
+            kind={member.kind}
+            avatar={member.avatar}
+            displayName={member.displayName}
+            size="md"
+          />
+        </span>
 
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1">
