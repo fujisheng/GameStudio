@@ -773,13 +773,11 @@ export async function applyMacosAppSwap(opts: {
   );
   fs.mkdirSync(extractDir, { recursive: true });
   try {
-    await execFileAsync("tar", [
-      "-xzpf",
-      opts.archivePath,
-      "--no-same-owner",
-      "-C",
-      extractDir,
-    ]);
+    await execFileAsync(
+      "tar",
+      ["-xzpf", opts.archivePath, "--no-same-owner", "-C", extractDir],
+      { windowsHide: true },
+    );
     const appBundleName = fs
       .readdirSync(extractDir)
       .find((entry) => entry.endsWith(".app"));
