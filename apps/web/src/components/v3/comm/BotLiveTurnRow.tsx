@@ -4,6 +4,7 @@ import {
   ChatStreamAvatar,
   type ChatSenderIdentity,
 } from "../../chat/ChatSenderIdentity";
+import { AvatarRunningAura } from "./AvatarRunningAura";
 
 export interface BotLiveTurnRowProps {
   projectId: string;
@@ -28,31 +29,9 @@ export function BotLiveTurnRow({
 }: BotLiveTurnRowProps) {
   const hasDraft = draftText.length > 0;
   const avatarNode = (
-    <span className="relative inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center">
-      <ChatStreamAvatar identity={identity} status={null} />
-      <span
-        data-testid="bot-live-turn-avatar-ring"
-        data-avatar-running-spin="true"
-        aria-label="运行中"
-        className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full ring-[1.5px] ring-[color-mix(in_oklab,var(--brand,var(--gs-accent))_28%,transparent)]"
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 40 40"
-          className="gs-comm-avatar-running-arc h-full w-full"
-        >
-          <circle
-            cx="20"
-            cy="20"
-            r="18.5"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeDasharray="32 84"
-          />
-        </svg>
-      </span>
+    <span className="relative isolate inline-flex h-[36px] w-[36px] shrink-0 items-center justify-center">
+      <AvatarRunningAura size="chat" testId="bot-live-turn-avatar-ring" />
+      <ChatStreamAvatar identity={identity} status={null} className="relative" />
     </span>
   );
 

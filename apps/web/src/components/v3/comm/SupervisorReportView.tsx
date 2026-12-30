@@ -25,6 +25,7 @@ import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { useIsCompactViewport } from "../../ui/Sheet";
+import { AvatarRunningAura } from "./AvatarRunningAura";
 import { SupervisorBriefCard } from "./SupervisorBriefCard";
 import { UnifiedSupervisorChatBody } from "./UnifiedSupervisorChatBody";
 
@@ -283,71 +284,37 @@ export function SupervisorReportView({
                 onClick={openDirectorProfile}
                 className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] lg:h-[28px] lg:w-[28px]"
               >
-                <span className="relative inline-flex shrink-0 items-center justify-center">
+                <span className="relative isolate inline-flex h-6 w-6 shrink-0 items-center justify-center">
+                  {isSupervisorRunning ? (
+                    <AvatarRunningAura
+                      size="sm"
+                      testId="supervisor-header-running-ring"
+                      ariaHidden={true}
+                    />
+                  ) : null}
                   <MemberAvatar
                     kind={effectiveDirector.kind}
                     avatar={effectiveDirector.avatar}
                     displayName={directorName}
                     size="sm"
-                    status={isSupervisorRunning ? "running" : undefined}
                   />
-                  {isSupervisorRunning ? (
-                    <span
-                      data-testid="supervisor-header-running-ring"
-                      aria-hidden="true"
-                      className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full"
-                    >
-                      <svg
-                        viewBox="0 0 32 32"
-                        className="gs-comm-avatar-running-arc h-full w-full"
-                      >
-                        <circle
-                          cx="16"
-                          cy="16"
-                          r="14.5"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          strokeLinecap="round"
-                          strokeDasharray="24 68"
-                        />
-                      </svg>
-                    </span>
-                  ) : null}
                 </span>
               </button>
             ) : (
-              <span className="relative inline-flex shrink-0 items-center justify-center">
+              <span className="relative isolate inline-flex h-6 w-6 shrink-0 items-center justify-center">
+                {isSupervisorRunning ? (
+                  <AvatarRunningAura
+                    size="sm"
+                    testId="supervisor-header-running-ring"
+                    ariaHidden={true}
+                  />
+                ) : null}
                 <MemberAvatar
                   kind="bot"
                   avatarId="b01"
                   displayName={directorName}
                   size="sm"
-                  status={isSupervisorRunning ? "running" : undefined}
                 />
-                {isSupervisorRunning ? (
-                  <span
-                    data-testid="supervisor-header-running-ring"
-                    aria-hidden="true"
-                    className="gs-comm-avatar-running-ring pointer-events-none absolute -inset-[2px] rounded-full"
-                  >
-                    <svg
-                      viewBox="0 0 32 32"
-                      className="gs-comm-avatar-running-arc h-full w-full"
-                    >
-                      <circle
-                        cx="16"
-                        cy="16"
-                        r="14.5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeDasharray="24 68"
-                      />
-                    </svg>
-                  </span>
-                ) : null}
               </span>
             )
           }

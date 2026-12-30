@@ -65,6 +65,7 @@ import { useIsCompactViewport } from "../../ui/Sheet";
 import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
+import { AvatarRunningAura } from "./AvatarRunningAura";
 import { BotLiveTurnRow } from "./BotLiveTurnRow";
 import {
   OrgMessageCard,
@@ -571,19 +572,21 @@ export function MemberChatView({
             onClick={openProfile}
             className="inline-flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand)] lg:h-[28px] lg:w-[28px]"
           >
-            <MemberAvatar
-              kind={member.kind}
-              avatar={member.avatar}
-              displayName={member.displayName}
-              size="sm"
-              status={
-                isBot && liveTurn.isActive
-                  ? "running"
-                  : isBot
-                    ? "idle"
-                    : null
-              }
-            />
+            <span className="relative isolate inline-flex h-6 w-6 shrink-0 items-center justify-center">
+              {isBot && liveTurn.isActive ? (
+                <AvatarRunningAura
+                  size="sm"
+                  testId="member-header-running-ring"
+                  ariaHidden={true}
+                />
+              ) : null}
+              <MemberAvatar
+                kind={member.kind}
+                avatar={member.avatar}
+                displayName={member.displayName}
+                size="sm"
+              />
+            </span>
           </button>
         }
         title={
