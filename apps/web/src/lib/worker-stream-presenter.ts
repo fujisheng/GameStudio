@@ -691,3 +691,66 @@ export function upsertWorkerStreamEntry(
   }
   return [...prev, incoming].sort((a, b) => a.seq - b.seq);
 }
+
+const RESTART_RECOVERY_BODY_RE = /(?:服务端重启后恢复执行|服务重启后恢复执行|主机重启后恢复执行)/;
+const HOT_RESUME_SESSION_BODY_RE = /(?:已热恢复原会话|loadSession\s*命中)/;
+const FALLBACK_NEW_SESSION_BODY_RE = /回退新建会话/;
+
+export interface QuietSystemEventDivider {
+  skip: boolean;
+  text: string;
+  title?: string;
+  isResumeDivider?: boolean;
+}
+
+/**
+ * Collapses paired restart `recovery` + hot-resume `session_started` system entries into a single
+ * quiet inline divider without exposing raw `Worker #N (...)` attempt numbers or session UUIDs.
+ */
+export function resolveQuietSystemEventDivider(
+  blocks: readonly WorkerStreamRenderBlock[],
+  blockIdx: number,
+): QuietSystemEventDivider {
+  const block = blocks[blockIdx];
+  if (!block || block.type !== "system_event") {
+    return { skip: true, text: "" };
+  }
+  const entry = block.entry;
+  const body = entry.body.trim();
+  const prevBlock = blockIdx > 0 ? blocks[blockIdx - 1] : null;
+  const nextBlock = blockIdx + 1 < blocks.length ? blocks[blockIdx + 1] : null;
+
+  const isRestartRecovery =
+    entry.subject === "recovery" && RESTART_RECOVERY_BODY_RE.test(body);
+  const nextIsHotResume =
+    nextBlock?.type === "system_event" &&
+    nextBlock.entry.subject === "session_started" &&
+    HOT_RESUME_SESSION_BODY_RE.test(nextBlock.entry.body) &&
+    !FALLBACK_NEW_SESSION_BODY_RE.test(nextBlock.entry.body);
+
+  if (isRestartRecovery && nextIsHotResume) {
+    return { skip: true, text: "" };
+  }
+
+  if (
+    entry.subject === "session_started" &&
+    HOT_RESUME_SESSION_BODY_RE.test(body) &&
+    !FALLBACK_NEW_SESSION_BODY_RE.test(body)
+  ) {
+    const prevWasRestartRecovery =
+      prevBlock?.type === "system_event" &&
+      prevBlock.entry.subject === "recovery" &&
+      RESTART_RECOVERY_BODY_RE.test(prevBlock.entry.body);
+    return {
+      skip: false,
+      text:
+        prevWasRestartRecovery || body.includes("重启")
+          ? "服务端重启后已热恢复原会话"
+          : "已热恢复原会话",
+      title: body,
+      isResumeDivider: true,
+    };
+  }
+
+  return { skip: false, text: body };
+}

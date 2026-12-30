@@ -1147,6 +1147,7 @@ export class WorkerStreamStore {
     options?: {
       limit?: number;
       assignmentId?: string;
+      assignmentIds?: readonly string[];
       fallbackInputs?: SchedulingInput[];
       fallbackResultSummary?: string | null;
       fallbackUpdatedAt?: number;
@@ -1155,8 +1156,21 @@ export class WorkerStreamStore {
   ): WorkerStreamEntry[] {
     const limit = Math.min(Math.max(options?.limit ?? 120, 10), 400);
     const isTerminalRead = Boolean(options?.terminalJobStatus);
+    const filterIds = Array.from(
+      new Set(
+        (options?.assignmentIds && options.assignmentIds.length > 0
+          ? options.assignmentIds
+          : options?.assignmentId
+            ? [options.assignmentId]
+            : []
+        )
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    );
+    const filterSet = filterIds.length > 0 ? new Set(filterIds) : null;
     let rows: StreamRow[];
-    if (options?.assignmentId) {
+    if (filterIds.length === 1) {
       if (!this.stmtListByTicketAssignmentLimited) {
         this.stmtListByTicketAssignmentLimited = this.db.prepare(
           `SELECT * FROM (
@@ -1169,9 +1183,21 @@ export class WorkerStreamStore {
       }
       rows = this.stmtListByTicketAssignmentLimited.all(
         ticketId,
-        options.assignmentId,
+        filterIds[0]!,
         limit,
       ) as StreamRow[];
+    } else if (filterIds.length > 1) {
+      const placeholders = filterIds.map(() => "?").join(", ");
+      rows = this.db
+        .prepare(
+          `SELECT * FROM (
+             SELECT * FROM worker_stream_entries
+             WHERE ticket_id = ? AND (assignment_id IN (${placeholders}) OR assignment_id IS NULL)
+             ORDER BY seq DESC
+             LIMIT ?
+           ) ORDER BY seq ASC`,
+        )
+        .all(ticketId, ...filterIds, limit) as StreamRow[];
     } else {
       if (!this.stmtListByTicketLimited) {
         this.stmtListByTicketLimited = this.db.prepare(
@@ -1196,9 +1222,9 @@ export class WorkerStreamStore {
       if (item.entry.ticketId !== ticketId) continue;
       if (!item.entry.body.trim()) continue;
       if (
-        options?.assignmentId &&
+        filterSet &&
         item.entry.assignmentId &&
-        item.entry.assignmentId !== options.assignmentId
+        !filterSet.has(item.entry.assignmentId)
       ) {
         continue;
       }
@@ -1215,9 +1241,9 @@ export class WorkerStreamStore {
       this.materializeBufferBody(buf);
       if (!buf.entry.body.trim()) continue;
       if (
-        options?.assignmentId &&
+        filterSet &&
         buf.entry.assignmentId &&
-        buf.entry.assignmentId !== options.assignmentId
+        !filterSet.has(buf.entry.assignmentId)
       ) {
         continue;
       }

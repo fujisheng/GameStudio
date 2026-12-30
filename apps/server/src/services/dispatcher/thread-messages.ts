@@ -17,6 +17,7 @@ import type { OrgGraphService } from "../../org/org-graph-service.js";
 import type { WorkItemService } from "../../org/work-item-service.js";
 import { reconcileStaleDecisionCards } from "../../scheduling/decision-card-lifecycle.js";
 import { reconcileGlobalDecisionCards } from "../../scheduling/global-dispatch-helpers.js";
+import { deriveLogicalJobMetrics } from "../../scheduling/worker-session-consolidation.js";
 import type { BlockerService } from "../blocker-service.js";
 import { formatDispatchAttachmentSummary } from "../dispatch-attachment-service.js";
 import {
@@ -419,10 +420,12 @@ function buildThreadStateBase(
     const liveActivity = ctx.schedulingOrchestrator.getWorkerLiveActivity(
       job.id,
     );
+    const logicalMetrics = deriveLogicalJobMetrics(job, workerSessions);
     return enrichJobWithTicketFidelity(
       ctx,
       {
         ...job,
+        ...logicalMetrics,
         ...(refs
           ? { deliverables: refs.deliverables, referencedDocs: refs.referencedDocs }
           : {}),

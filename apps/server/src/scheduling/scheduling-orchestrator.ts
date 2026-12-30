@@ -75,6 +75,7 @@ import { SchedulingEngine } from "./scheduling-engine.js";
 import { SchedulingMcpGateway } from "./scheduling-mcp-gateway.js";
 import type { MergeQueueItem, SchedulingInput, SchedulingTicket, WorkerLiveActivity } from "./types.js";
 import { WorkerActivityTracker } from "./worker-activity-tracker.js";
+import { consolidateWorkerSessionSummaries } from "./worker-session-consolidation.js";
 import { WorkerSlots } from "./worker-slots.js";
 import { WorkerStreamStore } from "./worker-stream-store.js";
 import { WorktreeManager } from "./worktree-manager.js";
@@ -1229,7 +1230,9 @@ export class SchedulingOrchestrator {
     return workerRunner.getWorkerSendCapability(this, ticket);
   }
   getWorkerSessionSummaries(ticketId: string): WorkerSessionSummary[] {
-    return workerRunner.getWorkerSessionSummaries(this, ticketId);
+    return consolidateWorkerSessionSummaries(
+      workerRunner.getWorkerSessionSummaries(this, ticketId),
+    );
   }
   ensureInputsRecordedInStream(projectId: string, ticketId: string, assignmentId: string, inputs: SchedulingInput[]) {
     return workerRunner.ensureInputsRecordedInStream(this, projectId, ticketId, assignmentId, inputs);

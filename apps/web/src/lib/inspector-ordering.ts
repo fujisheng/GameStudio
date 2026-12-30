@@ -265,6 +265,8 @@ export function getWorkerStatusLabel(status: WorkerJobStatus | string): string {
   switch (status) {
     case "done":
     case "succeeded":
+    case "completed":
+    case "merged":
     case "new_outcome":
       return "已完成";
     case "running":
@@ -277,16 +279,30 @@ export function getWorkerStatusLabel(status: WorkerJobStatus | string): string {
     case "waiting_deps":
       return "等待前置";
     case "queued":
+    case "pending":
       return "排队中";
     case "needs_input":
     case "needs_you":
     case "pending_decision":
+    case "waiting_human":
       return "待确认";
+    case "interrupted":
+      return "已中断";
+    case "blocked":
+      return "已受阻";
+    case "merge_blocked":
+      return "合入待处理";
+    case "ready_to_merge":
+      return "待合入";
+    case "merging":
+      return "合入中";
     case "failed":
     case "error":
       return "受阻";
     case "stopped":
       return "已停止";
+    case "cancelled":
+      return "已取消";
     case "not_found":
       return "未找到";
     case "idle":
@@ -304,19 +320,29 @@ export function getWorkerStatusTone(status: WorkerJobStatus | string): StatusTon
     case "starting":
     case "working":
     case "planning":
+    case "merging":
     case "active":
       return "success";
     case "needs_input":
     case "needs_you":
     case "pending_decision":
+    case "waiting_human":
+    case "interrupted":
+    case "blocked":
+    case "merge_blocked":
       return "warning";
     case "failed":
     case "error":
       return "danger";
     case "done":
     case "succeeded":
+    case "completed":
+    case "merged":
     case "new_outcome":
     case "stopped":
+    case "cancelled":
+    case "pending":
+    case "ready_to_merge":
     default:
       return "neutral";
   }
