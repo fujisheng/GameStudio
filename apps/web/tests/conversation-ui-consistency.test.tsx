@@ -1090,16 +1090,21 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
       .getByText("跨项目检查")
       .closest(".gs-user-bubble");
     expect(bubble).not.toBeNull();
-    expect(bubble?.className).toContain("rounded-2xl");
-    expect(bubble?.className).toContain("rounded-br-[4px]");
+    expect(bubble).toHaveAttribute("data-bubble-tail", "right");
+    expect(bubble?.className).toContain("gs-unified-user-bubble");
+    expect(bubble?.className).toContain("rounded-[14px]");
+    expect(bubble?.className).toContain("rounded-tr-[4px]");
 
-    // 普通助手回复去框化（无 gs-card 边框盒子），保留可读排版
+    // 普通助手回复使用左尖角机器人气泡（无 gs-card 边框盒子），保留可读排版
     const assistantMsg = screen.getByTestId("global-msg-g-asst-1");
     expect(assistantMsg.className).toContain("gs-chat-row");
     expect(assistantMsg.className).not.toContain("gs-card");
     expect(
       assistantMsg.querySelector(".gs-card"),
     ).toBeNull();
+    const assistantBubble = assistantMsg.querySelector('[data-bubble-tail="left"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble?.className).toContain("gs-unified-bot-bubble");
     const assistantAvatar = assistantMsg.querySelector(
       '[data-chat-stream-avatar="true"]',
     );

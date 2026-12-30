@@ -35,7 +35,10 @@ import { ComposerPopoverAnchor } from "./chat/ComposerPopoverAnchor";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
-import { CHAT_CANVAS_SCROLL_CLASS } from "../lib/chat-surface";
+import {
+  CHAT_BOT_BUBBLE_CANVAS_CLASS,
+  CHAT_CANVAS_SCROLL_CLASS,
+} from "../lib/chat-surface";
 import {
   appendPendingChatQuote,
   buildDispatchMessageQuote,
@@ -2966,7 +2969,7 @@ export function ProjectDispatcherChatView({
                             roleTitle={userSenderIdentity.roleTitle}
                             timestamp={formatTimeShort(msg.createdAt)}
                           />
-                          <div className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-[14px] rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
+                          <div data-bubble-tail="right" className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-[14px] rounded-tr-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -3800,7 +3803,7 @@ export function ProjectDispatcherChatView({
                           <ChatStreamAvatar identity={directorChatIdentity} />
                         </div>
                       )}
-                      <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
+                      <div className="min-w-0 flex-1">
                         <ChatSenderHeaderLine
                           displayName={directorChatIdentity.displayName}
                           roleTitle={directorChatIdentity.roleTitle}
@@ -3820,29 +3823,34 @@ export function ProjectDispatcherChatView({
                           }
                           className="mb-0.5"
                         />
-                        {isLegacyExploreMsg && (
-                          <div className="mb-1 flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                              历史创意讨论
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedLegacyExploreMsgIds((prev) => ({
-                                  ...prev,
-                                  [msg.id]: false,
-                                }))
-                              }
-                              className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                            >
-                              收起
-                            </button>
-                          </div>
-                        )}
-                        <MarkdownContent
-                          content={msg.contentMd}
-                          context={{ surface: "chat", projectId }}
-                        />
+                        <div
+                          data-bubble-tail="left"
+                          className={`mt-1 ${CHAT_BOT_BUBBLE_CANVAS_CLASS} ${msgQuoteStateClass}`}
+                        >
+                          {isLegacyExploreMsg && (
+                            <div className="mb-1 flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+                                历史创意讨论
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedLegacyExploreMsgIds((prev) => ({
+                                    ...prev,
+                                    [msg.id]: false,
+                                  }))
+                                }
+                                className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                              >
+                                收起
+                              </button>
+                            </div>
+                          )}
+                          <MarkdownContent
+                            content={msg.contentMd}
+                            context={{ surface: "chat", projectId }}
+                          />
+                        </div>
                         <div className="mt-1 flex items-center justify-end gap-1.5">
                           <QuoteSourceBadge
                             targetId={msg.id}
@@ -3907,7 +3915,8 @@ export function ProjectDispatcherChatView({
                     />
                     <div
                       data-testid="optimistic-user-message"
-                      className="gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                      data-bubble-tail="right"
+                      className="gs-unified-user-bubble gs-user-bubble gs-selectable gs-chat-prose max-w-full min-w-0 rounded-[14px] rounded-tr-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
                     >
                       {activePendingTurn.quotes &&
                         activePendingTurn.quotes.length > 0 && (

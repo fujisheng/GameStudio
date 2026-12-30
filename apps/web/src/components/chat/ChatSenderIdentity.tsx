@@ -330,9 +330,9 @@ export function ChatSenderHeaderLine({
   if (align === "right") {
     return (
       <div
-        className={`flex min-w-0 flex-wrap items-baseline justify-end gap-1.5 text-[11px] leading-[15px] ${className}`.trim()}
+        className={`flex min-h-[18px] min-w-0 flex-wrap items-center justify-end gap-1.5 text-[11px] leading-[15px] ${className}`.trim()}
       >
-        {actions}
+        {actions ? <div className="flex h-[18px] shrink-0 items-center gap-0.5">{actions}</div> : null}
         {extra}
         {timeNode}
         {titleNode}
@@ -343,13 +343,13 @@ export function ChatSenderHeaderLine({
 
   return (
     <div
-      className={`flex min-w-0 flex-wrap items-baseline gap-1.5 text-[11px] leading-[15px] ${className}`.trim()}
+      className={`flex min-h-[18px] min-w-0 flex-wrap items-center gap-1.5 text-[11px] leading-[15px] ${className}`.trim()}
     >
       {nameNode}
       {titleNode}
       {extra}
       {timeNode}
-      {actions ? <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div> : null}
+      {actions ? <div className="ml-auto flex h-[18px] shrink-0 items-center gap-0.5">{actions}</div> : null}
     </div>
   );
 }

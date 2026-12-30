@@ -1775,7 +1775,7 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 }
 
 .gs-user-bubble {
-  background-color: var(--gs-user-bubble);
+  background-color: var(--gs-bubble-bg, var(--muted-fill, var(--gs-user-bubble)));
   color: var(--gs-user-bubble-text);
   border: 1px solid transparent;
   box-shadow: none;
@@ -4824,14 +4824,14 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
   color: var(--gs-danger);
 }
 
-.gs-quoted-target-draft:not(.gs-card):not(.gs-editorial-card):not(.gs-surface-subtle):not(.gs-callout):not(.gs-user-bubble) {
+.gs-quoted-target-draft:not(.gs-card):not(.gs-editorial-card):not(.gs-surface-subtle):not(.gs-callout):not(.gs-user-bubble):not(.gs-unified-bot-bubble) {
   border-radius: 0.75rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--gs-warning-border);
   background-color: color-mix(in srgb, var(--gs-warning-soft) 50%, transparent);
 }
 
-.gs-quoted-target-referenced:not(.gs-card):not(.gs-editorial-card):not(.gs-surface-subtle):not(.gs-callout):not(.gs-user-bubble) {
+.gs-quoted-target-referenced:not(.gs-card):not(.gs-editorial-card):not(.gs-surface-subtle):not(.gs-callout):not(.gs-user-bubble):not(.gs-unified-bot-bubble) {
   border-radius: 0.75rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--gs-border-strong);
@@ -4842,7 +4842,9 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
 .gs-editorial-card.gs-quoted-target-draft,
 .gs-surface-subtle.gs-quoted-target-draft,
 .gs-callout.gs-quoted-target-draft,
-.gs-user-bubble.gs-quoted-target-draft {
+.gs-user-bubble.gs-quoted-target-draft,
+.gs-unified-bot-bubble.gs-quoted-target-draft {
+  --gs-bubble-border: var(--gs-warning-border);
   border-color: var(--gs-warning-border);
   box-shadow: 0 0 0 1px var(--gs-warning-border);
 }
@@ -4851,7 +4853,9 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
 .gs-editorial-card.gs-quoted-target-referenced,
 .gs-surface-subtle.gs-quoted-target-referenced,
 .gs-callout.gs-quoted-target-referenced,
-.gs-user-bubble.gs-quoted-target-referenced {
+.gs-user-bubble.gs-quoted-target-referenced,
+.gs-unified-bot-bubble.gs-quoted-target-referenced {
+  --gs-bubble-border: var(--gs-border-strong);
   border-color: var(--gs-border-strong);
   box-shadow: 0 0 0 1px var(--gs-border-strong);
 }

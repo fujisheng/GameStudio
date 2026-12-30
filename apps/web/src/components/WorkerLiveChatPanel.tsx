@@ -1573,10 +1573,11 @@ export function WorkerLiveChatPanel(rawProps: WorkerLiveChatPanelProps) {
                         } ${entryQuoteStateClass}`}
                       >
                         <div
-                          className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
+                          data-bubble-tail="right"
+                          className={`gs-unified-user-bubble gs-user-bubble gs-selectable gs-worker-plain-prose mr-1.5 break-words ${
                             isCanvas
-                              ? "gs-chat-prose max-w-[86%] sm:max-w-[78%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
-                              : "gs-chat-prose-compact max-w-[88%] rounded-[14px] rounded-br-[4px] px-3.5 py-2"
+                              ? "gs-chat-prose max-w-[86%] sm:max-w-[78%] rounded-[14px] rounded-tr-[4px] px-3.5 py-2"
+                              : "gs-chat-prose-compact max-w-[88%] rounded-[14px] rounded-tr-[4px] px-3.5 py-2"
                           }`}
                         >
                           {entry.quotes && entry.quotes.length > 0 && (

@@ -866,7 +866,7 @@ export function ThemePickerSection({
                     </span>
                   </div>
 
-                  <div className="ml-auto max-w-[78%] rounded-xl rounded-br-[4px] bg-[var(--gs-user-bubble)] px-2.5 py-1 text-[11px] text-[var(--gs-user-bubble-text)]">
+                  <div className="ml-auto max-w-[78%] rounded-xl rounded-tr-[4px] bg-[var(--gs-user-bubble)] px-2.5 py-1 text-[11px] text-[var(--gs-user-bubble-text)]">
                     帮我调整成扁平无框风格并切换主题。
                   </div>
 

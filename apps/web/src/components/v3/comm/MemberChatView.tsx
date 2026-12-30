@@ -51,6 +51,7 @@ import { ComposerAttachmentBar } from "../../chat/ComposerAttachmentBar";
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import {
+  UNIFIED_BOT_BUBBLE_CLASS,
   UNIFIED_USER_BUBBLE_CLASS,
   UnifiedMessageStream,
 } from "../../chat/UnifiedMessageStream";
@@ -756,7 +757,7 @@ export function MemberChatView({
                       roleTitle={currentUserIdentity.roleTitle}
                       timestamp={formatCommTime(msg.createdAt)}
                     />
-                    <div className={UNIFIED_USER_BUBBLE_CLASS}>
+                    <div data-bubble-tail="right" className={UNIFIED_USER_BUBBLE_CLASS}>
                       <ChatAutolinkText text={msg.bodyMd} />
                       <OrgMessageCard
                         projectId={projectId}
@@ -832,7 +833,7 @@ export function MemberChatView({
                     }
                   />
                   {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
-                    <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                    <div data-bubble-tail="left" className={`mt-1 ${UNIFIED_BOT_BUBBLE_CLASS}`}>
                       <MarkdownContent
                         content={msg.bodyMd}
                         context={{ surface: "chat", projectId }}

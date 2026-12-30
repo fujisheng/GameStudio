@@ -1206,10 +1206,11 @@ export function GameCreatorStudioView() {
                     className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
                   >
                     <div
+                      data-bubble-tail={isHuman ? "right" : "left"}
                       className={`max-w-[94%] space-y-2 ${
                         isHuman
-                          ? "gs-unified-user-bubble px-3.5 py-2.5"
-                          : "w-full bg-transparent px-0.5 py-1"
+                          ? "gs-unified-user-bubble mr-1.5 rounded-[14px] rounded-tr-[4px] px-3.5 py-2.5"
+                          : "gs-unified-bot-bubble ml-1.5 w-fit min-w-0 rounded-[14px] rounded-tl-[4px] px-3.5 py-2.5"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-3 text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]">
