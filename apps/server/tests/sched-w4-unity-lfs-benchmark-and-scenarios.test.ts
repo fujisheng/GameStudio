@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
 import { openDatabase, runMigrations } from "../src/db/database.js";
@@ -39,6 +39,8 @@ const UI_ASMDEF_GUID = "22222222333333334444444455555555";
 const COMBAT_ASMDEF_GUID = "33333333444444445555555566666666";
 const AUDIO_ASMDEF_GUID = "44444444555555556666666677777777";
 
+const NULL_GIT_CONFIG = process.platform === "win32" ? "NUL" : "/dev/null";
+
 function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
   return execFileSync("git", args, {
     cwd,
@@ -47,6 +49,8 @@ function runGit(cwd: string, args: string[], env?: NodeJS.ProcessEnv): string {
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: NULL_GIT_CONFIG,
       ...(env ?? {}),
     },
   }).trim();
@@ -465,7 +469,13 @@ describe("Wave 4 — Synthetic Unity+LFS Before-vs-After Benchmark & Scenarios A
   const suiteTmpDirs: string[] = [];
   const { cleanups, runAll } = createCleanupStack();
 
+  beforeEach(() => {
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", NULL_GIT_CONFIG);
+  });
+
   afterEach(async () => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
     invalidatePreflightCache();
     clearWorkspaceProfileCache();
@@ -517,7 +527,11 @@ describe("Wave 4 — Synthetic Unity+LFS Before-vs-After Benchmark & Scenarios A
       const legacyWtPath = path.join(baseDir, "legacy-full-wt");
       resetSmudgeLog(synth.smudgeLogPath);
       const legacyStart = performance.now();
-      runGit(synth.repoDir, ["worktree", "add", "-q", legacyWtPath, "-b", "legacy-full-bench", "HEAD"]);
+      runGit(
+        synth.repoDir,
+        ["worktree", "add", "-q", legacyWtPath, "-b", "legacy-full-bench", "HEAD"],
+        { GIT_LFS_SKIP_SMUDGE: "0" },
+      );
       const legacyLatencyMs = Math.round((performance.now() - legacyStart) * 100) / 100;
       const legacyStats = measureWorktreeDiskStats(legacyWtPath);
       const legacySmudges = readSmudgeInvocations(synth.smudgeLogPath).length;

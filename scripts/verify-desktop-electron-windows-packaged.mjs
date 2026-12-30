@@ -8,9 +8,10 @@
  *            `resources/server-runtime`.
  * - Phase B: Launch installed `GameStudio.exe` with isolated Unicode `STUDIO_DATA_DIR`,
  *            verify `/healthz` CORS + Private-Network headers, CDP `get_desktop_diagnostics`
- *            (`spawnMode=win32_native_create_no_window`, `isPackaged=true`), LoginView renders
- *            with no connection error, real UI form login mounts AppShell with 0 console/page
- *            errors, no `opencode` process is spawned, and detached `node.exe` survives parent exit.
+ *            (`spawnMode=win32_native_create_no_window`, `isPackaged=true`), zero-login local
+ *            auto-auth mounts AppShell directly (`sessionKind=local_desktop_auto`) with no
+ *            LoginView or connection error and 0 console/page errors, no `opencode` process is
+ *            spawned, and detached `node.exe` survives parent exit.
  * - Phase C: Legacy server upgrade:
  *            (C1) Replace an incompatible legacy `0.4.20` server lacking Electron CORS headers;
  *            (C2) Re-run silent NSIS upgrade and confirm both `$INSTDIR\...\node.exe` and
@@ -960,99 +961,81 @@ async function main() {
       );
     }
 
-    // Wait for LoginView without connection error
-    let loginState = null;
-    const loginDeadline = Date.now() + 20_000;
-    while (Date.now() < loginDeadline) {
-      loginState = await cdpB
+    // Wait for zero-login local auto-auth to mount AppShell directly without LoginView or connection error
+    let shellStateB = null;
+    const shellDeadline = Date.now() + 25_000;
+    while (Date.now() < shellDeadline) {
+      shellStateB = await cdpB
         .evalJson(`({
+          hasTrigger: Boolean(document.querySelector('[data-testid="account-menu-trigger"]')),
+          hasSidebar: Boolean(document.querySelector('aside')),
+          hasMain: Boolean(document.querySelector('main')),
+          hasLoginView: Boolean(document.querySelector('[data-testid="login-view"]')),
           hasPassword: Boolean(document.querySelector('#login-password')),
-          hasSubmit: Boolean(document.querySelector('form button[type="submit"]')),
           hasServerErrBox: Boolean(document.querySelector('[data-testid="desktop-local-server-error"]')),
+          desktopShell: document.documentElement.dataset.desktopShell || null,
+          desktopPlatform: document.documentElement.dataset.desktopPlatform || null,
           text: (document.body?.innerText || "").slice(0, 1200),
         })`)
         .catch(() => null);
       if (
-        loginState?.hasPassword &&
-        loginState?.hasSubmit &&
-        !loginState?.hasServerErrBox &&
-        !String(loginState.text).includes("暂时无法连接工作台服务端")
+        shellStateB?.hasTrigger &&
+        shellStateB?.hasSidebar &&
+        shellStateB?.hasMain &&
+        !shellStateB?.hasServerErrBox &&
+        !String(shellStateB.text).includes("暂时无法连接工作台服务端")
       ) {
         break;
       }
       await sleep(200);
     }
-    if (!loginState?.hasPassword || !loginState?.hasSubmit) {
-      throw new Error(`Phase B LoginView did not mount: ${JSON.stringify(loginState)}`);
-    }
     if (
-      loginState.hasServerErrBox ||
-      String(loginState.text).includes("暂时无法连接工作台服务端")
-    ) {
-      throw new Error(`Phase B LoginView showed server error: ${JSON.stringify(loginState)}`);
-    }
-
-    // Verify Windows integrated titlebar drag region & theme button clearance on LoginView
-    const loginTitlebarInfo = await cdpB.evalJson(`(() => {
-      const ds = document.documentElement.dataset;
-      const drag = document.querySelector('[data-testid="login-drag-region"]');
-      const themeBtn = document.querySelector('[data-testid="login-theme-toggle"]');
-      const dragStyle = drag ? getComputedStyle(drag) : null;
-      const btnStyle = themeBtn ? getComputedStyle(themeBtn) : null;
-      return {
-        desktopShell: ds.desktopShell || null,
-        desktopPlatform: ds.desktopPlatform || null,
-        dragRegion: dragStyle ? (dragStyle.getPropertyValue("-webkit-app-region") || dragStyle.getPropertyValue("app-region") || dragStyle.webkitAppRegion || dragStyle.appRegion || "") : null,
-        dragHeight: drag ? Math.round(drag.getBoundingClientRect().height) : null,
-        btnRegion: btnStyle ? (btnStyle.getPropertyValue("-webkit-app-region") || btnStyle.getPropertyValue("app-region") || btnStyle.webkitAppRegion || btnStyle.appRegion || "") : null,
-        btnTop: themeBtn ? Math.round(themeBtn.getBoundingClientRect().top) : null,
-      };
-    })()`);
-    if (
-      loginTitlebarInfo?.desktopShell !== "electron" ||
-      loginTitlebarInfo?.desktopPlatform !== "win32" ||
-      loginTitlebarInfo?.dragRegion !== "drag" ||
-      loginTitlebarInfo?.dragHeight !== 36 ||
-      loginTitlebarInfo?.btnRegion === "drag" ||
-      !(Number(loginTitlebarInfo?.btnTop) >= 36)
+      !shellStateB?.hasTrigger ||
+      !shellStateB?.hasSidebar ||
+      !shellStateB?.hasMain ||
+      shellStateB?.hasServerErrBox ||
+      String(shellStateB?.text || "").includes("暂时无法连接工作台服务端") ||
+      shellStateB?.hasLoginView ||
+      shellStateB?.hasPassword ||
+      shellStateB?.desktopShell !== "electron" ||
+      shellStateB?.desktopPlatform !== "win32"
     ) {
       throw new Error(
-        `Phase B LoginView titlebar check failed: ${JSON.stringify(loginTitlebarInfo)}`,
+        `Phase B zero-login auto-auth AppShell did not mount cleanly: ${JSON.stringify(shellStateB)}`,
       );
     }
 
-    // Perform real UI login form submit
-    await cdpB.evalJson(`(() => {
-      const input = document.querySelector('#login-password');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, ${JSON.stringify(adminPassword)});
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      const btn = document.querySelector('form button[type="submit"]');
-      btn.click();
-      return true;
+    const autoAuthB = await cdpB.evalJson(`(async () => {
+      const token = localStorage.getItem("gamestudio_app_token") || "";
+      const hasSessionToken = token.length > 0;
+      let meStatus = 0;
+      let sessionKind = null;
+      let username = null;
+      if (hasSessionToken) {
+        const meRes = await fetch("http://127.0.0.1:${portB}/api/auth/me", {
+          headers: {
+            "X-GameStudio-Client": "app",
+            "Authorization": "Bearer " + token,
+          },
+        });
+        meStatus = meRes.status;
+        if (meRes.ok) {
+          const meBody = await meRes.json();
+          sessionKind = meBody?.sessionKind ?? null;
+          username = meBody?.user?.username ?? null;
+        }
+      }
+      return { hasSessionToken, meStatus, sessionKind, username };
     })()`);
-
-    let shellMounted = false;
-    const shellDeadline = Date.now() + 20_000;
-    while (Date.now() < shellDeadline) {
-      const res = await cdpB
-        .evalJson(`({
-          hasTrigger: Boolean(document.querySelector('[data-testid="account-menu-trigger"]')),
-          alertText: document.querySelector('[role="alert"]')?.textContent || null,
-        })`)
-        .catch(() => null);
-      if (res?.hasTrigger) {
-        shellMounted = true;
-        break;
-      }
-      if (res?.alertText) {
-        throw new Error(`Phase B UI login alert shown: ${res.alertText}`);
-      }
-      await sleep(200);
-    }
-    if (!shellMounted) {
-      throw new Error("Phase B AppShell [data-testid=account-menu-trigger] did not mount after login");
+    if (
+      !autoAuthB?.hasSessionToken ||
+      autoAuthB?.meStatus !== 200 ||
+      autoAuthB?.sessionKind !== "local_desktop_auto" ||
+      autoAuthB?.username !== "admin"
+    ) {
+      throw new Error(
+        `Phase B local auto-auth session verification failed: ${JSON.stringify(autoAuthB)}`,
+      );
     }
 
     // Verify fused Windows titlebar in AppShell & dynamic titleBarOverlay theme sync
@@ -1200,6 +1183,7 @@ async function main() {
       canarySpawned: false,
       survivedParentExit: true,
       titlebarVerified: true,
+      autoAuthSessionKind: autoAuthB.sessionKind,
     };
 
     // Phase C1: Replace stale incompatible legacy 0.4.12 server (no CORS header, no pid) + stale pid/lock files + UI login
@@ -1342,59 +1326,67 @@ async function main() {
       );
     }
 
-    let loginStateC1 = null;
-    const loginDeadlineC1 = Date.now() + 20_000;
-    while (Date.now() < loginDeadlineC1) {
-      loginStateC1 = await cdpC1
+    let c1State = null;
+    const c1ShellDeadline = Date.now() + 25_000;
+    while (Date.now() < c1ShellDeadline) {
+      c1State = await cdpC1
         .evalJson(`({
+          hasTrigger: Boolean(document.querySelector('[data-testid="account-menu-trigger"]')),
+          hasLoginView: Boolean(document.querySelector('[data-testid="login-view"]')),
           hasPassword: Boolean(document.querySelector('#login-password')),
-          hasSubmit: Boolean(document.querySelector('form button[type="submit"]')),
           hasServerErrBox: Boolean(document.querySelector('[data-testid="desktop-local-server-error"]')),
           hasStopStaleBtn: Boolean(document.querySelector('[data-testid="desktop-stop-stale-server-retry"]')),
         })`)
         .catch(() => null);
       if (
-        loginStateC1?.hasPassword &&
-        loginStateC1?.hasSubmit &&
-        !loginStateC1?.hasServerErrBox &&
-        !loginStateC1?.hasStopStaleBtn
+        c1State?.hasTrigger &&
+        !c1State?.hasServerErrBox &&
+        !c1State?.hasStopStaleBtn
       ) {
         break;
       }
       await sleep(200);
     }
-    if (
-      !loginStateC1?.hasPassword ||
-      loginStateC1?.hasServerErrBox ||
-      loginStateC1?.hasStopStaleBtn
-    ) {
+    const c1ShellMounted = Boolean(
+      c1State?.hasTrigger &&
+        !c1State?.hasServerErrBox &&
+        !c1State?.hasStopStaleBtn &&
+        !c1State?.hasLoginView &&
+        !c1State?.hasPassword,
+    );
+    if (!c1ShellMounted) {
       throw new Error(
-        `Phase C1 LoginView unexpectedly failed or showed error: ${JSON.stringify(loginStateC1)}`,
+        `Phase C1 zero-login auto-auth AppShell did not mount cleanly after legacy v0.4.12 auto-recovery: ${JSON.stringify(c1State)}`,
       );
     }
-    await cdpC1.evalJson(`(() => {
-      const input = document.querySelector('#login-password');
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-      setter.call(input, ${JSON.stringify(adminPassword)});
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      document.querySelector('form button[type="submit"]').click();
-      return true;
-    })()`);
-    let c1ShellMounted = false;
-    const c1ShellDeadline = Date.now() + 20_000;
-    while (Date.now() < c1ShellDeadline) {
-      const res = await cdpC1
-        .evalJson(`Boolean(document.querySelector('[data-testid="account-menu-trigger"]'))`)
-        .catch(() => false);
-      if (res) {
-        c1ShellMounted = true;
-        break;
+    const autoAuthC1 = await cdpC1.evalJson(`(async () => {
+      const token = localStorage.getItem("gamestudio_app_token") || "";
+      const hasSessionToken = token.length > 0;
+      let meStatus = 0;
+      let sessionKind = null;
+      if (hasSessionToken) {
+        const meRes = await fetch("http://127.0.0.1:${portC1}/api/auth/me", {
+          headers: {
+            "X-GameStudio-Client": "app",
+            "Authorization": "Bearer " + token,
+          },
+        });
+        meStatus = meRes.status;
+        if (meRes.ok) {
+          const meBody = await meRes.json();
+          sessionKind = meBody?.sessionKind ?? null;
+        }
       }
-      await sleep(200);
-    }
-    if (!c1ShellMounted) {
-      throw new Error("Phase C1 UI login did not mount AppShell after legacy v0.4.12 auto-recovery");
+      return { hasSessionToken, meStatus, sessionKind };
+    })()`);
+    if (
+      !autoAuthC1?.hasSessionToken ||
+      autoAuthC1?.meStatus !== 200 ||
+      autoAuthC1?.sessionKind !== "local_desktop_auto"
+    ) {
+      throw new Error(
+        `Phase C1 local auto-auth session verification failed: ${JSON.stringify(autoAuthC1)}`,
+      );
     }
 
     cdpC1.ws.close();
@@ -1418,6 +1410,7 @@ async function main() {
       oldPidKilled,
       staleServerCleared: true,
       uiLoginOk: c1ShellMounted,
+      autoAuthSessionKind: autoAuthC1.sessionKind,
     };
 
     // Phase C1b: Safety check — unrelated node.exe listening on test port MUST NOT be killed
