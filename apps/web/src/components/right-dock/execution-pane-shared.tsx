@@ -12,6 +12,7 @@ import {
   type TaskReportRecord,
   type WorkerJob,
   type WorkerLiveActivity,
+  type WorkerSessionSummary,
 } from "../../lib/api";
 import {
   getWorkerStatusLabel,
@@ -22,6 +23,11 @@ import { resolveWorkerJobSignal } from "../../lib/status-signals";
 import { StatusSignalIndicator } from "../ui/StatusSignalIndicator";
 import { useStudio } from "../../lib/store";
 import { UI_HELP_COPY } from "../../lib/ui-help-copy";
+import {
+  consolidateWorkerSessions,
+  resolveEffectiveSessionStartMs,
+  resolveLogicalAttemptNo,
+} from "../../lib/worker-session-consolidation";
 import { StudioIcon } from "../icons";
 import { StatusDot } from "../ui/StatusDot";
 import { StudioHelpTip } from "../ui/StudioHelpTip";
@@ -58,25 +64,53 @@ export function formatLivePhaseLabel(activity: WorkerLiveActivity): string {
 }
 
 export function formatDurationMs(ms: number): string {
-  const sec = Math.max(0, Math.round(ms / 1000));
+  const sec = Math.max(0, Math.floor(ms / 1000));
   if (sec < 60) {
     return `${sec}s`;
   }
-  const min = Math.floor(sec / 60);
+  const hrs = Math.floor(sec / 3600);
+  const min = Math.floor((sec % 3600) / 60);
   const rem = sec % 60;
+  if (hrs > 0) {
+    if (rem > 0) return `${hrs}h${min}m${rem}s`;
+    if (min > 0) return `${hrs}h${min}m`;
+    return `${hrs}h`;
+  }
   return rem > 0 ? `${min}m${rem}s` : `${min}m`;
+}
+
+const ACTIVE_TIMER_STATUSES = new Set([
+  "running",
+  "starting",
+  "needs_input",
+  "queued",
+  "merging",
+  "ready_to_merge",
+]);
+
+export interface FormatJobDurationOptions {
+  nowMs?: number;
+  sessions?: ReadonlyArray<WorkerSessionSummary>;
+  isActive?: boolean;
 }
 
 export function formatJobDurationLabel(
   job: WorkerJob | null,
   report?: TaskReportRecord | null,
+  options?: FormatJobDurationOptions,
 ): string {
   if (job) {
-    if (job.startedAt && job.finishedAt) {
-      return `耗时 ${formatDurationMs(job.finishedAt - job.startedAt)}`;
+    const startMs = resolveEffectiveSessionStartMs(job, options?.sessions);
+    if (job.finishedAt && startMs !== null) {
+      return `耗时 ${formatDurationMs(Math.max(0, job.finishedAt - startMs))}`;
     }
-    if (job.finishedAt && job.createdAt) {
-      return `耗时 ${formatDurationMs(job.finishedAt - job.createdAt)}`;
+    if (
+      job.finishedAt == null &&
+      options?.nowMs !== undefined &&
+      startMs !== null &&
+      (options.isActive || ACTIVE_TIMER_STATUSES.has(job.status))
+    ) {
+      return `已用 ${formatDurationMs(Math.max(0, options.nowMs - startMs))}`;
     }
   }
   if (report?.durationMs !== null && report?.durationMs !== undefined) {
@@ -494,6 +528,8 @@ export interface FocusedTaskHeaderBannerProps {
   schedulingTickets: ReadonlyArray<SchedulingTicket>;
   liveActivity: WorkerLiveActivity | null;
   report?: TaskReportRecord | null;
+  sessions?: ReadonlyArray<WorkerSessionSummary>;
+  nowMs?: number;
   compact?: boolean;
   onRefresh: () => Promise<void> | void;
   onEnterProject?: () => void;
@@ -515,6 +551,8 @@ export function FocusedTaskHeaderBanner({
   mergeItem,
   schedulingTickets,
   report,
+  sessions,
+  nowMs,
   compact = false,
   onRefresh,
   onEnterProject,
@@ -532,11 +570,32 @@ export function FocusedTaskHeaderBanner({
   );
   const [selectedAddDepId, setSelectedAddDepId] = useState("");
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [internalNowMs, setInternalNowMs] = useState(() => Date.now());
 
   const focusedStatus = job?.status ?? ticket?.status ?? report?.status ?? "not_found";
+  const isBannerTimerActive = Boolean(
+    job && job.finishedAt == null && ACTIVE_TIMER_STATUSES.has(focusedStatus),
+  );
+  useEffect(() => {
+    if (!isBannerTimerActive || nowMs !== undefined) return;
+    setInternalNowMs(Date.now());
+    const timer = setInterval(() => {
+      setInternalNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isBannerTimerActive, nowMs]);
+
+  const consolidatedSessions = useMemo(
+    () => consolidateWorkerSessions(sessions ?? job?.workerSessions ?? []),
+    [job?.workerSessions, sessions],
+  );
   const focusedTitle =
     job?.taskTitle ?? ticket?.title ?? report?.title ?? `任务 ${taskId}`;
-  const focusedAttemptNo = job?.attemptNo ?? report?.attemptNo ?? 1;
+  const focusedAttemptNo = resolveLogicalAttemptNo(
+    job,
+    consolidatedSessions,
+    report,
+  );
   const focusedAgentId = job?.agentId ?? ticket?.providerId ?? null;
   const focusedModelLabel =
     job?.effectiveModelLabel ?? job?.modelId ?? "默认模型";
@@ -545,8 +604,17 @@ export function FocusedTaskHeaderBanner({
   const focusedRecovery = ticket?.recovery ?? null;
   const focusedNeedsMergeAction =
     mergeItem?.status === "needs_human" || ticket?.status === "merge_blocked";
-  const focusedDurationLabel = formatJobDurationLabel(job, report);
+  const effectiveNowMs = nowMs ?? internalNowMs;
+  const focusedDurationLabel = formatJobDurationLabel(job, report, {
+    nowMs: effectiveNowMs,
+    sessions: consolidatedSessions,
+    isActive: isBannerTimerActive,
+  });
   const focusedClockLabel = formatJobClock(job, report);
+  const effectiveStartMs = resolveEffectiveSessionStartMs(
+    job,
+    consolidatedSessions,
+  );
   const canManualHandoff =
     Boolean(projectId) &&
     focusedStatus !== "done" &&
@@ -773,7 +841,20 @@ export function FocusedTaskHeaderBanner({
 
         <div className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
           {(focusedDurationLabel || focusedClockLabel) && (
-            <span className="font-mono tabular-nums mr-0.5">
+            <span
+              data-testid="drawer-focused-task-duration"
+              title={
+                effectiveStartMs !== null
+                  ? `开始于 ${new Date(effectiveStartMs).toLocaleTimeString("zh-CN", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      second: "2-digit",
+                      hour12: false,
+                    })}`
+                  : undefined
+              }
+              className="font-mono tabular-nums mr-0.5 whitespace-nowrap"
+            >
               {focusedDurationLabel || focusedClockLabel}
             </span>
           )}

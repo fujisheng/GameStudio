@@ -160,9 +160,36 @@ export function resolveWorkerJobSignal(
     case "needs_input":
     case "needs_you":
     case "pending_decision":
+    case "waiting_human":
       return buildSpec("attention", "warning", "待确认", {
         showDot: true,
         breathing: false,
+      });
+    case "interrupted":
+      return buildSpec("attention", "warning", "已中断", {
+        showDot: true,
+        breathing: false,
+      });
+    case "blocked":
+      return buildSpec("attention", "warning", "已受阻", {
+        showDot: true,
+        breathing: false,
+      });
+    case "merge_blocked":
+      return buildSpec("attention", "warning", "合入待处理", {
+        showDot: true,
+        breathing: false,
+      });
+    case "merging":
+      return buildSpec("in_progress", "success", "合入中", {
+        showDot: true,
+        breathing: true,
+      });
+    case "ready_to_merge":
+      return buildSpec("quiet", "neutral", "待合入", {
+        showDot: false,
+        breathing: false,
+        quietIcon: "clock",
       });
     case "failed":
     case "error":
@@ -172,6 +199,8 @@ export function resolveWorkerJobSignal(
       });
     case "done":
     case "succeeded":
+    case "completed":
+    case "merged":
     case "new_outcome":
       if (options?.unreadCompletion) {
         return buildSpec("unread_completion", "success", "已完成", {
@@ -194,6 +223,7 @@ export function resolveWorkerJobSignal(
         quietIcon: "pause",
       });
     case "queued":
+    case "pending":
       return buildSpec("quiet", "neutral", "排队中", {
         showDot: false,
         breathing: false,

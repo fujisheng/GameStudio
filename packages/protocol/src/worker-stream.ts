@@ -140,6 +140,10 @@ export const WorkerSessionSummarySchema = z.object({
   startedAt: z.number().int().nullable().default(null),
   endedAt: z.number().int().nullable().default(null),
   createdAt: z.number().int(),
+  /** Logical continuation lineage: raw assignment IDs merged into this continuous session. */
+  mergedAssignmentIds: z.array(z.string().min(1)).optional(),
+  /** Number of seamless restart hot-resumes collapsed into this logical session. */
+  resumedCount: z.number().int().nonnegative().optional(),
 });
 export type WorkerSessionSummary = z.infer<typeof WorkerSessionSummarySchema>;
 
