@@ -1,7 +1,7 @@
 /* UI v3 · Shell 样式归属（P1）：TitleBar、ProjectRail、ProjectSidebar、ModeSwitcher、WorkspaceOutlet、ConnectionBanner、GlobalOverview。仅使用 var(--gs-*)。 */
 
 :root {
-  --gs-win-caption-h: 32px;
+  --gs-win-caption-h: 48px;
   --gs-win-caption-w: 138px;
   --gs-nonmac-electron-inset-r: 0px;
   --gs-v3-titlebar-h: 32px;
@@ -13,6 +13,7 @@
 
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) {
   --gs-nonmac-electron-inset-r: var(--gs-win-caption-w);
+  --gs-win-caption-h: 48px;
 }
 
 .gs-v3-titlebar {

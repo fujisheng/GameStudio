@@ -1468,16 +1468,124 @@ export function resolveStatusBarBackgroundColor(
   return theme === "light" ? DEFAULT_LIGHT_STATUS_BAR_BG : DEFAULT_DARK_STATUS_BAR_BG;
 }
 
+export const DEFAULT_WINDOWS_CAPTION_INSET_RIGHT_PX = 138;
+export const MIN_WINDOWS_CAPTION_INSET_RIGHT_PX = 138;
+export const MAX_WINDOWS_CAPTION_INSET_RIGHT_PX = 240;
+
+export interface WindowControlsOverlayRectLike {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface WindowControlsOverlayLike {
+  visible?: boolean;
+  getTitlebarAreaRect?: () => WindowControlsOverlayRectLike;
+  addEventListener?: (type: "geometrychange", listener: () => void) => void;
+  removeEventListener?: (type: "geometrychange", listener: () => void) => void;
+}
+
+export function resolveWindowsTitleBarBgHex(params: {
+  themeId: string;
+  bgHex: string;
+  surfaceHex: string;
+  isAuthenticatedShell: boolean;
+}): string {
+  if (!params.isAuthenticatedShell) {
+    return params.bgHex;
+  }
+  if (
+    params.themeId === "studio-quiet-dark" ||
+    params.themeId === "studio-quiet-light"
+  ) {
+    return params.surfaceHex;
+  }
+  return params.bgHex;
+}
+
+export function computeWindowsOverlayRightInsetPx(params: {
+  innerWidth: number;
+  titlebarRect?: WindowControlsOverlayRectLike | null;
+}): number {
+  const { innerWidth, titlebarRect } = params;
+  if (
+    !titlebarRect ||
+    !Number.isFinite(innerWidth) ||
+    innerWidth <= 0 ||
+    !Number.isFinite(titlebarRect.x) ||
+    !Number.isFinite(titlebarRect.width) ||
+    titlebarRect.width <= 0
+  ) {
+    return DEFAULT_WINDOWS_CAPTION_INSET_RIGHT_PX;
+  }
+  const rawInset = Math.round(innerWidth - (titlebarRect.x + titlebarRect.width));
+  if (!Number.isFinite(rawInset) || rawInset < 80) {
+    return DEFAULT_WINDOWS_CAPTION_INSET_RIGHT_PX;
+  }
+  return Math.min(
+    MAX_WINDOWS_CAPTION_INSET_RIGHT_PX,
+    Math.max(MIN_WINDOWS_CAPTION_INSET_RIGHT_PX, rawInset),
+  );
+}
+
+export function subscribeWindowsCaptionOverlayInset(
+  targetDoc?: Document,
+): () => void {
+  const doc =
+    targetDoc ?? (typeof document !== "undefined" ? document : undefined);
+  const root = doc?.documentElement;
+  if (!root) {
+    return () => {};
+  }
+  if (!isWindowsElectronRuntime() || typeof window === "undefined") {
+    root.style.removeProperty("--gs-win-caption-w");
+    return () => {};
+  }
+  const overlay = (
+    window.navigator as unknown as {
+      windowControlsOverlay?: WindowControlsOverlayLike;
+    }
+  )?.windowControlsOverlay;
+  const sync = () => {
+    const rect = overlay?.visible
+      ? overlay.getTitlebarAreaRect?.() ?? null
+      : null;
+    const insetPx = computeWindowsOverlayRightInsetPx({
+      innerWidth: window.innerWidth,
+      titlebarRect: rect,
+    });
+    root.style.setProperty("--gs-win-caption-w", `${insetPx}px`);
+  };
+  sync();
+  overlay?.addEventListener?.("geometrychange", sync);
+  window.addEventListener("resize", sync);
+  return () => {
+    overlay?.removeEventListener?.("geometrychange", sync);
+    window.removeEventListener("resize", sync);
+    root.style.removeProperty("--gs-win-caption-w");
+  };
+}
+
 export async function syncWindowAppearance(
   theme: "light" | "dark",
   bgHex?: string,
   titleBarBgHex?: string,
+  titleBarHeight?: number,
 ): Promise<void> {
   if (isDesktopRuntime()) {
-    const payload: { theme: "light" | "dark"; bgHex?: string; titleBarBgHex?: string } = {
+    const payload: {
+      theme: "light" | "dark";
+      bgHex?: string;
+      titleBarBgHex?: string;
+      titleBarHeight?: number;
+    } = {
       theme,
       ...(bgHex ? { bgHex } : {}),
       ...(titleBarBgHex ? { titleBarBgHex } : {}),
+      ...(typeof titleBarHeight === "number" && Number.isFinite(titleBarHeight)
+        ? { titleBarHeight: Math.round(titleBarHeight) }
+        : {}),
     };
     await invokeDesktopCommand("set_window_appearance", payload);
   }

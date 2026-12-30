@@ -1038,18 +1038,33 @@ async function main() {
       );
     }
 
-    // Verify fused Windows titlebar in AppShell & dynamic titleBarOverlay theme sync
+    // Verify frameless fused Windows topbar (no stacked windows-titlebar) & dynamic titleBarOverlay theme sync
     let shellTitlebarInfo = null;
     const tbDeadline = Date.now() + 10_000;
     while (Date.now() < tbDeadline) {
       shellTitlebarInfo = await cdpB
         .evalJson(`(() => {
-          const tb = document.querySelector('[data-testid="windows-titlebar"]');
-          if (!tb) return null;
-          const st = getComputedStyle(tb);
+          const legacyCount = document.querySelectorAll('[data-testid="windows-titlebar"]').length;
+          const shell = document.querySelector('[data-testid="spatial-shell-v5"]');
+          const hdrs = Array.from(document.querySelectorAll(
+            '.gs-v5-col3-header, .gs-v2-page-header, [data-v2-page-header="true"], .gs-unified-chat-header, .gs-v2-inbox-header, .gs-v2-team-header, .gs-v2-preview-toolbar'
+          )).filter((el) => {
+            const r = el.getBoundingClientRect();
+            const cs = getComputedStyle(el);
+            return cs.display !== "none" && cs.visibility !== "hidden" && r.width > 0 && r.height > 0;
+          });
+          const activeHdr = hdrs.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0] || null;
+          if (!shell || !activeHdr) return null;
+          const st = getComputedStyle(activeHdr);
+          const hdrRect = activeHdr.getBoundingClientRect();
+          const shellRect = shell.getBoundingClientRect();
           return {
+            legacyCount,
+            desktopFrameless: document.documentElement.dataset.desktopFrameless || "",
+            shellTop: Math.round(shellRect.top),
             dragRegion: st.getPropertyValue("-webkit-app-region") || st.getPropertyValue("app-region") || st.webkitAppRegion || st.appRegion || "",
-            height: Math.round(tb.getBoundingClientRect().height),
+            headerTop: Math.round(hdrRect.top),
+            height: Math.round(hdrRect.height),
             paddingRight: parseFloat(st.paddingRight || "0"),
             statusCount: document.querySelectorAll('[data-testid="sidebar-runtime-status"]').length,
           };
@@ -1060,21 +1075,26 @@ async function main() {
     }
     if (
       !shellTitlebarInfo ||
+      shellTitlebarInfo.legacyCount !== 0 ||
+      shellTitlebarInfo.desktopFrameless !== "true" ||
+      shellTitlebarInfo.shellTop > 1 ||
       shellTitlebarInfo.dragRegion !== "drag" ||
-      shellTitlebarInfo.height !== 36 ||
-      !(shellTitlebarInfo.paddingRight >= 120) ||
+      shellTitlebarInfo.headerTop > 1 ||
+      shellTitlebarInfo.height < 44 ||
+      shellTitlebarInfo.height > 52 ||
+      !(shellTitlebarInfo.paddingRight >= 138) ||
       shellTitlebarInfo.statusCount !== 0
     ) {
       throw new Error(
-        `Phase B AppShell windows-titlebar check failed: ${JSON.stringify(shellTitlebarInfo)}`,
+        `Phase B AppShell frameless fused topbar check failed: ${JSON.stringify(shellTitlebarInfo)}`,
       );
     }
     await cdpB.evalJson(
-      `window.gsDesktop.invoke("set_window_appearance", { theme: "light", bgHex: "#ffffff", titleBarBgHex: "#f8f8f8" })`,
+      `window.gsDesktop.invoke("set_window_appearance", { theme: "light", bgHex: "#efeff0", titleBarBgHex: "#fcfcfc" })`,
       true,
     );
     await cdpB.evalJson(
-      `window.gsDesktop.invoke("set_window_appearance", { theme: "dark", bgHex: "#1f1f1f", titleBarBgHex: "#181818" })`,
+      `window.gsDesktop.invoke("set_window_appearance", { theme: "dark", bgHex: "#08080a", titleBarBgHex: "#0f0f11" })`,
       true,
     );
 

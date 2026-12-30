@@ -2288,17 +2288,6 @@ export function AppShell() {
       }}
       className="gs-page h-dvh w-full overflow-hidden flex flex-col"
     >
-      {!isMobileViewport && isWindowsElectron ? (
-        <div
-          data-testid="windows-titlebar"
-          data-tauri-drag-region
-          className="gs-v2-win-titlebar flex h-[var(--gs-win-caption-h,32px)] pr-[var(--gs-win-caption-w,138px)] w-full shrink-0 items-center gap-1.5 px-3 text-[12px] font-medium text-[var(--muted-foreground)]"
-        >
-          <StudioIcon name="brand-mark" size="xs" className="gs-brand-mark shrink-0" />
-          <span className="truncate">GameStudio</span>
-        </div>
-      ) : null}
-
       <div
         data-testid="spatial-shell-v5"
         data-3plus1-shell="true"

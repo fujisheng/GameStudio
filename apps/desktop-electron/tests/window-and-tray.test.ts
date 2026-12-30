@@ -45,12 +45,12 @@ describe("Windows integrated titlebar & overlay helpers", () => {
       symbolColor: "#eceef2",
       height: WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
     });
-    expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(32);
+    expect(WINDOWS_TITLEBAR_OVERLAY_HEIGHT).toBe(47);
 
     expect(computeWindowsTitleBarOverlay("light", "#ffffff")).toEqual({
       color: "#ffffff",
       symbolColor: "#171a1f",
-      height: 32,
+      height: 47,
     });
 
     // Bright custom bg under dark mode flips symbol color dark for contrast
@@ -73,7 +73,7 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     expect(winOpts.titleBarOverlay).toEqual({
       color: "#141517",
       symbolColor: "#eceef2",
-      height: 32,
+      height: 47,
     });
     expect(winOpts.autoHideMenuBar).toBe(true);
     expect(winOpts.icon).toBe("C:\\icon.ico");
@@ -101,13 +101,22 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).mainWindow = winMock;
     (winCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
 
-    winCtrl.setWindowAppearance("dark", "#141517", "#18191c");
+    winCtrl.setWindowAppearance("dark", "#141517", "#0f0f11");
     expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#141517");
     expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#141517");
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
-      color: "#18191c",
+      color: "#0f0f11",
       symbolColor: "#eceef2",
-      height: 32,
+      height: 47,
+    });
+
+    winCtrl.setWindowAppearance("light", "#efeff0", "#fcfcfc");
+    expect(winMock.setBackgroundColor).toHaveBeenCalledWith("#efeff0");
+    expect(uiMock.setBackgroundColor).toHaveBeenCalledWith("#efeff0");
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#fcfcfc",
+      symbolColor: "#171a1f",
+      height: 47,
     });
 
     winCtrl.setWindowAppearance("light", "#f1f3f6");
@@ -116,7 +125,27 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
       color: "#f1f3f6",
       symbolColor: "#171a1f",
-      height: 32,
+      height: 47,
+    });
+
+    // Supports optional clamped titleBarHeight override
+    winCtrl.setWindowAppearance("dark", "#141517", "#18191c", 40);
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#18191c",
+      symbolColor: "#eceef2",
+      height: 40,
+    });
+    winCtrl.setWindowAppearance("dark", "#141517", "#18191c", 10);
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#18191c",
+      symbolColor: "#eceef2",
+      height: 24,
+    });
+    winCtrl.setWindowAppearance("dark", "#141517", "#18191c", 120);
+    expect(winMock.setTitleBarOverlay).toHaveBeenCalledWith({
+      color: "#18191c",
+      symbolColor: "#eceef2",
+      height: 64,
     });
 
     const macCtrl = new WindowController({ unitySurface: fakeUnity, platform: "darwin" });
@@ -129,6 +158,84 @@ describe("Windows integrated titlebar & overlay helpers", () => {
     (macCtrl as unknown as { mainWindow: unknown; uiView: unknown }).uiView = uiMock;
     macCtrl.setWindowAppearance("dark", "#141517", "#18191c");
     expect(macWinMock.setTitleBarOverlay).not.toHaveBeenCalled();
+  });
+
+  it("registers maximize and unmaximize listeners to resync WebContentsView and Unity overlay bounds", () => {
+    const fakeWinProto = BaseWindow.prototype as Record<string, unknown>;
+    const origIsDestroyed = fakeWinProto.isDestroyed;
+    const origGetContentSize = fakeWinProto.getContentSize;
+    const origGetNativeHandle = fakeWinProto.getNativeWindowHandle;
+    const origOn = fakeWinProto.on;
+    const origContentView = fakeWinProto.contentView;
+    const origSetAppDetails = fakeWinProto.setAppDetails;
+    const origRemoveMenu = fakeWinProto.removeMenu;
+    const origSetMenuBarVisibility = fakeWinProto.setMenuBarVisibility;
+
+    const fakeViewProto = WebContentsView.prototype as Record<string, unknown>;
+    const origSetBg = fakeViewProto.setBackgroundColor;
+    const origSetBounds = fakeViewProto.setBounds;
+    const origWebContents = fakeViewProto.webContents;
+
+    const handlers = new Map<string, Array<() => void>>();
+    let currentSize: [number, number] = [1320, 860];
+    const setBoundsSpy = vi.fn();
+    const syncOverlaySpy = vi.fn();
+
+    fakeWinProto.isDestroyed = () => false;
+    fakeWinProto.getContentSize = () => currentSize;
+    fakeWinProto.getNativeWindowHandle = () => Buffer.alloc(8);
+    fakeWinProto.on = (ev: string, cb: () => void) => {
+      const list = handlers.get(ev) ?? [];
+      list.push(cb);
+      handlers.set(ev, list);
+    };
+    fakeWinProto.contentView = { addChildView: () => {} };
+    fakeWinProto.setAppDetails = () => {};
+    fakeWinProto.removeMenu = () => {};
+    fakeWinProto.setMenuBarVisibility = () => {};
+    fakeViewProto.setBackgroundColor = () => {};
+    fakeViewProto.setBounds = setBoundsSpy;
+    fakeViewProto.webContents = {
+      on: () => {},
+      once: () => {},
+      loadURL: async () => {},
+      isDestroyed: () => false,
+    };
+
+    try {
+      const fakeUnity = { syncOverlayWindow: syncOverlaySpy, detach: vi.fn() } as never;
+      const winCtrl = new WindowController({ unitySurface: fakeUnity, platform: "win32" });
+      winCtrl.createMainWindow("gamestudio://localhost/");
+
+      expect(handlers.has("maximize")).toBe(true);
+      expect(handlers.has("unmaximize")).toBe(true);
+
+      setBoundsSpy.mockClear();
+      syncOverlaySpy.mockClear();
+      currentSize = [1920, 1080];
+      for (const cb of handlers.get("maximize") ?? []) cb();
+      expect(setBoundsSpy).toHaveBeenCalledWith({ x: 0, y: 0, width: 1920, height: 1080 });
+      expect(syncOverlaySpy).toHaveBeenCalledTimes(1);
+
+      setBoundsSpy.mockClear();
+      syncOverlaySpy.mockClear();
+      currentSize = [1320, 860];
+      for (const cb of handlers.get("unmaximize") ?? []) cb();
+      expect(setBoundsSpy).toHaveBeenCalledWith({ x: 0, y: 0, width: 1320, height: 860 });
+      expect(syncOverlaySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fakeWinProto.isDestroyed = origIsDestroyed;
+      fakeWinProto.getContentSize = origGetContentSize;
+      fakeWinProto.getNativeWindowHandle = origGetNativeHandle;
+      fakeWinProto.on = origOn;
+      fakeWinProto.contentView = origContentView;
+      fakeWinProto.setAppDetails = origSetAppDetails;
+      fakeWinProto.removeMenu = origRemoveMenu;
+      fakeWinProto.setMenuBarVisibility = origSetMenuBarVisibility;
+      fakeViewProto.setBackgroundColor = origSetBg;
+      fakeViewProto.setBounds = origSetBounds;
+      fakeViewProto.webContents = origWebContents;
+    }
   });
 
   it("maps non-mac keyboard shortcuts when native menu bar is suppressed", () => {

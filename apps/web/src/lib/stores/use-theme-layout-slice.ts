@@ -39,6 +39,8 @@ import {
   isElectronRuntime,
   isTauriRuntime,
   isWindowsElectronRuntime,
+  resolveWindowsTitleBarBgHex,
+  subscribeWindowsCaptionOverlayInset,
   syncDocumentThemeMeta,
   syncWindowAppearance,
 } from "../runtime";
@@ -185,24 +187,37 @@ export function useThemeLayoutSlice({
   }, []);
 
   useEffect(() => {
+    return subscribeWindowsCaptionOverlayInset();
+  }, []);
+
+  useEffect(() => {
     const bgHex = studioTheme.tokens.bg;
+    const isElectron = isElectronRuntime();
+    const platform = getDesktopPlatform();
     if (typeof document !== "undefined") {
       applyStudioThemeAttributes(document.documentElement, studioThemeId);
       document.documentElement.dataset.desktop = isDesktopRuntime()
         ? "true"
         : "false";
-      document.documentElement.dataset.desktopShell = isElectronRuntime()
+      document.documentElement.dataset.desktopShell = isElectron
         ? "electron"
         : isTauriRuntime()
           ? "tauri"
           : "none";
-      document.documentElement.dataset.desktopPlatform = getDesktopPlatform();
+      document.documentElement.dataset.desktopPlatform = platform;
+      document.documentElement.dataset.desktopFrameless =
+        isElectron && (platform === "win32" || platform === "darwin")
+          ? "true"
+          : "false";
       syncDocumentThemeMeta(studioTheme.mode, bgHex);
     }
     const titleBarBgHex = isWindowsElectronRuntime()
-      ? authStatus === "unauthenticated"
-        ? studioTheme.tokens.bg
-        : (studioTheme.tokens.rail ?? studioTheme.tokens.bg)
+      ? resolveWindowsTitleBarBgHex({
+          themeId: studioTheme.id,
+          bgHex,
+          surfaceHex: studioTheme.tokens.surface,
+          isAuthenticatedShell: authStatus === "authenticated",
+        })
       : undefined;
     void syncWindowAppearance(studioTheme.mode, bgHex, titleBarBgHex);
     try {

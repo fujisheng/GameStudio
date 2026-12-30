@@ -114,15 +114,21 @@ describe("Windows Electron integrated titlebar fusion", () => {
     delete document.documentElement.dataset.desktop;
     delete document.documentElement.dataset.desktopShell;
     delete document.documentElement.dataset.desktopPlatform;
+    delete document.documentElement.dataset.desktopFrameless;
+    document.documentElement.style.removeProperty("--gs-win-caption-w");
     delete (window as unknown as Record<string, unknown>).gsDesktop;
     delete (window as unknown as Record<string, unknown>).__TAURI__;
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window.navigator as unknown as Record<string, unknown>).windowControlsOverlay;
     globalThis.WebSocket = QuietWebSocket as unknown as typeof WebSocket;
   });
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
     delete (window as unknown as Record<string, unknown>).gsDesktop;
+    delete (window.navigator as unknown as Record<string, unknown>).windowControlsOverlay;
+    document.documentElement.style.removeProperty("--gs-win-caption-w");
+    delete document.documentElement.dataset.desktopFrameless;
     vi.restoreAllMocks();
   });
 
@@ -155,10 +161,12 @@ describe("Windows Electron integrated titlebar fusion", () => {
 
     expect(document.documentElement.dataset.desktopShell).toBe("electron");
     expect(document.documentElement.dataset.desktopPlatform).toBe("win32");
+    expect(document.documentElement.dataset.desktopFrameless).toBe("true");
     expect(dragBar).toHaveAttribute("data-tauri-drag-region");
-    expect(dragBar.className).toContain("h-[var(--gs-win-caption-h,36px)]");
+    expect(dragBar.className).toContain("h-[var(--gs-win-caption-h,48px)]");
     expect(themeToggle).toHaveAttribute("data-tauri-drag-region", "false");
-    expect(themeToggle.className).toContain("top-[44px]");
+    expect(themeToggle.className).toContain("top-2.5");
+    expect(themeToggle.className).toContain("right-[calc(var(--gs-win-caption-w,138px)+12px)]");
 
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
@@ -178,7 +186,7 @@ describe("Windows Electron integrated titlebar fusion", () => {
     });
   });
 
-  it("renders unified windows-titlebar in AppShell with brand mark, no ACP runtime pill, and sidebar titleBarBgHex", async () => {
+  it("removes legacy windows-titlebar in AppShell on win32 and syncs exact --page-canvas hex", async () => {
     const invokeSpy = vi.fn(async (cmd: string) => {
       if (cmd === "get_desktop_runtime_info") {
         return {
@@ -201,25 +209,131 @@ describe("Windows Electron integrated titlebar fusion", () => {
     installFetch(true);
     render(<App />);
 
-    const titlebar = await screen.findByTestId("windows-titlebar");
-    expect(titlebar).toHaveAttribute("data-tauri-drag-region");
-    expect(titlebar.className).toContain("h-[var(--gs-win-caption-h,32px)]");
-    expect(titlebar.className).toContain("pr-[var(--gs-win-caption-w,138px)]");
-
-    expect(titlebar.querySelector(".gs-brand-mark")).not.toBeNull();
-    expect(titlebar.textContent).toContain("GameStudio");
+    const shell = await screen.findByTestId("spatial-shell-v5");
+    expect(screen.queryByTestId("windows-titlebar")).toBeNull();
+    expect(shell).toHaveAttribute("data-col4-open", "false");
+    expect(shell).toHaveAttribute("data-mac-inset", "false");
+    expect(document.documentElement.dataset.desktopFrameless).toBe("true");
     expect(screen.queryByTestId("sidebar-runtime-status")).toBeNull();
 
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
         bgHex: "#08080a",
-        titleBarBgHex: "#08080a",
+        titleBarBgHex: "#0f0f11",
       });
     });
   });
 
-  it("preserves macOS traffic-light safe area inside V1Sidebar without rendering legacy titlebar or windows-titlebar", async () => {
+  it("syncs studio-quiet-light page canvas (#fcfcfc) and non-quiet theme bg (#1a1b26) to titleBarBgHex", async () => {
+    const invokeSpy = vi.fn(async (cmd: string) => {
+      if (cmd === "get_desktop_runtime_info") {
+        return {
+          serverUrl: "http://127.0.0.1:3900",
+          managedServer: true,
+          appVersion: "0.5.1",
+          localServerAvailable: true,
+          localServerRunning: true,
+          canLaunchLocalServer: true,
+        };
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      invoke: invokeSpy,
+      listen: vi.fn(() => () => {}),
+    };
+    window.localStorage.setItem("gamestudio_theme_version", "4");
+    window.localStorage.setItem("gamestudio_studio_theme_id", "studio-quiet-light");
+    installFetch(true);
+    const { unmount } = render(<App />);
+
+    await screen.findByTestId("spatial-shell-v5");
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "light",
+        bgHex: "#efeff0",
+        titleBarBgHex: "#fcfcfc",
+      });
+    });
+    unmount();
+
+    invokeSpy.mockClear();
+    window.localStorage.setItem("gamestudio_theme_version", "4");
+    window.localStorage.setItem("gamestudio_studio_theme_id", "tokyo-night");
+    render(<App />);
+    await screen.findByTestId("spatial-shell-v5");
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "dark",
+        bgHex: "#1a1b26",
+        titleBarBgHex: "#1a1b26",
+      });
+    });
+  });
+
+  it("dynamically tracks navigator.windowControlsOverlay width into --gs-win-caption-w and cleans up on unmount", async () => {
+    const listeners = new Map<string, Set<() => void>>();
+    let areaWidth = 1288;
+    const overlay = {
+      visible: true,
+      getTitlebarAreaRect: () => ({ x: 0, y: 0, width: areaWidth, height: 47 }),
+      addEventListener: vi.fn((ev: string, cb: () => void) => {
+        const set = listeners.get(ev) ?? new Set();
+        set.add(cb);
+        listeners.set(ev, set);
+      }),
+      removeEventListener: vi.fn((ev: string, cb: () => void) => {
+        listeners.get(ev)?.delete(cb);
+      }),
+    };
+    Object.defineProperty(window.navigator, "windowControlsOverlay", {
+      configurable: true,
+      value: overlay,
+    });
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1440,
+    });
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "win32",
+      invoke: vi.fn(async (cmd: string) =>
+        cmd === "get_desktop_runtime_info"
+          ? {
+              serverUrl: "http://127.0.0.1:3900",
+              managedServer: true,
+              appVersion: "0.5.1",
+              localServerAvailable: true,
+              localServerRunning: true,
+              canLaunchLocalServer: true,
+            }
+          : null,
+      ),
+      listen: vi.fn(() => () => {}),
+    };
+    installFetch(true);
+    const { unmount } = render(<App />);
+    await screen.findByTestId("spatial-shell-v5");
+
+    await waitFor(() => {
+      expect(document.documentElement.style.getPropertyValue("--gs-win-caption-w")).toBe("152px");
+    });
+
+    // Smaller overlay area clamps to minimum 138px
+    areaWidth = 1360;
+    for (const cb of listeners.get("geometrychange") ?? []) cb();
+    expect(document.documentElement.style.getPropertyValue("--gs-win-caption-w")).toBe("138px");
+
+    unmount();
+    expect(document.documentElement.style.getPropertyValue("--gs-win-caption-w")).toBe("");
+    expect(overlay.removeEventListener).toHaveBeenCalledWith("geometrychange", expect.any(Function));
+  });
+
+  it("preserves macOS traffic-light safe area without Windows inset override or titleBarBgHex", async () => {
     const invokeSpy = vi.fn(async (cmd: string) => {
       if (cmd === "get_desktop_runtime_info") {
         return {
@@ -248,11 +362,25 @@ describe("Windows Electron integrated titlebar fusion", () => {
     expect(screen.queryByTestId("titlebar")).toBeNull();
     expect(screen.queryByTestId("windows-titlebar")).toBeNull();
     expect(document.documentElement.dataset.desktopPlatform).toBe("darwin");
+    expect(document.documentElement.dataset.desktopFrameless).toBe("true");
+    expect(document.documentElement.style.getPropertyValue("--gs-win-caption-w")).toBe("");
     await waitFor(() => {
       expect(invokeSpy).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
         bgHex: "#08080a",
       });
     });
+  });
+
+  it("sets desktopFrameless=false and omits Windows caption inset on plain web runtime", async () => {
+    installFetch(true);
+    render(<App />);
+
+    await screen.findByTestId("spatial-shell-v5");
+    expect(document.documentElement.dataset.desktopShell).toBe("none");
+    expect(document.documentElement.dataset.desktopPlatform).toBe("none");
+    expect(document.documentElement.dataset.desktopFrameless).toBe("false");
+    expect(screen.queryByTestId("windows-titlebar")).toBeNull();
+    expect(document.documentElement.style.getPropertyValue("--gs-win-caption-w")).toBe("");
   });
 });

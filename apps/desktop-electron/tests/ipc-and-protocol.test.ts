@@ -343,6 +343,12 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     await dispatch("send_native_notification", { title: "Hi", body: "Ready" });
     await dispatch("reload_client_ui");
     await dispatch("set_window_appearance", { theme: "dark", bgHex: "#1f1f1f" });
+    await dispatch("set_window_appearance", {
+      theme: "light",
+      bgHex: "#efeff0",
+      titleBarBgHex: "#fcfcfc",
+      titleBarHeight: 47,
+    });
     await dispatch("unity_native_surface_capabilities");
     const sampleSurface = {
       kind: "macos_iosurface",
@@ -441,6 +447,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     expect(handlers.setTrayBadge).toHaveBeenCalledWith(4);
     expect(handlers.sendNativeNotification).toHaveBeenCalledWith("Hi", "Ready");
     expect(handlers.setWindowAppearance).toHaveBeenCalledWith("dark", "#1f1f1f");
+    expect(handlers.setWindowAppearance).toHaveBeenCalledWith("light", "#efeff0", "#fcfcfc", 47);
     expect(handlers.unityAttach).toHaveBeenCalledTimes(2);
     expect(handlers.unityUpdateRect).toHaveBeenCalledWith(sampleRect);
     expect(handlers.browserSetSlotBounds).toHaveBeenCalledTimes(1);
