@@ -104,7 +104,11 @@ export const P4_MOBILE_CORE_RECIPES = {
         }),
       "core-mobile-board-list": (ctx) =>
         mBoard(ctx, "list", {
-          steps: [{ waitFor: '[data-testid="board-list-mobile-cards"]' }, { sleep: 300 }],
+          steps: [
+            { waitFor: '[data-testid="project-task-kanban-board"]' },
+            { waitFor: '[data-testid="kanban-column-planned"]' },
+            { sleep: 300 },
+          ],
         }),
       "core-mobile-board-gantt": (ctx) =>
         mBoard(ctx, "gantt", {

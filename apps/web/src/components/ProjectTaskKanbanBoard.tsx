@@ -9,7 +9,6 @@ import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import { PriorityMicroText, WorkItemCard } from "./board/WorkItemCard";
 import { WorkItemCreateModal } from "./board/WorkItemCreateModal";
-import { ProjectBoardListView } from "./board/ProjectBoardListView";
 import {
   KANBAN_LIFECYCLE_COLUMNS,
   deriveWorkItemLifecycle,
@@ -456,9 +455,9 @@ export function ProjectTaskKanbanBoard({
     ? sidebarFilter.lifecycleFilter
     : localQuickFilter;
   const setQuickFilter = setLocalQuickFilter;
-  const [localViewMode, setLocalViewMode] = useState<"kanban" | "list" | "gantt" | "dep_graph">("kanban");
-  const viewMode: "kanban" | "list" | "gantt" | "dep_graph" =
-    v3 && v3.boardView !== "overview"
+  const [localViewMode, setLocalViewMode] = useState<"kanban" | "gantt" | "dep_graph">("kanban");
+  const viewMode: "kanban" | "gantt" | "dep_graph" =
+    v3 && v3.boardView !== "overview" && v3.boardView !== "list"
       ? v3.boardView === "dependency"
         ? "dep_graph"
         : v3.boardView
@@ -478,7 +477,7 @@ export function ProjectTaskKanbanBoard({
     };
   }, [dagTasks.length, jobs.length, syncKanbanScrollEdges, viewMode, workItems.length]);
   const setViewMode = useCallback(
-    (next: "kanban" | "list" | "gantt" | "dep_graph") => {
+    (next: "kanban" | "gantt" | "dep_graph") => {
       setLocalViewMode(next);
       if (v3) {
         v3.setBoardView(next === "dep_graph" ? "dependency" : next);
@@ -1561,7 +1560,7 @@ export function ProjectTaskKanbanBoard({
               openDoneJob();
             }
           }}
-          className="gs-v2-board-done-row gs-squircle group cursor-pointer px-2.5 py-2 text-left"
+          className="gs-v2-board-done-row gs-squircle group cursor-pointer px-3.5 py-2.5 text-left"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1 space-y-0.5">
@@ -1636,7 +1635,7 @@ export function ProjectTaskKanbanBoard({
             onSelectDagTask?.(task.id);
           }
         }}
-        className="gs-v2-board-done-row gs-squircle group cursor-pointer px-2.5 py-2 text-left"
+        className="gs-v2-board-done-row gs-squircle group cursor-pointer px-3.5 py-2.5 text-left"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -1815,7 +1814,7 @@ export function ProjectTaskKanbanBoard({
 
   const isFullBleedHosted =
     hostedInPageHeader &&
-    (viewMode === "list" || viewMode === "gantt" || viewMode === "dep_graph");
+    (viewMode === "gantt" || viewMode === "dep_graph");
 
   return (
     <div
@@ -2080,7 +2079,6 @@ export function ProjectTaskKanbanBoard({
                     onChange={(next) => setViewMode(next as typeof viewMode)}
                     items={[
                       { value: "kanban", label: "看板", testId: "board-view-tab-kanban" },
-                      { value: "list", label: "列表", testId: "board-view-tab-list" },
                       ...(ganttEnabled
                         ? [{ value: "gantt", label: "甘特图", testId: "board-view-tab-gantt" }]
                         : []),
@@ -2605,22 +2603,7 @@ export function ProjectTaskKanbanBoard({
         </div>
       )}
 
-      {orgBoardEnabled && viewMode === "list" ? (
-        <ProjectBoardListView
-          items={filteredWorkItems}
-          projectMembers={projectMembers}
-          currentMemberId={effectiveCurrentMemberId}
-          searchQuery={searchQuery}
-          onOpen={(id) => onOpenWorkItem?.(id)}
-          onOpenInDock={onOpenWorkItemInDock}
-          onOpenReport={onOpenWorkItemReport}
-          onClaim={(item) => void handleClaimWorkItem(item)}
-          onStatusChange={(item, next) => void handleWorkItemStatusChange(item, next)}
-          onStageChange={(item, nextStatus, nextStage) =>
-            void handleWorkItemStageChange(item, nextStatus, nextStage)
-          }
-        />
-      ) : orgBoardEnabled && viewMode === "gantt" && projectId ? (
+      {orgBoardEnabled && viewMode === "gantt" && projectId ? (
         <Suspense fallback={<div className="flex-1 min-h-[240px]" aria-busy="true" />}>
         <LazyProjectBoardGanttView
           projectId={projectId}
@@ -2847,7 +2830,7 @@ export function ProjectTaskKanbanBoard({
                     col.targetLifecycleStage,
                   );
                 }}
-                className={`gs-v2-board-column gs-squircle space-y-2 ${
+                className={`gs-v2-board-column gs-squircle group/col ${
                   hiddenOnMobile ? "hidden md:flex" : ""
                 } ${
                   isCompactEmptyCol
@@ -2901,7 +2884,7 @@ export function ProjectTaskKanbanBoard({
                         aria-label={`在${col.title}新建任务`}
                         title={`新建任务`}
                         onClick={openCreateWorkItem}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] transition hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))]"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition-opacity hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text))] group-hover/col:opacity-100 focus-visible:opacity-100"
                       >
                         <StudioIcon name="plus" size="xs" />
                       </button>
@@ -2911,7 +2894,7 @@ export function ProjectTaskKanbanBoard({
 
                 {/* 泳道主体 */}
                 {colCount === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] gs-text-muted">
+                  <div className="rounded-[10px] border border-dashed border-[var(--gs-border)] px-4 py-10 text-center text-[12px] gs-text-muted">
                     {trimmedSearch || quickFilter !== "all"
                       ? "当前筛选下无匹配项"
                       : col.emptyText}
@@ -2919,7 +2902,7 @@ export function ProjectTaskKanbanBoard({
                 ) : isDoneCol ? (
                   shouldSliceDone ? (
                     /* 已完成列默认展示前 5 项（按最近更新/完成排序），超出时底部克制无框「展开查看更多」 */
-                    <div className="space-y-2">
+                    <div className="space-y-[12px]">
                       {donePreviewEntries.map((entry) =>
                         entry.kind === "work_item" ? (
                           <WorkItemCard
@@ -2974,7 +2957,7 @@ export function ProjectTaskKanbanBoard({
                     </div>
                   ) : useDoneVirtualList ? (
                     /* 大任务量（>18项）虚拟滚动视口，保证 DOM 数量受控、滚动丝滑 */
-                    <div className="space-y-2">
+                    <div className="space-y-[12px]">
                     <div
                       ref={featherDoneScrollRef}
                       data-testid="kanban-done-virtual-viewport"
@@ -3052,9 +3035,9 @@ export function ProjectTaskKanbanBoard({
                     </div>
                   ) : (
                     /* 中小任务量已完成区：按时间分组展示紧凑低权重行 + 已完成工作项 */
-                    <div className="space-y-2.5">
+                    <div className="space-y-[12px]">
                       {colWorkItems.length > 0 && (
-                        <div className="space-y-2">
+                        <div className="space-y-[12px]">
                           {colWorkItems.map((wi) => (
                             <WorkItemCard
                               key={wi.id}
@@ -3142,7 +3125,7 @@ export function ProjectTaskKanbanBoard({
                   )
                 ) : (
                   /* 非已完成活跃列：精致 Linear 风格卡片 */
-                  <div className="space-y-2">
+                  <div className="space-y-[12px]">
                     {colWorkItems.map((wi) => (
                       <WorkItemCard
                         key={wi.id}
@@ -3243,7 +3226,7 @@ export function ProjectTaskKanbanBoard({
                               onSelectJob(job.id);
                             }
                           }}
-                          className={`gs-v2-board-card gs-squircle min-w-0 overflow-hidden group cursor-pointer space-y-2 text-left ${
+                          className={`gs-v2-board-card gs-squircle min-w-0 overflow-hidden group cursor-pointer space-y-2.5 text-left ${
                             staleness?.isStale ? "gs-v2-board-card-stale" : ""
                           }`}
                         >
@@ -3251,7 +3234,7 @@ export function ProjectTaskKanbanBoard({
                           <div className="flex items-center justify-between gap-2 min-w-0">
                             <span
                               title={`${job.roleLabel} · ${job.id}`}
-                              className="min-w-0 max-w-[120px] truncate text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
+                              className="min-w-0 max-w-[140px] truncate text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]"
                             >
                               {job.roleLabel}
                             </span>
@@ -3265,7 +3248,9 @@ export function ProjectTaskKanbanBoard({
                                   size={6}
                                   pulse={Boolean(statusMeta.active && !isWaitingDeps)}
                                 />
-                                <span>{displayBadgeLabel}</span>
+                                {!(col.key === "executing" && !isWaitingDeps && (job.status === "running" || job.status === "starting")) ? (
+                                  <span>{displayBadgeLabel}</span>
+                                ) : null}
                               </span>
 
                               {onDeleteJob && (
@@ -3286,7 +3271,7 @@ export function ProjectTaskKanbanBoard({
                                       staleReason: staleness?.reason ?? null,
                                     });
                                   }}
-                                  className="gs-icon-btn rounded-md p-1 opacity-65 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+                                  className="gs-icon-btn rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
                                   title="清理 / 删除任务"
                                 >
                                   <StudioIcon name="trash" size="xs" />
@@ -3296,7 +3281,7 @@ export function ProjectTaskKanbanBoard({
                           </div>
 
                           {/* 标题 */}
-                          <div className="min-w-0 text-[13px] font-semibold leading-[1.42] text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                          <div className="min-w-0 text-[14px] font-medium leading-[1.45] text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
                             {job.taskTitle}
                           </div>
 
@@ -3536,7 +3521,7 @@ export function ProjectTaskKanbanBoard({
                               onSelectDagTask?.(task.id);
                             }
                           }}
-                          className={`gs-v2-board-card gs-squircle group cursor-pointer space-y-2 text-left ${
+                          className={`gs-v2-board-card gs-squircle group cursor-pointer space-y-2.5 text-left ${
                             staleness?.isStale ? "gs-v2-board-card-stale" : ""
                           }`}
                         >
@@ -3577,7 +3562,7 @@ export function ProjectTaskKanbanBoard({
                                       staleReason: staleness?.reason ?? null,
                                     });
                                   }}
-                                  className="gs-icon-btn rounded-md p-1 opacity-65 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+                                  className="gs-icon-btn rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
                                   title="清理 / 删除任务"
                                 >
                                   <StudioIcon name="trash" size="xs" />
@@ -3586,7 +3571,7 @@ export function ProjectTaskKanbanBoard({
                             </div>
                           </div>
 
-                          <div className="text-[13px] font-semibold leading-[1.4] text-[var(--gs-text)] line-clamp-2">
+                          <div className="text-[14px] font-medium leading-[1.45] text-[var(--gs-text)] line-clamp-2">
                             {task.title}
                           </div>
 

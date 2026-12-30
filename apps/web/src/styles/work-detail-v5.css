@@ -103,13 +103,16 @@
 @container (min-width: 720px) {
   .gs-v2-board-scroll[data-kanban-cols="3"] {
     display: grid;
-    grid-template-columns: repeat(3, minmax(220px, 1fr));
+    grid-template-columns: repeat(3, minmax(296px, 1fr));
     grid-template-rows: minmax(0, 1fr);
-    gap: 10px;
+    gap: 18px;
     align-items: stretch;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 2px 0 10px;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: pan-x pan-y;
+    padding: 2px 2px 12px;
   }
 
   .gs-v2-board-scroll[data-kanban-cols="3"] > .gs-v2-board-column {
@@ -122,17 +125,20 @@
 @container (min-width: 960px) {
   .gs-v2-board-scroll[data-kanban-cols="4"] {
     display: grid;
-    grid-template-columns: repeat(4, minmax(216px, 1fr));
+    grid-template-columns: repeat(4, minmax(292px, 1fr));
     grid-template-rows: minmax(0, 1fr);
-    gap: 10px;
+    gap: 18px;
     align-items: stretch;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 2px 0 10px;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: pan-x pan-y;
+    padding: 2px 2px 12px;
   }
 
   .gs-v2-board-scroll[data-kanban-cols="4"][data-all-completed="true"] {
-    grid-template-columns: repeat(3, minmax(156px, 184px)) minmax(280px, 1fr);
+    grid-template-columns: repeat(3, minmax(200px, 240px)) minmax(320px, 1fr);
   }
 
   .gs-v2-board-scroll[data-kanban-cols="4"] > .gs-v2-board-column,
@@ -584,8 +590,8 @@ html[data-theme="dark"] .gs-btn-ghost.gs-work-detail-inline-submit:disabled {
 
 .gs-work-card-hover-actions {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 10px;
+  right: 12px;
   z-index: var(--gs-z-raised);
   display: inline-flex;
   align-items: center;

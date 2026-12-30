@@ -142,7 +142,7 @@ export const P2_BOARD_RECIPES = {
   "core-board-list": (ctx) =>
     boardRecipe(ctx, "list", {
       ready: '[data-testid="project-task-kanban-board"]',
-      steps: [{ waitFor: '[data-testid="board-list-view"]' }, { sleep: 300 }],
+      steps: [{ waitFor: '[data-testid="kanban-column-planned"]' }, { sleep: 300 }],
     }),
   "core-board-gantt": (ctx) =>
     boardRecipe(ctx, "gantt", {
@@ -159,7 +159,7 @@ export const P2_BOARD_RECIPES = {
       ],
     }),
   "core-board-filter-search": (ctx) =>
-    boardRecipe(ctx, "list", {
+    boardRecipe(ctx, "kanban", {
       ready: '[data-testid="kanban-search-input"]',
       steps: [
         {

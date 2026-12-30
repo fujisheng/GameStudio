@@ -1014,7 +1014,7 @@ describe("[r3-ia-dedupe-board-team-switcher]", () => {
         within(modeSwitcher)
           .getAllByRole("tab")
           .map((el) => el.textContent?.trim()),
-      ).toEqual(["总览", "看板", "列表", "甘特", "依赖"]);
+      ).toEqual(["总览", "看板", "甘特", "依赖"]);
 
       // Mobile viewport check
       cleanup();
