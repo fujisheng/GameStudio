@@ -1159,9 +1159,24 @@ export function WorkItemDetailCanvas({
     ],
   );
 
-  const memberOptions = useMemo(
+  const effectiveAssigneeDisplay = useMemo(
     () =>
-      buildMemberSelectOptions({
+      currentItem
+        ? resolveWorkItemAssigneeDisplay(currentItem, memberMap, {
+            currentMemberId: studio?.currentMemberId ?? null,
+            fallbackJobs: linkedJobsForItem,
+          })
+        : null,
+    [currentItem, linkedJobsForItem, memberMap, studio?.currentMemberId],
+  );
+
+  const memberOptions = useMemo(
+    () => {
+      const emptyAssigneeLabel =
+        effectiveAssigneeDisplay?.kind === "delegated_worker"
+          ? `委派执行：${effectiveAssigneeDisplay.displayName}`
+          : "未指派（待认领）";
+      return buildMemberSelectOptions({
         members: projectMembers,
         extraMembers: [
           currentItem?.owner,
@@ -1172,15 +1187,17 @@ export function WorkItemDetailCanvas({
         ],
         studioMembers: studio?.members ?? [],
         selectedMemberId: currentItem?.assigneeMemberId ?? null,
-        emptyOption: { value: "", label: "未指派（待认领）" },
+        emptyOption: { value: "", label: emptyAssigneeLabel },
         ...memberCtx,
-      }),
+      });
+    },
     [
       currentItem?.assignee,
       currentItem?.assigneeMemberId,
       currentItem?.owner,
       currentItem?.requester,
       currentItem?.reviewer,
+      effectiveAssigneeDisplay,
       memberCtx,
       projectMembers,
       studio?.members,
@@ -1820,16 +1837,6 @@ export function WorkItemDetailCanvas({
   ].join(":");
 
   const statusTone: StatusDotTone = currentItem ? STATUS_TONE[currentItem.status] : "neutral";
-  const effectiveAssigneeDisplay = useMemo(
-    () =>
-      currentItem
-        ? resolveWorkItemAssigneeDisplay(currentItem, memberMap, {
-            currentMemberId: studio?.currentMemberId ?? null,
-            fallbackJobs: linkedJobsForItem,
-          })
-        : null,
-    [currentItem, linkedJobsForItem, memberMap, studio?.currentMemberId],
-  );
 
   const handleOpenPreview = () => {
     const href = buildGamePreviewHref(project.id);

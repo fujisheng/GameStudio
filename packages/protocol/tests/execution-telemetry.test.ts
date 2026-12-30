@@ -362,4 +362,93 @@ describe("execution telemetry 18-phase state machine", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("enforces terminal ticketStatus/jobStatus precedence over stale or inverted telemetry phases", () => {
+    const stalePhases = [
+      "waiting_model",
+      "executing",
+      "creating_session",
+      "waiting_auth_recovery",
+      "failed",
+    ] as const;
+
+    for (const stalePhase of stalePhases) {
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          ticketStatus: "merged",
+          telemetry: { phase: stalePhase },
+          liveActivityPhase: "thinking",
+        }),
+      ).toBe("completed");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          jobStatus: "done",
+          telemetryPhase: stalePhase,
+          liveActivityPhase: "responding",
+        }),
+      ).toBe("completed");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          ticketStatus: "stopped",
+          telemetry: { phase: stalePhase },
+        }),
+      ).toBe("canceled");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          ticketStatus: "canceled",
+          telemetry: { phase: stalePhase },
+        }),
+      ).toBe("canceled");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          jobStatus: "cancelled",
+          telemetry: { phase: stalePhase },
+        }),
+      ).toBe("canceled");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          ticketStatus: "failed",
+          telemetry: { phase: stalePhase === "failed" ? "executing" : stalePhase },
+        }),
+      ).toBe("failed");
+      expect(
+        deriveExecutionPhaseFromLegacy({
+          jobStatus: "failed",
+          telemetryPhase: "waiting_model",
+        }),
+      ).toBe("failed");
+    }
+
+    const mergedWithStaleWaitingModel = deriveTaskLifecycleStage({
+      status: "in_progress",
+      linkedTickets: [
+        {
+          status: "done",
+          ticketStatus: "merged",
+          telemetry: { phase: "waiting_model" },
+          executionPhase: "waiting_model",
+        },
+      ],
+    });
+    expect(mergedWithStaleWaitingModel.stage).not.toBe("executing");
+    expect(mergedWithStaleWaitingModel.stage).toBe("reviewing");
+    expect(mergedWithStaleWaitingModel.exception).toBe("none");
+    expect(mergedWithStaleWaitingModel.needsYou).toBe(false);
+
+    const mergedWithStaleAuthAndFailed = deriveTaskLifecycleStage({
+      status: "in_progress",
+      linkedTickets: [
+        {
+          status: "done",
+          ticketStatus: "merged",
+          errorCategory: "auth_failed",
+          telemetry: { phase: "failed" },
+          executionPhase: "waiting_auth_recovery",
+        },
+      ],
+    });
+    expect(mergedWithStaleAuthAndFailed.stage).toBe("reviewing");
+    expect(mergedWithStaleAuthAndFailed.exception).toBe("none");
+    expect(mergedWithStaleAuthAndFailed.needsYou).toBe(false);
+  });
 });

@@ -102,6 +102,10 @@ import {
   retryTicketForMember,
   stopTicketForMember,
 } from "./scheduling/orchestrator/harness-workers.js";
+import {
+  reconcileChatAndTaskRuntimeState,
+  type StateReconciliationResult,
+} from "./scheduling/state-reconciler.js";
 import { ProjectService } from "./services/project-service.js";
 import { RunnerService } from "./services/runner-service.js";
 import { SchedulerService } from "./services/scheduler-service.js";
@@ -140,6 +144,7 @@ export interface PeriodicMaintenanceSweepResult {
   evictedResidentDriver: boolean;
   cleanedWorktreeTicketIds: string[];
   skippedWorktreeCount: number;
+  stateReconciliation?: StateReconciliationResult;
 }
 
 const STATIC_MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -1121,6 +1126,20 @@ export async function buildServer(
             err instanceof Error ? err.message : String(err),
           );
         }
+        try {
+          result.stateReconciliation = reconcileChatAndTaskRuntimeState({
+            db,
+            telemetryTracker: schedulingOrchestrator.telemetryTracker,
+            syncProjectThreadState: (pid) => schedulingOrchestrator.syncProjectThreadState(pid),
+            syncGlobalThreadState: () => schedulingOrchestrator.syncGlobalThreadState(),
+            now: sweepNow,
+          });
+        } catch (err) {
+          console.warn(
+            "[app] Chat/task canonical state reconciliation sweep failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       } finally {
         residentHibernateSweepInFlight = false;
       }
@@ -1142,6 +1161,24 @@ export async function buildServer(
         );
       }
       await schedulingOrchestrator.start();
+      try {
+        const reconciled = reconcileChatAndTaskRuntimeState({
+          db,
+          telemetryTracker: schedulingOrchestrator.telemetryTracker,
+          syncProjectThreadState: (pid) => schedulingOrchestrator.syncProjectThreadState(pid),
+          syncGlobalThreadState: () => schedulingOrchestrator.syncGlobalThreadState(),
+        });
+        if (reconciled.totalRepairedCount > 0) {
+          console.info(
+            `[app] Startup state reconciliation repaired ${reconciled.totalRepairedCount} record(s) (tickets=${reconciled.repairedTicketIds.length}, dispatch=${reconciled.repairedDispatchProjectIds.length}, requesters=${reconciled.repairedRequesterItemIds.length}, progress=${reconciled.repairedProgressItemIds.length})`,
+          );
+        }
+      } catch (err) {
+        console.warn(
+          "[app] Startup chat/task state reconciliation failed:",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
       const hibernateIntervalMs = Math.max(
         10,
         Math.trunc(

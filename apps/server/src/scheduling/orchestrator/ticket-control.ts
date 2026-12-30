@@ -392,6 +392,16 @@ export async function retryTicket(
   }
   cleanupTicketRuntimeState(host, ticketId, { reason: "reopen", projectId });
   const updated = host.engine.retryTicket(ticketId);
+  host.telemetryTracker.transitionPhase(ticketId, "waiting_schedule", {
+    projectId,
+    workItemId: updated.itemId ?? null,
+    missionId: updated.missionId ?? null,
+    allowReopen: true,
+    errorCategory: null,
+    errorSummary: null,
+    waitingReason: null,
+    nextRetryAt: null,
+  });
   recordExecutionEvent(host.deps.db, {
     projectId,
     capsuleMessageId: host.getTicketCapsuleId(ticketId),
@@ -579,6 +589,7 @@ export async function resumeTicketRecovery(
     errorSummary: null,
     waitingReason: null,
     nextRetryAt: null,
+    allowReopen: true,
   });
   host.projectTicketState(ticketId);
   host.effects.kick();

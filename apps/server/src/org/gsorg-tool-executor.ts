@@ -726,6 +726,7 @@ export class GsorgToolExecutor {
             ...(resolvedMissionId ? { missionId: resolvedMissionId } : {}),
             ...(ctx.triggerThreadId ? { originThreadId: ctx.triggerThreadId } : {}),
             ...(ctx.triggerMessageId ? { originMessageId: ctx.triggerMessageId } : {}),
+            ...(ctx.onBehalfOfMemberId ? { requesterMemberId: ctx.onBehalfOfMemberId } : {}),
             ownerMemberId: ctx.memberId,
             assigneeMemberId:
               typeof args.assigneeMemberId === "string" ? args.assigneeMemberId : undefined,

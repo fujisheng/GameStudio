@@ -479,4 +479,91 @@ describe("chat-bot-tree pure helper", () => {
     expect(byKey[KIRO.memberId]?.hasExpandableChildren).toBe(true);
     expect(byKey[idleArt.memberId]?.hasExpandableChildren).toBe(false);
   });
+
+  it("never counts terminal merged/done/canceled/failed workers with stale active telemetry as running", () => {
+    const staleTelemetry = (phase: "waiting_model" | "executing" | "creating_session") => ({
+      phase,
+      phaseStartedAt: NOW - 60_000,
+      startedAt: NOW - 60_000,
+      elapsedMs: 60_000,
+      workerId: "w-stale",
+      workerName: null,
+      assigneeDisplay: null,
+      executorId: "codex",
+      modelId: "gpt-5",
+      modelEffort: null,
+      effectiveModelLabel: "gpt-5",
+      degradedFrom: null,
+      workspaceMode: "sparse_worktree" as const,
+      workspacePath: null,
+      branchName: null,
+      checkoutProgress: null,
+      lastActivityAt: NOW - 5_000,
+      lastActivitySummary: null,
+      waitingReason: null,
+      errorCategory: null,
+      errorSummary: null,
+      recoveryActions: [],
+      nextRetryAt: null,
+      attemptNo: 1,
+      maxAttempts: 3,
+      updatedAt: NOW - 5_000,
+    });
+
+    const jobs: WorkerJobLike[] = [
+      makeJob({
+        id: "tkt-merged-stale",
+        status: "done",
+        ticketStatus: "merged",
+        ownerMemberId: DIRECTOR.memberId,
+        telemetry: staleTelemetry("waiting_model"),
+      }),
+      makeJob({
+        id: "tkt-done-stale",
+        status: "done",
+        ownerMemberId: DIRECTOR.memberId,
+        telemetry: staleTelemetry("executing"),
+      }),
+      makeJob({
+        id: "tkt-canceled-stale",
+        status: "cancelled",
+        ticketStatus: "canceled",
+        ownerMemberId: DIRECTOR.memberId,
+        telemetry: staleTelemetry("creating_session"),
+      }),
+      makeJob({
+        id: "tkt-failed-stale",
+        status: "failed",
+        ticketStatus: "failed",
+        ownerMemberId: DIRECTOR.memberId,
+        telemetry: staleTelemetry("waiting_model"),
+      }),
+    ];
+
+    const grouped = groupWorkersByParentBot({
+      jobs,
+      bots: [DIRECTOR],
+      supervisorKey: DIRECTOR.memberId,
+    });
+    const byId = Object.fromEntries(grouped.allWorkers.map((w) => [w.id, w]));
+    expect(byId["tkt-merged-stale"]?.isRunning).toBe(false);
+    expect(byId["tkt-merged-stale"]?.executionPhase).toBe("completed");
+    expect(byId["tkt-done-stale"]?.isRunning).toBe(false);
+    expect(byId["tkt-done-stale"]?.executionPhase).toBe("completed");
+    expect(byId["tkt-canceled-stale"]?.isRunning).toBe(false);
+    expect(byId["tkt-canceled-stale"]?.executionPhase).toBe("canceled");
+    expect(byId["tkt-failed-stale"]?.isRunning).toBe(false);
+    expect(byId["tkt-failed-stale"]?.executionPhase).toBe("failed");
+
+    const model = buildChatSidebarModel({
+      members: [DIRECTOR, OWNER],
+      threads: [makeThread({ id: "home-1", kind: "home", title: "总控" })],
+      jobs,
+      currentMemberId: OWNER.memberId,
+      currentUserId: OWNER.userId,
+      now: NOW,
+    });
+    expect(model.totalRunningWorkers).toBe(0);
+    expect(model.botNodes.find((n) => n.botKey === DIRECTOR.memberId)?.runningWorkerCount).toBe(0);
+  });
 });

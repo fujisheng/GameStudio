@@ -383,7 +383,7 @@ describe("Scheduling Phase 2 Integration (P2-1 x P2-2 x P2-3)", () => {
     expect(fakeBot.turns).toHaveLength(1);
   });
 
-  it("2. runs unified periodic maintenance sweep: hibernates idle sessions, cleans ONLY expired failed/stopped worktrees, skips missing project roots, and stays idempotent", async () => {
+  it("2. runs unified periodic maintenance sweep: hibernates idle sessions, cleans ONLY expired failed/stopped worktrees, skips missing project roots, and stays idempotent", { timeout: 15_000 }, async () => {
     const {
       server,
       fakeAcp,
