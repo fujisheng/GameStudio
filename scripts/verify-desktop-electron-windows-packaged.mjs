@@ -1038,7 +1038,21 @@ async function main() {
       );
     }
 
-    // Verify frameless fused Windows topbar (no stacked windows-titlebar) & dynamic titleBarOverlay theme sync
+    // Verify frameless fused Windows topbar (no stacked windows-titlebar) & dynamic titleBarOverlay theme sync.
+    // Poll until layout settles past the 110ms gsViewEnter translateY(2px) entrance animation while keeping headerTop <= 1 strict.
+    const isTitlebarReady = (info) =>
+      Boolean(
+        info &&
+          info.legacyCount === 0 &&
+          info.desktopFrameless === "true" &&
+          info.shellTop <= 1 &&
+          info.dragRegion === "drag" &&
+          info.headerTop <= 1 &&
+          info.height >= 44 &&
+          info.height <= 52 &&
+          info.paddingRight >= 138 &&
+          info.statusCount === 0,
+      );
     let shellTitlebarInfo = null;
     const tbDeadline = Date.now() + 10_000;
     while (Date.now() < tbDeadline) {
@@ -1070,21 +1084,10 @@ async function main() {
           };
         })()`)
         .catch(() => null);
-      if (shellTitlebarInfo) break;
-      await sleep(200);
+      if (isTitlebarReady(shellTitlebarInfo)) break;
+      await sleep(150);
     }
-    if (
-      !shellTitlebarInfo ||
-      shellTitlebarInfo.legacyCount !== 0 ||
-      shellTitlebarInfo.desktopFrameless !== "true" ||
-      shellTitlebarInfo.shellTop > 1 ||
-      shellTitlebarInfo.dragRegion !== "drag" ||
-      shellTitlebarInfo.headerTop > 1 ||
-      shellTitlebarInfo.height < 44 ||
-      shellTitlebarInfo.height > 52 ||
-      !(shellTitlebarInfo.paddingRight >= 138) ||
-      shellTitlebarInfo.statusCount !== 0
-    ) {
+    if (!isTitlebarReady(shellTitlebarInfo)) {
       throw new Error(
         `Phase B AppShell frameless fused topbar check failed: ${JSON.stringify(shellTitlebarInfo)}`,
       );
@@ -1203,6 +1206,7 @@ async function main() {
       canarySpawned: false,
       survivedParentExit: true,
       titlebarVerified: true,
+      titlebarInfo: shellTitlebarInfo,
       autoAuthSessionKind: autoAuthB.sessionKind,
     };
 
