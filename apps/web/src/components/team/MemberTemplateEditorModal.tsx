@@ -1,6 +1,7 @@
 import { Suspense, lazy, useMemo, useRef, useState } from "react";
 import {
   isBotMemberKind,
+  normalizeBotBudgetPolicy,
   type Archetype,
   type AvatarToneId,
   type MemberTemplate,
@@ -159,11 +160,15 @@ export function MemberTemplateEditorModal({
   const [readScopeTier, setReadScopeTier] = useState<"R0" | "R1" | "R2">(
     template?.readScope?.tier ?? "R1",
   );
+  const normalizedBudget = normalizeBotBudgetPolicy(initialBudget);
   const [dailyTurnsLimit, setDailyTurnsLimit] = useState(
-    typeof initialBudget.dailyTurnsLimit === "number" ? String(initialBudget.dailyTurnsLimit) : "",
+    typeof normalizedBudget.dailyTurns === "number" ? String(normalizedBudget.dailyTurns) : "",
+  );
+  const [dailyTokensLimit, setDailyTokensLimit] = useState(
+    typeof normalizedBudget.dailyTokens === "number" ? String(normalizedBudget.dailyTokens) : "",
   );
   const [dailyUsdLimit, setDailyUsdLimit] = useState(
-    typeof initialBudget.dailyUsdLimit === "number" ? String(initialBudget.dailyUsdLimit) : "",
+    typeof normalizedBudget.dailyUsd === "number" ? String(normalizedBudget.dailyUsd) : "",
   );
 
   // Section 4: Autonomy & Collaboration
@@ -202,8 +207,18 @@ export function MemberTemplateEditorModal({
       if (taskType.trim()) dispatchPrefs.taskType = taskType.trim();
 
       const budget: Record<string, unknown> = {};
-      if (dailyTurnsLimit.trim()) budget.dailyTurnsLimit = Math.max(1, Number(dailyTurnsLimit));
-      if (dailyUsdLimit.trim()) budget.dailyUsdLimit = Math.max(0.01, Number(dailyUsdLimit));
+      if (dailyTurnsLimit.trim()) {
+        const parsedTurns = Number(dailyTurnsLimit);
+        budget.dailyTurns = Number.isFinite(parsedTurns) ? Math.max(0, Math.floor(parsedTurns)) : 0;
+      }
+      if (dailyTokensLimit.trim()) {
+        const parsedTokens = Number(dailyTokensLimit);
+        budget.dailyTokens = Number.isFinite(parsedTokens) ? Math.max(0, Math.floor(parsedTokens)) : 0;
+      }
+      if (dailyUsdLimit.trim()) {
+        const parsedUsd = Number(dailyUsdLimit);
+        budget.dailyUsd = Number.isFinite(parsedUsd) ? Math.max(0, parsedUsd) : 0;
+      }
 
       const payload = {
         slug: effectiveSlug,
@@ -552,28 +567,45 @@ export function MemberTemplateEditorModal({
                 </div>
                 <label className="space-y-1">
                   <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
-                    每日回合上限（可选）
+                    每日回合上限（可选，0 = 不限）
                   </span>
                   <input
                     type="number"
-                    min={1}
+                    data-testid="template-daily-turns-input"
+                    min={0}
                     value={dailyTurnsLimit}
                     onChange={(e) => setDailyTurnsLimit(e.target.value)}
-                    placeholder="随全局"
+                    placeholder="随全局（0 = 不限）"
                     className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
                   />
                 </label>
                 <label className="space-y-1">
                   <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
-                    每日预算上限（$，可选）
+                    每日预算上限（$，可选，0 = 不限）
                   </span>
                   <input
                     type="number"
-                    min={0.01}
+                    data-testid="template-daily-usd-input"
+                    min={0}
                     step={0.1}
                     value={dailyUsdLimit}
                     onChange={(e) => setDailyUsdLimit(e.target.value)}
-                    placeholder="随全局"
+                    placeholder="随全局（0 = 不限）"
+                    className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
+                  />
+                </label>
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="text-[11px] font-medium text-[var(--gs-text-secondary)]">
+                    每日 Token 上限（可选，0 = 不限）
+                  </span>
+                  <input
+                    type="number"
+                    data-testid="template-daily-tokens-input"
+                    min={0}
+                    step={10000}
+                    value={dailyTokensLimit}
+                    onChange={(e) => setDailyTokensLimit(e.target.value)}
+                    placeholder="随全局（0 = 不限）"
                     className="gs-input w-full rounded-lg px-2.5 py-2 text-base sm:py-1.5 sm:text-xs"
                   />
                 </label>

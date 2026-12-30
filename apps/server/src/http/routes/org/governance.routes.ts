@@ -207,6 +207,8 @@ export function registerOrgGovernanceRoutes(
         z.object({
           prompt: z.string().trim().min(1).max(4000).optional(),
           workItemId: z.string().trim().min(1).optional(),
+          threadId: z.string().trim().min(1).optional(),
+          bypassBudgetGuardrail: z.boolean().optional(),
           idempotencyKey: z.string().trim().min(1).max(160).optional(),
         }),
         req.body ?? {},
@@ -216,10 +218,13 @@ export function registerOrgGovernanceRoutes(
         projectId,
         memberId,
         triggerKind: "manual",
+        triggerSenderKind: "human",
+        threadId: body.threadId ?? null,
         triggerItemId: body.workItemId ?? null,
         onBehalfOfMemberId: actor.memberId,
         onBehalfOfUserId: actor.userId,
         manualPrompt: body.prompt ?? null,
+        bypassBudgetGuardrail: body.bypassBudgetGuardrail === true,
         idempotencyKey: body.idempotencyKey ?? null,
       });
       return reply.status(res.held ? 200 : 202).send(res);

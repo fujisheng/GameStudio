@@ -76,7 +76,11 @@ import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { StatusDot } from "../../ui/StatusDot";
 import { BotTurnOutcomeNotice } from "../../execution/BotTurnOutcomeNotice";
 import { BotLiveTurnRow } from "./BotLiveTurnRow";
-import { OrgMessageCard, hasRenderableOrgMessageCard } from "./OrgMessageCard";
+import {
+  OrgMessageCard,
+  hasRenderableOrgMessageCard,
+  shouldSuppressMessageBodyForCard,
+} from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
 
 export type GroupChatThread = OrgThreadV3 & Partial<DynamicGroupMeta>;
@@ -1082,16 +1086,18 @@ export function GroupChatView({
                     }
                   />
 
-                  <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
-                    <MarkdownContent
-                      content={msg.bodyMd}
-                      context={{ surface: "chat", projectId }}
-                      mentions={msgMentions}
-                      mentionMembers={members}
-                      onMentionClick={handleMentionClick}
-                      highlightMentions
-                    />
-                  </div>
+                  {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
+                    <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                      <MarkdownContent
+                        content={msg.bodyMd}
+                        context={{ surface: "chat", projectId }}
+                        mentions={msgMentions}
+                        mentionMembers={members}
+                        onMentionClick={handleMentionClick}
+                        highlightMentions
+                      />
+                    </div>
+                  ) : null}
 
                   <OrgMessageCard
                     projectId={projectId}

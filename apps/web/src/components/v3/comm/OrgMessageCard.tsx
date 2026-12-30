@@ -370,7 +370,77 @@ function statusToTone(status: string | null): StatusDotTone {
   }
 }
 
+/** Formats token counts in human-readable Chinese units for guardrail alerts. */
+function formatGuardrailTokensZh(val: number): string {
+  const safe = Number.isFinite(val) ? Math.max(0, val) : 0;
+  if (safe >= 10_000) {
+    const wan = safe / 10_000;
+    return `${Number.isInteger(wan) ? wan.toFixed(0) : wan.toFixed(1).replace(/\.0$/, "")} 万`;
+  }
+  if (safe >= 1_000) {
+    return `${(safe / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(Math.round(safe));
+}
+
+function resolveGuardrailDisplayName(
+  payload: Record<string, unknown>,
+  bodyMd: string,
+  members?: ReadonlyArray<MentionMemberLike>,
+): string {
+  const explicitName = readString(payload, ["botDisplayName", "displayName"]);
+  if (explicitName) return explicitName;
+  const memberId =
+    readString(payload, ["botMemberId", "memberId"]) ??
+    bodyMd.match(/成员\s+([^\s`]+)/)?.[1] ??
+    null;
+  if (memberId && members && members.length > 0) {
+    const matched = members.find(
+      (m) =>
+        m.memberId === memberId ||
+        (m as { id?: string }).id === memberId,
+    );
+    if (matched?.displayName?.trim()) return matched.displayName.trim();
+  }
+  if (memberId && !/^bot-[a-z-]+-[0-9a-f-]{12,}$/i.test(memberId) && !/[0-9a-f]{8}-[0-9a-f]{4}/i.test(memberId)) {
+    return memberId;
+  }
+  return "机器人";
+}
+
+function parseGuardrailDetail(
+  payload: Record<string, unknown>,
+  bodyMd: string,
+): Record<string, unknown> {
+  if (payload.detail && typeof payload.detail === "object" && !Array.isArray(payload.detail)) {
+    return payload.detail as Record<string, unknown>;
+  }
+  const match = bodyMd.match(/详情[:：]\s*(\{[\s\S]*\})/);
+  if (match?.[1]) {
+    try {
+      const parsed = JSON.parse(match[1]) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore malformed legacy detail JSON
+    }
+  }
+  return {};
+}
+
+/** Returns true when a structured card fully replaces raw `message.bodyMd` (e.g. guardrail alerts). */
+export function shouldSuppressMessageBodyForCard(message: OrgMessage): boolean {
+  const payload = (message.payload ?? {}) as Record<string, unknown>;
+  const cardKind = readString(payload, ["card", "cardKind", "kind"]);
+  const normalizedCardKind = cardKind?.toLowerCase() ?? null;
+  if (normalizedCardKind === "guardrail_alert") return true;
+  if (readString(payload, ["guardrailReason"])) return true;
+  return false;
+}
+
 export function hasRenderableOrgMessageCard(message: OrgMessage): boolean {
+  if (shouldSuppressMessageBodyForCard(message)) return true;
   const payload = (message.payload ?? {}) as Record<string, unknown>;
   const cardKind = readString(payload, ["card", "cardKind", "kind"]);
   const normalizedCardKind = cardKind?.toLowerCase() ?? null;
@@ -442,6 +512,8 @@ export function OrgMessageCard({
   const msgMentions = extractMentionsFromOrgMessage(message);
   const [busyAction, setBusyAction] = useState<"approve" | "discard" | null>(null);
   const [busyRecoveryJobId, setBusyRecoveryJobId] = useState<string | null>(null);
+  const [busyGuardrailUnlimited, setBusyGuardrailUnlimited] = useState(false);
+  const [guardrailUnlimitedDone, setGuardrailUnlimitedDone] = useState(false);
   const [resolvedState, setResolvedState] = useState<"approved" | "discarded" | null>(null);
   const [busyDecisionChoice, setBusyDecisionChoice] = useState<string | null>(null);
   const [localDecisionChoice, setLocalDecisionChoice] = useState<string | null>(null);
@@ -473,6 +545,7 @@ export function OrgMessageCard({
   const hasDecisionCard = normalizedCardKind === "decision_card";
   const hasExplorePlanCard =
     normalizedCardKind === "explore_plan_card" || normalizedCardKind === "explore_plan";
+  const hasGuardrailAlertCard = shouldSuppressMessageBodyForCard(message);
 
   const hasDiffCard =
     normalizedCardKind === "ticket_merge" || Boolean(filePath) || diffLines.length > 0;
@@ -488,6 +561,7 @@ export function OrgMessageCard({
       : null;
 
   if (
+    !hasGuardrailAlertCard &&
     !hasMissionOutcomeCard &&
     !hasProgressCapsuleCard &&
     !hasDecisionCard &&
@@ -815,8 +889,144 @@ export function OrgMessageCard({
     }
   };
 
+  const guardrailDetail = hasGuardrailAlertCard
+    ? parseGuardrailDetail(payload, message.bodyMd ?? "")
+    : {};
+  const guardrailReason = hasGuardrailAlertCard
+    ? readString(payload, ["guardrailReason"]) ?? "budget_exceeded"
+    : null;
+  const guardrailKind = hasGuardrailAlertCard
+    ? readString(guardrailDetail, ["kind"])
+    : null;
+  const guardrailBotName = hasGuardrailAlertCard
+    ? resolveGuardrailDisplayName(payload, message.bodyMd ?? "", members)
+    : "";
+  const guardrailMode = hasGuardrailAlertCard
+    ? (readString(payload, ["mode"]) === "soft_warning" ? "soft_warning" : "blocked")
+    : "blocked";
+  const guardrailUsed = readNumber(guardrailDetail, "used");
+  const guardrailLimit = readNumber(guardrailDetail, "limit");
+  const canSetGuardrailUnlimited =
+    hasGuardrailAlertCard &&
+    (guardrailKind === "bot_daily_tokens" || guardrailKind === "bot_daily_usd");
+
+  const handleSetGuardrailUnlimited = async () => {
+    if (busyGuardrailUnlimited || !canSetGuardrailUnlimited) return;
+    setBusyGuardrailUnlimited(true);
+    setActionError(null);
+    try {
+      const guardrailPatch =
+        guardrailKind === "bot_daily_usd"
+          ? { defaultBotDailyUsd: 0 }
+          : { defaultBotDailyTokens: 0 };
+      const res = await api.updateStudioSettings({
+        orgSettings: { guardrails: guardrailPatch },
+      });
+      if (res?.settings && typeof studio?.setStudioSettingsSnapshot === "function") {
+        studio.setStudioSettingsSnapshot(res.settings);
+      }
+      setGuardrailUnlimitedDone(true);
+      onActionDone?.();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "设置失败");
+    } finally {
+      setBusyGuardrailUnlimited(false);
+    }
+  };
+
   return (
     <div className="mt-2 space-y-2" data-testid={`org-msg-card-${message.id}`}>
+      {hasGuardrailAlertCard ? (
+        <div
+          data-testid={`org-msg-guardrail-alert-${message.id}`}
+          data-guardrail-mode={guardrailMode}
+          className="gs-ring-hairline overflow-hidden rounded-[10px] bg-[var(--surface,var(--gs-surface-elevated))] px-3.5 py-2.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2 text-[12px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
+              <StatusDot
+                tone={guardrailMode === "soft_warning" ? "warning" : "warning"}
+                size={6}
+              />
+              <span className="truncate">
+                {guardrailMode === "soft_warning" ? "预算提醒" : "预算与协作护栏"}
+                {guardrailBotName ? ` · ${guardrailBotName}` : ""}
+              </span>
+            </div>
+            {guardrailKind === "bot_daily_tokens" &&
+            guardrailUsed !== null &&
+            guardrailLimit !== null ? (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {`${formatGuardrailTokensZh(guardrailUsed)} / ${formatGuardrailTokensZh(guardrailLimit)} Token`}
+              </span>
+            ) : (guardrailKind === "bot_daily_usd" || guardrailKind === "project_daily_usd") &&
+              guardrailUsed !== null &&
+              guardrailLimit !== null ? (
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--muted-foreground,var(--gs-text-muted))]">
+                {`$${guardrailUsed.toFixed(2)} / $${guardrailLimit.toFixed(2)}`}
+              </span>
+            ) : null}
+          </div>
+          <div className="text-[12px] leading-[18px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            {guardrailReason === "budget_exceeded" &&
+            guardrailKind === "bot_daily_tokens" &&
+            guardrailUsed !== null &&
+            guardrailLimit !== null
+              ? guardrailMode === "soft_warning"
+                ? `${guardrailBotName}今日有效用量已达 ${formatGuardrailTokensZh(guardrailUsed)} / ${formatGuardrailTokensZh(guardrailLimit)} Token。本次人类对话已正常放行，后台自动回合将受限。`
+                : `${guardrailBotName}今日有效用量已达 ${formatGuardrailTokensZh(guardrailUsed)} / ${formatGuardrailTokensZh(guardrailLimit)} Token，已暂停后台自动回合（不影响你主动发消息）。`
+              : guardrailReason === "budget_exceeded" &&
+                  (guardrailKind === "bot_daily_usd" || guardrailKind === "project_daily_usd") &&
+                  guardrailUsed !== null &&
+                  guardrailLimit !== null
+                ? guardrailMode === "soft_warning"
+                  ? `${guardrailKind === "project_daily_usd" ? "项目" : guardrailBotName}今日开销已达 $${guardrailUsed.toFixed(2)} / $${guardrailLimit.toFixed(2)}。本次人类对话已正常放行，后台自动回合将受限。`
+                  : `${guardrailKind === "project_daily_usd" ? "项目" : guardrailBotName}今日开销已达 $${guardrailUsed.toFixed(2)} / $${guardrailLimit.toFixed(2)}，已暂停后台自动回合（不影响你主动发消息）。`
+                : guardrailReason === "consecutive_empty_turns"
+                  ? `${guardrailBotName}连续出现空回合，已自动暂停等待检查。`
+                  : guardrailReason === "hop_limit" || guardrailReason === "thread_bot_roundtrip_limit"
+                    ? `${guardrailBotName}触发协作防循环护栏，已暂停后台自动回合（不影响你主动发消息）。`
+                    : guardrailMode === "soft_warning"
+                      ? `${guardrailBotName}今日用量已超过设定上限，本次人类对话已正常放行。`
+                      : `${guardrailBotName}触发安全护栏，已暂停后台自动回合等待处理。`}
+          </div>
+          <div className="gs-hairline-t flex flex-wrap items-center justify-end gap-1.5 pt-2">
+            {actionError ? (
+              <span className="mr-auto text-[11px] text-[var(--destructive,var(--gs-danger))]">
+                {actionError}
+              </span>
+            ) : guardrailUnlimitedDone ? (
+              <span className="mr-auto text-[11px] text-[var(--success,var(--gs-success))]">
+                已设为不限制
+              </span>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              testId={`org-msg-guardrail-settings-${message.id}`}
+              className="min-h-[44px] sm:min-h-[28px]"
+              onClick={() =>
+                studio?.openSettings("templates", "settings-members-guardrails-section")
+              }
+            >
+              调整每日上限
+            </Button>
+            {canSetGuardrailUnlimited && !guardrailUnlimitedDone ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={busyGuardrailUnlimited}
+                disabled={busyGuardrailUnlimited}
+                testId={`org-msg-guardrail-unlimited-${message.id}`}
+                className="min-h-[44px] sm:min-h-[28px]"
+                onClick={() => void handleSetGuardrailUnlimited()}
+              >
+                设为不限
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {hasMissionOutcomeCard ? (
         <div
           data-testid={`org-msg-mission-summary-${message.id}`}

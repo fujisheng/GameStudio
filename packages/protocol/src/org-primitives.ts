@@ -23,8 +23,8 @@ export const OrgGuardrailConfigSchema = z.object({
   maxConsecutiveBotMessagesInThread: z.number().int().min(1).max(50).default(6),
   maxTurnsPerBotPerHour: z.number().int().min(1).max(500).default(30),
   maxTurnsPerBotPerDay: z.number().int().min(1).max(5000).default(300),
-  defaultBotDailyTokens: z.number().int().min(0).max(50_000_000).default(200_000),
-  defaultBotDailyUsd: z.number().min(0).max(10_000).default(5),
+  defaultBotDailyTokens: z.number().int().min(0).max(50_000_000).default(0),
+  defaultBotDailyUsd: z.number().min(0).max(10_000).default(0),
   projectDailyBudgetUsd: z.number().min(0).max(100_000).default(0),
   maxConsecutiveEmptyTurns: z.number().int().min(1).max(10).default(3),
   ticketFailureCircuitBreakerThreshold: z.number().int().min(1).max(10).default(3),
@@ -47,6 +47,63 @@ export function normalizeOrgGuardrailConfig(raw: unknown): OrgGuardrailConfig {
     ...(raw as Record<string, unknown>),
   });
   return parsed.success ? parsed.data : { ...DEFAULT_ORG_GUARDRAIL_CONFIG };
+}
+
+export const BotBudgetPolicySchema = z.object({
+  hourlyTurns: z.number().int().min(0).max(10_000).optional(),
+  dailyTurns: z.number().int().min(0).max(100_000).optional(),
+  dailyTokens: z.number().int().min(0).max(50_000_000).optional(),
+  dailyUsd: z.number().min(0).max(10_000).optional(),
+});
+export type BotBudgetPolicy = z.infer<typeof BotBudgetPolicySchema>;
+
+function readNonNegBudgetNumber(
+  obj: Record<string, unknown>,
+  keys: ReadonlyArray<string>,
+  opts: { integer?: boolean; max: number },
+): number | undefined {
+  for (const key of keys) {
+    const raw = obj[key];
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0 || raw > opts.max) {
+      continue;
+    }
+    return opts.integer ? Math.floor(raw) : raw;
+  }
+  return undefined;
+}
+
+/**
+ * Normalizes per-bot / per-member budget JSON into canonical keys (`hourlyTurns`,
+ * `dailyTurns`, `dailyTokens`, `dailyUsd`, where `0` explicitly means unlimited).
+ * Accepts legacy mistyped `*Limit` keys as fallback when canonical keys are absent.
+ */
+export function normalizeBotBudgetPolicy(raw: unknown): BotBudgetPolicy {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  const out: BotBudgetPolicy = {};
+  const hourlyTurns = readNonNegBudgetNumber(obj, ["hourlyTurns", "hourlyTurnsLimit"], {
+    integer: true,
+    max: 10_000,
+  });
+  if (hourlyTurns !== undefined) out.hourlyTurns = hourlyTurns;
+  const dailyTurns = readNonNegBudgetNumber(obj, ["dailyTurns", "dailyTurnsLimit"], {
+    integer: true,
+    max: 100_000,
+  });
+  if (dailyTurns !== undefined) out.dailyTurns = dailyTurns;
+  const dailyTokens = readNonNegBudgetNumber(obj, ["dailyTokens", "dailyTokensLimit"], {
+    integer: true,
+    max: 50_000_000,
+  });
+  if (dailyTokens !== undefined) out.dailyTokens = dailyTokens;
+  const dailyUsd = readNonNegBudgetNumber(obj, ["dailyUsd", "dailyUsdLimit"], {
+    integer: false,
+    max: 10_000,
+  });
+  if (dailyUsd !== undefined) out.dailyUsd = dailyUsd;
+  return out;
 }
 
 // ==================== Org Project Permission Primitives ====================

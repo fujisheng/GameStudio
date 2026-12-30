@@ -6769,6 +6769,17 @@ export const api = {
     );
   },
 
+  updateProjectMission(
+    projectId: string,
+    missionId: string,
+    patch: { status: SupervisorMission["status"] },
+  ) {
+    return requestJson<{ mission: SupervisorMission }>(
+      `/api/projects/${encodeURIComponent(projectId)}/org/missions/${encodeURIComponent(missionId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
   getProjectRuntimeConfig(projectId: string) {
     return requestJson<{ runtimeConfig: ResolvedProjectRuntimeConfig }>(
       `/api/projects/${encodeURIComponent(projectId)}/org/runtime-config`,

@@ -220,6 +220,7 @@ export function SupervisorReportView({
       needsYouItems={needsYouItems}
       missions={missions}
       todaySpendUsd={todaySpendUsd}
+      hideMissionSummary={!chatSlot && useUnifiedSpine && Boolean(effectiveDirector && directorHomeThread)}
       defaultCollapsed
     />
   );

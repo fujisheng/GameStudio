@@ -1110,6 +1110,17 @@ export async function buildServer(
             err instanceof Error ? err.message : String(err),
           );
         }
+        try {
+          botTurnRunnerRef?.getMissionService().reconcileStaleUnboundOpenMissions({
+            graceMs: 10 * 60_000,
+            now: sweepNow,
+          });
+        } catch (err) {
+          console.warn(
+            "[app] Stale unbound open mission reconciliation sweep failed:",
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       } finally {
         residentHibernateSweepInFlight = false;
       }
@@ -1120,6 +1131,16 @@ export async function buildServer(
       if (backgroundServicesStarted) return;
       backgroundServicesStarted = true;
       botTurnRunnerRef?.recoverInterruptedBotTurns();
+      try {
+        botTurnRunnerRef?.getMissionService().reconcileStaleUnboundOpenMissions({
+          graceMs: 60_000,
+        });
+      } catch (err) {
+        console.warn(
+          "[app] Startup stale unbound open mission cleanup failed:",
+          err instanceof Error ? err.message : String(err),
+        );
+      }
       await schedulingOrchestrator.start();
       const hibernateIntervalMs = Math.max(
         10,
@@ -1319,6 +1340,7 @@ export async function buildServer(
               onBehalfOfMemberId: payload.authorMemberId ?? null,
               onBehalfOfUserId: payload.authorUserId ?? null,
               hopCount: payload.hopCount ?? 0,
+              triggerSenderKind: payload.senderKind ?? null,
               idempotencyKey: `msg:${payload.messageId}:${payload.recipientMemberId}`,
             });
           } catch {

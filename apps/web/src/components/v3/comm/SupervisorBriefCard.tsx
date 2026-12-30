@@ -29,6 +29,7 @@ import { formatCompactTokens } from "./OrgMessageCard";
 import "../../../styles/v3/comm.css";
 
 const RECENT_COMPLETED_MISSION_WINDOW_MS = 24 * 60 * 60 * 1000;
+const STALE_UNBOUND_OPEN_MISSION_MS = 10 * 60 * 1000;
 
 const MISSION_STATUS_PRIORITY: Record<string, number> = {
   blocked: 4,
@@ -83,8 +84,22 @@ export function selectPrimaryBriefMission(
   const nonCanceled = missions.filter((m) => m.status !== "canceled");
   if (nonCanceled.length === 0) return null;
 
+  const nowMs = Date.now();
+  const refMs = typeof referenceNowMs === "number" && Number.isFinite(referenceNowMs)
+    ? referenceNowMs
+    : nowMs;
+
   const active = nonCanceled
-    .filter((m) => (MISSION_STATUS_PRIORITY[m.status] ?? 0) > 0)
+    .filter((m) => {
+      if ((MISSION_STATUS_PRIORITY[m.status] ?? 0) <= 0) return false;
+      if (m.status === "open" && (m.totalWorkerTokens ?? 0) <= 0) {
+        const lastTs = m.updatedAt || m.createdAt || 0;
+        if (lastTs > 0 && refMs - lastTs > STALE_UNBOUND_OPEN_MISSION_MS) {
+          return false;
+        }
+      }
+      return true;
+    })
     .sort((a, b) => {
       const pa = MISSION_STATUS_PRIORITY[a.status] ?? 0;
       const pb = MISSION_STATUS_PRIORITY[b.status] ?? 0;
@@ -93,10 +108,6 @@ export function selectPrimaryBriefMission(
     });
   if (active.length > 0) return active[0]!;
 
-  const nowMs = Date.now();
-  const refMs = typeof referenceNowMs === "number" && Number.isFinite(referenceNowMs)
-    ? referenceNowMs
-    : nowMs;
   const recentCompleted = nonCanceled
     .filter((m) => {
       if (m.status !== "completed") return false;
@@ -121,6 +132,7 @@ export interface SupervisorBriefCardProps {
   todaySpendUsd?: number | null;
   defaultCollapsed?: boolean;
   compactInline?: boolean;
+  hideMissionSummary?: boolean;
 }
 
 /**
@@ -158,6 +170,7 @@ export function SupervisorBriefCard({
   missions,
   todaySpendUsd,
   defaultCollapsed = true,
+  hideMissionSummary = false,
 }: SupervisorBriefCardProps) {
   const rightDock = useOptionalRightDockActions();
   const v3 = useOptionalWorkspaceV3();
@@ -223,8 +236,11 @@ export function SupervisorBriefCard({
 
   const effectiveMissions = missions ?? loadedMissions;
   const activeMission = useMemo(
-    () => selectPrimaryBriefMission(effectiveMissions, digest?.generatedAt),
-    [digest?.generatedAt, effectiveMissions],
+    () =>
+      hideMissionSummary
+        ? null
+        : selectPrimaryBriefMission(effectiveMissions, digest?.generatedAt),
+    [digest?.generatedAt, effectiveMissions, hideMissionSummary],
   );
 
   const effectiveNeedsYou = useMemo(() => {
@@ -287,7 +303,13 @@ export function SupervisorBriefCard({
     });
   };
 
-  if (!hasSupervisorBriefEvents(digest, effectiveNeedsYou, effectiveMissions)) {
+  if (
+    !hasSupervisorBriefEvents(
+      digest,
+      effectiveNeedsYou,
+      hideMissionSummary ? [] : effectiveMissions,
+    )
+  ) {
     return null;
   }
 

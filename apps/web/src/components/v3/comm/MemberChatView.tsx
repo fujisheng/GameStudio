@@ -70,6 +70,7 @@ import {
   OrgMessageCard,
   formatCompactTokens,
   hasRenderableOrgMessageCard,
+  shouldSuppressMessageBodyForCard,
   type OrgMessageCardProps,
 } from "./OrgMessageCard";
 import { useBotLiveTurnStream, useMarkOrgThreadRead } from "./use-bot-live-turn-stream";
@@ -830,15 +831,18 @@ export function MemberChatView({
                       ) : null
                     }
                   />
-                  <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
-                    <MarkdownContent
-                      content={msg.bodyMd}
-                      context={{ surface: "chat", projectId }}
-                    />
-                  </div>
+                  {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
+                    <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                      <MarkdownContent
+                        content={msg.bodyMd}
+                        context={{ surface: "chat", projectId }}
+                      />
+                    </div>
+                  ) : null}
                   <OrgMessageCard
                     projectId={projectId}
                     message={msg}
+                    members={[member]}
                     onOpenReport={onOpenReport}
                     onOpenPreview={onOpenPreview}
                     onOpenAgentSession={onOpenAgentSession}

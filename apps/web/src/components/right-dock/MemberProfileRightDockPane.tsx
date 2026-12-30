@@ -3,6 +3,7 @@ import {
   DEFAULT_V3_BOT_AVATAR_PRESET_ID,
   DEFAULT_V3_HUMAN_AVATAR_PRESET_ID,
   isBotMemberKind,
+  normalizeBotBudgetPolicy,
   type AvatarToneId,
   type BotProfile,
   type BotProfileRevision,
@@ -264,15 +265,15 @@ export function MemberProfileRightDockPane({
         setModelEffortDraft(typeof tmp.modelEffort === "string" ? tmp.modelEffort : "");
         const dp = (profRes.profile.dispatchPrefs ?? {}) as Record<string, unknown>;
         setTaskTypeDraft(typeof dp.taskType === "string" ? dp.taskType : "");
-        const budget = (profRes.profile.budget ?? {}) as Record<string, unknown>;
+        const budget = normalizeBotBudgetPolicy(profRes.profile.budget ?? {});
         setDailyTurnsLimitDraft(
-          typeof budget.dailyTurnsLimit === "number" ? String(budget.dailyTurnsLimit) : "",
+          typeof budget.dailyTurns === "number" ? String(budget.dailyTurns) : "",
         );
         setDailyTokensLimitDraft(
-          typeof budget.dailyTokensLimit === "number" ? String(budget.dailyTokensLimit) : "",
+          typeof budget.dailyTokens === "number" ? String(budget.dailyTokens) : "",
         );
         setDailyUsdLimitDraft(
-          typeof budget.dailyUsdLimit === "number" ? String(budget.dailyUsdLimit) : "",
+          typeof budget.dailyUsd === "number" ? String(budget.dailyUsd) : "",
         );
       }
       const eff = memListRes.effectivePermissions;
@@ -515,20 +516,27 @@ export function MemberProfileRightDockPane({
     try {
       if (profile && canEditCharter) {
         const nextBudget: Record<string, unknown> = { ...(profile.budget ?? {}) };
+        delete nextBudget.hourlyTurnsLimit;
+        delete nextBudget.dailyTurnsLimit;
+        delete nextBudget.dailyTokensLimit;
+        delete nextBudget.dailyUsdLimit;
         if (dailyTurnsLimitDraft.trim()) {
-          nextBudget.dailyTurnsLimit = Math.max(1, Number(dailyTurnsLimitDraft));
+          const parsedTurns = Number(dailyTurnsLimitDraft);
+          nextBudget.dailyTurns = Number.isFinite(parsedTurns) ? Math.max(0, Math.floor(parsedTurns)) : 0;
         } else {
-          delete nextBudget.dailyTurnsLimit;
+          delete nextBudget.dailyTurns;
         }
         if (dailyTokensLimitDraft.trim()) {
-          nextBudget.dailyTokensLimit = Math.max(100, Number(dailyTokensLimitDraft));
+          const parsedTokens = Number(dailyTokensLimitDraft);
+          nextBudget.dailyTokens = Number.isFinite(parsedTokens) ? Math.max(0, Math.floor(parsedTokens)) : 0;
         } else {
-          delete nextBudget.dailyTokensLimit;
+          delete nextBudget.dailyTokens;
         }
         if (dailyUsdLimitDraft.trim()) {
-          nextBudget.dailyUsdLimit = Math.max(0.01, Number(dailyUsdLimitDraft));
+          const parsedUsd = Number(dailyUsdLimitDraft);
+          nextBudget.dailyUsd = Number.isFinite(parsedUsd) ? Math.max(0, parsedUsd) : 0;
         } else {
-          delete nextBudget.dailyUsdLimit;
+          delete nextBudget.dailyUsd;
         }
 
         const nextTurnModelPrefs: Record<string, unknown> = { ...(profile.turnModelPrefs ?? {}) };
@@ -1218,40 +1226,43 @@ export function MemberProfileRightDockPane({
                       />
                     </div>
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日回合上限</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日回合上限（0 = 不限）</span>
                       <input
                         type="number"
-                        min={1}
+                        data-testid="profile-daily-turns-input"
+                        min={0}
                         disabled={!canEditCharter || saving}
                         value={dailyTurnsLimitDraft}
                         onChange={(e) => setDailyTurnsLimitDraft(e.target.value)}
-                        placeholder="随全局"
+                        placeholder="随全局（0 = 不限）"
                         className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1">
-                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日预算上限 ($)</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日预算上限 ($, 0 = 不限)</span>
                       <input
                         type="number"
-                        min={0.01}
+                        data-testid="profile-daily-usd-input"
+                        min={0}
                         step={0.1}
                         disabled={!canEditCharter || saving}
                         value={dailyUsdLimitDraft}
                         onChange={(e) => setDailyUsdLimitDraft(e.target.value)}
-                        placeholder="随全局"
+                        placeholder="随全局（0 = 不限）"
                         className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>
                     <label className="space-y-1 sm:col-span-2">
-                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日 Token 上限</span>
+                      <span className="text-[11px] text-[var(--gs-text-muted)]">每日 Token 上限（0 = 不限）</span>
                       <input
                         type="number"
-                        min={100}
-                        step={1000}
+                        data-testid="profile-daily-tokens-input"
+                        min={0}
+                        step={10000}
                         disabled={!canEditCharter || saving}
                         value={dailyTokensLimitDraft}
                         onChange={(e) => setDailyTokensLimitDraft(e.target.value)}
-                        placeholder="随全局"
+                        placeholder="随全局（0 = 不限）"
                         className="gs-input h-[42px] w-full rounded-lg !border-0 !shadow-[inset_0_0_0_var(--gs-ring-w,1px)_color-mix(in_oklab,var(--foreground,var(--gs-text))_22%,transparent)] focus:!shadow-[inset_0_0_0_1.5px_var(--brand,var(--gs-ring))] px-2.5 py-1.5 text-base sm:h-8 sm:text-xs"
                       />
                     </label>

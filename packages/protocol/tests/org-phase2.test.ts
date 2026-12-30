@@ -6,6 +6,7 @@ import {
   BotReplyPolicySchema,
   BotReplyScenarioSchema,
   BotTurnSchema,
+  BotBudgetPolicySchema,
   DEFAULT_ORG_GUARDRAIL_CONFIG,
   GSORG_WORK_ITEM_REVIEW_TOOLS,
   OrgAgentDispatchDecisionSchema,
@@ -20,6 +21,7 @@ import {
   isGreetingOrSmalltalkMessage,
   isNoReplyResponse,
   makeOrgPermissionsMap,
+  normalizeBotBudgetPolicy,
   normalizeOrgSettings,
   resolveBotReplyPolicy,
 } from "../src/index.js";
@@ -392,5 +394,61 @@ describe("Phase 2 protocol schemas, guardrails, permissions, and gsorg tool surf
     ]) {
       expect(isGreetingOrSmalltalkMessage(nonGreeting), nonGreeting).toBe(false);
     }
+  });
+
+  it("Item 109: defaults bot daily tokens and USD guardrails to unlimited (0) and normalizes canonical + legacy budget keys", () => {
+    expect(DEFAULT_ORG_GUARDRAIL_CONFIG.defaultBotDailyTokens).toBe(0);
+    expect(DEFAULT_ORG_GUARDRAIL_CONFIG.defaultBotDailyUsd).toBe(0);
+
+    const parsedDefaults = normalizeOrgSettings({});
+    expect(parsedDefaults.guardrails.defaultBotDailyTokens).toBe(0);
+    expect(parsedDefaults.guardrails.defaultBotDailyUsd).toBe(0);
+
+    expect(BotBudgetPolicySchema.parse({ dailyTokens: 0, dailyUsd: 0 })).toEqual({
+      dailyTokens: 0,
+      dailyUsd: 0,
+    });
+
+    // Legacy mistyped *Limit keys act as fallback
+    expect(
+      normalizeBotBudgetPolicy({
+        dailyTurnsLimit: 120,
+        dailyTokensLimit: 500_000,
+        dailyUsdLimit: 12.5,
+        hourlyTurnsLimit: 25,
+      }),
+    ).toEqual({
+      hourlyTurns: 25,
+      dailyTurns: 120,
+      dailyTokens: 500_000,
+      dailyUsd: 12.5,
+    });
+
+    // Canonical keys win over legacy keys (including explicit 0 = unlimited)
+    expect(
+      normalizeBotBudgetPolicy({
+        dailyTurns: 0,
+        dailyTurnsLimit: 50,
+        dailyTokens: 0,
+        dailyTokensLimit: 200_000,
+        dailyUsd: 0,
+        dailyUsdLimit: 5,
+      }),
+    ).toEqual({
+      dailyTurns: 0,
+      dailyTokens: 0,
+      dailyUsd: 0,
+    });
+
+    // Invalid / negative / non-finite values are ignored cleanly
+    expect(
+      normalizeBotBudgetPolicy({
+        dailyTokens: -100,
+        dailyTokensLimit: Number.NaN,
+        dailyUsd: -1,
+        dailyTurns: "bad",
+      }),
+    ).toEqual({});
+    expect(normalizeBotBudgetPolicy(null)).toEqual({});
   });
 });

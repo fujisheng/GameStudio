@@ -6,9 +6,11 @@ import {
   TokenEconomyModeSchema,
   isBotAckOnlyMessage,
   isBotMemberKind,
+  normalizeBotBudgetPolicy,
   resolveMemberRuntimePolicy,
   type BotReplyPolicy,
   type BotTurnOutcome,
+  type BotTurnTriggerKind,
   type MemberRuntimeTokenPolicy,
   type OrgGuardrailConfig,
   type OrgGuardrailEvent,
@@ -73,6 +75,7 @@ export interface PreTurnGuardrailDecision {
   heldReason: string | null;
   shouldEscalate: boolean;
   detail?: Record<string, unknown>;
+  warning?: { code: "budget_exceeded"; detail: Record<string, unknown> } | null;
 }
 
 /**
@@ -245,6 +248,8 @@ export class OrgGuardrailService {
   ): {
     turns: number;
     tokens: number;
+    rawTokens: number;
+    effectiveTokens: number;
     cachedInputTokens: number;
     totalCostUsd: number;
     providerActualCostUsd: number;
@@ -261,7 +266,17 @@ export class OrgGuardrailService {
     const row = this.db
       .prepare(
         `SELECT COUNT(*) AS cnt,
-                COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END), 0) AS tokens,
+                COALESCE(SUM(CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END), 0) AS raw_tokens,
+                COALESCE(SUM(
+                  CASE
+                    WHEN cached_input_tokens > 0 THEN
+                      MAX(0, (CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END) - output_tokens - cached_input_tokens)
+                      + output_tokens
+                      + CAST(ROUND(cached_input_tokens * 0.1) AS INTEGER)
+                    ELSE
+                      CASE WHEN total_tokens > 0 THEN total_tokens ELSE input_tokens + output_tokens END
+                  END
+                ), 0) AS effective_tokens,
                 COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens,
                 COALESCE(SUM(estimated_cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(CASE WHEN usage_source = 'provider_actual' THEN estimated_cost_usd ELSE 0 END), 0) AS actual_cost_usd,
@@ -269,24 +284,61 @@ export class OrgGuardrailService {
          FROM ${t.botTurns}
          WHERE project_id = ? AND created_at >= ?
            ${memberClause}
-           AND status NOT IN ('held', 'canceled')`,
+           AND status NOT IN ('held', 'canceled', 'failed')`,
       )
       .get(...params) as {
       cnt: number;
-      tokens: number;
+      raw_tokens: number;
+      effective_tokens: number;
       cached_tokens: number;
       cost_usd: number;
       actual_cost_usd: number;
       estimated_cost_usd: number;
     };
+    const rawTokens = row.raw_tokens ?? 0;
+    const effectiveTokens = row.effective_tokens ?? 0;
     return {
       turns: row.cnt ?? 0,
-      tokens: row.tokens ?? 0,
+      tokens: effectiveTokens,
+      rawTokens,
+      effectiveTokens,
       cachedInputTokens: row.cached_tokens ?? 0,
       totalCostUsd: Number((row.cost_usd ?? 0).toFixed(6)),
       providerActualCostUsd: Number((row.actual_cost_usd ?? 0).toFixed(6)),
       estimatedOnlyCostUsd: Number((row.estimated_cost_usd ?? 0).toFixed(6)),
     };
+  }
+
+  shouldEmitBudgetSoftWarning(input: {
+    projectId: string;
+    memberId: string;
+    detail: Record<string, unknown>;
+    now?: number;
+  }): { emit: boolean; tierPct: 100 | 150 | 200; ratioPct: number } {
+    const used = typeof input.detail.used === "number" && Number.isFinite(input.detail.used) ? input.detail.used : 0;
+    const limit = typeof input.detail.limit === "number" && Number.isFinite(input.detail.limit) ? input.detail.limit : 0;
+    const kind = typeof input.detail.kind === "string" ? input.detail.kind : "bot_daily_tokens";
+    const ratioPct = limit > 0 ? Math.floor((used / limit) * 100) : 100;
+    const tierPct: 100 | 150 | 200 = ratioPct >= 200 ? 200 : ratioPct >= 150 ? 150 : 100;
+    const t = getOrgScopedTables(input.projectId);
+    const dayStart = startOfLocalDay(input.now ?? Date.now());
+    const rows = this.db
+      .prepare(
+        `SELECT detail_json
+         FROM ${t.guardrailEvents}
+         WHERE project_id = ? AND member_id = ? AND guardrail_code = 'budget_exceeded_warning'
+           AND created_at >= ?`,
+      )
+      .all(input.projectId, input.memberId, dayStart) as Array<{ detail_json: string }>;
+    for (const r of rows) {
+      const parsed = parseJson<Record<string, unknown>>(r.detail_json ?? "{}", {});
+      const prevKind = typeof parsed.kind === "string" ? parsed.kind : "";
+      const prevTier = typeof parsed.tierPct === "number" ? parsed.tierPct : 0;
+      if (prevKind === kind && prevTier >= tierPct) {
+        return { emit: false, tierPct, ratioPct };
+      }
+    }
+    return { emit: true, tierPct, ratioPct };
   }
 
   recordEvent(input: {
@@ -523,12 +575,18 @@ export class OrgGuardrailService {
     hopCount: number;
     threadId?: string | null;
     isDirector: boolean;
+    triggerKind?: BotTurnTriggerKind | null;
+    triggerSenderKind?: "human" | "bot" | "agent" | "pipeline" | null;
+    bypassBudgetGuardrail?: boolean;
     now?: number;
   }): PreTurnGuardrailDecision {
     const now = input.now ?? Date.now();
     const cfg = this.getEffectiveConfig(input.projectId);
+    const isHumanInitiated =
+      input.triggerKind === "manual" ||
+      (input.triggerKind === "message" && input.triggerSenderKind === "human");
 
-    // 1. Multi-bot feature flag rollback guard
+    // 1. Multi-bot feature flag rollback guard (all triggers)
     if (!this.orgSettingsService.isFeatureEnabled("org_multi_bot_v1") && !input.isDirector) {
       return {
         allowed: false,
@@ -537,7 +595,7 @@ export class OrgGuardrailService {
       };
     }
 
-    // 2. Bot paused guard (per-project runtime state with legacy bot_profiles fallback)
+    // 2. Bot paused guard (all triggers: per-project runtime state with legacy bot_profiles fallback)
     const pauseState = this.resolveProjectPauseState(input.projectId, input.memberId);
     if (pauseState.isPaused) {
       return {
@@ -549,7 +607,7 @@ export class OrgGuardrailService {
     }
     const profile = this.memberProfileService.getBotProfile(input.memberId);
 
-    // 3. Dynamic group hard guardrails (concluded / message cap / per-member turn cap)
+    // 3. Dynamic group hard guardrails (concluded blocks all; caps only block autonomous turns)
     if (input.threadId) {
       const dynDecision = this.resolveDynamicGroupGuardrail(
         input.projectId,
@@ -557,38 +615,41 @@ export class OrgGuardrailService {
         input.memberId,
       );
       if (dynDecision) {
-        return dynDecision;
+        if (dynDecision.heldReason === "dynamic_group_concluded" || !isHumanInitiated) {
+          return dynDecision;
+        }
       }
     }
 
-    // 4. Hop limit (default maxHopCount=4 -> 5th hop triggers held(hop_limit))
-    if (input.hopCount > cfg.maxHopCount) {
-      return {
-        allowed: false,
-        heldReason: "hop_limit",
-        shouldEscalate: true,
-        detail: { hopCount: input.hopCount, maxHopCount: cfg.maxHopCount },
-      };
-    }
-
-    // 5. Thread consecutive bot messages roundtrip limit (unified >= boundary with checkMessageGuardrails)
-    if (input.threadId) {
-      const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
-      if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
+    // 4-5. Autonomous runaway loop guards (never block human-initiated conversation)
+    if (!isHumanInitiated) {
+      if (input.hopCount > cfg.maxHopCount) {
         return {
           allowed: false,
-          heldReason: "thread_bot_roundtrip_limit",
+          heldReason: "hop_limit",
           shouldEscalate: true,
-          detail: {
-            consecutiveBotMessages: consecutive,
-            maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
-          },
+          detail: { hopCount: input.hopCount, maxHopCount: cfg.maxHopCount },
         };
+      }
+
+      if (input.threadId) {
+        const consecutive = this.countConsecutiveBotMessagesInThread(input.projectId, input.threadId);
+        if (consecutive >= cfg.maxConsecutiveBotMessagesInThread) {
+          return {
+            allowed: false,
+            heldReason: "thread_bot_roundtrip_limit",
+            shouldEscalate: true,
+            detail: {
+              consecutiveBotMessages: consecutive,
+              maxConsecutiveBotMessagesInThread: cfg.maxConsecutiveBotMessagesInThread,
+            },
+          };
+        }
       }
     }
 
     const t = getOrgScopedTables(input.projectId);
-    // 5. Hourly & daily per-bot turn rate limits (per-project budget_override_json wins over persona budget)
+    // Normalize persona budget & per-project override (supports legacy *Limit keys; 0 = unlimited)
     const pmBudgetRow = this.db
       .prepare(
         `SELECT budget_override_json FROM ${t.projectMembers}
@@ -596,46 +657,55 @@ export class OrgGuardrailService {
          LIMIT 1`,
       )
       .get(input.projectId, input.memberId) as { budget_override_json?: string | null } | undefined;
-    const projBudgetOverride = parseJson<Record<string, unknown>>(
-      pmBudgetRow?.budget_override_json ?? "{}",
-      {},
+    const projBudgetOverride = normalizeBotBudgetPolicy(
+      parseJson<Record<string, unknown>>(pmBudgetRow?.budget_override_json ?? "{}", {}),
     );
+    const profileBudget = normalizeBotBudgetPolicy(profile?.budget ?? {});
     const budget = {
-      ...((profile?.budget ?? {}) as Record<string, unknown>),
+      ...profileBudget,
       ...projBudgetOverride,
     };
+
     const hourlyLimit =
-      typeof budget.hourlyTurns === "number" && budget.hourlyTurns > 0
+      typeof budget.hourlyTurns === "number"
         ? budget.hourlyTurns
         : cfg.maxTurnsPerBotPerHour;
     const dailyLimit =
-      typeof budget.dailyTurns === "number" && budget.dailyTurns > 0
+      typeof budget.dailyTurns === "number"
         ? budget.dailyTurns
         : cfg.maxTurnsPerBotPerDay;
 
     const hourAgo = now - 3_600_000;
     const dayStart = startOfLocalDay(now);
 
-    const hourCnt = (
-      this.db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM ${t.botTurns}
-           WHERE project_id = ? AND member_id = ? AND created_at >= ?
-             AND status NOT IN ('held', 'canceled')`,
-        )
-        .get(input.projectId, input.memberId, hourAgo) as { cnt: number }
-    ).cnt;
-    if (hourCnt >= hourlyLimit) {
-      return {
-        allowed: false,
-        heldReason: "rate_limit_hour",
-        shouldEscalate: false,
-        detail: { hourTurns: hourCnt, hourlyLimit },
-      };
+    if (!isHumanInitiated) {
+      if (hourlyLimit > 0) {
+        const hourCnt = (
+          this.db
+            .prepare(
+              `SELECT COUNT(*) AS cnt FROM ${t.botTurns}
+               WHERE project_id = ? AND member_id = ? AND created_at >= ?
+                 AND status NOT IN ('held', 'canceled', 'failed')`,
+            )
+            .get(input.projectId, input.memberId, hourAgo) as { cnt: number }
+        ).cnt;
+        if (hourCnt >= hourlyLimit) {
+          return {
+            allowed: false,
+            heldReason: "rate_limit_hour",
+            shouldEscalate: false,
+            detail: { hourTurns: hourCnt, hourlyLimit },
+          };
+        }
+      }
+    }
+
+    if (input.bypassBudgetGuardrail) {
+      return { allowed: true, heldReason: null, shouldEscalate: false };
     }
 
     const dayUsage = this.getDailyUsageBreakdown(input.projectId, input.memberId, now);
-    if (dayUsage.turns >= dailyLimit) {
+    if (!isHumanInitiated && dailyLimit > 0 && dayUsage.turns >= dailyLimit) {
       return {
         allowed: false,
         heldReason: "rate_limit_day",
@@ -644,41 +714,60 @@ export class OrgGuardrailService {
       };
     }
 
-    // 6. Token & USD budgets (per-bot + project-wide, including provider_actual metered cost)
+    // 6. Token & USD budgets (per-bot + project-wide, using cache-discounted effectiveTokens)
     const botTokenLimit =
-      typeof budget.dailyTokens === "number" && budget.dailyTokens >= 0
+      typeof budget.dailyTokens === "number"
         ? budget.dailyTokens
         : cfg.defaultBotDailyTokens;
-    if (botTokenLimit > 0 && dayUsage.tokens >= botTokenLimit) {
+    if (botTokenLimit > 0 && dayUsage.effectiveTokens >= botTokenLimit) {
+      const detail = {
+        kind: "bot_daily_tokens",
+        used: dayUsage.effectiveTokens,
+        rawTokens: dayUsage.rawTokens,
+        limit: botTokenLimit,
+        cachedInputTokens: dayUsage.cachedInputTokens,
+      };
+      if (isHumanInitiated) {
+        return {
+          allowed: true,
+          heldReason: null,
+          shouldEscalate: false,
+          warning: { code: "budget_exceeded", detail },
+        };
+      }
       return {
         allowed: false,
         heldReason: "budget_exceeded",
         shouldEscalate: true,
-        detail: {
-          kind: "bot_daily_tokens",
-          used: dayUsage.tokens,
-          limit: botTokenLimit,
-          cachedInputTokens: dayUsage.cachedInputTokens,
-        },
+        detail,
       };
     }
 
     const botUsdLimit =
-      typeof budget.dailyUsd === "number" && budget.dailyUsd >= 0
+      typeof budget.dailyUsd === "number"
         ? budget.dailyUsd
         : cfg.defaultBotDailyUsd;
     if (botUsdLimit > 0 && dayUsage.totalCostUsd >= botUsdLimit) {
+      const detail = {
+        kind: "bot_daily_usd",
+        used: dayUsage.totalCostUsd,
+        limit: botUsdLimit,
+        providerActualCostUsd: dayUsage.providerActualCostUsd,
+        estimatedOnlyCostUsd: dayUsage.estimatedOnlyCostUsd,
+      };
+      if (isHumanInitiated) {
+        return {
+          allowed: true,
+          heldReason: null,
+          shouldEscalate: false,
+          warning: { code: "budget_exceeded", detail },
+        };
+      }
       return {
         allowed: false,
         heldReason: "budget_exceeded",
         shouldEscalate: true,
-        detail: {
-          kind: "bot_daily_usd",
-          used: dayUsage.totalCostUsd,
-          limit: botUsdLimit,
-          providerActualCostUsd: dayUsage.providerActualCostUsd,
-          estimatedOnlyCostUsd: dayUsage.estimatedOnlyCostUsd,
-        },
+        detail,
       };
     }
 
@@ -697,18 +786,27 @@ export class OrgGuardrailService {
           ).cost_usd;
       const combined = projBotUsage.totalCostUsd + projWorkerUsd;
       if (combined >= cfg.effectiveProjectDailyBudgetUsd) {
+        const detail = {
+          kind: "project_daily_usd",
+          used: Number(combined.toFixed(4)),
+          limit: cfg.effectiveProjectDailyBudgetUsd,
+          providerActualCostUsd: projBotUsage.providerActualCostUsd,
+          estimatedOnlyCostUsd: projBotUsage.estimatedOnlyCostUsd,
+          workerCostUsd: Number(projWorkerUsd.toFixed(6)),
+        };
+        if (isHumanInitiated) {
+          return {
+            allowed: true,
+            heldReason: null,
+            shouldEscalate: false,
+            warning: { code: "budget_exceeded", detail },
+          };
+        }
         return {
           allowed: false,
           heldReason: "budget_exceeded",
           shouldEscalate: true,
-          detail: {
-            kind: "project_daily_usd",
-            used: Number(combined.toFixed(4)),
-            limit: cfg.effectiveProjectDailyBudgetUsd,
-            providerActualCostUsd: projBotUsage.providerActualCostUsd,
-            estimatedOnlyCostUsd: projBotUsage.estimatedOnlyCostUsd,
-            workerCostUsd: Number(projWorkerUsd.toFixed(6)),
-          },
+          detail,
         };
       }
     }

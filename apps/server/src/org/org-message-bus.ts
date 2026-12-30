@@ -705,6 +705,7 @@ export interface OrgMessageBusOptions {
     authorUserId?: string | null;
     workItemId?: string | null;
     isPrivateThread?: boolean;
+    senderKind?: "human" | "bot" | "agent" | "pipeline";
   }) => void;
   onMessageCommitted?: (payload: {
     projectId: string;
@@ -2777,6 +2778,7 @@ export class OrgMessageBus {
         authorUserId: actor.userId ?? null,
         workItemId,
         isPrivateThread: thread.isPrivate || thread.kind === "dm",
+        senderKind,
       });
     }
 

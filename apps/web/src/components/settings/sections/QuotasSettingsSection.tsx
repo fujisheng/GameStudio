@@ -726,6 +726,22 @@ export function QuotasSettingsSection({
               className="gs-input h-8 w-28 rounded-[7px] px-2.5 text-right text-base sm:text-xs tabular-nums"
             />
           </SettingsRow>
+          <SettingsRow
+            label="单机器人每日预算与安全护栏"
+            hint="单机器人每日 Token 与美元上限（默认不限，仅拦截后台自动回合）"
+          >
+            <Button
+              variant="ghost"
+              size="md"
+              trailingIcon="arrow-right"
+              testId="settings-goto-bot-guardrails"
+              onClick={() =>
+                onNavigateSection("templates", "settings-members-guardrails-section")
+              }
+            >
+              前往协作安全护栏
+            </Button>
+          </SettingsRow>
         </SettingsSection>
 
         <SettingsSection

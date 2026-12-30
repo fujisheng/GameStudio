@@ -122,6 +122,32 @@ export function registerOrgMissionRoutes(
     },
   );
 
+  app.patch(
+    "/api/projects/:projectId/org/missions/:missionId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, missionId } = req.params as { projectId: string; missionId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      ctx.memberOrgAclService.assertOrgPermission(req.authUser!, "edit_items", projectId);
+      const body = validateInput(
+        z.object({ status: SupervisorMissionStatusSchema }),
+        req.body ?? {},
+        "INVALID_MISSION_INPUT",
+      );
+      const mission = missionService.updateMissionStatus(projectId, missionId, body.status);
+      if (body.status === "canceled") {
+        ctx.db
+          .prepare(
+            `UPDATE org_threads
+             SET mission_id = NULL, updated_at = ?
+             WHERE project_id = ? AND mission_id = ?`,
+          )
+          .run(Date.now(), projectId, missionId);
+      }
+      return { mission };
+    },
+  );
+
   app.get(
     "/api/projects/:projectId/org/runtime-config",
     { preHandler: userGuard },
