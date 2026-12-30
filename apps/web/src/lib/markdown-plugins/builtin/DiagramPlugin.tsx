@@ -715,7 +715,7 @@ function DiagramCard({
     const fitWidth = zoom === 1;
     return (
       <EmbeddedScrollRegion
-        axes="both"
+        axes={zoom > 1 ? "both" : "horizontal"}
         maxHeightClassName={zoom > 1 ? "max-h-[440px]" : undefined}
         measureKey={`${zoom}-${viewMode}`}
         ariaLabel="图表画布"

@@ -483,7 +483,7 @@ export function TaskReportFileDiffPanel({
         ) : error ? (
           <div
             data-testid="diff-state-error"
-            className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
+            className="p-4 space-y-3 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
@@ -514,7 +514,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "too_large" ? (
           <div
             data-testid="diff-state-too-large"
-            className="p-4 overflow-y-auto gs-scroll-pane"
+            className="p-4 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="gs-callout gs-callout-warning rounded-xl p-4 space-y-3 text-xs">
               <div className="flex items-center gap-2 font-semibold text-[var(--gs-text)]">
@@ -556,7 +556,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "binary" ? (
           <div
             data-testid="diff-state-binary"
-            className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
+            className="p-4 space-y-3 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="space-y-2.5 text-xs">
               <div className="flex items-center gap-2 font-semibold text-[var(--gs-text-strong)]">
@@ -648,7 +648,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "permission_denied" ? (
           <div
             data-testid="diff-state-permission-denied"
-            className="p-4 overflow-y-auto gs-scroll-pane"
+            className="p-4 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="gs-callout gs-callout-danger rounded-xl p-4 space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
@@ -664,7 +664,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "unavailable" ? (
           <div
             data-testid="diff-state-unavailable"
-            className="p-4 overflow-y-auto gs-scroll-pane"
+            className="p-4 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
@@ -680,7 +680,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "error" ? (
           <div
             data-testid="diff-state-error"
-            className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
+            className="p-4 space-y-3 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="gs-callout gs-callout-danger rounded-xl p-3.5 space-y-2 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold">
@@ -704,7 +704,7 @@ export function TaskReportFileDiffPanel({
         ) : diffData.state === "unchanged" || hunks.length === 0 ? (
           <div
             data-testid="diff-state-unchanged"
-            className="p-4 overflow-y-auto gs-scroll-pane"
+            className="p-4 overflow-y-auto gs-scroll-chain-y"
           >
             <div className="space-y-1.5 text-[12px]">
               <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
@@ -735,7 +735,7 @@ export function TaskReportFileDiffPanel({
           <>
             <div
               data-testid="diff-code-scroll"
-              className="gs-diff-code-scroll gs-v2-diff-code-scroll gs-scroll-pane flex-1 min-h-0 min-w-0 w-full max-w-full"
+              className="gs-diff-code-scroll gs-v2-diff-code-scroll gs-scroll-chain-both flex-1 min-h-0 min-w-0 w-full max-w-full"
             >
               {diffData.truncatedBySize && (
                 <div className="gs-callout gs-callout-warning m-2.5 rounded-lg px-3 py-1.5 text-[11px]">

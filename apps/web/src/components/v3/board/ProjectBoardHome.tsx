@@ -2417,7 +2417,7 @@ export function ProjectBoardHome({
               aria-label="运行中的执行工单"
               data-testid="kanban-active-workers-panel"
               style={{ top: workersPopoverPos.top, left: workersPopoverPos.left, width: 340 }}
-              className="gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[360px] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface-raised,var(--gs-surface-elevated))] p-2.5 text-[var(--foreground,var(--gs-text))]"
+              className="gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[360px] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain bg-[var(--surface-raised,var(--gs-surface-elevated))] p-2.5 text-[var(--foreground,var(--gs-text))]"
             >
               <div className="mb-2 flex items-center justify-between px-1 text-[11px] font-medium leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                 <span>运行中的 Worker ({activeWorkersTotal})</span>

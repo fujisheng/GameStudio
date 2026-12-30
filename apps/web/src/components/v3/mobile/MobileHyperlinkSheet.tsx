@@ -814,7 +814,7 @@ export function MobileHyperlinkSheet({
                 isCurrent
                   ? tab.kind === "member_profile"
                     ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                    : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+                    : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain"
                   : "hidden"
               }
             >
@@ -844,7 +844,7 @@ export function MobileHyperlinkSheet({
             className={
               activeTab.kind === "member_profile"
                 ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden"
+                : "flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain"
             }
           >
             {activeDef ? (

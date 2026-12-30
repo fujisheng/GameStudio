@@ -159,6 +159,10 @@
   background-color: var(--page-canvas, var(--gs-surface));
   border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
 }
 
 .gs-lifecycle-step-btn {

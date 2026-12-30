@@ -188,6 +188,8 @@ html[data-theme="dark"] .gs-v2-proj-badge-warn {
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 6px;
   border-radius: var(--radius-popover, 12px);
   background-color: var(--surface-raised, var(--gs-surface));
@@ -230,6 +232,8 @@ html[data-theme="dark"] .gs-v2-proj-badge-warn {
   max-height: 280px;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .gs-v2-switcher-row {
@@ -301,6 +305,8 @@ html[data-theme="dark"] .gs-v2-proj-badge-warn {
 
 .gs-v2-sb-scroll {
   /* Auto-hide 5px scrollbar styling is managed centrally by styles/v3/auto-hide-scrollbars.css */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .gs-v2-footer-quota {

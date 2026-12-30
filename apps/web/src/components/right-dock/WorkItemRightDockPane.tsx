@@ -1138,7 +1138,7 @@ export function WorkItemDetailBody({
             发送
           </button>
         </div>
-        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+        <div className="space-y-1.5 max-h-48 overflow-y-auto gs-scroll-chain-y">
           {detail.events.slice(-20).reverse().map((ev) => (
             <div
               key={ev.id}

@@ -377,7 +377,7 @@ export function TaskReportTypedBody({
               />
             )}
             {mermaidBlock && (
-              <div className="min-w-0 overflow-x-auto">
+              <div className="min-w-0">
                 <MarkdownContent
                   content={mermaidBlock}
                   className="gs-report-prose"

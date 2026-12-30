@@ -46,19 +46,31 @@
   }
 
   [data-testid="project-knowledge-base-view"] pre,
-  [data-testid="project-knowledge-base-view"] table,
   [data-testid="project-task-reports-view"] pre,
-  [data-testid="project-task-reports-view"] table,
   [data-testid="project-capabilities-view"] pre {
     max-width: 100%;
     overflow-x: auto;
+    overflow-y: hidden;
     overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  [data-testid="project-knowledge-base-view"] [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap),
+  [data-testid="project-task-reports-view"] [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap),
+  [data-testid="project-capabilities-view"] [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap) {
+    max-width: none;
+    overflow-x: visible;
+    overflow-y: visible;
   }
 
   [data-testid="org-graph-zoom-canvas"] {
     max-width: 100%;
     overflow: auto;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: pan-x pan-y;
     -webkit-overflow-scrolling: touch;
   }
 }

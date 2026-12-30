@@ -120,7 +120,7 @@ export function GenericDagGraph({
   }
 
   return (
-    <div className="overflow-auto rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2">
+    <div className="overflow-auto gs-scroll-chain-both rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2">
       <svg
         width={layout.width}
         height={layout.height}
@@ -303,7 +303,7 @@ export function DagGraph({
   }
 
   return (
-    <div className="gs-keep-dark overflow-auto rounded-2xl border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)] p-2">
+    <div className="gs-keep-dark overflow-auto gs-scroll-chain-both rounded-2xl border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)] p-2">
       <svg
         role="img"
         aria-label="项目任务 DAG 依赖图"

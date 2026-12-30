@@ -337,7 +337,7 @@ export function ModalLayer({
             {description}
           </p>
         ) : null}
-        <div className={`min-h-0 flex-1 overflow-y-auto px-4 pb-4 ${hasHeader ? "" : "pt-4"} ${bodyClassName}`.trim()}>
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 ${hasHeader ? "" : "pt-4"} ${bodyClassName}`.trim()}>
           {children}
         </div>
         {footer ? (

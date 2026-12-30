@@ -169,7 +169,7 @@ function CodeScriptBlock({
       </div>
 
       <EmbeddedScrollRegion
-        axes="both"
+        axes={expanded ? "both" : "horizontal"}
         maxHeightClassName={expanded ? "max-h-[460px]" : undefined}
         measureKey={`${expanded}-${wrapLines}`}
         ariaLabel="代码块"

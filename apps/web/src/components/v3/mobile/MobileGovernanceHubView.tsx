@@ -52,7 +52,7 @@ export function MobileGovernanceHubView({
         </span>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-4 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]">
         <div className="overflow-hidden rounded-[12px] gs-ring-hairline bg-[var(--surface,var(--gs-surface))] divide-y divide-[var(--border,var(--gs-border))]">
           {tools.map((tool) => (
             <button

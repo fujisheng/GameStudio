@@ -466,7 +466,7 @@ export function RuntimeStep({
                 placeholder="筛选模型（未勾选的模型将在全站隐藏）…"
                 className="gs-input h-8 w-full rounded-lg px-2.5 text-base sm:text-[12px]"
               />
-              <div className="max-h-48 overflow-y-auto gs-scroll-pane grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <div className="max-h-48 overflow-y-auto gs-scroll-chain-y grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 {filteredDiscovered.map((m) => {
                   const key = makePoolRowKey(m.providerId, m.modelId);
                   const checked = selectedKeySet.has(key);
@@ -500,7 +500,7 @@ export function RuntimeStep({
             </div>
           ) : (
             <div className="p-3.5 space-y-3">
-              <div className="overflow-x-auto">
+              <div className="gs-scroll-chain-x">
                 <table className="gs-matrix-table">
                   <thead>
                     <tr>

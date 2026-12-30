@@ -2985,7 +2985,7 @@ export function ProjectTaskKanbanBoard({
                           setDoneViewportHeight(target.clientHeight);
                         }
                       }}
-                      className="gs-scroll-feather max-h-[520px] overflow-y-auto overflow-x-hidden gs-scroll-pane pr-1"
+                      className="gs-scroll-feather max-h-[520px] overflow-y-auto overflow-x-hidden gs-scroll-chain-y pr-1"
                     >
                       <div
                         className="relative w-full"

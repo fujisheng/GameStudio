@@ -321,6 +321,7 @@
   max-height: min(82vh, 660px);
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   border: 0;
   border-radius: var(--radius-popover, 12px);
   background-color: var(--surface-raised, var(--gs-surface-elevated));
@@ -985,6 +986,11 @@ html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-he
 .gs-report-dock-prose pre {
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .gs-report-prose [data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap),
@@ -994,6 +1000,7 @@ html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-he
   min-width: 100%;
   max-width: none;
   overflow-x: visible;
+  overflow-y: visible;
 }
 
 /* Mobile (<640px) code block auto-wrap & clean edge spacing (P1-10) */
@@ -1051,7 +1058,11 @@ html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-he
   max-width: 100%;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
   border-top: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
   border-bottom: var(--gs-ring-w, 1px) solid var(--border, var(--gs-border));
 }
@@ -1265,7 +1276,9 @@ html[data-theme="light"] .gs-wiki-prose .gs-md-code.gs-keep-dark .gs-terminal-he
   min-height: 0;
   overflow-x: auto;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
   contain: layout style;
   scrollbar-width: thin;
   scrollbar-color: var(--input-border, var(--gs-border-strong)) transparent;

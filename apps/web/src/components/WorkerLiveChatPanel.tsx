@@ -552,7 +552,7 @@ function BorderlessToolRow({
               <span>{copiedId === entry.id ? "已复制" : "复制"}</span>
             </button>
           </div>
-          <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface)] p-2.5 font-mono text-[11px] leading-[1.55] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-all">
+          <pre className="max-h-56 overflow-auto gs-scroll-chain-both rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface)] p-2.5 font-mono text-[11px] leading-[1.55] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-all">
             {desc.cleanedOutput}
           </pre>
         </div>

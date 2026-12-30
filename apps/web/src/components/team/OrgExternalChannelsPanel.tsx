@@ -514,7 +514,7 @@ export function OrgExternalChannelsPanel({
           >
             <StudioIcon name={copiedKey === "cli-snippet" ? "check" : "copy"} size="xs" />
           </button>
-          <div className="space-y-1 overflow-x-auto font-mono text-[11px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+          <div className="space-y-1 gs-scroll-chain-x font-mono text-[11px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
             <div className="text-[var(--muted-foreground,var(--gs-text-muted))]"># 配置 gs org CLI（也支持 STUDIO_BRIDGE_TOKEN 环境变量）</div>
             <div className="whitespace-nowrap">npm run gs-org -- config set --token gsb_... {projectId ? `--project ${projectId}` : ""}</div>
             <div className="whitespace-nowrap">npm run gs-org -- send --to @director --type question --subject &quot;Sync&quot; --body &quot;Status?&quot;</div>

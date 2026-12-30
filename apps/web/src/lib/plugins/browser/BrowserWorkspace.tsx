@@ -2097,7 +2097,7 @@ function BrowserWorkspaceDesktop({
                   {cdpOutput && (
                     <pre
                       data-testid="browser-cdp-output"
-                      className="max-h-24 overflow-auto rounded-md bg-[var(--gs-surface-subtle)] p-2 text-[11px] font-mono"
+                      className="max-h-24 overflow-auto gs-scroll-chain-both rounded-md bg-[var(--gs-surface-subtle)] p-2 text-[11px] font-mono"
                     >
                       {cdpOutput}
                     </pre>
@@ -2208,7 +2208,7 @@ function BrowserWorkspaceDesktop({
               left: `${suggestCoords.left}px`,
               width: `${suggestCoords.width}px`,
             }}
-            className="gs-select-popover fixed z-[85] max-h-60 overflow-y-auto border border-[var(--gs-border-strong)] p-1 text-xs"
+            className="gs-select-popover fixed z-[85] max-h-60 overflow-y-auto overscroll-contain border border-[var(--gs-border-strong)] p-1 text-xs"
           >
             {omniboxSuggestions.map((item) => (
               <button

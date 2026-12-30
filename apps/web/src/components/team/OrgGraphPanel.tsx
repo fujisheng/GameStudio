@@ -540,7 +540,7 @@ export function OrgGraphPanel({
       ) : (
         <div
           data-testid="org-graph-zoom-canvas"
-          className="max-w-full overflow-auto touch-pan-x touch-pan-y rounded-lg"
+          className="max-w-full overflow-auto gs-scroll-chain-both touch-pan-x touch-pan-y rounded-lg"
         >
           <div
             style={{

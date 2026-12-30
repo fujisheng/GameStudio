@@ -348,7 +348,7 @@ export function MobileWorkbenchTeamTab({
           </div>
         </header>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]">
           {activeSubPage === "org_graph" ? (
             <OrgGraphPanel
               projectId={project.id}
@@ -476,7 +476,7 @@ export function MobileWorkbenchTeamTab({
   return (
     <div
       data-testid="mobile-workbench-team-tab"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--page-canvas,var(--gs-bg))] px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]"
     >
       <div
         data-testid="project-team-panel"

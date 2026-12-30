@@ -114,7 +114,7 @@ export function MilestonePopover({
       aria-label="里程碑与阶段进度"
       data-testid="milestone-popover"
       style={{ top: coords.top, left: coords.left, width: POPOVER_WIDTH }}
-      className="gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(70vh,460px)] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface-raised,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
+      className="gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(70vh,460px)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain bg-[var(--surface-raised,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
     >
       <div className="space-y-3">
         <div className="space-y-1.5">

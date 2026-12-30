@@ -782,7 +782,7 @@ export default function DispatchSimulatorDialog({
                 ) : (
                   <div
                     data-testid="simulator-skipped-list"
-                    className="max-h-52 overflow-y-auto gs-scroll-pane divide-y divide-[var(--gs-hairline)] rounded-lg bg-[var(--gs-surface-subtle)]"
+                    className="max-h-52 overflow-y-auto gs-scroll-chain-y divide-y divide-[var(--gs-hairline)] rounded-lg bg-[var(--gs-surface-subtle)]"
                   >
                     {visibleSkipped.map((item, idx) => {
                       const isDanger =
