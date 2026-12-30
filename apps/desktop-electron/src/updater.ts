@@ -24,6 +24,263 @@ export type UpdateFetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+export interface ElectronIncomingMessageLike {
+  statusCode?: number;
+  headers?: Record<string, string | string[] | undefined>;
+  on(event: "data", listener: (chunk: Buffer | Uint8Array) => void): unknown;
+  on(event: "end", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "aborted", listener: () => void): unknown;
+}
+
+export interface ElectronClientRequestLike {
+  on(
+    event: "redirect",
+    listener: (
+      statusCode: number,
+      method: string,
+      redirectUrl: string,
+      responseHeaders?: Record<string, string[] | string | undefined>,
+    ) => void,
+  ): unknown;
+  on(event: "response", listener: (response: ElectronIncomingMessageLike) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  abort(): void;
+  end(): void;
+}
+
+export interface ElectronNetLike {
+  request(options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    redirect?: "follow" | "error" | "manual";
+    credentials?: "include" | "omit" | "same-origin";
+    cache?: "default" | "no-store" | "reload" | "no-cache" | "force-cache";
+  }): ElectronClientRequestLike;
+}
+
+function makeAbortError(): Error {
+  const err = new Error("This operation was aborted");
+  err.name = "AbortError";
+  return err;
+}
+
+function appendNodeHeaders(
+  target: Headers,
+  source?: Record<string, string | string[] | undefined>,
+): void {
+  if (!source) return;
+  for (const [key, value] of Object.entries(source)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        target.append(key, item);
+      }
+    } else {
+      target.set(key, value);
+    }
+  }
+}
+
+/**
+ * Electron 45+ Chromium `net.fetch(url, { redirect: "manual" })` rejects with
+ * `Error("Redirect was cancelled")` instead of returning a 3xx Response.
+ * This adapter wraps `net.request({ redirect: "manual" })` so hop-by-hop HTTPS
+ * downgrade blocking, cross-origin credential stripping, proxy inheritance, and
+ * idle-timeout streaming all work reliably inside real Electron processes.
+ */
+export function createElectronNetFetchAdapter(netLike: ElectronNetLike): UpdateFetchLike {
+  return (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const signal = init?.signal ?? undefined;
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError());
+    }
+
+    const method = init?.method || "GET";
+    const headers: Record<string, string> = {};
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+    const rawRedirect = init?.redirect ?? "manual";
+    const redirect: "follow" | "error" | "manual" =
+      rawRedirect === "follow" || rawRedirect === "error" || rawRedirect === "manual"
+        ? rawRedirect
+        : "manual";
+    const rawCache = init?.cache;
+    const validCache =
+      rawCache === "default" ||
+      rawCache === "no-store" ||
+      rawCache === "reload" ||
+      rawCache === "no-cache" ||
+      rawCache === "force-cache"
+        ? rawCache
+        : undefined;
+
+    return new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      let streamClosed = false;
+      let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+      const req = netLike.request({
+        url,
+        method,
+        headers,
+        redirect,
+        credentials: "omit",
+        ...(validCache ? { cache: validCache } : {}),
+      });
+
+      const cleanupAbortListener = () => {
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      };
+
+      const onAbort = () => {
+        if (!settled) {
+          settled = true;
+          cleanupAbortListener();
+          try {
+            req.abort();
+          } catch {
+            // ignore
+          }
+          reject(makeAbortError());
+        } else if (streamController && !streamClosed) {
+          streamClosed = true;
+          cleanupAbortListener();
+          try {
+            req.abort();
+          } catch {
+            // ignore
+          }
+          try {
+            streamController.error(makeAbortError());
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
+        if (settled) return;
+        settled = true;
+        cleanupAbortListener();
+        const resHeaders = new Headers();
+        appendNodeHeaders(resHeaders, responseHeaders);
+        resHeaders.set("location", redirectUrl);
+        try {
+          req.abort();
+        } catch {
+          // ignore
+        }
+        resolve(new Response(null, { status: statusCode, headers: resHeaders }));
+      });
+
+      req.on("response", (incoming) => {
+        if (settled) return;
+        settled = true;
+        const resHeaders = new Headers();
+        appendNodeHeaders(resHeaders, incoming.headers);
+        const status = incoming.statusCode || 200;
+
+        if (status === 101 || status === 204 || status === 205 || status === 304) {
+          cleanupAbortListener();
+          incoming.on("error", () => undefined);
+          resolve(new Response(null, { status, headers: resHeaders }));
+          return;
+        }
+
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            streamController = controller;
+            incoming.on("data", (chunk) => {
+              if (streamClosed) return;
+              const bytes =
+                chunk instanceof Uint8Array
+                  ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+                  : new Uint8Array(Buffer.from(chunk));
+              try {
+                controller.enqueue(bytes);
+              } catch {
+                streamClosed = true;
+              }
+            });
+            incoming.on("end", () => {
+              if (streamClosed) return;
+              streamClosed = true;
+              cleanupAbortListener();
+              try {
+                controller.close();
+              } catch {
+                // ignore
+              }
+            });
+            incoming.on("error", (err) => {
+              if (streamClosed) return;
+              streamClosed = true;
+              cleanupAbortListener();
+              try {
+                controller.error(signal?.aborted ? makeAbortError() : err);
+              } catch {
+                // ignore
+              }
+            });
+            incoming.on("aborted", () => {
+              if (streamClosed) return;
+              streamClosed = true;
+              cleanupAbortListener();
+              try {
+                controller.error(
+                  signal?.aborted ? makeAbortError() : new Error("HTTP response stream aborted"),
+                );
+              } catch {
+                // ignore
+              }
+            });
+          },
+          cancel() {
+            streamClosed = true;
+            cleanupAbortListener();
+            try {
+              req.abort();
+            } catch {
+              // ignore
+            }
+          },
+        });
+        resolve(new Response(body, { status, headers: resHeaders }));
+      });
+
+      req.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          cleanupAbortListener();
+          reject(signal?.aborted ? makeAbortError() : err);
+        } else if (streamController && !streamClosed) {
+          streamClosed = true;
+          cleanupAbortListener();
+          try {
+            streamController.error(signal?.aborted ? makeAbortError() : err);
+          } catch {
+            // ignore
+          }
+        }
+      });
+
+      req.end();
+    });
+  };
+}
+
 const DEFAULT_MAX_REDIRECTS = 10;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_TOTAL_TIMEOUT_MS = 30 * 60_000;
@@ -154,13 +411,253 @@ export function parseMinisignSignature(sigInput: string): ParsedMinisignSignatur
   };
 }
 
+const BLAKE2B_IV_LO = new Uint32Array([
+  0xf3bcc908, 0x84caa73b, 0xfe94f82b, 0x5f1d36f1,
+  0xade682d1, 0x2b3e6c1f, 0xfb41bd6b, 0x137e2179,
+]);
+const BLAKE2B_IV_HI = new Uint32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+const BLAKE2B_SIGMA = new Uint8Array([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+  11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4,
+  7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8,
+  9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13,
+  2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9,
+  12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11,
+  13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10,
+  6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5,
+  10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0,
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+  14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3,
+]);
+
+/**
+ * Pure-JS streaming RFC 7693 BLAKE2b-512 hasher (Uint32Array lo/hi pairs).
+ * Needed because Electron 45 links BoringSSL, which omits `blake2b512` from
+ * `node:crypto` (`Digest method not supported`), whereas Node.js links OpenSSL.
+ */
+export class Blake2b512Hasher {
+  private readonly hLo = new Uint32Array(BLAKE2B_IV_LO);
+  private readonly hHi = new Uint32Array(BLAKE2B_IV_HI);
+  private readonly vLo = new Uint32Array(16);
+  private readonly vHi = new Uint32Array(16);
+  private readonly mLo = new Uint32Array(16);
+  private readonly mHi = new Uint32Array(16);
+  private readonly buf = new Uint8Array(128);
+  private bufLen = 0;
+  private t0Lo = 0;
+  private t0Hi = 0;
+  private finalized = false;
+
+  constructor() {
+    // Parameter block for unkeyed BLAKE2b: fanout=1, depth=1, outlen=64 (0x40)
+    this.hLo[0] = (this.hLo[0]! ^ 0x01010040) >>> 0;
+  }
+
+  private compress(block: Uint8Array, byteCountInc: number, isLast: boolean): void {
+    const newTLo = this.t0Lo + byteCountInc;
+    if (newTLo >= 0x100000000) {
+      this.t0Hi = (this.t0Hi + 1) >>> 0;
+    }
+    this.t0Lo = newTLo >>> 0;
+
+    const mLo = this.mLo;
+    const mHi = this.mHi;
+    for (let i = 0; i < 16; i += 1) {
+      const o = i * 8;
+      mLo[i] =
+        (block[o]! |
+          (block[o + 1]! << 8) |
+          (block[o + 2]! << 16) |
+          (block[o + 3]! << 24)) >>>
+        0;
+      mHi[i] =
+        (block[o + 4]! |
+          (block[o + 5]! << 8) |
+          (block[o + 6]! << 16) |
+          (block[o + 7]! << 24)) >>>
+        0;
+    }
+
+    const vLo = this.vLo;
+    const vHi = this.vHi;
+    const hLo = this.hLo;
+    const hHi = this.hHi;
+    for (let i = 0; i < 8; i += 1) {
+      vLo[i] = hLo[i]!;
+      vHi[i] = hHi[i]!;
+      vLo[i + 8] = BLAKE2B_IV_LO[i]!;
+      vHi[i + 8] = BLAKE2B_IV_HI[i]!;
+    }
+    vLo[12] = (vLo[12]! ^ this.t0Lo) >>> 0;
+    vHi[12] = (vHi[12]! ^ this.t0Hi) >>> 0;
+    if (isLast) {
+      vLo[14] = (vLo[14]! ^ 0xffffffff) >>> 0;
+      vHi[14] = (vHi[14]! ^ 0xffffffff) >>> 0;
+    }
+
+    const g = (a: number, b: number, c: number, d: number, xIdx: number, yIdx: number) => {
+      let aLo = vLo[a]!;
+      let aHi = vHi[a]!;
+      let bLo = vLo[b]!;
+      let bHi = vHi[b]!;
+      let cLo = vLo[c]!;
+      let cHi = vHi[c]!;
+      let dLo = vLo[d]!;
+      let dHi = vHi[d]!;
+
+      // a = a + b + x
+      let s1 = aLo + bLo;
+      let s2 = (s1 >>> 0) + mLo[xIdx]!;
+      aHi = (aHi + bHi + mHi[xIdx]! + (s1 >= 0x100000000 ? 1 : 0) + (s2 >= 0x100000000 ? 1 : 0)) >>> 0;
+      aLo = s2 >>> 0;
+
+      // d = rotr64(d ^ a, 32)
+      let xLo = (dLo ^ aLo) >>> 0;
+      let xHi = (dHi ^ aHi) >>> 0;
+      dLo = xHi;
+      dHi = xLo;
+
+      // c = c + d
+      s1 = cLo + dLo;
+      cHi = (cHi + dHi + (s1 >= 0x100000000 ? 1 : 0)) >>> 0;
+      cLo = s1 >>> 0;
+
+      // b = rotr64(b ^ c, 24)
+      xLo = (bLo ^ cLo) >>> 0;
+      xHi = (bHi ^ cHi) >>> 0;
+      bLo = ((xLo >>> 24) | (xHi << 8)) >>> 0;
+      bHi = ((xHi >>> 24) | (xLo << 8)) >>> 0;
+
+      // a = a + b + y
+      s1 = aLo + bLo;
+      s2 = (s1 >>> 0) + mLo[yIdx]!;
+      aHi = (aHi + bHi + mHi[yIdx]! + (s1 >= 0x100000000 ? 1 : 0) + (s2 >= 0x100000000 ? 1 : 0)) >>> 0;
+      aLo = s2 >>> 0;
+
+      // d = rotr64(d ^ a, 16)
+      xLo = (dLo ^ aLo) >>> 0;
+      xHi = (dHi ^ aHi) >>> 0;
+      dLo = ((xLo >>> 16) | (xHi << 16)) >>> 0;
+      dHi = ((xHi >>> 16) | (xLo << 16)) >>> 0;
+
+      // c = c + d
+      s1 = cLo + dLo;
+      cHi = (cHi + dHi + (s1 >= 0x100000000 ? 1 : 0)) >>> 0;
+      cLo = s1 >>> 0;
+
+      // b = rotr64(b ^ c, 63)
+      xLo = (bLo ^ cLo) >>> 0;
+      xHi = (bHi ^ cHi) >>> 0;
+      bLo = ((xLo << 1) | (xHi >>> 31)) >>> 0;
+      bHi = ((xHi << 1) | (xLo >>> 31)) >>> 0;
+
+      vLo[a] = aLo;
+      vHi[a] = aHi;
+      vLo[b] = bLo;
+      vHi[b] = bHi;
+      vLo[c] = cLo;
+      vHi[c] = cHi;
+      vLo[d] = dLo;
+      vHi[d] = dHi;
+    };
+
+    for (let round = 0; round < 12; round += 1) {
+      const r = round * 16;
+      g(0, 4, 8, 12, BLAKE2B_SIGMA[r]!, BLAKE2B_SIGMA[r + 1]!);
+      g(1, 5, 9, 13, BLAKE2B_SIGMA[r + 2]!, BLAKE2B_SIGMA[r + 3]!);
+      g(2, 6, 10, 14, BLAKE2B_SIGMA[r + 4]!, BLAKE2B_SIGMA[r + 5]!);
+      g(3, 7, 11, 15, BLAKE2B_SIGMA[r + 6]!, BLAKE2B_SIGMA[r + 7]!);
+      g(0, 5, 10, 15, BLAKE2B_SIGMA[r + 8]!, BLAKE2B_SIGMA[r + 9]!);
+      g(1, 6, 11, 12, BLAKE2B_SIGMA[r + 10]!, BLAKE2B_SIGMA[r + 11]!);
+      g(2, 7, 8, 13, BLAKE2B_SIGMA[r + 12]!, BLAKE2B_SIGMA[r + 13]!);
+      g(3, 4, 9, 14, BLAKE2B_SIGMA[r + 14]!, BLAKE2B_SIGMA[r + 15]!);
+    }
+
+    for (let i = 0; i < 8; i += 1) {
+      hLo[i] = (hLo[i]! ^ vLo[i]! ^ vLo[i + 8]!) >>> 0;
+      hHi[i] = (hHi[i]! ^ vHi[i]! ^ vHi[i + 8]!) >>> 0;
+    }
+  }
+
+  update(chunk: Uint8Array): this {
+    if (this.finalized) {
+      throw new Error("Blake2b512Hasher already finalized");
+    }
+    let offset = 0;
+    const len = chunk.length;
+    while (offset < len) {
+      if (this.bufLen === 128) {
+        this.compress(this.buf, 128, false);
+        this.bufLen = 0;
+      }
+      const space = 128 - this.bufLen;
+      const take = Math.min(space, len - offset);
+      this.buf.set(chunk.subarray(offset, offset + take), this.bufLen);
+      this.bufLen += take;
+      offset += take;
+    }
+    return this;
+  }
+
+  digest(): Buffer {
+    if (this.finalized) {
+      throw new Error("Blake2b512Hasher already finalized");
+    }
+    this.finalized = true;
+    this.buf.fill(0, this.bufLen, 128);
+    this.compress(this.buf, this.bufLen, true);
+    const out = Buffer.allocUnsafe(64);
+    for (let i = 0; i < 8; i += 1) {
+      out.writeUInt32LE(this.hLo[i]!, i * 8);
+      out.writeUInt32LE(this.hHi[i]!, i * 8 + 4);
+    }
+    return out;
+  }
+}
+
+export function hashBufferBlake2b512PureJs(data: Uint8Array): Buffer {
+  return new Blake2b512Hasher().update(data).digest();
+}
+
+let cachedNativeBlake2b512Support: boolean | null = null;
+function supportsNativeBlake2b512(): boolean {
+  if (cachedNativeBlake2b512Support === null) {
+    try {
+      crypto.createHash("blake2b512");
+      cachedNativeBlake2b512Support = true;
+    } catch {
+      cachedNativeBlake2b512Support = false;
+    }
+  }
+  return cachedNativeBlake2b512Support;
+}
+
+export function hashBufferBlake2b512(data: Buffer): Buffer {
+  if (supportsNativeBlake2b512()) {
+    return crypto.createHash("blake2b512").update(data).digest();
+  }
+  return hashBufferBlake2b512PureJs(data);
+}
+
 function hashFileBlake2b512(filePath: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const hash = crypto.createHash("blake2b512");
+    const nativeHash = supportsNativeBlake2b512() ? crypto.createHash("blake2b512") : null;
+    const pureHash = nativeHash ? null : new Blake2b512Hasher();
     const stream = fs.createReadStream(filePath);
-    stream.on("data", (chunk) => hash.update(chunk));
+    stream.on("data", (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (nativeHash) {
+        nativeHash.update(buf);
+      } else {
+        pureHash!.update(buf);
+      }
+    });
     stream.on("error", reject);
-    stream.on("end", () => resolve(hash.digest()));
+    stream.on("end", () => resolve(nativeHash ? nativeHash.digest() : pureHash!.digest()));
   });
 }
 
@@ -184,7 +681,7 @@ export async function verifyMinisignSignature(
     let messageToVerify: Buffer;
     if (sig.algo === "ED") {
       messageToVerify = Buffer.isBuffer(filePathOrBuffer)
-        ? crypto.createHash("blake2b512").update(filePathOrBuffer).digest()
+        ? hashBufferBlake2b512(filePathOrBuffer)
         : await hashFileBlake2b512(filePathOrBuffer);
     } else {
       messageToVerify = Buffer.isBuffer(filePathOrBuffer)
@@ -257,8 +754,7 @@ export function signMinisignSynthetic(
   const data = Buffer.isBuffer(filePathOrBuffer)
     ? filePathOrBuffer
     : fs.readFileSync(filePathOrBuffer);
-  const msg =
-    algo === "ED" ? crypto.createHash("blake2b512").update(data).digest() : data;
+  const msg = algo === "ED" ? hashBufferBlake2b512(data) : data;
   const sig64 = crypto.sign(null, msg, keypair.privateKey);
   const sigBin = Buffer.concat([Buffer.from(algo, "ascii"), keypair.keyId, sig64]);
   const globalSig64 = crypto.sign(
@@ -298,6 +794,78 @@ function isPrivateIpv6(cleanHost: string): boolean {
   if (!/^[0-9a-f]{1,4}$/.test(firstGroup)) return false;
   const seg0 = Number.parseInt(firstGroup, 16);
   return (seg0 & 0xfe00) === 0xfc00 || (seg0 & 0xffc0) === 0xfe80;
+}
+
+export interface ControlledTestUpdaterOptions {
+  allowed: boolean;
+  publicKeyOverride?: string;
+  targetAppPathOverride?: string;
+  captureInstallerFile?: string;
+  idleTimeoutMsOverride?: number;
+  maxRetriesOverride?: number;
+}
+
+export function isLoopbackUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  if (parsed.username || parsed.password) {
+    return false;
+  }
+  const host = parsed.hostname
+    .trim()
+    .replace(/^\[/, "")
+    .replace(/\]$/, "")
+    .toLowerCase();
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
+export function resolveControlledTestUpdaterOptions(
+  env: NodeJS.ProcessEnv,
+  endpoints: readonly string[],
+): ControlledTestUpdaterOptions {
+  if (env.GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES !== "1") {
+    return { allowed: false };
+  }
+  if (endpoints.length === 0 || !endpoints.every((ep) => isLoopbackUrl(ep))) {
+    return { allowed: false };
+  }
+  const out: ControlledTestUpdaterOptions = { allowed: true };
+  const pubkey = env.GAMESTUDIO_TEST_UPDATER_PUBKEY_B64?.trim();
+  if (pubkey) {
+    out.publicKeyOverride = pubkey;
+  }
+  const targetApp = env.GAMESTUDIO_TEST_UPDATER_TARGET_APP_PATH?.trim();
+  if (targetApp) {
+    out.targetAppPathOverride = targetApp;
+  }
+  const captureFile = env.GAMESTUDIO_TEST_UPDATER_CAPTURE_INSTALLER_FILE?.trim();
+  if (captureFile) {
+    out.captureInstallerFile = captureFile;
+  }
+  const rawIdle = env.GAMESTUDIO_TEST_UPDATER_IDLE_TIMEOUT_MS?.trim();
+  if (rawIdle) {
+    const parsedIdle = Number.parseInt(rawIdle, 10);
+    if (Number.isFinite(parsedIdle)) {
+      out.idleTimeoutMsOverride = Math.max(50, Math.min(60_000, parsedIdle));
+    }
+  }
+  const rawRetries = env.GAMESTUDIO_TEST_UPDATER_MAX_RETRIES?.trim();
+  if (rawRetries) {
+    const parsedRetries = Number.parseInt(rawRetries, 10);
+    if (Number.isFinite(parsedRetries)) {
+      out.maxRetriesOverride = Math.max(0, Math.min(2, parsedRetries));
+    }
+  }
+  return out;
 }
 
 export function isPrivateOrLoopbackHost(host: string): boolean {
@@ -538,6 +1106,7 @@ export async function fetchFollowingSafeRedirects(params: {
     });
     if (isRedirectStatus(res.status)) {
       const location = res.headers.get("location");
+      void res.body?.cancel?.().catch?.(() => undefined);
       if (!location || !location.trim()) {
         throw new Error(`更新源重定向缺少 Location 响应头 (HTTP ${res.status})`);
       }
@@ -1050,6 +1619,7 @@ async function downloadFileWithProgress(params: {
 export interface InstallDesktopUpdateDeps {
   currentVersion: string;
   publicKey?: string;
+  publicKeyOnlyForLoopbackDownload?: boolean;
   stagingDir: string;
   targetAppPath?: string | null;
   platform?: NodeJS.Platform;
@@ -1192,6 +1762,10 @@ export async function installDesktopUpdate(
       version: targetVersion,
       message: "正在校验安装包 Minisign Ed25519 数字签名...",
     });
+
+    if (deps.publicKeyOnlyForLoopbackDownload && !isLoopbackUrl(chosen.downloadUrl)) {
+      throw new Error("测试公钥覆盖仅允许用于本机回环下载地址");
+    }
 
     const verify = await verifyMinisignSignature(
       archivePath,

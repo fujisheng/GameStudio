@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -6,18 +7,27 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_MINISIGN_PUBKEY_B64 } from "../src/contracts.js";
 import {
+  Blake2b512Hasher,
   applyMacosAppSwap,
   buildWindowsDelayedInstallerCommand,
   checkDesktopUpdate,
   classifyUpdateEndpoint,
   cleanupStaleStagingFiles,
+  createElectronNetFetchAdapter,
   expandUpdateEndpointTemplate,
+  fetchFollowingSafeRedirects,
   generateSyntheticMinisignKeypair,
+  hashBufferBlake2b512PureJs,
   installDesktopUpdate,
+  isLoopbackUrl,
   parseDesktopUpdateResponse,
   pickBestDesktopUpdateIndex,
+  resolveControlledTestUpdaterOptions,
   signMinisignSynthetic,
   verifyMinisignSignature,
+  type ElectronClientRequestLike,
+  type ElectronIncomingMessageLike,
+  type ElectronNetLike,
 } from "../src/updater.js";
 
 const TEMP_BASE =
@@ -621,5 +631,233 @@ describe("Minisign Ed25519 updater & transport security", () => {
       applyMacosAppSwap({ archivePath: corruptTar, targetAppPath: macTarget, stagingDir }),
     ).rejects.toThrow();
     expect(fs.readFileSync(path.join(macTarget, "Contents", "Info.plist"), "utf8")).toContain("0.9.2");
+  });
+
+  it("strictly gates test updater overrides to explicit opt-in and loopback endpoints/downloads", async () => {
+    const kp = generateSyntheticMinisignKeypair();
+    expect(isLoopbackUrl("http://127.0.0.1:4100/latest.json")).toBe(true);
+    expect(isLoopbackUrl("https://localhost:4100/latest.json")).toBe(true);
+    expect(isLoopbackUrl("http://[::1]:4100/latest.json")).toBe(true);
+    expect(isLoopbackUrl("http://192.168.1.5:3900/latest.json")).toBe(false);
+    expect(isLoopbackUrl("http://mac-studio.local:3900/latest.json")).toBe(false);
+    expect(isLoopbackUrl("https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json")).toBe(false);
+
+    // Disabled unless GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES === "1"
+    expect(
+      resolveControlledTestUpdaterOptions(
+        { GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64 },
+        ["http://127.0.0.1:4100/latest.json"],
+      ),
+    ).toEqual({ allowed: false });
+
+    // Rejected for non-loopback GitHub and LAN endpoints even when opted in
+    expect(
+      resolveControlledTestUpdaterOptions(
+        {
+          GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+          GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64,
+        },
+        ["https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"],
+      ),
+    ).toEqual({ allowed: false });
+    expect(
+      resolveControlledTestUpdaterOptions(
+        {
+          GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+          GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64,
+        },
+        ["http://192.168.1.5:3900/latest.json"],
+      ),
+    ).toEqual({ allowed: false });
+
+    // Allowed strictly for loopback endpoints with clamped numeric bounds
+    const allowed = resolveControlledTestUpdaterOptions(
+      {
+        GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+        GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kp.publicKeyBase64,
+        GAMESTUDIO_TEST_UPDATER_TARGET_APP_PATH: "/tmp/GameStudio.app",
+        GAMESTUDIO_TEST_UPDATER_CAPTURE_INSTALLER_FILE: "/tmp/capture.json",
+        GAMESTUDIO_TEST_UPDATER_IDLE_TIMEOUT_MS: "10",
+        GAMESTUDIO_TEST_UPDATER_MAX_RETRIES: "99",
+      },
+      ["http://127.0.0.1:4100/latest.json"],
+    );
+    expect(allowed).toEqual({
+      allowed: true,
+      publicKeyOverride: kp.publicKeyBase64,
+      targetAppPathOverride: "/tmp/GameStudio.app",
+      captureInstallerFile: "/tmp/capture.json",
+      idleTimeoutMsOverride: 50,
+      maxRetriesOverride: 2,
+    });
+
+    // Loopback manifest redirecting downloadUrl to a non-loopback host MUST be rejected when publicKeyOnlyForLoopbackDownload is true
+    const work = mkTempDir("gs-updater-loopback-guard-");
+    const targetApp = path.join(work, "DummyGameStudio.app");
+    createDummyApp(targetApp, "0.9.3");
+    const sig = signMinisignSynthetic(Buffer.from("payload"), kp, { prehashed: true });
+    let remoteFetched = false;
+    const fakeFetch = async (url: string | URL) => {
+      const s = String(url);
+      if (s === "http://127.0.0.1:49999/latest.json") {
+        return new Response(
+          JSON.stringify({
+            version: "0.9.4",
+            pub_date: "2026-12-30T10:00:00Z",
+            platforms: {
+              "darwin-aarch64": {
+                url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.4/app.tar.gz",
+                signature: sig,
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (s.startsWith("https://github.com/")) {
+        remoteFetched = true;
+        return new Response(Buffer.from("payload"), { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    };
+    await expect(
+      installDesktopUpdate(
+        { endpoints: ["http://127.0.0.1:49999/latest.json"], relaunch: false },
+        {
+          currentVersion: "0.9.3",
+          publicKey: kp.publicKeyBase64,
+          publicKeyOnlyForLoopbackDownload: true,
+          stagingDir: path.join(work, "staging"),
+          targetAppPath: targetApp,
+          platform: "darwin",
+          arch: "arm64",
+          installDirWritable: true,
+          fetchImpl: fakeFetch,
+        },
+      ),
+    ).rejects.toThrow(/测试公钥覆盖仅允许用于本机回环下载地址/);
+    expect(remoteFetched).toBe(true);
+  });
+
+  it("adapts Electron net.request manual redirects, strips cross-origin credentials, blocks HTTPS downgrade, handles 204, and supports stream abort", async () => {
+    const { EventEmitter } = await import("node:events");
+    const observed: Array<{ url: string; headers?: Record<string, string> }> = [];
+    const makeFakeNet = (
+      handler: (
+        url: string,
+        req: EventEmitter & ElectronClientRequestLike,
+        opts: { headers?: Record<string, string> },
+      ) => void,
+    ): ElectronNetLike => ({
+      request(options) {
+        observed.push({ url: options.url, headers: options.headers });
+        const emitter = new EventEmitter() as EventEmitter & ElectronClientRequestLike;
+        emitter.abort = () => {
+          queueMicrotask(() => emitter.emit("error", new Error("net::ERR_ABORTED")));
+        };
+        emitter.end = () => {
+          queueMicrotask(() => handler(options.url, emitter, options));
+        };
+        return emitter;
+      },
+    });
+
+    const fakeNet = makeFakeNet((url, req) => {
+      if (url === "https://github.com/org/repo/releases/latest/download/latest.json") {
+        req.emit("redirect", 302, "GET", "https://github.com/org/repo/releases/download/v1/latest.json", {
+          location: ["https://github.com/org/repo/releases/download/v1/latest.json"],
+        });
+      } else if (url === "https://github.com/org/repo/releases/download/v1/latest.json") {
+        req.emit("redirect", 302, "GET", "https://release-assets.githubusercontent.com/latest.json", {});
+      } else if (url === "https://release-assets.githubusercontent.com/latest.json") {
+        const res = new EventEmitter() as EventEmitter & ElectronIncomingMessageLike;
+        res.statusCode = 200;
+        res.headers = { "content-type": "application/json" };
+        req.emit("response", res);
+        queueMicrotask(() => {
+          res.emit("data", Buffer.from('{"ok":'));
+          res.emit("data", Buffer.from("true}"));
+          res.emit("end");
+        });
+      } else if (url === "https://github.com/downgrade") {
+        req.emit("redirect", 302, "GET", "http://evil.example.com/payload", {});
+      } else if (url === "https://github.com/no-content") {
+        const res = new EventEmitter() as EventEmitter & ElectronIncomingMessageLike;
+        res.statusCode = 204;
+        res.headers = {};
+        req.emit("response", res);
+      }
+    });
+    const adaptedFetch = createElectronNetFetchAdapter(fakeNet);
+
+    const { response, finalUrl } = await fetchFollowingSafeRedirects({
+      url: "https://github.com/org/repo/releases/latest/download/latest.json",
+      init: {
+        method: "GET",
+        headers: {
+          Authorization: "Bearer secret",
+          Cookie: "sid=abc",
+        },
+      },
+      fetchImpl: adaptedFetch,
+    });
+    expect(finalUrl).toBe("https://release-assets.githubusercontent.com/latest.json");
+    expect(await response.json()).toEqual({ ok: true });
+    expect(observed[0]?.headers?.authorization).toBe("Bearer secret");
+    expect(observed[0]?.headers?.cookie).toBe("sid=abc");
+    expect(observed[2]?.headers?.authorization).toBeUndefined();
+    expect(observed[2]?.headers?.cookie).toBeUndefined();
+
+    await expect(
+      fetchFollowingSafeRedirects({
+        url: "https://github.com/downgrade",
+        fetchImpl: adaptedFetch,
+      }),
+    ).rejects.toThrow(/HTTPS|降级/);
+
+    const res204 = await adaptedFetch("https://github.com/no-content");
+    expect(res204.status).toBe(204);
+    expect(res204.body).toBeNull();
+
+    let activeRes: (EventEmitter & ElectronIncomingMessageLike) | null = null;
+    const stallNet = makeFakeNet((_url, req) => {
+      const res = new EventEmitter() as EventEmitter & ElectronIncomingMessageLike;
+      res.statusCode = 200;
+      res.headers = { "content-length": "1000" };
+      activeRes = res;
+      req.emit("response", res);
+      queueMicrotask(() => res.emit("data", Buffer.from("part1")));
+    });
+    const stallFetch = createElectronNetFetchAdapter(stallNet);
+    const ac = new AbortController();
+    const stallRes = await stallFetch("http://127.0.0.1:12345/stall", { signal: ac.signal });
+    const reader = stallRes.body!.getReader();
+    const first = await reader.read();
+    expect(Buffer.from(first.value!).toString("utf8")).toBe("part1");
+    ac.abort();
+    await expect(reader.read()).rejects.toThrow(/aborted/i);
+    expect(activeRes).not.toBeNull();
+  });
+
+  it("matches Node OpenSSL BLAKE2b-512 byte-for-byte with pure-JS streaming Blake2b512Hasher (Electron 45 BoringSSL fallback)", () => {
+    const sizes = [0, 1, 127, 128, 129, 255, 256, 257, 1024 * 1024];
+    for (const size of sizes) {
+      const data = crypto.randomBytes(size);
+      const expected = crypto.createHash("blake2b512").update(data).digest();
+      const actual = hashBufferBlake2b512PureJs(data);
+      expect(actual.equals(expected)).toBe(true);
+    }
+
+    // Irregular multi-chunk streaming across block boundaries
+    const full = crypto.randomBytes(17 + 111 + 1 + 300 + 128 + 63);
+    const hasher = new Blake2b512Hasher();
+    const cuts = [17, 111, 1, 300, 128, 63];
+    let pos = 0;
+    for (const len of cuts) {
+      hasher.update(full.subarray(pos, pos + len));
+      pos += len;
+    }
+    const expectedStream = crypto.createHash("blake2b512").update(full).digest();
+    expect(hasher.digest().equals(expectedStream)).toBe(true);
   });
 });

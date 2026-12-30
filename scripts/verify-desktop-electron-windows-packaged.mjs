@@ -17,8 +17,12 @@
  *            (C2) Re-run silent NSIS upgrade and confirm both `$INSTDIR\...\node.exe` and
  *                 `server-runtime\apps\server\dist\index.js` processes are killed.
  * - Phase D: Port-3900 occupation fallback via compiled installed `ServerManager`.
+ * - Phase E: Real Windows auto-update E2E via 2-hop 302 local mock release servers,
+ *            Minisign verification, mid-download server liveness, tamper rejection,
+ *            verified installer capture receipt, and production pubkey/downgrade guards.
  */
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -29,6 +33,10 @@ import {
   WINDOWS_ICON_SIZES,
   parseIcoDirectory,
 } from "../apps/desktop-electron/scripts/generate-icons.mjs";
+import {
+  generateMinisignKeypair,
+  signFileWithMinisign,
+} from "../apps/desktop-electron/scripts/sign-minisign.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHORTCUT_HELPER_PATH = path.join(
@@ -621,6 +629,196 @@ function spawnTrackedExe(exePath, args, env, cwd) {
     proc,
     getStdout: () => stdout,
     getStderr: () => stderr,
+  };
+}
+
+export async function startMockWindowsUpdateReleaseServers({
+  targetVersion,
+  installerBytes,
+  signature,
+  tamperedBytes,
+  chunkCount = 4,
+  chunkDelayMs = 80,
+  onMidDownloadProbe,
+}) {
+  let assetsPort = 0;
+  let ghPort = 0;
+  let midProbeFired = false;
+
+  const assetsServer = http.createServer((req, res) => {
+    if (req.url === "/release-assets/latest.json") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          version: targetVersion,
+          notes: "Windows Phase E E2E",
+          pub_date: "2026-12-30T14:00:00Z",
+          platforms: {
+            "windows-x86_64": {
+              url: `http://127.0.0.1:${ghPort}/releases/latest/download/setup.exe`,
+              signature,
+            },
+          },
+        }),
+      );
+      return;
+    }
+    if (req.url === "/release-assets/setup.exe") {
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(installerBytes.length),
+      });
+      const totalChunks = Math.max(1, chunkCount);
+      const chunkSize = Math.max(1, Math.ceil(installerBytes.length / totalChunks));
+      let offset = 0;
+      let sent = 0;
+      const pushNext = async () => {
+        if (res.writableEnded || res.destroyed) return;
+        if (offset >= installerBytes.length) {
+          res.end();
+          return;
+        }
+        const slice = installerBytes.subarray(offset, offset + chunkSize);
+        offset += chunkSize;
+        sent += 1;
+        res.write(slice);
+        if (!midProbeFired && sent >= Math.max(1, Math.floor(totalChunks / 2))) {
+          midProbeFired = true;
+          if (onMidDownloadProbe) {
+            try {
+              await onMidDownloadProbe();
+            } catch {
+              // caller asserts probe outcome
+            }
+          }
+        }
+        if (offset < installerBytes.length) {
+          setTimeout(() => void pushNext(), chunkDelayMs);
+        } else {
+          res.end();
+        }
+      };
+      void pushNext();
+      return;
+    }
+    if (req.url === "/release-assets/tampered-latest.json") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          version: targetVersion,
+          pub_date: "2026-12-30T14:00:00Z",
+          platforms: {
+            "windows-x86_64": {
+              url: `http://127.0.0.1:${assetsPort}/release-assets/tampered-setup.exe`,
+              signature,
+            },
+          },
+        }),
+      );
+      return;
+    }
+    if (req.url === "/release-assets/tampered-setup.exe") {
+      res.writeHead(200, {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(tamperedBytes.length),
+      });
+      res.end(tamperedBytes);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  const ghServer = http.createServer((req, res) => {
+    if (req.url === "/releases/latest/download/latest.json") {
+      res.writeHead(302, {
+        Location: `http://127.0.0.1:${ghPort}/releases/download/v${targetVersion}/latest.json`,
+      }).end();
+      return;
+    }
+    if (req.url === `/releases/download/v${targetVersion}/latest.json`) {
+      res.writeHead(302, {
+        Location: `http://127.0.0.1:${assetsPort}/release-assets/latest.json`,
+      }).end();
+      return;
+    }
+    if (req.url === "/releases/latest/download/setup.exe") {
+      res.writeHead(302, {
+        Location: `http://127.0.0.1:${ghPort}/releases/download/v${targetVersion}/setup.exe`,
+      }).end();
+      return;
+    }
+    if (req.url === `/releases/download/v${targetVersion}/setup.exe`) {
+      res.writeHead(302, {
+        Location: `http://127.0.0.1:${assetsPort}/release-assets/setup.exe`,
+      }).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  await new Promise((r) => assetsServer.listen(0, "127.0.0.1", r));
+  assetsPort = assetsServer.address().port;
+  await new Promise((r) => ghServer.listen(0, "127.0.0.1", r));
+  ghPort = ghServer.address().port;
+
+  return {
+    ghPort,
+    assetsPort,
+    manifestUrl: `http://127.0.0.1:${ghPort}/releases/latest/download/latest.json`,
+    tamperedManifestUrl: `http://127.0.0.1:${assetsPort}/release-assets/tampered-latest.json`,
+    close: async () => {
+      assetsServer.closeAllConnections?.();
+      ghServer.closeAllConnections?.();
+      await Promise.all([
+        new Promise((r) => assetsServer.close(() => r())),
+        new Promise((r) => ghServer.close(() => r())),
+      ]);
+    },
+  };
+}
+
+export async function verifyPhaseEUpdateCapture({
+  capturePath,
+  expectedSha256,
+  expectedSizeBytes,
+  signature,
+  publicKeyBase64,
+  verifyMinisignSignature,
+}) {
+  if (!fs.existsSync(capturePath)) {
+    throw new Error(`Phase E capture receipt missing: ${capturePath}`);
+  }
+  const receipt = JSON.parse(fs.readFileSync(capturePath, "utf8"));
+  if (!receipt?.installerPath || !fs.existsSync(receipt.installerPath)) {
+    throw new Error(`Phase E captured installer file missing: ${JSON.stringify(receipt)}`);
+  }
+  const buf = fs.readFileSync(receipt.installerPath);
+  const actualSha256 = crypto.createHash("sha256").update(buf).digest("hex");
+  if (buf.length !== expectedSizeBytes || receipt.sizeBytes !== expectedSizeBytes) {
+    throw new Error(
+      `Phase E captured installer size mismatch: expected=${expectedSizeBytes} disk=${buf.length} receipt=${receipt.sizeBytes}`,
+    );
+  }
+  if (actualSha256 !== expectedSha256 || receipt.sha256 !== expectedSha256) {
+    throw new Error(
+      `Phase E captured installer SHA-256 mismatch: expected=${expectedSha256} disk=${actualSha256} receipt=${receipt.sha256}`,
+    );
+  }
+  const verifyRes = await verifyMinisignSignature(
+    receipt.installerPath,
+    signature,
+    publicKeyBase64,
+  );
+  if (!verifyRes?.valid) {
+    throw new Error(`Phase E captured installer Minisign verification failed: ${JSON.stringify(verifyRes)}`);
+  }
+  return {
+    ok: true,
+    installerPath: receipt.installerPath,
+    sizeBytes: buf.length,
+    sha256: actualSha256,
+    minisignAlgo: verifyRes.algo,
+    keyIdHex: verifyRes.keyIdHex,
   };
 }
 
@@ -1857,6 +2055,249 @@ async function main() {
       };
     }
 
+    // Phase E: Real Windows auto-update E2E (2-hop 302 mock server, Minisign, verify-then-stop, tamper rejection, prod pubkey guard)
+    const phaseEDir = path.join(workDir, "phase-e-update");
+    const dataDirE = path.join(phaseEDir, "data");
+    const userDataDirE = path.join(phaseEDir, "user-data");
+    const captureFileE = path.join(phaseEDir, "captured-installer.json");
+    fs.mkdirSync(dataDirE, { recursive: true });
+    fs.mkdirSync(userDataDirE, { recursive: true });
+    lastDataDirForLogs = dataDirE;
+
+    const dummyInstallerPath = path.join(phaseEDir, "GameStudio_0.9.4-e2e_x64-setup.exe");
+    const dummyInstallerBytes = Buffer.alloc(256 * 1024, 0x4d);
+    dummyInstallerBytes.write("MZ", 0, "ascii");
+    fs.writeFileSync(dummyInstallerPath, dummyInstallerBytes);
+    const expectedSha256E = crypto.createHash("sha256").update(dummyInstallerBytes).digest("hex");
+    const tamperedBytesE = Buffer.from(dummyInstallerBytes);
+    tamperedBytesE[4096] ^= 0x01;
+
+    const kpE = generateMinisignKeypair({ encrypted: false });
+    const keyFileE = path.join(phaseEDir, "phase-e-minisign.key");
+    fs.writeFileSync(keyFileE, kpE.secretKeyText, { mode: 0o600 });
+    const { signature: sigE } = await signFileWithMinisign(dummyInstallerPath, {
+      keyFile: keyFileE,
+      verifyPubkey: kpE.publicKeyBase64,
+    });
+
+    const portE = await getFreePort();
+    const cdpPortE = await getFreePort();
+    let localServerAliveDuringDownload = false;
+    const mockE = await startMockWindowsUpdateReleaseServers({
+      targetVersion: "0.9.4-e2e",
+      installerBytes: dummyInstallerBytes,
+      signature: sigE,
+      tamperedBytes: tamperedBytesE,
+      chunkCount: 4,
+      chunkDelayMs: 80,
+      onMidDownloadProbe: async () => {
+        const h = await fetchHealthz(portE);
+        if (h.status === 200 && h.body?.status === "ok") {
+          localServerAliveDuringDownload = true;
+        }
+      },
+    });
+    activeServers.push({
+      closeAllConnections: () => undefined,
+      close: () => void mockE.close(),
+    });
+
+    const appE = spawnTrackedExe(
+      exePath,
+      [`--remote-debugging-port=${cdpPortE}`],
+      {
+        ...process.env,
+        STUDIO_DATA_DIR: dataDirE,
+        GAMESTUDIO_ELECTRON_USER_DATA_DIR: userDataDirE,
+        GAMESTUDIO_PORT: String(portE),
+        STUDIO_ADMIN_PASSWORD: adminPassword,
+        STUDIO_DISCOVERY_ENABLED: "false",
+        GAMESTUDIO_DISABLE_LAUNCH_AGENT: "1",
+        GAMESTUDIO_DISABLE_LEGACY_ROOT: "1",
+        GAMESTUDIO_ELECTRON_START_HIDDEN: "1",
+        GAMESTUDIO_SUPPRESS_STARTUP_DIALOGS: "1",
+        GAMESTUDIO_TEST_UPDATER_ALLOW_OVERRIDES: "1",
+        GAMESTUDIO_TEST_UPDATER_PUBKEY_B64: kpE.publicKeyBase64,
+        GAMESTUDIO_TEST_UPDATER_CAPTURE_INSTALLER_FILE: captureFileE,
+      },
+      workDir,
+    );
+    lastElectronHandle = appE;
+    if (appE.proc.pid) trackedPids.add(appE.proc.pid);
+
+    try {
+      const healthE = await waitForHealthz(
+        portE,
+        (h) => h.status === 200 && h.body?.status === "ok",
+        opts.timeoutMs,
+      );
+      if (typeof healthE.body?.pid === "number") {
+        trackedPids.add(healthE.body.pid);
+      }
+
+      const cdpE = await connectCdp(cdpPortE, 25_000);
+      cdpSessions.push(cdpE);
+      const bridgeDeadlineE = Date.now() + 20_000;
+      while (Date.now() < bridgeDeadlineE) {
+        const b = await cdpE
+          .evalJson(`({ runtime: window.gsDesktop?.runtime ?? null })`)
+          .catch(() => null);
+        if (b?.runtime === "electron") break;
+        await sleep(200);
+      }
+
+      const checkE = await cdpE.evalJson(
+        `window.gsDesktop.invoke("check_desktop_update", { endpoints: [${JSON.stringify(mockE.manifestUrl)}] })`,
+        true,
+      );
+      if (!checkE?.available || checkE.version !== "0.9.4-e2e" || checkE.installDirWritable !== true) {
+        throw new Error(`Phase E check_desktop_update failed: ${JSON.stringify(checkE)}`);
+      }
+
+      const insecureCheckE = await cdpE.evalJson(
+        `window.gsDesktop.invoke("check_desktop_update", { endpoints: ["http://example.com/latest.json"] })`,
+        true,
+      );
+      if (
+        insecureCheckE?.available !== false ||
+        !/HTTPS/i.test((insecureCheckE?.errors || []).join(" "))
+      ) {
+        throw new Error(`Phase E insecure HTTP was not rejected: ${JSON.stringify(insecureCheckE)}`);
+      }
+
+      const tamperErrE = await cdpE.evalJson(
+        `(async () => {
+          try {
+            await window.gsDesktop.invoke("install_desktop_update", {
+              endpoints: [${JSON.stringify(mockE.tamperedManifestUrl)}],
+              relaunch: false,
+            });
+            return "UNEXPECTED_SUCCESS";
+          } catch (err) {
+            return err && err.message ? err.message : String(err);
+          }
+        })()`,
+        true,
+      );
+      if (!/Minisign Ed25519 验签失败/.test(String(tamperErrE))) {
+        throw new Error(`Phase E tampered payload was not rejected: ${String(tamperErrE)}`);
+      }
+      const healthAfterTamper = await fetchHealthz(portE);
+      if (healthAfterTamper.status !== 200 || healthAfterTamper.body?.status !== "ok") {
+        throw new Error(`Phase E local server stopped after tampered download!`);
+      }
+
+      const installE = await cdpE.evalJson(
+        `(async () => {
+          const events = [];
+          const unsub = window.gsDesktop.listen("desktop-update-progress", (ev) => {
+            const p = ev && ev.payload && typeof ev.payload === "object" ? ev.payload : ev;
+            events.push({ phase: p.phase, downloadedBytes: p.downloadedBytes, totalBytes: p.totalBytes });
+          });
+          try {
+            const version = await window.gsDesktop.invoke("install_desktop_update", {
+              endpoints: [${JSON.stringify(mockE.manifestUrl)}],
+              relaunch: false,
+            });
+            return { version, events };
+          } finally {
+            unsub();
+          }
+        })()`,
+        true,
+      );
+      const phasesE = (installE?.events || []).map((e) => e.phase);
+      const dlBytesE = (installE?.events || [])
+        .filter((e) => e.phase === "downloading" && e.downloadedBytes > 0)
+        .map((e) => e.downloadedBytes);
+      if (
+        installE?.version !== "0.9.4-e2e" ||
+        !phasesE.includes("downloading") ||
+        !phasesE.includes("verifying") ||
+        !phasesE.includes("installing") ||
+        phasesE[phasesE.length - 1] !== "installed" ||
+        dlBytesE.length < 2 ||
+        dlBytesE[dlBytesE.length - 1] <= dlBytesE[0]
+      ) {
+        throw new Error(`Phase E install progress check failed: ${JSON.stringify(installE)}`);
+      }
+      if (!localServerAliveDuringDownload) {
+        throw new Error("Phase E local server was not alive during mid-download probe!");
+      }
+
+      const updaterUrlE = pathToFileURL(
+        path.join(installDir, "resources", "app", "dist", "updater.js"),
+      ).href;
+      const contractsUrlE = pathToFileURL(
+        path.join(installDir, "resources", "app", "dist", "contracts.js"),
+      ).href;
+      const { verifyMinisignSignature: installedVerify, checkDesktopUpdate: installedCheck } =
+        await import(updaterUrlE);
+      const { DEFAULT_MINISIGN_PUBKEY_B64 } = await import(contractsUrlE);
+
+      const captureCheckE = await verifyPhaseEUpdateCapture({
+        capturePath: captureFileE,
+        expectedSha256: expectedSha256E,
+        expectedSizeBytes: dummyInstallerBytes.length,
+        signature: sigE,
+        publicKeyBase64: kpE.publicKeyBase64,
+        verifyMinisignSignature: installedVerify,
+      });
+
+      const serverStoppedAfterVerify = await waitForPortClosed(portE, 6000);
+      if (!serverStoppedAfterVerify) {
+        throw new Error(`Phase E expected local server :${portE} to stop after verification`);
+      }
+
+      const prodKeyReject = await installedVerify(
+        captureCheckE.installerPath,
+        sigE,
+        DEFAULT_MINISIGN_PUBKEY_B64,
+      );
+      if (prodKeyReject.valid !== false) {
+        throw new Error("Phase E production pubkey unexpectedly accepted synthetic signature!");
+      }
+      const downgradeCheckE = await installedCheck(
+        ["https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"],
+        {
+          currentVersion: "0.9.3",
+          platform: "win32",
+          arch: "x64",
+          installDirWritable: true,
+          fetchImpl: async () =>
+            new Response(null, {
+              status: 302,
+              headers: { Location: `http://127.0.0.1:${mockE.assetsPort}/release-assets/latest.json` },
+            }),
+        },
+      );
+      if (
+        downgradeCheckE.available !== false ||
+        !/HTTPS|降级/.test((downgradeCheckE.errors || []).join(" "))
+      ) {
+        throw new Error(`Phase E HTTPS downgrade was not blocked: ${JSON.stringify(downgradeCheckE)}`);
+      }
+
+      report.phases.phaseE_realAutoUpdate = {
+        ok: true,
+        targetVersion: installE.version,
+        phases: phasesE,
+        downloadProgressSamples: dlBytesE.length,
+        localServerAliveDuringDownload,
+        tamperRejected: true,
+        serverStoppedAfterVerify,
+        captureVerified: captureCheckE,
+        prodKeyRejectedSynthetic: true,
+        httpsDowngradeBlocked: true,
+      };
+    } finally {
+      await mockE.close().catch(() => undefined);
+      if (appE.proc.pid) {
+        killPidForce(appE.proc.pid);
+        await waitPidExit(appE.proc.pid, 5000);
+      }
+    }
+
     report.ok = true;
     console.log(JSON.stringify(report, null, 2));
   } catch (err) {
@@ -1936,11 +2377,17 @@ async function main() {
   }
 }
 
-main()
-  .then(() => {
-    process.exit(process.exitCode ?? 0);
-  })
-  .catch((err) => {
-    console.error("[verify-desktop-electron-windows-packaged] fatal:", err);
-    process.exit(1);
-  });
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMainModule) {
+  main()
+    .then(() => {
+      process.exit(process.exitCode ?? 0);
+    })
+    .catch((err) => {
+      console.error("[verify-desktop-electron-windows-packaged] fatal:", err);
+      process.exit(1);
+    });
+}
