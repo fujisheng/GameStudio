@@ -193,7 +193,6 @@ export function GlobalOverviewView() {
                 [
                   { id: "overview", label: "总览" },
                   { id: "kanban", label: "看板" },
-                  { id: "list", label: "列表" },
                   { id: "gantt", label: "甘特" },
                   { id: "dependency", label: "依赖" },
                 ] as const

@@ -712,10 +712,7 @@ describe("All Projects scope stays global across all 7 domains", () => {
       expect(screen.getAllByTestId("work-item-project-badge").length).toBeGreaterThanOrEqual(2);
     });
 
-    fireEvent.click(screen.getByTestId("board-view-switcher-list"));
-    await waitFor(() => {
-      expect(screen.getAllByTestId("list-work-item-project-badge").length).toBeGreaterThanOrEqual(1);
-    });
+    expect(screen.queryByTestId("board-view-switcher-list")).toBeNull();
     fireEvent.click(screen.getByTestId("board-view-switcher-gantt"));
     await waitFor(() => {
       expect(screen.getByTestId("v3-project-board-home")).toHaveAttribute("data-board-scope", "all");

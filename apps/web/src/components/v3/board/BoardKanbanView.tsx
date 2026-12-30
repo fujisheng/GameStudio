@@ -577,10 +577,10 @@ export function BoardKanbanView({
           <section
             data-testid={`kanban-column-${activeColDef.key}`}
             data-mobile-single-lane="true"
-            className="gs-v2-board-column flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pb-4"
+            className="gs-v2-board-column flex min-h-0 flex-1 flex-col gap-[14px] overflow-y-auto pb-4"
           >
             {activeTotalCount === 0 ? (
-              <div className="rounded-[12px] border border-dashed border-[var(--border,var(--gs-border))] px-4 py-8 text-center text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+              <div className="rounded-[10px] border border-dashed border-[var(--border,var(--gs-border))] px-4 py-10 text-center text-[13px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                 暂无卡片
               </div>
             ) : null}
@@ -600,7 +600,7 @@ export function BoardKanbanView({
                   <button
                     type="button"
                     onClick={() => onOpenWorkItem(wi.id)}
-                    className="flex w-full flex-col items-stretch overflow-hidden gap-1.5 border-0 bg-transparent p-0 text-left"
+                    className="flex w-full flex-col items-stretch overflow-hidden gap-2 border-0 bg-transparent p-0 text-left"
                   >
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                       <StatusDot
@@ -615,17 +615,17 @@ export function BoardKanbanView({
                         </>
                       ) : null}
                       {isBlocked ? (
-                        <span className="rounded-[6px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-1.5 py-0.5 text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
-                          阻塞
+                        <span className="text-[11px] font-medium text-[var(--destructive,var(--gs-danger))]">
+                          · 阻塞
                         </span>
                       ) : null}
                     </div>
-                    <h3 className="m-0 text-[14px] font-semibold leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                    <h3 className="m-0 text-[14px] font-medium leading-[1.45] text-[var(--foreground,var(--gs-text-strong))]">
                       {wi.title}
                     </h3>
                   </button>
                   {onMoveWorkItemStage || onMoveWorkItemStatus ? (
-                    <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-1.5">
+                    <div className="flex items-center justify-end border-t border-[var(--border,var(--gs-border))] pt-2">
                       <button
                         type="button"
                         data-testid={`kanban-mobile-move-${wi.id}`}
@@ -653,7 +653,7 @@ export function BoardKanbanView({
                   <StudioIcon name="terminal" size="xs" />
                   <span className="truncate">{job.roleLabel || "执行工单"}</span>
                 </div>
-                <div className="text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                <div className="text-[14px] font-medium leading-[1.45] text-[var(--foreground,var(--gs-text-strong))]">
                   {job.taskTitle}
                 </div>
               </button>
@@ -671,7 +671,7 @@ export function BoardKanbanView({
                   <StudioIcon name="git-branch" size="xs" />
                   <span className="truncate">DAG 任务</span>
                 </div>
-                <div className="text-[14px] font-medium leading-5 text-[var(--foreground,var(--gs-text-strong))]">
+                <div className="text-[14px] font-medium leading-[1.45] text-[var(--foreground,var(--gs-text-strong))]">
                   {task.title}
                 </div>
               </button>
@@ -799,10 +799,10 @@ export function BoardKanbanView({
                 e.preventDefault();
                 handleDrop(col);
               }}
-              className="gs-v2-board-column gs-squircle min-h-[260px]"
+              className="gs-v2-board-column gs-squircle group/col min-h-[260px]"
             >
               <div className="gs-v2-board-column-header">
-                <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex min-w-0 items-center gap-2">
                   {/* status-signal-system: done column header MUST NOT render .gs-dot-success */}
                   {isDone ? (
                     <StudioIcon
@@ -825,7 +825,7 @@ export function BoardKanbanView({
                   <h3 className="truncate text-[13px] font-semibold leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
                     {col.title}
                   </h3>
-                  <span className="shrink-0 text-[11px] leading-[15px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <span className="shrink-0 text-[12px] leading-4 tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     {totalCount}
                   </span>
                 </div>
@@ -834,7 +834,7 @@ export function BoardKanbanView({
                     type="button"
                     aria-label={`在${col.title}新建工作项`}
                     onClick={() => onRequestCreateInColumn(col.key)}
-                    className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[6px] border-0 text-[var(--muted-foreground,var(--gs-text-muted))] opacity-0 transition-opacity hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))] group-hover/col:opacity-100 focus-visible:opacity-100"
                   >
                     <StudioIcon name="plus" size="xs" />
                   </button>
@@ -843,12 +843,12 @@ export function BoardKanbanView({
 
               <div
                 data-testid={useVirtualContainer ? "kanban-done-virtual-viewport" : undefined}
-                className={`flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pt-1 ${
+                className={`flex min-h-0 flex-1 flex-col gap-[12px] overflow-y-auto overscroll-y-auto ${
                   useVirtualContainer ? "max-h-[560px]" : ""
                 }`}
               >
                 {totalCount === 0 ? (
-                  <div className="rounded-[8px] border border-dashed border-[var(--border,var(--gs-border))] px-3 py-6 text-center text-[12px] leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                  <div className="rounded-[10px] border border-dashed border-[var(--border,var(--gs-border))] px-4 py-10 text-center text-[12px] leading-4 text-[var(--faint-foreground,var(--gs-text-subtle))]">
                     暂无卡片
                   </div>
                 ) : null}
@@ -887,7 +887,7 @@ export function BoardKanbanView({
                       type="button"
                       data-testid={`kanban-job-card-${job.id}`}
                       onClick={() => onOpenJob(job.id)}
-                      className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1.5 text-left"
+                      className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-2.5 text-left"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                         <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -911,7 +911,7 @@ export function BoardKanbanView({
                           <span className="gs-dot-success h-1.5 w-1.5 shrink-0 rounded-full" />
                         ) : null}
                       </div>
-                      <div className="gs-v2-board-card-title line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                      <div className="gs-v2-board-card-title line-clamp-2 text-[14px] font-medium leading-[1.45] text-[var(--foreground,var(--gs-text-strong))]">
                         {job.taskTitle}
                       </div>
                     </button>
@@ -924,13 +924,13 @@ export function BoardKanbanView({
                     type="button"
                     data-testid={`kanban-dag-card-${task.id}`}
                     onClick={() => onOpenDagTask(task.id)}
-                    className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-1 text-left"
+                    className="gs-v2-board-card gs-squircle flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-2.5 text-left"
                   >
                     <div className="flex items-center gap-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                       <StudioIcon name="git-branch" size="xs" />
                       <span className="truncate">DAG 任务</span>
                     </div>
-                    <div className="gs-v2-board-card-title line-clamp-2 text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
+                    <div className="gs-v2-board-card-title line-clamp-2 text-[14px] font-medium leading-[1.45] text-[var(--foreground,var(--gs-text-strong))]">
                       {task.title}
                     </div>
                   </button>
@@ -941,7 +941,7 @@ export function BoardKanbanView({
                     type="button"
                     data-testid="kanban-done-expand-button"
                     onClick={() => setDoneExpanded(true)}
-                    className="mt-0.5 inline-flex h-[28px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="mt-1 inline-flex h-[32px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     <StudioIcon name="chevron-down" size="xs" aria-hidden />
                     <span className="tabular-nums">展开查看更多（还有 {hiddenCount} 项）</span>
@@ -951,7 +951,7 @@ export function BoardKanbanView({
                     type="button"
                     data-testid="kanban-done-collapse-button"
                     onClick={() => setDoneExpanded(false)}
-                    className="mt-0.5 inline-flex h-[28px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                    className="mt-1 inline-flex h-[32px] w-full shrink-0 items-center justify-center gap-1 rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
                   >
                     <StudioIcon name="chevron-down" size="xs" className="rotate-180" aria-hidden />
                     <span>收起（仅显示前 {DONE_PREVIEW_LIMIT} 项）</span>

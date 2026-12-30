@@ -224,7 +224,7 @@ function GlobalBoardCol2Panel({
           active={subView.board === "cross_board"}
           leading={<StudioIcon name="kanban" size="sm" className="text-[var(--muted-foreground)]" />}
           title="跨项目看板"
-          meta="看板 / 列表 / 甘特 / 依赖"
+          meta="看板 / 甘特 / 依赖"
           onClick={() => {
             setGlobalBoardProjectFilter("all");
             setAllProjectsBoardSubView("cross_board");
@@ -588,7 +588,7 @@ export function Col2DomainHost({
       ),
       work: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
       tasks: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
-      board: () => <LazyWorkCol2Panel {...commonProps} scope={scope} />,
+      board: () => null,
       docs: () => <LazyDocsCol2Panel {...commonProps} scope={scope} />,
       team: () => (
         <LazyTeamCol2Panel

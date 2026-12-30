@@ -359,7 +359,8 @@ describe("[multica-v2-board]", () => {
 
       const switcher = within(header).getByTestId("desktop-board-view-switcher");
       expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
-      for (const key of ["kanban", "list", "gantt", "dependency"]) {
+      expect(within(switcher).queryByTestId("board-view-switcher-list")).toBeNull();
+      for (const key of ["kanban", "gantt", "dependency"]) {
         expect(within(switcher).getByTestId(`board-view-switcher-${key}`)).toBeTruthy();
       }
 
@@ -410,28 +411,29 @@ describe("[multica-v2-board]", () => {
       expect(screen.getByTestId("kanban-work-item-card-wi-run")).toBeTruthy();
       expect(screen.queryByTestId("kanban-work-item-card-wi-ny")).toBeNull();
 
-      // Switch to List and verify stage filter persists
-      await user.click(screen.getByTestId("board-view-switcher-list"));
+      // Confirm redundant list tab is removed and stage filter persists across legacy list fallback -> kanban
+      expect(screen.queryByTestId("board-view-switcher-list")).toBeNull();
+      mockSetBoardView("list");
       await waitFor(() => {
-        expect(screen.getByTestId("board-list-view")).toBeTruthy();
+        expect(screen.getByTestId("project-task-kanban-board")).toBeTruthy();
       });
-      expect(screen.getByTestId("board-list-view").className).toContain("gs-board-list-fullbleed");
-      expect(screen.getByTestId("board-list-view").className).not.toContain("gs-v2-board-surface");
-      expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
-      expect(screen.getByTestId("board-list-view").textContent).not.toContain("武器合成公式拍板");
+      expect(screen.queryByTestId("board-list-view")).toBeNull();
+      expect(screen.getByTestId("kanban-work-item-card-wi-run")).toBeTruthy();
+      expect(screen.queryByTestId("kanban-work-item-card-wi-ny")).toBeNull();
 
       // Reset filters
       await user.click(screen.getByTestId("board-header-filter-trigger"));
       const listPopover = await screen.findByTestId("board-filter-popover");
       await user.click(within(listPopover).getByTestId("board-clear-all-filters"));
-      expect(screen.getByTestId("board-list-view").textContent).toContain("武器合成公式拍板");
-      expect(screen.getByTestId("board-list-view").textContent).toContain("敌兵波次对象池");
+      expect(screen.getByTestId("kanban-work-item-card-wi-ny")).toBeTruthy();
+      expect(screen.getByTestId("kanban-work-item-card-wi-run")).toBeTruthy();
     });
 
-    it("renders Multica 280px 16px-radius board columns, 4-row restrained cards with borderless P0/P1, and board.css tokens", async () => {
+    it("renders Multica 296px 16px-radius board columns, 3-layer restrained cards with borderless P0/P1, and board.css tokens", async () => {
       const cssPath = path.resolve(__dirname, "../src/styles/v3/board.css");
       const css = fs.readFileSync(cssPath, "utf8");
-      expect(css).toContain("280px");
+      expect(css).toContain("296px");
+      expect(css).toContain("padding: 14px 16px");
       expect(css).toContain("var(--radius-board-column, 16px)");
       expect(css).toContain("var(--board-column-bg");
       expect(css).toContain("var(--surface-border");
@@ -467,7 +469,10 @@ describe("[multica-v2-board]", () => {
       expect(within(card).getByTestId("work-item-priority-label")).toHaveTextContent("P0");
       expect(card.textContent).toContain("WI-202");
       expect(card.textContent).toContain("敌兵波次对象池");
-      expect(card.textContent).toContain("周程序");
+      expect(within(card).getByTestId("work-item-assignee-avatar-wi-run")).toHaveAttribute(
+        "aria-label",
+        "周程序",
+      );
     });
 
     it("tucks batch cleanup and archive actions inside the ⋯ menu with Escape support", async () => {
@@ -522,17 +527,14 @@ describe("[multica-v2-board]", () => {
       expect(await screen.findByTestId("kanban-archived-panel")).toBeTruthy();
     });
 
-    it("renders list, gantt, and dependency views full-bleed without nested outer card shells", async () => {
+    it("renders gantt and dependency views full-bleed without nested outer card shells (list removed)", async () => {
       const user = userEvent.setup();
       renderBoardHome();
       await waitFor(() => {
         expect(screen.getByTestId("board-page-header")).toBeTruthy();
       });
 
-      await user.click(screen.getByTestId("board-view-switcher-list"));
-      const listView = await screen.findByTestId("board-list-view");
-      expect(listView.className).toContain("gs-board-list-fullbleed");
-      expect(listView.className).not.toContain("gs-v2-board-surface");
+      expect(screen.queryByTestId("board-view-switcher-list")).toBeNull();
 
       await user.click(screen.getByTestId("board-view-switcher-gantt"));
       const ganttView = await screen.findByTestId("board-gantt-view");
@@ -557,7 +559,8 @@ describe("[multica-v2-board]", () => {
       const header = await screen.findByTestId("board-page-header");
       expect(header.className).toContain("gs-v2-page-header");
       expect(within(header).queryByTestId("board-view-switcher-overview")).toBeNull();
-      for (const tab of ["kanban", "list", "gantt", "dependency"]) {
+      expect(within(header).queryByTestId("board-view-switcher-list")).toBeNull();
+      for (const tab of ["kanban", "gantt", "dependency"]) {
         expect(within(header).getByTestId(`board-view-switcher-${tab}`)).toBeInTheDocument();
       }
       expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
@@ -604,7 +607,7 @@ describe("[multica-v2-board]", () => {
       expect(await screen.findByTestId("board-page-header")).toBeInTheDocument();
     });
 
-    it("splits milestone/phase chip (Row 3) from assignee/claim/meta row (Row 4) and uses @container board grid (NEW-P2-01)", async () => {
+    it("keeps WorkItemCard clean 3-layer with circular eyebrow avatar and uses @container board grid (Item 121)", async () => {
       const cssPath = path.resolve(__dirname, "../src/styles/v3/board.css");
       const css = fs.readFileSync(cssPath, "utf8");
       expect(css).toContain(".gs-v2-board-scroll-wrap");
@@ -612,7 +615,7 @@ describe("[multica-v2-board]", () => {
       expect(css).toContain("@container (min-width: 1080px)");
       expect(css).not.toContain("@media (min-width: 1280px)");
 
-      // Assigned card with phase chip
+      // Assigned card omits redundant phase chip row and renders circular avatar in eyebrow
       render(
         <WorkItemCard
           item={makeItem({
@@ -628,15 +631,14 @@ describe("[multica-v2-board]", () => {
         />,
       );
       const assignedCard = screen.getByTestId("kanban-work-item-card-wi-assigned-chip");
-      const assignedChipRow = within(assignedCard).getByTestId("work-item-chip-row-wi-assigned-chip");
-      const assignedMetaRow = within(assignedCard).getByTestId("work-item-meta-row-wi-assigned-chip");
-      expect(assignedChipRow.parentElement).toBe(assignedMetaRow.parentElement);
-      expect(assignedChipRow.textContent).toContain("M2 核心战斗闭环");
-      expect(assignedChipRow.textContent).not.toContain("周程序");
-      expect(within(assignedMetaRow).getByTestId("work-item-member-name")).toHaveTextContent("周程序");
-      expect(assignedMetaRow.textContent).not.toContain("M2 核心战斗闭环");
+      expect(within(assignedCard).queryByTestId("work-item-chip-row-wi-assigned-chip")).toBeNull();
+      expect(within(assignedCard).getByTestId("work-item-assignee-avatar-wi-assigned-chip")).toHaveAttribute(
+        "aria-label",
+        "周程序",
+      );
+      expect(assignedCard.textContent).not.toContain("M2 核心战斗闭环");
 
-      // Unassigned milestone card (like WI-9): zero constant claim/complete buttons on face; moved into ⋯ menu
+      // Unassigned milestone card: zero constant claim/complete buttons on face; moved into ⋯ menu
       cleanup();
       const user = userEvent.setup();
       render(
@@ -659,13 +661,11 @@ describe("[multica-v2-board]", () => {
         />,
       );
       const msCard = screen.getByTestId("kanban-work-item-card-wi-milestone-unassigned");
-      // Self-referencing milestone chip (phaseName === milestone title) is deduplicated on the card face
       expect(within(msCard).queryByTestId("work-item-chip-row-wi-milestone-unassigned")).toBeNull();
-      const msMetaRow = within(msCard).getByTestId("work-item-meta-row-wi-milestone-unassigned");
-      expect(msMetaRow.textContent).not.toContain("认领");
+      expect(msCard.textContent).not.toContain("未指派");
+      expect(msCard.textContent).not.toContain("认领");
       expect(within(msCard).queryByTestId("work-item-claim-wi-milestone-unassigned")).toBeNull();
       expect(within(msCard).queryByTestId("work-item-complete-wi-milestone-unassigned")).toBeNull();
-      expect(msMetaRow.textContent).not.toContain("M2 核心战斗闭环");
       await user.click(within(msCard).getByTestId("work-item-menu-trigger-wi-milestone-unassigned"));
       expect(await screen.findByTestId("work-item-claim-wi-milestone-unassigned")).toBeInTheDocument();
       expect(screen.getByTestId("work-item-complete-wi-milestone-unassigned")).toBeInTheDocument();
@@ -1063,7 +1063,8 @@ describe("[ui-v3-t3-board]", () => {
       const switcher = within(header).getByTestId("desktop-board-view-switcher");
       expect(switcher.getAttribute("data-variant")).toBe("underline");
       expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
-      for (const key of ["kanban", "list", "gantt", "dependency"]) {
+      expect(within(switcher).queryByTestId("board-view-switcher-list")).toBeNull();
+      for (const key of ["kanban", "gantt", "dependency"]) {
         expect(within(switcher).getByTestId(`board-view-switcher-${key}`)).toBeTruthy();
       }
 
@@ -1169,7 +1170,7 @@ describe("[ui-v3-t3-board]", () => {
       expect(p3Label.getAttribute("aria-label")).toBe("优先级：低 (P3)");
     });
 
-    it("uses clean 4-row WorkItemCard with NO constant claim/complete buttons and opens right dock on card click", async () => {
+    it("uses clean 3-layer WorkItemCard with NO constant claim/complete buttons and opens detail on card click", async () => {
       const user = userEvent.setup();
       const onOpen = vi.fn();
       const onClaim = vi.fn();
@@ -1187,12 +1188,9 @@ describe("[ui-v3-t3-board]", () => {
       );
 
       const card = screen.getByTestId("kanban-work-item-card-wi-p2");
-      // L3 independent from L4
-      const chipRow = within(card).getByTestId("work-item-chip-row-wi-p2");
-      const metaRow = within(card).getByTestId("work-item-meta-row-wi-p2");
-      expect(chipRow.parentElement).toBe(metaRow.parentElement);
-      expect(chipRow.textContent).toContain("M2 核心战斗闭环");
-      expect(metaRow.textContent).toContain("未指派");
+      expect(within(card).queryByTestId("work-item-chip-row-wi-p2")).toBeNull();
+      expect(card.textContent).not.toContain("M2 核心战斗闭环");
+      expect(card.textContent).not.toContain("未指派");
 
       // Zero constant claim/complete buttons on card face
       expect(within(card).queryByTestId("work-item-claim-wi-p2")).toBeNull();
@@ -1295,7 +1293,7 @@ describe("[ui-v3-t3-board]", () => {
       const css = fs.readFileSync(path.join(webSrc, "styles/v3/board.css"), "utf8");
       expect(css).toContain("@container (min-width: 1080px)");
       expect(css).not.toContain("data-done-folded");
-      expect(css).toContain("repeat(5, minmax(244px, 1fr))");
+      expect(css).toContain("repeat(4, minmax(292px, 1fr))");
       expect(css).not.toContain("@media (min-width: 1280px)");
     });
   });

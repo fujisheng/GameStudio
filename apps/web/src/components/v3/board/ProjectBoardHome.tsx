@@ -20,7 +20,6 @@ import {
   type ProjectOrgMember,
   type WorkItem,
   type WorkItemDependency,
-  type WorkItemStatus,
 } from "@gamestudio/protocol";
 import { api, type ProjectDispatchState } from "../../../lib/api";
 import { lazyWithRetry } from "../../../lib/lazy-with-retry";
@@ -85,7 +84,6 @@ import {
 } from "../../../lib/v3/work-col2-store";
 import { BoardFilterPopover, type BoardFilterCounts } from "./BoardFilterPopover";
 import { BoardKanbanView, deriveWorkItemLifecycle } from "./BoardKanbanView";
-import { ProjectBoardListView } from "../../board/ProjectBoardListView";
 import { MilestonePopover } from "./MilestonePopover";
 import "../../../styles/work-detail-v5.css";
 
@@ -132,7 +130,7 @@ const ProjectTaskKanbanBoard = lazyWithRetry(() =>
 );
 
 const BOARD_VIEW_TABS: ReadonlyArray<{
-  value: Exclude<BoardView, "overview">;
+  value: Exclude<BoardView, "overview" | "list">;
   label: string;
   icon: StudioIconName;
   tooltip: string;
@@ -144,13 +142,6 @@ const BOARD_VIEW_TABS: ReadonlyArray<{
     icon: "kanban",
     tooltip: "看板 · 4 列生命周期流转",
     testId: "board-view-switcher-kanban",
-  },
-  {
-    value: "list",
-    label: "列表",
-    icon: "table",
-    tooltip: "列表 · 紧凑表格明细",
-    testId: "board-view-switcher-list",
   },
   {
     value: "gantt",
@@ -275,8 +266,8 @@ export function ProjectBoardHome({
   const workItemsVersion = studio?.workItemsVersionByProject?.[projectId] ?? 0;
   const orgMembersVersion = studio?.orgMembersVersionByProject?.[projectId] ?? 0;
   const rawBoardView = isAllScope ? inlineState.crossBoardView : (v3?.boardView ?? "kanban");
-  const effectiveBoardView: Exclude<BoardView, "overview"> =
-    rawBoardView === "overview" ? "kanban" : rawBoardView;
+  const effectiveBoardView: Exclude<BoardView, "overview" | "list"> =
+    rawBoardView === "overview" || rawBoardView === "list" ? "kanban" : rawBoardView;
   const filterState = useBoardFilterState(projectId);
   const lastCreateSeqRef = useRef(filterState.createRequestSeq);
   const createTargetProjectId = isAllScope
@@ -1314,7 +1305,7 @@ export function ProjectBoardHome({
         <header
           data-testid="board-page-header"
           data-v2-page-header="true"
-          className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
+          className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex lg:px-[20px]"
         >
           <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
             
@@ -1525,67 +1516,19 @@ export function ProjectBoardHome({
         </nav>
 
         <div
-          className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden ${
-            effectiveBoardView === "kanban" ||
-            effectiveBoardView === "dependency" ||
-            effectiveBoardView === "gantt"
-              ? "overflow-y-auto md:overflow-y-hidden"
-              : "overflow-y-auto"
-          }`}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto md:overflow-y-hidden"
         >
           <div
             data-board-view={effectiveBoardView}
             className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col ${
-              effectiveBoardView === "list" ||
               effectiveBoardView === "gantt" ||
               effectiveBoardView === "dependency"
                 ? "p-0"
-                : "px-3 pt-2.5 pb-0 lg:px-4 lg:pt-3 lg:pb-0"
+                : "px-[16px] pt-[14px] pb-[16px] md:px-[20px] md:pt-[16px] md:pb-[14px] lg:px-[24px] lg:pt-[20px] lg:pb-[16px]"
             }`}
           >
             <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
-              {effectiveBoardView === "list" ? (
-                <ProjectBoardListView
-                  items={visibleWorkItems}
-                  projectMembers={scopedData.allMembers}
-                  projectNameById={scopedData.projectNameById}
-                  currentMemberId={studio.currentMemberId}
-                  searchQuery={globalSearchQuery}
-                  onOpen={(id) => handleGlobalOpenWorkItem(id)}
-                  onOpenInDock={(id) => {
-                    const pid = projectIdByItemId.get(id) ?? "";
-                    if (pid) {
-                      rightDockActions?.openRightDockPane({
-                        kind: "work_item",
-                        payload: { projectId: pid, itemId: id },
-                      });
-                    }
-                  }}
-                  onOpenReport={(id) => handleGlobalOpenWorkItem(id, "report")}
-                  onClaim={(item) => {
-                    void handleGlobalMutation(item, () =>
-                      api.claimWorkItem(item.projectId, item.id, item.version),
-                    );
-                  }}
-                  onStatusChange={(item, nextStatus: WorkItemStatus) => {
-                    void handleGlobalMutation(item, () =>
-                      api.transitionWorkItem(item.projectId, item.id, {
-                        expectedVersion: item.version,
-                        toStatus: nextStatus,
-                      }),
-                    );
-                  }}
-                  onStageChange={(item, nextStatus, nextStage) => {
-                    void handleGlobalMutation(item, () =>
-                      api.transitionWorkItem(item.projectId, item.id, {
-                        expectedVersion: item.version,
-                        toStatus: nextStatus,
-                        lifecycleStage: nextStage,
-                      }),
-                    );
-                  }}
-                />
-              ) : effectiveBoardView === "gantt" ? (
+              {effectiveBoardView === "gantt" ? (
                 <LazyBoardGanttView
                   projectId={createTargetProjectId}
                   timeline={globalTimeline}
@@ -2000,7 +1943,7 @@ export function ProjectBoardHome({
       <header
         data-testid="board-page-header"
         data-v2-page-header="true"
-        className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex"
+        className="gs-v2-page-header gs-v5-col3-header hidden h-[48px] lg:flex lg:px-[20px]"
       >
         <div className="gs-v3-no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
           
@@ -2291,22 +2234,15 @@ export function ProjectBoardHome({
       ) : null}
 
       <div
-        className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden ${
-          effectiveBoardView === "kanban" ||
-          effectiveBoardView === "dependency" ||
-          effectiveBoardView === "gantt"
-            ? "overflow-y-auto md:overflow-y-hidden"
-            : "overflow-y-auto"
-        }`}
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto md:overflow-y-hidden"
       >
         <div
           data-board-view={effectiveBoardView}
           className={`gs-board-view-host flex min-h-0 min-w-0 flex-1 flex-col ${
-            effectiveBoardView === "list" ||
             effectiveBoardView === "gantt" ||
             effectiveBoardView === "dependency"
               ? "p-0"
-              : "px-3 pt-2.5 pb-0 lg:px-4 lg:pt-3 lg:pb-0"
+              : "px-[16px] pt-[14px] pb-[16px] md:px-[20px] md:pt-[16px] md:pb-[14px] lg:px-[24px] lg:pt-[20px] lg:pb-[16px]"
           }`}
         >
           <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>

@@ -1031,7 +1031,8 @@ describe("[layout-3plus1-t2-work-board]", () => {
 
       const switcher = within(header).getByTestId("desktop-board-view-switcher");
       expect(within(switcher).queryByTestId("board-view-switcher-overview")).toBeNull();
-      for (const view of ["kanban", "list", "gantt", "dependency"]) {
+      expect(within(switcher).queryByTestId("board-view-switcher-list")).toBeNull();
+      for (const view of ["kanban", "gantt", "dependency"]) {
         const btn = within(switcher).getByTestId(`board-view-switcher-${view}`);
         expect(btn.querySelector("svg")).not.toBeNull();
       }

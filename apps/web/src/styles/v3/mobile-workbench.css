@@ -325,10 +325,10 @@
 .gs-mob-wb-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  padding: 13px 14px;
-  border-radius: 14px;
+  padding: 16px;
+  border-radius: 12px;
   background-color: var(--surface, var(--gs-surface-elevated));
   box-shadow:
     0 0 0 var(--gs-ring-w, 1px) var(--surface-border, var(--gs-border)),
@@ -340,10 +340,10 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 12px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background-color: var(--muted-fill, var(--gs-surface-subtle));
   color: var(--foreground, var(--gs-text-strong));
   font-size: 12px;

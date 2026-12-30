@@ -56,7 +56,7 @@ html[data-theme="light"] {
   --radius-board-column: 16px;
   --radius-dialog: 16px;
   --radius-nav-item: 8px;
-  --radius-board-card: 8px;
+  --radius-board-card: 10px;
   --radius-button: 8px;
   --radius-cta: 7px;
   --radius-input: 8px;

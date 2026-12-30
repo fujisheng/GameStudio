@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -680,7 +680,8 @@ describe("Wave 2C — Execution Telemetry, Recovery UX, Honest Counts & Assignee
         onArchive={vi.fn()}
       />,
     );
-    expect(within(screen.getByTestId("work-item-meta-row-wi-1")).getByTestId("work-item-member-name")).toHaveTextContent(
+    expect(screen.getByTestId("work-item-effective-assignee-wi-1")).toHaveAttribute(
+      "aria-label",
       "项目主管 · 开发助手",
     );
 
@@ -693,8 +694,7 @@ describe("Wave 2C — Execution Telemetry, Recovery UX, Honest Counts & Assignee
         onArchive={vi.fn()}
       />,
     );
-    expect(within(screen.getByTestId("work-item-meta-row-wi-1")).getByTestId("work-item-member-name")).toHaveTextContent(
-      "未指派",
-    );
+    expect(screen.queryByTestId("work-item-effective-assignee-wi-1")).toBeNull();
+    expect(screen.getByTestId("kanban-work-item-card-wi-1").textContent).not.toContain("未指派");
   });
 });
