@@ -2,8 +2,8 @@ apply plugin: 'com.android.application'
 
 def mobilePkgFile = file("../../package.json")
 def mobilePkg = mobilePkgFile.exists() ? new groovy.json.JsonSlurper().parse(mobilePkgFile) : [:]
-def resolvedVersionName = (project.findProperty("versionName") ?: mobilePkg.version ?: "0.9.3").toString().trim()
-def resolvedVersionCode = (project.findProperty("versionCode") ?: mobilePkg.androidVersionCode ?: 42).toString().trim().toInteger()
+def resolvedVersionName = (project.findProperty("versionName") ?: mobilePkg.version ?: "0.9.4").toString().trim()
+def resolvedVersionCode = (project.findProperty("versionCode") ?: mobilePkg.androidVersionCode ?: 43).toString().trim().toInteger()
 
 // 从环境变量或未入库的 android/keystore.properties 读取长期 Release Keystore 凭据（严禁硬编码密钥）
 def keystoreProps = new Properties()

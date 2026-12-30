@@ -1,6 +1,6 @@
 {
   "name": "com.gamestudio.live-preview",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "displayName": "GameStudio Unity Live Preview",
   "description": "Standalone UPM package for GameStudio zero-copy GPU live preview, pluggable UI/input/render-pipeline adapters, and headless Editor/Standalone/WebGL preview builders. Mount via Packages/manifest.json without polluting Assets/.",
   "unity": "2022.3",
