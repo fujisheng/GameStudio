@@ -1,5 +1,7 @@
 package com.gamestudio.workbench;
 
+import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -7,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -17,7 +20,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Locale;
 
@@ -66,13 +68,62 @@ public class AppUpdaterPlugin extends Plugin {
             // 保留默认值
         }
 
+        JSArray abis = new JSArray();
+        if (Build.SUPPORTED_ABIS != null) {
+            for (String abi : Build.SUPPORTED_ABIS) {
+                if (abi != null && !abi.isEmpty()) {
+                    abis.put(abi);
+                }
+            }
+        }
         result.put("packageName", packageName);
         result.put("versionName", versionName);
         result.put("versionCode", versionCode);
         result.put("sdkInt", Build.VERSION.SDK_INT);
+        result.put("supportedAbis", abis);
         result.put("canRequestPackageInstalls", canInstall);
         result.put("isDirectFlavor", BuildConfig.IS_DIRECT_DISTRIBUTION);
         call.resolve(result);
+    }
+
+    /**
+     * 原生层拉取更新清单，彻底绕过 Android WebView 对 GitHub 302 -> release-assets 的 CORS 拦截。
+     */
+    @PluginMethod
+    public void fetchManifest(PluginCall call) {
+        String rawUrl = call.getString("url", "").trim();
+        Integer timeoutOpt = call.getInt("timeoutMs", AppUpdaterHelper.MANIFEST_READ_TIMEOUT_MS);
+        int timeoutMs = timeoutOpt != null ? timeoutOpt : AppUpdaterHelper.MANIFEST_READ_TIMEOUT_MS;
+
+        if (rawUrl.isEmpty() || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) {
+            call.reject("无效的更新清单地址", "INVALID_MANIFEST_URL");
+            return;
+        }
+
+        String userAgent = "GameStudio-Android/" + BuildConfig.VERSION_NAME;
+        Thread worker = new Thread(() -> {
+            try {
+                AppUpdaterHelper.ManifestFetchResult fetched = AppUpdaterHelper.fetchManifestText(
+                    rawUrl,
+                    userAgent,
+                    timeoutMs
+                );
+                JSObject res = new JSObject();
+                res.put("status", fetched.status);
+                res.put("body", fetched.body);
+                res.put("finalUrl", fetched.finalUrl);
+                call.resolve(res);
+            } catch (Exception err) {
+                String msg = err.getMessage() != null ? err.getMessage() : "清单拉取失败";
+                String code = msg.contains("2 MB")
+                    ? "MANIFEST_TOO_LARGE"
+                    : msg.contains("重定向")
+                        ? "MANIFEST_REDIRECT_ERROR"
+                        : "MANIFEST_FETCH_FAILED";
+                call.reject(msg, code);
+            }
+        }, "gs-manifest-fetcher");
+        worker.start();
     }
 
     @PluginMethod
@@ -153,7 +204,7 @@ public class AppUpdaterPlugin extends Plugin {
             return;
         }
 
-        String safeVer = versionLabel.replaceAll("[^A-Za-z0-9._-]", "_");
+        String safeVer = AppUpdaterHelper.sanitizeVersionLabel(versionLabel);
         File partFile = new File(updatesDir, "gamestudio-" + safeVer + ".apk.part");
         File finalApk = new File(updatesDir, "gamestudio-" + safeVer + ".apk");
 
@@ -175,41 +226,17 @@ public class AppUpdaterPlugin extends Plugin {
         HttpURLConnection conn = null;
         try {
             emitProgress("downloading", 0L, -1L, 0);
-            URL currentUrl = new URL(rawUrl);
-            int status = -1;
-            for (int redirects = 0; redirects < 6; redirects++) {
-                conn = (HttpURLConnection) currentUrl.openConnection();
-                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                conn.setReadTimeout(READ_TIMEOUT_MS);
-                conn.setInstanceFollowRedirects(false);
-                conn.setRequestMethod("GET");
-                conn.setRequestProperty("Cache-Control", "no-cache");
-
-                status = conn.getResponseCode();
-                if (status == HttpURLConnection.HTTP_MOVED_PERM
-                    || status == HttpURLConnection.HTTP_MOVED_TEMP
-                    || status == HttpURLConnection.HTTP_SEE_OTHER
-                    || status == 307
-                    || status == 308) {
-                    String location = conn.getHeaderField("Location");
-                    conn.disconnect();
-                    conn = null;
-                    if (location == null || location.trim().isEmpty()) {
-                        call.reject("APK 下载重定向缺少目标地址", "DOWNLOAD_REDIRECT_ERROR");
-                        return;
-                    }
-                    URL nextUrl = new URL(currentUrl, location.trim());
-                    String nextProto = nextUrl.getProtocol();
-                    if (!"https".equalsIgnoreCase(nextProto) && !"http".equalsIgnoreCase(nextProto)) {
-                        call.reject("APK 重定向协议非法: " + nextProto, "INVALID_APK_URL");
-                        return;
-                    }
-                    currentUrl = nextUrl;
-                    continue;
-                }
-                break;
-            }
-            if (conn == null || status < 200 || status >= 300) {
+            String userAgent = "GameStudio-Android/" + BuildConfig.VERSION_NAME;
+            AppUpdaterHelper.RedirectConnectionResult opened = AppUpdaterHelper.openFollowingRedirects(
+                rawUrl,
+                "*/*",
+                userAgent,
+                AppUpdaterHelper.CONNECT_TIMEOUT_MS,
+                AppUpdaterHelper.APK_READ_TIMEOUT_MS
+            );
+            conn = opened.connection;
+            int status = opened.status;
+            if (status < 200 || status >= 300) {
                 call.reject("APK 下载失败，HTTP 状态码: " + status, "DOWNLOAD_HTTP_ERROR");
                 return;
             }
@@ -242,7 +269,7 @@ public class AppUpdaterPlugin extends Plugin {
             }
 
             emitProgress("verifying", downloadedBytes, totalBytes, 100);
-            String actualSha256 = toHex(digest.digest());
+            String actualSha256 = AppUpdaterHelper.toHex(digest.digest());
             if (!expectedSha256.equals(actualSha256)) {
                 //noinspection ResultOfMethodCallIgnored
                 partFile.delete();
@@ -272,9 +299,23 @@ public class AppUpdaterPlugin extends Plugin {
             );
             Intent installIntent = new Intent(Intent.ACTION_VIEW);
             installIntent.setDataAndType(apkUri, APK_MIME);
+            installIntent.setClipData(ClipData.newRawUri("apk", apkUri));
             installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(installIntent);
+            Activity activity = getActivity();
+            if (activity != null && !activity.isFinishing()) {
+                activity.runOnUiThread(() -> {
+                    try {
+                        activity.startActivity(installIntent);
+                    } catch (Exception fallbackErr) {
+                        Intent retry = new Intent(installIntent);
+                        retry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(retry);
+                    }
+                });
+            } else {
+                installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(installIntent);
+            }
 
             JSObject res = new JSObject();
             res.put("started", true);
@@ -302,13 +343,5 @@ public class AppUpdaterPlugin extends Plugin {
         payload.put("totalBytes", totalBytes);
         payload.put("percent", percent);
         notifyListeners("apkDownloadProgress", payload);
-    }
-
-    private static String toHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) {
-            sb.append(String.format(Locale.ROOT, "%02x", b));
-        }
-        return sb.toString();
     }
 }

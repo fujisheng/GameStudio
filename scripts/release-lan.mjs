@@ -193,7 +193,42 @@ export function publishReleaseArtifactsToSlot(options) {
       buildApkSigningPayload(unsignedApk),
       options.ed25519PrivateKeyPath,
     );
-    androidApkEntry = { ...unsignedApk, signature };
+    const abiEntries = {};
+    if (Array.isArray(options.androidApk.abiApks) && options.androidApk.abiApks.length > 0) {
+      for (const abiItem of options.androidApk.abiApks) {
+        const abiName = String(abiItem?.abi || "").trim();
+        if (!abiName || !abiItem?.apkPath) continue;
+        const srcAbiApk = path.resolve(abiItem.apkPath);
+        if (!fs.existsSync(srcAbiApk)) continue;
+        const abiFileName = `GameStudio-android-v${options.version}-b${options.versionCode}-${abiName}.apk`;
+        const destAbiApk = path.join(artifactsDir, abiFileName);
+        fs.copyFileSync(srcAbiApk, destAbiApk);
+        const abiSha256 = computeSha256(destAbiApk);
+        const abiSizeBytes = fs.statSync(destAbiApk).size;
+        const abiSig = signEd25519Payload(
+          buildApkSigningPayload({
+            version: options.version,
+            versionCode: options.versionCode,
+            sha256: abiSha256,
+            sizeBytes: abiSizeBytes,
+            minSdkVersion,
+          }),
+          options.ed25519PrivateKeyPath,
+        );
+        abiEntries[abiName] = {
+          url: `${baseUrlPrefix}${abiFileName}`,
+          sha256: abiSha256,
+          signature: abiSig,
+          sizeBytes: abiSizeBytes,
+        };
+        checksumLines.push(`${abiSha256}  ${abiFileName}`);
+      }
+    }
+    androidApkEntry = {
+      ...unsignedApk,
+      signature,
+      ...(Object.keys(abiEntries).length > 0 ? { abis: abiEntries } : {}),
+    };
     checksumLines.push(`${sha256}  ${apkFileName}`);
   }
 

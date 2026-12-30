@@ -266,6 +266,19 @@ export class UpdateDistributionService {
             androidApk: {
               ...raw.androidApk,
               url: this.rewriteArtifactUrl(raw.androidApk.url, channel, baseOrigin),
+              ...(raw.androidApk.abis
+                ? {
+                    abis: Object.fromEntries(
+                      Object.entries(raw.androidApk.abis).map(([abi, variant]) => [
+                        abi,
+                        {
+                          ...variant,
+                          url: this.rewriteArtifactUrl(variant.url, channel, baseOrigin),
+                        },
+                      ]),
+                    ),
+                  }
+                : {}),
             },
           }
         : {}),

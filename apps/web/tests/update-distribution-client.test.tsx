@@ -12,9 +12,12 @@ import { NativeUpdateToast } from "../src/components/NativeUpdateToast";
 import {
   buildUpdateSources,
   checkForUpdates,
+  applyAndroidApkUpdate,
   applyMobileWebOtaUpdate,
+  formatUpdateError,
   notifyMobileAppReady,
   rollbackMobileWebBundle,
+  subscribeMobileUpdateProgress,
   getBlacklistedUpdateVersions,
   loadUpdatePreferences,
   saveUpdatePreferences,
@@ -925,5 +928,219 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
     await waitFor(() => {
       expect(remoteRestartCalls).toBe(1);
     });
+  });
+
+  it("bypasses WebView CORS on Capacitor via AppUpdater.fetchManifest and falls back to CapacitorHttp.get on legacy APKs", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    const arm64Sha = "2".repeat(64);
+    const universalSha = "1".repeat(64);
+    const signApk = (sha256: string, sizeBytes: number) =>
+      crypto
+        .sign(
+          null,
+          Buffer.from(
+            buildAndroidApkSigningPayload({
+              version: "0.9.4",
+              versionCode: 43,
+              sha256,
+              sizeBytes,
+              minSdkVersion: 23,
+            }),
+            "utf8",
+          ),
+          privateKey,
+        )
+        .toString("base64");
+
+    const manifest = {
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-30T10:00:00Z",
+      gitCommit: "abcdef1",
+      androidApk: {
+        version: "0.9.4",
+        versionCode: 43,
+        url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.4/GameStudio-android-v0.9.4-b43.apk",
+        sha256: universalSha,
+        signature: signApk(universalSha, 9200000),
+        sizeBytes: 9200000,
+        minSdkVersion: 23,
+        notes: "Release 0.9.4",
+        abis: {
+          "arm64-v8a": {
+            url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.4/GameStudio-android-v0.9.4-b43-arm64-v8a.apk",
+            sha256: arm64Sha,
+            signature: signApk(arm64Sha, 6100000),
+            sizeBytes: 6100000,
+          },
+        },
+      },
+    };
+
+    // Global window.fetch throws CORS TypeError on GitHub redirect — must NOT be hit!
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+
+    const nativeFetchManifest = vi.fn(async () => ({
+      status: 200,
+      body: JSON.stringify(manifest),
+      finalUrl: "https://release-assets.githubusercontent.com/mobile-manifest.json",
+    }));
+    const downloadApkSpy = vi.fn(async () => ({ started: true }));
+
+    (window as unknown as Record<string, unknown>).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        AppUpdater: {
+          getInstalledAppInfo: async () => ({
+            versionName: "0.9.3",
+            versionCode: 42,
+            canRequestPackageInstalls: true,
+            isDirectFlavor: true,
+            supportedAbis: ["arm64-v8a", "armeabi-v7a"],
+          }),
+          fetchManifest: nativeFetchManifest,
+          downloadAndInstallApk: downloadApkSpy,
+        },
+      },
+    };
+
+    const resNative = await checkForUpdates({
+      lanServerBaseUrl: "",
+      githubRepo: "fujisheng/GameStudio",
+      publicKeyBase64: pubBase64,
+      serverVersion: "0.9.4",
+    });
+    expect(nativeFetchManifest).toHaveBeenCalledTimes(1);
+    expect(resNative.status).toBe("update_available");
+    expect(resNative.mobilePlan?.androidApk?.version).toBe("0.9.4");
+
+    // Selected ABI must be arm64-v8a when supportedAbis includes arm64-v8a
+    await applyAndroidApkUpdate(resNative.mobilePlan!.androidApk!, {
+      publicKeyBase64: pubBase64,
+    });
+    expect(downloadApkSpy).toHaveBeenCalledWith({
+      url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.4/GameStudio-android-v0.9.4-b43-arm64-v8a.apk",
+      sha256: arm64Sha,
+      version: "0.9.4",
+    });
+
+    // Legacy APK (no AppUpdater.fetchManifest) must fall back to built-in CapacitorHttp.get
+    const capHttpGet = vi.fn(async () => ({
+      status: 200,
+      data: manifest,
+    }));
+    (window as unknown as Record<string, unknown>).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        AppUpdater: {
+          getInstalledAppInfo: async () => ({
+            versionName: "0.9.3",
+            versionCode: 42,
+            canRequestPackageInstalls: true,
+            isDirectFlavor: true,
+          }),
+        },
+        CapacitorHttp: {
+          get: capHttpGet,
+        },
+      },
+    };
+    const resLegacy = await checkForUpdates({
+      lanServerBaseUrl: "",
+      githubRepo: "fujisheng/GameStudio",
+      publicKeyBase64: pubBase64,
+      serverVersion: "0.9.4",
+    });
+    expect(capHttpGet).toHaveBeenCalledTimes(1);
+    expect(resLegacy.status).toBe("update_available");
+  });
+
+  it("formats Electron IPC errors cleanly, subscribes to mobile progress, and lets users retry after Android permission prompt", async () => {
+    const formatted = formatUpdateError(
+      new Error("Error invoking remote method 'gs:desktop:invoke': Error: This operation was aborted"),
+    );
+    expect(formatted.summary).not.toContain("Error invoking remote method");
+    expect(formatted.summary).toMatch(/超时|中断/);
+    expect(formatted.detail).toContain("This operation was aborted");
+
+    const permFormatted = formatUpdateError(new Error("INSTALL_PERMISSION_REQUIRED: 请先授权安装未知应用"));
+    expect(permFormatted.isPermissionRequired).toBe(true);
+
+    // Subscribe to mobile APK progress events
+    let apkListener: ((payload: Record<string, unknown>) => void) | null = null;
+    const removeSpy = vi.fn();
+    (window as unknown as Record<string, unknown>).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        AppUpdater: {
+          addListener: async (_name: string, fn: (payload: Record<string, unknown>) => void) => {
+            apkListener = fn;
+            return { remove: removeSpy };
+          },
+          openUnknownSourcesSettings: async () => ({ opened: true }),
+          downloadAndInstallApk: async () => {
+            throw new Error("INSTALL_PERMISSION_REQUIRED: 尚未授予「安装未知应用」权限");
+          },
+          getInstalledAppInfo: async () => ({
+            versionName: "0.9.2",
+            versionCode: 41,
+            canRequestPackageInstalls: false,
+            isDirectFlavor: true,
+          }),
+        },
+      },
+    };
+
+    const events: Array<{ phase: string; percent: number }> = [];
+    const unsub = subscribeMobileUpdateProgress((ev) => {
+      events.push({ phase: ev.phase, percent: ev.percent });
+    });
+    await waitFor(() => expect(apkListener).not.toBeNull());
+    apkListener!({ phase: "downloading", percent: 45, downloadedBytes: 450, totalBytes: 1000 });
+    expect(events).toEqual([{ phase: "downloading", percent: 45 }]);
+    unsub();
+
+    // NativeUpdateToast shows BOTH 去授权 and 重试安装 (no stuck button!) + expandable technical detail
+    const previewOutcome = {
+      platform: "mobile" as const,
+      status: "update_available" as const,
+      sourceKind: "github" as const,
+      sourceLabel: "GitHub Releases",
+      checkedAt: Date.now(),
+      currentVersion: "0.9.2",
+      currentWebBuildId: "b41",
+      mobilePlan: {
+        action: "native_apk_available" as const,
+        reason: "发现新版 Android 原生壳 0.9.3",
+        androidApk: {
+          version: "0.9.3",
+          versionCode: 42,
+          url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42.apk",
+          sha256: "a".repeat(64),
+          signature: "",
+          sizeBytes: 9189566,
+          minSdkVersion: 23,
+          notes: "v0.9.3",
+        },
+      },
+      message: "发现新版 Android 原生壳 0.9.3",
+      errors: [],
+    };
+    const user = userEvent.setup();
+    render(<NativeUpdateToast serverVersion="0.9.3" previewOutcome={previewOutcome} />);
+    const toast = await screen.findByTestId("native-update-toast");
+    await user.click(within(toast).getByTestId("native-update-apply-btn"));
+    expect(await within(toast).findByTestId("native-update-perm-btn")).toBeInTheDocument();
+    expect(within(toast).getByTestId("native-update-retry-btn")).toBeInTheDocument();
+    expect(within(toast).getByTestId("native-update-manual-link")).toBeInTheDocument();
+    expect(within(toast).getByTestId("native-update-error-details")).toBeInTheDocument();
   });
 });

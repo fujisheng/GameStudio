@@ -11,9 +11,13 @@ import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
   applyMobileWebOtaUpdate,
+  buildGithubReleasesUrl,
   checkForUpdates,
+  formatUpdateError,
   loadUpdatePreferences,
   openAndroidUnknownSourcesSettings,
+  subscribeMobileUpdateProgress,
+  type FormattedUpdateError,
   type UpdateCheckOutcome,
 } from "../lib/update-manager";
 
@@ -39,7 +43,7 @@ export function NativeUpdateToast({
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorInfo, setErrorInfo] = useState<FormattedUpdateError | null>(null);
   const [needsUnknownSourcesPerm, setNeedsUnknownSourcesPerm] = useState(false);
 
   useEffect(() => {
@@ -47,7 +51,7 @@ export function NativeUpdateToast({
       setProgressText(null);
       return;
     }
-    return subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
+    const unsubDesktop = subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
       if (payload.phase === "downloading" && payload.totalBytes && payload.totalBytes > 0) {
         const pct = Math.min(
           100,
@@ -58,7 +62,27 @@ export function NativeUpdateToast({
         setProgressText(payload.message);
       }
     });
+    const unsubMobile = subscribeMobileUpdateProgress((ev) => {
+      if (ev.message) {
+        setProgressText(ev.message);
+      }
+    });
+    return () => {
+      unsubDesktop();
+      unsubMobile();
+    };
   }, [applying]);
+
+  useEffect(() => {
+    if (!needsUnknownSourcesPerm || typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNeedsUnknownSourcesPerm(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [needsUnknownSourcesPerm]);
 
   useEffect(() => {
     if (previewOutcome) {
@@ -129,7 +153,7 @@ export function NativeUpdateToast({
 
   const handleApply = async () => {
     setApplying(true);
-    setErrorMsg(null);
+    setErrorInfo(null);
     setNeedsUnknownSourcesPerm(false);
     try {
       if (isDesktopUpdate) {
@@ -146,15 +170,17 @@ export function NativeUpdateToast({
         await applyAndroidApkUpdate(outcome.mobilePlan.androidApk);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "更新失败，当前版本未受损";
-      if (/INSTALL_PERMISSION_REQUIRED|安装未知应用/i.test(msg)) {
+      const formatted = formatUpdateError(err);
+      if (formatted.isPermissionRequired) {
         setNeedsUnknownSourcesPerm(true);
       }
-      setErrorMsg(msg);
+      setErrorInfo(formatted);
     } finally {
       setApplying(false);
     }
   };
+
+  const manualReleasesUrl = buildGithubReleasesUrl();
 
   const isMobileApkRequired =
     outcome.platform === "mobile" &&
@@ -176,14 +202,25 @@ export function NativeUpdateToast({
         <StudioIcon name="sparkles" size="sm" tone="accent" />
         <span className="min-w-0 flex-1 text-[var(--gs-text)]">{titleText}</span>
         {needsUnknownSourcesPerm ? (
-          <button
-            type="button"
-            data-testid="native-update-perm-btn"
-            onClick={() => void openAndroidUnknownSourcesSettings()}
-            className="gs-btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium"
-          >
-            去授权
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="native-update-perm-btn"
+              onClick={() => void openAndroidUnknownSourcesSettings()}
+              className="gs-btn-primary shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium"
+            >
+              去授权
+            </button>
+            <button
+              type="button"
+              data-testid="native-update-retry-btn"
+              disabled={applying}
+              onClick={() => void handleApply()}
+              className="gs-btn-secondary shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium disabled:opacity-60"
+            >
+              重试安装
+            </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -218,8 +255,30 @@ export function NativeUpdateToast({
           当前为移动网络，点击上方按钮即确认使用流量下载
         </div>
       )}
-      {errorMsg && (
-        <div className="text-[11px] text-[var(--gs-danger)]">{errorMsg}</div>
+      {errorInfo && (
+        <div className="space-y-1 text-[11px]">
+          <div className="text-[var(--gs-danger)]">{errorInfo.summary}</div>
+          <div className="flex flex-wrap items-center gap-2 gs-text-muted">
+            <a
+              data-testid="native-update-manual-link"
+              href={manualReleasesUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline hover:text-[var(--gs-text)]"
+            >
+              手动下载安装包
+            </a>
+          </div>
+          <details
+            data-testid="native-update-error-details"
+            className="gs-text-muted"
+          >
+            <summary className="cursor-pointer select-none">技术详情</summary>
+            <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]">
+              {errorInfo.detail}
+            </pre>
+          </details>
+        </div>
       )}
     </div>
     {isMobileApkRequired ? (
@@ -239,8 +298,21 @@ export function NativeUpdateToast({
             当前客户端版本过低，需要安装新版 Android 壳 v
             {outcome.mobilePlan?.androidApk?.version ?? ""} 后继续连接工作台。
           </p>
-          {errorMsg ? (
-            <div className="text-[11px] text-[var(--gs-danger)]">{errorMsg}</div>
+          {progressText ? (
+            <div className="text-[11px] gs-text-muted">{progressText}</div>
+          ) : null}
+          {errorInfo ? (
+            <div className="space-y-1 text-[11px]">
+              <div className="text-[var(--gs-danger)]">{errorInfo.summary}</div>
+              <a
+                href={manualReleasesUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-block underline gs-text-muted hover:text-[var(--gs-text)]"
+              >
+                手动下载安装包
+              </a>
+            </div>
           ) : null}
           <button
             type="button"

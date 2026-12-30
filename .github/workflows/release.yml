@@ -363,7 +363,8 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --tag "${RELEASE_TAG}" \
             --channel "${RELEASE_CHANNEL}" \
-            --mode "${RELEASE_MODE}"
+            --mode "${RELEASE_MODE}" \
+            --verify-desktop-signatures
       - name: Upload assembled manifests & checksums artifact
         uses: actions/upload-artifact@v4
         with:

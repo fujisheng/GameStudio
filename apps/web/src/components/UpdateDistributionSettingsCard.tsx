@@ -49,15 +49,19 @@ import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
   applyMobileWebOtaUpdate,
+  buildGithubReleasesUrl,
   buildUpdateSources,
   checkForUpdates,
   clearBlacklistedUpdateVersions,
+  formatUpdateError,
   getBlacklistedUpdateVersions,
   getInstalledMobileAppInfo,
   loadUpdatePreferences,
   openAndroidUnknownSourcesSettings,
   rollbackMobileWebBundle,
   saveUpdatePreferences,
+  subscribeMobileUpdateProgress,
+  type FormattedUpdateError,
   type InstalledMobileAppInfo,
   type UpdateCheckOutcome,
   type UpdatePreferences,
@@ -136,6 +140,7 @@ export function UpdateDistributionSettingsCard({
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(
     null,
   );
+  const [applyErrorInfo, setApplyErrorInfo] = useState<FormattedUpdateError | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
@@ -185,22 +190,35 @@ export function UpdateDistributionSettingsCard({
   );
 
   useEffect(() => {
-    if (!applying || !isDesktop) {
+    if (!applying || (!isDesktop && !isMobile)) {
       setUpdateProgressText(null);
       return;
     }
-    return subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
-      if (payload.phase === "downloading" && payload.totalBytes && payload.totalBytes > 0) {
-        const pct = Math.min(
-          100,
-          Math.round((payload.downloadedBytes / payload.totalBytes) * 100),
-        );
-        setUpdateProgressText(`正在下载桌面端 v${payload.version ?? ""}（${pct}%）`);
-      } else if (payload.message) {
-        setUpdateProgressText(payload.message);
-      }
-    });
-  }, [applying, isDesktop]);
+    const unsubDesktop = isDesktop
+      ? subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
+          if (payload.phase === "downloading" && payload.totalBytes && payload.totalBytes > 0) {
+            const pct = Math.min(
+              100,
+              Math.round((payload.downloadedBytes / payload.totalBytes) * 100),
+            );
+            setUpdateProgressText(`正在下载桌面端 v${payload.version ?? ""}（${pct}%）`);
+          } else if (payload.message) {
+            setUpdateProgressText(payload.message);
+          }
+        })
+      : () => undefined;
+    const unsubMobile = isMobile
+      ? subscribeMobileUpdateProgress((ev) => {
+          if (ev.message) {
+            setUpdateProgressText(ev.message);
+          }
+        })
+      : () => undefined;
+    return () => {
+      unsubDesktop();
+      unsubMobile();
+    };
+  }, [applying, isDesktop, isMobile]);
 
   useEffect(() => {
     void loadServerUpdateStatus(prefs.channel);
@@ -372,6 +390,7 @@ export function UpdateDistributionSettingsCard({
   const handleApplyUpdate = async () => {
     if (!checkOutcome || checkOutcome.status !== "update_available") return;
     setApplying(true);
+    setApplyErrorInfo(null);
     try {
       if (isDesktop && checkOutcome.desktopUpdate?.available) {
         await applyDesktopUpdate({
@@ -401,12 +420,12 @@ export function UpdateDistributionSettingsCard({
         onNotice?.("已拉起 Android 系统安装器，点击安装即可无缝保留数据升级");
       }
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "更新失败，当前版本未受影响";
-      if (/INSTALL_PERMISSION_REQUIRED|安装未知应用/i.test(msg)) {
+      const formatted = formatUpdateError(err);
+      setApplyErrorInfo(formatted);
+      if (formatted.isPermissionRequired) {
         await openAndroidUnknownSourcesSettings();
       }
-      onError?.(msg);
+      onError?.(formatted.summary);
     } finally {
       setApplying(false);
     }
@@ -757,6 +776,37 @@ export function UpdateDistributionSettingsCard({
             {updateProgressText}
           </div>
         )}
+        {applyErrorInfo && (
+          <div
+            data-testid="update-apply-error-banner"
+            className="gs-callout-warning space-y-1 px-4 py-2 text-[11px]"
+          >
+            <div className="text-[var(--gs-danger)]">{applyErrorInfo.summary}</div>
+            <div className="flex flex-wrap items-center gap-3 gs-text-muted">
+              <button
+                type="button"
+                className="underline hover:text-[var(--gs-text)]"
+                onClick={() => void handleApplyUpdate()}
+              >
+                重试更新
+              </button>
+              <a
+                href={buildGithubReleasesUrl(prefs.githubRepo)}
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-[var(--gs-text)]"
+              >
+                前往 GitHub 手动下载
+              </a>
+            </div>
+            <details className="gs-text-muted">
+              <summary className="cursor-pointer select-none">技术详情</summary>
+              <pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]">
+                {applyErrorInfo.detail}
+              </pre>
+            </details>
+          </div>
+        )}
         {serverNeedsRestart && (
           <div
             data-testid="update-server-stale-banner"
@@ -896,10 +946,20 @@ export function UpdateDistributionSettingsCard({
             )}
             {checkOutcome.desktopUpdate &&
               !checkOutcome.desktopUpdate.installDirWritable && (
-                <div className="mt-1 text-[var(--gs-warning)]">
-                  {isMacDesktop
-                    ? "应用目录不可写，请移至 ~/Applications/ 后重试更新。"
-                    : "应用安装目录不可写，请以管理员身份运行或从 GitHub Releases 下载最新安装包覆盖安装。"}
+                <div className="mt-1 space-y-1 text-[var(--gs-warning)]">
+                  <div>
+                    {isMacDesktop
+                      ? "应用目录不可写（或处于临时隔离路径），请将 GameStudio.app 移至 /Applications 后重试更新。"
+                      : "应用安装目录不可写，请以管理员身份运行或从 GitHub Releases 下载最新安装包覆盖安装。"}
+                  </div>
+                  <a
+                    href={buildGithubReleasesUrl(prefs.githubRepo)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-block underline hover:text-[var(--gs-text)]"
+                  >
+                    前往 GitHub 手动下载
+                  </a>
                 </div>
               )}
           </div>

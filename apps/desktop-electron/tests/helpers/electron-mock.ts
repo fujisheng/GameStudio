@@ -81,6 +81,10 @@ export const dialog = {
   showOpenDialog: async () => ({ canceled: true, filePaths: [] as string[] }),
 };
 
+export const net = {
+  fetch: (input: string | URL | Request, init?: RequestInit) => globalThis.fetch(input, init),
+};
+
 export const safeStorage = {
   isEncryptionAvailable: () => false,
   encryptString: () => Buffer.alloc(0),
@@ -108,6 +112,7 @@ export default {
   session,
   shell,
   dialog,
+  net,
   safeStorage,
   systemPreferences,
 };

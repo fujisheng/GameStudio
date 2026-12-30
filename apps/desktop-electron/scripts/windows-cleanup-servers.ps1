@@ -267,15 +267,30 @@ $portHealthzIsGameStudio = Test-GameStudioHealthz $Port
 $listeningPids = Get-ListeningPidsOnPort $Port
 
 $targetPids = New-Object 'System.Collections.Generic.Dictionary[int, string]'
+$desktopExeName = "$ProductName.exe"
+$desktopPids = New-Object 'System.Collections.Generic.HashSet[int]'
 foreach ($p in $procs) {
   $procId = 0
   try { $procId = [int]$p.ProcessId } catch { $procId = 0 }
   if ($procId -le 0 -or $ancestorPids.Contains($procId)) { continue }
   $name = [string]$p.Name
-  if ($name -ine "node.exe") { continue }
-
   $ep = [string]$p.ExecutablePath
   $cl = [string]$p.CommandLine
+
+  if ($name -ieq $desktopExeName) {
+    foreach ($idir in $candidateInstallDirs) {
+      if ($ep -and (Test-PathUnderDir $ep $idir)) {
+        if (-not $targetPids.ContainsKey($procId)) {
+          $targetPids[$procId] = "desktop_install_dir"
+          [void]$desktopPids.Add($procId)
+        }
+        break
+      }
+    }
+    continue
+  }
+
+  if ($name -ine "node.exe") { continue }
   $matchReason = ""
 
   foreach ($idir in $candidateInstallDirs) {
@@ -313,7 +328,12 @@ foreach ($kv in $targetPids.GetEnumerator()) {
   if ($listeningPids.Contains($procId)) { $targetedPort = $true }
   Write-Output "[gs-cleanup] stopping legacy GameStudio server PID=$procId reason=$reason"
   try {
-    $tkOut = (& $taskkillBin /PID $procId /T /F 2>&1 | Out-String).Trim()
+    if ($desktopPids.Contains($procId)) {
+      # Never pass /T for desktop host PIDs so an NSIS installer child can never self-terminate.
+      $tkOut = (& $taskkillBin /PID $procId /F 2>&1 | Out-String).Trim()
+    } else {
+      $tkOut = (& $taskkillBin /PID $procId /T /F 2>&1 | Out-String).Trim()
+    }
     $tkCode = $LASTEXITCODE
     if ($tkCode -ne 0 -and (Test-IsAccessDeniedText $tkOut)) {
       [void]$accessDeniedPids.Add($procId)

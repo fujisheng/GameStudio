@@ -858,7 +858,7 @@ async function main() {
     const sigRes = await signFileWithMinisign(archive, { keyFile: updKey, password: "", verifyPubkey: pubB64 });
     const sigOk = await verifyMinisignSignature(archive, sigRes.signature, pubB64);
     const sigBad = await verifyMinisignSignature(Buffer.concat([fs.readFileSync(archive), Buffer.from("X")]), sigRes.signature, pubB64);
-    applyMacosAppSwap({ archivePath: archive, targetAppPath: oldApp, stagingDir: path.join(updDir, "stage") });
+    await applyMacosAppSwap({ archivePath: archive, targetAppPath: oldApp, stagingDir: path.join(updDir, "stage") });
     const swappedPlist = fs.readFileSync(path.join(oldApp, "Contents", "Info.plist"), "utf8");
     summary.checks.minisignUpdateE2e = {
       ok: sigOk.valid && !sigBad.valid && swappedPlist.includes("<string>9.9.9</string>"),

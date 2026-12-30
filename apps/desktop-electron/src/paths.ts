@@ -1369,10 +1369,26 @@ export function resolveCurrentAppBundlePath(execPath: string = process.execPath)
   return path.dirname(clean);
 }
 
+export function isMacAppTranslocated(bundlePath: string | null | undefined): boolean {
+  if (!bundlePath) return false;
+  return bundlePath.replace(/\\/g, "/").toLowerCase().includes("/apptranslocation/");
+}
+
 export function isInstallDirWritable(bundlePath: string | null = resolveCurrentAppBundlePath()): boolean {
   if (!bundlePath) return true;
-  const parent = path.dirname(bundlePath) || bundlePath;
-  const probe = path.join(parent, `.gamestudio-write-probe-${process.pid}-${Date.now()}`);
+  if (isMacAppTranslocated(bundlePath)) return false;
+  let targetDir: string;
+  if (bundlePath.endsWith(".app")) {
+    targetDir = path.dirname(bundlePath) || bundlePath;
+  } else {
+    try {
+      const st = fs.statSync(bundlePath);
+      targetDir = st.isDirectory() ? bundlePath : path.dirname(bundlePath) || bundlePath;
+    } catch {
+      targetDir = bundlePath;
+    }
+  }
+  const probe = path.join(targetDir, `.gamestudio-write-probe-${process.pid}-${Date.now()}`);
   try {
     const fd = fs.openSync(probe, "wx");
     fs.closeSync(fd);

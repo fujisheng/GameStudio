@@ -1,7 +1,9 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   DEFAULT_MINISIGN_PUBKEY_B64,
   type DesktopUpdateCheckResult,
@@ -10,9 +12,22 @@ import {
 import {
   compareSemverStrings,
   isInstallDirWritable,
+  isMacAppTranslocated,
   parseNodeSemver,
   resolveCurrentAppBundlePath,
 } from "./paths.js";
+
+const execFileAsync = promisify(execFile);
+
+export type UpdateFetchLike = (
+  input: string | URL,
+  init?: RequestInit,
+) => Promise<Response>;
+
+const DEFAULT_MAX_REDIRECTS = 10;
+const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
+const DEFAULT_MAX_TOTAL_TIMEOUT_MS = 30 * 60_000;
+const DEFAULT_PROGRESS_THROTTLE_MS = 150;
 
 const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
@@ -409,7 +424,9 @@ export function parseDesktopUpdateResponse(params: {
     const entry =
       platforms[params.platformKey] ??
       (params.platformKey === "darwin-arm64" ? platforms["darwin-aarch64"] : undefined) ??
-      (params.platformKey === "darwin-aarch64" ? platforms["darwin-universal"] : undefined);
+      (params.platformKey === "darwin-aarch64" || params.platformKey === "darwin-x86_64"
+        ? platforms["darwin-universal"]
+        : undefined);
     if (!entry || typeof entry !== "object") {
       return null;
     }
@@ -442,6 +459,107 @@ export function parseDesktopUpdateResponse(params: {
   };
 }
 
+function isRedirectStatus(status: number): boolean {
+  return (
+    status === 301 ||
+    status === 302 ||
+    status === 303 ||
+    status === 307 ||
+    status === 308
+  );
+}
+
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lk = k.toLowerCase();
+    if (lk === "authorization" || lk === "cookie") continue;
+    next[k] = v;
+  }
+  return next;
+}
+
+function describeFetchError(err: unknown, context?: { abortedReason?: "idle" | "total" | null; idleTimeoutMs?: number }): string {
+  if (context?.abortedReason === "idle") {
+    const secs = Math.max(1, Math.round((context.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS) / 1000));
+    return `下载连接空闲超时（连续 ${secs} 秒未收到数据，请检查网络或代理设置）`;
+  }
+  if (context?.abortedReason === "total") {
+    return "下载总耗时超过上限，请稍后重试或手动下载安装包";
+  }
+  if (err instanceof Error) {
+    const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+    const suffix = cause?.code ? ` (${cause.code})` : cause?.message ? ` (${cause.message})` : "";
+    return `${err.message}${suffix}`;
+  }
+  return String(err);
+}
+
+function isNonRetryableDownloadError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /HTTP 4\d\d|HTTPS|降级|凭据|协议|重定向|Location|ENOSPC|EACCES|EPERM/i.test(msg);
+}
+
+export async function fetchFollowingSafeRedirects(params: {
+  url: string;
+  init?: RequestInit;
+  fetchImpl?: UpdateFetchLike;
+  maxRedirects?: number;
+  initialPolicy?: EndpointTransportPolicy;
+  userAgent?: string;
+}): Promise<{ response: Response; finalUrl: string }> {
+  const fetchFn: UpdateFetchLike =
+    params.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const maxRedirects = params.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+  let currentUrl = params.url;
+  const initialPolicy = params.initialPolicy ?? classifyUpdateEndpoint(currentUrl);
+  let currentOrigin = new URL(currentUrl).origin;
+
+  let headers: Record<string, string> = {};
+  if (params.init?.headers) {
+    const rawHeaders = new Headers(params.init.headers);
+    rawHeaders.forEach((v, k) => {
+      headers[k] = v;
+    });
+  }
+  if (params.userAgent && !Object.keys(headers).some((k) => k.toLowerCase() === "user-agent")) {
+    headers["User-Agent"] = params.userAgent;
+  }
+
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const hopPolicy = classifyUpdateEndpoint(currentUrl);
+    if (initialPolicy === "StrictHttps" && hopPolicy !== "StrictHttps") {
+      throw new Error(`已阻止 HTTPS 更新源降级重定向到非 HTTPS 地址: ${currentUrl}`);
+    }
+    const res = await fetchFn(currentUrl, {
+      ...params.init,
+      headers,
+      redirect: "manual",
+    });
+    if (isRedirectStatus(res.status)) {
+      const location = res.headers.get("location");
+      if (!location || !location.trim()) {
+        throw new Error(`更新源重定向缺少 Location 响应头 (HTTP ${res.status})`);
+      }
+      const nextUrl = new URL(location.trim(), currentUrl).toString();
+      const nextPolicy = classifyUpdateEndpoint(nextUrl);
+      if (initialPolicy === "StrictHttps" && nextPolicy !== "StrictHttps") {
+        throw new Error(`已阻止 HTTPS 更新源降级重定向到非 HTTPS 地址: ${nextUrl}`);
+      }
+      const nextOrigin = new URL(nextUrl).origin;
+      if (nextOrigin !== currentOrigin) {
+        headers = stripSensitiveHeaders(headers);
+      }
+      currentUrl = nextUrl;
+      currentOrigin = nextOrigin;
+      continue;
+    }
+    return { response: res, finalUrl: currentUrl };
+  }
+
+  throw new Error(`更新源重定向次数超过上限（${maxRedirects} 次）`);
+}
+
 async function fetchManifestCandidate(params: {
   rawEndpoint: string;
   endpointIndex: number;
@@ -450,6 +568,7 @@ async function fetchManifestCandidate(params: {
   platformKey: string;
   currentVersion: string;
   timeoutMs: number;
+  fetchImpl?: UpdateFetchLike;
 }): Promise<{
   checkedUrl: string;
   candidate: ResolvedDesktopUpdateCandidate | null;
@@ -459,22 +578,28 @@ async function fetchManifestCandidate(params: {
     arch: params.arch,
     currentVersion: params.currentVersion,
   });
-  classifyUpdateEndpoint(expanded);
+  const initialPolicy = classifyUpdateEndpoint(expanded);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), params.timeoutMs);
   try {
-    const res = await fetch(expanded, {
-      method: "GET",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-      signal: controller.signal,
+    const { response: res, finalUrl } = await fetchFollowingSafeRedirects({
+      url: expanded,
+      init: {
+        method: "GET",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      },
+      fetchImpl: params.fetchImpl,
+      initialPolicy,
+      userAgent: `GameStudio-Desktop-Updater/${params.currentVersion}`,
     });
     if (res.status === 204) {
       return { checkedUrl: expanded, candidate: null };
     }
     if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+      throw new Error(`HTTP ${res.status} (${finalUrl})`);
     }
     const bodyJson = (await res.json()) as unknown;
     const candidate = parseDesktopUpdateResponse({
@@ -499,6 +624,7 @@ export async function checkDesktopUpdate(
     arch?: string;
     installDirWritable?: boolean;
     timeoutMs?: number;
+    fetchImpl?: UpdateFetchLike;
   },
 ): Promise<DesktopUpdateCheckResult> {
   const { target, arch, platformKey } = resolvePlatformTargetArch(opts.platform, opts.arch);
@@ -529,6 +655,7 @@ export async function checkDesktopUpdate(
         platformKey,
         currentVersion: opts.currentVersion,
         timeoutMs,
+        fetchImpl: opts.fetchImpl,
       });
       if (candidate) {
         candidates.push(candidate);
@@ -536,7 +663,7 @@ export async function checkDesktopUpdate(
         firstUpToDateSource = expanded;
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = describeFetchError(err);
       errors.push(checkedEndpoints.includes(expandedForError) ? `${expandedForError}: ${msg}` : msg);
     }
   }
@@ -570,24 +697,112 @@ export async function checkDesktopUpdate(
   };
 }
 
-export function applyMacosAppSwap(opts: {
+export function cleanupStaleStagingFiles(
+  stagingDir: string,
+  opts?: { maxAgeMs?: number; preservePath?: string | null },
+): void {
+  if (!stagingDir || !fs.existsSync(stagingDir)) return;
+  const maxAgeMs = opts?.maxAgeMs ?? 60 * 60 * 1000;
+  const preserveAbs = opts?.preservePath ? path.resolve(opts.preservePath) : null;
+  const now = Date.now();
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(stagingDir);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!name.startsWith("update-") && !name.startsWith("extract-")) continue;
+    const full = path.join(stagingDir, name);
+    if (preserveAbs && path.resolve(full) === preserveAbs) continue;
+    try {
+      const st = fs.statSync(full);
+      if (maxAgeMs <= 0 || now - st.mtimeMs >= maxAgeMs) {
+        fs.rmSync(full, { recursive: true, force: true });
+      }
+    } catch {
+      // ignore EBUSY / locked files from an active installer
+    }
+  }
+}
+
+export function buildWindowsDelayedInstallerCommand(params: {
+  installerPath: string;
+  parentPid: number;
+  waitTimeoutMs?: number;
+}): { executable: string; args: string[] } {
+  const escapedPath = params.installerPath.replace(/'/g, "''");
+  const maxWaitSec = Math.max(2, Math.ceil((params.waitTimeoutMs ?? 15_000) / 1000));
+  const iterations = Math.max(20, maxWaitSec * 10);
+  const psScript = [
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `$parentPid = ${Math.max(0, Math.floor(params.parentPid))}`,
+    `$installer = '${escapedPath}'`,
+    `if ($parentPid -gt 0) { for ($i = 0; $i -lt ${iterations}; $i++) { if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 100 } }`,
+    `Start-Sleep -Milliseconds 300`,
+    `Start-Process -FilePath $installer -ArgumentList '/S'`,
+  ].join("; ");
+  const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+  return {
+    executable: "powershell.exe",
+    args: [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-WindowStyle",
+      "Hidden",
+      "-EncodedCommand",
+      encoded,
+    ],
+  };
+}
+
+export async function applyMacosAppSwap(opts: {
   archivePath: string;
   targetAppPath: string;
   stagingDir: string;
-}): { swappedAppName: string } {
-  const extractDir = path.join(opts.stagingDir, `extract-${Date.now()}-${process.pid}`);
+}): Promise<{ swappedAppName: string }> {
+  // Always extract inside the SAME parent directory as targetAppPath so POSIX rename(2)
+  // is guaranteed same-volume atomic (eliminates EXDEV when userData is on another APFS volume).
+  const targetParent = path.dirname(opts.targetAppPath);
+  fs.mkdirSync(targetParent, { recursive: true });
+  const extractDir = path.join(
+    targetParent,
+    `.GameStudio-update-extract-${Date.now()}-${process.pid}`,
+  );
   fs.mkdirSync(extractDir, { recursive: true });
   try {
-    execFileSync("tar", ["-xzf", opts.archivePath, "-C", extractDir]);
+    await execFileAsync("tar", [
+      "-xzpf",
+      opts.archivePath,
+      "--no-same-owner",
+      "-C",
+      extractDir,
+    ]);
     const appBundleName = fs
       .readdirSync(extractDir)
       .find((entry) => entry.endsWith(".app"));
     if (!appBundleName) {
-      throw new Error("Archive did not contain a .app bundle");
+      throw new Error("更新压缩包内未找到 .app 应用包");
     }
     const newAppPath = path.join(extractDir, appBundleName);
-    if (!fs.existsSync(path.join(newAppPath, "Contents", "Info.plist"))) {
-      throw new Error("Extracted .app missing Contents/Info.plist");
+    const infoPlistPath = path.join(newAppPath, "Contents", "Info.plist");
+    if (!fs.existsSync(infoPlistPath)) {
+      throw new Error("解压后的 .app 缺少 Contents/Info.plist");
+    }
+    const macosDir = path.join(newAppPath, "Contents", "MacOS");
+    if (!fs.existsSync(macosDir) || fs.readdirSync(macosDir).length === 0) {
+      throw new Error("解压后的 .app 缺少 Contents/MacOS 可执行文件");
+    }
+
+    // Best-effort clear quarantine attribute on newly extracted staging bundle (never touches TCC).
+    if (process.platform === "darwin") {
+      try {
+        await execFileAsync("xattr", ["-dr", "com.apple.quarantine", newAppPath]);
+      } catch {
+        // ignore if xattr missing or attribute absent
+      }
     }
 
     const backupPath = `${opts.targetAppPath}.prev-${Date.now()}`;
@@ -607,15 +822,20 @@ export function applyMacosAppSwap(opts: {
       }
       throw err;
     }
+    fs.rmSync(opts.archivePath, { force: true });
     return { swappedAppName: appBundleName };
   } finally {
     fs.rmSync(extractDir, { recursive: true, force: true });
   }
 }
 
-export function installWindowsNsisPassive(installerPath: string): Promise<void> {
+function spawnDetachedOnce(
+  executable: string,
+  args: readonly string[],
+  spawnFn: typeof spawn,
+): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(installerPath, ["/S"], {
+    const child: ChildProcess = spawnFn(executable, [...args], {
       detached: true,
       windowsHide: true,
       stdio: "ignore",
@@ -628,70 +848,205 @@ export function installWindowsNsisPassive(installerPath: string): Promise<void> 
   });
 }
 
-async function downloadFileWithProgress(params: {
+export async function installWindowsNsisPassive(
+  installerPath: string,
+  opts?: {
+    waitForPid?: number | null;
+    waitTimeoutMs?: number;
+    spawnImpl?: typeof spawn;
+    retryDelayMs?: number;
+  },
+): Promise<void> {
+  const spawnFn = opts?.spawnImpl ?? spawn;
+  const retryDelayMs = opts?.retryDelayMs ?? 250;
+  const waitForPid = opts?.waitForPid === undefined ? process.pid : opts.waitForPid;
+
+  const trySpawnWithRetry = async (exe: string, args: readonly string[]) => {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        await spawnDetachedOnce(exe, args, spawnFn);
+        return;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== "EBUSY" && code !== "EACCES") {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+  };
+
+  if (waitForPid && waitForPid > 0) {
+    const delayed = buildWindowsDelayedInstallerCommand({
+      installerPath,
+      parentPid: waitForPid,
+      waitTimeoutMs: opts?.waitTimeoutMs,
+    });
+    try {
+      await trySpawnWithRetry(delayed.executable, delayed.args);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code !== "ENOENT") {
+        throw err;
+      }
+    }
+  }
+  await trySpawnWithRetry(installerPath, ["/S"]);
+}
+
+async function downloadFileOnce(params: {
   url: string;
   destPath: string;
   version: string;
-  timeoutMs: number;
+  idleTimeoutMs: number;
+  maxTotalTimeoutMs: number;
+  fetchImpl?: UpdateFetchLike;
   onProgress: (ev: DesktopUpdateProgressEvent) => void;
 }): Promise<void> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+  let abortedReason: "idle" | "total" | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      abortedReason = "idle";
+      controller.abort();
+    }, params.idleTimeoutMs);
+  };
+  const totalTimer = setTimeout(() => {
+    abortedReason = "total";
+    controller.abort();
+  }, params.maxTotalTimeoutMs);
+  resetIdle();
+
   const out = fs.createWriteStream(params.destPath);
+  let streamError: Error | null = null;
+  const handleStreamError = (err: Error) => {
+    streamError = err;
+  };
+  out.on("error", handleStreamError);
+
   try {
-    const res = await fetch(params.url, {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal,
+    const { response: res } = await fetchFollowingSafeRedirects({
+      url: params.url,
+      init: {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      },
+      fetchImpl: params.fetchImpl,
+      userAgent: `GameStudio-Desktop-Updater/${params.version}`,
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
     const lenHeader = res.headers.get("content-length");
-    const totalBytes = lenHeader ? Number.parseInt(lenHeader, 10) : null;
+    const parsedLen = lenHeader ? Number.parseInt(lenHeader, 10) : NaN;
+    const totalBytes = Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : null;
     let downloadedBytes = 0;
+    let lastProgressAt = 0;
 
-    if (!res.body) {
-      const buf = Buffer.from(await res.arrayBuffer());
-      out.write(buf);
-      downloadedBytes = buf.length;
+    const emitThrottled = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastProgressAt < DEFAULT_PROGRESS_THROTTLE_MS) return;
+      lastProgressAt = now;
       params.onProgress({
         phase: "downloading",
         downloadedBytes,
-        totalBytes: Number.isFinite(totalBytes) ? totalBytes : downloadedBytes,
+        totalBytes,
         version: params.version,
         message: null,
       });
+    };
+
+    if (!res.body) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      resetIdle();
+      if (streamError) throw streamError;
+      if (!out.write(buf)) {
+        await once(out, "drain");
+      }
+      downloadedBytes = buf.length;
+      emitThrottled(true);
     } else {
       const reader = res.body.getReader();
       while (true) {
+        if (streamError) throw streamError;
         const { done, value } = await reader.read();
         if (done) break;
         if (value && value.byteLength > 0) {
-          out.write(Buffer.from(value));
+          resetIdle();
+          if (!out.write(Buffer.from(value))) {
+            await once(out, "drain");
+          }
           downloadedBytes += value.byteLength;
-          params.onProgress({
-            phase: "downloading",
-            downloadedBytes,
-            totalBytes: totalBytes !== null && Number.isFinite(totalBytes) ? totalBytes : null,
-            version: params.version,
-            message: null,
-          });
+          emitThrottled(downloadedBytes === value.byteLength);
         }
       }
+      emitThrottled(true);
     }
 
+    if (streamError) throw streamError;
     await new Promise<void>((resolve, reject) => {
-      out.end(() => resolve());
-      out.on("error", reject);
+      const onClose = () => {
+        out.off("error", onErr);
+        if (streamError) reject(streamError);
+        else resolve();
+      };
+      const onErr = (err: Error) => {
+        out.off("close", onClose);
+        reject(err);
+      };
+      out.once("close", onClose);
+      out.once("error", onErr);
+      out.end();
     });
   } catch (err) {
     out.destroy();
     fs.rmSync(params.destPath, { force: true });
-    throw err;
+    throw new Error(describeFetchError(err, { abortedReason, idleTimeoutMs: params.idleTimeoutMs }));
   } finally {
-    clearTimeout(timer);
+    if (idleTimer) clearTimeout(idleTimer);
+    clearTimeout(totalTimer);
   }
+}
+
+async function downloadFileWithProgress(params: {
+  url: string;
+  destPath: string;
+  version: string;
+  idleTimeoutMs: number;
+  maxTotalTimeoutMs: number;
+  maxRetries?: number;
+  fetchImpl?: UpdateFetchLike;
+  onProgress: (ev: DesktopUpdateProgressEvent) => void;
+}): Promise<void> {
+  const maxRetries = params.maxRetries ?? 2;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      await downloadFileOnce(params);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= maxRetries || isNonRetryableDownloadError(err)) {
+        throw err;
+      }
+      params.onProgress({
+        phase: "downloading",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: params.version,
+        message: `下载中断，正在第 ${attempt + 1} 次自动重试...`,
+      });
+      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
 export interface InstallDesktopUpdateDeps {
@@ -702,14 +1057,20 @@ export interface InstallDesktopUpdateDeps {
   platform?: NodeJS.Platform;
   arch?: string;
   installDirWritable?: boolean;
+  fetchImpl?: UpdateFetchLike;
   onProgress?: (ev: DesktopUpdateProgressEvent) => void;
   setUpdating?: (val: boolean) => void;
   writeUpgradeMarker?: (version: string) => void;
   clearUpgradeMarker?: () => void;
   stopLocalServerBeforeInstall?: () => Promise<void>;
+  prepareBeforeExternalInstaller?: () => Promise<void>;
+  runWindowsInstaller?: (installerPath: string) => Promise<void>;
   quitForExternalInstaller?: () => void;
   relaunch?: () => void;
   timeoutMs?: number;
+  idleTimeoutMs?: number;
+  maxTotalTimeoutMs?: number;
+  maxRetries?: number;
 }
 
 export async function installDesktopUpdate(
@@ -722,13 +1083,17 @@ export async function installDesktopUpdate(
   deps: InstallDesktopUpdateDeps,
 ): Promise<string> {
   const platform = deps.platform ?? process.platform;
-  const writable =
-    deps.installDirWritable ??
-    isInstallDirWritable(deps.targetAppPath ?? resolveCurrentAppBundlePath());
+  const resolvedTargetApp = deps.targetAppPath ?? resolveCurrentAppBundlePath();
+  const writable = deps.installDirWritable ?? isInstallDirWritable(resolvedTargetApp);
   if (!writable) {
+    if (platform === "darwin" && isMacAppTranslocated(resolvedTargetApp)) {
+      throw new Error(
+        "当前 GameStudio.app 正处于 macOS 临时隔离路径（AppTranslocation）下，无法原地更新。请先将应用拖入「应用程序」(/Applications) 目录后重新打开再更新。",
+      );
+    }
     if (platform === "darwin") {
       throw new Error(
-        "当前 GameStudio.app 所在目录不可写，无法原地覆盖更新。请先将 GameStudio.app 移至 ~/Applications/ 后重试。",
+        "当前 GameStudio.app 所在目录不可写，无法原地覆盖更新。请先将 GameStudio.app 移至 /Applications 或 ~/Applications/ 后重试。",
       );
     }
     throw new Error(
@@ -740,6 +1105,7 @@ export async function installDesktopUpdate(
   const errors: string[] = [];
   let sawUpToDate = false;
   const available: ResolvedDesktopUpdateCandidate[] = [];
+  const manifestTimeoutMs = deps.timeoutMs ?? 15_000;
 
   for (let i = 0; i < args.endpoints.length; i += 1) {
     const raw = args.endpoints[i]!;
@@ -751,7 +1117,8 @@ export async function installDesktopUpdate(
         arch,
         platformKey,
         currentVersion: deps.currentVersion,
-        timeoutMs: deps.timeoutMs ?? 60_000,
+        timeoutMs: manifestTimeoutMs,
+        fetchImpl: deps.fetchImpl,
       });
       if (candidate) {
         available.push(candidate);
@@ -759,7 +1126,7 @@ export async function installDesktopUpdate(
         sawUpToDate = true;
       }
     } catch (err) {
-      errors.push(`${raw}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`${raw}: ${describeFetchError(err)}`);
     }
   }
 
@@ -793,8 +1160,12 @@ export async function installDesktopUpdate(
   deps.writeUpgradeMarker?.(targetVersion);
 
   fs.mkdirSync(deps.stagingDir, { recursive: true });
+  cleanupStaleStagingFiles(deps.stagingDir);
   const ext = platform === "win32" ? "-setup.exe" : ".app.tar.gz";
   const archivePath = path.join(deps.stagingDir, `update-${targetVersion}-${Date.now()}${ext}`);
+
+  const idleTimeoutMs = deps.idleTimeoutMs ?? deps.timeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+  const maxTotalTimeoutMs = deps.maxTotalTimeoutMs ?? DEFAULT_MAX_TOTAL_TIMEOUT_MS;
 
   try {
     emitProgress({
@@ -805,16 +1176,23 @@ export async function installDesktopUpdate(
       message: `正在下载并校验桌面端 v${targetVersion}...`,
     });
 
-    if (platform === "win32" && deps.stopLocalServerBeforeInstall) {
-      await deps.stopLocalServerBeforeInstall();
-    }
-
     await downloadFileWithProgress({
       url: chosen.downloadUrl,
       destPath: archivePath,
       version: targetVersion,
-      timeoutMs: deps.timeoutMs ?? 60_000,
+      idleTimeoutMs,
+      maxTotalTimeoutMs,
+      maxRetries: deps.maxRetries,
+      fetchImpl: deps.fetchImpl,
       onProgress: emitProgress,
+    });
+
+    emitProgress({
+      phase: "verifying",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: targetVersion,
+      message: "正在校验安装包 Minisign Ed25519 数字签名...",
     });
 
     const verify = await verifyMinisignSignature(
@@ -831,29 +1209,39 @@ export async function installDesktopUpdate(
       downloadedBytes: 0,
       totalBytes: null,
       version: targetVersion,
-      message: "Minisign 验签通过，正在替换应用包并准备重启服务端...",
+      message: "Minisign 验签通过，正在替换应用包并准备重启...",
     });
 
     if (platform === "darwin") {
-      const targetApp = deps.targetAppPath ?? resolveCurrentAppBundlePath();
+      const targetApp = resolvedTargetApp;
       if (!targetApp || !targetApp.endsWith(".app")) {
         throw new Error(
           `当前运行实例不是打包后的 .app（${targetApp ?? "unknown"}），请在打包版应用中执行原位更新`,
         );
       }
-      applyMacosAppSwap({
+      await applyMacosAppSwap({
         archivePath,
         targetAppPath: targetApp,
         stagingDir: deps.stagingDir,
       });
+      if (deps.stopLocalServerBeforeInstall) {
+        await deps.stopLocalServerBeforeInstall();
+      }
     } else if (platform === "win32") {
-      await installWindowsNsisPassive(archivePath);
+      // Stop local server STRICTLY AFTER download & Minisign verification succeed (fixes LAN ECONNREFUSED & leaves backend alive on failed download).
+      if (deps.stopLocalServerBeforeInstall) {
+        await deps.stopLocalServerBeforeInstall();
+      }
+      if (deps.prepareBeforeExternalInstaller) {
+        await deps.prepareBeforeExternalInstaller();
+      }
+      if (deps.runWindowsInstaller) {
+        await deps.runWindowsInstaller(archivePath);
+      } else {
+        await installWindowsNsisPassive(archivePath);
+      }
     } else {
       throw new Error(`当前平台 (${platform}) 暂不支持自动原地更新安装`);
-    }
-
-    if (platform !== "win32" && deps.stopLocalServerBeforeInstall) {
-      await deps.stopLocalServerBeforeInstall();
     }
 
     emitProgress({
@@ -861,7 +1249,7 @@ export async function installDesktopUpdate(
       downloadedBytes: 0,
       totalBytes: null,
       version: targetVersion,
-      message: `v${targetVersion} 安装完成，正在原位重启桌面端与本地服务端...`,
+      message: `v${targetVersion} 安装完成，正在原位重启桌面端...`,
     });
 
     if (args.relaunch !== false) {
