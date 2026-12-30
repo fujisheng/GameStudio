@@ -1676,8 +1676,23 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
   }
 }
 
+@keyframes gsViewFadeOnly {
+  from {
+    opacity: 0.94;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .gs-view-enter {
   animation: gsViewEnter 110ms var(--gs-ease-standard);
+}
+
+/* Pin top-level 3+1 stage at y = 0 so fused desktop topbars never shift under native window controls */
+[data-testid="main-view-stage"].gs-view-enter {
+  animation: gsViewFadeOnly 110ms var(--gs-ease-standard);
+  transform: none;
 }
 
 @keyframes gsMsgEnter {
