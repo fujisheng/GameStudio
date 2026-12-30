@@ -632,6 +632,21 @@ function spawnTrackedExe(exePath, args, env, cwd) {
   };
 }
 
+export function derivePhaseETargetVersion(installedVersion) {
+  const cleaned = String(installedVersion || "").trim().replace(/^v/i, "");
+  const core = cleaned.split(/[-+]/)[0] || "";
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(core);
+  if (!match) {
+    throw new Error(
+      `Invalid installed app version for Phase E target derivation: ${String(installedVersion)}`,
+    );
+  }
+  const major = Number.parseInt(match[1], 10);
+  const minor = Number.parseInt(match[2], 10);
+  const patch = Number.parseInt(match[3], 10);
+  return `${major}.${minor}.${patch + 1}-e2e`;
+}
+
 export async function startMockWindowsUpdateReleaseServers({
   targetVersion,
   installerBytes,
@@ -2064,7 +2079,13 @@ async function main() {
     fs.mkdirSync(userDataDirE, { recursive: true });
     lastDataDirForLogs = dataDirE;
 
-    const dummyInstallerPath = path.join(phaseEDir, "GameStudio_0.9.4-e2e_x64-setup.exe");
+    const installedAppPkg = JSON.parse(
+      fs.readFileSync(path.join(installDir, "resources", "app", "package.json"), "utf8"),
+    );
+    const installedAppVersion = String(installedAppPkg?.version || "").trim();
+    const phaseETargetVersion = derivePhaseETargetVersion(installedAppVersion);
+
+    const dummyInstallerPath = path.join(phaseEDir, `GameStudio_${phaseETargetVersion}_x64-setup.exe`);
     const dummyInstallerBytes = Buffer.alloc(256 * 1024, 0x4d);
     dummyInstallerBytes.write("MZ", 0, "ascii");
     fs.writeFileSync(dummyInstallerPath, dummyInstallerBytes);
@@ -2084,7 +2105,7 @@ async function main() {
     const cdpPortE = await getFreePort();
     let localServerAliveDuringDownload = false;
     const mockE = await startMockWindowsUpdateReleaseServers({
-      targetVersion: "0.9.4-e2e",
+      targetVersion: phaseETargetVersion,
       installerBytes: dummyInstallerBytes,
       signature: sigE,
       tamperedBytes: tamperedBytesE,
@@ -2150,7 +2171,7 @@ async function main() {
         `window.gsDesktop.invoke("check_desktop_update", { endpoints: [${JSON.stringify(mockE.manifestUrl)}] })`,
         true,
       );
-      if (!checkE?.available || checkE.version !== "0.9.4-e2e" || checkE.installDirWritable !== true) {
+      if (!checkE?.available || checkE.version !== phaseETargetVersion || checkE.installDirWritable !== true) {
         throw new Error(`Phase E check_desktop_update failed: ${JSON.stringify(checkE)}`);
       }
 
@@ -2211,7 +2232,7 @@ async function main() {
         .filter((e) => e.phase === "downloading" && e.downloadedBytes > 0)
         .map((e) => e.downloadedBytes);
       if (
-        installE?.version !== "0.9.4-e2e" ||
+        installE?.version !== phaseETargetVersion ||
         !phasesE.includes("downloading") ||
         !phasesE.includes("verifying") ||
         !phasesE.includes("installing") ||
@@ -2260,7 +2281,7 @@ async function main() {
       const downgradeCheckE = await installedCheck(
         ["https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"],
         {
-          currentVersion: "0.9.3",
+          currentVersion: installedAppVersion,
           platform: "win32",
           arch: "x64",
           installDirWritable: true,
@@ -2280,6 +2301,7 @@ async function main() {
 
       report.phases.phaseE_realAutoUpdate = {
         ok: true,
+        currentVersion: installedAppVersion,
         targetVersion: installE.version,
         phases: phasesE,
         downloadProgressSamples: dlBytesE.length,
