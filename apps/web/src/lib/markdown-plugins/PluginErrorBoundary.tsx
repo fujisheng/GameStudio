@@ -94,7 +94,7 @@ export class PluginErrorBoundary extends Component<
             </p>
           )}
           {this.props.rawSource && (
-            <pre className="gs-keep-dark gs-terminal mt-2 overflow-x-auto rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed text-[var(--gs-terminal-text)]">
+            <pre className="gs-keep-dark gs-terminal mt-2 gs-scroll-chain-x rounded-lg border p-2.5 font-mono text-[11px] leading-relaxed text-[var(--gs-terminal-text)]">
               <code>{this.props.rawSource}</code>
             </pre>
           )}

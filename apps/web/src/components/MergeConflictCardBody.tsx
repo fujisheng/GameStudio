@@ -372,7 +372,7 @@ export function MergeConflictCardBody({
                         </div>
 
                         {hasDiff && diffOpen && (
-                          <pre className="max-h-60 overflow-x-auto overflow-y-auto rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2 font-mono text-[11px] leading-relaxed text-[var(--gs-text-secondary)]">
+                          <pre className="max-h-60 overflow-x-auto overflow-y-auto gs-scroll-chain-both rounded-md border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] p-2 font-mono text-[11px] leading-relaxed text-[var(--gs-text-secondary)]">
                             <code>{detail.diffPreview}</code>
                           </pre>
                         )}

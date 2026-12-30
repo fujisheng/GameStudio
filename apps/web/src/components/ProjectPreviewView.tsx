@@ -1775,7 +1775,7 @@ export function ProjectPreviewView({
                 <span>截图 ({galleryItems.length})</span>
               </span>
             </div>
-            <div className="flex gap-2 overflow-x-auto pb-0.5 gs-scroll-pane">
+            <div className="flex gap-2 pb-0.5 gs-scroll-chain-x">
               {galleryItems.map((shot, idx) => (
                 <InlineMediaThumbnail
                   key={shot.id}

@@ -163,7 +163,7 @@ export function MobileSettingsHome({
       data-testid="mobile-me-page"
       data-mobile-settings-home="true"
       data-mobile-scroll-root="true"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--page-canvas,var(--gs-bg))] px-4 py-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]"
     >
       <div data-testid="mobile-settings-home" className="flex min-w-0 flex-col gap-3">
         {/* 1. Top Personal Identity Card (non-clickable circular avatar + explicit button) */}

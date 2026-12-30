@@ -228,7 +228,7 @@ export function SupervisorReportView({
   const chatContent = chatSlot ? (
     <div
       data-testid="supervisor-inline-chat-stream"
-      className="min-h-0 flex-1 overflow-y-auto bg-[var(--page-canvas,var(--gs-bg))] px-3 py-4 sm:px-6 sm:py-5"
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[var(--page-canvas,var(--gs-bg))] px-3 py-4 sm:px-6 sm:py-5"
     >
       <div className="mx-auto w-full max-w-[760px] space-y-5">
         {chatSlot}

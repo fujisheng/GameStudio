@@ -282,7 +282,7 @@ export function CapabilityCuiPalette({
           未匹配到对应斜杠能力指令
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 max-h-52 overflow-y-auto gs-scroll-pane">
+        <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 max-h-52 overflow-y-auto gs-scroll-chain-y">
           {slashSkills.map((sk, idx) => {
             const isActive = idx === activeIndex;
             return (

@@ -2134,7 +2134,7 @@ export function UnityLiveStreamStage({
                   </span>
                 </div>
                 <div className="gs-keep-dark gs-terminal rounded-xl border p-2.5 text-[11px] font-mono">
-                  <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
+                  <pre className="max-h-32 overflow-auto gs-scroll-chain-both whitespace-pre-wrap text-[var(--gs-terminal-text)]">
                     {(liveStatus?.buildLogTail ?? []).join("\n") || "构建中…"}
                   </pre>
                 </div>

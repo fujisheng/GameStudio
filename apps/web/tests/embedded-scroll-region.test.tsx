@@ -114,24 +114,65 @@ describe("EmbeddedScrollRegion & outer scroll pass-through", () => {
     vi.useRealTimers();
   });
 
-  it("renders viewport with overflow-hidden and no overscroll-contain trap", () => {
-    render(
+  it("uses native W3C scroll-chaining axes without overflow-hidden or overscroll-contain traps", () => {
+    const { rerender } = render(
       <EmbeddedScrollRegion
-        axes="both"
-        maxHeightClassName="max-h-80"
+        axes="horizontal"
         viewportTestId="embedded-vp"
-        ariaLabel="测试内嵌区"
+        ariaLabel="横向表格"
       >
         <button type="button">内部按钮</button>
       </EmbeddedScrollRegion>,
     );
     const vp = screen.getByTestId("embedded-vp");
     expect(vp.getAttribute("data-gs-embedded-scroll-viewport")).toBe("true");
-    expect(vp.className).toContain("overflow-hidden");
-    expect(vp.className).not.toContain("overflow-y-auto");
-    expect(vp.className).not.toContain("overflow-auto");
+    expect(vp.getAttribute("data-gs-scroll-axes")).toBe("horizontal");
+    expect(vp.className).toContain("overflow-x-auto");
+    expect(vp.className).toContain("overflow-y-hidden");
+    expect(vp.className).toContain("overscroll-x-contain");
+    expect(vp.className).toContain("overscroll-y-auto");
+    expect(vp.className).toContain("[touch-action:pan-x_pan-y]");
+    expect(vp.className).not.toContain("overflow-hidden");
     expect(vp.className).not.toContain("overscroll-contain");
     expect(screen.getByRole("button", { name: "内部按钮" })).toBeTruthy();
+
+    rerender(
+      <EmbeddedScrollRegion
+        axes="vertical"
+        maxHeightClassName="max-h-80"
+        viewportTestId="embedded-vp"
+        ariaLabel="纵向内嵌区"
+      >
+        <button type="button">内部按钮</button>
+      </EmbeddedScrollRegion>,
+    );
+    expect(vp.getAttribute("data-gs-scroll-axes")).toBe("vertical");
+    expect(vp.className).toContain("overflow-x-hidden");
+    expect(vp.className).toContain("overflow-y-auto");
+    expect(vp.className).toContain("overscroll-x-auto");
+    expect(vp.className).toContain("overscroll-y-auto");
+    expect(vp.className).toContain("[touch-action:pan-x_pan-y]");
+    expect(vp.className).not.toContain("overflow-hidden");
+    expect(vp.className).not.toContain("overscroll-contain");
+
+    rerender(
+      <EmbeddedScrollRegion
+        axes="both"
+        maxHeightClassName="max-h-80"
+        viewportTestId="embedded-vp"
+        ariaLabel="双向内嵌区"
+      >
+        <button type="button">内部按钮</button>
+      </EmbeddedScrollRegion>,
+    );
+    expect(vp.getAttribute("data-gs-scroll-axes")).toBe("both");
+    expect(vp.className).toContain("overflow-x-auto");
+    expect(vp.className).toContain("overflow-y-auto");
+    expect(vp.className).toContain("overscroll-x-contain");
+    expect(vp.className).toContain("overscroll-y-auto");
+    expect(vp.className).toContain("[touch-action:pan-x_pan-y]");
+    expect(vp.className).not.toContain("overflow-hidden");
+    expect(vp.className).not.toContain("overscroll-contain");
   });
 
   it("hides rails when content fits and shows draggable vertical/horizontal rails when overflowing", () => {

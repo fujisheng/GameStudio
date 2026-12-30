@@ -211,7 +211,7 @@ export function BoardFilterPopover({
       aria-label="看板筛选"
       data-testid="board-filter-popover"
       style={{ top: coords.top, left: coords.left, width: POPOVER_WIDTH }}
-      className="gs-v3-board-filter-popover gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(72vh,540px)] max-w-[calc(100vw-16px)] overflow-y-auto bg-[var(--surface,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
+      className="gs-v3-board-filter-popover gs-ring-hairline-menu gs-squircle fixed z-[75] max-h-[min(72vh,540px)] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain bg-[var(--surface,var(--gs-surface-elevated))] p-3 text-[var(--foreground,var(--gs-text))]"
     >
       <div className="space-y-3">
         {/* 任务状态（生命周期 3 态） */}

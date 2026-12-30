@@ -1319,7 +1319,7 @@ export function ExecutionTraceNetworkView({
             ) : (
               <div
                 ref={edgesScrollRef}
-                className="divide-y divide-[var(--border,var(--gs-hairline))] max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
+                className="divide-y divide-[var(--border,var(--gs-hairline))] max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-chain-y gs-scroll-feather"
               >
                 {filteredEdges.map((edge) => {
                   const fromNode = nodeMap.get(edge.fromNodeId);

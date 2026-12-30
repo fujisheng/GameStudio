@@ -777,7 +777,7 @@ export function MobileCommPage({
       <div
         ref={scrollRef}
         data-testid="mobile-comm-scroll-list"
-        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-2"
+        className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain px-2.5 py-2"
       >
         {showMyAgents && vm.myAgentsItem ? (
           <section

@@ -184,7 +184,7 @@ export function MobileWorkbenchPreviewTab({ project }: MobileWorkbenchPreviewTab
   return (
     <div
       data-testid="mobile-workbench-preview-tab"
-      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden bg-[var(--page-canvas,var(--gs-bg))] px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden overscroll-contain bg-[var(--page-canvas,var(--gs-bg))] px-3 py-3 pb-[max(24px,env(safe-area-inset-bottom,0px))]"
     >
       {/* Hero card with single primary CTA */}
       <section

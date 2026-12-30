@@ -291,7 +291,7 @@ export function MobileWorkbenchDocsTab({ project }: MobileWorkbenchDocsTabProps)
 
         <div
           ref={readerScrollRef}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 py-4 pb-[max(28px,env(safe-area-inset-bottom,0px))]"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 pb-[max(28px,env(safe-area-inset-bottom,0px))]"
         >
           {docLoading ? (
             <div className="flex items-center justify-center gap-2 py-12 text-[13px] text-[var(--muted-foreground)]">
@@ -419,7 +419,7 @@ export function MobileWorkbenchDocsTab({ project }: MobileWorkbenchDocsTabProps)
         </div>
       </div>
 
-      <div className="flex flex-1 min-h-0 flex-col gap-2.5 overflow-y-auto overflow-x-hidden px-3 py-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]">
+      <div className="flex flex-1 min-h-0 flex-col gap-2.5 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-3 pb-[max(20px,env(safe-area-inset-bottom,0px))]">
         {buckets.length === 0 ? (
           <EmptyState
             testId="mobile-docs-empty"

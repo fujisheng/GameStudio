@@ -255,7 +255,7 @@ export function MatrixEmptyOnboarding({
             </p>
           </div>
         ) : (
-          <div className="max-h-[360px] overflow-y-auto gs-scroll-pane grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
+          <div className="max-h-[360px] overflow-y-auto gs-scroll-chain-y grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5">
             {filtered.map((m) => {
               const key = makePoolRowKey(m.providerId, m.modelId);
               const checked = selectedKeys.has(key);

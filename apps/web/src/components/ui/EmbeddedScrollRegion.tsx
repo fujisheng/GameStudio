@@ -302,9 +302,12 @@ export interface EmbeddedScrollRegionProps {
 }
 
 /**
- * 内嵌内容安全滚动容器：
- * - 视口采用 overflow-hidden + touch-action: pan-y，滚轮/触控板/手机竖滑永远透传给外层报告或 Wiki；
- * - 仅当内容实际溢出时在侧边/底部显示自定义可拖拽滚动条轨，只有拖拽轨道/滑块才滚动内部内容。
+ * 内嵌内容安全滚动容器（遵循 W3C 原生 Scroll Chaining 规范）：
+ * - Class 1（axes="horizontal"）：overflow-x-auto + overflow-y-hidden + overscroll-x-contain + overscroll-y-auto + touch-action: pan-x pan-y，
+ *   桌面垂直滚轮与手机竖滑直接滚动外层容器，横向滚轮/横滑原生浏览宽内容，绝不产生隐形纵向滚动锁；
+ * - Class 2（axes="vertical" | "both"）：启用 overscroll-y-auto + touch-action: pan-x pan-y，
+ *   内部滚到底/到顶后由浏览器原生滚动链无缝接力滚动外层容器；
+ * - 隐藏原生滚动条并同步侧边/底部自定义拖拽滚动条轨（CustomScrollRail）。
  */
 export function EmbeddedScrollRegion({
   axes = "vertical",
@@ -327,6 +330,12 @@ export function EmbeddedScrollRegion({
 
   const allowY = axes === "vertical" || axes === "both";
   const allowX = axes === "horizontal" || axes === "both";
+  const viewportScrollClass =
+    axes === "horizontal"
+      ? "overflow-x-auto overflow-y-hidden overscroll-x-contain overscroll-y-auto [touch-action:pan-x_pan-y]"
+      : axes === "vertical"
+        ? "overflow-x-hidden overflow-y-auto overscroll-x-auto overscroll-y-auto [touch-action:pan-x_pan-y]"
+        : "overflow-x-auto overflow-y-auto overscroll-x-contain overscroll-y-auto [touch-action:pan-x_pan-y]";
 
   const setMergedViewportRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -441,13 +450,14 @@ export function EmbeddedScrollRegion({
           ref={setMergedViewportRef}
           data-testid={viewportTestId}
           data-gs-embedded-scroll-viewport="true"
+          data-gs-scroll-axes={axes}
           data-annotation-nested-root={annotationNestedRoot}
           onContextMenu={onContextMenu}
           onScroll={(e) => {
             scheduleMeasure();
             onViewportScroll?.(e);
           }}
-          className={`flex-1 min-w-0 overflow-hidden overscroll-auto [touch-action:pan-y] ${
+          className={`flex-1 min-w-0 ${viewportScrollClass} ${
             maxHeightClassName ?? ""
           } ${canScrollY ? "pr-2" : ""} ${viewportClassName}`}
         >

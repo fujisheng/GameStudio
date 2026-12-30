@@ -504,18 +504,71 @@ img {
   }
 }
 
-.gs-scroll-pane:not([data-gs-embedded-scroll-viewport]),
-[class*="overflow-y-auto"]:not([data-gs-embedded-scroll-viewport]),
-[class*="overflow-auto"]:not([data-gs-embedded-scroll-viewport]),
-[class*="overflow-x-auto"]:not([data-gs-embedded-scroll-viewport]) {
+/* Class 3 top-level panes & overlays keep boundary isolation via .gs-scroll-pane */
+.gs-scroll-pane:not([data-gs-embedded-scroll-viewport]) {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
 }
 
+/* Native W3C Scroll Chaining for content-flow embedded regions (Class 1 & Class 2) */
 [data-gs-embedded-scroll-viewport] {
-  overscroll-behavior: auto;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   -ms-overflow-style: none;
+}
+
+[data-gs-embedded-scroll-viewport][data-gs-scroll-axes="horizontal"] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
+[data-gs-embedded-scroll-viewport][data-gs-scroll-axes="vertical"] {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-x: auto;
+  overscroll-behavior-y: auto;
+}
+
+[data-gs-embedded-scroll-viewport][data-gs-scroll-axes="both"] {
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+}
+
+[data-gs-embedded-scroll-root="true"] pre:not(.whitespace-pre-wrap) {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  overflow-x: visible;
+  overflow-y: visible;
+}
+
+/* Semantic scroll-chaining utilities for content-flow Class 1 & Class 2 containers */
+.gs-scroll-chain-x {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gs-scroll-chain-y {
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gs-scroll-chain-both {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 [data-gs-embedded-scroll-viewport]::-webkit-scrollbar {
@@ -2491,10 +2544,14 @@ html[data-reduced-motion="true"] {
   word-break: break-word;
 }
 
-.gs-wiki-prose pre,
-.gs-wiki-prose table {
+.gs-wiki-prose pre {
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .gs-wiki-prose blockquote {
@@ -2888,7 +2945,9 @@ html[data-theme="dark"] {
   min-width: 0;
   width: 100%;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
+  touch-action: pan-x pan-y;
 }
 
 .gs-diff-table {
@@ -4065,6 +4124,10 @@ html[data-theme="dark"] {
     flex-direction: row;
     flex-wrap: nowrap;
     overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: pan-x pan-y;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     -ms-overflow-style: none;

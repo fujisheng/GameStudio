@@ -633,7 +633,7 @@ export function SupervisorBriefCard({
           {decisionsOpen && effectiveNeedsYou.length > 0 ? (
             <section
               data-testid="supervisor-needs-you-queue"
-              className="gs-v2-inline-decisions max-h-[min(460px,56vh)] overflow-y-auto"
+              className="gs-v2-inline-decisions max-h-[min(460px,56vh)] overflow-y-auto gs-scroll-chain-y"
             >
               <div className="flex w-full flex-col gap-2 pb-1">
                 <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">

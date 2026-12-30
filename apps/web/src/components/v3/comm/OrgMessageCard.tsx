@@ -1498,7 +1498,7 @@ export function OrgMessageCard({
           </div>
 
           {diffLines.length > 0 ? (
-            <div className="space-y-0.5 overflow-x-auto px-2.5 py-2 font-mono text-[11px] leading-5">
+            <div className="space-y-0.5 overflow-x-auto gs-scroll-chain-x px-2.5 py-2 font-mono text-[11px] leading-5">
               {diffLines.map((line, idx) => (
                 <div
                   key={idx}

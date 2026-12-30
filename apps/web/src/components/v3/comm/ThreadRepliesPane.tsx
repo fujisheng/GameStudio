@@ -604,7 +604,7 @@ export function ThreadRepliesPane({
           />
         </>
       ) : (
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3.5 py-3">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain px-3.5 py-3">
           {linkedItems.length === 0 ? (
             <EmptyState
               size="sm"

@@ -565,7 +565,7 @@ export function ProjectStructureStandardizationPanel({
                 </h3>
                 <div
                   ref={docsScrollRef}
-                  className="max-h-60 divide-y divide-[var(--border,var(--gs-hairline))] overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
+                  className="max-h-60 divide-y divide-[var(--border,var(--gs-hairline))] overflow-y-auto overflow-x-hidden gs-scroll-chain-y gs-scroll-feather"
                 >
                   {audit.classifiedDocs.slice(0, 40).map((doc) => (
                     <div

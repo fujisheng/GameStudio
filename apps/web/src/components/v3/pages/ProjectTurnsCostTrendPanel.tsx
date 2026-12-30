@@ -330,7 +330,7 @@ export function ProjectTurnsCostTrendPanel({ projectId }: ProjectTurnsCostTrendP
                   点击任意行在右侧打开回合回放
                 </span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="gs-scroll-chain-x">
                 <table className="gs-v3-table">
                   <thead>
                     <tr>

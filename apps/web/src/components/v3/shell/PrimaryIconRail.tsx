@@ -684,7 +684,7 @@ export function PrimaryIconRail({
             ? `${accountPopoverPos.maxHeight}px`
             : "calc(100vh - 60px)",
       }}
-      className="gs-popover gs-squircle fixed z-[75] w-[256px] max-w-[calc(100vw-16px)] space-y-0.5 overflow-y-auto rounded-[12px] bg-[var(--surface-raised)] p-1.5 text-[12px] gs-ring-hairline-menu"
+      className="gs-popover gs-squircle fixed z-[75] w-[256px] max-w-[calc(100vw-16px)] space-y-0.5 overflow-y-auto overscroll-contain rounded-[12px] bg-[var(--surface-raised)] p-1.5 text-[12px] gs-ring-hairline-menu"
     >
       <div className="mb-1 flex items-center justify-between gap-2 gs-hairline-b px-2.5 py-2">
         <div className="flex min-w-0 items-center gap-2">

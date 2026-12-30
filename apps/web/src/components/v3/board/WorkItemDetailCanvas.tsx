@@ -2110,7 +2110,7 @@ export function WorkItemDetailCanvas({
           <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <div
               ref={docScrollRef}
-              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
             >
               <div
                 ref={docContentRef}
@@ -2402,7 +2402,7 @@ export function WorkItemDetailCanvas({
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             ref={docScrollRef}
-            className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
+            className="flex min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10"
           >
             <div
               ref={docContentRef}

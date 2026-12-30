@@ -1008,7 +1008,7 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
             {diffModal.diffs.length === 0 ? (
               <div className="text-[var(--muted-foreground,var(--gs-text-muted))]">当前无字段差异。</div>
             ) : (
-              <div className="max-h-60 divide-y divide-[var(--border,var(--gs-border))] overflow-y-auto">
+              <div className="max-h-60 divide-y divide-[var(--border,var(--gs-border))] overflow-y-auto gs-scroll-chain-y">
                 {diffModal.diffs.map((d) => (
                   <div
                     key={d.field}

@@ -1364,7 +1364,7 @@ export function NodesAndGovernanceView() {
                 {s.description && (
                   <p className="text-[11px] gs-text-muted">{s.description}</p>
                 )}
-                <pre className="max-h-24 overflow-auto rounded-lg bg-[var(--gs-surface-subtle)] p-2 text-[11px] text-[var(--gs-text-secondary)] whitespace-pre-wrap">
+                <pre className="max-h-24 overflow-auto gs-scroll-chain-both rounded-lg bg-[var(--gs-surface-subtle)] p-2 text-[11px] text-[var(--gs-text-secondary)] whitespace-pre-wrap">
                   {s.contentMd}
                 </pre>
               </div>

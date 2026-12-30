@@ -786,7 +786,7 @@ export function UnityGamePreviewStage({
                   </span>
                 )}
               </div>
-              <pre className="max-h-24 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
+              <pre className="max-h-24 overflow-auto gs-scroll-chain-both whitespace-pre-wrap text-[var(--gs-terminal-text)]">
                 {buildJob.logTail.join("\n")}
               </pre>
             </div>
