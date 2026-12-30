@@ -9,7 +9,10 @@ import type { ChatSurfaceVariant } from "./UnifiedChatComposer";
 export const UNIFIED_MESSAGE_COLUMN_CLASS = "mx-auto w-full max-w-[760px]";
 
 export const UNIFIED_USER_BUBBLE_CLASS =
-  "gs-unified-user-bubble gs-user-bubble gs-selectable px-3.5 py-2 text-[14px] leading-[20px] whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
+  "gs-unified-user-bubble gs-user-bubble gs-selectable rounded-[14px] rounded-tr-[4px] px-3.5 py-2 text-[14px] leading-[20px] whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
+
+export const UNIFIED_BOT_BUBBLE_CLASS =
+  "gs-unified-bot-bubble gs-selectable w-fit max-w-full min-w-0 rounded-[14px] rounded-tl-[4px] px-3.5 py-2 text-[14px] leading-[20px] break-words [overflow-wrap:anywhere]";
 
 export interface UnifiedMessageStreamProps {
   variant: ChatSurfaceVariant;

@@ -4,6 +4,7 @@ import {
   ChatStreamAvatar,
   type ChatSenderIdentity,
 } from "../../chat/ChatSenderIdentity";
+import { UNIFIED_BOT_BUBBLE_CLASS } from "../../chat/UnifiedMessageStream";
 import { AvatarRunningAura } from "./AvatarRunningAura";
 
 export interface BotLiveTurnRowProps {
@@ -77,7 +78,8 @@ export function BotLiveTurnRow({
         {hasDraft ? (
           <div
             data-testid="bot-streaming-draft"
-            className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]"
+            data-bubble-tail="left"
+            className={`mt-1 ${UNIFIED_BOT_BUBBLE_CLASS}`}
           >
             <MarkdownContent
               content={draftText}
@@ -87,7 +89,8 @@ export function BotLiveTurnRow({
         ) : (
           <div
             data-testid="bot-typing-indicator"
-            className="mt-1 inline-flex items-center gap-1.5 text-[13px] leading-[20px] text-[var(--muted-foreground,var(--gs-text-muted))]"
+            data-bubble-tail="left"
+            className="mt-1 gs-unified-bot-bubble inline-flex w-fit max-w-full items-center gap-1.5 rounded-[14px] rounded-tl-[4px] px-3.5 py-2 text-[13px] leading-[20px] text-[var(--muted-foreground,var(--gs-text-muted))]"
           >
             <span>{statusLabel}</span>
             <span className="gs-typing-dots" aria-hidden="true">

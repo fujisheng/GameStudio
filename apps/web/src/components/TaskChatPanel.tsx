@@ -14,6 +14,7 @@ import {
 } from "./chat/ChatSenderIdentity";
 import { StudioIcon } from "./icons";
 import { UnifiedChatComposer } from "./chat/UnifiedChatComposer";
+import { UNIFIED_BOT_BUBBLE_CLASS } from "./chat/UnifiedMessageStream";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { IconActionButton } from "./ui/IconActionButton";
 import type { ConversationKind, Message, TaskStatus } from "@gamestudio/protocol";
@@ -826,10 +827,11 @@ export function TaskChatPanel({
                 }
               >
                 <div
+                  data-bubble-tail={isHuman ? "right" : "left"}
                   className={
                     isHuman
-                      ? "gs-unified-user-bubble gs-user-bubble max-w-[86%] rounded-[14px] rounded-br-[4px] px-3.5 py-2 space-y-1.5"
-                      : "w-full space-y-1.5 text-[var(--foreground,var(--gs-text))]"
+                      ? "gs-unified-user-bubble gs-user-bubble mr-1.5 max-w-[86%] rounded-[14px] rounded-tr-[4px] px-3.5 py-2 space-y-1.5"
+                      : `${UNIFIED_BOT_BUBBLE_CLASS} ml-1.5 max-w-[92%] space-y-1.5`
                   }
                 >
                   <MarkdownContent
@@ -914,10 +916,11 @@ export function TaskChatPanel({
                   timestamp={formatTimeShort(msg.createdAt)}
                 />
                 <div
-                  className={`w-full rounded-[14px] px-3.5 py-2 space-y-1.5 ${
+                  data-bubble-tail={isHuman ? "right" : "left"}
+                  className={`w-fit max-w-full min-w-0 rounded-[14px] px-3.5 py-2 space-y-1.5 ${
                     isHuman
-                      ? "gs-unified-user-bubble gs-user-bubble rounded-br-[4px]"
-                      : "bg-[var(--muted-fill,var(--gs-surface-subtle))] text-[var(--foreground,var(--gs-text))]"
+                      ? "gs-unified-user-bubble gs-user-bubble rounded-tr-[4px]"
+                      : "gs-unified-bot-bubble rounded-tl-[4px]"
                   }`}
                 >
                   <MarkdownContent

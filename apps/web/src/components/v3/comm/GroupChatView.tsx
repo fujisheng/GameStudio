@@ -62,6 +62,7 @@ import {
 import { UnifiedChatComposer } from "../../chat/UnifiedChatComposer";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
 import {
+  UNIFIED_BOT_BUBBLE_CLASS,
   UNIFIED_USER_BUBBLE_CLASS,
   UnifiedMessageStream,
 } from "../../chat/UnifiedMessageStream";
@@ -967,7 +968,7 @@ export function GroupChatView({
                       roleTitle={currentUserIdentity.roleTitle}
                       timestamp={formatCommTime(msg.createdAt)}
                       actions={
-                        <div className="-my-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                           <IconActionButton
                             icon="message"
                             size="sm"
@@ -979,7 +980,7 @@ export function GroupChatView({
                         </div>
                       }
                     />
-                    <div className={UNIFIED_USER_BUBBLE_CLASS}>
+                    <div data-bubble-tail="right" className={UNIFIED_USER_BUBBLE_CLASS}>
                       <ChatAutolinkText
                         text={msg.bodyMd}
                         mentions={msgMentions}
@@ -1112,7 +1113,7 @@ export function GroupChatView({
                   />
 
                   {msg.bodyMd.trim() && !shouldSuppressMessageBodyForCard(msg) ? (
-                    <div className="mt-1 min-w-0 break-words text-[14px] leading-[20px] text-[var(--foreground,var(--gs-text))]">
+                    <div data-bubble-tail="left" className={`mt-1 ${UNIFIED_BOT_BUBBLE_CLASS}`}>
                       <MarkdownContent
                         content={msg.bodyMd}
                         context={{ surface: "chat", projectId }}

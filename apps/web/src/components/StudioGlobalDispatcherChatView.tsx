@@ -36,6 +36,7 @@ import {
   classifyTrailingBlockSpacing,
 } from "../lib/chat-spacing";
 import {
+  CHAT_BOT_BUBBLE_CANVAS_CLASS,
   CHAT_CANVAS_MAX_WIDTH_CLASS,
   CHAT_CANVAS_SCROLL_CLASS,
   CHAT_USER_BUBBLE_CANVAS_CLASS,
@@ -1177,7 +1178,7 @@ export function StudioGlobalDispatcherChatView({
                             roleTitle={currentUserIdentity.roleTitle}
                             timestamp={formatTimeShort(msg.createdAt)}
                           />
-                          <div className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} !max-w-full ${msgQuoteStateClass}`}>
+                          <div data-bubble-tail="right" className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} !max-w-full ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -1828,16 +1829,21 @@ export function StudioGlobalDispatcherChatView({
                       <div className="mt-0.5 shrink-0">
                         <ChatStreamAvatar identity={globalBotIdentity} />
                       </div>
-                      <div className={`min-w-0 flex-1 space-y-1.5 ${msgQuoteStateClass}`}>
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <ChatSenderHeaderLine
                           displayName={globalBotIdentity.displayName}
                           roleTitle={globalBotIdentity.roleTitle}
                           timestamp={formatTimeShort(msg.createdAt)}
                         />
-                        <MarkdownContent
-                          content={msg.contentMd}
-                          context={{ surface: "chat", projectId: null }}
-                        />
+                        <div
+                          data-bubble-tail="left"
+                          className={`mt-1 ${CHAT_BOT_BUBBLE_CANVAS_CLASS} ${msgQuoteStateClass}`}
+                        >
+                          <MarkdownContent
+                            content={msg.contentMd}
+                            context={{ surface: "chat", projectId: null }}
+                          />
+                        </div>
                         {createdProject && (
                           <div
                             data-testid={`global-created-project-${createdProject.id}`}
@@ -1925,6 +1931,7 @@ export function StudioGlobalDispatcherChatView({
                     />
                     <div
                       data-testid="optimistic-user-message"
+                      data-bubble-tail="right"
                       className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} !max-w-full`}
                     >
                       {pendingTurn.quotes && pendingTurn.quotes.length > 0 && (
