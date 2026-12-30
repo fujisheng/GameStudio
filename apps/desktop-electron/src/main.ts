@@ -529,8 +529,8 @@ async function bootstrap(): Promise<void> {
     reloadClientUi: async () => {
       windowController.reloadClientUi();
     },
-    setWindowAppearance: (theme, bgHex, titleBarBgHex) => {
-      windowController.setWindowAppearance(theme, bgHex, titleBarBgHex);
+    setWindowAppearance: (theme, bgHex, titleBarBgHex, titleBarHeight) => {
+      windowController.setWindowAppearance(theme, bgHex, titleBarBgHex, titleBarHeight);
     },
     unityCapabilities: () => unitySurface.capabilities(),
     unityAttach: (params) =>

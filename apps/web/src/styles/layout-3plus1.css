@@ -217,23 +217,27 @@ html[data-theme="dark"] {
 
 /* Dynamic Windows / Linux non-macOS Electron 138px caption button safe-area routing */
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v5-col3-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v3-page-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-page-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] [data-v2-page-header="true"],
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-unified-chat-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-team-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-inbox-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v2-preview-toolbar,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v3-recovery-banner,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="false"] .gs-v3-shell-utility-fallback {
   padding-right: calc(12px + var(--gs-nonmac-electron-inset-r));
 }
 
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col3-header,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-page-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-page-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] [data-v2-page-header="true"],
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-unified-chat-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-team-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-inbox-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v2-preview-toolbar,
+html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-recovery-banner,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-shell-utility-fallback {
   padding-right: 12px;
 }
@@ -241,6 +245,27 @@ html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v5-col4-header,
 html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) .gs-v5-shell[data-col4-open="true"] .gs-v3-dock-header {
   padding-right: calc(10px + var(--gs-nonmac-electron-inset-r));
+}
+
+/* Narrow Windows / Linux Electron fallback (minWidth 960..1023px) so caption buttons never overlap headers */
+@media (max-width: 1023px) {
+  html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) :is(
+    .gs-mob-header,
+    .gs-unified-chat-header,
+    .gs-v3-recovery-banner
+  ) {
+    padding-right: calc(12px + var(--gs-nonmac-electron-inset-r));
+    -webkit-app-region: drag;
+    user-select: none;
+  }
+
+  html[data-desktop-shell="electron"]:not([data-desktop-platform="darwin"]) :is(
+    .gs-mob-header,
+    .gs-unified-chat-header,
+    .gs-v3-recovery-banner
+  ) :is(button, a, input, textarea, select, [role="button"], [role="tab"], [aria-haspopup]) {
+    -webkit-app-region: no-drag;
+  }
 }
 
 /* Desktop full-width topbar window drag regions (Col 1 zone A / Col 2 44px / Col 3 & Col 4 48px).

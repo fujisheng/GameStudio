@@ -58,6 +58,7 @@ export interface DesktopCommandHandlers {
     theme: string,
     bgHex?: string | null,
     titleBarBgHex?: string | null,
+    titleBarHeight?: number | null,
   ) => void;
   unityCapabilities: () => NativeSurfaceCapabilities;
   unityAttach: (params: AttachNativeSurfaceParams) => NativeSurfaceAttachResult;
@@ -278,7 +279,15 @@ export function createDesktopCommandDispatcher(
         const bgHex = typeof args.bgHex === "string" ? args.bgHex : null;
         const titleBarBgHex =
           typeof args.titleBarBgHex === "string" ? args.titleBarBgHex : null;
-        if (titleBarBgHex !== null) {
+        const titleBarHeight =
+          typeof args.titleBarHeight === "number" &&
+          Number.isFinite(args.titleBarHeight) &&
+          args.titleBarHeight > 0
+            ? Math.round(args.titleBarHeight)
+            : null;
+        if (titleBarHeight !== null) {
+          handlers.setWindowAppearance(theme, bgHex, titleBarBgHex, titleBarHeight);
+        } else if (titleBarBgHex !== null) {
           handlers.setWindowAppearance(theme, bgHex, titleBarBgHex);
         } else {
           handlers.setWindowAppearance(theme, bgHex);

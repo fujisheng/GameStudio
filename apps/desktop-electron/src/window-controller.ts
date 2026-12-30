@@ -25,7 +25,16 @@ import type { UnityNativeSurfaceController } from "./unity-surface.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_APP_DIR = path.resolve(__dirname, "..");
 
-export const WINDOWS_TITLEBAR_OVERLAY_HEIGHT = 32;
+export const WINDOWS_TITLEBAR_OVERLAY_HEIGHT = 47;
+
+export function normalizeWindowsTitleBarOverlayHeight(
+  height?: number | null,
+): number {
+  if (typeof height !== "number" || !Number.isFinite(height)) {
+    return WINDOWS_TITLEBAR_OVERLAY_HEIGHT;
+  }
+  return Math.min(64, Math.max(24, Math.round(height)));
+}
 
 export function normalizeHexBackgroundColor(
   theme: string,
@@ -285,6 +294,8 @@ export class WindowController {
     syncBounds();
 
     win.on("resize", syncBounds);
+    win.on("maximize", syncBounds);
+    win.on("unmaximize", syncBounds);
     win.on("enter-full-screen", syncBounds);
     win.on("leave-full-screen", syncBounds);
     uiView.webContents.on("enter-html-full-screen", syncBounds);
@@ -418,6 +429,7 @@ export class WindowController {
     theme: string,
     bgHex?: string | null,
     titleBarBgHex?: string | null,
+    titleBarHeight?: number | null,
   ): void {
     const isDark = theme !== "light";
     nativeTheme.themeSource = isDark ? "dark" : "light";
@@ -431,8 +443,9 @@ export class WindowController {
         const overlayBg = titleBarBgHex
           ? normalizeHexBackgroundColor(theme, titleBarBgHex)
           : bg;
+        const overlayHeight = normalizeWindowsTitleBarOverlayHeight(titleBarHeight);
         this.mainWindow.setTitleBarOverlay(
-          computeWindowsTitleBarOverlay(theme, overlayBg),
+          computeWindowsTitleBarOverlay(theme, overlayBg, overlayHeight),
         );
       }
     }
