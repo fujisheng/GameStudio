@@ -97,13 +97,14 @@ function extractToolTitle(
         : typeof rawUpdate.kind === "string" && rawUpdate.kind.trim()
           ? rawUpdate.kind.trim()
           : (fallbackText ?? "").trim();
-  if (rawTitle && target && !rawTitle.includes(target)) {
+  const normalizedRawTitle = rawTitle.replace(/\s+/g, " ").trim();
+  if (normalizedRawTitle && target && !normalizedRawTitle.includes(target)) {
     const strippedTarget = target.includes("/") ? target.split("/").pop() || target : target;
-    if (!rawTitle.includes(strippedTarget)) {
-      return `${rawTitle} ${target}`.slice(0, 96);
+    if (!normalizedRawTitle.includes(strippedTarget)) {
+      return `${normalizedRawTitle} ${target}`.slice(0, 96);
     }
   }
-  return rawTitle;
+  return normalizedRawTitle.slice(0, 200);
 }
 
 function extractErrorSnippet(rawUpdate: Record<string, unknown>): string {

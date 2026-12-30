@@ -1181,9 +1181,7 @@ export class AcpClient {
       this.rejectAllPending(
         new Error(`ACP subprocess error: ${errMsg}`.trim()),
       );
-      for (const listener of this.closeListeners) {
-        listener(null);
-      }
+      this.emitClose(null);
     });
     this.child.on("close", (code) => {
       this.exited = true;
@@ -1194,16 +1192,36 @@ export class AcpClient {
           `ACP subprocess exited (code ${code ?? "null"}) while awaiting response. ${tail}`.trim(),
         ),
       );
-      for (const listener of this.closeListeners) {
-        listener(code);
-      }
+      this.emitClose(code);
     });
+  }
+
+  private emitClose(code: number | null): void {
+    for (const listener of Array.from(this.closeListeners)) {
+      try {
+        listener(code);
+      } catch (err) {
+        console.warn(
+          "[acp-client] close listener error:",
+          redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        );
+      }
+    }
   }
 
   private emitProviderError(parsed: ParsedAcpProviderError): void {
     const err = new AcpProviderStreamError(parsed);
-    for (const listener of this.providerErrorListeners) {
-      listener(err);
+    for (const listener of Array.from(this.providerErrorListeners)) {
+      try {
+        listener(err);
+      } catch (listenerErr) {
+        console.warn(
+          "[acp-client] providerError listener error:",
+          redactSensitiveText(
+            listenerErr instanceof Error ? listenerErr.message : String(listenerErr),
+          ),
+        );
+      }
     }
   }
 
@@ -1989,8 +2007,15 @@ export class AcpClient {
   }
 
   private emitActivity(): void {
-    for (const listener of this.activityListeners) {
-      listener();
+    for (const listener of Array.from(this.activityListeners)) {
+      try {
+        listener();
+      } catch (err) {
+        console.warn(
+          "[acp-client] activity listener error:",
+          redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        );
+      }
     }
   }
 
@@ -2013,7 +2038,14 @@ export class AcpClient {
       } catch {
         continue;
       }
-      this.dispatchIncomingMessage(msg);
+      try {
+        this.dispatchIncomingMessage(msg);
+      } catch (err) {
+        console.warn(
+          "[acp-client] dispatchIncomingMessage error:",
+          redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        );
+      }
     }
     if (lineStart > 0) {
       this.stdoutBuf = this.stdoutBuf.slice(lineStart);
@@ -2027,7 +2059,18 @@ export class AcpClient {
     // Inbound request from Agent to Client (has both method and id)
     if (typeof msg.method === "string" && msg.id !== undefined) {
       this.emitActivity();
-      this.handleAgentRequest(msg.id as string | number, msg.method, (msg.params ?? {}) as Record<string, unknown>);
+      try {
+        this.handleAgentRequest(
+          msg.id as string | number,
+          msg.method,
+          (msg.params ?? {}) as Record<string, unknown>,
+        );
+      } catch (err) {
+        console.warn(
+          "[acp-client] handleAgentRequest error:",
+          redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        );
+      }
       return;
     }
 
@@ -2063,8 +2106,15 @@ export class AcpClient {
           }
         }
         this.emitActivity();
-        for (const listener of this.updateListeners) {
-          listener(params);
+        for (const listener of Array.from(this.updateListeners)) {
+          try {
+            listener(params);
+          } catch (err) {
+            console.warn(
+              "[acp-client] update listener error:",
+              redactSensitiveText(err instanceof Error ? err.message : String(err)),
+            );
+          }
         }
       }
       return;

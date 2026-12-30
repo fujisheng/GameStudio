@@ -1292,26 +1292,33 @@ export async function handleLaunchAssignmentEffect(
     let createdFreshWorktree = false;
     let lastReportedProgressPhase: string | null = null;
     const onWorkspaceProgress = (ev: WorkspaceProgressEvent) => {
-      if (ev.phase !== lastReportedProgressPhase) {
-        lastReportedProgressPhase = ev.phase;
-        host.telemetryTracker.transitionPhase(ticket.id, ev.phase, {
-          projectId: ticket.projectId,
-          assignmentId: assignment.id,
-          workItemId: ticket.itemId ?? null,
-          missionId: ticket.missionId ?? null,
-          workspaceMode: ev.mode,
-          checkoutProgress: ev.progress ?? null,
-          lastActivitySummary: ev.detail ?? undefined,
-        });
-      } else if (ev.progress || ev.detail) {
-        host.telemetryTracker.updateProgress(ticket.id, {
-          projectId: ticket.projectId,
-          assignmentId: assignment.id,
-          workItemId: ticket.itemId ?? null,
-          missionId: ticket.missionId ?? null,
-          checkoutProgress: ev.progress,
-          lastActivitySummary: ev.detail ?? undefined,
-        });
+      try {
+        if (ev.phase !== lastReportedProgressPhase) {
+          lastReportedProgressPhase = ev.phase;
+          host.telemetryTracker.transitionPhase(ticket.id, ev.phase, {
+            projectId: ticket.projectId,
+            assignmentId: assignment.id,
+            workItemId: ticket.itemId ?? null,
+            missionId: ticket.missionId ?? null,
+            workspaceMode: ev.mode,
+            checkoutProgress: ev.progress ?? null,
+            lastActivitySummary: ev.detail ?? undefined,
+          });
+        } else if (ev.progress || ev.detail) {
+          host.telemetryTracker.updateProgress(ticket.id, {
+            projectId: ticket.projectId,
+            assignmentId: assignment.id,
+            workItemId: ticket.itemId ?? null,
+            missionId: ticket.missionId ?? null,
+            checkoutProgress: ev.progress,
+            lastActivitySummary: ev.detail ?? undefined,
+          });
+        }
+      } catch (err) {
+        console.warn(
+          "[worker-runner] workspace telemetry update failed:",
+          redactSensitiveText(err instanceof Error ? err.message : String(err)),
+        );
       }
     };
 
@@ -2160,13 +2167,20 @@ export async function handleLaunchAssignmentEffect(
               : tracked.activity.phase === "waiting_human"
                 ? "waiting_user_approval"
                 : "executing";
-          host.telemetryTracker.updateProgress(ticket.id, {
-            projectId: ticket.projectId,
-            assignmentId: assignment.id,
-            phase: nextPhase,
-            lastActivityAt: tracked.activity.lastEventAt,
-            lastActivitySummary: tracked.activity.currentToolTitle ?? undefined,
-          });
+          try {
+            host.telemetryTracker.updateProgress(ticket.id, {
+              projectId: ticket.projectId,
+              assignmentId: assignment.id,
+              phase: nextPhase,
+              lastActivityAt: tracked.activity.lastEventAt,
+              lastActivitySummary: tracked.activity.currentToolTitle ?? undefined,
+            });
+          } catch (err) {
+            console.warn(
+              "[worker-runner] telemetry updateProgress failed:",
+              redactSensitiveText(err instanceof Error ? err.message : String(err)),
+            );
+          }
           notifyLiveLogUpdate();
         }
       },

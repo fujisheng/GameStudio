@@ -2210,6 +2210,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     }
 
     let activeSessionId = "";
+    let suppressingLoadReplay = false;
     let client!: AcpClient;
 
     try {
@@ -2221,6 +2222,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         extraEnv: sessionExtraEnv,
         onClientCreated: (created) => {
           created.onUpdate((rawEvent) => {
+            if (suppressingLoadReplay) return;
             const update = (rawEvent.update ?? {}) as Record<string, unknown>;
             const sessionUpdate = String(update.sessionUpdate ?? "update");
             const isToolEvent =
@@ -2262,6 +2264,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       let usedResume = false;
       const candidateResumeId = spec.resumeSessionId?.trim();
       if (init.supportsLoadSession && candidateResumeId) {
+        suppressingLoadReplay = true;
         try {
           sess = await client.loadSession(
             {
@@ -2274,6 +2277,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           usedResume = true;
         } catch {
           sess = null;
+        } finally {
+          suppressingLoadReplay = false;
         }
       }
       if (!sess) {
