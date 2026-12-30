@@ -1,6 +1,6 @@
 ---
 name: gamestudio-dev-verify
-description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 410 个测试文件 / 2,680 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
+description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型检查、Vitest 全仓回归（基线 412 个测试文件 / 2,700 个用例）、UI 静态/DOM 门禁及服务端 API / 无头 Chromium 实机验收指南。修改服务端、前端、桌面端或协议代码时使用。
 ---
 
 # GameStudio 全栈开发与验证（Dev & Verify）
@@ -35,7 +35,7 @@ description: GameStudio 全仓（packages/*、apps/*）开发、构建、类型�
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm run typecheck && \
    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio npm test
    ```
-   - **现行测试基线**：`410` 个测试文件 / `2,680` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含 Item 109［默认单机器人日 Token/USD 上限 `0` 不限、人类主动对话仅阶梯软提醒、缓存 `0.1x` 折算并排除失败回合、友好 `guardrail_alert` 卡片、死字段修复与旧空壳 Mission 自动收口 + `PATCH .../org/missions/:missionId`］、Item 110［Windows 无边框融顶、移除遗留 36px 标题黑条、`47px` `titleBarOverlay` 精准配色对齐与 `windowControlsOverlay` 动态宽度追踪］、Wave B 统一血缘与职责分离状态机［迁移 `056`、审阅工具、`link-session`、全链路穿透］、Item 107［机器人「正在输入…」/旋转头像环/ACP `bot_turn.delta` 真实流式输出/私聊隔离/`threads/:threadId/read`/纯问答零 Mission/空简报卡修复］、Wave A 体验修复［收件箱服务端水位线、统一 `useChatAutoScroll`、历史作者回填与最新 N 条分页、顶部「我的会话」分组］、本机桌面免登录密钥握手 / 中转硬拦截 / LaunchAgent 零 TCC 双库保护 / 零闪屏直进与远端账密设置闭环、统一项目主管常驻单脑主干、11 域 / `164` 条 Org 路由、全局多机器人与跨项目群聊、Pre-Flight 缓存检出、12 类错误分类与 `waiting_auth_recovery` 就地恢复、4 模解耦 `WorkspaceManager` / 5 层只读沙盒 / 5 道 GC 安全闸门、18 阶段遥测与诚实活跃计数、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收、7 道 Token 防漏闸门默认平衡省流档以及 **Mobile v9.0/v9.1** 4-Tab 极简外壳 / 统一沟通与 AI 助手 / Inbox Zero / 单项目工作台回归）。
+   - **现行测试基线**：`412` 个测试文件 / `2,700` 个用例，覆盖 `packages/{protocol,studio-mcp,browser-cli}` 与 `apps/{server,web,runner,desktop-electron,relay}`（含 Item 114［W3C 原生三分类嵌套滚动链修复：移除全局未分层 `overscroll-behavior: contain` 污染，修复宽表格/代码/内嵌块滚动链阻断与横向滑屏］、Item 113［Windows/macOS/Android 全端自动更新链路修复：Electron `net.fetch` 系统代理与空闲超时重试、NSIS 防自杀与验签后停服、macOS 同卷原子替换与 LaunchAgent 保留、Android 原生 `AppUpdaterHelper` 绕过 CORS 与分架构 ABI 选包、以及 `updater.ts` `tar` 补齐 `windowsHide: true`］、Item 112［修复长 ACP 工具标题与 `session/load` 回放触发遥测 `ZodError` 导致控制面崩溃重启］、Item 109［默认单机器人日 Token/USD 上限 `0` 不限、人类主动对话仅阶梯软提醒、缓存 `0.1x` 折算并排除失败回合、友好 `guardrail_alert` 卡片、死字段修复与旧空壳 Mission 自动收口 + `PATCH .../org/missions/:missionId`］、Item 110［Windows 无边框融顶、移除遗留 36px 标题黑条、`47px` `titleBarOverlay` 精准配色对齐与 `windowControlsOverlay` 动态宽度追踪］、Wave B 统一血缘与职责分离状态机［迁移 `056`、审阅工具、`link-session`、全链路穿透］、Item 107［机器人「正在输入…」/旋转头像环/ACP `bot_turn.delta` 真实流式输出/私聊隔离/`threads/:threadId/read`/纯问答零 Mission/空简报卡修复］、Wave A 体验修复［收件箱服务端水位线、统一 `useChatAutoScroll`、历史作者回填与最新 N 条分页、顶部「我的会话」分组］、本机桌面免登录密钥握手 / 中转硬拦截 / LaunchAgent 零 TCC 双库保护 / 零闪屏直进与远端账密设置闭环、统一项目主管常驻单脑主干、11 域 / `164` 条 Org 路由、全局多机器人与跨项目群聊、Pre-Flight 缓存检出、12 类错误分类与 `waiting_auth_recovery` 就地恢复、4 模解耦 `WorkspaceManager` / 5 层只读沙盒 / 5 道 GC 安全闸门、18 阶段遥测与诚实活跃计数、5 态弹性 Worker `5m` 热返工宽限 + `24h` 失败 Worktree 回收、7 道 Token 防漏闸门默认平衡省流档以及 **Mobile v9.0/v9.1** 4-Tab 极简外壳 / 统一沟通与 AI 助手 / Inbox Zero / 单项目工作台回归）。
    - 架构治理波次推进中测试文件数与用例数可能动态变化，**通过标准为全量 `0 failed`**。
 
 3. **服务端 / 前端改动追加实测**：
