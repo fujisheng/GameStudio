@@ -101,7 +101,7 @@ function buildWindowsCleanupStaleServersNsisLine(
   ].join("\n  ");
   const invokeWithoutLegacy = `nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\\gs-cleanup-servers.ps1" -InstDir "$INSTDIR" -ProductName "${escapeNsis(productName)}"'`;
   return [
-    `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'`,
+    `nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F'`,
     `nsExec::ExecToLog 'taskkill /IM "gamestudio-desktop.exe" /F /T'`,
     `InitPluginsDir`,
     `File "/oname=$PLUGINSDIR\\gs-cleanup-servers.ps1" "${escapeNsis(cleanupHelperPath)}"`,

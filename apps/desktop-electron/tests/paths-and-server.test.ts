@@ -4,6 +4,16 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import {
+  isInstallDirWritable,
+  isMacAppTranslocated,
+} from "../src/paths.js";
+import {
+  shouldPreserveLaunchAgentOnMacUpdate,
+} from "../src/server-manager.js";
+import {
+  buildCleanRelaunchEnv,
+} from "../src/window-controller.js";
 import { createGracefulQuitCoordinator } from "../src/lifecycle.js";
 import {
   buildEnrichedPathWith,
@@ -1937,5 +1947,48 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         await forceKillTestPid(spawnedPid);
       }
     }
+  });
+
+  it("checks install dir writability accurately for non-.app dirs and rejects macOS AppTranslocation", () => {
+    const dir = mkTempDir("gs-writable-check-");
+    expect(isInstallDirWritable(dir)).toBe(true);
+    expect(
+      isMacAppTranslocated(
+        "/private/var/folders/xx/T/AppTranslocation/ABC/d/GameStudio.app",
+      ),
+    ).toBe(true);
+    expect(
+      isInstallDirWritable(
+        "/private/var/folders/xx/T/AppTranslocation/ABC/d/GameStudio.app",
+      ),
+    ).toBe(false);
+    expect(
+      shouldPreserveLaunchAgentOnMacUpdate({
+        platform: "darwin",
+        launchAgentLoaded: true,
+        distinctDataDir: null,
+        devKeepLaunchAgent: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldPreserveLaunchAgentOnMacUpdate({
+        platform: "win32",
+        launchAgentLoaded: true,
+        distinctDataDir: "/other",
+        devKeepLaunchAgent: true,
+      }),
+    ).toBe(false);
+    const cleanEnv = buildCleanRelaunchEnv({
+      PATH: "/usr/bin",
+      ELECTRON_RUN_AS_NODE: "1",
+      NODE_OPTIONS: "--inspect",
+      GAMESTUDIO_WEB_DEV_URL: "http://localhost:5173",
+      HOME: "/Users/test",
+    });
+    expect(cleanEnv.PATH).toBe("/usr/bin");
+    expect(cleanEnv.HOME).toBe("/Users/test");
+    expect(cleanEnv.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(cleanEnv.NODE_OPTIONS).toBeUndefined();
+    expect(cleanEnv.GAMESTUDIO_WEB_DEV_URL).toBeUndefined();
   });
 });

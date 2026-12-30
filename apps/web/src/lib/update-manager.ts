@@ -8,6 +8,7 @@ import {
   evaluateMobileUpdatePlan,
   isAllowedUpdateEndpointUrl,
   isSafeLanDiscoveryUrl,
+  selectAndroidApkForAbis,
   verifyEd25519Signature,
   type MobileAndroidApk,
   type MobileUpdateManifest,
@@ -78,6 +79,26 @@ export interface InstalledMobileAppInfo {
   versionCode: number;
   canRequestPackageInstalls: boolean;
   isDirectFlavor: boolean;
+  supportedAbis?: string[];
+}
+
+export interface MobileUpdateProgressEvent {
+  phase: "downloading" | "verifying" | "installing" | string;
+  percent: number;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  message?: string;
+}
+
+export interface FormattedUpdateError {
+  summary: string;
+  detail: string;
+  isPermissionRequired: boolean;
+  isNotWritable: boolean;
+}
+
+interface PluginListenerHandleLike {
+  remove?: () => Promise<void> | void;
 }
 
 export interface CapacitorUpdaterPluginLike {
@@ -91,6 +112,10 @@ export interface CapacitorUpdaterPluginLike {
   reset?: (options?: { toLastSuccessful?: boolean }) => Promise<unknown>;
   notifyAppReady?: () => Promise<unknown>;
   current?: () => Promise<{ bundle?: { id?: string; version?: string } }>;
+  addListener?: (
+    eventName: string,
+    listener: (payload: Record<string, unknown>) => void,
+  ) => Promise<PluginListenerHandleLike> | PluginListenerHandleLike;
 }
 
 export interface AppUpdaterPluginLike {
@@ -99,13 +124,31 @@ export interface AppUpdaterPluginLike {
     versionCode?: number;
     canRequestPackageInstalls?: boolean;
     isDirectFlavor?: boolean;
+    supportedAbis?: string[];
   }>;
+  fetchManifest?: (options: {
+    url: string;
+    timeoutMs?: number;
+  }) => Promise<{ status: number; body: string; finalUrl?: string }>;
   openUnknownSourcesSettings?: () => Promise<{ opened?: boolean }>;
   downloadAndInstallApk?: (options: {
     url: string;
     sha256: string;
     version?: string;
   }) => Promise<{ started?: boolean; sha256?: string; sizeBytes?: number }>;
+  addListener?: (
+    eventName: string,
+    listener: (payload: Record<string, unknown>) => void,
+  ) => Promise<PluginListenerHandleLike> | PluginListenerHandleLike;
+}
+
+interface CapacitorHttpPluginLike {
+  get?: (options: {
+    url: string;
+    headers?: Record<string, string>;
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<{ status: number; data?: unknown }>;
 }
 
 export interface UpdateCheckOutcome {
@@ -299,6 +342,7 @@ export function buildUpdateSources(options?: {
 function getCapacitorPlugins(): {
   CapacitorUpdater?: CapacitorUpdaterPluginLike;
   AppUpdater?: AppUpdaterPluginLike;
+  CapacitorHttp?: CapacitorHttpPluginLike;
   LanDiscovery?: { getDeviceInfo?: () => Promise<{ platform?: string; appVersion?: string }> };
 } | null {
   if (typeof window === "undefined") return null;
@@ -310,6 +354,7 @@ function getCapacitorPlugins(): {
         Plugins?: {
           CapacitorUpdater?: CapacitorUpdaterPluginLike;
           AppUpdater?: AppUpdaterPluginLike;
+          CapacitorHttp?: CapacitorHttpPluginLike;
           LanDiscovery?: {
             getDeviceInfo?: () => Promise<{ platform?: string; appVersion?: string }>;
           };
@@ -321,6 +366,108 @@ function getCapacitorPlugins(): {
     return null;
   }
   return cap.Plugins ?? null;
+}
+
+export function buildGithubReleasesUrl(repo?: string): string {
+  const cleaned = (repo || loadUpdatePreferences().githubRepo || DEFAULT_GITHUB_UPDATE_REPO)
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/, "");
+  const safeRepo = GITHUB_REPO_RE.test(cleaned) ? cleaned : DEFAULT_GITHUB_UPDATE_REPO;
+  return `https://github.com/${safeRepo}/releases/latest`;
+}
+
+export function formatUpdateError(err: unknown): FormattedUpdateError {
+  const raw = err instanceof Error ? err.message : String(err || "更新失败");
+  const stripped = raw
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, "")
+    .trim();
+  const isPermissionRequired = /INSTALL_PERMISSION_REQUIRED|安装未知应用/i.test(stripped);
+  const isNotWritable = /不可写|AppTranslocation|只读/i.test(stripped);
+
+  let summary = stripped || "更新失败，当前版本未受损";
+  if (isPermissionRequired) {
+    summary = "尚未授予「安装未知应用」权限，请先去授权后再重试安装";
+  } else if (/This operation was aborted|AbortError/i.test(stripped)) {
+    summary = "更新下载连接超时或被中断，请检查网络或代理设置后重试";
+  } else if (/Failed to fetch|NetworkError|ECONNREFUSED|ENOTFOUND|ETIMEDOUT/i.test(stripped)) {
+    summary = "无法连接更新源，请检查网络、代理或尝试手动下载安装包";
+  } else if (/Minisign|Ed25519|验签失败|签名校验失败|SHA-256/i.test(stripped)) {
+    summary = "安装包安全校验未通过，已自动丢弃下载文件（当前版本未受损）";
+  }
+  return {
+    summary,
+    detail: stripped || raw,
+    isPermissionRequired,
+    isNotWritable,
+  };
+}
+
+export function subscribeMobileUpdateProgress(
+  listener: (ev: MobileUpdateProgressEvent) => void,
+): () => void {
+  const plugins = getCapacitorPlugins();
+  if (!plugins) return () => undefined;
+
+  let disposed = false;
+  const handles: PluginListenerHandleLike[] = [];
+  const register = (
+    maybePromise: Promise<PluginListenerHandleLike> | PluginListenerHandleLike | undefined,
+  ) => {
+    if (!maybePromise) return;
+    void Promise.resolve(maybePromise)
+      .then((h) => {
+        if (disposed) {
+          void h?.remove?.();
+        } else if (h) {
+          handles.push(h);
+        }
+      })
+      .catch(() => undefined);
+  };
+
+  register(
+    plugins.AppUpdater?.addListener?.("apkDownloadProgress", (payload) => {
+      const phase = typeof payload.phase === "string" ? payload.phase : "downloading";
+      const percent = Number.isFinite(Number(payload.percent)) ? Math.round(Number(payload.percent)) : 0;
+      const downloadedBytes = Number.isFinite(Number(payload.downloadedBytes))
+        ? Number(payload.downloadedBytes)
+        : undefined;
+      const totalBytes = Number.isFinite(Number(payload.totalBytes))
+        ? Number(payload.totalBytes)
+        : undefined;
+      const message =
+        phase === "verifying"
+          ? "正在校验安装包 SHA-256..."
+          : phase === "installing"
+            ? "校验通过，正在拉起系统安装器..."
+            : `正在下载安装包（${Math.max(0, Math.min(100, percent))}%）`;
+      listener({ phase, percent, downloadedBytes, totalBytes, message });
+    }),
+  );
+
+  register(
+    plugins.CapacitorUpdater?.addListener?.("download", (payload) => {
+      const percent = Number.isFinite(Number(payload.percent)) ? Math.round(Number(payload.percent)) : 0;
+      listener({
+        phase: "downloading",
+        percent,
+        message: `正在下载界面更新包（${Math.max(0, Math.min(100, percent))}%）`,
+      });
+    }),
+  );
+
+  return () => {
+    disposed = true;
+    for (const h of handles) {
+      try {
+        void h.remove?.();
+      } catch {
+        // ignore
+      }
+    }
+  };
 }
 
 function isMeteredCellularNetwork(): boolean {
@@ -357,6 +504,9 @@ export async function getInstalledMobileAppInfo(): Promise<InstalledMobileAppInf
         versionCode: Number(info.versionCode ?? 1),
         canRequestPackageInstalls: Boolean(info.canRequestPackageInstalls ?? true),
         isDirectFlavor: Boolean(info.isDirectFlavor ?? true),
+        ...(Array.isArray(info.supportedAbis)
+          ? { supportedAbis: info.supportedAbis.filter((v): v is string => typeof v === "string") }
+          : {}),
       };
     } catch {
       // fall through
@@ -449,6 +599,35 @@ async function fetchJsonWithTimeout(
   url: string,
   timeoutMs = DEFAULT_MANIFEST_TIMEOUT_MS,
 ): Promise<unknown> {
+  const plugins = getCapacitorPlugins();
+  // On Capacitor (Android/iOS), GitHub 302 -> release-assets omits CORS headers.
+  // Route manifest fetches through native HTTP plugins first (AppUpdater -> CapacitorHttp for legacy APKs/iOS).
+  if (plugins?.AppUpdater?.fetchManifest) {
+    const res = await plugins.AppUpdater.fetchManifest({ url, timeoutMs });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return JSON.parse(res.body) as unknown;
+  }
+  if (plugins?.CapacitorHttp?.get) {
+    const res = await plugins.CapacitorHttp.get({
+      url,
+      headers: {
+        Accept: "application/json",
+        "Cache-Control": "no-cache",
+      },
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    if (typeof res.data === "string") {
+      return JSON.parse(res.data) as unknown;
+    }
+    return res.data;
+  }
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -891,23 +1070,34 @@ export async function applyMobileWebOtaUpdate(
   };
 }
 
-/** 移动端 L2 Android 原生 APK：Ed25519 验签 -> 原生流式 SHA-256 校验 -> FileProvider 一键覆盖安装 */
+/** 移动端 L2 Android 原生 APK：按设备 ABI 选包 -> Ed25519 验签 -> 原生流式 SHA-256 校验 -> FileProvider 一键覆盖安装 */
 export async function applyAndroidApkUpdate(
   apk: MobileAndroidApk,
   options?: {
     publicKeyBase64?: string;
     appUpdater?: AppUpdaterPluginLike | null;
+    supportedAbis?: readonly string[];
   },
-): Promise<{ started: boolean }> {
-  if (apk.signature) {
+): Promise<{ started: boolean; abi: string }> {
+  let supportedAbis: readonly string[] | undefined = options?.supportedAbis;
+  if (!supportedAbis && apk.abis && Object.keys(apk.abis).length > 0) {
+    try {
+      const info = await getInstalledMobileAppInfo();
+      supportedAbis = info.supportedAbis;
+    } catch {
+      supportedAbis = undefined;
+    }
+  }
+  const selected = selectAndroidApkForAbis(apk, supportedAbis);
+  if (selected.signature) {
     const pubKey = options?.publicKeyBase64 ?? UPDATE_MANIFEST_PUBLIC_KEY_B64;
     const sigOk = await verifyEd25519Signature(
-      buildAndroidApkSigningPayload(apk),
-      apk.signature,
+      buildAndroidApkSigningPayload(selected),
+      selected.signature,
       pubKey,
     );
     if (!sigOk) {
-      throw new Error("Android APK 清单 Ed25519 签名校验失败，已拒绝下载");
+      throw new Error(`Android APK (${selected.abi}) 清单 Ed25519 签名校验失败，已拒绝下载`);
     }
   }
 
@@ -920,11 +1110,11 @@ export async function applyAndroidApkUpdate(
   }
 
   const res = await plugin.downloadAndInstallApk({
-    url: apk.url,
-    sha256: apk.sha256,
-    version: apk.version,
+    url: selected.url,
+    sha256: selected.sha256,
+    version: selected.version,
   });
-  return { started: Boolean(res?.started) };
+  return { started: Boolean(res?.started), abi: selected.abi };
 }
 
 export async function openAndroidUnknownSourcesSettings(): Promise<void> {

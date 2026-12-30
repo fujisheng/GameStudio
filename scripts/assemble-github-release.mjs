@@ -15,6 +15,10 @@ import { fileURLToPath } from "node:url";
 import { publishReleaseArtifactsToSlot } from "./release-lan.mjs";
 
 const DEFAULT_PUBLIC_KEY_B64 = "h4uM4wAS2eQrTJ8354nsxWNAvWGHJShW5wEsqiIE7cA=";
+export const DEFAULT_DESKTOP_MINISIGN_PUBLIC_KEY_B64 =
+  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEQ0EzQjU5Mjc1QzQ5RUEKUldUcVNWd25XVHZLN2JqZkxMbVdPTW9zTlVQWm1BcHgxK0htd2hFbkM3azJsQ2tEZWh5ZkJzOVIK";
+const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+const ANDROID_ABI_ORDER = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 
 const DESKTOP_PLATFORM_PATTERNS = [
   {
@@ -65,9 +69,8 @@ function buildApkSigningPayload(apk) {
 function verifyEd25519Node(payloadUtf8, signatureBase64, publicKeyBase64) {
   const pubBytes = Buffer.from(publicKeyBase64.trim(), "base64");
   const raw32 = pubBytes.length === 32 ? pubBytes : pubBytes.subarray(pubBytes.length - 32);
-  const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
   const keyObj = crypto.createPublicKey({
-    key: Buffer.concat([spkiPrefix, raw32]),
+    key: Buffer.concat([SPKI_ED25519_PREFIX, raw32]),
     format: "der",
     type: "spki",
   });
@@ -77,6 +80,75 @@ function verifyEd25519Node(payloadUtf8, signatureBase64, publicKeyBase64) {
     keyObj,
     Buffer.from(signatureBase64.trim(), "base64"),
   );
+}
+
+function decodeMinisignText(input, label) {
+  const trimmed = String(input || "").trim();
+  if (!trimmed) throw new Error(`Empty ${label}`);
+  if (trimmed.startsWith("untrusted comment:")) return trimmed;
+  const decoded = Buffer.from(trimmed, "base64").toString("utf8").trim();
+  if (!decoded.startsWith("untrusted comment:")) {
+    throw new Error(`Invalid ${label}: missing 'untrusted comment:' header`);
+  }
+  return decoded;
+}
+
+export function verifyMinisignSignatureNode(
+  filePath,
+  sigInput,
+  pubkeyInput = DEFAULT_DESKTOP_MINISIGN_PUBLIC_KEY_B64,
+) {
+  try {
+    const pubText = decodeMinisignText(pubkeyInput, "minisign public key");
+    const pubLines = pubText.split(/\r?\n/);
+    if (pubLines.length < 2) throw new Error("Minisign public key must have 2 lines");
+    const pubRaw = Buffer.from(pubLines[1].trim(), "base64");
+    if (pubRaw.length !== 42) throw new Error(`Unexpected public key length: ${pubRaw.length}`);
+    if (pubRaw.subarray(0, 2).toString("ascii") !== "Ed") {
+      throw new Error("Unsupported Minisign public key algorithm");
+    }
+    const pubKeyId = pubRaw.subarray(2, 10);
+    const keyObj = crypto.createPublicKey({
+      key: Buffer.concat([SPKI_ED25519_PREFIX, pubRaw.subarray(10, 42)]),
+      format: "der",
+      type: "spki",
+    });
+
+    const sigText = decodeMinisignText(sigInput, "minisign signature");
+    const sigLines = sigText.split(/\r?\n/);
+    if (sigLines.length < 4) throw new Error(`Minisign signature must have 4 lines, got ${sigLines.length}`);
+    const sigBin = Buffer.from(sigLines[1].trim(), "base64");
+    if (sigBin.length !== 74) throw new Error(`Unexpected signature length: ${sigBin.length}`);
+    const algo = sigBin.subarray(0, 2).toString("ascii");
+    if (algo !== "ED" && algo !== "Ed") {
+      throw new Error(`Unsupported Minisign signature algorithm: ${algo}`);
+    }
+    const sigKeyId = sigBin.subarray(2, 10);
+    if (!pubKeyId.equals(sigKeyId)) {
+      return { valid: false, reason: `keyId mismatch (${sigKeyId.toString("hex")} !== ${pubKeyId.toString("hex")})` };
+    }
+    const sig64 = sigBin.subarray(10, 74);
+    if (!sigLines[2].startsWith("trusted comment: ")) {
+      throw new Error("Minisign line 3 missing 'trusted comment: ' prefix");
+    }
+    const trustedComment = sigLines[2].slice("trusted comment: ".length);
+    const globalSig64 = Buffer.from(sigLines[3].trim(), "base64");
+    if (globalSig64.length !== 64) {
+      throw new Error(`Unexpected global signature length: ${globalSig64.length}`);
+    }
+    const fileBuf = fs.readFileSync(filePath);
+    const msg = algo === "ED" ? crypto.createHash("blake2b512").update(fileBuf).digest() : fileBuf;
+    if (!crypto.verify(null, msg, keyObj, sig64)) {
+      return { valid: false, reason: "primary Ed25519 signature verification failed" };
+    }
+    const globalPayload = Buffer.concat([sig64, Buffer.from(trustedComment, "utf8")]);
+    if (!crypto.verify(null, globalPayload, keyObj, globalSig64)) {
+      return { valid: false, reason: "trusted comment global signature verification failed" };
+    }
+    return { valid: true, algo, keyIdHex: sigKeyId.toString("hex"), trustedComment };
+  } catch (err) {
+    return { valid: false, reason: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /**
@@ -175,6 +247,12 @@ export async function assembleGithubRelease(options) {
     .replace(/\.zip$/, "");
 
   const apkFile = files.find((f) => f === `GameStudio-android-v${version}-b${versionCode}.apk`);
+  const abiApks = ANDROID_ABI_ORDER.map((abi) => {
+    const fileName = `GameStudio-android-v${version}-b${versionCode}-${abi}.apk`;
+    return files.includes(fileName)
+      ? { abi, apkPath: path.join(assembledDir, fileName) }
+      : null;
+  }).filter(Boolean);
 
   // 自动收集所有桌面平台/架构的 Tauri 更新包 + Minisign .sig
   const desktopArtifacts = [];
@@ -264,7 +342,11 @@ export async function assembleGithubRelease(options) {
         minServerApiVersion: versionGates.minServerApiVersion,
       },
       androidApk: apkFile
-        ? { apkPath: path.join(assembledDir, apkFile), minSdkVersion: 23 }
+        ? {
+            apkPath: path.join(assembledDir, apkFile),
+            minSdkVersion: 23,
+            ...(abiApks.length > 0 ? { abiApks } : {}),
+          }
         : undefined,
       desktopArtifacts: desktopArtifacts.length > 0 ? desktopArtifacts : undefined,
     });
@@ -298,6 +380,45 @@ export async function assembleGithubRelease(options) {
       throw new Error(
         "生成的 mobile-manifest.json androidApk Ed25519 签名与固化公钥不匹配，请核对 UPDATE_MANIFEST_ED25519_PRIVATE_KEY Secret",
       );
+    }
+    if (mobileManifest.androidApk.abis && typeof mobileManifest.androidApk.abis === "object") {
+      for (const [abi, variant] of Object.entries(mobileManifest.androidApk.abis)) {
+        const validAbi = verifyEd25519Node(
+          buildApkSigningPayload({
+            version: mobileManifest.androidApk.version,
+            versionCode: mobileManifest.androidApk.versionCode,
+            sha256: variant.sha256,
+            sizeBytes: variant.sizeBytes,
+            minSdkVersion: mobileManifest.androidApk.minSdkVersion,
+          }),
+          variant.signature,
+          pubKeyB64,
+        );
+        if (!validAbi) {
+          throw new Error(
+            `生成的 mobile-manifest.json androidApk.abis[${abi}] Ed25519 签名与固化公钥不匹配`,
+          );
+        }
+      }
+    }
+  }
+
+  const shouldVerifyDesktopSigs =
+    options.verifyDesktopSignatures === true ||
+    Boolean(options.desktopMinisignPublicKeyBase64);
+  if (shouldVerifyDesktopSigs && desktopArtifacts.length > 0) {
+    const minisignPubKey = String(
+      options.desktopMinisignPublicKeyBase64 ||
+        process.env.DESKTOP_MINISIGN_PUBLIC_KEY ||
+        DEFAULT_DESKTOP_MINISIGN_PUBLIC_KEY_B64,
+    ).trim();
+    for (const art of desktopArtifacts) {
+      const check = verifyMinisignSignatureNode(art.filePath, art.signature, minisignPubKey);
+      if (!check.valid) {
+        throw new Error(
+          `桌面端产物 ${art.fileName} Minisign 签名自检失败: ${check.reason || "invalid signature"}`,
+        );
+      }
     }
   }
 
@@ -360,6 +481,8 @@ function parseCliArgs(argv) {
     minNativeVersion: process.env.MIN_NATIVE_VERSION?.trim() || "",
     minServerApiVersion: process.env.MIN_SERVER_API_VERSION?.trim() || "",
     previousMobileManifestPath: process.env.PREVIOUS_MOBILE_MANIFEST_PATH || "",
+    verifyDesktopSignatures: true,
+    desktopMinisignPublicKeyBase64: process.env.DESKTOP_MINISIGN_PUBLIC_KEY || "",
     resolveTagOnly: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -374,6 +497,10 @@ function parseCliArgs(argv) {
     else if (arg === "--min-server-version" && argv[i + 1]) opts.minServerApiVersion = argv[++i];
     else if (arg === "--previous-mobile-manifest" && argv[i + 1])
       opts.previousMobileManifestPath = argv[++i];
+    else if (arg === "--verify-desktop-signatures") opts.verifyDesktopSignatures = true;
+    else if (arg === "--skip-desktop-sig-verify") opts.verifyDesktopSignatures = false;
+    else if (arg === "--desktop-minisign-pubkey" && argv[i + 1])
+      opts.desktopMinisignPublicKeyBase64 = argv[++i];
     else if (arg === "--resolve-tag") opts.resolveTagOnly = true;
   }
   return opts;
@@ -414,6 +541,8 @@ if (isDirectEntry) {
     minNativeVersion: opts.minNativeVersion,
     minServerApiVersion: opts.minServerApiVersion,
     previousMobileManifestPath: opts.previousMobileManifestPath || undefined,
+    verifyDesktopSignatures: opts.verifyDesktopSignatures,
+    desktopMinisignPublicKeyBase64: opts.desktopMinisignPublicKeyBase64 || undefined,
   });
 
   console.log(JSON.stringify(summary, null, 2));

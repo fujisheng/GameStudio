@@ -6,6 +6,7 @@ import {
   app,
   dialog,
   ipcMain,
+  net,
   protocol,
   session,
   shell,
@@ -50,7 +51,11 @@ import {
 import { handleGameStudioProtocolRequest } from "./static-protocol.js";
 import { TrayController, installApplicationMenu } from "./tray-and-menu.js";
 import { UnityNativeSurfaceController } from "./unity-surface.js";
-import { checkDesktopUpdate, installDesktopUpdate } from "./updater.js";
+import {
+  checkDesktopUpdate,
+  cleanupStaleStagingFiles,
+  installDesktopUpdate,
+} from "./updater.js";
 import { WindowController } from "./window-controller.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -174,6 +179,11 @@ async function bootstrap(): Promise<void> {
   }
   if (BOOTSTRAP_STORAGE.migrationHint) {
     appendDesktopLaunchLog(GUI_DATA_DIR, BOOTSTRAP_STORAGE.migrationHint);
+  }
+  try {
+    cleanupStaleStagingFiles(path.join(USER_DATA_DIR, "updater-staging"));
+  } catch {
+    // best-effort staging cleanup
   }
 
   const resourceDir = app.isPackaged ? process.resourcesPath : null;
@@ -491,29 +501,55 @@ async function bootstrap(): Promise<void> {
       };
     },
     checkDesktopUpdate: (endpoints) =>
-      checkDesktopUpdate(endpoints, { currentVersion: appVersion }),
+      checkDesktopUpdate(endpoints, {
+        currentVersion: appVersion,
+        fetchImpl: (input, init) => net.fetch(String(input), init),
+      }),
     installDesktopUpdate: (args) =>
       installDesktopUpdate(args, {
         currentVersion: appVersion,
         stagingDir: path.join(USER_DATA_DIR, "updater-staging"),
         targetAppPath: resolveCurrentAppBundlePath(process.execPath),
+        fetchImpl: (input, init) => net.fetch(String(input), init),
         onProgress: (ev) => windowController.emitEvent("desktop-update-progress", ev),
         setUpdating: (val) => serverManager.setUpdating(val),
         writeUpgradeMarker: (ver) => writePendingServerUpgradeMarker(DATA_DIR, ver),
         clearUpgradeMarker: () => clearPendingServerUpgradeMarker(DATA_DIR),
-        stopLocalServerBeforeInstall: () => serverManager.stopDaemonServerGracefully(),
+        stopLocalServerBeforeInstall: async () => {
+          await serverManager.stopLocalServerBeforeDesktopUpdate();
+        },
+        prepareBeforeExternalInstaller: async () => {
+          await browserManager.flushCookies().catch(() => undefined);
+          await releaseLock().catch(() => undefined);
+        },
         quitForExternalInstaller: () => {
           void quitCoordinator.shutdownAndExit(0);
         },
         relaunch: () => {
-          void browserManager
-            .flushCookies()
-            .then(() =>
-              windowController.relaunchInPlace({
-                dataDir: GUI_DATA_DIR,
-                releaseInstanceLock: releaseLock,
-              }),
-            );
+          void (async () => {
+            await browserManager.flushCookies().catch(() => undefined);
+            await Promise.race([
+              Promise.allSettled([
+                Promise.resolve().then(() => browserManager.stopAll()),
+                Promise.resolve().then(() => browserBridgeServer.stop()),
+              ]),
+              new Promise((r) => setTimeout(r, 2500)),
+            ]);
+            try {
+              passwordVault.close();
+            } catch {
+              // ignore
+            }
+            try {
+              trayController?.destroy();
+            } catch {
+              // ignore
+            }
+            await windowController.relaunchInPlace({
+              dataDir: GUI_DATA_DIR,
+              releaseInstanceLock: releaseLock,
+            });
+          })();
         },
       }),
     setTrayBadge: (count) => trayController?.setBadge(count),

@@ -6,8 +6,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_MINISIGN_PUBKEY_B64 } from "../src/contracts.js";
 import {
+  applyMacosAppSwap,
+  buildWindowsDelayedInstallerCommand,
   checkDesktopUpdate,
   classifyUpdateEndpoint,
+  cleanupStaleStagingFiles,
   expandUpdateEndpointTemplate,
   generateSyntheticMinisignKeypair,
   installDesktopUpdate,
@@ -321,5 +324,302 @@ describe("Minisign Ed25519 updater & transport security", () => {
     expect(fs.readFileSync(path.join(targetApp, "Contents", "Info.plist"), "utf8")).toContain(
       "0.4.21",
     );
+  });
+
+  it("verifies real v0.9.3 GitHub latest.json and Minisign .sig artifacts when audit fixtures exist (read-only)", async () => {
+    const base = "/Volumes/FData/MacStorage/Temporary/gamestudio/auto-update-audit/v0.9.3";
+    const latestPath = path.join(base, "latest.json");
+    if (!fs.existsSync(latestPath)) return;
+    const latest = JSON.parse(fs.readFileSync(latestPath, "utf8")) as {
+      version: string;
+      platforms: Record<string, { url: string; signature: string }>;
+    };
+    expect(latest.version).toBe("0.9.3");
+    expect(latest.platforms["windows-x86_64"]).toBeTruthy();
+    expect(latest.platforms["darwin-aarch64"]).toBeTruthy();
+    expect(latest.platforms["darwin-x86_64"]).toBeTruthy();
+
+    const winExe = path.join(base, "GameStudio_0.9.3_x64-setup.exe");
+    if (fs.existsSync(winExe)) {
+      const res = await verifyMinisignSignature(
+        winExe,
+        latest.platforms["windows-x86_64"]!.signature,
+        DEFAULT_MINISIGN_PUBKEY_B64,
+      );
+      expect(res.valid).toBe(true);
+      expect(res.keyIdHex).toBe("ea495c27593bcaed");
+    }
+    const macTar = path.join(base, "GameStudio_0.9.3_aarch64.app.tar.gz");
+    if (fs.existsSync(macTar)) {
+      const res = await verifyMinisignSignature(
+        macTar,
+        latest.platforms["darwin-aarch64"]!.signature,
+        DEFAULT_MINISIGN_PUBKEY_B64,
+      );
+      expect(res.valid).toBe(true);
+      expect(res.keyIdHex).toBe("ea495c27593bcaed");
+    }
+  });
+
+  it("follows 2-hop 302 redirects, resets idle timeout per chunk, throttles progress, and rejects HTTPS downgrade", async () => {
+    const work = mkTempDir("gs-updater-redirect-");
+    const kp = generateSyntheticMinisignKeypair();
+    const targetApp = path.join(work, "DummyGameStudio.app");
+    const buildDir = path.join(work, "build-new");
+    createDummyApp(targetApp, "0.9.2");
+    createDummyApp(path.join(buildDir, "DummyGameStudio.app"), "0.9.3");
+    // Include a symlink to confirm tar -xzpf preserves symlinks
+    fs.symlinkSync(
+      "DummyGameStudio",
+      path.join(buildDir, "DummyGameStudio.app", "Contents", "MacOS", "DummyLink"),
+    );
+    const archivePath = path.join(work, "GameStudio_0.9.3_aarch64.app.tar.gz");
+    execFileSync("tar", ["-czpf", archivePath, "-C", buildDir, "DummyGameStudio.app"]);
+    const archiveBytes = fs.readFileSync(archivePath);
+    const sig = signMinisignSynthetic(archivePath, kp, { prehashed: true });
+
+    // Stream in 4 chunks spaced 90ms apart (total ~270ms > idleTimeoutMs 180ms, proving stall timer resets per chunk)
+    const srv = http.createServer((req, res) => {
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      if (req.url === "/releases/latest/download/latest.json") {
+        res.writeHead(302, { Location: `${base}/releases/download/v0.9.3/latest.json` }).end();
+      } else if (req.url === "/releases/download/v0.9.3/latest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: "0.9.3",
+            pub_date: "2026-12-30T10:00:00Z",
+            platforms: {
+              "darwin-aarch64": {
+                url: `${base}/releases/latest/download/app.tar.gz`,
+                signature: sig,
+              },
+            },
+          }),
+        );
+      } else if (req.url === "/releases/latest/download/app.tar.gz") {
+        res.writeHead(302, { Location: `${base}/releases/download/v0.9.3/app.tar.gz` }).end();
+      } else if (req.url === "/releases/download/v0.9.3/app.tar.gz") {
+        res.writeHead(302, { Location: `${base}/cdn/app.tar.gz` }).end();
+      } else if (req.url === "/cdn/app.tar.gz") {
+        res.writeHead(200, {
+          "Content-Type": "application/gzip",
+          "Content-Length": String(archiveBytes.length),
+        });
+        const chunkSize = Math.max(1, Math.ceil(archiveBytes.length / 4));
+        let offset = 0;
+        const push = () => {
+          if (offset >= archiveBytes.length) {
+            res.end();
+            return;
+          }
+          res.write(archiveBytes.subarray(offset, offset + chunkSize));
+          offset += chunkSize;
+          setTimeout(push, 90);
+        };
+        push();
+      } else if (req.url === "/stall-manifest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: "0.9.4",
+            pub_date: "2026-12-30T10:00:00Z",
+            platforms: {
+              "darwin-aarch64": {
+                url: `${base}/stall.tar.gz`,
+                signature: sig,
+              },
+            },
+          }),
+        );
+      } else if (req.url === "/stall.tar.gz") {
+        res.writeHead(200, { "Content-Type": "application/gzip", "Content-Length": "10000" });
+        res.write(Buffer.alloc(16, 1));
+        const killer = setTimeout(() => {
+          try {
+            res.destroy();
+          } catch {
+            // ignore
+          }
+        }, 500);
+        res.on("close", () => clearTimeout(killer));
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    servers.push(srv);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+
+    const stagingDir = path.join(work, "separate-staging-dir");
+    const upgraded = await installDesktopUpdate(
+      {
+        endpoints: [`http://127.0.0.1:${port}/releases/latest/download/latest.json`],
+        relaunch: false,
+      },
+      {
+        currentVersion: "0.9.2",
+        publicKey: kp.publicKeyBase64,
+        stagingDir,
+        targetAppPath: targetApp,
+        platform: "darwin",
+        arch: "arm64",
+        installDirWritable: true,
+        timeoutMs: 180,
+      },
+    );
+    expect(upgraded).toBe("0.9.3");
+    expect(fs.readFileSync(path.join(targetApp, "Contents", "Info.plist"), "utf8")).toContain("0.9.3");
+    const linkTarget = fs.readlinkSync(path.join(targetApp, "Contents", "MacOS", "DummyLink"));
+    expect(linkTarget).toBe("DummyGameStudio");
+    // Downloaded archive must be cleaned up after swap
+    expect(fs.readdirSync(stagingDir).filter((f) => f.endsWith(".app.tar.gz"))).toEqual([]);
+
+    // Verify HTTPS -> HTTP redirect downgrade is strictly blocked
+    const fakeHttpsDowngradeFetch = async (url: string | URL) => {
+      const s = String(url);
+      if (s.startsWith("https://github.com/")) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `http://127.0.0.1:${port}/releases/download/v0.9.3/latest.json` },
+        });
+      }
+      throw new Error(`Should not have followed downgrade to ${s}`);
+    };
+    const downgradeCheck = await checkDesktopUpdate(
+      ["https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"],
+      {
+        currentVersion: "0.9.2",
+        platform: "darwin",
+        arch: "arm64",
+        installDirWritable: true,
+        fetchImpl: fakeHttpsDowngradeFetch,
+      },
+    );
+    expect(downgradeCheck.available).toBe(false);
+    expect(downgradeCheck.errors.join(" ")).toMatch(/HTTPS|降级/);
+
+    // Verify truly stalled stream triggers idle timeout, cleans partial file, and keeps app at 0.9.3
+    await expect(
+      installDesktopUpdate(
+        {
+          endpoints: [`http://127.0.0.1:${port}/stall-manifest.json`],
+          relaunch: false,
+        },
+        {
+          currentVersion: "0.9.3",
+          publicKey: kp.publicKeyBase64,
+          stagingDir,
+          targetAppPath: targetApp,
+          platform: "darwin",
+          arch: "arm64",
+          installDirWritable: true,
+          idleTimeoutMs: 120,
+          maxRetries: 0,
+        },
+      ),
+    ).rejects.toThrow(/空闲超时/);
+    expect(fs.readFileSync(path.join(targetApp, "Contents", "Info.plist"), "utf8")).toContain("0.9.3");
+    expect(fs.readdirSync(stagingDir).filter((f) => f.endsWith(".app.tar.gz"))).toEqual([]);
+  });
+
+  it("stops local server on Windows strictly AFTER download and Minisign verification, builds safe delayed installer command, and cleans staging", async () => {
+    const work = mkTempDir("gs-updater-win-order-");
+    const kp = generateSyntheticMinisignKeypair();
+    const fakeInstaller = Buffer.from("MZ-fake-windows-installer-v0.9.3");
+    const sig = signMinisignSynthetic(fakeInstaller, kp, { prehashed: true });
+
+    const callOrder: string[] = [];
+    const srv = http.createServer((req, res) => {
+      if (req.url === "/latest.json") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            version: "0.9.3",
+            pub_date: "2026-12-30T10:00:00Z",
+            platforms: {
+              "windows-x86_64": { url: "/setup.exe", signature: sig },
+            },
+          }),
+        );
+      } else if (req.url === "/setup.exe") {
+        callOrder.push("download_requested");
+        // Verify server has NOT been stopped yet while downloading (critical for LAN updates!)
+        expect(callOrder).not.toContain("server_stopped");
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(fakeInstaller);
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    servers.push(srv);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const port = (srv.address() as { port: number }).port;
+
+    const stagingDir = path.join(work, "staging");
+    fs.mkdirSync(stagingDir, { recursive: true });
+    const oldFile = path.join(stagingDir, "update-0.9.0-old.exe");
+    fs.writeFileSync(oldFile, "old");
+    const past = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    fs.utimesSync(oldFile, past, past);
+    cleanupStaleStagingFiles(stagingDir, { maxAgeMs: 60 * 60 * 1000 });
+    expect(fs.existsSync(oldFile)).toBe(false);
+
+    // Delayed PowerShell command uses EncodedCommand to survive spaces/Chinese paths
+    const cmdInfo = buildWindowsDelayedInstallerCommand({
+      installerPath: "C:\\用户\\测试 目录 (x64)\\GameStudio's setup.exe",
+      parentPid: 12345,
+      waitTimeoutMs: 15000,
+    });
+    expect(cmdInfo.args[0]).toBe("-NoProfile");
+    expect(cmdInfo.args).toContain("-EncodedCommand");
+    const decoded = Buffer.from(cmdInfo.args[cmdInfo.args.length - 1]!, "base64").toString("utf16le");
+    expect(decoded).toContain("GameStudio''s setup.exe");
+    expect(decoded).toContain("12345");
+    expect(decoded).toContain("/S");
+
+    let quitCalled = false;
+    const upgraded = await installDesktopUpdate(
+      { endpoints: [`http://127.0.0.1:${port}/latest.json`], relaunch: true },
+      {
+        currentVersion: "0.9.2",
+        publicKey: kp.publicKeyBase64,
+        stagingDir,
+        targetAppPath: work,
+        platform: "win32",
+        arch: "x64",
+        installDirWritable: true,
+        stopLocalServerBeforeInstall: async () => {
+          callOrder.push("server_stopped");
+        },
+        runWindowsInstaller: async (p) => {
+          expect(fs.existsSync(p)).toBe(true);
+          callOrder.push("installer_launched");
+        },
+        quitForExternalInstaller: () => {
+          callOrder.push("quit_called");
+          quitCalled = true;
+        },
+      },
+    );
+    expect(upgraded).toBe("0.9.3");
+    expect(quitCalled).toBe(true);
+    expect(callOrder).toEqual([
+      "download_requested",
+      "server_stopped",
+      "installer_launched",
+      "quit_called",
+    ]);
+
+    // Rollback test for macOS corrupt archive leaves original .app intact
+    const macTarget = path.join(work, "RollbackTest.app");
+    createDummyApp(macTarget, "0.9.2");
+    const corruptTar = path.join(work, "corrupt.app.tar.gz");
+    fs.writeFileSync(corruptTar, Buffer.from("not-a-gzip"));
+    await expect(
+      applyMacosAppSwap({ archivePath: corruptTar, targetAppPath: macTarget, stagingDir }),
+    ).rejects.toThrow();
+    expect(fs.readFileSync(path.join(macTarget, "Contents", "Info.plist"), "utf8")).toContain("0.9.2");
   });
 });

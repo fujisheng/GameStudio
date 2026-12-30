@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,10 +50,6 @@ export interface SyncReleaseFromGitHubOptions {
   stagingParentDir?: string;
   timeoutMs?: number;
   now?: Date;
-}
-
-function sha256Buffer(buf: Buffer): string {
-  return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
 function atomicWrite(filePath: string, content: string | Buffer): void {
@@ -155,76 +152,212 @@ async function fetchWithTimeout(
  * - 第一跳请求 GitHub API 端点携带 `Authorization: Bearer` 与 `Accept: application/octet-stream`（`redirect: "manual"`）；
  * - 若返回 301/302/303/307/308 重定向至签名 CDN/S3 地址，第二跳强制剥离 `Authorization` 请求头，杜绝 Token 泄露。
  */
+async function openAssetResponseFollowingSafeRedirects(
+  asset: GitHubReleaseAsset,
+  token: string | null,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const initialUrl = assertAllowedDownloadUrl(asset.url);
+  const initialWasHttps = initialUrl.protocol === "https:";
+  let currentUrl = initialUrl;
+  let currentOrigin = initialUrl.origin;
+
+  const baseHeaders: Record<string, string> = {
+    Accept: "application/octet-stream",
+    "User-Agent": "GameStudio-Release-Sync/1.0",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+  let sendAuth = Boolean(token);
+
+  for (let hop = 0; hop <= 10; hop += 1) {
+    const reqHeaders = { ...baseHeaders };
+    if (sendAuth && token) {
+      reqHeaders.Authorization = `Bearer ${token}`;
+    }
+    const res = signal
+      ? await fetch(currentUrl.toString(), {
+          method: "GET",
+          headers: reqHeaders,
+          redirect: "manual",
+          signal,
+        })
+      : await fetchWithTimeout(
+          currentUrl.toString(),
+          {
+            method: "GET",
+            headers: reqHeaders,
+            redirect: "manual",
+          },
+          timeoutMs,
+        );
+
+    if (
+      res.status === 301 ||
+      res.status === 302 ||
+      res.status === 303 ||
+      res.status === 307 ||
+      res.status === 308
+    ) {
+      const location = res.headers.get("location");
+      if (!location) {
+        throw new ServiceError(
+          `GitHub 资产 ${asset.name} 重定向缺少 Location 头`,
+          502,
+          "GITHUB_ASSET_REDIRECT_MISSING",
+        );
+      }
+      const nextUrl = assertAllowedDownloadUrl(new URL(location, currentUrl).toString());
+      if (initialWasHttps && nextUrl.protocol !== "https:") {
+        throw new ServiceError(
+          `拒绝将 GitHub 资产 ${asset.name} 的 HTTPS 下载降级为明文 HTTP: ${nextUrl.origin}`,
+          502,
+          "GITHUB_ASSET_DOWNGRADE_BLOCKED",
+        );
+      }
+      if (nextUrl.origin !== currentOrigin) {
+        sendAuth = false;
+      }
+      currentUrl = nextUrl;
+      currentOrigin = nextUrl.origin;
+      continue;
+    }
+
+    if (!res.ok) {
+      throw new ServiceError(
+        `下载 GitHub 资产 ${asset.name} 失败 (HTTP ${res.status})`,
+        502,
+        "GITHUB_ASSET_DOWNLOAD_FAILED",
+      );
+    }
+    return res;
+  }
+
+  throw new ServiceError(
+    `GitHub 资产 ${asset.name} 重定向次数超过上限（10 次）`,
+    502,
+    "GITHUB_ASSET_REDIRECT_LIMIT",
+  );
+}
+
 async function downloadGitHubAssetBytes(
   asset: GitHubReleaseAsset,
   token: string | null,
   timeoutMs: number,
 ): Promise<Buffer> {
-  const headers: Record<string, string> = {
-    Accept: "application/octet-stream",
-    "User-Agent": "GameStudio-Release-Sync/1.0",
-    "X-GitHub-Api-Version": "2022-11-28",
+  const res = await openAssetResponseFollowingSafeRedirects(asset, token, timeoutMs);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/**
+ * 流式下载 GitHub Release 大体积二进制资产至暂存文件，边写边算 SHA-256：
+ * - 空闲超时（idleTimeoutMs）在每次收到数据块后重置，避免 154-191 MB 安装包在慢速网络下被 60s 总超时误杀；
+ * - 跨源重定向自动剥离 Authorization，并阻止 HTTPS -> HTTP 降级。
+ */
+async function downloadGitHubAssetToFile(
+  asset: GitHubReleaseAsset,
+  destPath: string,
+  opts: {
+    token: string | null;
+    idleTimeoutMs: number;
+    maxTotalTimeoutMs: number;
+  },
+): Promise<{ sha256: string; sizeBytes: number }> {
+  const controller = new AbortController();
+  let abortedReason: "idle" | "total" | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  const resetIdle = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      abortedReason = "idle";
+      controller.abort();
+    }, opts.idleTimeoutMs);
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  const totalTimer = setTimeout(() => {
+    abortedReason = "total";
+    controller.abort();
+  }, opts.maxTotalTimeoutMs);
+  resetIdle();
 
-  assertAllowedDownloadUrl(asset.url);
-  const firstRes = await fetchWithTimeout(
-    asset.url,
-    {
-      method: "GET",
-      headers,
-      redirect: "manual",
-    },
-    timeoutMs,
-  );
+  const out = fs.createWriteStream(destPath);
+  let streamError: Error | null = null;
+  const onStreamErr = (err: Error) => {
+    streamError = err;
+  };
+  out.on("error", onStreamErr);
+  const hash = crypto.createHash("sha256");
+  let sizeBytes = 0;
 
-  if (
-    firstRes.status === 301 ||
-    firstRes.status === 302 ||
-    firstRes.status === 303 ||
-    firstRes.status === 307 ||
-    firstRes.status === 308
-  ) {
-    const location = firstRes.headers.get("location");
-    if (!location) {
+  try {
+    const res = await openAssetResponseFollowingSafeRedirects(
+      asset,
+      opts.token,
+      opts.idleTimeoutMs,
+      controller.signal,
+    );
+    if (!res.body) {
+      const buf = Buffer.from(await res.arrayBuffer());
+      resetIdle();
+      hash.update(buf);
+      sizeBytes = buf.length;
+      if (!out.write(buf)) {
+        await once(out, "drain");
+      }
+    } else {
+      const reader = res.body.getReader();
+      while (true) {
+        if (streamError) throw streamError;
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          resetIdle();
+          const chunk = Buffer.from(value);
+          hash.update(chunk);
+          sizeBytes += chunk.byteLength;
+          if (!out.write(chunk)) {
+            await once(out, "drain");
+          }
+        }
+      }
+    }
+    if (streamError) throw streamError;
+    await new Promise<void>((resolve, reject) => {
+      const handleClose = () => {
+        out.off("error", handleErr);
+        if (streamError) reject(streamError);
+        else resolve();
+      };
+      const handleErr = (err: Error) => {
+        out.off("close", handleClose);
+        reject(err);
+      };
+      out.once("close", handleClose);
+      out.once("error", handleErr);
+      out.end();
+    });
+    return { sha256: hash.digest("hex"), sizeBytes };
+  } catch (err) {
+    out.destroy();
+    fs.rmSync(destPath, { force: true });
+    if (abortedReason === "idle") {
       throw new ServiceError(
-        `GitHub 资产 ${asset.name} 重定向缺少 Location 头`,
-        502,
-        "GITHUB_ASSET_REDIRECT_MISSING",
+        `下载 GitHub 资产 ${asset.name} 空闲超时（超过 ${Math.round(opts.idleTimeoutMs / 1000)} 秒无数据）`,
+        504,
+        "GITHUB_ASSET_TIMEOUT",
       );
     }
-    const targetUrl = assertAllowedDownloadUrl(new URL(location, asset.url).toString());
-    const secondRes = await fetchWithTimeout(
-      targetUrl.toString(),
-      {
-        method: "GET",
-        headers: {
-          "User-Agent": "GameStudio-Release-Sync/1.0",
-        },
-        redirect: "follow",
-      },
-      timeoutMs,
-    );
-    if (!secondRes.ok) {
+    if (abortedReason === "total") {
       throw new ServiceError(
-        `下载 GitHub 资产 ${asset.name} 失败 (HTTP ${secondRes.status})`,
-        502,
-        "GITHUB_ASSET_DOWNLOAD_FAILED",
+        `下载 GitHub 资产 ${asset.name} 总耗时超过上限`,
+        504,
+        "GITHUB_ASSET_TIMEOUT",
       );
     }
-    return Buffer.from(await secondRes.arrayBuffer());
+    throw err;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    clearTimeout(totalTimer);
   }
-
-  if (!firstRes.ok) {
-    throw new ServiceError(
-      `拉取 GitHub 资产 ${asset.name} 失败 (HTTP ${firstRes.status})`,
-      502,
-      "GITHUB_ASSET_DOWNLOAD_FAILED",
-    );
-  }
-  return Buffer.from(await firstRes.arrayBuffer());
 }
 
 /**
@@ -360,6 +493,29 @@ export async function syncReleaseFromGitHub(
       );
     }
   }
+  if (mobileManifest.androidApk?.abis) {
+    for (const [abi, variant] of Object.entries(mobileManifest.androidApk.abis)) {
+      if (!variant.signature) continue;
+      const ok = await verifyEd25519Signature(
+        buildAndroidApkSigningPayload({
+          version: mobileManifest.androidApk.version,
+          versionCode: mobileManifest.androidApk.versionCode,
+          sha256: variant.sha256,
+          sizeBytes: variant.sizeBytes,
+          minSdkVersion: mobileManifest.androidApk.minSdkVersion,
+        }),
+        variant.signature,
+        publicKeyBase64,
+      );
+      if (!ok) {
+        throw new ServiceError(
+          `GitHub Release androidApk.abis[${abi}] Ed25519 签名校验失败，已中止同步`,
+          502,
+          "GITHUB_APK_SIGNATURE_INVALID",
+        );
+      }
+    }
+  }
 
   let desktopManifest: DesktopUpdateManifest | null = null;
   const desktopManifestAsset = assetByName.get("latest.json");
@@ -412,18 +568,21 @@ export async function syncReleaseFromGitHub(
           "GITHUB_RELEASE_ASSET_MISSING",
         );
       }
-      const bytes = await downloadGitHubAssetBytes(asset, token, timeoutMs);
-      const actualSha = sha256Buffer(bytes);
+      const stagedPath = path.join(stagingDir, safeName);
+      const { sha256: actualSha } = await downloadGitHubAssetToFile(asset, stagedPath, {
+        token,
+        idleTimeoutMs: timeoutMs,
+        maxTotalTimeoutMs: Math.max(timeoutMs * 15, 15 * 60_000),
+      });
       const expected = expectedSha256?.toLowerCase() || shaSums.get(safeName);
       if (expected && actualSha !== expected) {
+        fs.rmSync(stagedPath, { force: true });
         throw new ServiceError(
           `资产 ${safeName} SHA-256 校验失败（期望 ${expected}，实际 ${actualSha}），已中止同步`,
           502,
           "GITHUB_ASSET_SHA256_MISMATCH",
         );
       }
-      const stagedPath = path.join(stagingDir, safeName);
-      fs.writeFileSync(stagedPath, bytes);
       stagedFiles.set(safeName, stagedPath);
       syncedAssets.push(safeName);
     };
@@ -444,11 +603,31 @@ export async function syncReleaseFromGitHub(
 
     if (mobileManifest.androidApk) {
       const apkName = assertSafeAssetName(mobileManifest.androidApk.url);
+      const rewrittenAbis: NonNullable<typeof mobileManifest.androidApk.abis> = {};
+      if (mobileManifest.androidApk.abis) {
+        for (const [abi, variant] of Object.entries(mobileManifest.androidApk.abis)) {
+          const abiName = assertSafeAssetName(variant.url);
+          if (assetByName.has(abiName)) {
+            await downloadAndVerify(abiName, variant.sha256);
+            rewrittenAbis[abi] = { ...variant, url: `artifacts/${abiName}` };
+          } else {
+            assertAllowedDownloadUrl(variant.url);
+            rewrittenAbis[abi] = { ...variant };
+          }
+        }
+      }
+      const hasAbis = Object.keys(rewrittenAbis).length > 0;
       if (assetByName.has(apkName)) {
         await downloadAndVerify(apkName, mobileManifest.androidApk.sha256);
         rewrittenMobile.androidApk = {
           ...mobileManifest.androidApk,
           url: `artifacts/${apkName}`,
+          ...(hasAbis ? { abis: rewrittenAbis } : {}),
+        };
+      } else if (hasAbis) {
+        rewrittenMobile.androidApk = {
+          ...mobileManifest.androidApk,
+          abis: rewrittenAbis,
         };
       }
     }

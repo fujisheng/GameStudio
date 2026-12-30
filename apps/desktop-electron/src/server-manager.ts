@@ -254,6 +254,18 @@ export function shouldRestartLocalServerForUpdate(
   return false;
 }
 
+export function shouldPreserveLaunchAgentOnMacUpdate(opts: {
+  platform: NodeJS.Platform;
+  launchAgentLoaded: boolean;
+  distinctDataDir: string | null;
+  devKeepLaunchAgent: boolean;
+}): boolean {
+  return (
+    opts.platform === "darwin" &&
+    (opts.launchAgentLoaded || Boolean(opts.distinctDataDir) || opts.devKeepLaunchAgent)
+  );
+}
+
 export function shouldAttemptServerReviveWithUpdate(opts: {
   isListening: boolean;
   consecutiveDown: number;
@@ -2201,6 +2213,34 @@ export class ServerManager {
         ? `等待本机服务端 (:${port}) 就绪超时：${tail}${tccHint}（日志: ${logPath}）`
         : `等待本机服务端 (:${port}) 就绪超时${tccHint}，请查看日志: ${logPath} / ${launchLog}`,
     );
+  }
+
+  async stopLocalServerBeforeDesktopUpdate(): Promise<{
+    stopped: boolean;
+    preservedLaunchAgent: boolean;
+  }> {
+    if (process.platform === "darwin" && !this.launchAgentDisabled()) {
+      const uid = this.currentUidString();
+      const launchAgentLoaded = uid ? this.isLaunchAgentLoaded(uid) : false;
+      const distinctDataDir = this.getLaunchAgentDistinctDataDir();
+      const devKeepLaunchAgent = this.devKeepLaunchAgentEnabled();
+      if (
+        shouldPreserveLaunchAgentOnMacUpdate({
+          platform: process.platform,
+          launchAgentLoaded,
+          distinctDataDir,
+          devKeepLaunchAgent,
+        })
+      ) {
+        appendDesktopLaunchLog(
+          this.getDataDir(),
+          `preserving macOS LaunchAgent during desktop update (loaded=${launchAgentLoaded}, distinctDataDir=${distinctDataDir ?? "none"}, devKeep=${devKeepLaunchAgent})`,
+        );
+        return { stopped: false, preservedLaunchAgent: true };
+      }
+    }
+    await this.stopDaemonServerGracefully();
+    return { stopped: true, preservedLaunchAgent: false };
   }
 
   async stopDaemonServerGracefully(knownPid?: number | null): Promise<void> {

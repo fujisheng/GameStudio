@@ -187,6 +187,18 @@ export interface WindowLifecycleHooks {
   onUiReloaded?: () => void;
 }
 
+export function buildCleanRelaunchEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = { ...sourceEnv };
+  delete clean.ELECTRON_RUN_AS_NODE;
+  delete clean.NODE_OPTIONS;
+  delete clean.GAMESTUDIO_WEB_DEV_URL;
+  delete clean.ELECTRON_ENABLE_LOGGING;
+  delete clean.NODE_INSPECT_RESUME_ON_START;
+  return clean;
+}
+
 export class WindowController {
   private mainWindow: BaseWindow | null = null;
   private uiView: WebContentsView | null = null;
@@ -488,7 +500,7 @@ export class WindowController {
         "/bin/sh",
         [
           "-c",
-          'pid="$1"; bundle="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; open "$bundle" --args --replace-existing',
+          'pid="$1"; bundle="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; open -n "$bundle" --args --replace-existing',
           "_",
           String(currentPid),
           bundlePath,
@@ -496,6 +508,7 @@ export class WindowController {
         {
           detached: true,
           stdio: "ignore",
+          env: buildCleanRelaunchEnv(process.env),
         },
       );
       child.unref();

@@ -175,6 +175,8 @@ describe("Windows NSIS script generator (scripts/package-win.mjs)", () => {
     const uninstallSection = script.slice(script.indexOf('Section "Uninstall"'));
     for (const sec of [installSection, uninstallSection]) {
       expect(sec).toContain('taskkill /IM "gamestudio-desktop.exe" /F /T');
+      expect(sec).not.toContain('taskkill /IM "GameStudio.exe" /F /T');
+      expect(sec).toContain('taskkill /IM "GameStudio.exe" /F');
       expect(sec).toContain('File "/oname=$PLUGINSDIR\\gs-cleanup-servers.ps1"');
       expect(sec).toContain("-ExecutionPolicy Bypass -WindowStyle Hidden");
       expect(sec).toContain('-File "$PLUGINSDIR\\gs-cleanup-servers.ps1"');

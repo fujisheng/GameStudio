@@ -72,6 +72,17 @@ export const MobileWebBundleSchema = z.object({
 });
 export type MobileWebBundle = z.infer<typeof MobileWebBundleSchema>;
 
+/** 移动端 L2 Android 原生 APK 分架构变体描述 */
+export const MobileAndroidApkAbiVariantSchema = z.object({
+  url: z.string().trim().min(1),
+  sha256: Sha256HexSchema,
+  signature: z.string().trim().min(1).optional().default(""),
+  sizeBytes: z.number().int().positive(),
+});
+export type MobileAndroidApkAbiVariant = z.infer<
+  typeof MobileAndroidApkAbiVariantSchema
+>;
+
 /** 移动端 L2 Android 原生 APK 更新描述 */
 export const MobileAndroidApkSchema = z.object({
   version: SemverStringSchema,
@@ -82,8 +93,60 @@ export const MobileAndroidApkSchema = z.object({
   sizeBytes: z.number().int().positive(),
   minSdkVersion: z.number().int().min(21).default(23),
   notes: z.string().default(""),
+  abis: z.record(z.string().min(1), MobileAndroidApkAbiVariantSchema).optional(),
 });
 export type MobileAndroidApk = z.infer<typeof MobileAndroidApkSchema>;
+
+export interface SelectedAndroidApkArtifact {
+  abi: string;
+  version: string;
+  versionCode: number;
+  url: string;
+  sha256: string;
+  signature: string;
+  sizeBytes: number;
+  minSdkVersion: number;
+  notes: string;
+}
+
+/** 按设备支持的 ABI 优先级选择最匹配的 APK，未命中时回退 universal APK */
+export function selectAndroidApkForAbis(
+  apk: MobileAndroidApk,
+  supportedAbis?: readonly string[] | null,
+): SelectedAndroidApkArtifact {
+  const abiMap = apk.abis;
+  if (abiMap && Array.isArray(supportedAbis)) {
+    for (const rawAbi of supportedAbis) {
+      const abi = String(rawAbi || "").trim();
+      if (!abi) continue;
+      const variant = abiMap[abi];
+      if (variant) {
+        return {
+          abi,
+          version: apk.version,
+          versionCode: apk.versionCode,
+          url: variant.url,
+          sha256: variant.sha256,
+          signature: variant.signature ?? "",
+          sizeBytes: variant.sizeBytes,
+          minSdkVersion: apk.minSdkVersion,
+          notes: apk.notes,
+        };
+      }
+    }
+  }
+  return {
+    abi: "universal",
+    version: apk.version,
+    versionCode: apk.versionCode,
+    url: apk.url,
+    sha256: apk.sha256,
+    signature: apk.signature ?? "",
+    sizeBytes: apk.sizeBytes,
+    minSdkVersion: apk.minSdkVersion,
+    notes: apk.notes,
+  };
+}
 
 /** 移动端 iOS 最低壳版本与 TestFlight 引导 */
 export const MobileIosInfoSchema = z.object({

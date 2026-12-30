@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   DesktopUpdateManifestSchema,
   MobileUpdateManifestSchema,
+  UPDATE_MANIFEST_PUBLIC_KEY_B64,
   UpdateChannelSchema,
   buildAndroidApkSigningPayload,
   buildWebBundleSigningPayload,
@@ -11,6 +13,7 @@ import {
   isAllowedUpdateEndpointUrl,
   isSemverGreater,
   isSemverGte,
+  selectAndroidApkForAbis,
   verifyEd25519Signature,
 } from "../src/index.js";
 
@@ -313,5 +316,110 @@ describe("@gamestudio/protocol update distribution schemas & logic", () => {
     const apkSig = crypto.sign(null, Buffer.from(apkPayload, "utf8"), privateKey).toString("base64");
     expect(await verifyEd25519Signature(apkPayload, apkSig, pubBase64)).toBe(true);
     expect(await verifyEd25519Signature(apkPayload, webSig, pubBase64)).toBe(false);
+  });
+
+  it("supports backwards-compatible androidApk.abis variants and selects best ABI with universal fallback", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const rawPubSpki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = rawPubSpki.subarray(rawPubSpki.length - 32).toString("base64");
+
+    const universalSha = "1".repeat(64);
+    const arm64Sha = "2".repeat(64);
+    const x86Sha = "3".repeat(64);
+    const signApk = (sha256: string, sizeBytes: number) =>
+      crypto
+        .sign(
+          null,
+          Buffer.from(
+            buildAndroidApkSigningPayload({
+              version: "0.9.3",
+              versionCode: 42,
+              sha256,
+              sizeBytes,
+              minSdkVersion: 23,
+            }),
+            "utf8",
+          ),
+          privateKey,
+        )
+        .toString("base64");
+
+    const manifest = MobileUpdateManifestSchema.parse({
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-30T10:00:00Z",
+      gitCommit: "abcdef1",
+      androidApk: {
+        version: "0.9.3",
+        versionCode: 42,
+        url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42.apk",
+        sha256: universalSha,
+        signature: signApk(universalSha, 9189566),
+        sizeBytes: 9189566,
+        minSdkVersion: 23,
+        notes: "ABI test",
+        abis: {
+          "arm64-v8a": {
+            url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42-arm64-v8a.apk",
+            sha256: arm64Sha,
+            signature: signApk(arm64Sha, 6100000),
+            sizeBytes: 6100000,
+          },
+          x86_64: {
+            url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42-x86_64.apk",
+            sha256: x86Sha,
+            signature: signApk(x86Sha, 6500000),
+            sizeBytes: 6500000,
+          },
+        },
+      },
+    });
+
+    const arm64Choice = selectAndroidApkForAbis(manifest.androidApk!, ["arm64-v8a", "armeabi-v7a"]);
+    expect(arm64Choice.abi).toBe("arm64-v8a");
+    expect(arm64Choice.sha256).toBe(arm64Sha);
+    expect(
+      await verifyEd25519Signature(
+        buildAndroidApkSigningPayload(arm64Choice),
+        arm64Choice.signature,
+        pubBase64,
+      ),
+    ).toBe(true);
+
+    const x86Choice = selectAndroidApkForAbis(manifest.androidApk!, ["x86_64"]);
+    expect(x86Choice.abi).toBe("x86_64");
+    expect(x86Choice.sha256).toBe(x86Sha);
+
+    const fallbackChoice = selectAndroidApkForAbis(manifest.androidApk!, ["armeabi-v7a"]);
+    expect(fallbackChoice.abi).toBe("universal");
+    expect(fallbackChoice.sha256).toBe(universalSha);
+
+    const emptyChoice = selectAndroidApkForAbis(manifest.androidApk!, null);
+    expect(emptyChoice.abi).toBe("universal");
+  });
+
+  it("parses and verifies real v0.9.3 mobile-manifest.json fixture when present (read-only)", async () => {
+    const manifestPath =
+      "/Volumes/FData/MacStorage/Temporary/gamestudio/auto-update-audit/v0.9.3/mobile-manifest.json";
+    if (!fs.existsSync(manifestPath)) return;
+    const raw = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as unknown;
+    const manifest = MobileUpdateManifestSchema.parse(raw);
+    expect(manifest.webBundle).toBeTruthy();
+    expect(manifest.androidApk).toBeTruthy();
+    expect(
+      await verifyEd25519Signature(
+        buildWebBundleSigningPayload(manifest.webBundle!),
+        manifest.webBundle!.signature,
+        UPDATE_MANIFEST_PUBLIC_KEY_B64,
+      ),
+    ).toBe(true);
+    expect(
+      await verifyEd25519Signature(
+        buildAndroidApkSigningPayload(manifest.androidApk!),
+        manifest.androidApk!.signature,
+        UPDATE_MANIFEST_PUBLIC_KEY_B64,
+      ),
+    ).toBe(true);
+    expect(selectAndroidApkForAbis(manifest.androidApk!, ["arm64-v8a"]).abi).toBe("universal");
   });
 });

@@ -13,7 +13,40 @@ import {
 import {
   assembleGithubRelease,
   resolveReleaseTag,
+  verifyMinisignSignatureNode,
 } from "../../../scripts/assemble-github-release.mjs";
+
+function makeSyntheticMinisignKeyAndSig(fileBytes: Buffer) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const keyId = crypto.randomBytes(8);
+  const spki = publicKey.export({ format: "der", type: "spki" });
+  const rawPub32 = spki.subarray(spki.length - 32);
+  const pubBin = Buffer.concat([Buffer.from("Ed", "ascii"), keyId, rawPub32]);
+  const pubB64 = Buffer.from(
+    `untrusted comment: test minisign key\n${pubBin.toString("base64")}\n`,
+    "utf8",
+  ).toString("base64");
+  const prehash = crypto.createHash("blake2b512").update(fileBytes).digest();
+  const sig64 = crypto.sign(null, prehash, privateKey);
+  const sigBin = Buffer.concat([Buffer.from("ED", "ascii"), keyId, sig64]);
+  const trustedComment = "timestamp:1700000000\tfile:artifact";
+  const globalSig64 = crypto.sign(
+    null,
+    Buffer.concat([sig64, Buffer.from(trustedComment, "utf8")]),
+    privateKey,
+  );
+  const sigB64 = Buffer.from(
+    [
+      "untrusted comment: test sig",
+      sigBin.toString("base64"),
+      `trusted comment: ${trustedComment}`,
+      globalSig64.toString("base64"),
+      "",
+    ].join("\n"),
+    "utf8",
+  ).toString("base64");
+  return { pubB64, sigB64 };
+}
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const tempDirs: string[] = [];
@@ -376,5 +409,101 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(ciYml).toContain("npm run build -w @gamestudio/desktop-electron");
     expect(ciYml).toContain("npm run desktop:electron:build");
     expect(ciYml).toContain("npm test");
+    expect(releaseYml).toContain("--verify-desktop-signatures");
+  });
+
+  it("emits signed androidApk.abis entries and enforces desktop Minisign verification when enabled", async () => {
+    const root = createTempDir("gs-gh-abis-minisign-");
+    const assembledDir = path.join(root, "assembled");
+    const outputDir = path.join(root, "out");
+    fs.mkdirSync(assembledDir, { recursive: true });
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const privPem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    const winBytes = Buffer.from("MZ-real-signed-win-installer");
+    const { pubB64: minisignPub, sigB64: winSig } = makeSyntheticMinisignKeyAndSig(winBytes);
+
+    fs.writeFileSync(
+      path.join(assembledDir, "gamestudio-web-0.9.3-b42.zip"),
+      Buffer.from("PK\x03\x04web-093"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio-android-v0.9.3-b42.apk"),
+      Buffer.from("PK\x03\x04universal-apk-093"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio-android-v0.9.3-b42-arm64-v8a.apk"),
+      Buffer.from("PK\x03\x04arm64-apk-093"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio-android-v0.9.3-b42-x86_64.apk"),
+      Buffer.from("PK\x03\x04x86-apk-093"),
+    );
+    const winFile = path.join(assembledDir, "GameStudio_0.9.3_x64-setup.exe");
+    fs.writeFileSync(winFile, winBytes);
+    fs.writeFileSync(`${winFile}.sig`, winSig, "utf8");
+
+    expect(verifyMinisignSignatureNode(winFile, winSig, minisignPub).valid).toBe(true);
+
+    await assembleGithubRelease({
+      assembledDir,
+      workDir: outputDir,
+      repo: "fujisheng/GameStudio",
+      tag: "v0.9.3",
+      channel: "stable",
+      mode: "full",
+      version: "0.9.3",
+      versionCode: 42,
+      gitCommit: "abcdef1",
+      ed25519PrivateKeyPem: privPem,
+      ed25519PublicKeyBase64: pubBase64,
+      verifyDesktopSignatures: true,
+      desktopMinisignPublicKeyBase64: minisignPub,
+    });
+
+    const mobileManifest = MobileUpdateManifestSchema.parse(
+      JSON.parse(fs.readFileSync(path.join(assembledDir, "mobile-manifest.json"), "utf8")),
+    );
+    expect(Object.keys(mobileManifest.androidApk?.abis ?? {}).sort()).toEqual([
+      "arm64-v8a",
+      "x86_64",
+    ]);
+    const arm64 = mobileManifest.androidApk!.abis!["arm64-v8a"]!;
+    expect(
+      await verifyEd25519Signature(
+        buildAndroidApkSigningPayload({
+          version: "0.9.3",
+          versionCode: 42,
+          sha256: arm64.sha256,
+          sizeBytes: arm64.sizeBytes,
+          minSdkVersion: 23,
+        }),
+        arm64.signature,
+        pubBase64,
+      ),
+    ).toBe(true);
+
+    // Tampered desktop binary MUST fail Minisign self-verification
+    fs.writeFileSync(winFile, Buffer.from("MZ-tampered-win-installer"));
+    await expect(
+      assembleGithubRelease({
+        assembledDir,
+        workDir: outputDir,
+        repo: "fujisheng/GameStudio",
+        tag: "v0.9.3",
+        channel: "stable",
+        mode: "full",
+        version: "0.9.3",
+        versionCode: 42,
+        gitCommit: "abcdef1",
+        ed25519PrivateKeyPem: privPem,
+        ed25519PublicKeyBase64: pubBase64,
+        verifyDesktopSignatures: true,
+        desktopMinisignPublicKeyBase64: minisignPub,
+      }),
+    ).rejects.toThrow(/Minisign/i);
   });
 });

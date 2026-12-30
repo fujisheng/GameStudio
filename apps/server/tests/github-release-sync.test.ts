@@ -401,4 +401,128 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
       await server.close();
     }
   });
+
+  it("verifies and rewrites androidApk.abis entries when syncing from GitHub Releases", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    const universalApk = Buffer.from("PK\x03\x04universal-apk");
+    const arm64Apk = Buffer.from("PK\x03\x04arm64-apk");
+    const webZip = Buffer.from("PK\x03\x04web-zip");
+    const signApk = (buf: Buffer) =>
+      crypto
+        .sign(
+          null,
+          Buffer.from(
+            buildAndroidApkSigningPayload({
+              version: "0.9.3",
+              versionCode: 42,
+              sha256: sha256Hex(buf),
+              sizeBytes: buf.length,
+              minSdkVersion: 23,
+            }),
+            "utf8",
+          ),
+          privateKey,
+        )
+        .toString("base64");
+    const unsignedWeb = {
+      version: "0.9.3",
+      buildId: "b42",
+      url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/gamestudio-web-0.9.3-b42.zip",
+      sha256: sha256Hex(webZip),
+      sizeBytes: webZip.length,
+      minNativeVersion: "0.9.3",
+      minServerApiVersion: "0.9.3",
+      notes: "Web 0.9.3",
+    };
+    const webSig = crypto
+      .sign(null, Buffer.from(buildWebBundleSigningPayload(unsignedWeb), "utf8"), privateKey)
+      .toString("base64");
+
+    const assetsMap: Record<string, Buffer> = {
+      "mobile-manifest.json": Buffer.from(
+        JSON.stringify({
+          schemaVersion: 1,
+          channel: "stable",
+          publishedAt: "2026-12-30T10:00:00Z",
+          gitCommit: "1234567",
+          webBundle: { ...unsignedWeb, signature: webSig },
+          androidApk: {
+            version: "0.9.3",
+            versionCode: 42,
+            url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42.apk",
+            sha256: sha256Hex(universalApk),
+            signature: signApk(universalApk),
+            sizeBytes: universalApk.length,
+            minSdkVersion: 23,
+            notes: "APK 0.9.3",
+            abis: {
+              "arm64-v8a": {
+                url: "https://github.com/fujisheng/GameStudio/releases/download/v0.9.3/GameStudio-android-v0.9.3-b42-arm64-v8a.apk",
+                sha256: sha256Hex(arm64Apk),
+                signature: signApk(arm64Apk),
+                sizeBytes: arm64Apk.length,
+              },
+            },
+          },
+        }),
+      ),
+      "gamestudio-web-0.9.3-b42.zip": webZip,
+      "GameStudio-android-v0.9.3-b42.apk": universalApk,
+      "GameStudio-android-v0.9.3-b42-arm64-v8a.apk": arm64Apk,
+    };
+    const names = Object.keys(assetsMap);
+    const srv = http.createServer((req, res) => {
+      const addr = srv.address() as { port: number };
+      const base = `http://127.0.0.1:${addr.port}`;
+      if (req.url === "/repos/fujisheng/GameStudio/releases/latest") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            tag_name: "v0.9.3",
+            assets: names.map((name, i) => ({
+              id: i + 1,
+              name,
+              url: `${base}/assets/${i + 1}`,
+              size: assetsMap[name]!.length,
+            })),
+          }),
+        );
+        return;
+      }
+      const m = /^\/assets\/(\d+)$/.exec(req.url || "");
+      if (m) {
+        const name = names[Number.parseInt(m[1]!, 10) - 1];
+        if (!name) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/octet-stream" });
+        res.end(assetsMap[name]);
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    openServers.push(srv);
+    const apiBaseUrl = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+
+    const { dataDir } = createTestConfig();
+    const res = await syncReleaseFromGitHub({
+      repo: "fujisheng/GameStudio",
+      channel: "stable",
+      releasesDir: path.join(dataDir, "releases"),
+      apiBaseUrl,
+      publicKeyBase64: pubBase64,
+    });
+    expect(res.syncedAssets).toContain("GameStudio-android-v0.9.3-b42-arm64-v8a.apk");
+
+    const svc = new UpdateDistributionService({ dataDir });
+    const mobile = svc.getMobileManifest("stable", "http://192.168.1.9:3900");
+    expect(mobile?.androidApk?.abis?.["arm64-v8a"]?.url).toBe(
+      "http://192.168.1.9:3900/api/updates/artifacts/stable/GameStudio-android-v0.9.3-b42-arm64-v8a.apk",
+    );
+  });
 });
