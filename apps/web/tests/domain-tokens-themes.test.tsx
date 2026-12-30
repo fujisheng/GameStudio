@@ -1096,14 +1096,20 @@ describe("[visual-redesign-v3]", () => {
       expect(chatSrc).toContain("gs-starter-card");
     });
 
-    it("renders brand mark emblem in v3/v2 shell and tactile switches in StudioSettingsView while keeping hard constraints", () => {
+    it("renders brand mark emblem in active entry/nav shells and tactile switches in StudioSettingsView while keeping hard constraints", () => {
       const appShellSrc = [
         fs.readFileSync(path.join(COMPONENTS_DIR, "AppShell.tsx"), "utf8"),
         fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/PrimaryIconRail.tsx"), "utf8"),
         fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/Col2DomainHost.tsx"), "utf8"),
         fs.readFileSync(path.join(COMPONENTS_DIR, "v3/shell/AppShellCard.tsx"), "utf8"),
       ].join("\n");
-      expect(appShellSrc).toContain("gs-brand-mark");
+      const brandMarkSrc = [
+        fs.readFileSync(path.join(COMPONENTS_DIR, "LoginView.tsx"), "utf8"),
+        fs.readFileSync(path.join(COMPONENTS_DIR, "LocalDesktopConnectingView.tsx"), "utf8"),
+        fs.readFileSync(path.join(COMPONENTS_DIR, "MobileNavDrawer.tsx"), "utf8"),
+      ].join("\n");
+      expect(brandMarkSrc).toContain("gs-brand-mark");
+      expect(appShellSrc).not.toContain('data-testid="windows-titlebar"');
       expect(appShellSrc).toContain("--gs-v5-col2-w");
       expect(appShellSrc).toContain('data-testid="account-menu-trigger"');
 

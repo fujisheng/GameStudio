@@ -646,11 +646,12 @@ describe("Unified Scheduling Phase 2 (1/3): Two-Level Closure Bus, Missions, Cos
       );
     }
 
-    // Attempt specialist turn -> held by dynamic_group_message_cap -> spawns ONE director close-group turn
+    // Attempt autonomous specialist turn -> held by dynamic_group_message_cap -> spawns ONE director close-group turn
     const held1 = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
       memberId: botA,
-      triggerKind: "manual",
+      triggerKind: "message",
+      triggerSenderKind: "bot",
       threadId: groupId,
       idempotencyKey: "cap-trigger-1",
     });
@@ -660,7 +661,8 @@ describe("Unified Scheduling Phase 2 (1/3): Two-Level Closure Bus, Missions, Cos
     const held2 = server.ctx.botTurnRunner.scheduleBotTurn({
       projectId,
       memberId: botA,
-      triggerKind: "manual",
+      triggerKind: "message",
+      triggerSenderKind: "bot",
       threadId: groupId,
       idempotencyKey: "cap-trigger-2",
     });
