@@ -5,9 +5,12 @@ import type {
   ExploreOpenQuestion,
   ExplorePlan,
   ExploreTodoTask,
+  GlobalCoordAddProjectMemberArgs,
+  GlobalCoordBootstrapTeamArgs,
   GlobalCoordCreateProjectArgs,
   GlobalCoordGetTicketReportArgs,
   GlobalCoordListCapabilitiesArgs,
+  GlobalCoordListMemberTemplatesArgs,
   GlobalCoordReadHistoryArgs,
   GlobalCoordRequestStatusArgs,
   GlobalCoordRetryTicketArgs,
@@ -16,6 +19,7 @@ import type {
   ModelCapabilityId,
   OutputLanguage,
   ProducerUtterance,
+  ProjectEngineType,
   SchedulingTaskType,
   TaskDifficulty,
   TaskReportPayload,
@@ -53,6 +57,9 @@ export interface ScopedMcpTokenRecord {
   triggerMessageId?: string | null;
   triggerIsPrivateDm?: boolean;
   hopCount?: number;
+  workItemId?: string | null;
+  traceId?: string | null;
+  rootSpanId?: string | null;
   createdAt: number;
 }
 export type ScopedAgentTokenRecord = ScopedMcpTokenRecord;
@@ -70,7 +77,9 @@ export interface SchedulingMcpCallbacks {
   onCoordRequestStatus?: (input: {
     projectId: string;
     ticketId: string;
-  }) => Promise<{ asked: boolean; detail: string }> | { asked: boolean; detail: string };
+  }) =>
+    | Promise<{ asked: boolean; detail: string; reason?: string; latestReportAvailable?: boolean }>
+    | { asked: boolean; detail: string; reason?: string; latestReportAvailable?: boolean };
   onCoordRoute?: (input: {
     projectId: string;
     decisions: RouteDecisionItem[];
@@ -198,7 +207,26 @@ export interface SchedulingMcpCallbacks {
   ) => Promise<{ ok: boolean; ticketId: string; projectId: string; status: string }>;
   onGlobalCoordRequestStatus?: (
     input: GlobalCoordRequestStatusArgs,
-  ) => Promise<{ asked: boolean; detail: string }> | { asked: boolean; detail: string };
+  ) =>
+    | Promise<{ asked: boolean; detail: string; reason?: string; latestReportAvailable?: boolean }>
+    | { asked: boolean; detail: string; reason?: string; latestReportAvailable?: boolean };
+  onGlobalCoordListMemberTemplates?: (
+    input: GlobalCoordListMemberTemplatesArgs & {
+      allowedProjectIds: Set<string> | null;
+    },
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  onGlobalCoordAddProjectMember?: (
+    input: GlobalCoordAddProjectMemberArgs & {
+      authorUserId?: string | null;
+      allowedProjectIds: Set<string> | null;
+    },
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  onGlobalCoordBootstrapTeam?: (
+    input: GlobalCoordBootstrapTeamArgs & {
+      authorUserId?: string | null;
+      allowedProjectIds: Set<string> | null;
+    },
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
   onWorkerReport?: (input: {
     projectId: string;
     ticketId: string;
@@ -344,6 +372,7 @@ export interface PluginMcpProvider {
   pluginId: string;
   serverName: string;
   allowedRoles: ReadonlySet<SessionRole>;
+  engineTypes?: ReadonlyArray<ProjectEngineType>;
   isEnabled: () => boolean;
   handleRpc: PluginMcpRpcHandler;
   getPromptHint?: (role: SessionRole) => string | null;
@@ -355,6 +384,7 @@ export interface PluginAgentCliProvider {
   routeName: string;
   commandName: string;
   allowedRoles: ReadonlySet<SessionRole>;
+  engineTypes?: ReadonlyArray<ProjectEngineType>;
   isPluginActive: () => boolean;
   isEnabled: () => boolean;
   handleAgentRpc: (
@@ -383,6 +413,7 @@ export interface SchedulingMcpGatewayDeps {
   dataDir?: string;
   workspaceManager?: WorkspaceToolHandlerDeps["workspaceManager"];
   resolveProjectRoot?: WorkspaceToolHandlerDeps["resolveProjectRoot"];
+  resolveProjectEngineType?: (projectId: string) => ProjectEngineType | null;
   onUpgradeApprovalRequired?: WorkspaceToolHandlerDeps["onUpgradeApprovalRequired"];
 }
 

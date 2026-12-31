@@ -28,6 +28,7 @@ import { resolveWorkerRuntime } from "../execution-trace-service.js";
 import { parseJson, ServiceError } from "../json-helpers.js";
 import type { ModelTier } from "../routing-and-skills-service.js";
 import type { StarterGameGenre } from "../starter-game-generator.js";
+import { generateSafeProjectSlug } from "../project-bootstrap-service.js";
 import type {
   DispatcherContext,
   DispatchMessage,
@@ -264,12 +265,7 @@ export function inferStarterGenre(name: string, idea: string): StarterGameGenre 
 }
 
 export function slugifyName(raw: string): string {
-  const base = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return base || `game-${Date.now().toString(36)}`;
+  return generateSafeProjectSlug(raw);
 }
 
 export function formatOutlinePreview(contentMd: string, maxLen = 80): string {

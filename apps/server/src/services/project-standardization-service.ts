@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -955,7 +956,7 @@ export function auditProjectStructure(
   const hasAgentsMd = agentsLoc.exists;
   const hasManifest = manifest !== null;
   const hasGateConfig = fs.existsSync(path.join(rootReal, GATE_REL_PATH));
-  const gitExcludeOk = !isGitRepo || hasGitExcludeConfigured(rootReal);
+  const gitExcludeOk = isGitRepo && hasGitExcludeConfigured(rootReal);
 
   const manifestQuarantinedSet = new Set(
     (manifest?.wikiRules.quarantinedPaths ?? []).map(caseKey),
@@ -1053,10 +1054,10 @@ export function auditProjectStructure(
     },
     {
       id: "git_hygiene",
-      title: "Git 工作区隔离保护（.git/info/exclude）",
+      title: "Git 仓库与工作区隔离保护（.git / .git/info/exclude）",
       status: gitExcludeOk ? "pass" : "warn",
       detail: !isGitRepo
-        ? "非 Git 目录，无需配置 Git Exclude"
+        ? "未初始化 Git 仓库（并行 Worktree 隔离受限，将降级为串行执行），建议初始化 Git 并写入 .git/info/exclude"
         : gitExcludeOk
           ? "已将 .gamestudio/ 中间与运行态目录写入本地 exclude，不污染仓库状态"
           : "尚未配置 .git/info/exclude，建议写入以避免工作树污染 git status",
@@ -1242,6 +1243,8 @@ export interface ApplyStandardizationOptions
   extends Partial<ApplyProjectStandardizationBody> {
   projectName?: string;
   engineType?: ProjectEngineType;
+  /** Optional explicit opt-in to initialize a missing Git repository. Defaults to false for non-invasive audits. */
+  initGitIfMissing?: boolean;
 }
 
 /** 执行老旧项目安全规范化（支持 non_destructive 无损模式与 organize_docs 目录整理模式，全程原子备份支持回滚） */
@@ -1417,8 +1420,33 @@ export function applyProjectStandardization(
     }
   }
 
-  // 5. Git info/exclude hygiene
-  if (parsedOpts.configureGitExclude && preAudit.isGitRepo) {
+  // 5. Git repository (opt-in) & info/exclude hygiene
+  if (rawOptions?.initGitIfMissing && !preAudit.isGitRepo) {
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main"], {
+        cwd: rootReal,
+        windowsHide: true,
+      });
+    } catch {
+      execFileSync("git", ["init", "-q"], {
+        cwd: rootReal,
+        windowsHide: true,
+      });
+      execFileSync("git", ["checkout", "-B", "main"], {
+        cwd: rootReal,
+        windowsHide: true,
+      });
+    }
+    execFileSync("git", ["config", "user.email", "studio@gamestudio.local"], {
+      cwd: rootReal,
+      windowsHide: true,
+    });
+    execFileSync("git", ["config", "user.name", "GameStudio"], {
+      cwd: rootReal,
+      windowsHide: true,
+    });
+    ensureProjectGitExcludeEntries(rootReal);
+  } else if (parsedOpts.configureGitExclude && preAudit.isGitRepo) {
     ensureProjectGitExcludeEntries(rootReal);
   }
 

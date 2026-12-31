@@ -259,9 +259,12 @@ describe("Global Coordinator Complete Toolset, Phantom Reply Prevention & Sessio
         "global_coord_request_status",
         "global_coord_ask_user",
         "global_coord_reply",
+        "global_coord_list_member_templates",
+        "global_coord_add_project_member",
+        "global_coord_bootstrap_team",
       ]),
     );
-    expect(listedTools).toHaveLength(15);
+    expect(listedTools).toHaveLength(18);
 
     // F3 phantom reply guard assertions
     expect(phantomRouteRes?.allRejected).toBe(true);

@@ -245,6 +245,9 @@ export class StudioPluginHost {
         pluginId: plugin.id,
         serverName: provider.serverName,
         allowedRoles: provider.allowedRoles,
+        ...(provider.engineTypes ?? plugin.manifest.engineTypes
+          ? { engineTypes: provider.engineTypes ?? plugin.manifest.engineTypes }
+          : {}),
         isEnabled: () =>
           this.plugins.has(plugin.id) &&
           this.studioPluginService.isPluginActive(plugin.id) &&
@@ -267,6 +270,9 @@ export class StudioPluginHost {
         routeName: provider.routeName,
         commandName: provider.commandName,
         allowedRoles: provider.allowedRoles,
+        ...(provider.engineTypes ?? plugin.manifest.engineTypes
+          ? { engineTypes: provider.engineTypes ?? plugin.manifest.engineTypes }
+          : {}),
         isPluginActive: () =>
           this.plugins.has(plugin.id) &&
           this.studioPluginService.isPluginActive(plugin.id),

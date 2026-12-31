@@ -10,6 +10,12 @@ import {
 import type { OrgMessageAuthor } from "../../org/org-hooks.js";
 import { resolveCoordinatorRuntime } from "../execution-trace-service.js";
 import { buildUpdateSet } from "../json-helpers.js";
+import {
+  bootstrapProjectWorkspace,
+  detectWebPreviewDir,
+  generateSafeProjectSlug,
+  isEmptyOrNewDirectory,
+} from "../project-bootstrap-service.js";
 import { scanLocalProject } from "../local-skill-scanner.js";
 import { applyProjectStandardization as applyWorkspaceStandardization } from "../project-standardization-service.js";
 import {
@@ -211,21 +217,19 @@ export async function createCraftProject(
   const gamesRoot = input.parentDir?.trim()
     ? resolveValidatedParentDir(input.parentDir)
     : path.join(ctx.config.dataDir, "games");
-  const baseSlug = slugifyName(cleanName);
-  let slug = baseSlug;
-  let idx = 2;
-  while (
-    ctx.projectService.getProjectBySlug(slug) ||
-    (!input.localPath?.trim() && fs.existsSync(path.join(gamesRoot, slug)))
-  ) {
-    slug = `${baseSlug}-${idx}`;
-    idx += 1;
-  }
+  const slug = generateSafeProjectSlug(
+    cleanName,
+    (candidate) =>
+      Boolean(ctx.projectService.getProjectBySlug(candidate)) ||
+      (!input.localPath?.trim() && fs.existsSync(path.join(gamesRoot, candidate))),
+  );
 
   let resolvedDir = input.localPath?.trim()
     ? path.resolve(normalizeUserWorkspacePath(input.localPath.trim()))
     : path.join(gamesRoot, slug);
   let starterWebDir: string | undefined;
+
+  const isEmptyOrNewDir = isEmptyOrNewDirectory(resolvedDir);
 
   if (engineType === "web" && !input.localPath?.trim()) {
     const scaffolded = scaffoldStarterWebGame({
@@ -238,13 +242,16 @@ export async function createCraftProject(
     });
     resolvedDir = scaffolded.dirPath;
     starterWebDir = scaffolded.dirPath;
-  } else if (!input.localPath?.trim()) {
-    fs.mkdirSync(resolvedDir, { recursive: true });
-    applyWorkspaceStandardization(resolvedDir, {
-      mode: "non_destructive",
+  } else if (!input.localPath?.trim() || isEmptyOrNewDir) {
+    const boot = bootstrapProjectWorkspace({
+      workspacePath: resolvedDir,
       projectName: cleanName,
+      idea: input.idea,
       engineType,
+      ensureGit: true,
     });
+    resolvedDir = boot.workspacePath;
+    starterWebDir = boot.starterWebDir;
   } else {
     fs.mkdirSync(resolvedDir, { recursive: true });
     const isExistingGitRepo = fs.existsSync(path.join(resolvedDir, ".git"));
@@ -258,6 +265,10 @@ export async function createCraftProject(
         "utf8",
       );
     }
+    starterWebDir =
+      engineType === "web"
+        ? (detectWebPreviewDir(resolvedDir) ?? undefined)
+        : undefined;
   }
 
   const projectSettings: Record<string, unknown> = {};

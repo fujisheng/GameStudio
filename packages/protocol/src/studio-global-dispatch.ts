@@ -407,3 +407,57 @@ export const GlobalCoordReadHistoryArgsSchema = z.object({
 export type GlobalCoordReadHistoryArgs = z.infer<
   typeof GlobalCoordReadHistoryArgsSchema
 >;
+
+export const GlobalCoordListMemberTemplatesArgsSchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+  kind: z.enum(["bot", "human", "all"]).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
+});
+export type GlobalCoordListMemberTemplatesArgs = z.infer<
+  typeof GlobalCoordListMemberTemplatesArgsSchema
+>;
+
+export const GlobalCoordMemberAvatarOverrideSchema = z.object({
+  presetId: z.string().trim().min(1).max(80).optional(),
+  emoji: z.string().trim().min(1).max(16).optional(),
+  color: z.string().trim().min(1).max(32).optional(),
+});
+export type GlobalCoordMemberAvatarOverride = z.infer<
+  typeof GlobalCoordMemberAvatarOverrideSchema
+>;
+
+export const GlobalCoordAddProjectMemberArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  templateIdOrSlug: z.string().trim().min(1).max(120),
+  displayName: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(80).optional(),
+  orgRole: z.enum(["director", "lead", "member"]).optional(),
+  reportsToMemberId: z.string().trim().min(1).optional(),
+  avatar: GlobalCoordMemberAvatarOverrideSchema.optional(),
+});
+export type GlobalCoordAddProjectMemberArgs = z.infer<
+  typeof GlobalCoordAddProjectMemberArgsSchema
+>;
+
+export const GlobalCoordBootstrapTeamArgsSchema = z
+  .object({
+    projectId: z.string().trim().min(1),
+    orgTemplateSlug: z.string().trim().min(1).max(120).optional(),
+    members: z
+      .array(
+        GlobalCoordAddProjectMemberArgsSchema.omit({ projectId: true }),
+      )
+      .max(20)
+      .optional(),
+  })
+  .refine(
+    (val) =>
+      Boolean(val.orgTemplateSlug?.trim()) ||
+      (Array.isArray(val.members) && val.members.length > 0),
+    {
+      message: "Must specify orgTemplateSlug or non-empty members list",
+    },
+  );
+export type GlobalCoordBootstrapTeamArgs = z.infer<
+  typeof GlobalCoordBootstrapTeamArgsSchema
+>;

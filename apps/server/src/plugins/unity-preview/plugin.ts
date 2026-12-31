@@ -437,6 +437,7 @@ export function createUnityPreviewServerPlugin(deps: {
     mcpProvider: {
       serverName: UNITY_LIVE_MCP_SERVER_NAME,
       allowedRoles: UNITY_MCP_ALLOWED_ROLES,
+      engineTypes: ["unity"],
       isEnabled: () => liveService.shouldAutoMountWorkerMcp(),
       handleRpc: (body) => liveService.handleMcpRpcRequest(body),
     },
@@ -445,6 +446,7 @@ export function createUnityPreviewServerPlugin(deps: {
       routeName: "preview",
       commandName: "gs-preview",
       allowedRoles: UNITY_PREVIEW_CLI_ALLOWED_ROLES,
+      engineTypes: ["unity"],
       isEnabled: () => liveService.shouldAutoInjectWorkerCli(),
       handleAgentRpc: (body, caller) => liveService.handleAgentRpc(body, caller),
       getPromptHint: (role) => liveService.getCliPromptHint(role),

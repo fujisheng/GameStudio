@@ -1232,13 +1232,19 @@ export async function runIntegratorSession(
       }
     }
     let lastIntegBroadcastAt = 0;
+    const integratorEngineType =
+      host.deps.projectService.getProjectById(projectId)?.engineType ?? null;
     const integratorPrompt = appendPluginMcpPromptHints(
       prompt,
       "integrator",
-      host.mcpGateway.listAvailablePluginMcpServersForRole("integrator"),
+      host.mcpGateway.listAvailablePluginMcpServersForRole("integrator", {
+        projectId,
+        engineType: integratorEngineType,
+      }),
     );
     const handle = await host.driver.startSession({
       projectId,
+      ...(integratorEngineType ? { engineType: integratorEngineType } : {}),
       role: "integrator",
       providerId: resolvedTarget.providerId,
       modelId: resolvedTarget.modelId,

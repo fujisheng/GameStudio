@@ -174,10 +174,59 @@ const UNVERIFIED_TEASER_RULES: ReadonlyArray<ViolationRule> = [
   },
 ];
 
-const ARCHITECTURE_COMPONENT_NOUN_RE =
-  /(?:客户端|前端|Web|App|移动|桌面|本地|服务端|Server|控制面|Agent|Worker|Relay|中转|中继|网关|Gateway|代理|Proxy|节点|数据库|Redis|Nginx|MQ|队列|隧道|Daemon)/i;
+const INFRA_COMPONENT_NODE_RE =
+  /(?:客户端|前端|Web前端|App端|移动端|服务端|后端|Server|控制面|Agent|Worker|Relay|中转|中继|网关|Gateway|代理|Proxy|节点|数据库|DB|SQLite|Postgres|MySQL|Redis|Nginx|MQ|消息队列|队列|隧道|Daemon|微服务|API|RPC|HTTP|WebSocket|WS|gRPC|SSE|CDN|Runner|IPC|Socket)/i;
 const ARROW_HOP_RE = /(?:<->|-->|──>|->|→|⟶|⇄)/g;
 const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```/;
+
+function hasInfraTopologyArrowChain(segment: string): boolean {
+  const arrows = segment.match(ARROW_HOP_RE);
+  if (!arrows || arrows.length < 2) {
+    return false;
+  }
+  const nodes = segment
+    .split(ARROW_HOP_RE)
+    .map((node, idx) => {
+      const trimmed = node.trim();
+      if (idx === 0) {
+        const colonIdx = Math.max(trimmed.lastIndexOf(":"), trimmed.lastIndexOf("："));
+        return colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : trimmed;
+      }
+      return trimmed;
+    })
+    .filter(Boolean);
+  let matchedInfraNodes = 0;
+  for (const node of nodes) {
+    if (INFRA_COMPONENT_NODE_RE.test(node)) {
+      matchedInfraNodes += 1;
+      if (matchedInfraNodes >= 2) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isArchitectureTopologyArrowLine(line: string): boolean {
+  const clauses = line.split(/[；;。]/);
+  for (const clause of clauses) {
+    const trimmed = clause.trim();
+    if (!trimmed) continue;
+    // Inspect parenthesized sub-expressions independently so outer labels never bleed into UI state cycles.
+    const parenMatches = trimmed.match(/[（(][^）)]*[）)]/g) ?? [];
+    for (const paren of parenMatches) {
+      const inner = paren.slice(1, -1);
+      if (hasInfraTopologyArrowChain(inner)) {
+        return true;
+      }
+    }
+    const withoutParens = trimmed.replace(/[（(][^）)]*[）)]/g, " ");
+    if (hasInfraTopologyArrowChain(withoutParens)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function stripVerbatimProducerTexts(
   text: string,
@@ -260,14 +309,9 @@ export function auditCoordinatorBoundary(
     );
   }
 
-  // 2. Multi-hop component/network topology chain check (line by line)
+  // 2. Multi-hop component/network topology chain check (clause-scoped; requires >=2 infra nodes)
   for (const line of candidate.split(/\r?\n/)) {
-    const arrows = line.match(ARROW_HOP_RE);
-    if (
-      arrows &&
-      arrows.length >= 2 &&
-      ARCHITECTURE_COMPONENT_NOUN_RE.test(line)
-    ) {
+    if (isArchitectureTopologyArrowLine(line)) {
       addViolation(
         "topology_or_architecture_diagram",
         line,

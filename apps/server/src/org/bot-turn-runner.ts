@@ -48,6 +48,7 @@ import {
   createTraceId,
   getDefaultLocalDiagnosticLogger,
   redactSensitiveValue,
+  runWithDiagContext,
   type LocalDiagSpanHandle,
 } from "../diagnostics/index.js";
 import type { GsorgToolExecutor } from "./gsorg-tool-executor.js";
@@ -1602,7 +1603,7 @@ export class BotTurnRunner {
     if (reason === "hop_limit" || reason === "thread_bot_roundtrip_limit") {
       return {
         subject: "协作护栏 · 防循环",
-        bodyMd: `${botDisplayName}触发协作防循环护栏，已暂停后台自动回合（不影响你主动发消息）。`,
+        bodyMd: `本线程中${botDisplayName}连续机器人回合达到上限，已暂停本轮自动续聊（不影响其他线程或你主动发消息）。`,
       };
     }
 
@@ -1869,6 +1870,17 @@ export class BotTurnRunner {
       }
     };
 
+    return runWithDiagContext(
+      {
+        traceId: turnTraceId,
+        spanId: turnSpan.spanId,
+        projectId: initial.project_id,
+        workItemId: initial.trigger_item_id ?? undefined,
+        ticketId: initial.trigger_ticket_id ?? undefined,
+        turnId,
+        memberId: initial.member_id,
+      },
+      async () => {
     try {
       // Dynamic group termination guard before executing or consuming any tokens
       if (initial.thread_id) {
@@ -2197,6 +2209,9 @@ export class BotTurnRunner {
         triggerMessageId: initial.trigger_message_id ?? null,
         triggerIsPrivateDm,
         hopCount: initial.hop_count,
+        workItemId: initial.trigger_item_id ?? null,
+        traceId: turnTraceId,
+        rootSpanId: turnSpan.spanId,
       });
       const mcpHttpUrl = this.mcpGateway.getPort() ? this.mcpGateway.getHttpMcpUrl(mcpToken) : null;
 
@@ -2564,9 +2579,15 @@ export class BotTurnRunner {
       const endedAt = Date.now();
       const hasSuccessfulTool = actions.some((a) => a.ok);
       const isNoReply = isNoReplyResponse(outputText);
-      const outcome: BotTurnOutcome = hasSuccessfulTool
+      const hasPostedOrActed = hasSuccessfulTool || hasPostedMessageInTurn;
+      const isSilentBystanderTurn =
+        isNoReply ||
+        (coldAssembled.replyPolicy !== "mandatory_reply" &&
+          outputText.length === 0 &&
+          actions.length === 0);
+      const outcome: BotTurnOutcome = hasPostedOrActed
         ? "acted"
-        : isNoReply
+        : isSilentBystanderTurn
           ? "no_reply"
           : outputText.length > 0
             ? "acted"
@@ -3093,6 +3114,8 @@ export class BotTurnRunner {
       this.pool.release(initial.project_id, initial.member_id);
       this.options.kickEffects();
     }
+      },
+    );
   }
 
   /** Routes real ACP `gsorg` MCP tool calls through the live turn recorder. */

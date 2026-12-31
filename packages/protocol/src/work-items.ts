@@ -19,6 +19,7 @@ import {
   TaskReportTypeSchema,
 } from "./task-reports.js";
 import { WorkspaceModeV2Schema } from "./workspace-policy.js";
+import { normalizeWorkItemPriority } from "./member-runtime-policy.js";
 
 export const WorkItemStatusSchema = z.enum([
   "planned",
@@ -883,13 +884,21 @@ export const WorkItemDetailSchema = z.object({
 });
 export type WorkItemDetail = z.infer<typeof WorkItemDetailSchema>;
 
+const NormalizedWorkItemPriorityInputSchema = z.preprocess(
+  (val) => {
+    const norm = normalizeWorkItemPriority(val);
+    return norm !== undefined ? norm : val;
+  },
+  WorkItemPrioritySchema,
+);
+
 // Input Schemas
 export const CreateWorkItemInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   descriptionMd: z.string().max(16_000).optional().default(""),
   doneMeans: z.string().trim().max(1000).optional().default(""),
   itemType: WorkItemTypeSchema.optional().default("task"),
-  priority: WorkItemPrioritySchema.optional().default("p2"),
+  priority: NormalizedWorkItemPriorityInputSchema.optional().default("p2"),
   labels: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
   phaseName: z.string().trim().max(80).optional().default(""),
   parentItemId: z.string().trim().min(1).nullable().optional(),
@@ -919,7 +928,7 @@ export const UpdateWorkItemInputSchema = z.object({
   descriptionMd: z.string().max(16_000).optional(),
   doneMeans: z.string().trim().max(1000).optional(),
   itemType: WorkItemTypeSchema.optional(),
-  priority: WorkItemPrioritySchema.optional(),
+  priority: NormalizedWorkItemPriorityInputSchema.optional(),
   labels: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
   phaseName: z.string().trim().max(80).optional(),
   parentItemId: z.string().trim().min(1).nullable().optional(),

@@ -490,11 +490,34 @@ export type OrgWorkItemLifecycleStage = z.infer<
   typeof OrgWorkItemLifecycleStageSchema
 >;
 
+/** Normalizes case-insensitive and semantic priority aliases to canonical `p0`..`p3`. */
+export function normalizeWorkItemPriority(
+  raw: unknown,
+): "p0" | "p1" | "p2" | "p3" | undefined {
+  if (typeof raw !== "string") return undefined;
+  const s = raw.trim().toLowerCase();
+  if (!s) return undefined;
+  if (s === "p0" || s === "urgent" || s === "critical" || s === "blocker") return "p0";
+  if (s === "p1" || s === "high") return "p1";
+  if (s === "p2" || s === "medium" || s === "normal") return "p2";
+  if (s === "p3" || s === "low") return "p3";
+  return undefined;
+}
+
+const NormalizedOrgWorkItemPrioritySchema = z.preprocess(
+  (val) => {
+    const norm = normalizeWorkItemPriority(val);
+    return norm !== undefined ? norm : val;
+  },
+  z.enum(["p0", "p1", "p2", "p3"]),
+);
+
 /** Input schema for updating a work item from a bot turn (`org_update_work_item`). */
 export const OrgUpdateWorkItemInputSchema = z.object({
   itemId: z.string().trim().min(1),
   expectedVersion: z.number().int().positive(),
   status: OrgWorkItemStatusTargetSchema.optional(),
+  priority: NormalizedOrgWorkItemPrioritySchema.optional(),
   lifecycleStage: OrgWorkItemLifecycleStageSchema.nullable().optional(),
   reviewPolicy: WorkItemReviewPolicySchema.optional(),
   title: z.string().trim().min(1).max(200).optional(),

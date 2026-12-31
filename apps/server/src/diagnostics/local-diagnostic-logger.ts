@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -36,6 +37,8 @@ export type KnownDiagEvent =
   | "turn.warn"
   | "work_item.created"
   | "work_item.status_changed"
+  | "work_item.stage_changed"
+  | "work_item.progress_updated"
   | "worker.tools_injected"
   | "worker.tool_call"
   | "worker.workspace_setup"
@@ -170,7 +173,36 @@ const LOG_FILE_NAME_RE = /^(?:diag|error)-(\d{4}-\d{2}-\d{2})(?:\.\d+)?\.ndjson$
 const PACKAGED_PATH_RE = /(?:\/server-runtime(?:\/|$)|\.app\/Contents\/Resources|\/app\.asar(?:\/|$))/i;
 
 const PRESERVED_TOKEN_METRIC_KEY_RE =
-  /^(?:tokens|(?:input|output|cached|total|prompt|completion|reasoning|max)[_-]?tokens?|token[_-]?(?:count|usage))$/i;
+  /^(?:tokens|(?:input|output|cached|cached[_-]?input|cache[_-]?read|cache[_-]?read[_-]?input|cache[_-]?write|cache[_-]?creation|cached[_-]?content|total|prompt|completion|reasoning|thought|max)[_-]?tokens?|token[_-]?(?:count|usage))$/i;
+
+export interface DiagTraceContext {
+  traceId?: string;
+  spanId?: string;
+  projectId?: string;
+  workItemId?: string;
+  ticketId?: string;
+  turnId?: string;
+  memberId?: string;
+}
+
+const diagTraceStorage = new AsyncLocalStorage<DiagTraceContext>();
+
+/** Returns the active ambient local diagnostic trace context, if any. */
+export function getCurrentDiagContext(): DiagTraceContext | undefined {
+  return diagTraceStorage.getStore();
+}
+
+/** Runs `fn` with a merged ambient local diagnostic trace context (zero external propagation). */
+export function runWithDiagContext<T>(ctx: DiagTraceContext, fn: () => T): T {
+  const parent = diagTraceStorage.getStore();
+  const merged: DiagTraceContext = {
+    ...(parent ?? {}),
+    ...Object.fromEntries(
+      Object.entries(ctx).filter(([, v]) => v !== undefined && v !== null && v !== ""),
+    ),
+  };
+  return diagTraceStorage.run(merged, fn);
+}
 
 const SENSITIVE_KEY_RE =
   /(?:secret|token|cookie|password|passwd|authorization|api[_-]?key|credential|private[_-]?key)/i;
@@ -349,10 +381,20 @@ export function createSpanId(): string {
   return `spn_${crypto.randomBytes(6).toString("hex")}`;
 }
 
-/** 判断字段名是否属于敏感凭据字段（保留 LLM token 计数指标） */
-export function isSensitiveKey(key: string): boolean {
+/** 判断字段名是否属于敏感凭据字段（仅放行数值型 LLM token 计数指标，字符串值一律脱敏） */
+export function isSensitiveKey(key: string, value?: unknown): boolean {
   if (PRESERVED_TOKEN_METRIC_KEY_RE.test(key)) {
-    return false;
+    if (value === undefined) {
+      return false;
+    }
+    if (
+      key.toLowerCase() === "tokens" &&
+      typeof value === "object" &&
+      value !== null
+    ) {
+      return false;
+    }
+    return typeof value !== "number";
   }
   return SENSITIVE_KEY_RE.test(key);
 }
@@ -400,7 +442,7 @@ function redactRecursive(
       }
       for (const key of Object.keys(value)) {
         const rawVal = (value as unknown as Record<string, unknown>)[key];
-        out[key] = isSensitiveKey(key)
+        out[key] = isSensitiveKey(key, rawVal)
           ? "[REDACTED]"
           : redactRecursive(rawVal, depth + 1, maxDepth, seen);
       }
@@ -415,7 +457,7 @@ function redactRecursive(
       const out: Record<string, unknown> = {};
       for (const [rawKey, entryVal] of value.entries()) {
         const key = String(rawKey);
-        out[key] = isSensitiveKey(key)
+        out[key] = isSensitiveKey(key, entryVal)
           ? "[REDACTED]"
           : redactRecursive(entryVal, depth + 1, maxDepth, seen);
       }
@@ -431,7 +473,7 @@ function redactRecursive(
     for (const [key, entryVal] of Object.entries(
       value as Record<string, unknown>,
     )) {
-      if (isSensitiveKey(key)) {
+      if (isSensitiveKey(key, entryVal)) {
         out[key] = "[REDACTED]";
       } else {
         out[key] = redactRecursive(entryVal, depth + 1, maxDepth, seen);
@@ -657,25 +699,35 @@ export class LocalDiagnosticLogger {
 
     const nowDate = this.now();
     const dateKey = formatUtcDateKey(nowDate);
+    const ambient = diagTraceStorage.getStore();
+    const resolvedSpanId = input.spanId ?? createSpanId();
+    const resolvedParentSpanId =
+      input.parentSpanId ??
+      (ambient?.spanId && ambient.spanId !== resolvedSpanId ? ambient.spanId : undefined);
     const entry: LocalDiagEntry = {
       ts: nowDate.toISOString(),
       level,
       domain: input.domain,
       event: input.event,
-      traceId: input.traceId ?? createTraceId(),
-      spanId: input.spanId ?? createSpanId(),
+      traceId: input.traceId ?? ambient?.traceId ?? createTraceId(),
+      spanId: resolvedSpanId,
     };
 
-    if (input.parentSpanId) entry.parentSpanId = input.parentSpanId;
+    if (resolvedParentSpanId) entry.parentSpanId = resolvedParentSpanId;
     if (input.spanPhase) entry.spanPhase = input.spanPhase;
     if (typeof input.durationMs === "number" && Number.isFinite(input.durationMs)) {
       entry.durationMs = Math.max(0, Math.round(input.durationMs));
     }
-    if (input.projectId) entry.projectId = input.projectId;
-    if (input.workItemId) entry.workItemId = input.workItemId;
-    if (input.ticketId) entry.ticketId = input.ticketId;
-    if (input.turnId) entry.turnId = input.turnId;
-    if (input.memberId) entry.memberId = input.memberId;
+    const projectId = input.projectId ?? ambient?.projectId;
+    const workItemId = input.workItemId ?? ambient?.workItemId;
+    const ticketId = input.ticketId ?? ambient?.ticketId;
+    const turnId = input.turnId ?? ambient?.turnId;
+    const memberId = input.memberId ?? ambient?.memberId;
+    if (projectId) entry.projectId = projectId;
+    if (workItemId) entry.workItemId = workItemId;
+    if (ticketId) entry.ticketId = ticketId;
+    if (turnId) entry.turnId = turnId;
+    if (memberId) entry.memberId = memberId;
 
     const normalizedTokens = normalizeTokenMetrics(input.tokens);
     if (normalizedTokens) {
@@ -703,15 +755,26 @@ export class LocalDiagnosticLogger {
 
   startSpan(meta: LocalDiagSpanStartInput): LocalDiagSpanHandle {
     const startedAtMs = this.now().getTime();
-    const traceId = meta.traceId ?? createTraceId();
+    const ambient = diagTraceStorage.getStore();
+    const traceId = meta.traceId ?? ambient?.traceId ?? createTraceId();
     const spanId = meta.spanId ?? createSpanId();
-    const parentSpanId = meta.parentSpanId;
-    const baseLevel: WritableDiagLogLevel = meta.level ?? "info";
+    const parentSpanId =
+      meta.parentSpanId ??
+      (ambient?.spanId && ambient.spanId !== spanId ? ambient.spanId : undefined);
+    const resolvedMeta: LocalDiagSpanStartInput = {
+      ...meta,
+      projectId: meta.projectId ?? ambient?.projectId,
+      workItemId: meta.workItemId ?? ambient?.workItemId,
+      ticketId: meta.ticketId ?? ambient?.ticketId,
+      turnId: meta.turnId ?? ambient?.turnId,
+      memberId: meta.memberId ?? ambient?.memberId,
+    };
+    const baseLevel: WritableDiagLogLevel = resolvedMeta.level ?? "info";
     let finished = false;
 
-    if (meta.emitStart) {
+    if (resolvedMeta.emitStart) {
       this.log(baseLevel, {
-        ...meta,
+        ...resolvedMeta,
         traceId,
         spanId,
         parentSpanId,
@@ -722,8 +785,8 @@ export class LocalDiagnosticLogger {
     const mergePayload = (
       extraPayload: Record<string, unknown> | undefined,
     ): Record<string, unknown> | undefined => {
-      if (!meta.payload && !extraPayload) return undefined;
-      return { ...(meta.payload ?? {}), ...(extraPayload ?? {}) };
+      if (!resolvedMeta.payload && !extraPayload) return undefined;
+      return { ...(resolvedMeta.payload ?? {}), ...(extraPayload ?? {}) };
     };
 
     const handle: LocalDiagSpanHandle = {

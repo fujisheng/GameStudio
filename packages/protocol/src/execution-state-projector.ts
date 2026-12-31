@@ -19,6 +19,9 @@ export const TICKET_CANCELED_STATUSES: ReadonlySet<string> = new Set([
 export const TICKET_QUEUED_STATUSES: ReadonlySet<string> = new Set([
   "queued",
   "waiting_deps",
+  "waiting_dependencies",
+  "waiting_schedule",
+  "waiting_executor",
   "waiting_merge",
   "retrying",
 ]);
@@ -112,6 +115,38 @@ export function projectProgressCapsuleSummary(
     queuedCount,
     canceledCount,
     statusLabelZh,
+  };
+}
+
+export interface ProjectedWorkItemInitialState {
+  status: "planned" | "in_progress";
+  lifecycleStage: "planning" | "executing";
+  progressPct: number;
+  isActivelyRunning: boolean;
+}
+
+/**
+ * Maps a ticket's real execution status to an honest initial WorkItem state.
+ * Dependency-waiting and queued tickets start as `planned` / `planning` / 0%
+ * and only advance to `in_progress` once execution genuinely starts.
+ */
+export function projectWorkItemInitialStateFromTicketStatus(
+  ticketStatus: string | null | undefined,
+): ProjectedWorkItemInitialState {
+  const normalized = String(ticketStatus ?? "").trim().toLowerCase();
+  if (TICKET_ACTIVE_STATUSES.has(normalized)) {
+    return {
+      status: "in_progress",
+      lifecycleStage: "executing",
+      progressPct: 10,
+      isActivelyRunning: true,
+    };
+  }
+  return {
+    status: "planned",
+    lifecycleStage: "planning",
+    progressPct: 0,
+    isActivelyRunning: false,
   };
 }
 

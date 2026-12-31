@@ -454,12 +454,86 @@ export const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
   {
     name: "global_coord_reply",
     description:
-      "向全局通用调度会话汇报跨项目状态汇总或澄清说明（严禁输出任何技术方案、架构思路、拓扑或实现预告）。",
+      "向全局通用调度会话汇报跨项目状态汇总或澄清说明（严禁输出任何技术方案、架构思路、拓扑或实现预告；面向制作人禁止裸露内部工具名如 global_coord_*、engineType、messageId、triggerId 等）。",
     inputSchema: {
       type: "object",
       required: ["text"],
       properties: {
         text: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_list_member_templates",
+    description:
+      "只读查询工作室可用的岗位成员模板与组织架构模板（含默认头像、职责与角色定位），供为目标项目组建团队前挑选。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "string", description: "可选项目 ID（用于同时包含项目私有模板）" },
+        kind: { type: "string", enum: ["bot", "human", "all"] },
+        category: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_add_project_member",
+    description:
+      "按模板为目标项目幂等添加一名机器人协作者（复用既有 MemberTemplateService 与权限边界，需 project_manage 权限）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "templateIdOrSlug"],
+      properties: {
+        projectId: { type: "string" },
+        templateIdOrSlug: { type: "string" },
+        displayName: { type: "string" },
+        title: { type: "string" },
+        orgRole: { type: "string", enum: ["director", "lead", "member"] },
+        reportsToMemberId: { type: "string" },
+        avatar: {
+          type: "object",
+          properties: {
+            presetId: { type: "string" },
+            emoji: { type: "string" },
+            color: { type: "string" },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "global_coord_bootstrap_team",
+    description:
+      "按组织模板或成员配置清单为目标项目批量幂等组建团队（需 project_manage 权限；重复调用不会创建重复机器人）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId"],
+      properties: {
+        projectId: { type: "string" },
+        orgTemplateSlug: { type: "string" },
+        members: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["templateIdOrSlug"],
+            properties: {
+              templateIdOrSlug: { type: "string" },
+              displayName: { type: "string" },
+              title: { type: "string" },
+              orgRole: { type: "string", enum: ["director", "lead", "member"] },
+              reportsToMemberId: { type: "string" },
+              avatar: {
+                type: "object",
+                properties: {
+                  presetId: { type: "string" },
+                  emoji: { type: "string" },
+                  color: { type: "string" },
+                },
+              },
+            },
+          },
+        },
       },
     },
   },
@@ -1403,7 +1477,7 @@ export const BOT_TOOLS: McpToolDefinition[] = [
   },
   {
     name: "org_conclude_group",
-    description: "结束并可选归档动态对齐群聊，以 <=300 字精简结论按引用回贴父线程或关联任务。",
+    description: "结束并可选归档动态对齐群聊，以 <=300 字精简结论按引用回贴父线程或关联任务（归档后严禁再向该群发消息）。",
     inputSchema: {
       type: "object",
       required: ["threadId", "summaryMd"],
@@ -1428,6 +1502,10 @@ export const BOT_TOOLS: McpToolDefinition[] = [
         status: {
           type: "string",
           enum: ["planned", "in_progress", "in_review", "waiting", "needs_you", "blocked", "done", "canceled"],
+        },
+        priority: {
+          type: "string",
+          description: "优先级（p0/p1/p2/p3，兼容 urgent/high/medium/low 与大小写）",
         },
         lifecycleStage: {
           type: "string",

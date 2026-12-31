@@ -688,7 +688,7 @@ export function scaffoldStarterWebGame(params: {
     mode: "non_destructive",
     projectName: params.name,
     engineType: "web",
-    ensureAgentsMd: false,
+    ensureAgentsMd: true,
     configureGitExclude: true,
   });
 

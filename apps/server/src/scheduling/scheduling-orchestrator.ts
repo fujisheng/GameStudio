@@ -294,6 +294,8 @@ export class SchedulingOrchestrator {
       callbacks: buildSchedulingMcpCallbacks(this),
       workspaceManager: this.workspaceManager,
       resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
+      resolveProjectEngineType: (projectId) =>
+        deps.projectService.getProjectById(projectId)?.engineType ?? null,
       onUpgradeApprovalRequired: (req) => this.handleWorkspaceUpgradeApprovalRequired(req),
     });
     this.driver =
@@ -855,6 +857,12 @@ export class SchedulingOrchestrator {
     ) => Promise<{ projectId: string; userMessage: unknown | null }>,
   ): void {
     this.state.projectCreator = creator;
+  }
+
+  setProjectTeamOrchestrator(
+    orchestrator: OrchestratorRuntimeState["projectTeamOrchestrator"],
+  ): void {
+    this.state.projectTeamOrchestrator = orchestrator;
   }
 
   isDrainingForRestart(): boolean {

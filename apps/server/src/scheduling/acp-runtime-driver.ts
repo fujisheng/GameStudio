@@ -521,6 +521,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     supportsHttpMcp: boolean,
     preferredTransport: "auto" | "http" | "stdio" | undefined,
     mcpToken: string,
+    projectCtx?: {
+      projectId?: string;
+      engineType?: import("@gamestudio/protocol").ProjectEngineType | null;
+    },
   ): Array<Record<string, unknown>> {
     const serverName = resolveMcpServerName(role);
     const httpUrl = this.options.mcpGateway.getHttpMcpUrl(mcpToken);
@@ -540,9 +544,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       servers.push(buildStdioBridgeServerConfig(serverName, httpUrl));
     }
 
-    // 动态挂载已启用且允许当前角色访问的插件 MCP 服务（总控角色在网关层硬隔离）
+    // 动态挂载已启用、允许当前角色且匹配项目引擎上下文的插件 MCP 服务（总控角色在网关层硬隔离）
     const pluginServers =
-      this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(role) ?? [];
+      this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(
+        role,
+        projectCtx,
+      ) ?? [];
     for (const ps of pluginServers) {
       const pluginUrl = ps.getUrl(mcpToken);
       if (useHttp) {
@@ -2118,6 +2125,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           mcpToken,
           {
             projectId: spec.projectId,
+            engineType: spec.engineType ?? null,
             ticketId: spec.ticketId,
             assignmentId: spec.assignmentId,
           },
@@ -2259,6 +2267,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         init.supportsHttpMcp,
         desc.preferredMcpTransport,
         mcpToken,
+        {
+          projectId: spec.projectId,
+          engineType: spec.engineType ?? null,
+        },
       );
       let sess: Awaited<ReturnType<AcpClient["newSession"]>> | null = null;
       let usedResume = false;
@@ -2293,7 +2305,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         appendPluginMcpPromptHints(
           rawEffectivePrompt,
           spec.role,
-          this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(spec.role) ?? [],
+          this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(spec.role, {
+            projectId: spec.projectId,
+            engineType: spec.engineType ?? null,
+          }) ?? [],
         ),
         spec.role,
         cliInjection.promptHints,
@@ -2565,6 +2580,24 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       () => undefined,
     );
     return next;
+  }
+
+  isSessionAlive(sessionId: string): boolean {
+    const entry = this.activeSessions.get(sessionId);
+    if (entry) {
+      return entry.client.isAlive();
+    }
+    for (const warm of this.warmCoordinators.values()) {
+      if (warm.sessionId === sessionId) {
+        return warm.client.isAlive();
+      }
+    }
+    for (const bot of this.warmBotSessions.values()) {
+      if (bot.sessionId === sessionId) {
+        return bot.client.isAlive();
+      }
+    }
+    return false;
   }
 
   async cancelTurn(sessionId: string): Promise<void> {

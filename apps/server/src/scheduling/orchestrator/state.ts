@@ -67,6 +67,14 @@ export class OrchestratorRuntimeState {
   activeGlobalCapsuleId: string | null = null;
   readonly projectCoordLiveDigest = new Map<string, string>();
   readonly serialSharedLeases = new Map<string, string>();
+  readonly serialLeaseWaiters = new Map<
+    string,
+    Map<string, { effectKey: string; retries: number; enqueuedAt: number }>
+  >();
+  readonly ticketTraceContext = new Map<
+    string,
+    { traceId: string; rootSpanId?: string; workItemId?: string }
+  >();
   readonly concurrentReadOnlyTickets = new Set<string>();
   readonly activeDeliverInputTickets = new Set<string>();
   readonly interruptedForSteerTickets = new Set<string>();
@@ -98,6 +106,36 @@ export class OrchestratorRuntimeState {
         userMessage: unknown | null;
       }>)
     | null = null;
+  projectTeamOrchestrator: {
+    listTemplates: (input: {
+      projectId?: string;
+      kind?: "bot" | "human" | "all";
+      category?: string;
+    }) => Record<string, unknown>;
+    addProjectMember: (input: {
+      projectId: string;
+      templateIdOrSlug: string;
+      displayName?: string;
+      title?: string;
+      orgRole?: "director" | "lead" | "member";
+      reportsToMemberId?: string;
+      avatar?: { presetId?: string; emoji?: string; color?: string };
+      authorUserId?: string | null;
+    }) => Record<string, unknown>;
+    bootstrapTeam: (input: {
+      projectId: string;
+      orgTemplateSlug?: string;
+      members?: Array<{
+        templateIdOrSlug: string;
+        displayName?: string;
+        title?: string;
+        orgRole?: "director" | "lead" | "member";
+        reportsToMemberId?: string;
+        avatar?: { presetId?: string; emoji?: string; color?: string };
+      }>;
+      authorUserId?: string | null;
+    }) => Record<string, unknown>;
+  } | null = null;
   readonly pendingIntegrators = new Map<string, (res: IntegratorResult) => void>();
   orgHooks: OrgLifecycleHooks | null = null;
   started = false;
@@ -148,6 +186,18 @@ export function cleanupTicketRuntimeState(
   host.state.interruptedForSteerTickets.delete(ticketId);
   host.state.lastIntegratorTargetByTicket.delete(ticketId);
   host.state.concurrentReadOnlyTickets.delete(ticketId);
+  if (opts.projectId) {
+    const waiters = host.state.serialLeaseWaiters.get(opts.projectId);
+    if (waiters) {
+      waiters.delete(ticketId);
+      if (waiters.size === 0) host.state.serialLeaseWaiters.delete(opts.projectId);
+    }
+  } else {
+    for (const [pid, waiters] of host.state.serialLeaseWaiters.entries()) {
+      waiters.delete(ticketId);
+      if (waiters.size === 0) host.state.serialLeaseWaiters.delete(pid);
+    }
+  }
 
   const cachedCapsuleId = host.state.ticketCapsuleMap.get(ticketId) ?? null;
 
@@ -179,6 +229,7 @@ export function cleanupTicketRuntimeState(
   ) {
     host.state.workerLiveLogs.delete(ticketId);
     host.state.ticketCapsuleMap.delete(ticketId);
+    host.state.ticketTraceContext.delete(ticketId);
     if (opts.clearStreamSeqCounter !== false) {
       host.workerStreams.releaseTicketSeqCounter(ticketId);
     }

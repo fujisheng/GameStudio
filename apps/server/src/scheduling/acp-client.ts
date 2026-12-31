@@ -286,6 +286,10 @@ function parseUsageRecord(obj: Record<string, unknown>): ParsedPartialUsage | nu
     "cached_input_tokens",
     "cacheReadInputTokens",
     "cache_read_input_tokens",
+    "cachedContentTokenCount",
+    "cached_content_token_count",
+    "cachedReadTokens",
+    "cached_read_tokens",
     "cachedTokens",
     "cached_tokens",
     "cacheReadTokens",
@@ -2003,25 +2007,50 @@ export class AcpClient {
       }
 
       this.pending.set(id, { resolve, reject, timer, cleanup });
-      if (!this.isAlive() || this.child.stdin.destroyed) {
+      if (
+        !this.isAlive() ||
+        !this.child.stdin ||
+        this.child.stdin.destroyed ||
+        this.child.stdin.writableEnded ||
+        !this.child.stdin.writable
+      ) {
         this.pending.delete(id);
         cleanup();
         if (timer) clearTimeout(timer);
-        reject(new Error(`ACP stdin unavailable (${method})`));
+        const endedErr = new Error(`ACP stdin unavailable (${method})`) as Error & {
+          code?: string;
+        };
+        endedErr.code = "ACP_SESSION_ENDED";
+        reject(endedErr);
         return;
       }
       const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params });
-      this.child.stdin.write(`${payload}\n`, (writeErr) => {
-        if (writeErr) {
-          const cur = this.pending.get(id);
-          if (cur) {
-            this.pending.delete(id);
-            cur.cleanup?.();
-            if (cur.timer) clearTimeout(cur.timer);
-            cur.reject(writeErr);
+      try {
+        this.child.stdin.write(`${payload}\n`, (writeErr) => {
+          if (writeErr) {
+            const cur = this.pending.get(id);
+            if (cur) {
+              this.pending.delete(id);
+              cur.cleanup?.();
+              if (cur.timer) clearTimeout(cur.timer);
+              cur.reject(writeErr);
+            }
           }
+        });
+      } catch (syncWriteErr) {
+        const cur = this.pending.get(id);
+        if (cur) {
+          this.pending.delete(id);
+          cur.cleanup?.();
+          if (cur.timer) clearTimeout(cur.timer);
+          const wrapped =
+            syncWriteErr instanceof Error
+              ? (syncWriteErr as Error & { code?: string })
+              : (new Error(String(syncWriteErr)) as Error & { code?: string });
+          if (!wrapped.code) wrapped.code = "ACP_SESSION_ENDED";
+          cur.reject(wrapped);
         }
-      });
+      }
     });
   }
 

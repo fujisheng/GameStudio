@@ -51,6 +51,7 @@ export interface StudioPluginUtilityBadgeUpdate {
 export interface StudioPluginMcpProvider {
   serverName: string;
   allowedRoles: ReadonlySet<SessionRole>;
+  engineTypes?: ReadonlyArray<ProjectEngineType>;
   isEnabled: () => boolean;
   handleRpc: (
     body: Record<string, unknown>,
@@ -75,6 +76,7 @@ export interface StudioPluginAgentCliProvider {
   routeName: string;
   commandName: string;
   allowedRoles: ReadonlySet<SessionRole>;
+  engineTypes?: ReadonlyArray<ProjectEngineType>;
   isEnabled: () => boolean;
   handleAgentRpc: (
     body: Record<string, unknown>,
