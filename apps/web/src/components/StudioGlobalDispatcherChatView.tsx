@@ -283,6 +283,7 @@ export function StudioGlobalDispatcherChatView({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pendingTurn, setPendingTurn] = useState<PendingTurnRecord | null>(null);
+  const [lastHeartbeatAt, setLastHeartbeatAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [justSentPulse, setJustSentPulse] = useState(false);
 
@@ -340,28 +341,64 @@ export function StudioGlobalDispatcherChatView({
     }
   }, [pendingGlobalMentionProjectIds, setPendingGlobalMentionProjectIds]);
 
+  const loadStateInFlightRef = useRef<Promise<void> | null>(null);
+  const loadStateDirtyRef = useRef(false);
   const loadState = useCallback(async () => {
-    try {
-      const res = await api.getGlobalDispatch({ messageLimit: 40 });
-      setCachedGlobalDispatch(res);
-      setScopedGlobalDispatchSnapshot(res);
-      setThread(res.thread);
-      setMessages(Array.isArray(res.messages) ? res.messages : []);
-      setPagination(res.messagePagination ?? null);
-      setOutlineItems(
-        Array.isArray(res.userMessageOutline) ? res.userMessageOutline : [],
-      );
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(formatFriendlyApiError(err, "加载通用调度对话失败"));
-    } finally {
-      setLoading(false);
+    if (loadStateInFlightRef.current) {
+      loadStateDirtyRef.current = true;
+      return loadStateInFlightRef.current;
     }
+    const run = (async () => {
+      do {
+        loadStateDirtyRef.current = false;
+        try {
+          const res = await api.getGlobalDispatch({ messageLimit: 40 });
+          setCachedGlobalDispatch(res);
+          setScopedGlobalDispatchSnapshot(res);
+          setThread(res.thread);
+          setMessages(Array.isArray(res.messages) ? res.messages : []);
+          setPagination(res.messagePagination ?? null);
+          setOutlineItems(
+            Array.isArray(res.userMessageOutline) ? res.userMessageOutline : [],
+          );
+          if (res.thread?.status === "planning") {
+            const hb = Math.max(Date.now(), res.thread.updatedAt ?? 0);
+            setLastHeartbeatAt((prev) => (prev === null || hb > prev ? hb : prev));
+          }
+          setLoadError(null);
+        } catch (err) {
+          setLoadError(formatFriendlyApiError(err, "加载通用调度对话失败"));
+        } finally {
+          setLoading(false);
+        }
+      } while (loadStateDirtyRef.current);
+    })().finally(() => {
+      if (loadStateInFlightRef.current === run) {
+        loadStateInFlightRef.current = null;
+      }
+    });
+    loadStateInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
     void loadState();
   }, [loadState, globalDispatchVersion]);
+
+  useEffect(() => {
+    if (pendingTurn?.sentAt) {
+      setLastHeartbeatAt((prev) =>
+        prev === null || pendingTurn.sentAt > prev ? pendingTurn.sentAt : prev,
+      );
+    }
+  }, [pendingTurn?.clientId, pendingTurn?.sentAt]);
+
+  useEffect(() => {
+    if (thread?.status === "planning" || pendingTurn?.deliveryState === "accepted") {
+      const nextHb = Math.max(Date.now(), thread?.updatedAt ?? 0);
+      setLastHeartbeatAt((prev) => (prev === null || nextHb > prev ? nextHb : prev));
+    }
+  }, [globalDispatchVersion, pendingTurn?.deliveryState, thread?.latestDigest, thread?.status, thread?.updatedAt]);
 
   const handleLoadOlder = async () => {
     if (!pagination?.oldestCursor || loadingOlder) return;
@@ -899,6 +936,7 @@ export function StudioGlobalDispatcherChatView({
         jobs: [],
         scope: "global",
         pendingTurn,
+        lastHeartbeatAt,
         nowMs,
         planningTimeoutMs,
         activeAgent,
@@ -925,12 +963,21 @@ export function StudioGlobalDispatcherChatView({
 
   useEffect(() => {
     if (!needsPlanningTimeoutCheck || !derivedStatus) return;
-    const remainingMs = Math.max(250, planningTimeoutMs - derivedStatus.elapsedMs + 50);
+    const remainingMs = Math.max(
+      250,
+      planningTimeoutMs - (derivedStatus.idleElapsedMs ?? derivedStatus.elapsedMs) + 50,
+    );
     const timer = setTimeout(() => {
       setNowMs(Date.now());
     }, remainingMs);
     return () => clearTimeout(timer);
-  }, [needsPlanningTimeoutCheck, planningTimeoutMs, derivedStatus?.stage, derivedStatus?.elapsedMs]);
+  }, [
+    needsPlanningTimeoutCheck,
+    planningTimeoutMs,
+    derivedStatus?.stage,
+    derivedStatus?.idleElapsedMs,
+    lastHeartbeatAt,
+  ]);
 
   useEffect(() => {
     if (

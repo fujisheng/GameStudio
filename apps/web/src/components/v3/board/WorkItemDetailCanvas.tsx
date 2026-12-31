@@ -62,6 +62,7 @@ import {
   TaskDetailHeroHeader,
   TaskDetailHeroTitle,
 } from "./TaskDetailHeroHeader";
+import { stripTaskMetadataPrefixes } from "../../../lib/mandate-sanitizer";
 import { stripInternalChatIds } from "../../../lib/v3/chat-bot-tree";
 import { TaskProcessRecordsSection } from "./TaskProcessRecordsSection";
 import { TaskPublishedDocsSection } from "./TaskPublishedDocsSection";
@@ -159,7 +160,10 @@ function normalizeWorkItemDescription(
 ): string {
   if (!raw) return "";
   const canonicalKey = item ? formatWorkItemKey(item) : null;
-  let out = stripInternalChatIds(raw).replace(/\bitem:(\d+)\b/g, "WI-$1");
+  let out = stripInternalChatIds(stripTaskMetadataPrefixes(raw)).replace(
+    /\bitem:(\d+)\b/g,
+    "WI-$1",
+  );
   if (canonicalKey) {
     out = out.replace(/（设计稿编号\s+(?:WI-\d+|M\d+)）/g, `（编号 ${canonicalKey}）`);
   }

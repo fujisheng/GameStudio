@@ -43,7 +43,7 @@ import {
   extractMarkdownPluginEnabledStates,
 } from "../markdown-plugins/registry";
 import { createDefaultBuiltinPluginRecords } from "../plugins";
-import { studioInvalidationBus } from "../query/invalidation-bus";
+import { studioInvalidationBus, studioSingleFlight } from "../query/invalidation-bus";
 import {
   buildProjectSubviewSignals,
   getSidebarSeenStorageKey,
@@ -584,9 +584,9 @@ export function useDataCachesSlice({
     }
     dispatchTimerRef.current = setTimeout(() => {
       dispatchTimerRef.current = null;
-      void api
-        .getDispatchOverview()
-        .then((res) => {
+      void studioSingleFlight.run("dispatch_overview", async () => {
+        try {
+          const res = await api.getDispatchOverview();
           if (
             res &&
             typeof res === "object" &&
@@ -601,20 +601,20 @@ export function useDataCachesSlice({
               overviewProjects.length !== projectsRef.current.length ||
               overviewProjects.some((p) => !curIds.has(p.projectId));
             if (projectsDiffer) {
-              void api
-                .listProjects()
-                .then((projRes) => {
-                  if (Array.isArray(projRes?.projects)) {
-                    projectsRef.current = projRes.projects;
-                    setProjects(projRes.projects);
-                  }
-                })
-                .catch(() => undefined);
+              await studioSingleFlight.run("projects_list", async () => {
+                const projRes = await api.listProjects();
+                if (Array.isArray(projRes?.projects)) {
+                  projectsRef.current = projRes.projects;
+                  setProjects(projRes.projects);
+                }
+              });
             }
           }
-        })
-        .catch(() => undefined);
-    }, 150);
+        } catch {
+          // Keep last valid overview snapshot on transient failure
+        }
+      });
+    }, 200);
   }, [applyDispatchOverview, projectsRef, setProjects]);
 
   const refreshInbox = useCallback(async () => {

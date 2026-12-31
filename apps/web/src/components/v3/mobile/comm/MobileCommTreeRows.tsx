@@ -4,6 +4,7 @@ import type { OrgThreadV3 } from "../../../../lib/api-v3/threads";
 import {
   formatHonestWorkerBucketLabel,
   formatRelativeCommTime,
+  sanitizeSupervisorPreview,
 } from "../../../../lib/v3/chat-bot-tree";
 import type {
   CommBotTreeItemVM,
@@ -136,9 +137,12 @@ export function MobileGroupRow({
           ) : null}
         </div>
         <div className="mt-0.5 truncate text-[12px] leading-[16px] text-[var(--muted-foreground)]">
-          {group.lastMessagePreview?.trim() ||
-            group.description?.trim() ||
-            "暂无消息"}
+          {group.lastMessagePreview?.trim()
+            ? sanitizeSupervisorPreview(
+                group.lastMessagePreview,
+                group.description?.trim() || "暂无消息",
+              )
+            : group.description?.trim() || "暂无消息"}
         </div>
       </div>
       {timeText || hasUnread ? (

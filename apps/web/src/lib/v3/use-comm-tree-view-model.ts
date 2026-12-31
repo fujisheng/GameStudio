@@ -37,6 +37,7 @@ import {
   formatRelativeCommTime,
   isAnyThreadTurnActive,
   resolveBotNodeExpanded,
+  sanitizeSupervisorPreview,
   sliceVisibleChildSessions,
   type BotChildSessionEntry,
   type BotChildWorkerItem,
@@ -1670,7 +1671,12 @@ export function useCommTreeViewModel(
           studio?.latestTurnOutcomeByThreadId,
         ),
         timeText: latestThread ? formatRelativeCommTime(latestThread.updatedAt) : "",
-        summary: latestThread?.lastMessagePreview?.trim() || member.title || "全局 AI 机器人",
+        summary: latestThread?.lastMessagePreview?.trim()
+          ? sanitizeSupervisorPreview(
+              latestThread.lastMessagePreview,
+              member.title || "全局 AI 机器人",
+            )
+          : member.title || "全局 AI 机器人",
         onSelect: () => openGlobalMember(member.memberId),
       };
     });

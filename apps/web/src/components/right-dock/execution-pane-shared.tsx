@@ -18,6 +18,8 @@ import {
   getWorkerStatusLabel,
   sortJobsNewestFirst,
 } from "../../lib/inspector-ordering";
+import { studioSingleFlight } from "../../lib/query/invalidation-bus";
+import { isTerminalActiveTaskStatus } from "../../lib/v3/active-task-status";
 import { preserveIfUnchanged } from "../../lib/stable-refresh";
 import { resolveWorkerJobSignal } from "../../lib/status-signals";
 import { StatusSignalIndicator } from "../ui/StatusSignalIndicator";
@@ -151,15 +153,32 @@ export function isJobCurrentlyActive(
 ): boolean {
   const ticket = opts.ticketById.get(job.id);
   const merge = opts.mergeByTicketId.get(job.id);
+  if (
+    Boolean(ticket?.recovery) ||
+    ticket?.status === "merge_blocked" ||
+    merge?.status === "needs_human"
+  ) {
+    return true;
+  }
+  const effectiveTicketStatus = ticket?.status ?? job.ticketStatus ?? null;
+  if (effectiveTicketStatus && isTerminalActiveTaskStatus(effectiveTicketStatus)) {
+    return false;
+  }
+  if (isTerminalActiveTaskStatus(job.status) && !effectiveTicketStatus) {
+    return false;
+  }
+  const normalizedTicketStatus = effectiveTicketStatus
+    ? String(effectiveTicketStatus).trim().toLowerCase()
+    : "";
   return (
     job.status === "queued" ||
     job.status === "starting" ||
     job.status === "running" ||
     job.status === "needs_input" ||
-    Boolean(ticket?.recovery) ||
-    ticket?.status === "waiting_deps" ||
-    ticket?.status === "merge_blocked" ||
-    merge?.status === "needs_human"
+    normalizedTicketStatus === "waiting_deps" ||
+    normalizedTicketStatus === "waiting_dependencies" ||
+    normalizedTicketStatus === "waiting_schedule" ||
+    normalizedTicketStatus === "waiting_executor"
   );
 }
 
@@ -246,56 +265,102 @@ export function useProjectTaskData(projectId: string | null) {
       setHasLoaded(false);
       return;
     }
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    try {
-      const [disp, sched] = await Promise.all([
-        typeof api.getProjectDispatch === "function"
-          ? api.getProjectDispatch(projectId).catch(() => null)
-          : Promise.resolve(null),
-        typeof api.getSchedulingTickets === "function"
-          ? api.getSchedulingTickets(projectId).catch(() => null)
-          : Promise.resolve(null),
-      ]);
-      if (reqSeqRef.current !== seq) return;
-      if (disp) {
-        setDispatchState((prev) => preserveIfUnchanged(prev, disp));
-        if (Array.isArray(disp.jobs)) {
-          reportCompletedJobsSnapshot?.(
-            projectId,
-            disp.jobs.map((j) => ({
-              id: j.id,
-              status: j.status,
-              finishedAt: j.finishedAt,
-              updatedAt: j.updatedAt,
-            })),
+    await studioSingleFlight.run(`project_task_data:${projectId}`, async () => {
+      const seq = ++reqSeqRef.current;
+      setLoading(true);
+      try {
+        const [disp, sched] = await Promise.all([
+          typeof api.getProjectDispatch === "function"
+            ? api.getProjectDispatch(projectId).catch(() => null)
+            : Promise.resolve(null),
+          typeof api.getSchedulingTickets === "function"
+            ? api.getSchedulingTickets(projectId).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (reqSeqRef.current !== seq) return;
+        if (disp) {
+          setDispatchState((prev) => preserveIfUnchanged(prev, disp));
+          if (Array.isArray(disp.jobs)) {
+            reportCompletedJobsSnapshot?.(
+              projectId,
+              disp.jobs.map((j) => ({
+                id: j.id,
+                status: j.status,
+                finishedAt: j.finishedAt,
+                updatedAt: j.updatedAt,
+              })),
+            );
+          }
+        }
+        if (sched) {
+          setSchedulingTickets((prev) =>
+            preserveIfUnchanged(prev, sched.tickets ?? []),
+          );
+          setMergeQueue((prev) =>
+            preserveIfUnchanged(prev, sched.mergeQueue ?? []),
           );
         }
+      } finally {
+        if (reqSeqRef.current === seq) {
+          setLoading(false);
+          setHasLoaded(true);
+        }
       }
-      if (sched) {
-        setSchedulingTickets((prev) =>
-          preserveIfUnchanged(prev, sched.tickets ?? []),
-        );
-        setMergeQueue((prev) =>
-          preserveIfUnchanged(prev, sched.mergeQueue ?? []),
-        );
-      }
-    } finally {
-      if (reqSeqRef.current === seq) {
-        setLoading(false);
-        setHasLoaded(true);
-      }
-    }
+    });
   }, [projectId, reportCompletedJobsSnapshot]);
 
   useEffect(() => {
     void loadState();
   }, [loadState, version]);
 
-  const sortedJobs = useMemo(
-    () => sortJobsNewestFirst(dispatchState?.jobs ?? []),
-    [dispatchState?.jobs],
-  );
+  const sortedJobs = useMemo(() => {
+    const baseJobs = dispatchState?.jobs ?? [];
+    const seenIds = new Set(baseJobs.map((j) => j.id));
+    const projectedTickets: WorkerJob[] = [];
+    for (const t of schedulingTickets) {
+      if (!t.id || seenIds.has(t.id)) continue;
+      const normalizedTicketStatus = String(t.status ?? "").trim().toLowerCase();
+      const mappedStatus: WorkerJob["status"] =
+        normalizedTicketStatus === "merged"
+          ? "done"
+          : normalizedTicketStatus === "failed"
+            ? "failed"
+            : normalizedTicketStatus === "stopped"
+              ? "stopped"
+              : normalizedTicketStatus === "running"
+                ? "running"
+                : normalizedTicketStatus === "waiting_deps" ||
+                    normalizedTicketStatus === "waiting_dependencies" ||
+                    normalizedTicketStatus === "waiting_schedule" ||
+                    normalizedTicketStatus === "waiting_executor" ||
+                    normalizedTicketStatus === "queued"
+                  ? "queued"
+                  : "queued";
+      projectedTickets.push({
+        id: t.id,
+        projectId: projectId ?? "",
+        dispatchMessageId: null,
+        orcaDispatchId: null,
+        taskTitle: t.title,
+        roleLabel: t.roleLabel,
+        agentId: t.providerId ?? "",
+        modelId: t.modelId ?? "",
+        worktreeMode: "auto",
+        skillIds: [],
+        specMd: "",
+        status: mappedStatus,
+        ticketStatus: t.status,
+        dependencyProgress: t.dependencyProgress,
+        dependencyBlocked: t.dependencyBlocked,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+        finishedAt: t.endedAt ?? null,
+      } as unknown as WorkerJob);
+    }
+    return sortJobsNewestFirst(
+      projectedTickets.length > 0 ? [...baseJobs, ...projectedTickets] : baseJobs,
+    );
+  }, [dispatchState?.jobs, projectId, schedulingTickets]);
   const ticketById = useMemo(() => {
     const map = new Map<string, SchedulingTicket>();
     for (const t of schedulingTickets) map.set(t.id, t);

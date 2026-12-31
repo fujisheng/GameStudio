@@ -320,7 +320,7 @@ export function ProjectOverviewRightDockPane({
               暂无当前任务执行记录
             </div>
             <p className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              当前尚未调起后台 Worker，历史记录请见「工作」视图。
+              当前尚未调起后台 Worker，历史记录请见「任务」视图。
             </p>
           </div>
         </div>

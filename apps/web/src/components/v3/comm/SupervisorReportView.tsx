@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   isBotMemberKind,
   type DirectorDailyDigest,
@@ -18,11 +18,14 @@ import {
   useScopedCommData,
   type CommScope,
 } from "../../../lib/v3/use-scoped-comm-data";
+import { readCachedProjectDispatch } from "../../../lib/workspace-snapshot";
 import { StudioIcon } from "../../icons";
 import { MemberAvatar } from "../../MemberAvatar";
 import { ProjectDispatcherChatView } from "../../ProjectDispatcherChatView";
 import { UnifiedChatHeader } from "../../chat/UnifiedChatHeader";
+import { ErrorState } from "../../ui/ErrorState";
 import { IconActionButton } from "../../ui/IconActionButton";
+import { SkeletonGroup, SkeletonText } from "../../ui/Skeleton";
 import { useMenuTrigger, type MenuItem } from "../../ui/Menu";
 import { useIsCompactViewport } from "../../ui/Sheet";
 import { AvatarRunningAura } from "./AvatarRunningAura";
@@ -125,6 +128,7 @@ export function SupervisorReportView({
     studio?.latestTurnOutcomeByThreadId,
   ]);
 
+  const hadUnifiedSpineProjectRef = useRef<string | null>(null);
   const useUnifiedSpine = Boolean(
     !chatSlot &&
       resolvedScope.kind === "project" &&
@@ -132,6 +136,23 @@ export function SupervisorReportView({
       isBotMemberKind(effectiveDirector.kind) &&
       directorHomeThread,
   );
+  if (useUnifiedSpine && projectId) {
+    hadUnifiedSpineProjectRef.current = projectId;
+  }
+  const hasTransientSpineError =
+    !chatSlot && resolvedScope.kind === "project" && Boolean(scopedData.error);
+  const hasCachedLegacyDispatch = useMemo(() => {
+    if (!projectId) return false;
+    const cached = readCachedProjectDispatch(projectId);
+    return Boolean(cached && Array.isArray(cached.messages) && cached.messages.length > 0);
+  }, [projectId, scopedData.loadedMembersThreads, scopedData.error]);
+  const shouldHoldUnifiedShell =
+    !chatSlot &&
+    resolvedScope.kind === "project" &&
+    !useUnifiedSpine &&
+    (hadUnifiedSpineProjectRef.current === projectId ||
+      (!hasCachedLegacyDispatch &&
+        (!scopedData.loadedMembersThreads || hasTransientSpineError)));
 
   const bridgedStudio = useMemo<StudioContextValue | null>(() => {
     if (!studio) return null;
@@ -154,7 +175,12 @@ export function SupervisorReportView({
     };
   }, [projectId, studio]);
 
-  const directorName = effectiveDirector?.displayName || "主管";
+  const rawDirectorName = effectiveDirector?.displayName?.trim() || "";
+  const directorName = rawDirectorName || "项目主管";
+  const headerTitle =
+    !rawDirectorName || rawDirectorName === "主管"
+      ? "项目主管"
+      : `主管 · ${rawDirectorName}`;
   const projectName = useMemo(
     () => studio?.projects?.find((p) => p.id === projectId)?.name ?? null,
     [projectId, studio?.projects],
@@ -221,20 +247,62 @@ export function SupervisorReportView({
       </div>
     </div>
   ) : useUnifiedSpine && effectiveDirector && directorHomeThread ? (
-    <UnifiedSupervisorChatBody
-      projectId={projectId}
-      directorMember={effectiveDirector}
-      homeThread={directorHomeThread}
-      members={scopedData.enabledMembers}
-      missions={missions}
-      onOpenReport={onOpenReport}
-      onOpenPreview={onOpenPreview}
-      onOpenAgentSession={onOpenAgentSession}
-      onOpenExplorePlan={onOpenExplorePlan}
-      searchQuery={searchQuery}
-      mobileOutlineOpen={mobileOutlineOpen}
-      onMobileOutlineOpenChange={setMobileOutlineOpen}
-    />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {hasTransientSpineError ? (
+        <div
+          data-testid="supervisor-refresh-retry-banner"
+          role="status"
+          className="gs-hairline-b flex shrink-0 items-center justify-between gap-2 bg-[var(--warning-soft,var(--gs-warning-soft))] px-3.5 py-1.5 text-[12px] text-[var(--foreground,var(--gs-text))]"
+        >
+          <span className="min-w-0 truncate">成员与会话刷新暂未完成，已保留当前对话内容。</span>
+          <button
+            type="button"
+            onClick={() => void scopedData.refresh()}
+            className="shrink-0 rounded-[6px] border-0 bg-transparent px-2 py-0.5 text-[12px] font-medium text-[var(--foreground,var(--gs-text-strong))] underline hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+          >
+            重试
+          </button>
+        </div>
+      ) : null}
+      <UnifiedSupervisorChatBody
+        projectId={projectId}
+        directorMember={effectiveDirector}
+        homeThread={directorHomeThread}
+        members={scopedData.enabledMembers}
+        missions={missions}
+        onOpenReport={onOpenReport}
+        onOpenPreview={onOpenPreview}
+        onOpenAgentSession={onOpenAgentSession}
+        onOpenExplorePlan={onOpenExplorePlan}
+        searchQuery={searchQuery}
+        mobileOutlineOpen={mobileOutlineOpen}
+        onMobileOutlineOpenChange={setMobileOutlineOpen}
+      />
+    </div>
+  ) : shouldHoldUnifiedShell ? (
+    !scopedData.loadedMembersThreads ? (
+      <div
+        data-testid="supervisor-loading-state"
+        className="flex min-h-0 flex-1 flex-col p-6"
+      >
+        <SkeletonGroup label="正在加载项目主管会话">
+          <SkeletonText lines={4} />
+        </SkeletonGroup>
+      </div>
+    ) : (
+      <div
+        data-testid="supervisor-transient-error-state"
+        className="flex min-h-0 flex-1 items-center justify-center p-6"
+      >
+        <ErrorState
+          size="sm"
+          title="暂时无法加载主管会话"
+          message={scopedData.error || "网络波动导致成员列表暂不可用，请重试。"}
+          retryLabel="重试"
+          onRetry={() => void scopedData.refresh()}
+        />
+      </div>
+    )
   ) : bridgedStudio ? (
     <StudioContext.Provider value={bridgedStudio}>
       <ProjectDispatcherChatView projectId={projectId} />
@@ -247,14 +315,16 @@ export function SupervisorReportView({
     <div
       data-testid="supervisor-report-view"
       data-comm-scope={resolvedScope.kind}
-      data-supervisor-spine={useUnifiedSpine ? "unified" : "legacy"}
+      data-supervisor-spine={
+        useUnifiedSpine || shouldHoldUnifiedShell ? "unified" : "legacy"
+      }
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
       {!compactMobile ? (
         <UnifiedChatHeader
           testId="supervisor-report-header"
           breadcrumbParent={projectName}
-          title={`主管 · ${directorName}`}
+          title={headerTitle}
           mobileSubtitle={mobileStatusSubtitle?.trim() || "项目总控 · 主干会话"}
           onBack={onBack}
           backLabel={backLabel}

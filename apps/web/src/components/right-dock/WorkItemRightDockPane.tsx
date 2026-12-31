@@ -12,6 +12,8 @@ import {
   buildMemberSelectOptions,
   resolveMemberDisplay,
 } from "../../lib/member-display";
+import { stripTaskMetadataPrefixes } from "../../lib/mandate-sanitizer";
+import { formatTaskStatusLabelZh } from "../../lib/task-display-formatters";
 import { resolveTaskArtifactMediaUrl } from "../../lib/task-artifact-media";
 import type {
   RightDockPaneRenderContext,
@@ -58,7 +60,10 @@ const ITEM_TYPE_LABELS: Readonly<Record<string, string>> = {
 };
 
 function formatStatusLabel(status: WorkItemStatus): string {
-  return STATUS_OPTIONS.find((o) => o.value === status)?.label ?? status;
+  return (
+    STATUS_OPTIONS.find((o) => o.value === status)?.label ??
+    formatTaskStatusLabelZh(status)
+  );
 }
 
 export interface WorkItemDetailBodyProps {
@@ -721,11 +726,14 @@ export function WorkItemDetailBody({
       </div>
 
       {/* Concise summary excerpt (full narrative stays SSOT in main canvas) */}
-      {item.descriptionMd?.trim() ? (
-        <p className="line-clamp-3 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
-          {item.descriptionMd.trim()}
-        </p>
-      ) : null}
+      {(() => {
+        const cleanDesc = stripTaskMetadataPrefixes(item.descriptionMd);
+        return cleanDesc ? (
+          <p className="line-clamp-3 text-[12px] leading-5 text-[var(--muted-foreground,var(--gs-text-secondary))]">
+            {cleanDesc}
+          </p>
+        ) : null;
+      })()}
 
       {/* Dynamic Artifact Quick Links */}
       {viewModel && (viewModel.allArtifacts.length > 0 || viewModel.consolidatedSummary?.canShowSummary) ? (

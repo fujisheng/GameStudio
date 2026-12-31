@@ -19,6 +19,7 @@ import type {
 import {
   defaultRightDockPaneRegistry,
   INITIAL_RIGHT_DOCK_STATE,
+  normalizeRightDockPaneKind,
   resolveRightDockPaneScope,
   resolveSingletonKeyForOpen,
   rightDockReducer,
@@ -115,24 +116,31 @@ export function useRightDockSlice({
       input: OpenRightDockPaneInput<TPayload>,
     ): string => {
       const genericInput = input as OpenRightDockPaneInput<Record<string, unknown>>;
+      const normalizedKind = normalizeRightDockPaneKind(genericInput.kind);
+      const normalizedInput: OpenRightDockPaneInput<Record<string, unknown>> =
+        normalizedKind === genericInput.kind
+          ? genericInput
+          : { ...genericInput, kind: normalizedKind };
       const resolvedKey = resolveSingletonKeyForOpen(
-        genericInput,
+        normalizedInput,
         defaultRightDockPaneRegistry,
       );
       const resolvedScope = resolveRightDockPaneScope(
-        genericInput.kind,
-        genericInput.scope ??
-          defaultRightDockPaneRegistry.get(genericInput.kind)?.scope,
+        normalizedKind,
+        normalizedInput.scope ??
+          defaultRightDockPaneRegistry.get(normalizedKind)?.scope,
       );
       if (resolvedKey !== null) {
         const existing = rightDockRef.current.tabs.find(
-          (t) => t.kind === genericInput.kind && t.singletonKey === resolvedKey,
+          (t) =>
+            normalizeRightDockPaneKind(t.kind) === normalizedKind &&
+            t.singletonKey === resolvedKey,
         );
         if (existing) {
           dispatchRightDock({
             type: "open_pane",
             id: existing.id,
-            input: genericInput,
+            input: normalizedInput,
             resolvedSingletonKey: resolvedKey,
             resolvedScope,
           });
@@ -143,7 +151,7 @@ export function useRightDockSlice({
       dispatchRightDock({
         type: "open_pane",
         id,
-        input: genericInput,
+        input: normalizedInput,
         resolvedSingletonKey: resolvedKey,
         resolvedScope,
       });

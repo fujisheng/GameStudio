@@ -503,7 +503,7 @@ export function BotTurnReplayRightDockPane({
                 <span>id:{turn.id}</span>
                 <span>trigger:{turn.triggerKind}</span>
                 <span>scope:{turn.readScopeTier}</span>
-                <span>hop:{turn.hopCount}</span>
+                <span>第 {turn.hopCount} 轮</span>
               </div>
             </details>
           </>

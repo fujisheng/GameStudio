@@ -68,6 +68,7 @@ export interface DerivedTurnExecutionStatus {
   headline: string;
   detail: string;
   elapsedMs: number;
+  idleElapsedMs?: number;
   steps: TurnStepItem[];
   activeWorkersCount: number;
   queuedWorkersCount: number;
@@ -403,6 +404,7 @@ export interface DeriveTurnStatusInput {
   jobs: readonly WorkerJob[];
   scope?: "project" | "global";
   pendingTurn?: PendingTurnRecord | null;
+  lastHeartbeatAt?: number | null;
   nowMs: number;
   planningTimeoutMs?: number;
   activeAgent: string;
@@ -492,6 +494,7 @@ export function deriveTurnExecutionStatus(
           : "已收到你的消息，正在进入总控队列",
       detail: "等待总控签收…",
       elapsedMs: Math.max(0, nowMs - pendingTurn.sentAt),
+      idleElapsedMs: Math.max(0, nowMs - pendingTurn.sentAt),
       steps: buildStageSteps("received"),
       ...baseCounts,
       activeWorkersCount: 0,
@@ -520,6 +523,7 @@ export function deriveTurnExecutionStatus(
         pendingTurn.errorMessage ||
         "控制面暂未响应，可重试发送或恢复草稿。",
       elapsedMs: Math.max(0, (pendingTurn.completedAt ?? nowMs) - pendingTurn.sentAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps("timeout", { hasSendFailure: true }),
       ...baseCounts,
       canRetry: true,
@@ -540,6 +544,7 @@ export function deriveTurnExecutionStatus(
       detail:
         pendingTurn.errorMessage || "请求未能送达总控，请检查连接后点击重试。",
       elapsedMs: Math.max(0, (pendingTurn.completedAt ?? nowMs) - pendingTurn.sentAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps("failed", { hasSendFailure: true }),
       ...baseCounts,
       canRetry: true,
@@ -591,6 +596,7 @@ export function deriveTurnExecutionStatus(
       headline: timedOut ? "等待总控回复超时" : "执行失败",
       detail: errDetail,
       elapsedMs: Math.max(0, (pendingTurn?.completedAt ?? nowMs) - startedAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps(timedOut ? "timeout" : "failed"),
       ...baseCounts,
       canRetry: Boolean(retryKind),
@@ -617,6 +623,32 @@ export function deriveTurnExecutionStatus(
       thread?.updatedAt ??
       nowMs;
     const elapsedMs = Math.max(0, nowMs - startedAt);
+    let lastActivityAt = startedAt;
+    if (
+      typeof input.lastHeartbeatAt === "number" &&
+      Number.isFinite(input.lastHeartbeatAt) &&
+      input.lastHeartbeatAt > lastActivityAt
+    ) {
+      lastActivityAt = input.lastHeartbeatAt;
+    }
+    if (
+      typeof thread?.updatedAt === "number" &&
+      Number.isFinite(thread.updatedAt) &&
+      thread.updatedAt > lastActivityAt
+    ) {
+      lastActivityAt = thread.updatedAt;
+    }
+    for (const msg of trailingMessages) {
+      if (
+        typeof msg.createdAt === "number" &&
+        Number.isFinite(msg.createdAt) &&
+        msg.createdAt > lastActivityAt
+      ) {
+        lastActivityAt = msg.createdAt;
+      }
+    }
+    lastActivityAt = Math.min(nowMs, lastActivityAt);
+    const idleElapsedMs = Math.max(0, nowMs - lastActivityAt);
 
     if (pendingTurn?.deliveryState === "accepted" && thread?.status !== "planning") {
       return {
@@ -628,6 +660,7 @@ export function deriveTurnExecutionStatus(
             : "总控已接收，已进入调度队列",
         detail: "正在唤醒总控调度器，准备分析需求…",
         elapsedMs,
+        idleElapsedMs,
         steps: buildStageSteps("received"),
         ...baseCounts,
         canRetry: false,
@@ -639,7 +672,7 @@ export function deriveTurnExecutionStatus(
       };
     }
 
-    if (elapsedMs >= planningTimeoutMs) {
+    if (idleElapsedMs >= planningTimeoutMs) {
       const retryKind: "resend" | "recover" | null = thread?.interruptedTurn
         ? "recover"
         : pendingTurn?.text || lastUserMessage?.contentMd
@@ -655,8 +688,9 @@ export function deriveTurnExecutionStatus(
         stageLabel: "超时",
         headline: "等待总控回复超时",
         detail:
-          "分析等待超时，后台可能仍在处理，可稍候或重新发起。",
+          "长时间未收到总控进展心跳，后台可能仍在处理，可稍候或重新发起。",
         elapsedMs,
+        idleElapsedMs,
         steps: buildStageSteps("timeout"),
         ...baseCounts,
         canRetry: Boolean(retryKind),
@@ -676,6 +710,7 @@ export function deriveTurnExecutionStatus(
       headline: scope === "global" ? "通用总控分析调度中" : "总控分析规划中",
       detail,
       elapsedMs,
+      idleElapsedMs,
       steps: buildStageSteps("planning"),
       ...baseCounts,
       canRetry: false,
@@ -735,6 +770,7 @@ export function deriveTurnExecutionStatus(
       headline: scope === "global" ? "跨项目协同执行中" : "后台协同执行中",
       detail: progressDetail,
       elapsedMs: Math.max(0, nowMs - startedAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps("working", { hasWorkers: true }),
       ...baseCounts,
       canRetry: false,
@@ -758,6 +794,7 @@ export function deriveTurnExecutionStatus(
           ? `有 ${failedWorkers.length} 项任务需要留意或决策，请查看上方卡片。`
           : "请查看上方决策卡片确认方案，确认后将继续推进。",
       elapsedMs: Math.max(0, nowMs - startedAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps("needs_you", { hasWorkers: totalWorkersCount > 0 }),
       ...baseCounts,
       canRetry: false,
@@ -793,6 +830,7 @@ export function deriveTurnExecutionStatus(
       headline: "本轮执行已完成",
       detail,
       elapsedMs: Math.max(0, endedAt - startedAt),
+      idleElapsedMs: 0,
       steps: buildStageSteps("completed", {
         hasWorkers: totalWorkersCount > 0 && thread?.status === "new_outcome",
       }),

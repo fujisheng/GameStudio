@@ -5,6 +5,10 @@ import type {
   TaskArtifactOpenTarget,
   TaskDetailViewModel,
 } from "@gamestudio/protocol";
+import {
+  dedupeRoleMetricsLine,
+  formatTaskStatusLabelZh,
+} from "../../../lib/task-display-formatters";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 import { TaskConsolidatedSummaryCard } from "./TaskConsolidatedSummaryCard";
@@ -52,17 +56,12 @@ function statusDotTone(status: string): StatusDotTone {
 
 function shortStatusLabel(status: string): string {
   const s = status.trim().toLowerCase();
+  if (!s) return "";
   if (s === "pass" || s === "passed") return "通过";
-  if (s === "conditional_pass") return "有条件通过";
-  if (s === "fail" || s === "failed") return "未通过";
-  if (s === "done" || s === "merged") return "已完成";
   if (s === "saved") return "已保存";
   if (s === "ready") return "已关联";
   if (s === "running" || s === "starting") return "运行中";
-  if (s === "in_progress") return "进行中";
-  if (s === "reviewing") return "待审阅";
-  if (s === "blocked") return "阻塞";
-  return "";
+  return formatTaskStatusLabelZh(s);
 }
 
 function ArtifactRow({
@@ -73,6 +72,9 @@ function ArtifactRow({
   onOpenTarget: (target: TaskArtifactOpenTarget) => void;
 }) {
   const statusText = shortStatusLabel(item.status);
+  const metaLine = dedupeRoleMetricsLine(
+    [item.discipline, item.subtitle].filter(Boolean).join(" · "),
+  );
   return (
     <button
       type="button"
@@ -91,11 +93,9 @@ function ArtifactRow({
           <span className="block truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">
             {item.title}
           </span>
-          {(item.subtitle || item.discipline || item.fileStats) ? (
+          {(metaLine || item.fileStats) ? (
             <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] leading-[15px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-              {item.discipline ? <span>{item.discipline}</span> : null}
-              {item.discipline && item.subtitle ? <span aria-hidden="true">·</span> : null}
-              {item.subtitle ? <span className="min-w-0 truncate max-w-[420px]">{item.subtitle}</span> : null}
+              {metaLine ? <span className="min-w-0 truncate max-w-[420px]">{metaLine}</span> : null}
               {item.fileStats && item.fileStats.files > 0 ? (
                 <span className="shrink-0 font-mono tabular-nums">
                   · {item.fileStats.files} 文件
