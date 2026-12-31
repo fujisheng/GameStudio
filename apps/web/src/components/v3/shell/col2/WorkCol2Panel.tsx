@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ExplorePlan, WorkItem } from "@gamestudio/protocol";
+import { computeEffectiveTaskProgress, type ExplorePlan, type WorkItem } from "@gamestudio/protocol";
 import { api, type TaskReportRecord } from "../../../../lib/api";
 import {
   buildMemberDisplayMap,
@@ -37,7 +37,7 @@ import {
 import { StudioIcon } from "../../../icons";
 import { deriveWorkItemLifecycle } from "../../board/BoardKanbanView";
 import { Menu, type MenuItem } from "../../../ui/Menu";
-import { StatusDot, type StatusDotTone } from "../../../ui/StatusDot";
+import { TaskStatusRingIcon } from "../../shared/TaskStatusRingIcon";
 import {
   ContextualMasterListShell,
   MasterListGroup,
@@ -954,6 +954,28 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
               ).length;
               const checklistTotal = item.checklistTotal ?? 0;
               const checklistDone = item.checklistDone ?? 0;
+              const itemEffectiveProgress = computeEffectiveTaskProgress({
+                status:
+                  derived.exception === "blocked" || derived.exception === "failed"
+                    ? "blocked"
+                    : derived.stage === "completed"
+                      ? "done"
+                      : item.status,
+                lifecycleStage: derived.stage,
+                progressPct: item.effectiveProgress ?? item.progressPct,
+                totalSubtasks: childTotal,
+                doneSubtasks: childDone,
+                totalTickets: ticketTotal,
+                doneTickets: ticketDone,
+                checklistTotal,
+                checklistDone,
+              });
+              const itemRingStatus =
+                derived.exception === "blocked" || derived.exception === "failed"
+                  ? "blocked"
+                  : derived.needsYou
+                    ? "reviewing"
+                    : item.status;
               const subProgressLabel =
                 childTotal > 0 && checklistTotal > 0
                   ? `${childDone}/${childTotal} 子单 · ${checklistDone}/${checklistTotal}`
@@ -1006,6 +1028,13 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                       className="gs-v5-master-row flex min-w-0 flex-1 flex-col items-stretch overflow-hidden gap-1 rounded-[8px] px-2.5 py-2 text-left transition-colors"
                     >
                       <span className="flex items-start justify-between gap-1.5">
+                        <TaskStatusRingIcon
+                          status={itemRingStatus}
+                          lifecycleStage={derived.stage}
+                          progress={itemEffectiveProgress}
+                          size={14}
+                          className="mt-[2px]"
+                        />
                         <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] break-words">
                           {item.title}
                         </span>
@@ -1018,13 +1047,8 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                           />
                         ) : null}
                       </span>
-                      <span className="flex min-w-0 items-center justify-between gap-1.5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      <span className="flex min-w-0 items-center justify-between gap-1.5 pl-5 text-[11px] leading-[15px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                          {derived.needsYou ? (
-                            <StatusDot tone="warning" size={5} />
-                          ) : derived.exception === "blocked" || derived.exception === "failed" ? (
-                            <StatusDot tone="danger" size={5} />
-                          ) : null}
                           <span className={`shrink-0 font-mono tabular-nums ${prio.className}`}>
                             {prio.label}
                           </span>
@@ -1076,22 +1100,23 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                           child,
                           linkedJobsByItemId.get(child.id),
                         );
-                        const childTone: StatusDotTone = childDerived.needsYou
-                          ? "warning"
+                        const childRingStatus = childDerived.needsYou
+                          ? "reviewing"
                           : childDerived.exception === "blocked" ||
                               childDerived.exception === "failed"
-                            ? "danger"
-                            : childDerived.stage === "completed"
-                              ? "success"
-                              : childDerived.stage === "executing"
-                                ? "accent"
-                                : childDerived.stage === "reviewing"
-                                  ? "info"
-                                  : "neutral";
+                            ? "blocked"
+                            : child.status;
+                        const childEffectiveProgress = computeEffectiveTaskProgress({
+                          status: childRingStatus,
+                          lifecycleStage: childDerived.stage,
+                          progressPct: child.effectiveProgress ?? child.progressPct,
+                          checklistTotal: child.checklistTotal ?? 0,
+                          checklistDone: child.checklistDone ?? 0,
+                        });
                         const childMetaProgress =
                           (child.checklistTotal ?? 0) > 0
                             ? `${child.checklistDone ?? 0}/${child.checklistTotal}`
-                            : `${child.progressPct}%`;
+                            : `${childEffectiveProgress}%`;
                         return (
                           <button
                             key={child.id}
@@ -1106,13 +1131,11 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                             className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
-                              <StatusDot
-                                tone={childTone}
-                                size={6}
-                                pulse={
-                                  childDerived.stage === "executing" &&
-                                  childDerived.exception === "none"
-                                }
+                              <TaskStatusRingIcon
+                                status={childRingStatus}
+                                lifecycleStage={childDerived.stage}
+                                progress={childEffectiveProgress}
+                                size={12}
                               />
                               <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
                                 {child.title}
@@ -1141,15 +1164,12 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                       {mergedTickets.map((ticket) => {
                         const isRunning =
                           ticket.status === "running" || ticket.status === "starting";
-                        const isFailed =
-                          ticket.status === "failed" || ticket.status === "stopped";
-                        const ticketTone: StatusDotTone = isRunning
-                          ? "accent"
-                          : ticket.status === "done" || ticket.status === "merged"
-                            ? "success"
-                            : isFailed
-                              ? "danger"
-                              : "neutral";
+                        const ticketProgress =
+                          ticket.status === "done" || ticket.status === "merged"
+                            ? 100
+                            : isRunning
+                              ? 50
+                              : 0;
                         return (
                           <button
                             key={ticket.id}
@@ -1169,7 +1189,11 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                             className="gs-v5-master-row flex w-full min-w-0 flex-col items-stretch overflow-hidden gap-0.5 rounded-[7px] px-2.5 py-1.5 text-left transition-colors"
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
-                              <StatusDot tone={ticketTone} size={6} pulse={isRunning} />
+                              <TaskStatusRingIcon
+                                status={ticket.status}
+                                progress={ticketProgress}
+                                size={12}
+                              />
                               <span className="min-w-0 flex-1 truncate text-[12px] leading-[17px]">
                                 {ticket.title}
                               </span>
@@ -1208,12 +1232,7 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
                     size="xs"
                     className="shrink-0 text-[var(--faint-foreground)]"
                   />
-                  <StudioIcon
-                    name="check-circle"
-                    size="xs"
-                    className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                    aria-hidden
-                  />
+                  <TaskStatusRingIcon status="done" size={14} />
                   <span className="truncate">{group.label}</span>
                   <span className="shrink-0 font-mono text-[11px] font-normal tabular-nums text-[var(--faint-foreground)]">
                     {items.length}
@@ -1230,7 +1249,19 @@ export function WorkCol2Panel({ projectId, scope, onCollapse }: WorkCol2PanelPro
             key={group.key}
             label={group.label}
             count={items.length}
-            dotTone={group.dotTone}
+            leading={
+              <TaskStatusRingIcon
+                status={
+                  group.key === "executing"
+                    ? "in_progress"
+                    : group.key === "reviewing"
+                      ? "reviewing"
+                      : "backlog"
+                }
+                progress={group.key === "executing" ? 50 : undefined}
+                size={14}
+              />
+            }
             defaultOpen={group.defaultOpen}
             testId={`col2-work-group-${group.key}`}
           >

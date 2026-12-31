@@ -1218,6 +1218,35 @@ export const BOT_TOOLS: McpToolDefinition[] = [
   { name: "org_item_set", description: "更新 Work Item 字段或流转状态（带乐观锁 expectedVersion）。", inputSchema: { type: "object", required: ["itemId", "expectedVersion"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, status: { type: "string" }, title: { type: "string" }, descriptionMd: { type: "string" }, doneMeans: { type: "string" }, progressPct: { type: "number" }, waitingNote: { type: "string" }, blockedReason: { type: "string" }, reason: { type: "string" } } } },
   { name: "org_item_comment", description: "在 Work Item 追加评论记录。", inputSchema: { type: "object", required: ["itemId", "bodyMd"], properties: { itemId: { type: "string" }, bodyMd: { type: "string" } } } },
   { name: "org_item_link", description: "在 Work Item 上添加关联引用。", inputSchema: { type: "object", required: ["itemId", "kind", "ref"], properties: { itemId: { type: "string" }, kind: { type: "string" }, ref: { type: "string" } } } },
+  {
+    name: "org_record_decision",
+    description: "在任务内记录一条结构化关键决策（含拍板依据、方案对比与排除原因，默认留在任务内不写入文档域）。",
+    inputSchema: {
+      type: "object",
+      required: ["itemId", "title"],
+      properties: {
+        itemId: { type: "string" },
+        title: { type: "string" },
+        status: { type: "string", enum: ["open", "decided", "superseded"] },
+        rationale: { type: "string" },
+        options: {
+          type: "array",
+          maxItems: 10,
+          items: {
+            type: "object",
+            required: ["label"],
+            properties: {
+              label: { type: "string" },
+              pros: { type: "string" },
+              cons: { type: "string" },
+              chosen: { type: "boolean" },
+            },
+          },
+        },
+        traceRef: { type: "string" },
+      },
+    },
+  },
   { name: "org_item_done", description: "标记 Work Item 为已完成。", inputSchema: { type: "object", required: ["itemId", "expectedVersion"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, force: { type: "boolean" }, reason: { type: "string" } } } },
   { name: "org_item_cancel", description: "取消 Work Item（需填写原因）。", inputSchema: { type: "object", required: ["itemId", "expectedVersion", "reason"], properties: { itemId: { type: "string" }, expectedVersion: { type: "number" }, reason: { type: "string" } } } },
   {

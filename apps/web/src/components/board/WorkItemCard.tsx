@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+  computeEffectiveTaskProgress,
   deriveTaskLifecycleStage,
   isBotMemberKind,
   type OrgMemberSummary,
@@ -26,6 +27,7 @@ import { MemberAvatar } from "../MemberAvatar";
 import { HighlightedText } from "../ui/HighlightedText";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StudioTooltip } from "../ui/StudioTooltip";
+import { TaskStatusRingIcon } from "../v3/shared/TaskStatusRingIcon";
 import "../../styles/work-detail-v5.css";
 
 export interface WorkItemCardProps {
@@ -301,6 +303,28 @@ export function WorkItemCard({
   const checklistTotal = item.checklistTotal ?? 0;
   const checklistDone = item.checklistDone ?? 0;
   const reportCount = item.reportCount ?? 0;
+  const effectiveProgress = computeEffectiveTaskProgress({
+    status:
+      derived.exception === "blocked" || derived.exception === "failed"
+        ? "blocked"
+        : derived.stage === "completed"
+          ? "done"
+          : item.status,
+    lifecycleStage: derived.stage,
+    progressPct: item.effectiveProgress ?? item.progressPct,
+    totalSubtasks: item.childCount ?? 0,
+    doneSubtasks: item.childDoneCount ?? 0,
+    totalTickets: sessionProgress.total,
+    doneTickets: sessionProgress.completed,
+    checklistTotal,
+    checklistDone,
+  });
+  const ringStatus =
+    derived.exception === "blocked" || derived.exception === "failed"
+      ? "blocked"
+      : derived.needsYou
+        ? "reviewing"
+        : item.status;
   const isUnassigned = !item.assignee && !item.assigneeMemberId;
   const exceptionText =
     derived.exception === "blocked"
@@ -718,6 +742,12 @@ export function WorkItemCard({
       {/* Layer 1: minimal eyebrow — priority + WI-# left, circular assignee avatar right */}
       <div className="flex min-h-[20px] items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
+          <TaskStatusRingIcon
+            status={ringStatus}
+            lifecycleStage={derived.stage}
+            progress={effectiveProgress}
+            size={14}
+          />
           <PriorityMicroText
             priority={item.priority}
             className={isClosed ? "opacity-55" : ""}
@@ -858,11 +888,11 @@ export function WorkItemCard({
                 className="flex w-full items-center justify-between gap-2 rounded-[6px] border-0 bg-transparent px-1.5 py-1 text-left text-[11px] leading-[15px] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  {execState.pulse ? (
-                    <span className="gs-dot-breathe h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-in-progress,var(--gs-warning))]" />
-                  ) : (
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--faint-foreground,var(--gs-text-muted))]" />
-                  )}
+                  <TaskStatusRingIcon
+                    status={sess.ticketStatus ?? sess.status}
+                    progress={execState.pulse ? 50 : undefined}
+                    size={12}
+                  />
                   {purposeLabel ? (
                     <span className="shrink-0 font-medium text-[var(--muted-foreground,var(--gs-text-secondary))]">
                       {purposeLabel}

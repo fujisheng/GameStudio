@@ -522,6 +522,12 @@ export function WorkItemDetailCanvas({
         totalAdditions: 0,
         totalDeletions: 0,
         dedupedEvents: [],
+        taskArchetype: "lightweight" as const,
+        stageTrack: { archetype: "lightweight" as const, label: "轻量单点型", currentIndex: 0, nodes: [] },
+        effectiveProgress: 0,
+        decisions: [],
+        publishedDocs: [],
+        processRecords: [],
       };
     }
     const safeDetail: WorkItemDetail = detail ?? {
@@ -997,6 +1003,9 @@ export function WorkItemDetailCanvas({
         projectName={project.name}
         showProjectContext={Boolean(v3?.isAllProjectsScope)}
         item={currentItem}
+        lifecycleStage={derivedLifecycle?.stage}
+        exceptionState={derivedLifecycle?.exception}
+        progress={viewModel.effectiveProgress}
         hideBackToBoard={hideBackToBoard}
         backLabel={backLabel}
         backTestId={backTestId}

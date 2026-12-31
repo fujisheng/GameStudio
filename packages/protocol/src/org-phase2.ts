@@ -412,6 +412,7 @@ export const GSORG_COORD_TOOLS: ReadonlyArray<string> = [
   "org_item_set",
   "org_item_comment",
   "org_item_link",
+  "org_record_decision",
   "org_item_done",
   "org_item_cancel",
   "org_route_ticket",

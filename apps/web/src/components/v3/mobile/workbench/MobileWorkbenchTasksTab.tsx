@@ -11,8 +11,8 @@ import { resolveWorkItemAssigneeDisplay } from "../../../../lib/work-item-assign
 import { useScopedWorkItems } from "../../../../lib/v3/use-scoped-work-items";
 import { StudioIcon } from "../../../icons";
 import { EmptyState } from "../../../ui/EmptyState";
-import { StatusDot } from "../../../ui/StatusDot";
 import { StudioSelect } from "../../../ui/StudioSelect";
+import { TaskStatusRingIcon } from "../../shared/TaskStatusRingIcon";
 import {
   deriveWorkItemLifecycle,
   mapLifecycleStageToColumn,
@@ -428,22 +428,21 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
                 className="flex flex-col gap-1.5"
               >
                 <div className="flex items-center gap-2 px-1 text-[12px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  {group.key === "completed" ? (
-                    <StudioIcon name="check-circle" size="xs" />
-                  ) : (
-                    <StatusDot
-                      tone={
-                        group.key === "executing"
-                          ? "accent"
+                  <TaskStatusRingIcon
+                    status={
+                      group.key === "completed"
+                        ? "done"
+                        : group.key === "executing"
+                          ? "in_progress"
                           : group.key === "reviewing"
-                            ? "info"
+                            ? "reviewing"
                             : group.key === "blocked"
-                              ? "danger"
-                              : "neutral"
-                      }
-                      size={6}
-                    />
-                  )}
+                              ? "blocked"
+                              : "backlog"
+                    }
+                    progress={group.key === "executing" ? 50 : undefined}
+                    size={14}
+                  />
                   <span>{group.label}</span>
                   <span className="font-mono tabular-nums opacity-80">{list.length}</span>
                 </div>
@@ -462,6 +461,12 @@ export function MobileWorkbenchTasksTab({ project }: MobileWorkbenchTasksTabProp
                         onClick={() => openTaskDetail(item.id)}
                         className="flex min-h-[56px] w-full items-center gap-3 border-0 bg-transparent px-3.5 py-2.5 text-left active:bg-[var(--surface-hover,var(--gs-surface-hover))]"
                       >
+                        <TaskStatusRingIcon
+                          status={group.key === "blocked" ? "blocked" : item.status}
+                          lifecycleStage={item.lifecycleStage}
+                          progress={item.effectiveProgress ?? item.progressPct}
+                          size={14}
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="line-clamp-2 text-[14px] font-medium leading-[20px] text-[var(--foreground,var(--gs-text-strong))]">
                             {item.title}

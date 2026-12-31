@@ -17,7 +17,7 @@ import { ExecutionTelemetryStrip } from "../../execution/ExecutionTelemetryStrip
 import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
 
 export interface TicketTelemetryLookupEntry {
   id: string;
@@ -51,15 +51,6 @@ export interface TaskSubtasksTreeSectionProps {
   onDeleteChecklist: (checklistId: string) => void;
   onAddChecklist: (title: string) => Promise<void> | void;
   onRecovered?: () => void;
-}
-
-function subtaskTone(status: string, ticketStatus?: string | null): StatusDotTone {
-  const s = (ticketStatus ?? status).toLowerCase();
-  if (s === "done" || s === "merged" || s === "completed") return "success";
-  if (s === "running" || s === "starting" || s === "in_progress") return "info";
-  if (s === "failed" || s === "blocked" || s === "stopped") return "danger";
-  if (s === "needs_you" || s === "reviewing" || s === "waiting_auth_recovery") return "warning";
-  return "neutral";
 }
 
 function isRetryableTicket(t: TicketTelemetryLookupEntry): boolean {
@@ -135,10 +126,6 @@ export function TaskSubtasksTreeSection({
 
           <div className="divide-y divide-[var(--border,var(--gs-hairline))] border-y border-[var(--border,var(--gs-hairline))]">
             {subtasks.map((node) => {
-              const tone = subtaskTone(node.status, node.ticketStatus);
-              const isRunning =
-                (node.ticketStatus ?? node.status) === "running" ||
-                (node.ticketStatus ?? node.status) === "starting";
               const ticket = node.kind === "ticket" ? ticketLookup.get(node.id) : undefined;
               const retryable = ticket ? isRetryableTicket(ticket) : false;
               const purposeLabel = ticket
@@ -196,7 +183,11 @@ export function TaskSubtasksTreeSection({
                     }}
                     className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left"
                   >
-                    <StatusDot tone={tone} size={6} pulse={isRunning} />
+                    <TaskStatusRingIcon
+                      status={node.ticketStatus ?? node.status}
+                      progress={node.progress}
+                      size={14}
+                    />
                     <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
                       {node.code}
                     </span>

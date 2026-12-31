@@ -91,6 +91,8 @@ import type {
   CreateOrgTemplateInput,
   CreateOrgThreadInput,
   CreateWorkItemInput,
+  CreateTaskDecisionInput,
+  DocLinkedWorkItemSummary,
   DirectorDailyDigest,
   MemberMemoryAuditEntry,
   MemberMemoryExportBundle,
@@ -304,6 +306,11 @@ import type {
   TaskReportDiffFileStatus,
   TaskReportDiffFileSummary,
   TaskReportDiffFilesResponse,
+  TaskDecisionRecord,
+  TaskPublishedDocLink,
+  PromoteTaskDecisionInput,
+  UpdateTaskDecisionInput,
+  UpsertWorkItemDocLinkInput,
   TaskReportDiffHunk,
   TaskReportDiffLine,
   TaskReportDiffLineType,
@@ -1340,6 +1347,7 @@ export interface ProjectKnowledgeItem extends KnowledgeItemRef {
   producedByJobId?: string | null;
   producedByRole?: string | null;
   producedByTitle?: string | null;
+  linkedWorkItems?: DocLinkedWorkItemSummary[];
 }
 
 export interface ExcludedKnowledgeCandidate {
@@ -6017,6 +6025,70 @@ export const api = {
     return requestJson<{ link: WorkItemLink }>(
       `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/links`,
       { method: "POST", body: JSON.stringify({ kind, ref }) },
+    );
+  },
+
+  createWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    input: CreateTaskDecisionInput,
+  ) {
+    return requestJson<{ decision: TaskDecisionRecord }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/decisions`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  updateWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    decisionId: string,
+    input: UpdateTaskDecisionInput,
+  ) {
+    return requestJson<{ decision: TaskDecisionRecord }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/decisions/${encodeURIComponent(decisionId)}`,
+      { method: "PATCH", body: JSON.stringify(input) },
+    );
+  },
+
+  deleteWorkItemDecision(projectId: string, itemId: string, decisionId: string) {
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/decisions/${encodeURIComponent(decisionId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  promoteWorkItemDecision(
+    projectId: string,
+    itemId: string,
+    decisionId: string,
+    input?: PromoteTaskDecisionInput,
+  ) {
+    return requestJson<{
+      decision: TaskDecisionRecord;
+      docLink: TaskPublishedDocLink;
+      knowledgeItem: ProjectKnowledgeItem;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/decisions/${encodeURIComponent(decisionId)}/promote`,
+      { method: "POST", body: JSON.stringify(input ?? {}) },
+    );
+  },
+
+  upsertWorkItemDocLink(
+    projectId: string,
+    itemId: string,
+    input: UpsertWorkItemDocLinkInput,
+  ) {
+    return requestJson<{ docLink: TaskPublishedDocLink }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/doc-links`,
+      { method: "POST", body: JSON.stringify(input) },
+    );
+  },
+
+  removeWorkItemDocLink(projectId: string, itemId: string, docPath: string) {
+    return requestJson<{ ok: true; removed: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/work-items/${encodeURIComponent(itemId)}/doc-links?docPath=${encodeURIComponent(docPath)}`,
+      { method: "DELETE" },
     );
   },
 

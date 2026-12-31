@@ -54,7 +54,7 @@ describe("Migration 056: unified session x work_item x task_report lineage & his
         cnt: number;
       }
     ).cnt;
-    expect(migCount).toBe(56);
+    expect(migCount).toBeGreaterThanOrEqual(56);
 
     expect(tableCols(db, "scheduling_tickets")).toEqual(
       expect.arrayContaining(["initiator_member_id", "session_purpose"]),

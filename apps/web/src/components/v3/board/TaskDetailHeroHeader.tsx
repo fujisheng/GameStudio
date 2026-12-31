@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { WorkItem, WorkItemStatus } from "@gamestudio/protocol";
+import type { TaskExceptionState, TaskLifecycleStage, WorkItem } from "@gamestudio/protocol";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
 import { PriorityMicroText } from "../../board/WorkItemCard";
 import { RightDockUtilityCluster } from "../../right-dock";
@@ -7,7 +7,7 @@ import { StudioIcon } from "../../icons";
 import { Button } from "../../ui/Button";
 import { IconActionButton } from "../../ui/IconActionButton";
 import { Menu, type MenuItem } from "../../ui/Menu";
-import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
+import { TaskStatusRingIcon } from "../shared/TaskStatusRingIcon";
 
 const ITEM_TYPE_LABELS: Readonly<Record<string, string>> = {
   milestone: "里程碑",
@@ -24,20 +24,13 @@ const ITEM_TYPE_LABELS: Readonly<Record<string, string>> = {
   auto: "自动化",
 };
 
-const STATUS_TONE: Readonly<Record<WorkItemStatus, StatusDotTone>> = {
-  planned: "neutral",
-  in_progress: "info",
-  waiting: "neutral",
-  needs_you: "warning",
-  blocked: "danger",
-  done: "success",
-  canceled: "neutral",
-};
-
 export interface TaskDetailHeroHeaderProps {
   projectName: string;
   showProjectContext: boolean;
   item: WorkItem | null;
+  lifecycleStage?: TaskLifecycleStage | null;
+  exceptionState?: TaskExceptionState | null;
+  progress?: number | null;
   hideBackToBoard: boolean;
   backLabel: string;
   backTestId: string;
@@ -72,11 +65,14 @@ export function TaskDetailHeroHeader({
   projectName,
   showProjectContext,
   item,
+  lifecycleStage,
+  exceptionState,
+  progress,
   hideBackToBoard,
   backLabel,
   backTestId,
   onBackToBoard,
-  isExecutingPulse,
+  isExecutingPulse: _isExecutingPulse,
   isReviewing,
   hasSummaryEntry,
   onOpenSummary,
@@ -98,7 +94,13 @@ export function TaskDetailHeroHeader({
   propsOpen,
   onToggleProps,
 }: TaskDetailHeroHeaderProps) {
-  const statusTone: StatusDotTone = item ? STATUS_TONE[item.status] : "neutral";
+  const ringStatus =
+    exceptionState === "blocked" || exceptionState === "failed"
+      ? "blocked"
+      : exceptionState === "canceled"
+        ? "cancelled"
+        : item?.status ?? "backlog";
+  const ringProgress = progress ?? item?.effectiveProgress ?? item?.progressPct ?? 0;
 
   return (
     <header
@@ -121,7 +123,12 @@ export function TaskDetailHeroHeader({
             <span aria-hidden="true" className="hidden sm:inline-flex gs-header-utility-divider" />
           </>
         ) : null}
-        <StatusDot tone={statusTone} size={7} pulse={isExecutingPulse} />
+        <TaskStatusRingIcon
+          status={ringStatus}
+          lifecycleStage={lifecycleStage ?? item?.lifecycleStage}
+          progress={ringProgress}
+          size={14}
+        />
         {showProjectContext ? (
           <>
             <span

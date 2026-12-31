@@ -4,6 +4,7 @@ import { StudioIcon } from "./icons";
 import { MediaLightbox } from "./media";
 import { QuietTabs } from "./ui/QuietTabs";
 import { StatusDot, type StatusDotTone } from "./ui/StatusDot";
+import { TaskStatusRingIcon } from "./v3/shared/TaskStatusRingIcon";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
@@ -1575,7 +1576,7 @@ export function ProjectTaskKanbanBoard({
                     className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success shrink-0"
                   />
                 ) : (
-                  <StudioIcon name="check-circle" size="xs" tone="muted" className="opacity-75" />
+                  <TaskStatusRingIcon status="done" size={14} />
                 )}
                 <span className="truncate text-[12px] font-medium leading-snug">
                   {job.taskTitle}
@@ -1640,7 +1641,7 @@ export function ProjectTaskKanbanBoard({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-1.5">
-              <StudioIcon name="check-circle" size="xs" tone="muted" className="opacity-75" />
+              <TaskStatusRingIcon status={task.status} size={14} />
               <span className="truncate text-[12px] font-medium leading-snug">
                 {task.title}
               </span>
@@ -2843,26 +2844,19 @@ export function ProjectTaskKanbanBoard({
                 {/* 列标题（4 列纯净工作流，无顶色条、6px 状态点、弱化计数） */}
                 <div className="gs-v2-board-column-header">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    {col.key === "executing" ? (
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--status-in-progress,var(--gs-warning))] ${
-                          colCount > 0 ? "gs-dot-breathe" : ""
-                        }`}
-                      />
-                    ) : col.key === "reviewing" ? (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--info,var(--gs-accent))]"
-                      />
-                    ) : col.key === "completed" ? (
-                      <StudioIcon name="check-circle" size="xs" tone="muted" />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        className="h-1.5 w-1.5 rounded-full shrink-0 bg-[var(--faint-foreground,var(--gs-text-subtle))]"
-                      />
-                    )}
+                    <TaskStatusRingIcon
+                      status={
+                        col.key === "executing"
+                          ? "in_progress"
+                          : col.key === "reviewing"
+                            ? "reviewing"
+                            : col.key === "completed"
+                              ? "done"
+                              : "backlog"
+                      }
+                      progress={col.key === "executing" ? 50 : undefined}
+                      size={14}
+                    />
                     <h2
                       className={`truncate text-[13px] font-semibold leading-[18px] ${
                         isDoneCol

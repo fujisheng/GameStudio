@@ -29,6 +29,7 @@ import { StudioIcon } from "../../../icons";
 import { ActionSheet } from "../../../ui/ActionSheet";
 import { EmptyState } from "../../../ui/EmptyState";
 import { StatusDot } from "../../../ui/StatusDot";
+import { TaskStatusRingIcon } from "../../shared/TaskStatusRingIcon";
 import {
   deriveWorkItemLifecycle,
   mapWorkItemToLifecycleColumn,
@@ -425,17 +426,15 @@ export function MobileWorkbenchBoardTab({ project }: MobileWorkbenchBoardTabProp
                           <div className="w-[68px] shrink-0 font-mono text-[11px] leading-4 text-[var(--muted-foreground,var(--gs-text-muted))] tabular-nums">
                             {dateText}
                           </div>
-                          <StatusDot
-                            tone={
-                              item.status === "done"
-                                ? "success"
-                                : derived.exception === "blocked" || derived.exception === "failed"
-                                  ? "danger"
-                                  : derived.stage === "executing"
-                                    ? "accent"
-                                    : "neutral"
+                          <TaskStatusRingIcon
+                            status={
+                              derived.exception === "blocked" || derived.exception === "failed"
+                                ? "blocked"
+                                : item.status
                             }
-                            size={6}
+                            lifecycleStage={derived.stage}
+                            progress={item.effectiveProgress ?? item.progressPct}
+                            size={14}
                           />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-[13px] font-medium leading-[18px] text-[var(--foreground,var(--gs-text-strong))]">

@@ -14,7 +14,8 @@ import { StudioIcon } from "../icons";
 import { EmptyState } from "../ui/EmptyState";
 import { HighlightedText } from "../ui/HighlightedText";
 import { ProgressBar } from "../ui/ProgressBar";
-import { StatusDot, type StatusDotTone } from "../ui/StatusDot";
+import { StatusDot } from "../ui/StatusDot";
+import { TaskStatusRingIcon } from "../v3/shared/TaskStatusRingIcon";
 import { StudioSelect } from "../ui/StudioSelect";
 import {
   deriveWorkItemLifecycle,
@@ -79,17 +80,6 @@ const STATUS_OPTIONS = [
   { value: "done", label: "已完成" },
   { value: "canceled", label: "已取消" },
 ];
-
-const STATUS_TONE: Record<string, StatusDotTone> = {
-  planned: "neutral",
-  in_progress: "info",
-  reviewing: "info",
-  waiting: "neutral",
-  needs_you: "warning",
-  blocked: "danger",
-  done: "success",
-  canceled: "neutral",
-};
 
 function resolveDisplayStatusKey(item: WorkItem): string {
   const derived = deriveWorkItemLifecycle(item);
@@ -241,19 +231,19 @@ export function ProjectBoardListView({
                     className="shrink-0 opacity-70"
                     aria-hidden
                   />
-                  {group.key === "completed" ? (
-                    <StudioIcon
-                      name="check-circle"
-                      size="xs"
-                      className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                      aria-hidden
-                    />
-                  ) : (
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${group.dotClass}`}
-                    />
-                  )}
+                  <TaskStatusRingIcon
+                    status={
+                      group.key === "completed"
+                        ? "done"
+                        : group.key === "executing"
+                          ? "in_progress"
+                          : group.key === "reviewing"
+                            ? "reviewing"
+                            : "backlog"
+                    }
+                    progress={group.key === "executing" ? 50 : undefined}
+                    size={14}
+                  />
                   <span className="truncate font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                     {group.label}
                   </span>
@@ -311,20 +301,12 @@ export function ProjectBoardListView({
                               </div>
                             </div>
                             <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium leading-[15px] text-[var(--muted-foreground,var(--gs-text-secondary))]">
-                              {item.status === "done" ? (
-                                <StudioIcon
-                                  name="check-circle"
-                                  size="xs"
-                                  className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                                  aria-hidden
-                                />
-                              ) : (
-                                <StatusDot
-                                  tone={STATUS_TONE[statusKey] ?? "neutral"}
-                                  size={6}
-                                  pulse={statusKey === "in_progress"}
-                                />
-                              )}
+                              <TaskStatusRingIcon
+                                status={statusKey}
+                                lifecycleStage={item.lifecycleStage}
+                                progress={item.effectiveProgress ?? item.progressPct}
+                                size={14}
+                              />
                               <span>{statusLabel}</span>
                             </span>
                           </div>
@@ -428,19 +410,19 @@ export function ProjectBoardListView({
                           className="shrink-0 text-[var(--faint-foreground,var(--gs-text-subtle))]"
                           aria-hidden
                         />
-                        {group.key === "completed" ? (
-                          <StudioIcon
-                            name="check-circle"
-                            size="xs"
-                            className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                            aria-hidden
-                          />
-                        ) : (
-                          <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${group.dotClass}`}
-                          />
-                        )}
+                        <TaskStatusRingIcon
+                          status={
+                            group.key === "completed"
+                              ? "done"
+                              : group.key === "executing"
+                                ? "in_progress"
+                                : group.key === "reviewing"
+                                  ? "reviewing"
+                                  : "backlog"
+                          }
+                          progress={group.key === "executing" ? 50 : undefined}
+                          size={14}
+                        />
                         <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
                           {group.label}
                         </span>
@@ -686,20 +668,12 @@ export function ProjectBoardListView({
                               onClick={(e) => e.stopPropagation()}
                             >
                               <div className="flex w-full min-w-0 items-center justify-start gap-1.5">
-                                {item.status === "done" ? (
-                                  <StudioIcon
-                                    name="check-circle"
-                                    size="xs"
-                                    className="shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                                    aria-hidden
-                                  />
-                                ) : (
-                                  <StatusDot
-                                    tone={STATUS_TONE[statusKey] ?? "neutral"}
-                                    size={6}
-                                    pulse={statusKey === "in_progress"}
-                                  />
-                                )}
+                                <TaskStatusRingIcon
+                                  status={statusKey}
+                                  lifecycleStage={item.lifecycleStage}
+                                  progress={item.effectiveProgress ?? item.progressPct}
+                                  size={14}
+                                />
                                 <div className="min-w-0 shrink">
                                   <StudioSelect
                                     value={statusKey}
