@@ -188,9 +188,13 @@ export function MemberProfileRightDockPane({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const loadSeqRef = useRef(0);
   const loadAll = useCallback(async (opts?: { force?: boolean }) => {
+    const reqSeq = ++loadSeqRef.current;
+    const reqProjectId = projectId;
+    const reqMemberId = memberId;
     setError(null);
-    const cacheKey = `${projectId}::${memberId}`;
+    const cacheKey = `${reqProjectId}::${reqMemberId}`;
     const cached = memberProfileCache.get(cacheKey);
     const canUseCachedProfile =
       !opts?.force &&
@@ -201,23 +205,26 @@ export function MemberProfileRightDockPane({
     try {
       const profilePromise = canUseCachedProfile
         ? Promise.resolve(cached!.profRes)
-        : api.getMemberProfile(projectId, memberId).then((res) => {
-            memberProfileCache.set(cacheKey, {
-              fetchedAt: Date.now(),
-              profRes: res,
-              fnRef: api.getMemberProfile,
-              membersVer,
-            });
+        : api.getMemberProfile(reqProjectId, reqMemberId).then((res) => {
+            if (loadSeqRef.current === reqSeq) {
+              memberProfileCache.set(cacheKey, {
+                fetchedAt: Date.now(),
+                profRes: res,
+                fnRef: api.getMemberProfile,
+                membersVer,
+              });
+            }
             return res;
           });
       const [profRes, memListRes, revRes, turnsRes, audRes, itemsRes] = await Promise.all([
         profilePromise,
-        api.listProjectOrgMembers(projectId),
-        api.listMemberProfileRevisions(projectId, memberId).catch(() => ({ revisions: [] })),
-        api.listMemberBotTurns(projectId, memberId, 30).catch(() => ({ turns: [] })),
-        api.listMemberMemoryAudit(projectId, memberId).catch(() => ({ entries: [] })),
-        api.listWorkItems(projectId, { assigneeMemberId: memberId }).catch(() => ({ items: [] })),
+        api.listProjectOrgMembers(reqProjectId),
+        api.listMemberProfileRevisions(reqProjectId, reqMemberId).catch(() => ({ revisions: [] })),
+        api.listMemberBotTurns(reqProjectId, reqMemberId, 30).catch(() => ({ turns: [] })),
+        api.listMemberMemoryAudit(reqProjectId, reqMemberId).catch(() => ({ entries: [] })),
+        api.listWorkItems(reqProjectId, { assigneeMemberId: reqMemberId }).catch(() => ({ items: [] })),
       ]);
+      if (loadSeqRef.current !== reqSeq) return;
       setMember(profRes.member);
       setProjectMember(profRes.projectMember);
       setAllMembers(memListRes.members ?? []);
@@ -302,9 +309,12 @@ export function MemberProfileRightDockPane({
         });
       }
     } catch (err) {
+      if (loadSeqRef.current !== reqSeq) return;
       setError(err instanceof Error ? err.message : "加载成员档案失败");
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === reqSeq) {
+        setLoading(false);
+      }
     }
   }, [membersVer, projectId, memberId]);
 

@@ -510,10 +510,15 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                   : typeof (m.templateSnapshot?.readScope as { tier?: unknown } | undefined)?.tier === "string"
                     ? String((m.templateSnapshot.readScope as { tier?: unknown }).tier)
                     : null;
+              const isBotBusy =
+                isBot &&
+                m.enabled &&
+                ((m.activeWorkItemsCount ?? 0) > 0 || (m.activeTicketsCount ?? 0) > 0);
               return (
                 <div
                   key={m.memberId}
                   data-testid={`team-member-card-${m.memberId}`}
+                  data-member-card="true"
                   className="gs-v2-surface-card gs-ring-hairline gs-squircle flex flex-col justify-between gap-3 p-4"
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -537,7 +542,9 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                         avatar={m.avatar}
                         displayName={m.displayName}
                         size="lg"
-                        status={isBot ? (m.enabled ? "idle" : "paused") : null}
+                        status={
+                          isBot ? (!m.enabled ? "paused" : isBotBusy ? "running" : "idle") : null
+                        }
                       />
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -562,8 +569,14 @@ export function ProjectTeamPanel({ projectId }: ProjectTeamPanelProps) {
                           )}
                           {isBot && (
                             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-                              <StatusDot tone={m.enabled ? "success" : "warning"} size={6} />
-                              <span>{m.enabled ? "待命" : "已暂停"}</span>
+                              <StatusDot
+                                tone={!m.enabled ? "warning" : isBotBusy ? "accent" : "success"}
+                                size={6}
+                                pulse={isBotBusy}
+                              />
+                              <span>
+                                {!m.enabled ? "已暂停" : isBotBusy ? "执行中" : "待命"}
+                              </span>
                             </span>
                           )}
                         </div>

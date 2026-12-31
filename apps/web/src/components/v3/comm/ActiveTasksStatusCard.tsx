@@ -6,6 +6,9 @@ import {
   isTerminalActiveTaskStatus,
   normalizeActiveTaskStatus,
 } from "../../../lib/v3/active-task-status";
+import {
+  looksLikeExploreProgressText,
+} from "../../../lib/v3/chat-message-evolution";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
 
 export interface ActiveTasksStatusCardProps {
@@ -13,10 +16,15 @@ export interface ActiveTasksStatusCardProps {
   activeCapsuleMessages: ReadonlyArray<OrgMessage>;
   missions: ReadonlyArray<SupervisorMission>;
   convergedPlanIds?: ReadonlySet<string>;
+  convergedExploreTitles?: ReadonlySet<string>;
+  convergedExploreLatestAt?: number | null;
+  terminalJobIds?: ReadonlySet<string>;
+  liveJobStatuses?: ReadonlyMap<string, string>;
   onOpenAgentSession?: (jobId: string) => void;
   onOpenExplorePlan?: (planId: string) => void;
   onOpenReport?: (taskId: string) => void;
   onOpenWorkItem?: (workItemId: string) => void;
+  onJumpToMessage?: (messageId: string) => void;
 }
 
 interface NormalizedActiveTask {
@@ -25,6 +33,9 @@ interface NormalizedActiveTask {
   planId: string | null;
   reportId: string | null;
   workItemId: string | null;
+  sourceMessageId: string | null;
+  createdAt: number | null;
+  isExploreHint: boolean;
   title: string;
   status: string;
   statusLabel: string;
@@ -74,10 +85,15 @@ export function ActiveTasksStatusCard({
   activeCapsuleMessages,
   missions,
   convergedPlanIds,
+  convergedExploreTitles,
+  convergedExploreLatestAt = null,
+  terminalJobIds,
+  liveJobStatuses,
   onOpenAgentSession,
   onOpenExplorePlan,
   onOpenReport,
   onOpenWorkItem,
+  onJumpToMessage,
 }: ActiveTasksStatusCardProps) {
   const rightDock = useOptionalRightDockActions();
 
@@ -86,18 +102,48 @@ export function ActiveTasksStatusCard({
     const titleToKey = new Map<string, string>();
     let hasCapsuleTask = false;
 
-    const isConvergedByPlan = (planId: string | null, jobId: string | null): boolean => {
-      if (!convergedPlanIds || convergedPlanIds.size === 0) return false;
-      if (planId && convergedPlanIds.has(planId)) return true;
-      if (jobId && convergedPlanIds.has(jobId)) return true;
+    const isConvergedByPlan = (
+      planId: string | null,
+      jobId: string | null,
+      titleKey: string,
+      createdAt: number | null,
+      isExploreHint: boolean,
+    ): boolean => {
+      if (planId && convergedPlanIds?.has(planId)) return true;
+      if (jobId && convergedPlanIds?.has(jobId)) return true;
+      if (!planId && !jobId) {
+        if (titleKey && convergedExploreTitles?.has(titleKey)) return true;
+        if (
+          convergedExploreLatestAt !== null &&
+          createdAt !== null &&
+          createdAt <= convergedExploreLatestAt &&
+          isExploreHint
+        ) {
+          return true;
+        }
+      }
       return false;
+    };
+
+    const isJobTerminalLive = (jobId: string | null): boolean => {
+      if (!jobId) return false;
+      if (terminalJobIds?.has(jobId)) return true;
+      const liveStatus = liveJobStatuses?.get(jobId);
+      return Boolean(liveStatus && isTerminalActiveTaskStatus(liveStatus));
     };
 
     const upsertItem = (candidate: NormalizedActiveTask) => {
       const titleKey = normalizeTitleKey(candidate.title);
       const isTerminal =
         isTerminalActiveTaskStatus(candidate.status) ||
-        isConvergedByPlan(candidate.planId, candidate.jobId);
+        isJobTerminalLive(candidate.jobId) ||
+        isConvergedByPlan(
+          candidate.planId,
+          candidate.jobId,
+          titleKey,
+          candidate.createdAt,
+          candidate.isExploreHint,
+        );
       const existingKey = byKey.has(candidate.key)
         ? candidate.key
         : titleKey && titleToKey.has(titleKey)
@@ -147,8 +193,6 @@ export function ActiveTasksStatusCard({
         for (const raw of list) {
           if (!raw || typeof raw !== "object") continue;
           const rec = raw as Record<string, unknown>;
-          const rawStatus =
-            readStr(rec, ["ticketStatus", "status", "cardStatus"]) ?? "in_progress";
           const jobId = readStr(rec, ["jobId", "ticketId", "id"]);
           const planId =
             readStr(rec, ["planId", "explorePlanId", "creativePlanId"]) ?? fallbackPlanId;
@@ -156,25 +200,44 @@ export function ActiveTasksStatusCard({
             readStr(rec, ["reportId", "reportTaskId", "taskId"]) ?? fallbackReportId;
           const workItemId =
             readStr(rec, ["workItemId", "itemId", "rootWorkItemId"]) ?? fallbackWorkItemId;
+          const rawStatus =
+            (jobId && liveJobStatuses?.get(jobId)) ||
+            readStr(rec, ["ticketStatus", "status", "cardStatus"]) ||
+            "in_progress";
           const title =
             readStr(rec, ["title", "taskTitle", "label", "name"]) ||
             readStr(payload, ["title", "label"]) ||
             "执行中任务";
+          const titleKey = normalizeTitleKey(title);
+          const createdAt = typeof msg.createdAt === "number" ? msg.createdAt : null;
+          const modeStr = (readStr(rec, ["mode", "kind", "taskKind"]) ?? readStr(payload, ["mode", "kind", "taskKind"]) ?? "").toLowerCase();
+          const isExploreHint =
+            modeStr === "explore" ||
+            modeStr === "research" ||
+            modeStr === "creative_plan" ||
+            looksLikeExploreProgressText(title);
           const depProgress = extractDependencyProgress(rec);
           const info = normalizeActiveTaskStatus(rawStatus, depProgress);
-          if (!isTerminalActiveTaskStatus(rawStatus) && !isConvergedByPlan(planId, jobId)) {
+          if (
+            !isTerminalActiveTaskStatus(rawStatus) &&
+            !isJobTerminalLive(jobId) &&
+            !isConvergedByPlan(planId, jobId, titleKey, createdAt, isExploreHint)
+          ) {
             hasCapsuleTask = true;
           }
           upsertItem({
             key: jobId
               ? `job:${jobId}`
               : planId
-                ? `plan:${planId}:${normalizeTitleKey(title)}`
-                : `msg:${msg.id}:${normalizeTitleKey(title)}`,
+                ? `plan:${planId}:${titleKey}`
+                : `msg:${msg.id}:${titleKey}`,
             jobId,
             planId,
             reportId,
             workItemId,
+            sourceMessageId: msg.id,
+            createdAt,
+            isExploreHint,
             title,
             status: rawStatus,
             statusLabel: info.label,
@@ -189,18 +252,30 @@ export function ActiveTasksStatusCard({
       }
 
       if (!foundStep) {
-        const rawStatus = readStr(payload, ["cardStatus", "status"]) ?? "in_progress";
         const jobId = readStr(payload, ["jobId", "ticketId"]);
+        const rawStatus =
+          (jobId && liveJobStatuses?.get(jobId)) ||
+          readStr(payload, ["cardStatus", "status"]) ||
+          "in_progress";
         const title =
           readStr(payload, ["title", "label"]) ||
           msg.subject?.trim() ||
           msg.bodyMd?.trim() ||
           "执行中任务";
+        const titleKey = normalizeTitleKey(title);
+        const createdAt = typeof msg.createdAt === "number" ? msg.createdAt : null;
+        const modeStr = (readStr(payload, ["mode", "kind", "taskKind"]) ?? "").toLowerCase();
+        const isExploreHint =
+          modeStr === "explore" ||
+          modeStr === "research" ||
+          modeStr === "creative_plan" ||
+          looksLikeExploreProgressText(title);
         const depProgress = extractDependencyProgress(payload);
         const info = normalizeActiveTaskStatus(rawStatus, depProgress);
         if (
           !isTerminalActiveTaskStatus(rawStatus) &&
-          !isConvergedByPlan(fallbackPlanId, jobId)
+          !isJobTerminalLive(jobId) &&
+          !isConvergedByPlan(fallbackPlanId, jobId, titleKey, createdAt, isExploreHint)
         ) {
           hasCapsuleTask = true;
         }
@@ -210,6 +285,9 @@ export function ActiveTasksStatusCard({
           planId: fallbackPlanId,
           reportId: fallbackReportId,
           workItemId: fallbackWorkItemId,
+          sourceMessageId: msg.id,
+          createdAt,
+          isExploreHint,
           title,
           status: rawStatus,
           statusLabel: info.label,
@@ -240,6 +318,9 @@ export function ActiveTasksStatusCard({
         planId,
         reportId,
         workItemId,
+        sourceMessageId: null,
+        createdAt: null,
+        isExploreHint: looksLikeExploreProgressText(mTitle),
         title: mTitle,
         status: rawStatus,
         statusLabel: info.label,
@@ -252,7 +333,15 @@ export function ActiveTasksStatusCard({
     }
 
     return [...byKey.values()];
-  }, [activeCapsuleMessages, convergedPlanIds, missions]);
+  }, [
+    activeCapsuleMessages,
+    convergedExploreLatestAt,
+    convergedExploreTitles,
+    convergedPlanIds,
+    liveJobStatuses,
+    missions,
+    terminalJobIds,
+  ]);
 
   if (activeItems.length === 0) {
     return null;
@@ -320,6 +409,9 @@ export function ActiveTasksStatusCard({
           });
         }
       };
+    }
+    if (item.sourceMessageId && onJumpToMessage) {
+      return () => onJumpToMessage(item.sourceMessageId!);
     }
     return null;
   };

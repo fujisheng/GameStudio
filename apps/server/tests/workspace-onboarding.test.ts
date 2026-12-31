@@ -272,7 +272,7 @@ describe("Workspace Directory Browser, Custom New-Project Dir, and Workspace Reb
     // Live sandbox preview MUST work even outside dataDir/games!
     const craftPreviewRes = await server.app.inject({
       method: "GET",
-      url: `/sandbox/projects/${craftBody.project.id}/preview`,
+      url: `/sandbox/projects/${craftBody.project.id}/preview/`,
       headers: { cookie: adminCookie },
     });
     expect(craftPreviewRes.statusCode).toBe(200);
@@ -344,7 +344,7 @@ describe("Workspace Directory Browser, Custom New-Project Dir, and Workspace Reb
 
     const ideaPreviewRes = await server.app.inject({
       method: "GET",
-      url: `/sandbox/projects/${ideaBody.project.id}/preview`,
+      url: `/sandbox/projects/${ideaBody.project.id}/preview/`,
       headers: { cookie: adminCookie },
     });
     expect(ideaPreviewRes.statusCode).toBe(200);

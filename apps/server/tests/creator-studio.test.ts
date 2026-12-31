@@ -208,7 +208,7 @@ describe("Zero-Config Creator Studio & 5-Stage Blueprint Pipeline", () => {
     };
     expect(artJson.hasLiveWebPreview).toBe(true);
     expect(artJson.liveWebPreviewUrl).toBe(
-      `/sandbox/projects/${created.project.id}/preview`,
+      `/sandbox/projects/${created.project.id}/preview/`,
     );
 
     const previewRes = await fetch(`${httpBase}${artJson.liveWebPreviewUrl}`, {

@@ -1687,9 +1687,28 @@ export function StudioGlobalDispatcherChatView({
                               projectId={msg.linkedProjectId ?? null}
                             />
                           ) : (
-                            <p className="gs-chat-prose text-[var(--gs-text)]">
-                              {question}
-                            </p>
+                            <div className="gs-chat-prose space-y-1 text-[var(--gs-text)]">
+                              {question
+                                .split(/\r?\n/)
+                                .map((rawLine, lineIdx) => {
+                                  const line = rawLine.trim();
+                                  if (!line) return null;
+                                  const kv = /^([\u4e00-\u9fa5A-Za-z0-9]{2,12}[：:])\s*(.+)$/.exec(
+                                    line,
+                                  );
+                                  if (kv) {
+                                    return (
+                                      <p key={lineIdx} className="flex items-baseline gap-1">
+                                        <span className="shrink-0 whitespace-nowrap font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                                          {kv[1]}
+                                        </span>
+                                        <span className="min-w-0 break-all">{kv[2]}</span>
+                                      </p>
+                                    );
+                                  }
+                                  return <p key={lineIdx}>{line}</p>;
+                                })}
+                            </div>
                           )}
 
                           {isPending ? (

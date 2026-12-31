@@ -91,7 +91,7 @@ export function SupervisorReportView({
   const scopedData = useScopedCommData(resolvedScope, {
     enabled: !chatSlot && resolvedScope.kind === "project" && Boolean(projectId),
     includeMembersThreads: true,
-    includeJobs: false,
+    includeJobs: true,
   });
 
   const effectiveDirector =
@@ -270,6 +270,11 @@ export function SupervisorReportView({
         homeThread={directorHomeThread}
         members={scopedData.enabledMembers}
         missions={missions}
+        liveJobs={
+          scopedData.jobs.length > 0
+            ? scopedData.jobs
+            : (peekScopedCommSlice(resolvedScope)?.jobs ?? [])
+        }
         onOpenReport={onOpenReport}
         onOpenPreview={onOpenPreview}
         onOpenAgentSession={onOpenAgentSession}

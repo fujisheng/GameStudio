@@ -366,7 +366,7 @@ export async function registerProjectRoutes(
         discussion,
         blueprint,
         workspacePath: scaffold.dirPath,
-        previewUrl: `/sandbox/projects/${encodeURIComponent(project.id)}/preview`,
+        previewUrl: `/sandbox/projects/${encodeURIComponent(project.id)}/preview/`,
         aiDispatched,
         warning,
       });

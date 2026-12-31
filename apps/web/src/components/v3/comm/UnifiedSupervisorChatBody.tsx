@@ -41,15 +41,16 @@ import {
   isSystemOrgMessage,
 } from "../../../lib/org-message-authorship";
 import {
-  collectConvergedExplorePlanIds,
+  collectConvergedExploreContext,
+  collectTerminalTicketIdsFromMessages,
   evolveOrgThreadMessages,
   formatReplyPreviewSnippet,
   isActiveProgressCapsuleMessage,
   isProgressCapsuleConvergedByPlan,
   resolveInterleavedReplyAnchor,
 } from "../../../lib/v3/chat-message-evolution";
-import { stripInternalChatIds } from "../../../lib/v3/chat-bot-tree";
-import { toCommScope } from "../../../lib/v3/use-scoped-comm-data";
+import { stripInternalChatIds, type WorkerJobLike } from "../../../lib/v3/chat-bot-tree";
+import { peekScopedCommSlice, toCommScope } from "../../../lib/v3/use-scoped-comm-data";
 import { MarkdownContent } from "../../MarkdownContent";
 import {
   ChatSenderHeaderLine,
@@ -89,6 +90,7 @@ export interface UnifiedSupervisorChatBodyProps {
   homeThread: OrgThreadV3;
   members: ReadonlyArray<ProjectOrgMember>;
   missions?: ReadonlyArray<SupervisorMission>;
+  liveJobs?: ReadonlyArray<WorkerJobLike>;
   inlineBriefSlot?: ReactNode;
   onOpenReport?: (taskId: string) => void;
   onOpenPreview?: () => void;
@@ -109,6 +111,7 @@ export function UnifiedSupervisorChatBody({
   homeThread,
   members,
   missions,
+  liveJobs,
   inlineBriefSlot: _inlineBriefSlot,
   onOpenReport,
   onOpenPreview,
@@ -278,14 +281,40 @@ export function UnifiedSupervisorChatBody({
       : evolved;
   }, [messages, searchQuery]);
 
-  const { streamMessages, activeProgressCapsules, convergedExplorePlanIds } = useMemo(() => {
-    const converged = collectConvergedExplorePlanIds(visibleMessages);
+  const {
+    streamMessages,
+    activeProgressCapsules,
+    convergedExploreCtx,
+    terminalJobIds,
+    liveJobStatuses,
+  } = useMemo(() => {
+    const ctx = collectConvergedExploreContext(visibleMessages);
+    const termIds = collectTerminalTicketIdsFromMessages(visibleMessages);
+    const statusMap = new Map<string, string>();
+    const jobSource = liveJobs ?? peekScopedCommSlice(resolvedScope)?.jobs ?? [];
+    for (const job of jobSource) {
+      const st = (job.ticketStatus ?? job.status ?? "").trim().toLowerCase();
+      if (!st || !job.id) continue;
+      statusMap.set(job.id, st);
+      if (
+        st === "completed" ||
+        st === "done" ||
+        st === "merged" ||
+        st === "failed" ||
+        st === "error" ||
+        st === "canceled" ||
+        st === "cancelled" ||
+        st === "stopped"
+      ) {
+        termIds.add(job.id);
+      }
+    }
     const active: OrgMessage[] = [];
     const stream: OrgMessage[] = [];
     for (const msg of visibleMessages) {
       if (
         isActiveProgressCapsuleMessage(msg) &&
-        !isProgressCapsuleConvergedByPlan(msg, converged)
+        !isProgressCapsuleConvergedByPlan(msg, ctx.planIds, ctx)
       ) {
         active.push(msg);
       } else {
@@ -295,9 +324,11 @@ export function UnifiedSupervisorChatBody({
     return {
       streamMessages: stream,
       activeProgressCapsules: active,
-      convergedExplorePlanIds: converged,
+      convergedExploreCtx: ctx,
+      terminalJobIds: termIds,
+      liveJobStatuses: statusMap,
     };
-  }, [visibleMessages]);
+  }, [liveJobs, resolvedScope, visibleMessages]);
 
   const messagesById = useMemo(() => {
     const map = new Map<string, OrgMessage>();
@@ -772,10 +803,15 @@ export function UnifiedSupervisorChatBody({
           projectId={projectId}
           activeCapsuleMessages={activeProgressCapsules}
           missions={effectiveMissions}
-          convergedPlanIds={convergedExplorePlanIds}
+          convergedPlanIds={convergedExploreCtx.planIds}
+          convergedExploreTitles={convergedExploreCtx.normalizedTitles}
+          convergedExploreLatestAt={convergedExploreCtx.latestConvergedAt}
+          terminalJobIds={terminalJobIds}
+          liveJobStatuses={liveJobStatuses}
           onOpenAgentSession={onOpenAgentSession}
           onOpenExplorePlan={onOpenExplorePlan}
           onOpenReport={onOpenReport}
+          onJumpToMessage={handleSelectOutlineTurn}
         />
 
         {liveTurn.isActive ? (

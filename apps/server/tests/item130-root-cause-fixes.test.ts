@@ -318,7 +318,7 @@ describe("Item 130 Stage 2 Track A — generic root-cause fixes", () => {
 
     const previewRes = await server.app.inject({
       method: "GET",
-      url: `/sandbox/projects/${p2.id}/preview`,
+      url: `/sandbox/projects/${p2.id}/preview/`,
       headers: { cookie },
     });
     expect(previewRes.statusCode).toBe(200);
@@ -344,7 +344,7 @@ describe("Item 130 Stage 2 Track A — generic root-cause fixes", () => {
       .run(distRepo, p3.id);
     const distPreviewRes = await server.app.inject({
       method: "GET",
-      url: `/sandbox/projects/${p3.id}/preview`,
+      url: `/sandbox/projects/${p3.id}/preview/`,
       headers: { cookie },
     });
     expect(distPreviewRes.statusCode).toBe(200);

@@ -239,6 +239,18 @@ function resolveProjectStarterWebDir(
   return null;
 }
 
+function buildRedirectTarget(
+  req: FastifyRequest,
+  basePathWithSlash: string,
+): string {
+  const rawUrl = req.raw.url ?? "";
+  const qIdx = rawUrl.indexOf("?");
+  if (qIdx >= 0) {
+    return `${basePathWithSlash}${rawUrl.slice(qIdx)}`;
+  }
+  return basePathWithSlash;
+}
+
 /** 注册 Multipart 流式产物上传、WebP 缩略图、原件读取与严格 CSP 沙箱网关路由 */
 export async function registerArtifactRoutes(
   app: FastifyInstance,
@@ -474,7 +486,7 @@ export async function registerArtifactRoutes(
         artifacts,
         hasLiveWebPreview,
         liveWebPreviewUrl: hasLiveWebPreview
-          ? `/sandbox/projects/${encodeURIComponent(id)}/preview`
+          ? `/sandbox/projects/${encodeURIComponent(id)}/preview/`
           : null,
       };
     },
@@ -653,6 +665,14 @@ export async function registerArtifactRoutes(
 
     sandboxApp.get(
       "/sandbox/projects/:projectId/preview",
+      async (req, reply) => {
+        const { projectId } = req.params as { projectId: string };
+        const prefix = `/sandbox/projects/${encodeURIComponent(projectId)}/preview/`;
+        return reply.redirect(buildRedirectTarget(req, prefix), 302);
+      },
+    );
+    sandboxApp.get(
+      "/sandbox/projects/:projectId/preview/",
       serveProjectLivePreview,
     );
     sandboxApp.get(

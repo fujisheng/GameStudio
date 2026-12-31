@@ -311,6 +311,8 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
       allowedProjectIds?: Set<string> | null;
       authorUserId?: string | null;
       canManageProjects?: boolean;
+      traceId?: string | null;
+      rootSpanId?: string | null;
     },
   ): void {
     const rec = this.tokens.get(token);
@@ -323,6 +325,29 @@ export class SchedulingMcpGateway implements McpGatewayTransportHost {
     }
     if (ctx.canManageProjects !== undefined) {
       rec.canManageProjects = ctx.canManageProjects;
+    }
+    if (ctx.traceId !== undefined) {
+      rec.traceId = ctx.traceId;
+    }
+    if (ctx.rootSpanId !== undefined) {
+      rec.rootSpanId = ctx.rootSpanId;
+    }
+  }
+
+  updateTokenTraceContext(
+    token: string,
+    ctx: {
+      traceId?: string | null;
+      rootSpanId?: string | null;
+    },
+  ): void {
+    const rec = this.tokens.get(token);
+    if (!rec) return;
+    if (ctx.traceId !== undefined) {
+      rec.traceId = ctx.traceId;
+    }
+    if (ctx.rootSpanId !== undefined) {
+      rec.rootSpanId = ctx.rootSpanId;
     }
   }
 
