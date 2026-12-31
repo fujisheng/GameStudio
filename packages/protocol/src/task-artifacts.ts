@@ -191,6 +191,7 @@ export interface TaskProcessRecord {
   staysInTask: true;
   openTarget: TaskArtifactOpenTarget;
   fileStats?: TaskArtifactFileStats | null;
+  mediaItems?: TaskArtifactMediaItem[];
 }
 
 export interface TaskDetailViewModel {
@@ -209,6 +210,7 @@ export interface TaskDetailViewModel {
   decisions: TaskDecisionRecord[];
   publishedDocs: TaskPublishedDocLink[];
   processRecords: TaskProcessRecord[];
+  reportMediaItems?: TaskArtifactMediaItem[];
 }
 
 export interface BuildTaskArtifactViewModelInput {
@@ -255,14 +257,21 @@ export function isFormalPublishedDocPath(rawPath: string): boolean {
   const cleaned = rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
   if (!cleaned) return false;
   if (/^https?:\/\//i.test(cleaned)) return false;
+  if (cleaned.startsWith("/api/") || cleaned.startsWith("api/")) return false;
   if (cleaned.includes("..")) return false;
-  const lower = cleaned.toLowerCase();
+  const pathNoQuery = cleaned.split("?")[0] ?? cleaned;
+  if (IMAGE_EXT_RE.test(pathNoQuery) || VIDEO_AUDIO_EXT_RE.test(pathNoQuery)) {
+    return false;
+  }
+  const lower = pathNoQuery.toLowerCase();
   if (ROOT_CANONICAL_DOC_FILES.has(lower)) return true;
   if (!lower.startsWith("docs/")) return false;
   if (
     lower.startsWith("docs/reports/") ||
     lower.startsWith("docs/task-reports/") ||
-    lower.startsWith("docs/process/")
+    lower.startsWith("docs/process/") ||
+    lower.startsWith("docs/qa/screenshots/") ||
+    lower.startsWith("docs/screenshots/")
   ) {
     return false;
   }
@@ -834,6 +843,23 @@ export function buildTaskArtifactViewModel(
   const seenPlanIds = new Set<string>();
   const seenReportIds = new Set<string>();
   const artGalleryItems: TaskArtifactMediaItem[] = [];
+  const reportMediaItems: TaskArtifactMediaItem[] = [];
+  const seenReportMediaKeys = new Set<string>();
+  const reportMediaByTaskId = new Map<string, TaskArtifactMediaItem[]>();
+
+  const registerReportMedia = (taskId: string, item: TaskArtifactMediaItem) => {
+    const key = normalizePathKey(item.sourcePath || item.src);
+    if (!key) return;
+    const perReport = reportMediaByTaskId.get(taskId) ?? [];
+    if (!perReport.some((m) => normalizePathKey(m.sourcePath || m.src) === key)) {
+      perReport.push(item);
+      reportMediaByTaskId.set(taskId, perReport);
+    }
+    if (!seenReportMediaKeys.has(key)) {
+      seenReportMediaKeys.add(key);
+      reportMediaItems.push(item);
+    }
+  };
 
   const registerMediaDoc = (doc: WorkItemLinkedArtifactDoc) => {
     const key = normalizePathKey(doc.path);
@@ -979,11 +1005,54 @@ export function buildTaskArtifactViewModel(
     }
     for (const pa of rep.processArtifacts ?? []) {
       if (isVisualOrArtPath(pa.path, pa.kind)) {
+        const mediaSrc = pa.rawUrl ? pa.rawUrl : toMediaSrc(pa.path);
+        if (isImagePath(pa.path, pa.kind) || /^\/api\/projects\/.+\/task-reports\/.+\/media\//i.test(mediaSrc)) {
+          registerReportMedia(rep.taskId, {
+            id: `report-media:${rep.taskId}:${normalizePathKey(pa.path)}`,
+            src: mediaSrc,
+            alt: pa.title || basenameOfPath(pa.path),
+            title: pa.title || basenameOfPath(pa.path),
+            sourcePath: pa.path,
+            sourceLabel: pa.sourceLabel ?? rep.title,
+          });
+        }
         registerMediaDoc({
           ...pa,
           sourceTaskId: pa.sourceTaskId ?? rep.taskId,
           sourceLabel: pa.sourceLabel ?? rep.title,
           updatedAt: pa.updatedAt ?? rep.updatedAt,
+        });
+      }
+    }
+    for (const showcasePath of rep.visualShowcasePaths ?? []) {
+      const trimmedShowcase = typeof showcasePath === "string" ? showcasePath.trim() : "";
+      if (!trimmedShowcase) continue;
+      const isMediaApi = /^\/api\/projects\/.+\/task-reports\/.+\/media\//i.test(trimmedShowcase);
+      const mediaSrc = isMediaApi ? trimmedShowcase : toMediaSrc(trimmedShowcase);
+      const decodedName = (() => {
+        try {
+          return decodeURIComponent(basenameOfPath(trimmedShowcase.split("?")[0] ?? trimmedShowcase));
+        } catch {
+          return basenameOfPath(trimmedShowcase);
+        }
+      })();
+      if (isImagePath(trimmedShowcase) || isMediaApi) {
+        registerReportMedia(rep.taskId, {
+          id: `report-showcase:${rep.taskId}:${normalizePathKey(trimmedShowcase)}`,
+          src: mediaSrc,
+          alt: decodedName,
+          title: decodedName,
+          sourcePath: trimmedShowcase,
+          sourceLabel: rep.title,
+        });
+        registerMediaDoc({
+          path: trimmedShowcase,
+          title: decodedName,
+          kind: "image",
+          ...(isMediaApi ? { rawUrl: trimmedShowcase } : {}),
+          sourceTaskId: rep.taskId,
+          sourceLabel: rep.title,
+          updatedAt: rep.updatedAt,
         });
       }
     }
@@ -1323,6 +1392,7 @@ export function buildTaskArtifactViewModel(
     });
   }
   for (const rep of detail.linkedReports ?? []) {
+    const repMedia = reportMediaByTaskId.get(rep.taskId);
     processRecords.push({
       id: `report:${rep.taskId}`,
       kind: "task_report",
@@ -1339,6 +1409,7 @@ export function buildTaskArtifactViewModel(
         title: rep.title,
       },
       fileStats: diffStats.byTaskId.get(rep.taskId) ?? null,
+      ...(repMedia && repMedia.length > 0 ? { mediaItems: repMedia } : {}),
     });
   }
   for (const t of detail.linkedTickets ?? []) {
@@ -1443,5 +1514,6 @@ export function buildTaskArtifactViewModel(
     decisions,
     publishedDocs,
     processRecords,
+    reportMediaItems,
   };
 }

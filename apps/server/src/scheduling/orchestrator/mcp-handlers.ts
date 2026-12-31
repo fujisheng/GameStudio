@@ -294,14 +294,27 @@ function resolveLatestActiveMissionId(
 
 function notifyStructuredCardPersisted(
   host: OrchestratorHost,
-  event: { projectId: string; threadId: string; messageId: string; msgType: string; ts: number },
+  event: {
+    projectId: string;
+    threadId: string;
+    messageId: string;
+    msgType: string;
+    ts: number;
+    created: boolean;
+    updated: boolean;
+  },
 ): void {
-  host.deps.onBroadcastOrgMessageCreated?.(event.projectId, {
+  const payload = {
     threadId: event.threadId,
     messageId: event.messageId,
     msgType: event.msgType,
     ts: event.ts,
-  });
+  };
+  if (event.updated && !event.created) {
+    host.deps.onBroadcastOrgMessageUpdated?.(event.projectId, payload);
+  } else {
+    host.deps.onBroadcastOrgMessageCreated?.(event.projectId, payload);
+  }
 }
 
 function mirrorExplorePlanCardToOrg(
@@ -1426,6 +1439,7 @@ return {
                 initiatorMemberId: t?.initiatorMemberId ?? t?.ownerMemberId ?? null,
                 workItemId: t?.itemId ?? null,
                 workspaceRoot: host.resolveProjectRoot(projectId),
+                worktreePath: t?.worktreePath ?? null,
                 ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });
             } catch {
@@ -1717,6 +1731,7 @@ return {
                 initiatorMemberId: t?.initiatorMemberId ?? t?.ownerMemberId ?? null,
                 workItemId: t?.itemId ?? null,
                 workspaceRoot: host.resolveProjectRoot(projectId),
+                worktreePath: t?.worktreePath ?? null,
                 ...(reportsDirOverride ? { reportsDirOverride } : {}),
               });
             } catch {

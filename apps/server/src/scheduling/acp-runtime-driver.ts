@@ -2546,6 +2546,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
             sessionId,
             text: res.text,
             stopReason: res.stopReason,
+            usage: res.usage ?? null,
           };
         } catch (promptErr) {
           if (entry.cancelRequested && entry.client.isAlive()) {

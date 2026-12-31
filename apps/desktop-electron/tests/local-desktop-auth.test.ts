@@ -249,6 +249,7 @@ describe("Electron local desktop auto-auth IPC & LaunchAgent dual-dataDir guard 
       serverUrl: `http://127.0.0.1:${port}`,
     });
     expect(capturedHeaders["x-gamestudio-local-bootstrap-secret"]).toBe(secret);
+    expect(capturedHeaders["x-gamestudio-local-client-kind"]).toBe("desktop_interactive");
     expect(capturedHeaders.origin).toBeUndefined();
     expect(capturedHeaders["sec-fetch-site"]).toBeUndefined();
 
@@ -491,5 +492,130 @@ describe("Electron local desktop auto-auth IPC & LaunchAgent dual-dataDir guard 
     const logPath = path.join(localDataDir, "desktop-launch.log");
     expect(fs.existsSync(logPath)).toBe(true);
     expect(fs.readFileSync(logPath, "utf8")).toContain("refusing automatic bootout");
+  });
+
+  it("retries local bootstrap once after re-reading rotated secret on 401 and routes refresh_local_desktop_session IPC", async () => {
+    const guiDataDir = makeTempDir("gs-electron-rotate-");
+    const runDir = path.join(guiDataDir, "run");
+    fs.mkdirSync(runDir, { recursive: true });
+    const oldSecret = "c".repeat(64);
+    const newSecret = "d".repeat(64);
+    const issuedToken = "tok-after-rotation";
+
+    let seenSecrets: string[] = [];
+    let seenClientKinds: Array<string | undefined> = [];
+    let serverPort = 0;
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/healthz") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: "ok" }));
+        return;
+      }
+      if (req.url === "/api/auth/local-desktop-bootstrap" && req.method === "POST") {
+        const provided = String(req.headers["x-gamestudio-local-bootstrap-secret"] ?? "");
+        seenSecrets.push(provided);
+        seenClientKinds.push(
+          typeof req.headers["x-gamestudio-local-client-kind"] === "string"
+            ? req.headers["x-gamestudio-local-client-kind"]
+            : undefined,
+        );
+        if (provided === oldSecret) {
+          fs.writeFileSync(
+            path.join(runDir, `local-desktop-auth-${serverPort}.json`),
+            JSON.stringify({
+              schemaVersion: 1,
+              pid: process.pid,
+              port: serverPort,
+              serverStartedAt: Date.now(),
+              secret: newSecret,
+            }),
+            { mode: 0o600 },
+          );
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ code: "LOCAL_BOOTSTRAP_SECRET_INVALID", error: "rotated" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            sessionToken: issuedToken,
+            user: { id: "u1", username: "Fujisheng", role: "admin" },
+            memberId: "m1",
+            producerMemberId: "m1",
+            authMode: "local_desktop_auto",
+            sessionKind: "local_desktop_auto",
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    serverPort = (server.address() as { port: number }).port;
+
+    fs.writeFileSync(
+      path.join(runDir, `local-desktop-auth-${serverPort}.json`),
+      JSON.stringify({
+        schemaVersion: 1,
+        pid: process.pid,
+        port: serverPort,
+        serverStartedAt: Date.now(),
+        secret: oldSecret,
+      }),
+      { mode: 0o600 },
+    );
+
+    const res = await bootstrapLocalDesktopSession(
+      { serverUrl: `http://127.0.0.1:${serverPort}` },
+      { getPort: () => serverPort, guiDataDir, env: {} },
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.sessionToken).toBe(issuedToken);
+    }
+    expect(seenSecrets).toEqual([oldSecret, newSecret]);
+    expect(seenClientKinds).toEqual(["desktop_interactive", "desktop_interactive"]);
+
+    // Verify preload exposes refreshLocalDesktopAuth / refreshLocalDesktopSession and ipc-handlers routes refresh_local_desktop_session
+    const preloadSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "apps/desktop-electron/src/preload.cts"),
+      "utf8",
+    );
+    expect(preloadSrc).toContain('"refresh_local_desktop_session"');
+    expect(preloadSrc).toContain("refreshLocalDesktopAuth:");
+    expect(preloadSrc).toContain("refreshLocalDesktopSession:");
+
+    const { createDesktopCommandDispatcher } = await import("../src/ipc-handlers.js");
+    const refreshSpy = vi.fn(async (args?: { serverUrl?: string }) => ({
+      ok: true as const,
+      sessionToken: "tok-refreshed",
+      user: { id: "u1", username: "Fujisheng", role: "admin" },
+      memberId: "m1",
+      producerMemberId: "m1",
+      authMode: "local_desktop_auto" as const,
+      sessionKind: "local_desktop_auto" as const,
+      serverUrl: args?.serverUrl ?? `http://127.0.0.1:${serverPort}`,
+    }));
+    const stubHandlers = new Proxy(
+      { bootstrapLocalDesktopSession: refreshSpy },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop as keyof typeof target];
+          return vi.fn();
+        },
+      },
+    ) as unknown as Parameters<typeof createDesktopCommandDispatcher>[0];
+    const dispatch = createDesktopCommandDispatcher(stubHandlers);
+    const routed = await dispatch(
+      "refresh_local_desktop_session",
+      { serverUrl: `http://127.0.0.1:${serverPort}` },
+    );
+    expect(refreshSpy).toHaveBeenCalledWith({
+      serverUrl: `http://127.0.0.1:${serverPort}`,
+    });
+    expect(routed).toMatchObject({ ok: true, sessionToken: "tok-refreshed" });
   });
 });

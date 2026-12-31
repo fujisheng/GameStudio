@@ -48,11 +48,14 @@ describe("workspace policy protocol contracts", () => {
       "indeterminate_dependencies",
       "user_explicit",
       "provider_sandbox_fallback",
+      "default_full_worktree",
     ]);
   });
 
   it("provides default workspace policy with fresh non-shared arrays", () => {
-    expect(DEFAULT_WORKSPACE_POLICY_CONFIG.defaultMode).toBe("adaptive_worktree");
+    expect(DEFAULT_WORKSPACE_POLICY_CONFIG.defaultMode).toBe("full_worktree");
+    expect(DEFAULT_WORKSPACE_POLICY_CONFIG.setupPolicy).toBe("run");
+    expect(DEFAULT_WORKSPACE_POLICY_CONFIG.setupTimeoutSec).toBe(60);
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.readonlyMode).toBe("shared_readonly");
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.readonlyTarget).toBe("working_tree");
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.autoExpand).toBe(true);
@@ -60,6 +63,7 @@ describe("workspace policy protocol contracts", () => {
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.gitLfs.mode).toBe("skip");
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.submodules.mode).toBe("skip");
     expect(DEFAULT_WORKSPACE_POLICY_CONFIG.resourcePolicy.minFreeDiskGb).toBe(10);
+    expect(DEFAULT_WORKSPACE_POLICY_CONFIG.resourcePolicy.preferSparseCheckout).toBe(false);
     expect(
       DEFAULT_WORKSPACE_POLICY_CONFIG.resourcePolicy.workspacePrepConcurrency,
     ).toBe(1);
@@ -70,10 +74,13 @@ describe("workspace policy protocol contracts", () => {
     a.alwaysInclude.push("Assets/UI");
     expect(b.alwaysInclude).toEqual([]);
     expect(a.gitLfs.neverAutoPullExtensions).not.toBe(b.gitLfs.neverAutoPullExtensions);
-    expect(normalizeWorkspacePolicyConfig(null).defaultMode).toBe("adaptive_worktree");
+    expect(normalizeWorkspacePolicyConfig(null).defaultMode).toBe("full_worktree");
     expect(normalizeWorkspacePolicyConfig({ defaultMode: "invalid" }).defaultMode).toBe(
-      "adaptive_worktree",
+      "full_worktree",
     );
+    expect(normalizeWorkspacePolicyConfig({ setupPolicy: "skip" }).setupPolicy).toBe("skip");
+    expect(normalizeWorkspacePolicyConfig({ setupPolicy: "inherit" }).setupPolicy).toBe("inherit");
+    expect(normalizeWorkspacePolicyConfig({ setupTimeoutSec: 90 }).setupTimeoutSec).toBe(90);
   });
 
   it("exports Unity, Web, and General always-include presets", () => {

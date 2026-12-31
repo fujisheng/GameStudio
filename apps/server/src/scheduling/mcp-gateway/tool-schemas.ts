@@ -484,12 +484,13 @@ export function buildTaskReportMcpJsonSchema(extraDescription?: string): Record<
       },
       decisions: {
         type: "array",
+        description: "关键决策数组；每项必须包含 title（决策主题）与 decision（具体结论）",
         items: {
           type: "object",
           required: ["title", "decision"],
           properties: {
-            title: { type: "string" },
-            decision: { type: "string" },
+            title: { type: "string", description: "必填：决策主题" },
+            decision: { type: "string", description: "必填：拍板结论" },
             rationale: { type: "string" },
             alternatives: { type: "array", items: { type: "string" } },
             owner: {
@@ -501,14 +502,16 @@ export function buildTaskReportMcpJsonSchema(extraDescription?: string): Record<
       },
       technicalChoices: {
         type: "array",
+        description:
+          "技术选型数组；每项必须包含 topic（选型主题）、chosen（最终选择）与 rationale（选择依据）",
         items: {
           type: "object",
           required: ["topic", "chosen", "rationale"],
           properties: {
-            topic: { type: "string" },
-            chosen: { type: "string" },
+            topic: { type: "string", description: "必填：选型主题" },
+            chosen: { type: "string", description: "必填：最终选用方案" },
             alternatives: { type: "array", items: { type: "string" } },
-            rationale: { type: "string" },
+            rationale: { type: "string", description: "必填：选型依据" },
             tradeoffs: { type: "string" },
           },
         },
@@ -887,7 +890,7 @@ export const WORKER_TOOLS: McpToolDefinition[] = [
   {
     name: "worker_request_merge",
     description:
-      "在隔离 Worktree 完成开发提交并通过自测后，正式提交本地合入队列等待 L0 门禁与合入主干；建议附带结构化 taskReport 沉淀决策、实施方案、技术选型理由、最终效果与架构设计。",
+      "在隔离 Worktree 完成开发提交并通过自测后，正式提交本地合入队列等待 L0 门禁与合入主干；建议附带结构化 taskReport（decisions[].title/decision，technicalChoices[].topic/chosen/rationale，architecture.modules[].name/responsibility）。",
     inputSchema: {
       type: "object",
       required: ["summary"],

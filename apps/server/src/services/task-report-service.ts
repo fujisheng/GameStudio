@@ -40,6 +40,92 @@ import {
 import type { GateReport } from "./durable-execution-service.js";
 
 const TASK_REPORTS_SNAPSHOT_DIR = path.join(".gamestudio", "task-reports");
+const MAX_REPORT_MEDIA_BYTES = 20 * 1024 * 1024;
+const ALLOWED_REPORT_MEDIA_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".svg": "image/svg+xml",
+};
+const PERSISTED_TASK_REPORT_MEDIA_URL_RE =
+  /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/media\/[^/?#]+$/;
+
+function sanitizeMediaSegment(value: string): string {
+  const cleaned = value
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/\.{2,}/g, "_")
+    .replace(/^[._]+|[._]+$/g, "")
+    .slice(0, 120);
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return crypto.createHash("sha256").update(value).digest("hex").slice(0, 16);
+  }
+  return cleaned;
+}
+
+function sanitizeMediaFilename(rawName: string, ext: string): string {
+  const base = path.posix.basename(rawName.replace(/\\/g, "/")).replace(/\0/g, "");
+  const rawStem = ext && base.toLowerCase().endsWith(ext)
+    ? base.slice(0, base.length - ext.length)
+    : base;
+  const stem = rawStem
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^[._]+|[._]+$/g, "")
+    .slice(0, 96);
+  return `${stem || "image"}${ext}`;
+}
+
+function resolveTaskReportMediaDir(
+  dataDir: string,
+  projectId: string,
+  taskId: string,
+): string {
+  return path.resolve(
+    dataDir,
+    "artifacts",
+    "task-reports",
+    sanitizeMediaSegment(projectId),
+    sanitizeMediaSegment(taskId),
+  );
+}
+
+function buildTaskReportMediaUrl(
+  projectId: string,
+  taskId: string,
+  filename: string,
+): string {
+  return `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/media/${encodeURIComponent(filename)}`;
+}
+
+function isPersistedTaskReportMediaUrl(rawPath: string): boolean {
+  return PERSISTED_TASK_REPORT_MEDIA_URL_RE.test(rawPath.trim());
+}
+
+function decodeMediaUrlFilename(rawUrl: string): string {
+  const idx = rawUrl.lastIndexOf("/");
+  const segment = idx >= 0 ? rawUrl.slice(idx + 1) : rawUrl;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+function isContainedRealPath(candidateReal: string, rootReal: string): boolean {
+  return (
+    candidateReal === rootReal ||
+    candidateReal.startsWith(rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`)
+  );
+}
+
+function extractMediaExtension(rawPath: string): string {
+  const stripped = rawPath.trim().split(/[?#]/)[0] ?? "";
+  return path.extname(stripped).toLowerCase();
+}
 
 interface TaskReportRow {
   task_id: string;
@@ -1308,7 +1394,327 @@ function synthesizePayloadFromJob(input: {
 }
 
 export class TaskReportService {
-  constructor(private readonly db: Database.Database) {}
+  private readonly dataDir: string | null;
+
+  constructor(
+    private readonly db: Database.Database,
+    options?: { dataDir?: string | null },
+  ) {
+    this.dataDir = options?.dataDir?.trim() || process.env.STUDIO_DATA_DIR?.trim() || null;
+  }
+
+  private persistSingleMediaRef(params: {
+    rawPath: string;
+    projectId: string;
+    taskId: string;
+    searchRoots: string[];
+    copiedByHash: Map<string, string>;
+  }): { value: string | null; persisted: boolean } {
+    const trimmed = params.rawPath.trim();
+    if (!trimmed) return { value: null, persisted: false };
+    if (/^https?:\/\//i.test(trimmed) || isPersistedTaskReportMediaUrl(trimmed)) {
+      return { value: trimmed, persisted: false };
+    }
+    const ext = extractMediaExtension(trimmed);
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_REPORT_MEDIA_MIME_BY_EXT, ext)) {
+      return { value: trimmed, persisted: false };
+    }
+    if (!this.dataDir) {
+      return { value: trimmed, persisted: false };
+    }
+
+    const normalizedRaw = trimmed.replace(/\0/g, "");
+    const candidateRoots: Array<{ dir: string; real: string }> = [];
+    const seenRoots = new Set<string>();
+    for (const root of params.searchRoots) {
+      const clean = root.trim();
+      if (!clean) continue;
+      try {
+        const real = fs.realpathSync(clean);
+        if (!seenRoots.has(real) && fs.statSync(real).isDirectory()) {
+          seenRoots.add(real);
+          candidateRoots.push({ dir: clean, real });
+        }
+      } catch {
+        // 忽略不存在或不可访问的搜索目录
+      }
+    }
+
+    let resolvedSourceReal: string | null = null;
+    if (path.isAbsolute(normalizedRaw)) {
+      try {
+        const real = fs.realpathSync(normalizedRaw);
+        if (candidateRoots.some((r) => isContainedRealPath(real, r.real))) {
+          resolvedSourceReal = real;
+        }
+      } catch {
+        resolvedSourceReal = null;
+      }
+    } else {
+      for (const root of candidateRoots) {
+        const absCandidate = path.resolve(root.dir, normalizedRaw);
+        try {
+          const real = fs.realpathSync(absCandidate);
+          if (isContainedRealPath(real, root.real)) {
+            resolvedSourceReal = real;
+            break;
+          }
+        } catch {
+          // 继续尝试下一个候选根目录
+        }
+      }
+    }
+
+    if (!resolvedSourceReal) {
+      return { value: null, persisted: false };
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(resolvedSourceReal);
+    } catch {
+      return { value: null, persisted: false };
+    }
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_REPORT_MEDIA_BYTES) {
+      return { value: null, persisted: false };
+    }
+
+    try {
+      const bytes = fs.readFileSync(resolvedSourceReal);
+      const hash = crypto.createHash("sha256").update(bytes).digest("hex");
+      const existingUrl = params.copiedByHash.get(hash);
+      if (existingUrl) {
+        return { value: existingUrl, persisted: true };
+      }
+
+      const mediaDir = resolveTaskReportMediaDir(this.dataDir, params.projectId, params.taskId);
+      fs.mkdirSync(mediaDir, { recursive: true });
+      const baseFilename = sanitizeMediaFilename(path.basename(resolvedSourceReal), ext);
+      let targetFilename = baseFilename;
+      let targetAbs = path.join(mediaDir, targetFilename);
+      if (fs.existsSync(targetAbs)) {
+        const existingHash = crypto
+          .createHash("sha256")
+          .update(fs.readFileSync(targetAbs))
+          .digest("hex");
+        if (existingHash !== hash) {
+          const stem = baseFilename.slice(0, baseFilename.length - ext.length);
+          targetFilename = `${stem}-${hash.slice(0, 8)}${ext}`;
+          targetAbs = path.join(mediaDir, targetFilename);
+        }
+      }
+      if (!fs.existsSync(targetAbs)) {
+        fs.writeFileSync(targetAbs, bytes);
+      }
+      const mediaUrl = buildTaskReportMediaUrl(params.projectId, params.taskId, targetFilename);
+      params.copiedByHash.set(hash, mediaUrl);
+      return { value: mediaUrl, persisted: true };
+    } catch {
+      return { value: null, persisted: false };
+    }
+  }
+
+  private persistPayloadMediaAssets(params: {
+    projectId: string;
+    taskId: string;
+    payload: TaskReportPayload;
+    searchRoots: Array<string | null | undefined>;
+  }): { payload: TaskReportPayload; changed: boolean; persistedCount: number } {
+    const roots = params.searchRoots
+      .concat([this.dataDir, process.env.TMPDIR ?? null])
+      .filter((r): r is string => typeof r === "string" && r.trim().length > 0);
+    const copiedByHash = new Map<string, string>();
+    let changed = false;
+    let persistedCount = 0;
+
+    const nextProcessPaths: string[] = [];
+    const seenProcess = new Set<string>();
+    for (const raw of params.payload.processArtifactPaths) {
+      const res = this.persistSingleMediaRef({
+        rawPath: raw,
+        projectId: params.projectId,
+        taskId: params.taskId,
+        searchRoots: roots,
+        copiedByHash,
+      });
+      if (res.persisted) persistedCount += 1;
+      if (res.value !== raw) changed = true;
+      if (res.value && !seenProcess.has(res.value)) {
+        seenProcess.add(res.value);
+        nextProcessPaths.push(res.value);
+      }
+    }
+
+    let nextTypedData = params.payload.typedData;
+    const rawShowcase = nextTypedData?.uiUx?.visualShowcasePaths;
+    if (Array.isArray(rawShowcase) && rawShowcase.length > 0) {
+      const nextShowcase: string[] = [];
+      const seenShowcase = new Set<string>();
+      for (const raw of rawShowcase) {
+        const res = this.persistSingleMediaRef({
+          rawPath: raw,
+          projectId: params.projectId,
+          taskId: params.taskId,
+          searchRoots: roots,
+          copiedByHash,
+        });
+        if (res.persisted) persistedCount += 1;
+        if (res.value !== raw) changed = true;
+        if (res.value && !seenShowcase.has(res.value)) {
+          seenShowcase.add(res.value);
+          nextShowcase.push(res.value);
+        }
+      }
+      nextTypedData = {
+        ...nextTypedData,
+        uiUx: {
+          ...nextTypedData.uiUx!,
+          visualShowcasePaths: nextShowcase,
+        },
+      };
+    }
+
+    const rawAssetSpecs = nextTypedData?.artAudio?.assetSpecs;
+    if (Array.isArray(rawAssetSpecs) && rawAssetSpecs.length > 0) {
+      const nextAssetSpecs = rawAssetSpecs.map((spec) => {
+        if (!spec.path || !spec.path.trim()) return spec;
+        const res = this.persistSingleMediaRef({
+          rawPath: spec.path,
+          projectId: params.projectId,
+          taskId: params.taskId,
+          searchRoots: roots,
+          copiedByHash,
+        });
+        if (res.persisted) persistedCount += 1;
+        const nextPath = res.value ?? "";
+        if (nextPath !== spec.path) changed = true;
+        return nextPath === spec.path ? spec : { ...spec, path: nextPath };
+      });
+      nextTypedData = {
+        ...nextTypedData,
+        artAudio: {
+          ...nextTypedData.artAudio!,
+          assetSpecs: nextAssetSpecs,
+        },
+      };
+    }
+
+    if (!changed) {
+      return { payload: params.payload, changed: false, persistedCount };
+    }
+    return {
+      payload: {
+        ...params.payload,
+        processArtifactPaths: nextProcessPaths,
+        typedData: nextTypedData,
+      },
+      changed: true,
+      persistedCount,
+    };
+  }
+
+  persistExistingReportMediaFromWorktree(params: {
+    projectId: string;
+    taskId: string;
+    worktreePath: string;
+    workspaceRoot?: string | null;
+  }): { updated: boolean; persistedCount: number } {
+    const row = this.db
+      .prepare("SELECT process_artifacts_json, typed_data_json FROM task_reports WHERE task_id = ? AND project_id = ? LIMIT 1")
+      .get(params.taskId, params.projectId) as
+      | { process_artifacts_json: string; typed_data_json: string | null }
+      | undefined;
+    if (!row) return { updated: false, persistedCount: 0 };
+    const payload = parseTaskReportPayloadLenient({
+      processArtifactPaths: parseJson(row.process_artifacts_json, []),
+      typedData: parseJson(row.typed_data_json, {}),
+    });
+    const result = this.persistPayloadMediaAssets({
+      projectId: params.projectId,
+      taskId: params.taskId,
+      payload,
+      searchRoots: [params.worktreePath, params.workspaceRoot ?? null],
+    });
+    if (result.changed) {
+      this.db
+        .prepare(
+          `UPDATE task_reports
+           SET process_artifacts_json = ?, typed_data_json = ?, updated_at = ?
+           WHERE task_id = ? AND project_id = ?`,
+        )
+        .run(
+          stringifyJson(result.payload.processArtifactPaths),
+          stringifyJson(result.payload.typedData ?? {}),
+          Date.now(),
+          params.taskId,
+          params.projectId,
+        );
+    }
+    return { updated: result.changed, persistedCount: result.persistedCount };
+  }
+
+  getTaskReportMediaFile(
+    projectId: string,
+    taskId: string,
+    filename: string,
+  ): {
+    absPath: string;
+    mimeType: string;
+    sizeBytes: number;
+    fileName: string;
+  } {
+    const cleanName = filename.trim();
+    if (
+      !cleanName ||
+      cleanName === "." ||
+      cleanName === ".." ||
+      cleanName.includes("/") ||
+      cleanName.includes("\\") ||
+      cleanName.includes("\0") ||
+      cleanName.includes("..")
+    ) {
+      throw new ServiceError("非法媒体文件名", 400, "INVALID_TASK_REPORT_MEDIA_FILENAME");
+    }
+    const ext = path.extname(cleanName).toLowerCase();
+    const mimeType = Object.prototype.hasOwnProperty.call(ALLOWED_REPORT_MEDIA_MIME_BY_EXT, ext)
+      ? ALLOWED_REPORT_MEDIA_MIME_BY_EXT[ext]!
+      : null;
+    if (!mimeType) {
+      throw new ServiceError("不支持的媒体文件类型", 400, "INVALID_TASK_REPORT_MEDIA_TYPE");
+    }
+    if (!this.dataDir) {
+      throw new ServiceError("未找到任务报告媒体文件", 404, "TASK_REPORT_MEDIA_NOT_FOUND");
+    }
+    const mediaDir = resolveTaskReportMediaDir(this.dataDir, projectId, taskId);
+    let mediaDirReal: string;
+    try {
+      mediaDirReal = fs.realpathSync(mediaDir);
+    } catch {
+      throw new ServiceError("未找到任务报告媒体文件", 404, "TASK_REPORT_MEDIA_NOT_FOUND");
+    }
+    const candidate = path.resolve(mediaDirReal, cleanName);
+    let realPath: string;
+    let stat: fs.Stats;
+    try {
+      realPath = fs.realpathSync(candidate);
+      if (!isContainedRealPath(realPath, mediaDirReal)) {
+        throw new ServiceError("非法媒体文件路径", 400, "INVALID_TASK_REPORT_MEDIA_FILENAME");
+      }
+      stat = fs.statSync(realPath);
+    } catch (err) {
+      if (err instanceof ServiceError) throw err;
+      throw new ServiceError("未找到任务报告媒体文件", 404, "TASK_REPORT_MEDIA_NOT_FOUND");
+    }
+    if (!stat.isFile()) {
+      throw new ServiceError("未找到任务报告媒体文件", 404, "TASK_REPORT_MEDIA_NOT_FOUND");
+    }
+    return {
+      absPath: realPath,
+      mimeType,
+      sizeBytes: stat.size,
+      fileName: cleanName,
+    };
+  }
 
   upsertTaskReport(input: {
     projectId: string;
@@ -1322,9 +1728,16 @@ export class TaskReportService {
     initiatorMemberId?: string | null;
     workItemId?: string | null;
     workspaceRoot?: string | null;
+    worktreePath?: string | null;
     reportsDirOverride?: string | null;
   }): TaskReportRecord {
-    const parsed = TaskReportPayloadSchema.parse(input.payload);
+    const parsedInitial = TaskReportPayloadSchema.parse(input.payload);
+    const { payload: parsed } = this.persistPayloadMediaAssets({
+      projectId: input.projectId,
+      taskId: input.taskId,
+      payload: parsedInitial,
+      searchRoots: [input.worktreePath ?? null, input.workspaceRoot ?? null],
+    });
     const jobRow = this.db
       .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
       .get(input.taskId, input.projectId) as WorkerJobRecordRow | undefined;
@@ -1771,6 +2184,19 @@ export class TaskReportService {
       processArtifactMap.set(a.path, a);
     }
     for (const p of payload.processArtifactPaths) {
+      if (isPersistedTaskReportMediaUrl(p)) {
+        const cleanUrl = p.trim();
+        const fileName = decodeMediaUrlFilename(cleanUrl);
+        processArtifactMap.set(cleanUrl, {
+          path: cleanUrl,
+          name: fileName,
+          title: fileName,
+          category: "general",
+          kind: classifyProcessArtifactKind(fileName),
+          rawUrl: cleanUrl,
+        });
+        continue;
+      }
       const norm = normalizeArtifactRelPath(p, workspaceRoot);
       if (!norm) continue;
       const matched = itemByPath.get(norm);

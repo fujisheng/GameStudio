@@ -25,6 +25,7 @@ import type { EvolutionService } from "../services/evolution-service.js";
 import type { GateService } from "../services/gate-service.js";
 import type { InboxReadStateService } from "../services/inbox-read-state-service.js";
 import { ServiceError } from "../services/json-helpers.js";
+import { logRuntimeEvent, sanitizeLogPath } from "../lib/runtime-log.js";
 import type { LockService } from "../services/lock-service.js";
 import type { McpDispatcher } from "../services/mcp-dispatcher.js";
 import type { MemberService } from "../services/member-service.js";
@@ -375,6 +376,7 @@ export function extractCandidateSessionTokens(
       /^\/api\/projects\/[^/]+\/dispatch\/attachments\/[^/]+$/.test(pathname) ||
       /^\/api\/projects\/[^/]+\/knowledge\/raw$/.test(pathname) ||
       /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/diff-raw$/.test(pathname) ||
+      /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/media\/[^/]+$/.test(pathname) ||
       /^\/api\/users\/[^/]+\/avatar$/.test(pathname)
     ) {
       const query = req.query as Record<string, unknown> | undefined;
@@ -421,6 +423,25 @@ function resolveSessionUser(
   return null;
 }
 
+function logAuthRejection(
+  ctx: Pick<AuthMiddlewareContext, "config">,
+  req: FastifyRequest,
+  code: string,
+  statusCode: number,
+): void {
+  const candidates = extractCandidateSessionTokens(ctx, req);
+  logRuntimeEvent("warn", "http.auth", "auth_rejected", {
+    statusCode,
+    code,
+    method: req.method,
+    path: sanitizeLogPath(req.url),
+    remoteAddress: req.socket?.remoteAddress ?? null,
+    hadCookie: candidates.some((c) => c.source === "cookie"),
+    hadBearer: candidates.some((c) => c.source === "bearer"),
+    hadQueryToken: candidates.some((c) => c.source === "query"),
+  });
+}
+
 /** 人类制作人 / Web 客户端 Session Cookie / Bearer 鉴权守卫 */
 export function requireUserSession(
   ctx: Pick<AuthMiddlewareContext, "config" | "authService">,
@@ -428,6 +449,7 @@ export function requireUserSession(
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const resolved = resolveSessionUser(ctx, req, reply);
     if (!resolved) {
+      logAuthRejection(ctx, req, "UNAUTHORIZED", 401);
       throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
     }
     req.authUser = resolved.user;
@@ -493,6 +515,7 @@ export function requirePermission(
   return async (req: FastifyRequest, reply: FastifyReply) => {
     const resolved = resolveSessionUser(ctx, req, reply);
     if (!resolved) {
+      logAuthRejection(ctx, req, "UNAUTHORIZED", 401);
       throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
     }
     req.authUser = resolved.user;
@@ -510,6 +533,14 @@ export function requireRunnerAuth(
     const token = extractBearerToken(req);
     const verified = ctx.authService.verifyRunnerToken(token);
     if (!verified) {
+      logRuntimeEvent("warn", "http.auth", "runner_auth_rejected", {
+        statusCode: 401,
+        code: "UNAUTHORIZED",
+        method: req.method,
+        path: sanitizeLogPath(req.url),
+        remoteAddress: req.socket?.remoteAddress ?? null,
+        hadBearer: Boolean(token),
+      });
       throw new AuthError("Valid runner token required", 401, "UNAUTHORIZED");
     }
     req.runnerAuth = {
@@ -549,8 +580,17 @@ export function applyWebGlSandboxSecurityHeaders(
 
 /** 统一注册全局 HTTP 异常映射，避免各路由文件重复编写 try/catch 样板 */
 export function registerErrorHandler(app: FastifyInstance): void {
-  app.setErrorHandler((err: unknown, _req, reply) => {
+  app.setErrorHandler((err: unknown, req, reply) => {
     if (err instanceof AuthError || err instanceof ServiceError) {
+      if (err.statusCode === 401 || err.statusCode >= 500) {
+        logRuntimeEvent(err.statusCode >= 500 ? "error" : "warn", "http.error", "request_error", {
+          statusCode: err.statusCode,
+          code: err.code,
+          method: req.method,
+          path: sanitizeLogPath(req.url),
+          message: err.message,
+        });
+      }
       return reply.status(err.statusCode).send({
         error: err.code,
         message: err.message,
@@ -579,12 +619,27 @@ export function registerErrorHandler(app: FastifyInstance): void {
         fastifyErr.statusCode >= 400 && fastifyErr.statusCode < 600
           ? fastifyErr.statusCode
           : 500;
+      if (status === 401 || status >= 500) {
+        logRuntimeEvent(status >= 500 ? "error" : "warn", "http.error", "request_error", {
+          statusCode: status,
+          code: fastifyErr.code ?? "HTTP_ERROR",
+          method: req.method,
+          path: sanitizeLogPath(req.url),
+          message: fastifyErr.message ?? "Request failed",
+        });
+      }
       return reply.status(status).send({
         error: fastifyErr.code ?? "HTTP_ERROR",
         message: fastifyErr.message ?? "Request failed",
       });
     }
 
+    logRuntimeEvent("error", "http.error", "unhandled_error", {
+      statusCode: 500,
+      method: req.method,
+      path: sanitizeLogPath(req.url),
+      message: err instanceof Error ? err.message : String(err),
+    });
     return reply.status(500).send({
       error: "INTERNAL_ERROR",
       message: "Internal server error",

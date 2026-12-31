@@ -28,6 +28,7 @@ export const DESKTOP_COMMAND_NAMES = [
   "stop_stale_server_and_retry",
   "relaunch_client_only",
   "bootstrap_local_desktop_session",
+  "refresh_local_desktop_session",
   "get_desktop_diagnostics",
   "open_log_directory",
   "pick_directory",

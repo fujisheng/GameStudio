@@ -1216,7 +1216,7 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     expect(botTurnsCount).toBe(0);
   });
 
-  it("7. broadcasts schema-valid org.message.created over WS on orchestrator card create/update and skips duplicates", async () => {
+  it("7. broadcasts schema-valid org.message.created on create, org.message.updated on in-place update, and skips duplicates", async () => {
     const { server, createProject, adminUserId, adminMemberId } = await bootServer({
       withGitRepo: true,
       deferBackgroundStart: true,
@@ -1341,9 +1341,11 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
       ],
     });
 
-    const orgEvents = webBroadcasts.filter((b) => b.ev.type === "org.message.created");
-    expect(orgEvents.length).toBeGreaterThanOrEqual(5);
-    for (const item of orgEvents) {
+    const createdEvents = webBroadcasts.filter((b) => b.ev.type === "org.message.created");
+    const updatedEvents = webBroadcasts.filter((b) => b.ev.type === "org.message.updated");
+    expect(createdEvents.length).toBeGreaterThanOrEqual(4);
+    expect(updatedEvents.length).toBeGreaterThanOrEqual(1);
+    for (const item of createdEvents) {
       expect(item.projectId).toBe(projectId);
       const parsed = ServerToWebEventSchema.parse(item.ev);
       expect(parsed.type).toBe("org.message.created");
@@ -1356,13 +1358,35 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
         "type",
       ]);
     }
-    const msgTypes = new Set(orgEvents.map((e) => e.ev.msgType));
+    for (const item of updatedEvents) {
+      expect(item.projectId).toBe(projectId);
+      const parsed = ServerToWebEventSchema.parse(item.ev);
+      expect(parsed.type).toBe("org.message.updated");
+      expect(Object.keys(item.ev).sort()).toEqual([
+        "messageId",
+        "msgType",
+        "projectId",
+        "threadId",
+        "ts",
+        "type",
+      ]);
+    }
+    const statusCreated = createdEvents.filter((e) => e.ev.msgType === "status");
+    const statusUpdated = updatedEvents.filter((e) => e.ev.msgType === "status");
+    expect(statusCreated.length).toBeGreaterThanOrEqual(1);
+    expect(statusUpdated.length).toBeGreaterThanOrEqual(1);
+    // Repeated in-place progress_capsule update must emit updated instead of duplicate created on same messageId
+    expect(
+      new Set(statusUpdated.map((e) => e.ev.messageId)).size,
+    ).toBeGreaterThanOrEqual(1);
+    const msgTypes = new Set(createdEvents.map((e) => e.ev.msgType));
     expect(msgTypes.has("status")).toBe(true);
     expect(msgTypes.has("decision")).toBe(true);
     expect(msgTypes.has("report")).toBe(true);
 
     // (e) Skip on duplicate when onDuplicate: "skip"
     const countBeforeSkip = webBroadcasts.filter((b) => b.ev.type === "org.message.created").length;
+    const updatedCountBeforeSkip = webBroadcasts.filter((b) => b.ev.type === "org.message.updated").length;
     const { upsertStructuredCardMessageInDb } = await import("../src/org/org-message-bus.js");
     const onCardPersisted = vi.fn();
     upsertStructuredCardMessageInDb(
@@ -1395,6 +1419,9 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     expect(webBroadcasts.filter((b) => b.ev.type === "org.message.created").length).toBe(
       countBeforeSkip,
     );
+    expect(webBroadcasts.filter((b) => b.ev.type === "org.message.updated").length).toBe(
+      updatedCountBeforeSkip,
+    );
 
     // (f) Private DM thread emits to broadcastToUser instead of broadcastToWeb
     const dmThread = server.ctx.orgMessageBus.createThread(
@@ -1423,12 +1450,22 @@ describe("Phase 3-1: Unified supervisor spine, migration 051 backfill & rich car
     });
     // onTicketChanged already mirrors on create; calling syncTicketProjection triggers in-place update
     server.schedulingOrchestrator.syncTicketProjection(dmTicket.ticketId);
-    expect(webBroadcasts.filter((b) => b.ev.type === "org.message.created")).toHaveLength(0);
-    const dmUserEvents = userBroadcasts.filter((b) => b.ev.type === "org.message.created");
-    expect(dmUserEvents.length).toBeGreaterThanOrEqual(1);
+    expect(
+      webBroadcasts.filter(
+        (b) => b.ev.type === "org.message.created" || b.ev.type === "org.message.updated",
+      ),
+    ).toHaveLength(0);
+    const dmUserEvents = userBroadcasts.filter(
+      (b) => b.ev.type === "org.message.created" || b.ev.type === "org.message.updated",
+    );
+    expect(dmUserEvents.length).toBeGreaterThanOrEqual(2);
+    expect(dmUserEvents.some((e) => e.ev.type === "org.message.created")).toBe(true);
+    expect(dmUserEvents.some((e) => e.ev.type === "org.message.updated")).toBe(true);
     for (const ev of dmUserEvents) {
       expect(ev.userId).toBe(adminUserId);
-      expect(ServerToWebEventSchema.parse(ev.ev).type).toBe("org.message.created");
+      expect(["org.message.created", "org.message.updated"]).toContain(
+        ServerToWebEventSchema.parse(ev.ev).type,
+      );
     }
     // Same messageId across create + in-place update
     expect(new Set(dmUserEvents.map((e) => e.ev.messageId)).size).toBe(1);

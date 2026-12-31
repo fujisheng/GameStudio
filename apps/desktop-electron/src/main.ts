@@ -689,10 +689,13 @@ async function bootstrap(): Promise<void> {
 
   ipcMain.handle(IPC_INVOKE_CHANNEL, (event, command: unknown, args?: unknown) => {
     const cmdName = String(command ?? "");
-    if (cmdName === "bootstrap_local_desktop_session") {
+    if (
+      cmdName === "bootstrap_local_desktop_session" ||
+      cmdName === "refresh_local_desktop_session"
+    ) {
       const mainWc = windowController.getUiView()?.webContents;
       if (!isTrustedMainUiIpcSender(event.sender, mainWc, webDevUrl)) {
-        throw new Error("Forbidden IPC sender for bootstrap_local_desktop_session");
+        throw new Error(`Forbidden IPC sender for ${cmdName}`);
       }
     }
     return dispatchCommand(cmdName, args);
