@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type {
@@ -778,5 +780,173 @@ describe("Item 126 Stage 2 — Task Layout A, Layered Decisions/Docs/Process Rec
       expect.objectContaining({ target: "center" }),
     );
     expect(mockCloseTab).toHaveBeenCalled();
+  });
+
+  it("omits internal concept explanatory badges/labels across all task detail sections (rendered & source guards)", async () => {
+    const epic = makeWorkItem({
+      taskArchetype: "epic",
+      descriptionMd: "完成战斗主循环设计与验收。",
+    });
+    const child = makeWorkItem({
+      id: "wi-guard-child",
+      number: 150,
+      parentItemId: epic.id,
+      title: "实现核心状态机",
+      itemType: "subtask",
+      status: "in_progress",
+      progressPct: 40,
+    });
+    const decisionWithMeta = makeDecision({
+      id: "dec-with-meta",
+      title: "统一采用预分配射线池",
+      status: "decided",
+      decidedByName: "林川",
+      decidedAt: NOW,
+      updatedAt: NOW,
+    });
+    const decisionWithoutMeta = makeDecision({
+      id: "dec-no-meta",
+      title: "暂不启用动态冰雾后处理",
+      status: "open",
+      decidedByName: null,
+      decidedAt: null,
+      updatedAt: null as unknown as number,
+    });
+
+    vi.spyOn(api, "getWorkItemDetail").mockResolvedValue({
+      item: epic,
+      taskArchetype: "epic",
+      decisions: [decisionWithMeta, decisionWithoutMeta],
+      publishedDocs: [
+        {
+          docPath: "docs/art/boss-assets.md",
+          title: "冰霜巨龙美术资产规范",
+          category: "art",
+          role: "art_spec",
+          updatedAt: NOW,
+          source: "explicit",
+        },
+      ],
+      linkedDocs: [],
+      linkedReports: [
+        {
+          id: "rep-guard-1",
+          taskId: "rep-guard-1",
+          title: "渲染性能验收报告",
+          status: "done",
+          qaVerdict: "pass",
+          createdAt: NOW,
+          updatedAt: NOW,
+          changedFiles: ["src/boss.ts"],
+          wikiDocsUpdated: [],
+        } as never,
+      ],
+      diffSummaries: [
+        {
+          taskId: "rep-guard-1",
+          files: [{ path: "src/boss.ts", additions: 12, deletions: 3 }],
+        } as never,
+      ],
+      checklists: [],
+      dependencies: [],
+      dependents: [],
+      watcherMemberIds: [],
+      events: [],
+      links: [],
+      linkedTickets: [],
+      linkedExplorePlans: [],
+      childWorkItems: [child],
+    });
+    vi.spyOn(api, "getProjectKnowledge").mockResolvedValue({
+      items: [],
+      counts: { all: 0 },
+    } as never);
+
+    render(
+      <ToastProvider>
+        <WorkItemDetailCanvas
+          project={PROJECT}
+          itemId={epic.id}
+          workItems={[epic, child]}
+          jobs={[]}
+          projectMembers={mockStudioState.members as never}
+          onBackToBoard={vi.fn()}
+          onRefreshBoard={vi.fn()}
+        />
+      </ToastProvider>,
+    );
+
+    const canvas = await screen.findByTestId("work-item-detail-canvas");
+    const decisionsSec = await screen.findByTestId("work-detail-decisions-section");
+    const docsSec = await screen.findByTestId("work-detail-published-docs-section");
+    const processSec = await screen.findByTestId("work-detail-process-records-section");
+
+    // 展开任务说明编辑框与关联文档选择器以覆盖全部 placeholder 文案
+    fireEvent.click(within(screen.getByTestId("work-detail-description-section")).getByRole("button", { name: "编辑" }));
+    fireEvent.click(within(docsSec).getByTestId("work-detail-link-doc-btn"));
+    const picker = await screen.findByTestId("work-detail-doc-link-picker");
+
+    const bannedPhrases = [
+      "仅本任务可见",
+      "仅任务可见",
+      "真身在文档域",
+      "留在任务 · 不进入文档域",
+      "不进入文档域",
+      "留在任务备查",
+      "文档域 ·",
+      "仅在此处维护",
+      "不会重复出现在其他区块",
+      "搜索文档域",
+      "纯引用",
+    ];
+    const allPlaceholders = Array.from(canvas.querySelectorAll("input, textarea"))
+      .map((el) => el.getAttribute("placeholder") ?? "")
+      .join("\n");
+    const combinedVisibleText = `${canvas.textContent ?? ""}\n${allPlaceholders}`;
+    for (const phrase of bannedPhrases) {
+      expect(combinedVisibleText, `任务详情页不应再出现内部说明文案：${phrase}`).not.toContain(phrase);
+    }
+    expect(picker.querySelector("input")?.getAttribute("placeholder") ?? "").not.toContain("文档域");
+
+    // 正向断言：业务信息、数量统计、状态与操作按钮完整保留
+    expect(decisionsSec).toHaveTextContent("关键决策");
+    expect(decisionsSec).toHaveTextContent("2");
+    expect(within(decisionsSec).getByTestId("work-detail-add-decision-btn")).toHaveTextContent("记录决策");
+    expect(within(decisionsSec).getByTestId("work-detail-decision-status-dec-with-meta")).toHaveTextContent("已拍板");
+    expect(within(decisionsSec).getByTestId("work-detail-decision-promote-dec-with-meta")).toHaveTextContent("沉淀为文档");
+
+    expect(docsSec).toHaveTextContent("沉淀文档");
+    expect(docsSec).toHaveTextContent("1");
+    expect(within(docsSec).getByTestId("work-detail-link-doc-btn")).toHaveTextContent("关联文档");
+    expect(docsSec).toHaveTextContent("美术清单");
+    expect(docsSec).toHaveTextContent("美术与音频");
+
+    expect(processSec).toHaveTextContent("过程与执行记录");
+    expect(within(processSec).getByText("2")).toBeInTheDocument();
+    expect(processSec).toHaveTextContent("交付报告");
+    expect(processSec).toHaveTextContent("渲染性能验收报告");
+    expect(processSec).toHaveTextContent("1 文件");
+
+    // 源码层静态回归保护（去除注释后校验）
+    const repoRoot = path.resolve(__dirname, "../../..");
+    const filesToGuard = [
+      "apps/web/src/components/v3/board/TaskProcessRecordsSection.tsx",
+      "apps/web/src/components/v3/board/TaskPublishedDocsSection.tsx",
+      "apps/web/src/components/v3/board/TaskDecisionsSection.tsx",
+      "apps/web/src/components/v3/board/TaskSubtasksTreeSection.tsx",
+      "apps/web/src/components/v3/board/TaskDetailHeroHeader.tsx",
+      "apps/web/src/components/v3/board/TaskInlinePropertiesBar.tsx",
+      "apps/web/src/components/v3/board/WorkItemDetailCanvas.tsx",
+      "packages/protocol/src/task-artifacts.ts",
+    ];
+    const forbiddenRe =
+      /仅本任务可见|仅任务可见|真身在文档域|留在任务\s*·\s*不进入文档域|不进入文档域|留在任务备查|文档域\s*·|仅在此处维护|纯引用/;
+    for (const relPath of filesToGuard) {
+      const raw = fs.readFileSync(path.join(repoRoot, relPath), "utf8");
+      const stripped = raw
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1");
+      expect(stripped, `源码 ${relPath} 不应包含内部概念说明文案`).not.toMatch(forbiddenRe);
+    }
   });
 });

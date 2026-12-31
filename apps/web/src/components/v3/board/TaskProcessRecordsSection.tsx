@@ -53,9 +53,6 @@ export function TaskProcessRecordsSection({
           <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
             {processRecords.length}
           </span>
-          <span className="shrink-0 rounded-[4px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-1.5 py-0.5 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            仅本任务可见
-          </span>
         </div>
       </div>
 
@@ -94,9 +91,6 @@ export function TaskProcessRecordsSection({
                     : ""}
                 </span>
               ) : null}
-              <span className="hidden shrink-0 text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))] md:inline">
-                仅任务可见
-              </span>
             </button>
           );
         })}
