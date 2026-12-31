@@ -898,6 +898,52 @@ function RightDockHostInner({ inShellCard = false }: RightDockHostProps = {}) {
               isResizing ? "pointer-events-none select-none" : ""
             }`}
           >
+            {presence.mounted &&
+            hasTabs &&
+            v3?.activeDomain === "tasks" &&
+            Boolean(v3?.selectedWorkItemId) ? (() => {
+              const summaryTab = resolvedTabs.find(
+                (t) =>
+                  t.kind === "task_summary" &&
+                  (t.payload as { itemId?: string } | undefined)?.itemId ===
+                    v3.selectedWorkItemId,
+              );
+              const showBackToSummary =
+                Boolean(summaryTab) && effectiveTab?.id !== summaryTab?.id;
+              return (
+                <div
+                  data-testid="right-dock-task-props-bar"
+                  className="flex h-[32px] shrink-0 items-center justify-between gap-2 gs-hairline-b bg-[var(--sidebar,var(--gs-sidebar))] px-2.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="right-dock-back-to-task-props"
+                    onClick={() => {
+                      void triggerHapticFeedback("light");
+                      handleCloseDock();
+                    }}
+                    className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] hover:text-[var(--foreground,var(--gs-text-strong))]"
+                  >
+                    <StudioIcon name="arrow-left" size="xs" aria-hidden />
+                    <span>返回任务属性</span>
+                  </button>
+                  {showBackToSummary && summaryTab ? (
+                    <button
+                      type="button"
+                      data-testid="right-dock-back-to-task-summary"
+                      onClick={() => {
+                        void triggerHapticFeedback("light");
+                        handleActivateTab(summaryTab.id);
+                      }}
+                      className="inline-flex h-[24px] items-center gap-1 rounded-[6px] border-0 bg-transparent px-1.5 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text))] transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))]"
+                    >
+                      <StudioIcon name="clipboard-check" size="xs" aria-hidden />
+                      <span>返回汇总报告</span>
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })() : null}
             {/* Empty state quick-open launcher */}
             {presence.mounted && !hasTabs && (
               <Suspense fallback={null}>

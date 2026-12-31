@@ -294,6 +294,20 @@ export function resolveRightDockFallbackOpenInMain(
           }),
       };
     }
+    case "task_summary": {
+      const itemId = readPayloadString(payload, "itemId");
+      if (!projectId || !itemId) return null;
+      return {
+        label: "在任务中打开",
+        onClick: () =>
+          dispatch({
+            target: "board",
+            projectId,
+            boardView: "kanban",
+            itemId,
+          }),
+      };
+    }
     case "task_report": {
       const taskId = readPayloadString(payload, "taskId");
       if (!projectId) return null;

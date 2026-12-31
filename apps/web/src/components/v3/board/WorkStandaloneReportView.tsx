@@ -567,6 +567,25 @@ export function WorkStandaloneReportView({
           <div className="flex shrink-0 items-center gap-1">
             {report ? (
               <>
+                {report.workItemId ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    testId="standalone-open-task-summary"
+                    onClick={() =>
+                      rightDockActions?.openRightDockPane({
+                        kind: "task_summary",
+                        title: "汇总验收报告",
+                        payload: {
+                          projectId: project.id,
+                          itemId: report.workItemId!,
+                        },
+                      })
+                    }
+                  >
+                    汇总验收
+                  </Button>
+                ) : null}
                 {activeWorkItems.length > 0 ? (
                   <>
                     <Button

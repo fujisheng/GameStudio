@@ -52,3 +52,4 @@ export * from "./execution-telemetry.js";
 export * from "./inbox-read-state.js";
 export * from "./session-lineage.js";
 export * from "./execution-state-projector.js";
+export * from "./task-artifacts.js";

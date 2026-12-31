@@ -35,6 +35,7 @@ export type BuiltinRightDockPaneKind =
   | "capability_run"
   | "dag_task"
   | "work_item"
+  | "task_summary"
   | "member_profile"
   | "bot_turn_replay"
   | "global_queue"
@@ -130,6 +131,11 @@ export interface DagTaskPanePayload {
 }
 
 export interface WorkItemPanePayload {
+  projectId: string;
+  itemId: string;
+}
+
+export interface TaskSummaryPanePayload {
   projectId: string;
   itemId: string;
 }

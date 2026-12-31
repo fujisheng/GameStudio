@@ -836,7 +836,7 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(mockSetSelectedWorkItemId).not.toHaveBeenCalled();
     });
 
-    it("mounts IssueStudio WorkItemDetailCanvas in tasks mode with single primary workflow CTA, short tabs, inline stepper, minimap outline, and NO back-to-board button", async () => {
+    it("mounts Scheme A WorkItemDetailCanvas in tasks mode with single primary workflow CTA, hero title, dynamic artifacts, minimap outline, and NO legacy 4 tabs/stepper/back-to-board", async () => {
       const user = userEvent.setup();
       const mdItem = {
         ...ITEMS[0]!,
@@ -861,7 +861,6 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(header.className).toContain("h-[48px]");
       expect(header.textContent).toContain("WI-1215");
       expect(header.textContent).not.toContain("#1215");
-      expect(header.textContent).toContain("气泡弹射物理轨迹回放校准");
       expect(within(header).queryByTestId("work-detail-back-to-board")).toBeNull();
       expect(within(header).getByTestId("work-detail-primary-action-btn")).toHaveTextContent(
         "提交审阅",
@@ -880,23 +879,12 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(screen.getByTestId("work-detail-menu-open-board")).toBeInTheDocument();
       fireEvent.keyDown(window, { key: "Escape" });
 
-      // Row 2: 4 short IssueStudio sub-tabs (总纲 / 技术方案 / 执行过程 / 交付报告)
-      const subtabs = screen.getByTestId("work-detail-subtabs");
-      for (const [key, label] of [
-        ["overview", "总纲"],
-        ["plan", "技术方案"],
-        ["execution", "执行过程"],
-        ["report", "交付报告"],
-      ] as const) {
-        expect(within(subtabs).getByTestId(`work-detail-tab-${key}`)).toHaveTextContent(label);
-      }
-
-      // Inline TaskLifecycleStepper lives inside 总纲 (no 3rd sticky header bar)
-      const overviewPane = await screen.findByTestId("work-detail-pane-overview");
-      expect(within(overviewPane).getByTestId("task-lifecycle-stepper")).toHaveAttribute(
-        "data-variant",
-        "inline",
+      // Scheme A: 22px hero title, NO legacy fixed 4 subtabs or inline stepper
+      expect(screen.getByTestId("work-detail-hero-title")).toHaveTextContent(
+        "气泡弹射物理轨迹回放校准",
       );
+      expect(screen.queryByTestId("work-detail-subtabs")).toBeNull();
+      expect(screen.queryByTestId("task-lifecycle-stepper")).toBeNull();
 
       // TaskDocMinimapOutline renders for >= 3 headings and opens directory popover on focus
       const minimap = await screen.findByTestId("task-doc-minimap-outline");
@@ -908,11 +896,6 @@ describe("[layout-3plus1-t2-work-board]", () => {
       expect(outlinePanel.textContent).toContain("验证方案");
       fireEvent.keyDown(outlinePanel, { key: "Escape" });
 
-      // Annotation count toggle
-      await waitFor(() => {
-        expect(within(subtabs).getByTestId("work-detail-annotations-toggle")).toHaveTextContent("1");
-      });
-
       // Primary workflow button advances executing -> reviewing
       await user.click(within(header).getByTestId("work-detail-primary-action-btn"));
       await waitFor(() => {
@@ -923,31 +906,21 @@ describe("[layout-3plus1-t2-work-board]", () => {
         );
       });
 
-      // Switch through Plan, Execution (C4 diff), Report
-      await user.click(within(subtabs).getByTestId("work-detail-tab-plan"));
-      expect(await screen.findByTestId("work-detail-pane-plan")).toBeInTheDocument();
-      expect(screen.getByTestId("work-detail-tab-plan")).toHaveAttribute("data-active", "true");
-
-      await user.click(within(subtabs).getByTestId("work-detail-tab-execution"));
-      expect(await screen.findByTestId("work-detail-pane-execution")).toBeInTheDocument();
-      expect(screen.getByTestId("work-detail-ticket-chip-job-1215")).toBeInTheDocument();
-      await user.click(screen.getByTestId("work-detail-diff-open-dock"));
+      // Dynamic artifact entry & subtasks row open worker_session in auxiliary panel
+      expect(await screen.findByTestId("work-detail-artifacts-section")).toBeInTheDocument();
+      expect(screen.getByTestId("work-detail-linked-ticket-job-1215")).toBeInTheDocument();
+      await user.click(screen.getByTestId("work-detail-artifact-ticket:job-1215"));
       expect(openRightDockPane).toHaveBeenCalledWith(
         expect.objectContaining({
-          kind: "file_diff",
+          kind: "worker_session",
           payload: expect.objectContaining({
             projectId: PROJECT.id,
-            taskId: "job-1215",
-            filePath: "Assets/Scripts/PhysicsBounceSolver.cs",
+            jobId: "job-1215",
           }),
         }),
       );
 
-      await user.click(within(subtabs).getByTestId("work-detail-tab-report"));
-      expect(await screen.findByTestId("work-detail-pane-report")).toBeInTheDocument();
-
-      // Disabled & enabled comment 发送 and 添加 keep variant="ghost" and readable inline-submit styling
-      await user.click(within(subtabs).getByTestId("work-detail-tab-overview"));
+      // Quiet properties inspector keeps priority select & inline submit classes
       const prioSelect = await screen.findByRole("combobox", { name: "工作项优先级" });
       expect(prioSelect.className).toContain("gs-work-detail-priority-select");
       expect(prioSelect).toHaveAttribute("data-value", "p1");
@@ -1568,39 +1541,50 @@ describe("[v8-w2-work-reports]", () => {
         </StudioContext.Provider>,
       );
 
-      // Stepper & auto-pinned Deliverable Summary Card in overview tab (inline variant)
-      const stepper = await screen.findByTestId("task-lifecycle-stepper");
-      expect(stepper).toHaveAttribute("data-variant", "inline");
-      expect(screen.getByTestId("work-detail-tab-overview")).toHaveTextContent("总纲");
-      expect(screen.getByTestId("work-detail-tab-report")).toHaveTextContent("交付报告");
-      expect(screen.getByTestId("work-detail-primary-action-btn")).toHaveTextContent("重新打开");
-      const summaryCard = await screen.findByTestId("work-detail-deliverable-summary-card");
-      expect(summaryCard).toHaveTextContent("已完成战斗结算公式与回放校验");
+      // Scheme A: pure-reference summary entry, dynamic artifact groups, and subtasks tree
+      expect(await screen.findByTestId("work-detail-primary-action-btn")).toHaveTextContent(
+        "重新打开",
+      );
+      const artifactsSection = await screen.findByTestId("work-detail-artifacts-section");
       await waitFor(() => {
-        expect(summaryCard).toHaveTextContent("1 个改动文件");
+        expect(artifactsSection).toHaveTextContent("1 文件");
       });
+      const summaryEntry = screen.getByTestId("work-detail-summary-entry");
+      await user.click(summaryEntry);
+      expect(mockOpenRightDockPane).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "task_summary",
+          payload: expect.objectContaining({ projectId: PROJECT.id, itemId: item.id }),
+        }),
+      );
 
-      // Jump directly to report tab via summary card CTA
-      await user.click(screen.getByTestId("work-detail-view-full-report-btn"));
-      expect(await screen.findByTestId("work-detail-pane-report")).toBeInTheDocument();
-      expect(screen.getByTestId("report-footer-preview-link")).toBeInTheDocument();
-
-      // Collapsible right annotations aside carries data-col3-allowed-aside="true"
-      await user.click(screen.getByTestId("work-detail-annotations-toggle"));
-      const aside = await screen.findByTestId("work-detail-annotations-aside");
+      // Right-edge quiet properties inspector carries data-col3-allowed-aside="true"
+      const aside = await screen.findByTestId("work-detail-properties-inspector");
       expect(aside).toHaveAttribute("data-col3-allowed-aside", "true");
 
-      // Plan tab loads real ExplorePlan via api.getExplorePlan
-      await user.click(screen.getByTestId("work-detail-tab-plan"));
-      await waitFor(() => expect(api.getExplorePlan).toHaveBeenCalledWith(PROJECT.id, "plan-1"));
-      expect(await screen.findByTestId("work-detail-explore-plan-host")).toBeInTheDocument();
+      // Dynamic tech_spec group opens linked ExplorePlan in auxiliary panel
+      expect(screen.getByTestId("work-detail-artifact-group-tech_spec")).toBeInTheDocument();
+      await user.click(screen.getByTestId("work-detail-artifact-plan:plan-1"));
+      expect(mockOpenRightDockPane).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "creative_plan",
+          payload: expect.objectContaining({ projectId: PROJECT.id, planId: "plan-1" }),
+        }),
+      );
 
-      // Execution tab shows multi-ticket switcher and filtered trace
-      await user.click(screen.getByTestId("work-detail-tab-execution"));
-      expect(await screen.findByTestId("work-detail-ticket-switcher")).toBeInTheDocument();
-      expect(screen.getByTestId("work-detail-ticket-chip-tkt-1")).toBeInTheDocument();
-      expect(screen.getByTestId("work-detail-ticket-chip-tkt-2")).toBeInTheDocument();
-      expect(await screen.findByText("完成结算实现")).toBeInTheDocument();
+      // Subtasks & execution decomposition section lists linked tickets and opens session pane
+      const subtasksSection = screen.getByTestId("work-detail-subtasks-section");
+      expect(within(subtasksSection).getByTestId("work-detail-linked-ticket-tkt-1")).toBeInTheDocument();
+      expect(within(subtasksSection).getByTestId("work-detail-linked-ticket-tkt-2")).toBeInTheDocument();
+      await user.click(
+        within(within(subtasksSection).getByTestId("work-detail-linked-ticket-tkt-1")).getByRole("button"),
+      );
+      expect(mockOpenRightDockPane).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "worker_session",
+          payload: expect.objectContaining({ projectId: PROJECT.id, jobId: "tkt-1" }),
+        }),
+      );
     });
 
     it("WorkStandaloneReportView: renders unlinked report with convert-to-work-item and rollup 4 KPIs", async () => {

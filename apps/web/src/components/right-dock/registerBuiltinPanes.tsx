@@ -29,6 +29,7 @@ import {
   type RightDockTab,
   type TaskReportPanePayload,
   type TracePanePayload,
+  type TaskSummaryPanePayload,
   type WorkItemPanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
@@ -187,6 +188,13 @@ const workerSessionPaneLoader = createPreloadableLazy<
     default: m.WorkerSessionRightDockPane,
   })),
 );
+const taskSummaryPaneLoader = createPreloadableLazy<
+  RightDockPaneRenderContext<TaskSummaryPanePayload>
+>(() =>
+  import("./TaskConsolidatedSummaryRightDockPane").then((m) => ({
+    default: m.TaskConsolidatedSummaryRightDockPane,
+  })),
+);
 
 const LazyNeedsYouQueuePane = needsYouQueuePaneLoader.Component;
 const LazyConnectorsRightDockPane = connectorsPaneLoader.Component;
@@ -196,6 +204,7 @@ const LazyProjectOverviewRightDockPane = projectOverviewPaneLoader.Component;
 const LazyTaskReportRightDockPane = taskReportPaneLoader.Component;
 const LazyTraceRightDockPane = tracePaneLoader.Component;
 const LazyWorkerSessionRightDockPane = workerSessionPaneLoader.Component;
+const LazyTaskSummaryRightDockPane = taskSummaryPaneLoader.Component;
 
 /** 预加载 8 个按需拆分 Builtin Pane 分包并缓存引用，消除二次切换或测试首帧等待 */
 export async function preloadBuiltinRightDockPanes(): Promise<void> {
@@ -206,6 +215,7 @@ export async function preloadBuiltinRightDockPanes(): Promise<void> {
     gamePreviewPaneLoader.preload(),
     projectOverviewPaneLoader.preload(),
     taskReportPaneLoader.preload(),
+    taskSummaryPaneLoader.preload(),
     tracePaneLoader.preload(),
     workerSessionPaneLoader.preload(),
   ]);
@@ -578,6 +588,37 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
     render: (ctx) => (
       <Suspense fallback={DockLoadingFallback}>
         <LazyWorkerSessionRightDockPane {...ctx} />
+      </Suspense>
+    ),
+  });
+
+  registerRightDockPane<TaskSummaryPanePayload>({
+    kind: "task_summary",
+    scope: "project",
+    defaultTitle: "汇总验收报告",
+    icon: "clipboard-check",
+    ariaLabel: "任务汇总验收报告",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.itemId?.trim() ? `tsum:${p.projectId?.trim() || "current"}:${p.itemId.trim()}` : null,
+    resolveTitle: (tab) => tab.title?.trim() || "汇总验收报告",
+    resolveShortTitle: (tab) => truncateShortTitle(tab.title?.trim() || "汇总验收"),
+    resolveIcon: () => "clipboard-check",
+    resolveOpenInMain: makeOpenInMainHook("在任务中打开", (ctx) =>
+      ctx.payload.itemId
+        ? {
+            target: "board",
+            projectId: ctx.payload.projectId ?? null,
+            boardView: "kanban",
+            itemId: ctx.payload.itemId,
+          }
+        : null,
+    ),
+    resolveRefresh: defaultRefreshHook,
+    resolveOverflowMenu: defaultOverflowHook(),
+    render: (ctx) => (
+      <Suspense fallback={DockLoadingFallback}>
+        <LazyTaskSummaryRightDockPane {...ctx} />
       </Suspense>
     ),
   });

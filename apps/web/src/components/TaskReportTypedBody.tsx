@@ -1,5 +1,4 @@
 import { useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { StudioIcon } from "./icons";
 import {
   type ReportAnnotationAnchor,
   type TaskReportDiffFileSummary,
@@ -9,11 +8,9 @@ import {
 } from "../lib/api";
 import { isEditableEventTarget } from "../lib/chat-quotes-ui";
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
-import { AudioMediaCard, VideoMediaCard } from "../lib/markdown-plugins";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import {
   ART_ASSET_KIND_LABEL_MAP,
-  REPORT_OWNER_LABEL_MAP,
   getClientTypedData,
   getOptionVerdictMeta,
   getOptionVerdictTextClass,
@@ -29,23 +26,31 @@ import {
   getRequirementStateTextClass,
   getResearchConfidenceMeta,
   getResearchConfidenceTextClass,
-  getTaskReportTypeSpec,
-  parseReportMetricParts,
   resolveClientReportType,
   sanitizeReportMarkdown,
 } from "../lib/task-report-presentation";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
-import { InlineMediaThumbnail } from "./media";
-import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
+import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
-import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
 import {
   QuoteContextMenu,
   copyTextSafely,
   useQuoteContextMenu,
   type QuoteContextMenuItem,
 } from "./quotes";
+import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import {
+  ReportArchitectureDetails,
+  ReportBugfixDiagnosisCard,
+  ReportDecisionsList,
+  ReportImplementationDetails,
+  ReportOutcomeDetails,
+  ReportTechChoicesList,
+  ReportVisualMediaGallery,
+  hasArchitectureContent,
+} from "./reports/UnifiedTaskReportSections";
 import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
+import { EmbeddedScrollRegion } from "./ui/EmbeddedScrollRegion";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 
 export interface TaskReportTypedBodyProps {
@@ -88,6 +93,11 @@ export interface TaskReportTypedBodyProps {
   ) => void;
 }
 
+/**
+ * 完整画布报告渲染器（density="full"）：
+ * 共享 UnifiedTaskReportSections 单一权威核心；严格零空壳占位；
+ * 混合任务报告中的美术/视频/音频媒体一律一等公民置顶画廊呈现，改动文件清单全局仅挂载一次。
+ */
 export function TaskReportTypedBody({
   projectId,
   report,
@@ -119,8 +129,6 @@ export function TaskReportTypedBody({
   onQuoteArtifactSelection,
 }: TaskReportTypedBodyProps) {
   const { reportType } = resolveClientReportType(report);
-  const _spec = getTaskReportTypeSpec(reportType);
-  void _spec;
   const typedData = getClientTypedData(report);
   const cleanMd = (raw: string | null | undefined) =>
     sanitizeReportMarkdown(raw, report.title, { demoteRemainingH1: true });
@@ -158,17 +166,17 @@ export function TaskReportTypedBody({
               onSelect: () => {
                 const excerpt =
                   previewArtifactPath === artifactPath
-                    ? previewArtifactContent
-                    : null;
+                    ? previewArtifactContent?.slice(0, 240)
+                    : undefined;
                 onQuoteArtifactCard(artifactPath, excerpt);
               },
             },
           ]
         : []),
       {
-        id: "copy",
+        id: "copy-path",
         label: "复制产物路径",
-        icon: "copy" as const,
+        icon: "copy",
         dividerBefore: Boolean(onQuoteArtifactCard),
         onSelect: () => void copyTextSafely(artifactPath),
       },
@@ -188,34 +196,29 @@ export function TaskReportTypedBody({
     if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
       return;
     }
-    if (!onQuoteArtifactCard) return;
     e.preventDefault();
     e.stopPropagation();
-    const hasPreviewBody = Boolean(
-      previewArtifactPath === artifactPath && previewArtifactContent,
-    );
     const items: QuoteContextMenuItem[] = [
+      ...(onQuoteArtifactCard
+        ? [
+            {
+              id: "quote-preview",
+              label: "引用当前产物摘录",
+              icon: "quote" as const,
+              onSelect: () =>
+                onQuoteArtifactCard(
+                  artifactPath,
+                  previewArtifactContent?.slice(0, 240),
+                ),
+            },
+          ]
+        : []),
       {
-        id: "quote",
-        label: "引用此过程产物到总控对话",
-        icon: "quote" as const,
-        onSelect: () =>
-          onQuoteArtifactCard(
-            artifactPath,
-            hasPreviewBody ? previewArtifactContent : null,
-          ),
-      },
-      {
-        id: "copy",
-        label: hasPreviewBody ? "复制文档内容" : "复制产物路径",
-        icon: "copy" as const,
-        dividerBefore: true,
-        onSelect: () =>
-          void copyTextSafely(
-            hasPreviewBody
-              ? (previewArtifactContent ?? artifactPath)
-              : artifactPath,
-          ),
+        id: "copy-content",
+        label: "复制产物正文",
+        icon: "copy",
+        dividerBefore: Boolean(onQuoteArtifactCard),
+        onSelect: () => void copyTextSafely(previewArtifactContent ?? artifactPath),
       },
     ];
     openArtifactContextMenu(e.clientX, e.clientY, items, {
@@ -224,19 +227,52 @@ export function TaskReportTypedBody({
     });
   };
 
-  const hasArchContent = Boolean(
-    report.architecture.overview.trim() ||
-      report.architecture.modules.length > 0 ||
-      report.architecture.dataFlow.trim() ||
-      report.architecture.boundaries.length > 0 ||
-      report.architecture.diagramMermaid?.trim(),
-  );
+  const hasMedia = imageLightboxItems.length > 0 || avArtifacts.length > 0;
+  const hasArch = hasArchitectureContent(report.architecture);
 
-  const renderDecisionsSection = (
-    heading = "采用的决策与取舍",
-    showEmptyHint = false,
-  ) => {
-    if (report.decisions.length === 0 && !showEmptyHint) return null;
+  const renderExecutiveSummaryBlock = () => {
+    if (!report.executiveSummary?.trim()) return null;
+    return (
+      <section
+        {...sectionAnnotationAttrs("executiveSummary", "执行摘要")}
+        className={`border-b border-[var(--border,var(--gs-border))] pb-3.5 pt-1 flex flex-col gap-1.5 min-w-0 ${flashClass("executiveSummary")}`}
+      >
+        <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
+          <StudioIcon name={getReportTypeIcon(reportType)} size="xs" tone="muted" />
+          <span>执行摘要</span>
+        </div>
+        <MarkdownContent
+          content={cleanMd(report.executiveSummary)}
+          className="gs-report-prose"
+          context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
+        />
+      </section>
+    );
+  };
+
+  const renderMixedMediaGallery = () => {
+    if (!hasMedia) return null;
+    return (
+      <section
+        data-testid="typed-mixed-media-gallery"
+        {...sectionAnnotationAttrs("mixedMedia", "关联视觉与视听成果")}
+        className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("mixedMedia")}`}
+      >
+        <ReportVisualMediaGallery
+          imageLightboxItems={imageLightboxItems}
+          avArtifacts={avArtifacts}
+          titleLabel="关联视觉与视听成果"
+          density="full"
+          galleryTestId="task-report-image-artifacts"
+          onOpenImage={onOpenImageLightbox}
+          resolveArtifactMediaUrl={resolveArtifactMediaUrl}
+        />
+      </section>
+    );
+  };
+
+  const renderDecisionsSection = (heading = "采用的决策与取舍") => {
+    if (report.decisions.length === 0) return null;
     return (
       <section
         {...sectionAnnotationAttrs("decisions", heading)}
@@ -251,51 +287,13 @@ export function TaskReportTypedBody({
             </span>
           </h2>
         </div>
-        {report.decisions.length === 0 ? (
-          <p className="text-[13px] gs-text-muted">
-            暂无记录，可点击右上「更多 → 编辑」补充。
-          </p>
-        ) : (
-          <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
-            {report.decisions.map((d, idx) => (
-              <div
-                key={idx}
-                className="py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
-                  <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                    {d.title}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
-                    {REPORT_OWNER_LABEL_MAP[d.owner] ?? d.owner}
-                  </span>
-                </div>
-                <p className="text-[14px] text-[var(--foreground,var(--gs-text))] leading-[1.68] break-words [overflow-wrap:anywhere]">
-                  {d.decision}
-                </p>
-                {d.rationale && (
-                  <p className="text-[13px] gs-text-muted leading-[1.62] break-words [overflow-wrap:anywhere]">
-                    依据：{d.rationale}
-                  </p>
-                )}
-                {d.alternatives.length > 0 && (
-                  <div className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))] break-words [overflow-wrap:anywhere]">
-                    备选：{d.alternatives.join("；")}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ReportDecisionsList decisions={report.decisions} density="full" />
       </section>
     );
   };
 
-  const renderTechChoicesSection = (
-    heading = "2. 技术方案与选型理由",
-    showEmptyHint = false,
-  ) => {
-    if (report.technicalChoices.length === 0 && !showEmptyHint) return null;
+  const renderTechChoicesSection = (heading = "2. 技术方案与选型理由") => {
+    if (report.technicalChoices.length === 0) return null;
     return (
       <section
         {...sectionAnnotationAttrs("technicalChoices", heading)}
@@ -310,50 +308,16 @@ export function TaskReportTypedBody({
             </span>
           </h2>
         </div>
-        {report.technicalChoices.length === 0 ? (
-          <p className="text-[13px] gs-text-muted">暂未记录技术选型。</p>
-        ) : (
-          <div className="flex flex-col divide-y divide-[var(--border,var(--gs-hairline))] min-w-0">
-            {report.technicalChoices.map((tc, idx) => (
-              <div
-                key={idx}
-                className="py-2.5 first:pt-1 last:pb-1 flex flex-col gap-1 min-w-0"
-              >
-                <div className="min-w-0 max-w-full text-[14px] font-semibold text-[var(--foreground,var(--gs-text-strong))] break-words [overflow-wrap:anywhere]">
-                  {tc.topic}
-                </div>
-                <p className="text-[14px] font-medium text-[var(--foreground,var(--gs-text))] leading-[1.65] break-words [overflow-wrap:anywhere]">
-                  {tc.chosen}
-                </p>
-                <p className="text-[13px] gs-text-secondary leading-[1.62] break-words [overflow-wrap:anywhere]">
-                  选型理由：{tc.rationale}
-                </p>
-                {tc.alternatives.length > 0 && (
-                  <div className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))] break-words [overflow-wrap:anywhere]">
-                    备选对比：{tc.alternatives.join(" / ")}
-                  </div>
-                )}
-                {tc.tradeoffs && (
-                  <div className="text-[12px] text-[var(--faint-foreground,var(--gs-text-subtle))] break-words [overflow-wrap:anywhere]">
-                    权衡取舍：{tc.tradeoffs}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <ReportTechChoicesList
+          technicalChoices={report.technicalChoices}
+          density="full"
+        />
       </section>
     );
   };
 
-  const renderArchitectureSection = (
-    heading = "3. 整体架构设计",
-    showEmptyHint = false,
-  ) => {
-    if (!hasArchContent && !showEmptyHint) return null;
-    const mermaidBlock = report.architecture.diagramMermaid?.trim()
-      ? `\`\`\`mermaid\n${report.architecture.diagramMermaid.trim()}\n\`\`\``
-      : "";
+  const renderArchitectureSection = (heading = "3. 整体架构设计") => {
+    if (!hasArch) return null;
     return (
       <section
         {...sectionAnnotationAttrs("architecture", heading)}
@@ -365,156 +329,24 @@ export function TaskReportTypedBody({
             <span>{heading}</span>
           </h2>
         </div>
-        {!hasArchContent ? (
-          <p className="text-[13px] gs-text-muted">暂未记录架构设计。</p>
-        ) : (
-          <div className="flex flex-col gap-3.5 min-w-0">
-            {report.architecture.overview && (
-              <MarkdownContent
-                content={cleanMd(report.architecture.overview)}
-                className="gs-report-prose"
-                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-              />
-            )}
-            {mermaidBlock && (
-              <div className="min-w-0">
-                <MarkdownContent
-                  content={mermaidBlock}
-                  className="gs-report-prose"
-                  context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-                />
-              </div>
-            )}
-            {report.architecture.modules.length > 0 && (
-              <div className="gs-report-two-col min-w-0 gap-4">
-                {report.architecture.modules.map((mod, idx) => (
-                  <div
-                    key={idx}
-                    className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1 min-w-0"
-                  >
-                    <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                      {mod.name}
-                    </div>
-                    <p className="text-[13px] gs-text-secondary leading-[1.6] break-words [overflow-wrap:anywhere]">
-                      {mod.responsibility}
-                    </p>
-                    {mod.paths.length > 0 && (
-                      <div className="flex flex-wrap gap-x-2 gap-y-0.5 pt-0.5 min-w-0">
-                        {mod.paths.map((p) => (
-                          <span
-                            key={p}
-                            className="max-w-full break-all font-mono text-[11px] text-[var(--faint-foreground,var(--gs-text-muted))]"
-                          >
-                            {p}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            {report.architecture.dataFlow && (
-              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 text-[12px] min-w-0 break-words">
-                <span className="font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                  数据流：
-                </span>
-                <span className="font-mono text-[12px] gs-text-secondary">
-                  {report.architecture.dataFlow}
-                </span>
-              </div>
-            )}
-            {report.architecture.boundaries.length > 0 && (
-              <details className="gs-report-disclosure" open={report.architecture.boundaries.length <= 3}>
-                <summary>
-                  <span>架构边界与约束（{report.architecture.boundaries.length}）</span>
-                  <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
-                </summary>
-                <div className="mt-2 pl-4">
-                  <ul className="list-disc pl-5 text-[13px] gs-text-secondary space-y-1">
-                    {report.architecture.boundaries.map((b, i) => (
-                      <li key={i}>{b}</li>
-                    ))}
-                  </ul>
-                </div>
-              </details>
-            )}
-          </div>
-        )}
+        <ReportArchitectureDetails
+          architecture={report.architecture}
+          reportTitle={report.title}
+          projectId={projectId}
+          density="full"
+          onOpenKnowledgeDoc={onOpenKnowledgeDoc}
+        />
       </section>
     );
   };
 
-  const renderVisualMediaGallery = (
-    titleLabel = "关联视觉与视听成果",
-    testId?: string,
-  ) => {
-    const hasMedia = imageLightboxItems.length > 0 || avArtifacts.length > 0;
-    if (!hasMedia) return null;
-    return (
-      <div
-        data-testid={testId}
-        className="flex flex-col gap-3 min-w-0"
-      >
-        <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-          <StudioIcon name="image" size="xs" tone="muted" />
-          <span>{titleLabel}</span>
-          <span className="font-mono text-[11px] tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
-            {imageLightboxItems.length + avArtifacts.length}
-          </span>
-        </div>
-
-        {imageLightboxItems.length > 0 && (
-          <div
-            data-testid="task-report-image-artifacts"
-            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 min-w-0"
-          >
-            {imageLightboxItems.map((imgItem, idx) => (
-              <InlineMediaThumbnail
-                key={imgItem.id}
-                item={imgItem}
-                variant="grid"
-                onOpen={() => onOpenImageLightbox(idx)}
-              />
-            ))}
-          </div>
-        )}
-
-        {avArtifacts.length > 0 && (
-          <div className="space-y-2 min-w-0">
-            {avArtifacts.map((art) => {
-              const mediaUrl = resolveArtifactMediaUrl(art.path, art.rawUrl);
-              return art.kind === "audio" ? (
-                <AudioMediaCard
-                  key={art.path}
-                  src={mediaUrl}
-                  title={art.title || art.name}
-                />
-              ) : (
-                <VideoMediaCard
-                  key={art.path}
-                  src={mediaUrl}
-                  title={art.title || art.name}
-                />
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderProcessDocsAndWiki = (includeMedia = true) => {
+  const renderProcessDocsAndWiki = () => {
     const hasAnything =
-      (includeMedia && (imageLightboxItems.length > 0 || avArtifacts.length > 0)) ||
-      docArtifacts.length > 0 ||
-      report.wikiDocsUpdated.length > 0;
+      docArtifacts.length > 0 || report.wikiDocsUpdated.length > 0;
     if (!hasAnything) return null;
 
     return (
       <div className="flex flex-col gap-3 min-w-0 pt-2 border-t border-[var(--gs-wiki-hairline)]">
-        {includeMedia && renderVisualMediaGallery("关联视觉与视听产物")}
-
         {docArtifacts.length > 0 && (
           <div className="flex flex-col gap-2.5 min-w-0">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold gs-text-muted">
@@ -684,21 +516,15 @@ export function TaskReportTypedBody({
     );
   };
 
-  const renderImplementationSection = (
-    heading = "实施做法与改动范围",
-    options?: { showEmptyHint?: boolean; includeMedia?: boolean },
-  ) => {
-    const showEmptyHint = options?.showEmptyHint ?? false;
-    const includeMedia = options?.includeMedia ?? true;
+  const renderImplementationSection = (heading = "实施做法与改动范围") => {
     const hasImpl = Boolean(
       report.implementation.approach.trim() ||
         report.implementation.steps.length > 0 ||
         reconciledChangedFiles.length > 0 ||
         docArtifacts.length > 0 ||
-        report.wikiDocsUpdated.length > 0 ||
-        (includeMedia && (imageLightboxItems.length > 0 || avArtifacts.length > 0)),
+        report.wikiDocsUpdated.length > 0,
     );
-    if (!hasImpl && !showEmptyHint) return null;
+    if (!hasImpl) return null;
 
     return (
       <section
@@ -712,28 +538,13 @@ export function TaskReportTypedBody({
           </h2>
         </div>
 
-        {report.implementation.approach ? (
-          <MarkdownContent
-            content={cleanMd(report.implementation.approach)}
-            className="gs-report-prose"
-            context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-          />
-        ) : showEmptyHint ? (
-          <p className="text-[13px] gs-text-muted">暂无实施过程说明。</p>
-        ) : null}
-
-        {report.implementation.steps.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            <div className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-              实施步骤
-            </div>
-            <ol className="list-decimal pl-5 text-[14px] leading-[1.68] text-[var(--foreground,var(--gs-text))] space-y-1">
-              {report.implementation.steps.map((s, i) => (
-                <li key={i}>{s}</li>
-              ))}
-            </ol>
-          </div>
-        )}
+        <ReportImplementationDetails
+          implementation={report.implementation}
+          reportTitle={report.title}
+          projectId={projectId}
+          density="full"
+          onOpenKnowledgeDoc={onOpenKnowledgeDoc}
+        />
 
         {reconciledChangedFiles.length > 0 && (
           <TaskReportChangedFilesList
@@ -753,18 +564,13 @@ export function TaskReportTypedBody({
           />
         )}
 
-        {renderProcessDocsAndWiki(includeMedia)}
+        {renderProcessDocsAndWiki()}
       </section>
     );
   };
 
-  const renderOutcomeSection = (
-    heading = "达成效果与验收证据",
-    showEmptyHint = false,
-  ) => {
+  const renderOutcomeSection = (heading = "达成效果与验收证据") => {
     const gateChecks = report.gateReport?.checks ?? [];
-    const passedGates = gateChecks.filter((c) => c.ok).length;
-    const hasFailedGate = gateChecks.some((c) => !c.ok);
     const hasOut = Boolean(
       report.outcome.achieved.trim() ||
         report.outcome.metrics.length > 0 ||
@@ -772,12 +578,7 @@ export function TaskReportTypedBody({
         report.outcome.verification.trim() ||
         report.outcome.risksOrFollowups.length > 0,
     );
-    if (!hasOut && !showEmptyHint) return null;
-
-    const parsedMetrics = report.outcome.metrics.map((m) => ({
-      raw: m,
-      parts: parseReportMetricParts(m),
-    }));
+    if (!hasOut) return null;
 
     return (
       <section
@@ -790,145 +591,17 @@ export function TaskReportTypedBody({
             <span>{heading}</span>
           </h2>
         </div>
-
-        {report.outcome.achieved ? (
-          <MarkdownContent
-            content={cleanMd(report.outcome.achieved)}
-            className="gs-report-prose"
-            context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-          />
-        ) : showEmptyHint ? (
-          <p className="text-[13px] gs-text-muted">暂无达成效果摘要。</p>
-        ) : null}
-
-        {parsedMetrics.length > 0 && (
-          <div className="gs-report-metric-strip">
-            {parsedMetrics.map(({ raw, parts }, idx) =>
-              parts ? (
-                <div key={idx} className="flex flex-col gap-0.5 min-w-0">
-                  <span className="text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {parts.label}
-                  </span>
-                  <div className="flex flex-wrap items-baseline gap-1.5 tabular-nums">
-                    <span className="text-[16px] leading-[22px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">
-                      {parts.value}
-                    </span>
-                    {parts.delta && (
-                      <span className="text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                        {parts.delta}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div
-                  key={idx}
-                  className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))] tabular-nums break-words"
-                >
-                  {raw}
-                </div>
-              ),
-            )}
-          </div>
-        )}
-
-        {gateChecks.length > 0 && (
-          <details className="gs-report-disclosure" open={hasFailedGate}>
-            <summary>
-              <span className="inline-flex items-center gap-2">
-                <StudioIcon
-                  name={hasFailedGate ? "alert-triangle" : "shield-check"}
-                  size="xs"
-                  tone={hasFailedGate ? "danger" : "success"}
-                />
-                <span className="text-[var(--foreground,var(--gs-text))]">
-                  确定性门禁校验
-                </span>
-                <span
-                  className={`font-mono text-[12px] tabular-nums ${
-                    hasFailedGate
-                      ? "text-[var(--destructive,var(--gs-danger))]"
-                      : "text-[var(--success,var(--gs-success))]"
-                  }`}
-                >
-                  {passedGates}/{gateChecks.length} 通过
-                </span>
-              </span>
-              <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" />
-            </summary>
-            <div className="mt-2 pl-4 flex flex-col divide-y divide-[var(--border,var(--gs-hairline))]">
-              {gateChecks.map((chk) => (
-                <div
-                  key={chk.name}
-                  className="flex items-start justify-between gap-3 py-2 first:pt-1 last:pb-1 text-[12px] min-w-0"
-                >
-                  <span className="inline-flex items-center gap-1.5 font-mono min-w-0">
-                    <StudioIcon
-                      name={chk.ok ? "check-circle" : "alert-triangle"}
-                      size="xs"
-                      tone={chk.ok ? "success" : "danger"}
-                      className="shrink-0"
-                    />
-                    <span className="truncate">{chk.name}</span>
-                  </span>
-                  <span className="min-w-0 max-w-[55%] break-words text-right gs-text-muted tabular-nums">
-                    {chk.detail}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </details>
-        )}
-
-        {report.outcome.verification && (
-          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 min-w-0">
-            <div className="text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))] mb-1">
-              验证与自测证据
-            </div>
-            <MarkdownContent
-              content={cleanMd(report.outcome.verification)}
-              className="gs-report-prose"
-              context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-            />
-          </div>
-        )}
-
-        {report.outcome.risksOrFollowups.length > 0 && (
-          <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5">
-            <div className="text-[12px] font-semibold text-[var(--warning,var(--gs-warning))]">
-              风险与后续事项
-            </div>
-            <ul className="list-disc pl-5 text-[13px] leading-[1.65] gs-text-secondary space-y-1">
-              {report.outcome.risksOrFollowups.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <ReportOutcomeDetails
+          outcome={report.outcome}
+          gateReport={report.gateReport}
+          reportTitle={report.title}
+          projectId={projectId}
+          density="full"
+          onOpenKnowledgeDoc={onOpenKnowledgeDoc}
+        />
       </section>
     );
   };
-
-  const renderExecutiveSummaryBlock = () => (
-    <section
-      {...sectionAnnotationAttrs("executiveSummary", "执行摘要")}
-      className={`border-b border-[var(--border,var(--gs-border))] pb-3.5 pt-1 flex flex-col gap-1.5 min-w-0 ${flashClass("executiveSummary")}`}
-    >
-      <div className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--muted-foreground,var(--gs-text-muted))]">
-        <StudioIcon name={getReportTypeIcon(reportType)} size="xs" tone="muted" />
-        <span>执行摘要</span>
-      </div>
-      {report.executiveSummary ? (
-        <MarkdownContent
-          content={cleanMd(report.executiveSummary)}
-          className="gs-report-prose"
-          context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-        />
-      ) : (
-        <p className="text-[14px] leading-[1.7] gs-text-muted">暂无执行摘要</p>
-      )}
-    </section>
-  );
 
   // ============ 按 8 类报告渲染行业原生专属版式 ============
 
@@ -942,18 +615,24 @@ export function TaskReportTypedBody({
       >
         {renderExecutiveSummaryBlock()}
 
-        {/* 1. 视听成品展台置顶 */}
-        {(imageLightboxItems.length > 0 || avArtifacts.length > 0) && (
+        {hasMedia && (
           <section
             data-testid="typed-art-showcase"
             {...sectionAnnotationAttrs("artShowcase", "视听成品展台")}
             className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("artShowcase")}`}
           >
-            {renderVisualMediaGallery("视听成品展台")}
+            <ReportVisualMediaGallery
+              imageLightboxItems={imageLightboxItems}
+              avArtifacts={avArtifacts}
+              titleLabel="视听成品展台"
+              density="full"
+              galleryTestId="task-report-image-artifacts"
+              onOpenImage={onOpenImageLightbox}
+              resolveArtifactMediaUrl={resolveArtifactMediaUrl}
+            />
           </section>
         )}
 
-        {/* 2. 资产规格清单 */}
         {(art?.assetSpecs.length ?? 0) > 0 && (
           <section
             data-testid="typed-art-specs-table"
@@ -1010,7 +689,6 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {/* 3. 风格方向与创作依据 */}
         {(art?.creativeDirection || art?.styleRationale) && (
           <section
             {...sectionAnnotationAttrs("artCreative", "风格方向与创作依据")}
@@ -1039,7 +717,6 @@ export function TaskReportTypedBody({
 
         {renderDecisionsSection("关键创作决策")}
 
-        {/* 4. 制作管线与引擎集成 */}
         {(art?.productionPipeline || art?.engineIntegrationNotes) && (
           <section
             {...sectionAnnotationAttrs("artPipeline", "制作管线与引擎集成")}
@@ -1067,9 +744,8 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {renderImplementationSection("关联文件与过程产出", { includeMedia: false })}
+        {renderImplementationSection("关联文件与过程产出")}
 
-        {/* 5. 视听质检清单与验收 */}
         {(art?.reviewChecklist.length ?? 0) > 0 && (
           <section
             {...sectionAnnotationAttrs("artReview", "视听质检核查项")}
@@ -1116,58 +792,14 @@ export function TaskReportTypedBody({
         className="flex flex-col gap-6 min-w-0"
       >
         {renderExecutiveSummaryBlock()}
+        {renderMixedMediaGallery()}
 
-        {/* 首屏：现象 -> 根因 -> 修复 三联诊断卡 */}
-        <section
-          data-testid="typed-bugfix-diagnosis"
-          {...sectionAnnotationAttrs("bugfixDiagnosis", "故障诊断卡（现象 → 根因 → 修复）")}
-          className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("bugfixDiagnosis")}`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="gs-report-h2 inline-flex items-center gap-2">
-              <StudioIcon name="wrench" size="sm" tone="muted" />
-              <span>故障诊断卡（现象 → 根因 → 修复）</span>
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 min-w-0">
-            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5 min-w-0">
-              <div className="text-[11px] font-medium gs-text-muted">问题现象</div>
-              <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
-                {bug?.symptom || "暂无现象描述"}
-              </p>
-            </div>
-            <div className="rounded-[8px] bg-[var(--muted-fill,var(--gs-surface-subtle))] px-3 py-2.5 flex flex-col gap-1.5 min-w-0">
-              <div className="text-[11px] font-semibold text-[var(--foreground,var(--gs-text-strong))]">根因定位</div>
-              <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
-                {bug?.rootCause || "待补充根因分析"}
-              </p>
-            </div>
-            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 flex flex-col gap-1.5 min-w-0">
-              <div className="text-[11px] font-medium gs-text-muted">修复策略</div>
-              <p className="text-[13px] leading-[1.65] text-[var(--foreground,var(--gs-text))] break-words [overflow-wrap:anywhere]">
-                {bug?.fixStrategy || report.implementation.approach || "见下方代码改动"}
-              </p>
-            </div>
-          </div>
-
-          {(bug?.reproductionSteps.length ?? 0) > 0 && (
-            <div className="flex flex-col gap-1.5 pt-1">
-              <div className="text-[12px] font-medium gs-text-muted">复现路径</div>
-              <ol className="list-decimal pl-5 text-[13px] leading-[1.65] gs-text-secondary space-y-1">
-                {bug!.reproductionSteps.map((step, i) => (
-                  <li key={i}>{step}</li>
-                ))}
-              </ol>
-            </div>
-          )}
-
-          {bug?.blastRadius && (
-            <div className="text-[13px] leading-[1.65] gs-text-secondary break-words [overflow-wrap:anywhere]">
-              <span className="font-semibold text-[var(--gs-text-strong)]">影响面评估：</span>
-              {bug.blastRadius}
-            </div>
-          )}
-        </section>
+        <ReportBugfixDiagnosisCard
+          bugfix={bug}
+          density="full"
+          sectionAttrs={sectionAnnotationAttrs("bugfixDiagnosis", "故障诊断卡")}
+          flashClass={flashClass("bugfixDiagnosis")}
+        />
 
         {renderDecisionsSection("修复取舍与决策")}
         {renderImplementationSection("具体改动与代码 Diff")}
@@ -1219,17 +851,23 @@ export function TaskReportTypedBody({
       >
         {renderExecutiveSummaryBlock()}
 
-        {/* 首屏：效果图画廊置顶 */}
-        {(imageLightboxItems.length > 0 || avArtifacts.length > 0) && (
+        {hasMedia && (
           <section
             {...sectionAnnotationAttrs("uiShowcase", "界面视觉实机效果图")}
             className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("uiShowcase")}`}
           >
-            {renderVisualMediaGallery("界面视觉实机效果图")}
+            <ReportVisualMediaGallery
+              imageLightboxItems={imageLightboxItems}
+              avArtifacts={avArtifacts}
+              titleLabel="界面视觉实机效果图"
+              density="full"
+              galleryTestId="task-report-image-artifacts"
+              onOpenImage={onOpenImageLightbox}
+              resolveArtifactMediaUrl={resolveArtifactMediaUrl}
+            />
           </section>
         )}
 
-        {/* 改前 -> 改后对比卡 */}
         {(ui?.visualDirection || (ui?.interactionChanges.length ?? 0) > 0 || (ui?.designTokensOrStyles.length ?? 0) > 0) && (
           <section
             data-testid="typed-ui-comparison"
@@ -1301,7 +939,7 @@ export function TaskReportTypedBody({
         )}
 
         {renderDecisionsSection("交互与视觉关键决策")}
-        {renderImplementationSection("组件落地与改动文件", { includeMedia: false })}
+        {renderImplementationSection("组件落地与改动文件")}
 
         {(ui?.responsiveAndThemeChecks.length ?? 0) > 0 && (
           <section
@@ -1345,6 +983,12 @@ export function TaskReportTypedBody({
     const reqs = des?.requirementStates ?? [];
     const lockedCount = reqs.filter((r) => r.state === "locked").length;
     const assumptionCount = reqs.filter((r) => r.state === "assumption").length;
+    const hasDesignMechanics = Boolean(
+      (des?.designGoals.length ?? 0) > 0 ||
+        des?.coreMechanics?.trim() ||
+        des?.balanceAndFormulas?.trim() ||
+        (des?.playerFlowOrScenarios.length ?? 0) > 0,
+    );
 
     return (
       <div
@@ -1353,74 +997,75 @@ export function TaskReportTypedBody({
         className="flex flex-col gap-6 min-w-0"
       >
         {renderExecutiveSummaryBlock()}
+        {renderMixedMediaGallery()}
 
-        {/* 1. 设计目标与机制概览 */}
-        <section
-          {...sectionAnnotationAttrs("designMechanics", "核心玩法机制与体验目标")}
-          className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("designMechanics")}`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="gs-report-h2 inline-flex items-center gap-2">
-              <StudioIcon name="lightbulb" size="sm" tone="muted" />
-              <span>核心玩法机制与体验目标</span>
-            </h2>
-            {reqs.length > 0 && (
-              <div className="flex items-center gap-2 text-[12px] tabular-nums">
-                <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">
-                  已锁定 {lockedCount}
-                </span>
-                {assumptionCount > 0 && (
-                  <span className="text-[var(--warning,var(--gs-warning))] font-medium">
-                    待拍板假设 {assumptionCount}
+        {hasDesignMechanics && (
+          <section
+            {...sectionAnnotationAttrs("designMechanics", "核心玩法机制与体验目标")}
+            className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("designMechanics")}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="gs-report-h2 inline-flex items-center gap-2">
+                <StudioIcon name="lightbulb" size="sm" tone="muted" />
+                <span>核心玩法机制与体验目标</span>
+              </h2>
+              {reqs.length > 0 && (
+                <div className="flex items-center gap-2 text-[12px] tabular-nums">
+                  <span className="text-[var(--muted-foreground,var(--gs-text-muted))]">
+                    已锁定 {lockedCount}
                   </span>
-                )}
+                  {assumptionCount > 0 && (
+                    <span className="text-[var(--warning,var(--gs-warning))] font-medium">
+                      待拍板假设 {assumptionCount}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {(des?.designGoals.length ?? 0) > 0 && (
+              <ul className="list-disc pl-5 text-[14px] leading-[1.7] text-[var(--foreground,var(--gs-text))] space-y-1">
+                {des!.designGoals.map((g, i) => (
+                  <li key={i}>{g}</li>
+                ))}
+              </ul>
+            )}
+
+            {des?.coreMechanics && (
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
+                <div className="text-[12px] font-medium gs-text-muted mb-1">核心机制规则</div>
+                <MarkdownContent
+                  content={cleanMd(des.coreMechanics)}
+                  className="gs-report-prose"
+                  context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
+                />
               </div>
             )}
-          </div>
 
-          {(des?.designGoals.length ?? 0) > 0 && (
-            <ul className="list-disc pl-5 text-[14px] leading-[1.7] text-[var(--foreground,var(--gs-text))] space-y-1">
-              {des!.designGoals.map((g, i) => (
-                <li key={i}>{g}</li>
-              ))}
-            </ul>
-          )}
+            {des?.balanceAndFormulas && (
+              <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
+                <div className="text-[12px] font-medium gs-text-muted mb-1">数值平衡与公式边界</div>
+                <MarkdownContent
+                  content={cleanMd(des.balanceAndFormulas)}
+                  className="gs-report-prose font-mono"
+                  context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
+                />
+              </div>
+            )}
 
-          {des?.coreMechanics && (
-            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
-              <div className="text-[12px] font-medium gs-text-muted mb-1">核心机制规则</div>
-              <MarkdownContent
-                content={cleanMd(des.coreMechanics)}
-                className="gs-report-prose"
-                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-              />
-            </div>
-          )}
+            {(des?.playerFlowOrScenarios.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="text-[12px] font-medium gs-text-muted">玩家动线与场景闭环</div>
+                <ol className="list-decimal pl-5 text-[13px] leading-[1.65] gs-text-secondary space-y-1">
+                  {des!.playerFlowOrScenarios.map((flow, i) => (
+                    <li key={i}>{flow}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </section>
+        )}
 
-          {des?.balanceAndFormulas && (
-            <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2">
-              <div className="text-[12px] font-medium gs-text-muted mb-1">数值平衡与公式边界</div>
-              <MarkdownContent
-                content={cleanMd(des.balanceAndFormulas)}
-                className="gs-report-prose font-mono"
-                context={{ surface: "report", projectId, onOpenKnowledgeDoc }}
-              />
-            </div>
-          )}
-
-          {(des?.playerFlowOrScenarios.length ?? 0) > 0 && (
-            <div className="flex flex-col gap-1">
-              <div className="text-[12px] font-medium gs-text-muted">玩家动线与场景闭环</div>
-              <ol className="list-decimal pl-5 text-[13px] leading-[1.65] gs-text-secondary space-y-1">
-                {des!.playerFlowOrScenarios.map((flow, i) => (
-                  <li key={i}>{flow}</li>
-                ))}
-              </ol>
-            </div>
-          )}
-        </section>
-
-        {/* 2. 三态需求锁定清单 */}
         {reqs.length > 0 && (
           <section
             data-testid="typed-design-requirements"
@@ -1504,8 +1149,8 @@ export function TaskReportTypedBody({
         className="flex flex-col gap-6 min-w-0"
       >
         {renderExecutiveSummaryBlock()}
+        {renderMixedMediaGallery()}
 
-        {/* 首屏：最终推荐方案与下一步行动置顶 */}
         {(res?.recommendation || (res?.nextActions.length ?? 0) > 0) && (
           <section
             data-testid="typed-research-recommendation"
@@ -1540,7 +1185,6 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {/* 候选方案横向对比矩阵 */}
         {(res?.optionsComparison.length ?? 0) > 0 && (
           <section
             data-testid="typed-research-matrix"
@@ -1595,7 +1239,6 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {/* 关键发现与分级证据账本 */}
         {(res?.findings.length ?? 0) > 0 && (
           <section
             {...sectionAnnotationAttrs("researchFindings", "关键发现与分级证据")}
@@ -1638,7 +1281,6 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {/* 调研方法与范围 */}
         {(res?.methodology || (res?.researchQuestions.length ?? 0) > 0) && (
           <section
             {...sectionAnnotationAttrs("researchMethodology", "调研问题与研究方法")}
@@ -1695,7 +1337,6 @@ export function TaskReportTypedBody({
         data-report-type={reportType}
         className="flex flex-col gap-6 min-w-0"
       >
-        {/* 首屏：放行判定横幅 */}
         <section
           data-testid="typed-qa-verdict-banner"
           {...sectionAnnotationAttrs("qaVerdict", "验收结论与测试范围")}
@@ -1741,8 +1382,8 @@ export function TaskReportTypedBody({
         </section>
 
         {renderExecutiveSummaryBlock()}
+        {renderMixedMediaGallery()}
 
-        {/* 缺陷清单 */}
         {defects.length > 0 && (
           <section
             data-testid="typed-qa-defects"
@@ -1791,7 +1432,6 @@ export function TaskReportTypedBody({
           </section>
         )}
 
-        {/* 测试覆盖矩阵 */}
         {(qa?.testMatrix.length ?? 0) > 0 && (
           <section
             {...sectionAnnotationAttrs("qaTestMatrix", "测试验证矩阵")}
@@ -1861,6 +1501,7 @@ export function TaskReportTypedBody({
         className="flex flex-col gap-6 min-w-0"
       >
         {renderExecutiveSummaryBlock()}
+        {renderMixedMediaGallery()}
 
         {(rel?.releaseScope || (rel?.changeLog.length ?? 0) > 0) && (
           <section
@@ -1982,7 +1623,25 @@ export function TaskReportTypedBody({
     );
   }
 
-  // 默认：engineering_feature 经典五维结构（保留全部既有结构并升级 Mermaid 渲染与首屏速览）
+  // 默认：engineering_feature（严格零空壳：无真实内容的维度绝不渲染占位框）
+  const hasAnyStructuredContent = Boolean(
+    report.executiveSummary?.trim() ||
+      hasMedia ||
+      report.decisions.length > 0 ||
+      report.technicalChoices.length > 0 ||
+      hasArch ||
+      report.implementation.approach.trim() ||
+      report.implementation.steps.length > 0 ||
+      reconciledChangedFiles.length > 0 ||
+      docArtifacts.length > 0 ||
+      report.wikiDocsUpdated.length > 0 ||
+      report.outcome.achieved.trim() ||
+      report.outcome.metrics.length > 0 ||
+      (report.gateReport?.checks.length ?? 0) > 0 ||
+      report.outcome.verification.trim() ||
+      report.outcome.risksOrFollowups.length > 0,
+  );
+
   return (
     <div
       data-testid="typed-report-body"
@@ -1990,32 +1649,26 @@ export function TaskReportTypedBody({
       className="flex flex-col gap-6 min-w-0"
     >
       {renderExecutiveSummaryBlock()}
+      {renderMixedMediaGallery()}
 
-      {report.decisions.length === 0 &&
-      report.technicalChoices.length === 0 &&
-      !hasArchContent &&
-      !report.implementation.approach &&
-      !report.outcome.achieved ? (
-        <div className="border-t border-[var(--border,var(--gs-hairline))] pt-2 text-[13px] gs-text-muted flex items-center justify-between gap-2">
-          <span>该任务暂未填写详细工程维度的结构化信息。</span>
+      {!hasAnyStructuredContent ? (
+        <div className="border-t border-[var(--border,var(--gs-hairline))] pt-3 text-[13px] gs-text-muted flex items-center justify-between gap-2">
+          <span>该报告尚无正文内容。</span>
           <button
             type="button"
             onClick={onStartEdit}
             className="text-[13px] font-medium text-[var(--foreground,var(--gs-text))] underline underline-offset-2"
           >
-            立即补充
+            补充内容
           </button>
         </div>
       ) : null}
 
-      {renderDecisionsSection("1. 采用的关键决策", true)}
-      {renderTechChoicesSection("2. 技术方案与选型理由", true)}
-      {renderArchitectureSection("3. 整体架构设计", true)}
-      {renderImplementationSection("4. 最终实施方案", {
-        showEmptyHint: false,
-        includeMedia: true,
-      })}
-      {renderOutcomeSection("5. 最终达成效果与验收证据", true)}
+      {renderDecisionsSection("1. 采用的关键决策")}
+      {renderTechChoicesSection("2. 技术方案与选型理由")}
+      {renderArchitectureSection("3. 整体架构设计")}
+      {renderImplementationSection("4. 最终实施方案")}
+      {renderOutcomeSection("5. 最终达成效果与验收证据")}
     </div>
   );
 }

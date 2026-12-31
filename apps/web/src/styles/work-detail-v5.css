@@ -337,8 +337,8 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
   border-radius: 9999px;
   background: linear-gradient(
     to right,
-    var(--brand, var(--gs-accent)) 0%,
-    var(--brand, var(--gs-accent)) var(--gs-range-pct, 0%),
+    var(--foreground, var(--gs-text-strong)) 0%,
+    var(--foreground, var(--gs-text-strong)) var(--gs-range-pct, 0%),
     var(--gs-progress-track-bg, color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)) var(--gs-range-pct, 0%),
     var(--gs-progress-track-bg, color-mix(in oklab, var(--foreground, var(--gs-text)) 13%, transparent)) 100%
   );
@@ -351,7 +351,7 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
   height: 12px;
   margin-top: -4px;
   border-radius: 9999px;
-  border: 2px solid var(--brand, var(--gs-accent));
+  border: 2px solid var(--foreground, var(--gs-text-strong));
   background-color: var(--page-canvas, var(--gs-surface));
   box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground, var(--gs-text)) 18%, transparent);
   transition: transform 110ms ease;
@@ -373,14 +373,14 @@ html[data-theme="dark"] .gs-work-col2-milestone-track {
 .gs-work-progress-range::-moz-range-progress {
   height: 4px;
   border-radius: 9999px;
-  background-color: var(--brand, var(--gs-accent));
+  background-color: var(--foreground, var(--gs-text-strong));
 }
 
 .gs-work-progress-range::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border-radius: 9999px;
-  border: 2px solid var(--brand, var(--gs-accent));
+  border: 2px solid var(--foreground, var(--gs-text-strong));
   background-color: var(--page-canvas, var(--gs-surface));
   box-shadow: 0 1px 2px color-mix(in oklab, var(--foreground, var(--gs-text)) 18%, transparent);
 }
@@ -681,4 +681,37 @@ html[data-theme="dark"] .gs-btn-ghost.gs-work-detail-inline-submit:disabled {
   background-color: var(--surface-selected, var(--gs-sidebar-active));
   color: var(--foreground, var(--gs-text-strong));
   font-weight: 600;
+}
+
+/* =====================================================================
+ * 7. Scheme A Task Detail Narrative Canvas & Quiet Properties Inspector
+ * ===================================================================== */
+
+.gs-task-detail-layout {
+  container-type: inline-size;
+}
+
+.gs-task-narrative-col {
+  min-width: 0;
+  background-color: var(--page-canvas, var(--gs-surface));
+}
+
+.gs-task-properties-aside {
+  width: 288px;
+}
+
+@container (max-width: 879px) {
+  .gs-task-properties-aside {
+    display: none;
+  }
+}
+
+.gs-task-summary-entry {
+  border: 0;
+  cursor: pointer;
+}
+
+.gs-task-art-grid {
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
 }
