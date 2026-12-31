@@ -67,6 +67,15 @@ export interface SchedulingOrchestratorDeps extends SchedulingResilienceOptions 
       ts: number;
     },
   ) => void;
+  onBroadcastOrgMessageUpdated?: (
+    projectId: string,
+    payload: {
+      threadId: string;
+      messageId: string;
+      msgType: string;
+      ts: number;
+    },
+  ) => void;
   onBroadcastWorkerStream?: (
     projectId: string,
     payload: {

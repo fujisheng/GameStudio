@@ -124,6 +124,13 @@ const STRIPPED_HOST_ENV_KEYS = [
   "ORCA_CHAT_SCRATCH_DIR",
   "ANTIGRAVITY_SOURCE_METADATA",
   "ANTIGRAVITY_APP_DATA_DIR",
+  "STUDIO_PORT",
+  "GAMESTUDIO_PORT",
+  "STUDIO_HOST",
+  "STUDIO_LOCAL_AUTO_AUTH",
+  "STUDIO_LOCAL_AUTH_DIR",
+  "STUDIO_ADMIN_PASSWORD",
+  "STUDIO_TOKEN_SECRET",
 ] as const;
 
 const STRIPPED_HOST_ENV_KEYS_LOWER = new Set(
@@ -183,6 +190,18 @@ export function buildSanitizedAcpEnv(
     }
   }
   return clean;
+}
+
+/**
+ * Strips host control-plane ports, credentials, and internal session variables
+ * before spawning project setup hooks, gate checks, or worker subprocesses.
+ */
+export function buildSanitizedSubprocessEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  extraEnv?: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  return buildSanitizedAcpEnv(sourceEnv, extraEnv, platform);
 }
 
 export interface AcpPermissionOption {

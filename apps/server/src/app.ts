@@ -958,6 +958,25 @@ export async function buildServer(
       });
     };
 
+    const broadcastOrgMessageUpdated = (
+      projectId: string,
+      payload: {
+        threadId: string;
+        messageId: string;
+        msgType: string;
+        ts: number;
+      },
+    ) => {
+      broadcastOrgThreadEvent(projectId, payload.threadId, {
+        type: "org.message.updated",
+        projectId,
+        threadId: payload.threadId,
+        messageId: payload.messageId,
+        msgType: payload.msgType,
+        ts: Math.floor(payload.ts),
+      });
+    };
+
     const enableStartupWarmup = shouldEnableStartupWarmup({
       explicit: options?.enableStartupWarmup,
       hasCustomDriver: Boolean(options?.runtimeDriver),
@@ -972,6 +991,7 @@ export async function buildServer(
       onBroadcastDispatchUpdated: broadcastDispatchUpdate,
       onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
       onBroadcastOrgMessageCreated: broadcastOrgMessageCreated,
+      onBroadcastOrgMessageUpdated: broadcastOrgMessageUpdated,
       onBroadcastWorkerStream: broadcastWorkerStream,
       onBroadcastExecutionTelemetry: (ev) => {
         wsHubRef.current?.broadcastToWeb(ev.projectId, ev);
@@ -1357,6 +1377,26 @@ export async function buildServer(
         onUserMessageCreated: (userId, payload) => {
           wsHub.broadcastToUser(userId, {
             type: "org.message.created",
+            projectId: payload.projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onProjectMessageUpdated: (projectId, payload) => {
+          wsHub.broadcastToWeb(isGlobalOrgScopeId(projectId) ? null : projectId, {
+            type: "org.message.updated",
+            projectId,
+            threadId: payload.threadId,
+            messageId: payload.messageId,
+            msgType: payload.msgType,
+            ts: payload.ts,
+          });
+        },
+        onUserMessageUpdated: (userId, payload) => {
+          wsHub.broadcastToUser(userId, {
+            type: "org.message.updated",
             projectId: payload.projectId,
             threadId: payload.threadId,
             messageId: payload.messageId,

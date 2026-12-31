@@ -809,6 +809,7 @@ export const WorkItemLinkedReportSummarySchema = z.object({
     )
     .optional(),
   processArtifacts: z.array(WorkItemLinkedArtifactDocSchema).optional(),
+  visualShowcasePaths: z.array(z.string()).optional(),
   artAssetSpecs: z
     .array(
       z.object({

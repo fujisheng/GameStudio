@@ -215,6 +215,7 @@ function postBootstrapRequest(
           "Content-Type": "application/json",
           "Content-Length": "2",
           "X-GameStudio-Local-Bootstrap-Secret": secret,
+          "X-GameStudio-Local-Client-Kind": "desktop_interactive",
           Connection: "close",
         },
       },
@@ -344,7 +345,11 @@ export async function bootstrapLocalDesktopSession(
 
     // Handle possible restart race where secret rotated between read and POST
     if (outcome.statusCode === 401) {
-      const refreshed = readSecret();
+      let refreshed = readSecret();
+      if (!refreshed || refreshed.secret === secretInfo.secret) {
+        await sleep(120);
+        refreshed = readSecret();
+      }
       if (refreshed && refreshed.secret !== secretInfo.secret) {
         seenSecrets.push(refreshed.secret);
         outcome = await attemptPost(refreshed.secret);

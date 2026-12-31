@@ -52,8 +52,12 @@ export const FullCheckoutReasonCodeSchema = z.enum([
   "indeterminate_dependencies",
   "user_explicit",
   "provider_sandbox_fallback",
+  "default_full_worktree",
 ]);
 export type FullCheckoutReasonCode = z.infer<typeof FullCheckoutReasonCodeSchema>;
+
+export const WorkspaceSetupPolicySchema = z.enum(["run", "skip", "inherit"]);
+export type WorkspaceSetupPolicy = z.infer<typeof WorkspaceSetupPolicySchema>;
 
 export const WorkspaceLfsModeSchema = z.enum(["skip", "on_demand", "full"]);
 export type WorkspaceLfsMode = z.infer<typeof WorkspaceLfsModeSchema>;
@@ -126,22 +130,22 @@ export const WorkspaceTaskTemplatesSchema = z.object({
     lfsMode: "skip" as const,
   })),
   code: TaskWorkspaceTemplateSchema.default(() => ({
-    mode: "sparse_worktree" as const,
+    mode: "full_worktree" as const,
     includePaths: [],
     lfsMode: "skip" as const,
   })),
   ui: TaskWorkspaceTemplateSchema.default(() => ({
-    mode: "adaptive_worktree" as const,
+    mode: "full_worktree" as const,
     includePaths: [],
     lfsMode: "on_demand" as const,
   })),
   asset: TaskWorkspaceTemplateSchema.default(() => ({
-    mode: "sparse_worktree" as const,
+    mode: "full_worktree" as const,
     includePaths: [],
     lfsMode: "on_demand" as const,
   })),
   test: TaskWorkspaceTemplateSchema.default(() => ({
-    mode: "sparse_worktree" as const,
+    mode: "full_worktree" as const,
     includePaths: [],
     lfsMode: "skip" as const,
   })),
@@ -171,7 +175,7 @@ export type WorkspaceSubmodulesPolicy = z.infer<
 >;
 
 export const WorkspaceResourcePolicySchema = z.object({
-  preferSparseCheckout: z.boolean().default(true),
+  preferSparseCheckout: z.boolean().default(false),
   allowFullCheckout: z.boolean().default(true),
   confirmFullCheckoutOverMb: z.number().int().nonnegative().default(4096),
   maxSparseCheckoutMb: z.number().int().nonnegative().default(2048),
@@ -191,11 +195,13 @@ export const WorkspaceUnityPolicySchema = z.object({
 export type WorkspaceUnityPolicy = z.infer<typeof WorkspaceUnityPolicySchema>;
 
 export const WorkspacePolicyConfigSchema = z.object({
-  defaultMode: WorkspaceModeV2Schema.default("adaptive_worktree"),
+  defaultMode: WorkspaceModeV2Schema.default("full_worktree"),
   readonlyMode: z
     .enum(["shared_readonly", "sparse_worktree", "full_worktree"])
     .default("shared_readonly"),
   readonlyTarget: ReadonlyAnalysisTargetModeSchema.default("working_tree"),
+  setupPolicy: WorkspaceSetupPolicySchema.default("run"),
+  setupTimeoutSec: z.number().int().min(5).max(300).default(60),
   autoExpand: z.boolean().default(true),
   alwaysIncludePreset: WorkspaceAlwaysIncludePresetSchema.default("auto"),
   alwaysInclude: z

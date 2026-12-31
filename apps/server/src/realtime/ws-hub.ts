@@ -26,6 +26,7 @@ import {
 } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import { backupDatabase } from "../db/database.js";
+import { logRuntimeEvent, sanitizeLogPath } from "../lib/runtime-log.js";
 import type { ArtifactService } from "../services/artifact-service.js";
 import type { BlockerService } from "../services/blocker-service.js";
 import type { BlueprintService } from "../services/blueprint-service.js";
@@ -259,7 +260,13 @@ function rejectUpgrade(
   socket: Duplex,
   statusCode: 400 | 401 | 403 | 404,
   code: string,
+  reqPath?: string,
 ): void {
+  logRuntimeEvent("warn", "ws.hub", "upgrade_rejected", {
+    statusCode,
+    code,
+    path: sanitizeLogPath(reqPath),
+  });
   const statusText =
     statusCode === 400
       ? "Bad Request"
@@ -328,9 +335,24 @@ export class WsHub {
       1,
       Math.trunc(deps.maxPendingRunMessages ?? DEFAULT_MAX_PENDING_RUN_MESSAGES),
     );
-    this.runnerWss.on("error", () => {});
-    this.clientWss.on("error", () => {});
-    this.pluginWss.on("error", () => {});
+    this.runnerWss.on("error", (err) => {
+      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+        channel: "runner",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    });
+    this.clientWss.on("error", (err) => {
+      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+        channel: "client",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    });
+    this.pluginWss.on("error", (err) => {
+      logRuntimeEvent("warn", "ws.hub", "wss_error", {
+        channel: "plugin",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    });
   }
 
   /** 返回因慢客户端背压而被丢弃的高频可恢复流分片数 */
@@ -1469,7 +1491,7 @@ export class WsHub {
           : "";
       const verified = this.deps.authService.verifyRunnerToken(token);
       if (!verified) {
-        rejectUpgrade(socket, 401, "UNAUTHORIZED");
+        rejectUpgrade(socket, 401, "UNAUTHORIZED", pathname);
         return;
       }
 
@@ -1491,7 +1513,7 @@ export class WsHub {
         "";
       const user = this.deps.authService.verifySessionToken(rawSession);
       if (!user) {
-        rejectUpgrade(socket, 401, "UNAUTHORIZED");
+        rejectUpgrade(socket, 401, "UNAUTHORIZED", pathname);
         return;
       }
 
@@ -1518,7 +1540,7 @@ export class WsHub {
         "";
       const user = this.deps.authService.verifySessionToken(rawSession);
       if (!user) {
-        rejectUpgrade(socket, 401, "UNAUTHORIZED");
+        rejectUpgrade(socket, 401, "UNAUTHORIZED", pathname);
         return;
       }
       const key = `${pluginWsMatch[1]}/${pluginWsMatch[2]}`;

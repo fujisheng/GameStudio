@@ -234,6 +234,7 @@ export interface MergeQueueItem {
   gateReport: Record<string, unknown> | null;
   integratorAttempts: number;
   mergedCommitSha: string | null;
+  branchCommitSha?: string | null;
   lastError: string | null;
   conflictClassification?: MergeConflictCategory | null;
   escalationReason?: MergeEscalationDecision | null;

@@ -6,6 +6,7 @@ import type { ProjectEngineType } from "@gamestudio/protocol";
 import type { SchedulingTicket, WorkspaceMode } from "./types.js";
 import { GAMESTUDIO_GIT_EXCLUDE_ENTRIES } from "../services/gamestudio-paths.js";
 import { ServiceError } from "../services/json-helpers.js";
+import { runProjectWorktreeSetupHooks } from "./workspace/worktree-setup-hooks.js";
 import {
   canSafelyDeleteWorkspace,
   type SafeDeleteWorkspaceDeps,
@@ -730,79 +731,10 @@ export class WorktreeManager {
   }
 
   private async runPrepareHooks(rootReal: string, wtReal: string): Promise<void> {
-    const prepareConfigPath = path.join(
-      rootReal,
-      ".gamestudio",
-      "worktree-prepare.json",
-    );
-    if (
-      !fs.existsSync(prepareConfigPath) ||
-      fs.lstatSync(prepareConfigPath).isSymbolicLink()
-    ) {
-      return;
-    }
-
-    let parsed: {
-      command?: string;
-      commands?: Array<{ command?: string; timeoutSec?: number }>;
-    };
-    try {
-      parsed = JSON.parse(
-        await fs.promises.readFile(prepareConfigPath, "utf8"),
-      ) as typeof parsed;
-    } catch (err) {
-      throw new Error(
-        `Worktree prepare config invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-
-    const cmds: Array<{ command: string; timeoutSec?: number }> = [];
-    if (typeof parsed.command === "string" && parsed.command.trim()) {
-      cmds.push({ command: parsed.command });
-    }
-    if (Array.isArray(parsed.commands)) {
-      for (const item of parsed.commands) {
-        if (typeof item?.command === "string" && item.command.trim()) {
-          cmds.push({ command: item.command, timeoutSec: item.timeoutSec });
-        }
-      }
-    }
-
-    for (const item of cmds.slice(0, 5)) {
-      const timeoutMs = Math.min(
-        Math.max((item.timeoutSec ?? 30) * 1000, 1000),
-        120_000,
-      );
-      try {
-        const isWin = process.platform === "win32";
-        const shellBin = isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
-        const shellArgs = isWin ? ["/d", "/s", "/c", item.command] : ["-c", item.command];
-        await new Promise<void>((resolve, reject) => {
-          execFile(
-            shellBin,
-            shellArgs,
-            {
-              cwd: wtReal,
-              timeout: timeoutMs,
-              encoding: "utf8",
-              maxBuffer: 10 * 1024 * 1024,
-              windowsHide: true,
-            },
-            (err) => {
-              if (err) {
-                reject(err);
-                return;
-              }
-              resolve();
-            },
-          );
-        });
-      } catch (err) {
-        throw new Error(
-          `Worktree prepare command failed (${item.command}): ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
+    await runProjectWorktreeSetupHooks({
+      projectRoot: rootReal,
+      worktreePath: wtReal,
+    });
   }
 
   async removeWorktree(params: RemoveProjectWorktreeParams): Promise<void> {

@@ -256,6 +256,25 @@ export function getProjectTaskReport(
   };
 }
 
+export function getProjectTaskReportMediaFile(
+  ctx: DispatcherContext,
+  projectId: string,
+  taskId: string,
+  filename: string,
+): {
+  absPath: string;
+  mimeType: string;
+  sizeBytes: number;
+  fileName: string;
+} {
+  ctx.projectService.requireProjectById(projectId);
+  return ctx.taskReportService.getTaskReportMediaFile(
+    projectId,
+    taskId,
+    filename,
+  );
+}
+
 export function upsertProjectTaskReport(
   ctx: DispatcherContext,
   projectId: string,

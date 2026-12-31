@@ -487,14 +487,46 @@ function readActiveSparsePaths(wtReal: string): string[] {
   }
 }
 
+export interface MergeQueueServiceOptions {
+  onBeforeRemoveWorktree?: (info: {
+    projectId: string;
+    ticketId: string;
+    worktreePath: string;
+    workspaceRoot: string;
+  }) => void;
+}
+
 export class MergeQueueService {
   private readonly projectChains = new Map<string, Promise<unknown>>();
+  private readonly options: MergeQueueServiceOptions;
 
   constructor(
     private readonly db: Database.Database,
     private readonly engine: SchedulingEngine,
     private readonly worktrees: WorktreeManager,
-  ) {}
+    options?: MergeQueueServiceOptions,
+  ) {
+    this.options = options ?? {};
+  }
+
+  private persistMediaBeforeWorktreeRemoval(
+    projectId: string,
+    ticketId: string,
+    worktreePath: string | null | undefined,
+    workspaceRoot: string | null | undefined,
+  ): void {
+    if (!this.options.onBeforeRemoveWorktree || !worktreePath || !workspaceRoot) return;
+    try {
+      this.options.onBeforeRemoveWorktree({
+        projectId,
+        ticketId,
+        worktreePath,
+        workspaceRoot,
+      });
+    } catch {
+      // Non-fatal: media archiving must never block worktree cleanup
+    }
+  }
 
   getItem(ticketId: string): MergeQueueItem | null {
     const row = this.db
@@ -755,8 +787,15 @@ export class MergeQueueService {
       (ticket.worktreePath || ticket.branchName)
     ) {
       try {
+        const realRoot = fs.realpathSync(options.projectRoot);
+        this.persistMediaBeforeWorktreeRemoval(
+          ticket.projectId,
+          ticketId,
+          ticket.worktreePath,
+          realRoot,
+        );
         await this.worktrees.removeWorktree({
-          projectRoot: fs.realpathSync(options.projectRoot),
+          projectRoot: realRoot,
           worktreePath: ticket.worktreePath,
           branchName: ticket.branchName,
           forceDeleteBranch: true,
@@ -860,6 +899,12 @@ export class MergeQueueService {
     }
     return this.runSerialized(ticket.projectId, async () => {
       const now = Date.now();
+      this.persistMediaBeforeWorktreeRemoval(
+        ticket.projectId,
+        ticketId,
+        ticket.worktreePath,
+        context.projectRoot,
+      );
       await this.worktrees.removeWorktree({
         projectRoot: context.projectRoot,
         worktreePath: ticket.worktreePath,
@@ -1175,6 +1220,12 @@ export class MergeQueueService {
         });
         this.engine.markTicketMerged(ticketId, targetHead);
       })();
+      this.persistMediaBeforeWorktreeRemoval(
+        ticket.projectId,
+        ticketId,
+        wtReal,
+        rootReal,
+      );
       await this.worktrees.removeWorktree({
         projectRoot: rootReal,
         worktreePath: wtReal,
@@ -1232,6 +1283,12 @@ export class MergeQueueService {
           });
           this.engine.markTicketMerged(ticketId, newDocDelivery.commitSha);
         })();
+        this.persistMediaBeforeWorktreeRemoval(
+          ticket.projectId,
+          ticketId,
+          wtReal,
+          rootReal,
+        );
         await this.worktrees.removeWorktree({
           projectRoot: rootReal,
           worktreePath: wtReal,
@@ -1521,7 +1578,7 @@ export class MergeQueueService {
       return this.escalateToL2(
         ticketId,
         gateRes.failureSummary ||
-          "合入门禁（gate.json / 校验）未通过，需人工检查",
+          "合入自动化门禁校验未通过，需人工检查",
         [],
         gateReport,
         {
@@ -1635,6 +1692,7 @@ export class MergeQueueService {
       parkedRuntimeLedgers = [];
     };
 
+    let branchCommitSha: string | null = null;
     try {
       const trackedToReset = parkedRuntimeLedgers
         .filter((p) => !p.wasUntracked)
@@ -1654,6 +1712,10 @@ export class MergeQueueService {
       }
 
       // Step 5: Merge into target branch (abort cleanly on failure so main is never left half-merged!)
+      const brHead = await runGitExec(wtReal, ["rev-parse", "HEAD"], { throwOnError: false });
+      if (brHead.exitCode === 0 && brHead.stdout.trim()) {
+        branchCommitSha = brHead.stdout.trim();
+      }
       try {
         if (latestQueue.mergeStrategy === "squash") {
           await runGitExec(rootReal, ["merge", "--squash", ticket.branchName]);
@@ -1700,6 +1762,12 @@ export class MergeQueueService {
     })();
 
     // Step 6: Automatic safe cleanup only AFTER verified merge commit
+    this.persistMediaBeforeWorktreeRemoval(
+      ticket.projectId,
+      ticketId,
+      wtReal,
+      rootReal,
+    );
     await this.worktrees.removeWorktree({
       projectRoot: rootReal,
       worktreePath: wtReal,
@@ -1709,7 +1777,11 @@ export class MergeQueueService {
     });
     this.engine.markWorktreeCleaned(ticketId);
 
-    return this.getItem(ticketId)!;
+    const mergedItem = this.getItem(ticketId)!;
+    return {
+      ...mergedItem,
+      branchCommitSha: branchCommitSha ?? null,
+    };
   }
 
   private async isSnapshotBaseRef(
@@ -3103,7 +3175,7 @@ export class MergeQueueService {
         return this.escalateToL2(
           ticketId,
           gateRes.failureSummary ||
-            "合入门禁（gate.json / 校验）未通过，需人工检查",
+            "合入自动化门禁校验未通过，需人工检查",
           [],
           gateReport,
           {
@@ -3183,6 +3255,12 @@ export class MergeQueueService {
         this.engine.markTicketMerged(ticketId, mergedWtHead);
       })();
 
+      this.persistMediaBeforeWorktreeRemoval(
+        ticket.projectId,
+        ticketId,
+        wtReal,
+        rootReal,
+      );
       await this.worktrees.removeWorktree({
         projectRoot: rootReal,
         worktreePath: wtReal,
@@ -3191,7 +3269,11 @@ export class MergeQueueService {
         forceUserDiscard: true,
       });
       this.engine.markWorktreeCleaned(ticketId);
-      return this.getItem(ticketId)!;
+      const dirtyMergedItem = this.getItem(ticketId)!;
+      return {
+        ...dirtyMergedItem,
+        branchCommitSha: mergedWtHead,
+      };
     } catch (err) {
       if (err instanceof EffectLaterError) {
         throw err;

@@ -186,7 +186,8 @@ export function createDesktopCommandDispatcher(
         await handlers.relaunchClientOnly();
         return undefined;
 
-      case "bootstrap_local_desktop_session": {
+      case "bootstrap_local_desktop_session":
+      case "refresh_local_desktop_session": {
         if (!handlers.bootstrapLocalDesktopSession) {
           return {
             ok: false,

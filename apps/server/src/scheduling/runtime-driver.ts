@@ -206,18 +206,29 @@ export interface DriverStartSessionSpec {
   onUpdate?: (event: DriverUpdateEvent) => void;
 }
 
+export interface DriverUsageMetrics {
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  usageSource: "provider_actual" | "estimated";
+}
+
 export interface DriverSessionHandle {
   sessionId: string;
   providerId: string;
   modelId?: string | null;
   text: string;
   stopReason?: string;
+  usage?: DriverUsageMetrics | null;
 }
 
 export interface DriverPromptResult {
   sessionId: string;
   text: string;
   stopReason?: string;
+  usage?: DriverUsageMetrics | null;
 }
 
 export interface DriverUpdateEvent {

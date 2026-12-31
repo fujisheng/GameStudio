@@ -361,6 +361,224 @@ export class MemberReadContextGateway {
     }));
   }
 
+  private collectTicketVerificationEvidence(
+    projectId: string,
+    ticketId: string,
+  ): {
+    gitEvidence: {
+      source: "merge_commit" | "worktree" | "branch" | "unavailable";
+      mergeCommitSha: string | null;
+      branchCommitSha: string | null;
+      totalFiles: number;
+      totalAdditions: number;
+      totalDeletions: number;
+      changedFiles: Array<{ path: string; additions: number; deletions: number }>;
+      diffSummary: string;
+    };
+    gateEvidence: {
+      status: string;
+      ranAt: number | null;
+      checks: Array<{ name: string; ok: boolean; severity: string; detail: string }>;
+    } | null;
+  } {
+    const emptyGit = {
+      source: "unavailable" as const,
+      mergeCommitSha: null as string | null,
+      branchCommitSha: null as string | null,
+      totalFiles: 0,
+      totalAdditions: 0,
+      totalDeletions: 0,
+      changedFiles: [] as Array<{ path: string; additions: number; deletions: number }>,
+      diffSummary: "",
+    };
+    if (getOrgScopedTables(projectId).isGlobal) {
+      return { gitEvidence: emptyGit, gateEvidence: null };
+    }
+    let ticketRow:
+      | {
+          branch_name?: string | null;
+          merge_commit_sha?: string | null;
+          base_git_ref?: string | null;
+          worktree_path?: string | null;
+        }
+      | undefined;
+    try {
+      ticketRow = this.db
+        .prepare(
+          `SELECT branch_name, merge_commit_sha, base_git_ref, worktree_path
+           FROM scheduling_tickets
+           WHERE project_id = ? AND id = ?
+           LIMIT 1`,
+        )
+        .get(projectId, ticketId) as typeof ticketRow;
+    } catch {
+      ticketRow = undefined;
+    }
+    let gateEvidence: {
+      status: string;
+      ranAt: number | null;
+      checks: Array<{ name: string; ok: boolean; severity: string; detail: string }>;
+    } | null = null;
+    try {
+      const jobRow = this.db
+        .prepare(
+          `SELECT gate_report_json FROM orca_worker_jobs
+           WHERE project_id = ? AND id = ? LIMIT 1`,
+        )
+        .get(projectId, ticketId) as { gate_report_json?: string | null } | undefined;
+      if (jobRow?.gate_report_json) {
+        const parsed = parseJson<{
+          status?: string;
+          ranAt?: number;
+          checks?: Array<{ name?: string; ok?: boolean; severity?: string; detail?: string }>;
+        } | null>(jobRow.gate_report_json, null);
+        if (parsed && typeof parsed.status === "string") {
+          gateEvidence = {
+            status: parsed.status,
+            ranAt: typeof parsed.ranAt === "number" ? parsed.ranAt : null,
+            checks: Array.isArray(parsed.checks)
+              ? parsed.checks.slice(0, 20).map((c) => ({
+                  name: String(c.name ?? "check"),
+                  ok: Boolean(c.ok),
+                  severity: String(c.severity ?? "hard"),
+                  detail: redactSensitiveText(String(c.detail ?? "")).slice(0, 240),
+                }))
+              : [],
+          };
+        }
+      }
+    } catch {
+      gateEvidence = null;
+    }
+
+    const { rootDir } = this.resolveProjectRoot(projectId);
+    const mergeSha = ticketRow?.merge_commit_sha?.trim() || null;
+    const baseRef = ticketRow?.base_git_ref?.trim() || null;
+    const branchName = ticketRow?.branch_name?.trim() || null;
+    const worktreePath = ticketRow?.worktree_path?.trim() || null;
+
+    const runGit = (cwd: string, args: string[]): string | null => {
+      try {
+        return execFileSync("git", args, {
+          cwd,
+          encoding: "utf8",
+          timeout: 4000,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        }).trim();
+      } catch {
+        return null;
+      }
+    };
+    const parseNumstat = (raw: string) => {
+      const files: Array<{ path: string; additions: number; deletions: number }> = [];
+      let totalAdd = 0;
+      let totalDel = 0;
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const parts = line.split("\t");
+        if (parts.length < 3) continue;
+        const add = parts[0] === "-" ? 0 : Number.parseInt(parts[0] ?? "0", 10) || 0;
+        const del = parts[1] === "-" ? 0 : Number.parseInt(parts[1] ?? "0", 10) || 0;
+        const filePath = parts.slice(2).join("\t").trim();
+        if (!filePath) continue;
+        totalAdd += add;
+        totalDel += del;
+        files.push({ path: filePath, additions: add, deletions: del });
+      }
+      return { files, totalAdd, totalDel };
+    };
+
+    const hasMainGit = Boolean(rootDir && fs.existsSync(path.join(rootDir, ".git")));
+    if (hasMainGit && rootDir && mergeSha && mergeSha !== "noop") {
+      const numstat =
+        baseRef && runGit(rootDir, ["merge-base", "--is-ancestor", baseRef, mergeSha]) !== null
+          ? runGit(rootDir, ["diff", "--numstat", `${baseRef}..${mergeSha}`])
+          : runGit(rootDir, ["show", "--numstat", "-m", "--first-parent", "--format=", mergeSha]);
+      if (numstat !== null) {
+        const parsed = parseNumstat(numstat);
+        const rawDiff =
+          runGit(rootDir, ["show", "--stat", "-m", "--first-parent", "--format=%s", mergeSha]) ?? "";
+        return {
+          gitEvidence: {
+            source: "merge_commit",
+            mergeCommitSha: mergeSha,
+            branchCommitSha: null,
+            totalFiles: parsed.files.length,
+            totalAdditions: parsed.totalAdd,
+            totalDeletions: parsed.totalDel,
+            changedFiles: parsed.files.slice(0, 30),
+            diffSummary: redactSensitiveText(rawDiff).slice(0, 1500),
+          },
+          gateEvidence,
+        };
+      }
+    }
+
+    if (worktreePath && fs.existsSync(worktreePath) && fs.existsSync(path.join(worktreePath, ".git"))) {
+      const branchCommitSha = runGit(worktreePath, ["rev-parse", "HEAD"]);
+      const diffArgs =
+        baseRef && runGit(worktreePath, ["rev-parse", "--verify", baseRef]) !== null
+          ? ["diff", "--numstat", `${baseRef}...HEAD`]
+          : ["diff", "--numstat", "HEAD"];
+      const statArgs =
+        baseRef && runGit(worktreePath, ["rev-parse", "--verify", baseRef]) !== null
+          ? ["diff", "--stat", `${baseRef}...HEAD`]
+          : ["diff", "--stat", "HEAD"];
+      const numstat = runGit(worktreePath, diffArgs) ?? "";
+      const parsed = parseNumstat(numstat);
+      const rawDiff = runGit(worktreePath, statArgs) ?? "";
+      return {
+        gitEvidence: {
+          source: "worktree",
+          mergeCommitSha: mergeSha,
+          branchCommitSha,
+          totalFiles: parsed.files.length,
+          totalAdditions: parsed.totalAdd,
+          totalDeletions: parsed.totalDel,
+          changedFiles: parsed.files.slice(0, 30),
+          diffSummary: redactSensitiveText(rawDiff).slice(0, 1500),
+        },
+        gateEvidence,
+      };
+    }
+
+    if (hasMainGit && rootDir && branchName) {
+      const branchCommitSha = runGit(rootDir, ["rev-parse", "--verify", `refs/heads/${branchName}`]);
+      if (branchCommitSha) {
+        const diffArgs =
+          baseRef && runGit(rootDir, ["rev-parse", "--verify", baseRef]) !== null
+            ? ["diff", "--numstat", `${baseRef}...${branchCommitSha}`]
+            : ["show", "--numstat", "--format=", branchCommitSha];
+        const statArgs =
+          baseRef && runGit(rootDir, ["rev-parse", "--verify", baseRef]) !== null
+            ? ["diff", "--stat", `${baseRef}...${branchCommitSha}`]
+            : ["show", "--stat", "--format=%s", branchCommitSha];
+        const numstat = runGit(rootDir, diffArgs) ?? "";
+        const parsed = parseNumstat(numstat);
+        const rawDiff = runGit(rootDir, statArgs) ?? "";
+        return {
+          gitEvidence: {
+            source: "branch",
+            mergeCommitSha: mergeSha,
+            branchCommitSha,
+            totalFiles: parsed.files.length,
+            totalAdditions: parsed.totalAdd,
+            totalDeletions: parsed.totalDel,
+            changedFiles: parsed.files.slice(0, 30),
+            diffSummary: redactSensitiveText(rawDiff).slice(0, 1500),
+          },
+          gateEvidence,
+        };
+      }
+    }
+
+    return {
+      gitEvidence: { ...emptyGit, mergeCommitSha: mergeSha },
+      gateEvidence,
+    };
+  }
+
   readTicketStatus(projectId: string, ticketId?: string) {
     if (getOrgScopedTables(projectId).isGlobal) {
       return [];
@@ -378,6 +596,7 @@ export class MemberReadContextGateway {
       if (!row) {
         throw new ServiceError(`Ticket '${ticketId}' not found`, 404, "TICKET_NOT_FOUND");
       }
+      const evidence = this.collectTicketVerificationEvidence(projectId, ticketId);
       return {
         ...row,
         retained_reason:
@@ -387,6 +606,8 @@ export class MemberReadContextGateway {
         latestReport: row.latest_report_json
           ? parseJson<Record<string, unknown>>(String(row.latest_report_json), {})
           : null,
+        gitEvidence: evidence.gitEvidence,
+        gateEvidence: evidence.gateEvidence,
       };
     }
     const rows = this.db
@@ -402,6 +623,7 @@ export class MemberReadContextGateway {
   }
 
   readTaskReport(projectId: string, ticketId: string) {
+    const evidence = this.collectTicketVerificationEvidence(projectId, ticketId);
     try {
       const { rootDir } = this.resolveProjectRoot(projectId);
       const report = this.taskReportService.getTaskReport(projectId, ticketId, rootDir);
@@ -411,9 +633,16 @@ export class MemberReadContextGateway {
           ...report,
           markdownContent: report.markdownContent ? redactSecrets(report.markdownContent) : "",
         },
+        gitEvidence: evidence.gitEvidence,
+        gateEvidence: evidence.gateEvidence,
       };
     } catch {
-      return { found: false, report: null };
+      return {
+        found: false,
+        report: null,
+        gitEvidence: evidence.gitEvidence,
+        gateEvidence: evidence.gateEvidence,
+      };
     }
   }
 
@@ -1098,6 +1327,42 @@ export class MemberReadContextGateway {
           (wi.reviewPolicy ?? "require_review") === "auto_complete"
             ? "当前 reviewPolicy=auto_complete：确认全部验收通过后可调用 org_complete_work_item 显式结项。"
             : "当前 reviewPolicy=require_review（默认）：禁止直接调用 org_complete_work_item/org_item_done；确认全部验证通过后必须调用 org_submit_work_item_for_review 提请 Owner 审阅。";
+        const verificationTicketId = input.triggerTicketId ?? linked[linked.length - 1]?.id ?? null;
+        const verificationSection = (() => {
+          if (!verificationTicketId) return "";
+          const ev = this.collectTicketVerificationEvidence(input.projectId, verificationTicketId);
+          const lines: string[] = [];
+          if (ev.gitEvidence.source !== "unavailable" || ev.gitEvidence.totalFiles > 0) {
+            const topFiles = ev.gitEvidence.changedFiles
+              .slice(0, 12)
+              .map((f) => `  - ${f.path} (+${f.additions} / -${f.deletions})`);
+            lines.push(
+              `真实 Git 改动（来源：${ev.gitEvidence.source}）：共 ${ev.gitEvidence.totalFiles} 个文件，+${ev.gitEvidence.totalAdditions} / -${ev.gitEvidence.totalDeletions}`,
+            );
+            if (ev.gitEvidence.mergeCommitSha) {
+              lines.push(`主干合入提交：${ev.gitEvidence.mergeCommitSha.slice(0, 12)}`);
+            }
+            if (ev.gitEvidence.branchCommitSha) {
+              lines.push(`分支提交：${ev.gitEvidence.branchCommitSha.slice(0, 12)}`);
+            }
+            if (topFiles.length > 0) {
+              lines.push(...topFiles);
+            }
+          }
+          if (ev.gateEvidence) {
+            const passCount = ev.gateEvidence.checks.filter((c) => c.ok).length;
+            const summaryChecks = ev.gateEvidence.checks
+              .slice(0, 8)
+              .map((c) => `${c.name}:${c.ok ? "通过" : "失败"}`)
+              .join("，");
+            lines.push(
+              `真实自动化门禁：${ev.gateEvidence.status}（${passCount}/${ev.gateEvidence.checks.length} 通过）${summaryChecks ? ` · ${summaryChecks}` : ""}`,
+            );
+          }
+          return lines.length > 0
+            ? `### 真实代码改动与自动化门禁核验（只读实测）\n${lines.join("\n")}`
+            : "";
+        })();
         triggerSummary = clampSummaryChars(`WI-${wi.number} ${wi.title}`, summaryCap);
         triggerSectionText = [
           `## 唤醒工单结果回流 · 职责分离状态机复核`,
@@ -1105,14 +1370,17 @@ export class MemberReadContextGateway {
           `标题：${clampSummaryChars(wi.title, summaryCap)}`,
           `完成标准：${clampSummaryChars(wi.doneMeans || "（未填）", summaryCap)}`,
           ...(input.manualPrompt ? [`### 触发说明\n${redactSecrets(input.manualPrompt)}`] : []),
+          ...(verificationSection ? [verificationSection] : []),
           ...(sessionLines.length > 0
             ? [`### 关联子会话与报告摘要（共 ${sessionLines.length} 个）\n${sessionLines.join("\n")}`]
             : []),
           [
-            "### 状态机行动指引（子 Worker 无权改动看板，须由你显式推进）",
-            "- 若需继续开发修复或补充独立 QA 验收：调用 org_route_ticket(itemId, sessionPurpose='implement'|'verify_qa') 挂入同一任务。",
+            "### 分层只读复核与状态机行动指引（子 Worker 无权改动看板，须由你显式推进）",
+            "- 简单低风险改动（局部缺陷修复、文案/配置/小范围样式）：核对上方真实 Git 改动文件摘要与门禁结果通过后，可直接按策略推进审阅。",
+            "- 复杂功能、核心玩法、跨模块重构或大面积 UI 变更：先调用 org_route_ticket(itemId, sessionPurpose='verify_qa') 派发独立只读 QA/盲审 Worker 复核后再送审。",
             `- ${policyHint}`,
             "- 若遇到阻塞或需要人工拍板：调用 org_update_work_item 标为 blocked 或调用 org_ask_human 请示人类 Owner。",
+            "- 主聊天汇报规范：仅输出 3–5 行精炼自然中文结论（做了什么、验证结果、有无待关注风险）+ 引导查看正式任务交付报告；禁止把长篇报告全文贴入聊天；禁止暴露内部编号（omsg-/wi-/tkt- 等）与英文状态枚举（in_progress 等）。",
           ].join("\n"),
         ].join("\n\n");
         contextRefs.push({ kind: "work_item", id: wi.id, label: `WI-${wi.number}` });
@@ -1130,12 +1398,49 @@ export class MemberReadContextGateway {
         const reportSummary = latestReport?.summary
           ? clampSummaryChars(redactSecrets(String(latestReport.summary)), summaryCap)
           : "";
+        const verificationSection = (() => {
+          if (!input.triggerTicketId) return "";
+          const ev = this.collectTicketVerificationEvidence(input.projectId, input.triggerTicketId);
+          const lines: string[] = [];
+          if (ev.gitEvidence.source !== "unavailable" || ev.gitEvidence.totalFiles > 0) {
+            const topFiles = ev.gitEvidence.changedFiles
+              .slice(0, 12)
+              .map((f) => `  - ${f.path} (+${f.additions} / -${f.deletions})`);
+            lines.push(
+              `真实 Git 改动（来源：${ev.gitEvidence.source}）：共 ${ev.gitEvidence.totalFiles} 个文件，+${ev.gitEvidence.totalAdditions} / -${ev.gitEvidence.totalDeletions}`,
+            );
+            if (ev.gitEvidence.mergeCommitSha) {
+              lines.push(`主干合入提交：${ev.gitEvidence.mergeCommitSha.slice(0, 12)}`);
+            }
+            if (ev.gitEvidence.branchCommitSha) {
+              lines.push(`分支提交：${ev.gitEvidence.branchCommitSha.slice(0, 12)}`);
+            }
+            if (topFiles.length > 0) {
+              lines.push(...topFiles);
+            }
+          }
+          if (ev.gateEvidence) {
+            const passCount = ev.gateEvidence.checks.filter((c) => c.ok).length;
+            const summaryChecks = ev.gateEvidence.checks
+              .slice(0, 8)
+              .map((c) => `${c.name}:${c.ok ? "通过" : "失败"}`)
+              .join("，");
+            lines.push(
+              `真实自动化门禁：${ev.gateEvidence.status}（${passCount}/${ev.gateEvidence.checks.length} 通过）${summaryChecks ? ` · ${summaryChecks}` : ""}`,
+            );
+          }
+          return lines.length > 0
+            ? `### 真实代码改动与自动化门禁核验（只读实测）\n${lines.join("\n")}`
+            : "";
+        })();
         triggerSummary = clampSummaryChars(`ticket:${ticketTitle || input.triggerTicketId}`, summaryCap);
         triggerSectionText = [
           `## 唤醒工单结果回流（按引用传参，需全文报告请调 org_read_task_report）`,
           `ticket=${input.triggerTicketId} status=${String(ticket.status)} title=${ticketTitle}`,
           reportSummary ? `摘要: ${reportSummary}` : "",
+          verificationSection,
           input.manualPrompt ? redactSecrets(input.manualPrompt) : "",
+          "主聊天汇报规范：仅输出 3–5 行精炼自然中文结论（做了什么、验证结果、有无待关注风险）+ 引导查看正式任务交付报告；禁止把长篇报告全文贴入聊天；禁止暴露内部编号（omsg-/wi-/tkt- 等）与英文状态枚举（in_progress 等）。",
         ]
           .filter(Boolean)
           .join("\n");
@@ -1278,7 +1583,8 @@ export class MemberReadContextGateway {
           "- 你的持久记忆仅包含上方人设档案与人类维护的交互偏好；Wiki、任务报告、Work Items、线程消息、产物与代码摘要均须通过 R0/R1/R2 只读工具按需实时读取，严禁尝试写入人设记忆。",
           "- 你是只读协调者，不是执行体：所有改码/写文件/构建/测试/生图必须调用 org_route_ticket 派发 CLI Worker。",
           "- 如需显式指定模型或重试失败工单，先调用 org_model_pool 查询当前已选模型池及能力状态，避免盲选或重复触发确定性配置失败。",
-          "- 每个承诺对应一张 Work Item（必填 done_means）；status 消息永不唤醒任何人。",
+          "- 每个承诺对应一张 Work Item（必填 done_means）；建单说明严禁写入 omsg-/thread= 等内部上下文标签；status 消息永不唤醒任何人。",
+          "- 终态汇报规范：在主聊天中仅输出 3–5 行精炼自然中文结论（做了什么、验证结果、有无待关注风险）+ 引导查看正式任务交付报告；严禁粘贴长篇报告全文，严禁暴露内部 ID（omsg-/wi-/tkt-）与英文状态枚举（in_progress 等）。",
           replyPolicyResult.replyPolicy === "mandatory_reply"
             ? "- 当前为人类直接对话或点名提及，必须给出清晰、自然的中文回复；即使是问候也需简短回应并询问需要协助的事项，严禁输出 NO_REPLY。"
             : "- 只回答所问，不发「收到/谢谢/好的」等客套回复；无需回复时直接输出 NO_REPLY。",

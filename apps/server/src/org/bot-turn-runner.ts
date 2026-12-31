@@ -42,6 +42,7 @@ import {
 } from "../scheduling/runtime-driver.js";
 import type { SchedulingMcpGateway } from "../scheduling/scheduling-mcp-gateway.js";
 import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
+import { logRuntimeEvent } from "../lib/runtime-log.js";
 import type { GsorgToolExecutor } from "./gsorg-tool-executor.js";
 import type { MemberProfileService } from "./member-profile-service.js";
 import type { MemberReadContextGateway } from "./member-read-context-gateway.js";
@@ -1920,6 +1921,14 @@ export class BotTurnRunner {
         .run(startedAt, startedAt, turnId);
       const runningTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
       this.options.onTurnUpdated?.(runningTurn);
+      logRuntimeEvent("info", "bot.turn", "started", {
+        projectId: initial.project_id,
+        memberId: initial.member_id,
+        turnId,
+        triggerKind: initial.trigger_kind,
+        threadId: initial.thread_id ?? null,
+        missionId: initial.mission_id ?? null,
+      });
 
       const savedSnapshot = parseJson<{
         manualPrompt?: string | null;
@@ -2685,8 +2694,30 @@ export class BotTurnRunner {
         } else {
           flushDeltaBuffer(true);
         }
+        const effectiveReplyThreadId =
+          initial.thread_id ??
+          (initial.trigger_kind === "ticket_result"
+            ? (() => {
+                const fallbackOriginThreadId =
+                  (resolvedMissionId
+                    ? this.missionService.getMissionById(resolvedMissionId)?.originThreadId
+                    : null) ??
+                  (initial.trigger_item_id
+                    ? this.workItemService.getWorkItem(
+                        initial.project_id,
+                        initial.trigger_item_id,
+                      )?.originThreadId
+                    : null) ??
+                  null;
+                return this.resolveMissionTargetThreadId(
+                  initial.project_id,
+                  fallbackOriginThreadId,
+                  initial.member_id,
+                );
+              })()
+            : null);
         if (
-          initial.thread_id &&
+          effectiveReplyThreadId &&
           outputText.length > 0 &&
           !isNoReply &&
           !hasPostedMessageInTurn
@@ -2694,7 +2725,7 @@ export class BotTurnRunner {
           try {
             this.orgMessageBus.postMessage(
               initial.project_id,
-              initial.thread_id,
+              effectiveReplyThreadId,
               {
                 msgType: "chat",
                 subject: "",
@@ -2712,8 +2743,51 @@ export class BotTurnRunner {
               },
               { memberId: initial.member_id, isBot: true },
             );
+            logRuntimeEvent("info", "bot.turn", "completed", {
+              projectId: initial.project_id,
+              memberId: initial.member_id,
+              turnId,
+              triggerKind: initial.trigger_kind,
+              threadId: effectiveReplyThreadId,
+              missionId: resolvedMissionId ?? null,
+              autoPosted: true,
+            });
+          } catch (postErr) {
+            logRuntimeEvent("warn", "bot.turn", "reply_post_failed", {
+              projectId: initial.project_id,
+              memberId: initial.member_id,
+              turnId,
+              threadId: effectiveReplyThreadId,
+              message: postErr instanceof Error ? postErr.message : String(postErr),
+            });
+          }
+        } else {
+          const skipReason = isNoReply
+            ? "no_reply"
+            : hasPostedMessageInTurn
+              ? "already_posted_in_turn"
+              : !effectiveReplyThreadId
+                ? "missing_thread_id"
+                : "empty_output";
+          logRuntimeEvent("info", "bot.turn", "reply_skipped", {
+            projectId: initial.project_id,
+            memberId: initial.member_id,
+            turnId,
+            triggerKind: initial.trigger_kind,
+            threadId: effectiveReplyThreadId,
+            missionId: resolvedMissionId ?? null,
+            reason: skipReason,
+          });
+        }
+        if (resolvedMissionId) {
+          try {
+            this.missionService.syncMissionOperationalStatus(
+              initial.project_id,
+              resolvedMissionId,
+              { hasRunningBotTurn: false, now: endedAt },
+            );
           } catch {
-            // Non-fatal: thread may have been archived or concluded concurrently
+            // Non-fatal
           }
         }
         this.settleUnboundOpenMissionOnTurnEnd(
@@ -2790,6 +2864,15 @@ export class BotTurnRunner {
         endedAt,
       );
       const failedTurn = mapBotTurnRow(this.getTurnRow(turnId)!);
+      logRuntimeEvent("error", "bot.turn", "failed", {
+        projectId: initial.project_id,
+        memberId: initial.member_id,
+        turnId,
+        triggerKind: initial.trigger_kind,
+        threadId: initial.thread_id ?? null,
+        missionId: failedMissionId ?? null,
+        message: redactedMessage,
+      });
       this.options.onTurnUpdated?.(failedTurn);
       return failedTurn;
     } finally {
@@ -2974,7 +3057,8 @@ export class BotTurnRunner {
       hopCount: 0,
       desiredModelTier: res.desiredTier ?? "standard",
       manualPrompt: [
-        "请基于以下按引用汇总档案完成一次最终验收汇报（若需详情请按 ID 调用只读工具，严禁编造细节）：",
+        "请基于以下按引用汇总档案完成一次最终验收汇报（若需详情请按 ID 调用只读工具核对，严禁编造细节）：",
+        "汇报规范：在主聊天中仅输出 3–5 行精炼自然中文结论（做了什么、真实门禁与验证结果、有无待关注风险）+ 引导查看正式任务交付报告；禁止粘贴长篇报告全文；禁止暴露内部编号（omsg-/wi-/tkt- 等）与英文状态枚举。",
         res.digestMd,
       ].join("\n\n"),
       extraSnapshot: {
@@ -2999,14 +3083,34 @@ export class BotTurnRunner {
    */
   onWorkItemSettledForMission(workItemId: string): void {
     const row = this.db
-      .prepare("SELECT id, status, mission_id FROM work_items WHERE id = ? LIMIT 1")
-      .get(workItemId) as { id: string; status: string; mission_id: string | null } | undefined;
+      .prepare(
+        "SELECT id, project_id, status, lifecycle_stage, mission_id FROM work_items WHERE id = ? LIMIT 1",
+      )
+      .get(workItemId) as
+      | {
+          id: string;
+          project_id: string;
+          status: string;
+          lifecycle_stage?: string | null;
+          mission_id: string | null;
+        }
+      | undefined;
     if (!row || !row.mission_id) return;
-    if (row.status !== "done" && row.status !== "canceled" && row.status !== "blocked") {
+    const isTerminal =
+      row.status === "done" || row.status === "canceled" || row.status === "blocked";
+    const isReviewing = row.lifecycle_stage === "reviewing";
+    if (!isTerminal && !isReviewing) {
       return;
     }
     this.missionService.refreshMissionUsageTotals(row.mission_id);
-    this.tryHandleMissionClosure(row.mission_id);
+    if (isTerminal) {
+      // Run Level-2 closure FIRST so it can atomically claim awaiting_summary / emit mission_summary
+      // before operational status sync marks the mission completed.
+      this.tryHandleMissionClosure(row.mission_id);
+    }
+    this.missionService.syncMissionOperationalStatus(row.project_id, row.mission_id, {
+      hasRunningBotTurn: this.hasActiveTurnForMission(row.mission_id),
+    });
   }
 
   /**
@@ -3209,10 +3313,17 @@ export class BotTurnRunner {
           ]
         : []),
     ];
+    const mission = row.mission_id ? this.missionService.getMissionById(row.mission_id) : null;
+    const targetThreadId = this.resolveMissionTargetThreadId(
+      row.project_id,
+      mission?.originThreadId ?? linkedWorkItem?.originThreadId ?? null,
+      targetOwnerMemberId,
+    );
     this.scheduleBotTurn({
       projectId: row.project_id,
       memberId: targetOwnerMemberId,
       triggerKind: "ticket_result",
+      threadId: targetThreadId,
       triggerTicketId: isMultiTicketBatch ? null : row.id,
       triggerItemId: isMultiTicketBatch ? null : row.item_id,
       missionId: row.mission_id ?? null,

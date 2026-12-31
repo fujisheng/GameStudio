@@ -304,6 +304,32 @@ export interface WorkItemServiceOptions {
  * - Server-enforced status transitions & DFS dependency cycle rejection
  * - Full audit trail, checklists, links, watchers, Needs You inbox convergence
  */
+/**
+ * Strips leaked internal message IDs (such as `omsg-...` or raw routing context
+ * tags) from Work Item markdown descriptions while keeping real content intact.
+ */
+export function sanitizeWorkItemDescriptionMd(raw: string): string {
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(
+      /^[ \t]*(?:[-*][ \t]*)?(?:来源消息|触发消息|origin_message_id|source_message_id)[：:=\s]*`?omsg-[a-z0-9-]+`?[ \t]*$/gim,
+      "",
+    )
+    .replace(
+      /^[ \t]*type=\w+\s+hop=\d+\s+thread=\S+\s+msg=omsg-[a-z0-9-]+[ \t]*$/gim,
+      "",
+    )
+    .replace(/[（(]\s*(?:(?:来源消息|触发消息|参见|见)[:：]?\s*)?(?:msg=)?`?omsg-[a-z0-9-]+`?\s*[)）]/gi, "")
+    .replace(/\[\s*(?:msg=)?`?omsg-[a-z0-9-]+`?\s*\]/gi, "")
+    .replace(/(?:来源消息|触发消息)[:：]\s*`?omsg-[a-z0-9-]+`?/gi, "")
+    .replace(/\bmsg=omsg-[a-z0-9-]+\b/gi, "")
+    .replace(/`?\bomsg-[a-z0-9-]+\b`?/gi, "")
+    .replace(/^[ \t]*(?:参见|来源|见)[:：]?[ \t]*$/gim, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return cleaned;
+}
+
 export class WorkItemService {
   constructor(
     private readonly db: Database.Database,
@@ -1367,7 +1393,12 @@ export class WorkItemService {
 
   private maybeTriggerWorkItemSettled(item: WorkItem, actor: WorkItemActor = {}): void {
     if (!this.options.onWorkItemSettled || !item.missionId) return;
-    if (item.status !== "done" && item.status !== "canceled" && item.status !== "blocked") {
+    if (
+      item.status !== "done" &&
+      item.status !== "canceled" &&
+      item.status !== "blocked" &&
+      item.lifecycleStage !== "reviewing"
+    ) {
       return;
     }
     try {
@@ -1688,6 +1719,7 @@ export class WorkItemService {
       return null;
     };
     const linkedDocsByKey = new Map<string, WorkItemLinkedArtifactDoc>();
+    const reportProcessArtifactKeys = new Set<string>();
     const addLinkedDoc = (doc: WorkItemLinkedArtifactDoc) => {
       const normalized = doc.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
       if (!normalized || linkedDocsByKey.has(normalized)) return;
@@ -1759,9 +1791,15 @@ export class WorkItemService {
         : undefined;
       const typedObj = parseJson<{
         qa?: { verdict?: string | null };
+        uiUx?: { visualShowcasePaths?: unknown[] };
         artAudio?: { assetSpecs?: Array<{ name?: string; assetType?: string; path?: string; specs?: string }> };
       }>(rr.typed_data_json ?? "{}", {});
       const qaVerdict = typeof typedObj?.qa?.verdict === "string" ? typedObj.qa.verdict : null;
+      const visualShowcasePaths = Array.isArray(typedObj?.uiUx?.visualShowcasePaths)
+        ? typedObj.uiUx.visualShowcasePaths.filter(
+            (p): p is string => typeof p === "string" && p.trim().length > 0,
+          )
+        : undefined;
       const gateObj = parseJson<{ status?: string | null }>(rr.job_gate_report_json ?? "{}", {});
       const gateStatus = typeof gateObj?.status === "string" ? gateObj.status : null;
       const artAssetSpecs = Array.isArray(typedObj?.artAudio?.assetSpecs)
@@ -1785,6 +1823,8 @@ export class WorkItemService {
         });
       }
       for (const pa of processArtifacts ?? []) {
+        const normPa = pa.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+        if (normPa) reportProcessArtifactKeys.add(normPa);
         addLinkedDoc(pa);
       }
 
@@ -1802,6 +1842,7 @@ export class WorkItemService {
           ...(changedFiles ? { changedFiles } : {}),
           ...(wikiDocsUpdated ? { wikiDocsUpdated } : {}),
           ...(processArtifacts ? { processArtifacts } : {}),
+          ...(visualShowcasePaths && visualShowcasePaths.length > 0 ? { visualShowcasePaths } : {}),
           ...(artAssetSpecs && artAssetSpecs.length > 0 ? { artAssetSpecs } : {}),
           branchName: rr.branch_name ?? null,
           mergeCommitSha: rr.merge_commit_sha ?? null,
@@ -2017,6 +2058,8 @@ export class WorkItemService {
     }
 
     for (const ld of linkedDocs) {
+      const ldNormKey = ld.path.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+      if (reportProcessArtifactKeys.has(ldNormKey)) continue;
       if (!isFormalPublishedDocPath(ld.path)) continue;
       const cleanPath = ld.path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
       const category = classifyPublishedDocCategory(cleanPath, ld.category);
@@ -2268,7 +2311,7 @@ export class WorkItemService {
           originMessageId,
           extraMeta?.legacyTaskId ?? null,
           data.title,
-          data.descriptionMd,
+          sanitizeWorkItemDescriptionMd(data.descriptionMd),
           data.doneMeans,
           data.itemType,
           initialStatus,
@@ -2389,7 +2432,9 @@ export class WorkItemService {
         )
         .run(
           data.title ?? existing.title,
-          data.descriptionMd ?? existing.description_md,
+          data.descriptionMd !== undefined
+            ? sanitizeWorkItemDescriptionMd(data.descriptionMd)
+            : existing.description_md,
           data.doneMeans ?? existing.done_means,
           data.itemType ?? existing.item_type,
           data.priority ?? existing.priority,
@@ -2843,6 +2888,7 @@ export class WorkItemService {
       });
     })();
     const updated = this.emitUpdated(projectId, itemId);
+    this.maybeTriggerWorkItemSettled(updated, actor);
     if (data.notifyRequester !== false) {
       this.notifyMemberInbox(updated.requesterMemberId);
       if (updated.reviewerMemberId && updated.reviewerMemberId !== updated.requesterMemberId) {
@@ -4228,7 +4274,7 @@ export class WorkItemService {
           resolvedOriginThreadId,
           input.originMessageId ?? null,
           input.title.trim() || input.ticketId,
-          input.mandate ?? "",
+          sanitizeWorkItemDescriptionMd(input.mandate ?? ""),
           itemType,
           reviewPolicy,
           resolvedOwner,

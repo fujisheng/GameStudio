@@ -172,10 +172,10 @@ describe("Process Artifacts Image/Media Classification & Protected /knowledge/ra
     expect(rep).toBeDefined();
 
     const desktopPng = rep!.processArtifacts.find(
-      (a) => a.path === "artifacts/desktop-light.png",
+      (a) => a.rawUrl === `/api/projects/${project.id}/task-reports/job-media-1/media/desktop-light.png`,
     );
     const mobileWebp = rep!.processArtifacts.find(
-      (a) => a.path === "artifacts/mobile-dark.webp",
+      (a) => a.rawUrl === `/api/projects/${project.id}/task-reports/job-media-1/media/mobile-dark.webp`,
     );
     const demoVideo = rep!.processArtifacts.find(
       (a) => a.path === "artifacts/demo.mp4",
@@ -183,18 +183,18 @@ describe("Process Artifacts Image/Media Classification & Protected /knowledge/ra
 
     expect(desktopPng?.kind).toBe("image");
     expect(desktopPng?.rawUrl).toBe(
-      `/api/projects/${project.id}/knowledge/raw?path=${encodeURIComponent("artifacts/desktop-light.png")}`,
+      `/api/projects/${project.id}/task-reports/job-media-1/media/desktop-light.png`,
     );
     expect(mobileWebp?.kind).toBe("image");
     expect(mobileWebp?.rawUrl).toBe(
-      `/api/projects/${project.id}/knowledge/raw?path=${encodeURIComponent("artifacts/mobile-dark.webp")}`,
+      `/api/projects/${project.id}/task-reports/job-media-1/media/mobile-dark.webp`,
     );
     expect(demoVideo?.kind).toBe("video");
     expect(demoVideo?.rawUrl).toBe(
       `/api/projects/${project.id}/knowledge/raw?path=${encodeURIComponent("artifacts/demo.mp4")}`,
     );
 
-    // Verify /knowledge/raw serves artifacts/* image with cookie AND ?sessionToken= + nosniff + sandbox CSP
+    // Verify persisted task-report media serves image with cookie AND ?sessionToken= + nosniff + sandbox CSP
     const rawCookieRes = await server.app.inject({
       method: "GET",
       url: desktopPng!.rawUrl!,
@@ -210,7 +210,7 @@ describe("Process Artifacts Image/Media Classification & Protected /knowledge/ra
 
     const rawTokenRes = await server.app.inject({
       method: "GET",
-      url: `${desktopPng!.rawUrl!}&sessionToken=${encodeURIComponent(sessionToken)}`,
+      url: `${desktopPng!.rawUrl!}?sessionToken=${encodeURIComponent(sessionToken)}`,
     });
     expect(rawTokenRes.statusCode).toBe(200);
     expect(rawTokenRes.headers["x-content-type-options"]).toBe("nosniff");

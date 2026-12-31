@@ -12,6 +12,7 @@ const ALLOWED_COMMANDS = new Set([
   "stop_stale_server_and_retry",
   "relaunch_client_only",
   "bootstrap_local_desktop_session",
+  "refresh_local_desktop_session",
   "get_desktop_diagnostics",
   "open_log_directory",
   "pick_directory",
@@ -72,6 +73,18 @@ contextBridge.exposeInMainWorld("gsDesktop", {
     }
     return ipcRenderer.invoke(IPC_INVOKE_CHANNEL, cmd, args);
   },
+  refreshLocalDesktopAuth: (serverUrl?: string) =>
+    ipcRenderer.invoke(
+      IPC_INVOKE_CHANNEL,
+      "refresh_local_desktop_session",
+      serverUrl ? { serverUrl } : {},
+    ),
+  refreshLocalDesktopSession: (serverUrl?: string) =>
+    ipcRenderer.invoke(
+      IPC_INVOKE_CHANNEL,
+      "refresh_local_desktop_session",
+      serverUrl ? { serverUrl } : {},
+    ),
   listen: (
     eventName: string,
     handler: (ev: { event: string; payload: unknown }) => void,
