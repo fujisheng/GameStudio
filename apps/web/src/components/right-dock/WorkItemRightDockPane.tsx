@@ -12,7 +12,7 @@ import {
   buildMemberSelectOptions,
   resolveMemberDisplay,
 } from "../../lib/member-display";
-import { resolveMediaUrl } from "../../lib/runtime";
+import { resolveTaskArtifactMediaUrl } from "../../lib/task-artifact-media";
 import type {
   RightDockPaneRenderContext,
   WorkItemPanePayload,
@@ -368,7 +368,7 @@ export function WorkItemDetailBody({
     return buildTaskArtifactViewModel({
       projectId,
       detail,
-      resolveMediaUrl: (rawPath) => resolveMediaUrl(rawPath) ?? rawPath,
+      resolveMediaUrl: (rawPath) => resolveTaskArtifactMediaUrl(projectId, rawPath),
     });
   }, [detail, projectId]);
 

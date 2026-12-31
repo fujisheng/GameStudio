@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { parseFidelityMandate, type MandateFidelityMetadata } from "@gamestudio/protocol";
-import { MarkdownContent } from "./MarkdownContent";
+import { extractHumanReadableMandate } from "../lib/mandate-sanitizer";
 import { splitPlainProseParagraphs } from "../lib/worker-prose";
+import { MarkdownContent } from "./MarkdownContent";
 
 export interface FidelityMandateViewProps {
   rawText: string;
@@ -10,6 +11,7 @@ export interface FidelityMandateViewProps {
   mandateFidelity?: MandateFidelityMetadata | null;
   variant?: "stream" | "inspector";
   projectId?: string | null;
+  excludeText?: string | null;
 }
 
 export function FidelityMandateView({
@@ -19,6 +21,7 @@ export function FidelityMandateView({
   mandateFidelity,
   variant = "stream",
   projectId,
+  excludeText,
 }: FidelityMandateViewProps) {
   const parsed = useMemo(() => parseFidelityMandate(rawText), [rawText]);
 
@@ -35,13 +38,21 @@ export function FidelityMandateView({
     return Array.from(new Set(combined.map((n) => n.trim()).filter(Boolean)));
   }, [mandateFidelity, parsed.fidelityNotices]);
 
+  const sanitizedFallback = useMemo(
+    () => extractHumanReadableMandate(rawText, { excludeText }),
+    [excludeText, rawText],
+  );
+
   const isStructured = Boolean(effectiveVerbatim);
 
   if (!isStructured) {
+    if (!sanitizedFallback) {
+      return null;
+    }
     if (variant === "inspector") {
       return (
         <MarkdownContent
-          content={rawText}
+          content={sanitizedFallback}
           className="gs-wiki-prose text-xs"
           context={projectId ? { surface: "report", projectId } : undefined}
         />
@@ -49,7 +60,7 @@ export function FidelityMandateView({
     }
     return (
       <div className="space-y-1.5">
-        {splitPlainProseParagraphs(rawText).map((para, idx) => (
+        {splitPlainProseParagraphs(sanitizedFallback).map((para, idx) => (
           <p key={idx} className="whitespace-pre-wrap">
             {para}
           </p>

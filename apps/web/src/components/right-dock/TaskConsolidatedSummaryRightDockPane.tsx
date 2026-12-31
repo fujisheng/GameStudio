@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   buildTaskArtifactViewModel,
+  deriveTaskLifecycleStage,
   type TaskArtifactOpenTarget,
+  type TaskLifecycleStage,
   type WorkItemDetail,
+  type WorkItemStatus,
 } from "@gamestudio/protocol";
 import { api } from "../../lib/api";
 import type {
   RightDockPaneRenderContext,
   TaskSummaryPanePayload,
 } from "../../lib/right-dock";
-import { resolveMediaUrl } from "../../lib/runtime";
+import { resolveTaskArtifactMediaUrl } from "../../lib/task-artifact-media";
 import { useOptionalStudio } from "../../lib/store";
 import { useOptionalWorkspaceV3 } from "../../lib/v3/workspace-context";
 import { formatWorkItemKey } from "../../lib/v3/key-tasks";
-import { TaskConsolidatedSummaryCard } from "../v3/board/TaskConsolidatedSummaryCard";
+import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
+import { TaskConsolidatedSummaryCard } from "../v3/board/TaskConsolidatedSummaryCard";
 import { useRegisterRightDockShell } from "./RightDockShellBridge";
 
 /**
@@ -33,6 +37,9 @@ export function TaskConsolidatedSummaryRightDockPane({
   const [detail, setDetail] = useState<WorkItemDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviewComment, setReviewComment] = useState("");
   const seqRef = useRef(0);
   const workItemsVersion = studio?.workItemsVersionByProject?.[payload.projectId] ?? 0;
 
@@ -86,9 +93,66 @@ export function TaskConsolidatedSummaryRightDockPane({
     return buildTaskArtifactViewModel({
       projectId: payload.projectId,
       detail,
-      resolveMediaUrl: (rawPath) => resolveMediaUrl(rawPath) ?? rawPath,
+      resolveMediaUrl: (rawPath) => resolveTaskArtifactMediaUrl(payload.projectId, rawPath),
     });
   }, [detail, payload.projectId]);
+
+  const isReviewing = useMemo(() => {
+    if (!detail?.item) return false;
+    const lifecycle = deriveTaskLifecycleStage({
+      status: detail.item.status,
+      lifecycleStage: detail.item.lifecycleStage,
+      actualStartAt: detail.item.actualStartAt,
+      archivedAt: detail.item.archivedAt,
+      needsYouPayload: detail.item.needsYouPayload,
+      linkedTickets: detail.linkedTickets.map((t) => ({
+        status: t.status,
+        ticketStatus: t.ticketStatus,
+        hasReport: t.hasReport,
+        telemetry: t.telemetry,
+        errorCategory: t.errorCategory,
+      })),
+      explorePlans: detail.linkedExplorePlans,
+      hasPlan: detail.item.hasPlan || (detail.linkedExplorePlans?.length ?? 0) > 0,
+      explorePlanIds: detail.item.explorePlanIds,
+      reportCount: detail.linkedReports?.length ?? detail.item.reportCount ?? 0,
+    });
+    return Boolean(detail.item.isPendingReview || lifecycle.stage === "reviewing");
+  }, [detail]);
+
+  const handleReviewDecision = useCallback(
+    async (
+      toStatus: WorkItemStatus,
+      fallbackReason: string,
+      lifecycleStage: TaskLifecycleStage,
+    ) => {
+      if (!detail?.item) return;
+      const note = reviewComment.trim();
+      const combined = note ? `${fallbackReason}：${note}` : fallbackReason;
+      setBusy(true);
+      setError(null);
+      try {
+        if (note && typeof api.addWorkItemComment === "function") {
+          await api.addWorkItemComment(payload.projectId, detail.item.id, combined);
+        }
+        await api.transitionWorkItem(payload.projectId, detail.item.id, {
+          expectedVersion: detail.item.version,
+          toStatus,
+          reason: combined,
+          lifecycleStage,
+        });
+        setReviewComment("");
+        setReviseOpen(false);
+        studio?.bumpWorkItemsVersion?.(payload.projectId);
+        await load();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "提交验收结果失败");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [detail?.item, load, payload.projectId, reviewComment, studio],
+  );
 
   const handleOpenTarget = useCallback(
     (target: TaskArtifactOpenTarget) => {
@@ -175,29 +239,98 @@ export function TaskConsolidatedSummaryRightDockPane({
   return (
     <div
       data-testid="task-summary-right-dock-pane"
-      className="flex flex-1 min-h-0 flex-col overflow-y-auto overscroll-contain gs-scroll-pane px-4 py-4 bg-[var(--page-canvas,var(--gs-surface))]"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--page-canvas,var(--gs-surface))]"
     >
-      {loading && !detail ? (
-        <div className="py-10 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-          正在汇聚任务验收引用…
-        </div>
-      ) : error ? (
-        <div className="rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
-          {error}
-        </div>
-      ) : viewModel?.consolidatedSummary ? (
-        <TaskConsolidatedSummaryCard
-          summary={viewModel.consolidatedSummary}
-          variant="panel"
-          onOpenTarget={handleOpenTarget}
-        />
-      ) : (
-        <EmptyState
-          icon="clipboard-check"
-          title="暂无可汇总的验收引用"
-          description="当任务关联策划案、技术方案、美术产出、多子任务或 QA 报告后，此处会自动聚合纯引用验收总览。"
-        />
-      )}
+      <div className="flex flex-1 min-h-0 flex-col overflow-y-auto overscroll-contain gs-scroll-pane px-4 py-4">
+        {loading && !detail ? (
+          <div className="py-10 text-center text-[12px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+            正在汇聚任务验收引用…
+          </div>
+        ) : error ? (
+          <div className="rounded-[8px] bg-[var(--destructive-soft,var(--gs-danger-soft))] px-3 py-2 text-[12px] text-[var(--destructive,var(--gs-danger))]">
+            {error}
+          </div>
+        ) : viewModel?.consolidatedSummary ? (
+          <TaskConsolidatedSummaryCard
+            summary={viewModel.consolidatedSummary}
+            variant="panel"
+            onOpenTarget={handleOpenTarget}
+          />
+        ) : (
+          <EmptyState
+            icon="clipboard-check"
+            title="暂无可汇总的验收引用"
+            description="当任务关联策划案、技术方案、美术产出、多子任务或 QA 报告后，此处会自动聚合纯引用验收总览。"
+          />
+        )}
+      </div>
+
+      {isReviewing && detail?.item ? (
+        <footer
+          data-testid="task-summary-review-actions"
+          className="gs-hairline-t shrink-0 space-y-2 bg-[var(--sidebar,var(--gs-sidebar))] px-4 py-3"
+        >
+          {reviseOpen ? (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                data-testid="task-summary-review-comment"
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="填写退回修改意见…"
+                className="h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--input-border,var(--gs-border))] bg-[var(--page-canvas,var(--gs-surface))] px-2.5 text-[12px] text-[var(--foreground,var(--gs-text))] outline-none placeholder:text-[var(--faint-foreground,var(--gs-text-subtle))]"
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => setReviseOpen(false)}
+              >
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                testId="task-summary-review-revise"
+                onClick={() =>
+                  void handleReviewDecision("in_progress", "退回修改", "executing")
+                }
+              >
+                提交退回
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                当前任务待审阅验收
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  testId="task-summary-request-changes-btn"
+                  onClick={() => setReviseOpen(true)}
+                >
+                  退回修改
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  testId="task-summary-approve-btn"
+                  onClick={() =>
+                    void handleReviewDecision("done", "Owner 确认验收完成", "completed")
+                  }
+                >
+                  确认完成
+                </Button>
+              </div>
+            </div>
+          )}
+        </footer>
+      ) : null}
     </div>
   );
 }

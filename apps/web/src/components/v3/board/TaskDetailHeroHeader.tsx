@@ -106,7 +106,7 @@ export function TaskDetailHeroHeader({
       data-v2-page-header="true"
       className="gs-v2-page-header gs-v5-col3-header flex h-[48px] shrink-0 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 overflow-hidden">
         {!hideBackToBoard ? (
           <>
             <button
@@ -143,27 +143,29 @@ export function TaskDetailHeroHeader({
 
       <div className="flex shrink-0 items-center gap-1">
         {isReviewing && hasSummaryEntry ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            testId="work-detail-header-summary-btn"
-            className="hidden md:inline-flex"
-            onClick={onOpenSummary}
-          >
-            汇总验收
-          </Button>
+          <span className="hidden shrink-0 md:inline-flex">
+            <Button
+              variant="ghost"
+              size="sm"
+              testId="work-detail-header-summary-btn"
+              onClick={onOpenSummary}
+            >
+              汇总验收
+            </Button>
+          </span>
         ) : null}
         {isReviewing ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={busy || !item}
-            testId="work-detail-request-changes-btn"
-            className="hidden sm:inline-flex"
-            onClick={onRequestChanges}
-          >
-            退回修改
-          </Button>
+          <span className="hidden shrink-0 sm:inline-flex">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || !item}
+              testId="work-detail-request-changes-btn"
+              onClick={onRequestChanges}
+            >
+              退回修改
+            </Button>
+          </span>
         ) : null}
         <Button
           variant={demotePrimaryCta ? "secondary" : "primary"}

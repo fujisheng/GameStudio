@@ -37,7 +37,7 @@ import {
   resolveMemberDisplay,
 } from "../../../lib/member-display";
 import { useOptionalRightDockActions } from "../../../lib/right-dock";
-import { resolveMediaUrl } from "../../../lib/runtime";
+import { resolveTaskArtifactMediaUrl } from "../../../lib/task-artifact-media";
 import { useOptionalStudio } from "../../../lib/store";
 import { formatWorkItemKey } from "../../../lib/v3/key-tasks";
 import {
@@ -539,7 +539,7 @@ export function WorkItemDetailCanvas({
       detail: safeDetail,
       fallbackChildWorkItems: workItems,
       extraDiffSummaries,
-      resolveMediaUrl: (rawPath) => resolveMediaUrl(rawPath) ?? rawPath,
+      resolveMediaUrl: (rawPath) => resolveTaskArtifactMediaUrl(project.id, rawPath),
       resolveMemberName: (memberId, fallback) =>
         memberId
           ? resolveMemberDisplay(memberId, memberMap, {
@@ -873,10 +873,16 @@ export function WorkItemDetailCanvas({
   const hasNeedsYouCard = Boolean(
     derivedLifecycle?.needsYou && currentItem?.needsYouPayload,
   );
+  const summaryDockActiveForItem = Boolean(
+    rightDockOpen &&
+      studio?.activeRightDockTab?.kind === "task_summary" &&
+      (studio.activeRightDockTab.payload as { itemId?: string } | undefined)?.itemId === itemId,
+  );
   const demotePrimaryCta =
     (reviewPanelOpen && Boolean(detail?.item)) ||
     hasNeedsYouCard ||
-    Boolean(pendingStatus);
+    Boolean(pendingStatus) ||
+    summaryDockActiveForItem;
 
   const primaryWorkflowAction = useMemo(() => {
     const stage = derivedLifecycle?.stage;

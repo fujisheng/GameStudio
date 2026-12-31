@@ -254,7 +254,7 @@ export function TaskPropertiesInspector({
           </span>
           <span
             data-testid="work-detail-requester"
-            className="truncate text-[12px] text-[var(--foreground,var(--gs-text))]"
+            className="truncate px-2 text-[12px] text-[var(--foreground,var(--gs-text))]"
           >
             {requesterName}
           </span>
@@ -266,7 +266,7 @@ export function TaskPropertiesInspector({
           </span>
           <span
             data-testid="work-detail-owner"
-            className="truncate text-[12px] text-[var(--foreground,var(--gs-text))]"
+            className="truncate px-2 text-[12px] text-[var(--foreground,var(--gs-text))]"
           >
             {ownerName}
           </span>
@@ -294,7 +294,7 @@ export function TaskPropertiesInspector({
           <span className="text-[11px] text-[var(--faint-foreground,var(--gs-text-subtle))]">
             阶段
           </span>
-          <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--foreground,var(--gs-text))]">
+          <div className="flex min-w-0 items-center gap-1.5 px-2 text-[12px] text-[var(--foreground,var(--gs-text))]">
             <span className="truncate">{item.phaseName || "未分阶段"}</span>
             {item.isMilestone ? (
               <span className="shrink-0 text-[11px] font-medium text-[var(--brand,var(--gs-accent-text))]">
@@ -356,7 +356,7 @@ export function TaskPropertiesInspector({
               type="button"
               data-testid="work-detail-origin-thread-link"
               onClick={onOpenOriginThread}
-              className="inline-flex h-[24px] items-center gap-1 justify-self-start rounded-[6px] border-0 bg-transparent px-0 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:underline"
+              className="inline-flex h-[24px] items-center gap-1 justify-self-start rounded-[6px] border-0 bg-transparent px-2 text-[12px] font-medium text-[var(--brand,var(--gs-accent-text))] hover:underline"
             >
               <StudioIcon name="message" size="xs" aria-hidden />
               <span>来源对话</span>

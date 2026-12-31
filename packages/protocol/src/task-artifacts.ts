@@ -288,6 +288,7 @@ function resolveDisciplineLabel(input: {
 
 function formatStatusLabelShort(status: string): string {
   const s = status.trim().toLowerCase();
+  if (s === "ready") return "已就绪";
   if (s === "done" || s === "merged" || s === "passed" || s === "pass" || s === "saved") {
     return "已完成";
   }

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import type {
-  ExecutionTelemetry,
-  SchedulingErrorCategory,
-  SessionPurpose,
-  TaskSubtaskNode,
-  WorkItemChecklistItem,
-  WorkspaceModeV2,
+import {
+  EXECUTION_PHASE_META,
+  deriveExecutionPhaseFromLegacy,
+  type ExecutionTelemetry,
+  type SchedulingErrorCategory,
+  type SessionPurpose,
+  type TaskSubtaskNode,
+  type WorkItemChecklistItem,
+  type WorkspaceModeV2,
 } from "@gamestudio/protocol";
 import {
   getPureExecutionStateLabel,
@@ -152,6 +154,25 @@ export function TaskSubtasksTreeSection({
               const isRecoveryPhase =
                 ticketPhase === "waiting_auth_recovery" ||
                 ticketPhase === "waiting_auto_retry";
+              const derivedPhase = ticket
+                ? deriveExecutionPhaseFromLegacy({
+                    telemetry: ticket.telemetry,
+                    ticketStatus: ticket.ticketStatus,
+                    jobStatus: ticket.status,
+                    recoveryState: ticket.recoveryState,
+                    retainedReason: ticket.retainedReason,
+                    lastError: ticket.lastError,
+                    errorCategory: ticket.errorCategory,
+                  })
+                : null;
+              const stripShortLabel = derivedPhase
+                ? EXECUTION_PHASE_META[derivedPhase]?.shortLabelZh
+                : null;
+              const showSeparateExecState = Boolean(
+                !isRecoveryPhase &&
+                  pureExecState &&
+                  pureExecState.label !== stripShortLabel,
+              );
               const displayOwner = ticket?.initiatorName ?? node.assigneeName;
 
               return (
@@ -195,7 +216,7 @@ export function TaskSubtasksTreeSection({
                     ) : null}
                     {ticket ? (
                       <>
-                        {!isRecoveryPhase && pureExecState ? (
+                        {showSeparateExecState && pureExecState ? (
                           <span className="shrink-0 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
                             {pureExecState.label}
                           </span>

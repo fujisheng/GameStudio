@@ -1,8 +1,10 @@
-import type {
-  AcceptanceGateStatus,
-  ConsolidatedAcceptanceSummary,
-  TaskArtifactKind,
-  TaskArtifactOpenTarget,
+import {
+  TASK_ARTIFACT_GROUP_LABELS,
+  TASK_ARTIFACT_GROUP_ORDER,
+  type AcceptanceGateStatus,
+  type ConsolidatedAcceptanceSummary,
+  type TaskArtifactKind,
+  type TaskArtifactOpenTarget,
 } from "@gamestudio/protocol";
 import { StudioIcon, type StudioIconName } from "../../icons";
 import { StatusDot, type StatusDotTone } from "../../ui/StatusDot";
@@ -192,42 +194,67 @@ export function TaskConsolidatedSummaryCard({
         </section>
       ) : null}
 
-      <section data-testid="task-summary-references" className="space-y-2">
+      <section data-testid="task-summary-references" className="space-y-3">
         <div className="flex items-center justify-between text-[11px] font-medium text-[var(--faint-foreground,var(--gs-text-subtle))]">
           <span>关联引用清单</span>
           <span className="font-mono tabular-nums">{summary.referenceCards.length} 项</span>
         </div>
-        <div className="divide-y divide-[var(--border,var(--gs-hairline))] border-y border-[var(--border,var(--gs-hairline))]">
-          {summary.referenceCards.map((ref) => (
-            <button
-              key={ref.artifactId}
-              type="button"
-              data-testid={`task-summary-ref-${ref.artifactId}`}
-              onClick={() => onOpenTarget?.(ref.openTarget)}
-              className="flex w-full items-center justify-between gap-3 py-2.5 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] px-1.5 rounded-[6px]"
-            >
-              <span className="flex min-w-0 flex-1 items-start gap-2.5">
-                <StudioIcon
-                  name={refKindIcon(ref.kind)}
-                  size="xs"
-                  className="mt-0.5 shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
-                  aria-hidden
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
-                    {ref.title}
+        <div className="space-y-2.5">
+          {TASK_ARTIFACT_GROUP_ORDER.filter((k) => k !== "summary_report").map((kind) => {
+            const refs = summary.referenceCards.filter((r) => r.kind === kind);
+            if (refs.length === 0) return null;
+            return (
+              <details
+                key={kind}
+                open
+                data-testid={`task-summary-ref-group-${kind}`}
+                className="gs-report-disclosure rounded-[8px] border-t border-[var(--border,var(--gs-hairline))] pt-2"
+              >
+                <summary className="cursor-pointer list-none flex items-center justify-between gap-2 px-1 py-1 text-[11px] font-semibold text-[var(--muted-foreground,var(--gs-text-muted))]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <StudioIcon name={refKindIcon(kind)} size="xs" aria-hidden />
+                    <span>{TASK_ARTIFACT_GROUP_LABELS[kind]}</span>
+                    <span className="font-mono font-normal tabular-nums text-[var(--faint-foreground,var(--gs-text-subtle))]">
+                      {refs.length}
+                    </span>
                   </span>
-                  <span className="block truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                    {ref.oneLineMetrics}
-                  </span>
-                </span>
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
-                <span>{ref.statusLabel}</span>
-                <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
-              </span>
-            </button>
-          ))}
+                  <StudioIcon name="chevron-right" size="xs" className="gs-disclosure-chevron shrink-0" aria-hidden />
+                </summary>
+                <div className="mt-1 divide-y divide-[var(--border,var(--gs-hairline))]">
+                  {refs.map((ref) => (
+                    <button
+                      key={ref.artifactId}
+                      type="button"
+                      data-testid={`task-summary-ref-${ref.artifactId}`}
+                      onClick={() => onOpenTarget?.(ref.openTarget)}
+                      className="flex w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:bg-[var(--surface-hover,var(--gs-surface-hover))] px-1.5 rounded-[6px]"
+                    >
+                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <StudioIcon
+                          name={refKindIcon(ref.kind)}
+                          size="xs"
+                          className="mt-0.5 shrink-0 text-[var(--muted-foreground,var(--gs-text-muted))]"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-medium text-[var(--foreground,var(--gs-text-strong))]">
+                            {ref.title}
+                          </span>
+                          <span className="block truncate text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                            {ref.oneLineMetrics}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--muted-foreground,var(--gs-text-muted))]">
+                        <span>{ref.statusLabel}</span>
+                        <StudioIcon name="arrow-up-right" size="xs" aria-hidden />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </details>
+            );
+          })}
         </div>
       </section>
     </div>
